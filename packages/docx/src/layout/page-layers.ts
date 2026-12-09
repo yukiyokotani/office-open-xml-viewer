@@ -19,6 +19,7 @@ import type {
 } from './types.js';
 import { noteOwnedBlocks } from './reserved-note-separators.js';
 import { wordExactRowLayoutInCellDrawingClipBounds } from './table-compatibility.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 
 export const PAGE_LAYER_IDS = [
   'background',
@@ -254,12 +255,7 @@ function visitTableAnchoredDrawings(
       let blockClipFrames: readonly PagePaintFrame[] | undefined;
       for (const block of cell.blocks) {
         const firstCandidate = candidates.length;
-        const placement = {
-          xPt: cell.contentBounds.xPt
-            + (block.layout.kind === 'table' ? block.layout.flowBounds.xPt : 0),
-          yPt: cell.flowBounds.yPt + block.offsetPt
-            + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
-        };
+        const placement = tableCellBlockPlacement(cell, block);
         visitPlacedTableChild(block.layout, placement, root, cellFrames, layoutTranslationPt, candidates);
         if (block.layout.kind !== 'paragraph') continue;
         const dxPt = placement.xPt - block.layout.flowBounds.xPt;

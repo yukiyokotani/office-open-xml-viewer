@@ -4,7 +4,6 @@ import {
   scriptPreloadNamesForText,
   substituteEntryCoversText,
   symbolFontToUnicode,
-  type OfficeFontFallbackRequest,
 } from '@silurus/ooxml-core';
 import { formatAutoNum } from './autonum-label.js';
 import { bulletMarkerFamily } from './bullet-marker-family.js';
@@ -19,12 +18,11 @@ import {
 } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontFamilies } from '@silurus/ooxml-core/internal/chart-font-sources';
 import type { Slide, SlideElement, TextBody, TextRunData } from './types';
-import { officeFaceWeight } from './powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang } from './east-asian-default.js';
 import { runAuthoredCjkLangs } from './run-font-data.js';
 
 // PPTX font requests: the families a deck paints (`fontPreloadNames`), the
-// exact local Office-face tuples one slide probes, and, when font sources are
+// authored faces whose presence one slide probes, and, when font sources are
 // configured (`LoadOptions.fonts`), the remaining facts of the font-source
 // demand. Library resource policy: DrawingML names faces (ECMA-376
 // §21.1.2.3) and leaves their provision to the host. Demand is computed from
@@ -260,8 +258,7 @@ export class PptxFontPreloadAccumulator {
       // slide's theme fonts. A face is one name whatever its letter case
       // (`fontFamilyKey` downstream), so a face that already has a spelling
       // here adds none: these mandatory projection names never grow past one
-      // spelling per face. The face weight a tuple selects is the main-thread
-      // layout's business, so the parse worker needs no face catalogue.
+      // spelling per face.
       const present = new Set([...this.families].map((family) => family.toLowerCase()));
       for (const [key, family] of slideFaceSpellings(slide, major, minor)) {
         if (!present.has(key)) this.families.add(family);
@@ -361,7 +358,7 @@ const CSS_GENERIC_FAMILY_NAMES = new Set(['serif', 'sans-serif', 'monospace', 'c
 function resolvedFace(family: string, majorFont: string | null, minorFont: string | null): string | null {
   // A missing family has no authored or inherited font resource. The theme
   // minor face is the renderer's CSS fallback, but it must not be treated as
-  // a document request for an exact Office face. Explicit +mn-* still is.
+  // a document request for an authored face. Explicit +mn-* still is.
   const name = family.startsWith('+mn-') ? minorFont
     : family.startsWith('+mj-') ? majorFont
       : family.split(',')[0]?.trim() ?? null;
@@ -420,9 +417,9 @@ function forEachSlideFaceTuple(
 }
 
 /** The resolved faces one slide's text paints with (the families of
- * {@link pptxSlideOfficeFontRequests}, no face weight), keyed by lower-case
- * name in first-use order. A face spelled in several letter cases is
- * represented by its last spelling, as its family-presence request is. */
+ * {@link pptxSlideFaceFamilies}), keyed by lower-case name in first-use
+ * order. A face spelled in several letter cases is represented by its last
+ * spelling. */
 function slideFaceSpellings(
   slide: Slide,
   majorFont: string | null,
@@ -442,52 +439,18 @@ function slideFaceSpellings(
   return faces;
 }
 
-/** Authored face tuples actually painted by this slide. Theme tokens resolve
- * against the same major/minor values used by the renderer. Loading is
- * delayed until the slide is requested, so unused slides and styles fetch no
- * assets. */
-export function pptxSlideOfficeFontRequests(
+/** The authored faces one slide's text paints with, one spelling per face
+ * (see slideFaceSpellings): the families whose presence layout probes
+ * (office-family-presence.ts). Theme tokens resolve against the same
+ * major/minor values used by the renderer. Probing is delayed until the
+ * slide is requested, so unused slides cost nothing. */
+export function pptxSlideFaceFamilies(
   slide: Slide,
   majorFont: string | null,
   minorFont: string | null,
-): OfficeFontFallbackRequest[] {
-  if (slide.theme) { majorFont = slide.theme.majorFont; minorFont = slide.theme.minorFont; }
-  const requests = new Map<string, OfficeFontFallbackRequest>();
-  // The two requests of one authored (family, bold, italic), computed once: a
-  // slide repeats a few tuples on every run. Each occurrence still writes
-  // both keys, so a later spelling of a name replaces an earlier one as before.
-  type Tuple = readonly [string, OfficeFontFallbackRequest, string, OfficeFontFallbackRequest];
-  const tuples = new Map<string, (Tuple | null | undefined)[]>();
-  const tuple = (family: string, bold: boolean, italic: boolean): Tuple | null => {
-    // Every authored face is probed, so layout can admit catalog geometry
-    // only for faces proven present (no family-name gate).
-    const name = resolvedFace(family, majorFont, minorFont);
-    if (!name) return null;
-    const weight = officeFaceWeight(name, bold, italic);
-    const style = italic ? 'italic' : 'normal';
-    // U+0000 separates the key fields: XML 1.0 (§2.2 Char) excludes it from
-    // every authored typeface, so no face name can collide with another
-    // face's key.
-    return [
-      `${name.toLowerCase()}\0${weight}\0${style}`, { family: name, weight, style },
-      // Family presence is probed independently of the styled tuples a slide
-      // uses, so an installed regular-only family stays present for bold runs.
-      `\0${name.toLowerCase()}`, { family: name, presenceOnly: true },
-    ];
-  };
-  forEachSlideFaceTuple(slide, (family, bold, italic) => {
-    let styles = tuples.get(family);
-    if (!styles) tuples.set(family, styles = []);
-    const index = (bold ? 2 : 0) + (italic ? 1 : 0);
-    let entry = styles[index];
-    if (entry === undefined) styles[index] = entry = tuple(family, bold, italic);
-    if (!entry) return;
-    requests.set(entry[0], entry[1]);
-    requests.set(entry[2], entry[3]);
-  });
-  return [...requests.values()];
+): string[] {
+  return [...slideFaceSpellings(slide, majorFont, minorFont).values()];
 }
-
 
 export function pptxSlideCjkFallback(slide: Slide, _major: string | null, _minor: string | null, fallback: CjkLang): CjkLang {
   return cjkFallbackForText(pptxSlideTextRuns(slide), fallback);

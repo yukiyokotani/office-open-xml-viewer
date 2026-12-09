@@ -86,3 +86,36 @@ it.each([false, true])('rejects load when lazy font extraction crosses the entry
   expect(add.mock.calls.filter(([face]) => !/^__ooxml_route_sentinel_/.test((face as { family: string }).family))).toEqual([]);
   expect(ArchiveWorker.latest.terminated).toBe(true);
 });
+
+// A vertical document opens its `vert` alias session inside the embedded-font
+// load (vert-feature-alias-load.ts), after the font bytes are prepared.
+// Destroying the document while they are prepared cancels the load.
+it('reports an abort when a vertical document is destroyed while its embedded fonts are prepared', async () => {
+  const destroyed: boolean[] = [];
+  vi.spyOn(DocxDocument.prototype, 'getFontBytes').mockImplementation(async function (this: DocxDocument, path) {
+    const bytes = ArchiveWorker.latest.extractFont(path);
+    this.destroy();
+    destroyed.push((this as unknown as { _document: unknown })._document === null);
+    return bytes;
+  });
+  const add = vi.fn();
+  vi.stubGlobal('document', { fonts: { add, delete: vi.fn() } });
+  vi.stubGlobal('FontFace', class {
+    constructor(readonly family: string) {}
+    load() { return Promise.resolve(this); }
+  });
+  vi.stubGlobal('location', { href: 'http://localhost/' });
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const files: Array<[string, string]> = [
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body><w:p><w:r><w:t>、</w:t></w:r></w:p><w:sectPr><w:textDirection w:val="tbRl"/></w:sectPr></w:body></w:document>`],
+    ['word/fontTable.xml', `<w:fonts xmlns:w="${w}" xmlns:r="${rel}"><w:font w:name="Font 1"><w:embedRegular r:id="f1" w:fontKey="{00112233-4455-6677-8899-AABBCCDDEEFF}"/></w:font></w:fonts>`],
+    ['word/_rels/fontTable.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="f1" Type="${rel}/font" Target="fonts/font1.ttf"/></Relationships>`],
+    ['word/fonts/font1.ttf', 'first'],
+  ];
+  const loading = DocxDocument.load(storedZip(files).buffer);
+  await expect(loading).rejects.toMatchObject({ name: 'PaginationAbortError' });
+  expect(destroyed).toEqual([true]);
+  expect(add.mock.calls.filter(([face]) => !/^__ooxml_route_sentinel_/.test((face as { family: string }).family))).toEqual([]);
+});

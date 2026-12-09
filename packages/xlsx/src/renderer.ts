@@ -15,7 +15,7 @@ import {
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
-import { activeFontSet, findReferenceFontMetrics, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
+import { activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import { buildStructuredStyleMap, type StructuredCellFormat } from './pivot-style.js';
@@ -40,13 +40,13 @@ import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStore
 import { placePhoneticRuns } from './phonetic.js';
 import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
-  canvasShapeFontBoxProbe, excelShapeSpacing, officeRequestKey, shapeOfficeRouteKey, shapeRunLineRatios,
+  canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
 import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
+import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
 import { computeLineVisualOrder, cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import { drawStackedVerticalChar } from './vertical-text.js';
@@ -237,12 +237,11 @@ const NAMED_SANS_TAIL = NON_CJK_SANS_TAIL;
 /** A cell font that names no face (and the grid headers, which are viewer
  * chrome): the generic sans chain. */
 const DEFAULT_FONT_FAMILY = NAMED_SANS_TAIL;
-type OfficeRoutes = Readonly<Record<string, import('@silurus/ooxml-core').OfficeFontFallbackRoute>>;
-const officeRoutesByContext = new WeakMap<object, OfficeRoutes>();
-const officeRoutesByWorksheet = new WeakMap<Worksheet, OfficeRoutes>();
+/** Shape-text families proven present in a canvas's realm
+ * (RenderViewportOptions.installedFontFamilies). */
+const installedFamiliesByContext = new WeakMap<object, ReadonlySet<string>>();
 type NormalFontBinding = {
-  tupleKey: string | null;
-  route: import('@silurus/ooxml-core').OfficeFontFallbackRoute | undefined;
+  family: string | null;
   hasDeclaredFace: boolean;
   canvasMdw?: number;
 };
@@ -285,7 +284,7 @@ function regularAliasOf(sources: XlsxLoadedFontSources | undefined, name: string
   return name ? (sources?.regularAliases ?? NO_ALIASES).get(name.trim().toLocaleLowerCase('en-US')) : undefined;
 }
 type ResolvedThemeCellFont = {
-  family: string | null; weight: number; fallbackAlias?: string; syntheticBold?: true;
+  family: string | null; weight: number;
   /** The records of `family` when it is not the cell font's own name. */
   fontData?: XlsxFontData;
 };
@@ -323,44 +322,42 @@ function bindThemeCellFontState(ctx: CanvasRenderingContext2D, worksheet: Worksh
 }
 
 function bindNormalFontState(
-  worksheet: Worksheet, routes: OfficeRoutes | undefined,
+  worksheet: Worksheet,
   fontSet: FontFaceSet | null, sources: XlsxLoadedFontSources | undefined,
   measureCtx?: CanvasRenderingContext2D,
 ): void {
-  const tupleKey = worksheet.defaultFontFamily
-    ? officeRequestKey({ family: worksheet.defaultFontFamily,
-      weight: worksheet.defaultFontBold ? 700 : 400,
-      style: worksheet.defaultFontItalic ? 'italic' : 'normal' })
+  const family = worksheet.defaultFontFamily
+    ? `${worksheet.defaultFontFamily.trim().toLocaleLowerCase('en-US')}:${
+      worksheet.defaultFontBold ? 700 : 400}:${worksheet.defaultFontItalic ? 'italic' : 'normal'}`
     : null;
-  const route = tupleKey === null || !routes ? undefined : ownValue(routes, tupleKey);
   const hasDeclaredFace = worksheet.defaultFontFamily
     ? hasDeclaredFamilyFace(worksheet.defaultFontFamily, fontSet) : false;
   // A default font naming no face (a stylesheet that names none) still
   // paints cells with its stack: MDW measures that stack too.
   const canvasMdw = measureCtx && worksheet.defaultFontSize
-    ? computeMdw(worksheet.defaultFontFamily ?? '', worksheet.defaultFontSize, route,
+    ? computeMdw(worksheet.defaultFontFamily ?? '', worksheet.defaultFontSize,
       sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
       worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
       regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
       defaultFontData(worksheet))
     : undefined;
-  const next = { tupleKey, route, hasDeclaredFace, canvasMdw };
+  const next = { family, hasDeclaredFace, canvasMdw };
   const old = normalFontBindingByWorksheet.get(worksheet);
-  // Retained route maps can gain entries in place, and a popup can use another
-  // FontFaceSet for the same worksheet. Either change can alter MDW while the
-  // worksheet's cached grid geometry still has the previous column widths.
-  if (!old || old.tupleKey !== next.tupleKey
-      || old.route !== next.route || old.hasDeclaredFace !== next.hasDeclaredFace
+  // A popup can use another FontFaceSet for the same worksheet, and loaded
+  // faces can change. Either change can alter MDW while the worksheet's
+  // cached grid geometry still has the previous column widths.
+  if (!old || old.family !== next.family || old.hasDeclaredFace !== next.hasDeclaredFace
       || old.canvasMdw !== next.canvasMdw) GridGeometry.invalidate(worksheet);
   normalFontBindingByWorksheet.set(worksheet, next);
 }
 
-/** The renderer's exact-resource route is scoped to a canvas/worksheet, not a
- * process-wide family alias: popups and workers have distinct FontFaceSets. */
-export function bindXlsxOfficeFontRoutes(
+/** Bind a canvas's font state for a worksheet: its realm's font sources,
+ * symbol oracle and shape-face presence are scoped to the canvas, not the
+ * process: popups and workers have distinct FontFaceSets. */
+export function bindXlsxCanvasFonts(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
-  routes?: OfficeRoutes,
+  installedFamilies?: ReadonlySet<string>,
   fontSources?: XlsxLoadedFontSources,
   symbolFaces?: SymbolFaceOracleCache,
 ): void {
@@ -369,25 +366,19 @@ export function bindXlsxOfficeFontRoutes(
   // oracle, kept while the realm's faces are unchanged, or by one of this
   // bind alone (core symbol-face.ts, symbol-face-cache.ts).
   symbolFacesByContext.set(ctx, symbolFaces ? symbolFaces.oracleFor(ctx) : createSymbolFaceOracle(ctx));
-  const sourcesChanged = bindFontSources(worksheet, fontSources);
-  if (officeRoutesByWorksheet.get(worksheet) !== routes || sourcesChanged) GridGeometry.invalidate(worksheet);
+  if (bindFontSources(worksheet, fontSources)) GridGeometry.invalidate(worksheet);
   if (fontSources) fontSourcesByContext.set(ctx, fontSources);
   else fontSourcesByContext.delete(ctx);
   const fontSet = (isHTMLCanvas(ctx.canvas) ? ctx.canvas.ownerDocument?.fonts : undefined)
     ?? activeFontSet();
-  bindNormalFontState(worksheet, routes, fontSet, fontSources, ctx);
-  if (routes) {
-    officeRoutesByContext.set(ctx, routes);
-    officeRoutesByWorksheet.set(worksheet, routes);
-  } else {
-    officeRoutesByContext.delete(ctx);
-    officeRoutesByWorksheet.delete(worksheet);
-  }
+  bindNormalFontState(worksheet, fontSet, fontSources, ctx);
+  if (installedFamilies) installedFamiliesByContext.set(ctx, installedFamilies);
+  else installedFamiliesByContext.delete(ctx);
 }
 
 const symbolFacesByContext = new WeakMap<object, SymbolFaceOracle>();
 
-/** The symbol oracle bound to `ctx` (bindXlsxOfficeFontRoutes), or one of
+/** The symbol oracle bound to `ctx` (bindXlsxCanvasFonts), or one of
  *  this context alone when it was never bound. */
 function symbolOracle(ctx: CanvasRenderingContext2D): SymbolFaceOracle {
   let oracle = symbolFacesByContext.get(ctx);
@@ -414,33 +405,12 @@ function contextScoped(ctx: CanvasRenderingContext2D, families: string): string 
   return scopeServedFontFamilies(families, fontSourcesByContext.get(ctx)?.families);
 }
 
-export function bindXlsxWorksheetOfficeFontRoutes(
-  worksheet: Worksheet, routes?: OfficeRoutes, fontSources?: XlsxLoadedFontSources,
+/** Bind a worksheet's font sources without a canvas (main-realm geometry). */
+export function bindXlsxWorksheetFonts(
+  worksheet: Worksheet, fontSources?: XlsxLoadedFontSources,
 ): void {
-  const sourcesChanged = bindFontSources(worksheet, fontSources);
-  if (officeRoutesByWorksheet.get(worksheet) !== routes || sourcesChanged) GridGeometry.invalidate(worksheet);
-  if (routes) officeRoutesByWorksheet.set(worksheet, routes);
-  else officeRoutesByWorksheet.delete(worksheet);
-  bindNormalFontState(worksheet, routes, activeFontSet(), fontSources);
-}
-
-function officeRoute(
-  ctx: CanvasRenderingContext2D,
-  name: string | null | undefined,
-  bold = false,
-  italic = false,
-): import('@silurus/ooxml-core').OfficeFontFallbackRoute | undefined {
-  // A positively loaded exact local route must serve both the Normal-font
-  // digit measurement and matching cell paint, for every named face alike.
-  // A font naming no face has no route.
-  const family = name?.trim();
-  if (!family) return undefined;
-  const key = officeRequestKey({ family,
-    weight: bold ? 700 : 400, style: italic ? 'italic' : 'normal' });
-  // Route keys are authored face names; read own entries only (routes may
-  // arrive through structured clone as an ordinary object).
-  const routes = officeRoutesByContext.get(ctx);
-  return routes ? ownValue(routes, key) : undefined;
+  if (bindFontSources(worksheet, fontSources)) GridGeometry.invalidate(worksheet);
+  bindNormalFontState(worksheet, activeFontSet(), fontSources);
 }
 
 /** Keep a viewer-owned column metric after local font binding. The main realm
@@ -537,23 +507,17 @@ export function fontStackFor(
   name: string | null | undefined,
   cjkFallback?: CjkLang,
   text = '',
-  route?: import('@silurus/ooxml-core').OfficeFontFallbackRoute,
   substitutions?: LoadedSubstitutions,
-  fallbackAlias?: string,
   regularAlias?: string,
   fontData?: XlsxFontData,
 ): string {
   const normalized = name?.trim();
   const fallback = containsCjkScript(text) ? cjkFallback : undefined;
-  const selected = route && normalized && normalized.toLocaleLowerCase('en-US')
-    === route.requestedFamily.trim().toLocaleLowerCase('en-US') ? route : undefined;
-  const aliasPart = fallbackAlias && fallbackAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
-    ? `${quoteCssFontFamily(fallbackAlias)}, ` : '';
   const regularPart = regularAlias && regularAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
     ? `${quoteCssFontFamily(regularAlias)}, ` : '';
-  return selected
-    ? `${quoteCssFontFamily(selected.family)}, ${aliasPart}${regularPart}${cssTailFor(normalized, fallback, substitutions, text, fontData)}`
-    : normalized ? `${quoteCssFontFamily(normalized)}, ${aliasPart}${regularPart}${cssTailFor(normalized, fallback, substitutions, text, fontData)}` : cssTailFor(null, fallback, substitutions, text);
+  return normalized
+    ? `${quoteCssFontFamily(normalized)}, ${regularPart}${cssTailFor(normalized, fallback, substitutions, text, fontData)}`
+    : cssTailFor(null, fallback, substitutions, text);
 }
 
 const DEFAULT_FONT_SIZE = 11;
@@ -618,7 +582,6 @@ const FREEZE_LINE_COLOR = '#7a7a7a';
  *  Direct calls measure afresh in the current realm. */
 export function computeMdw(
   family: string, sizePt: number,
-  route?: import('@silurus/ooxml-core').OfficeFontFallbackRoute,
   substitutions?: LoadedSubstitutions,
   weight: 400 | 700 = 400,
   style: 'normal' | 'italic' = 'normal',
@@ -640,7 +603,7 @@ export function computeMdw(
   if (ownerCtx) ctx.save();
   try {
     ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
-      fontStackFor(family, undefined, '', route, substitutions, undefined, regularAlias, fontData),
+      fontStackFor(family, undefined, '', substitutions, regularAlias, fontData),
       servedFamilies)}`;
     let mdw = 0;
     for (const d of '0123456789') {
@@ -669,11 +632,9 @@ function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boo
 
 /** Resolve the Max Digit Width from the workbook's default font face
  *  (`<fonts>[0]`, as Excel sizes columns). ECMA-376 §18.3.1.13 defines the
- *  source digit metric; when that face is unavailable, its catalog hmtx digit
- *  width cannot be used alongside a wider Canvas fallback without clipping
- *  cell text. The retained
- *  exact local/application face still wins when available. A default font
- *  naming no face measures the stack its cells paint with; without a default
+ *  source digit metric, measured on the face Canvas paints the cells with
+ *  (the installed face, or an application font source's face), so column
+ *  widths and painted text never disagree. A default font naming no face measures the stack its cells paint with; without a default
  *  font size (or a measuring context), use the conventional 8 px fallback. */
 export function getMdwForWorksheet(ws: Pick<Worksheet,
   'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
@@ -681,13 +642,9 @@ export function getMdwForWorksheet(ws: Pick<Worksheet,
   if (!ws.defaultFontSize) return MDW_FALLBACK;
   const weight = ws.defaultFontBold ? 700 : 400;
   const style = ws.defaultFontItalic ? 'italic' : 'normal';
-  const worksheetRoutes = officeRoutesByWorksheet.get(ws as Worksheet);
-  const route = ws.defaultFontFamily && worksheetRoutes
-    ? ownValue(worksheetRoutes, officeRequestKey({ family: ws.defaultFontFamily, weight, style })) : undefined;
   const boundFont = normalFontBindingByWorksheet.get(ws as Worksheet);
   return boundFont?.canvasMdw ?? computeMdw(
     ws.defaultFontFamily ?? '', ws.defaultFontSize,
-    route,
     fontSourcesByWorksheet.get(ws as Worksheet)?.substitutions,
     weight,
     style,
@@ -1115,48 +1072,13 @@ export function resolvedThemeCellFont(
   const themeFace = themeFaceForCellFont(font, worksheet);
   if (!themeFace) return fallback;
 
-  // The pinned Office face catalog retains full/PostScript aliases. Keep the
-  // authored theme name first: an installed face must win. A catalog alias
-  // may follow for hosts that expose the same family under its PostScript
-  // base. Use this fixed catalog on every host; its source is not an OS gate.
-  // This is name-table metadata, not proof of the selected font bytes.
-  const profiles = findReferenceFontMetrics(themeFace, { source: 'office-mac' });
-  // Observed Japanese-UI Excel rule (not specified by CT_FontScheme): use
-  // the requested weight only if the theme name has that exact catalog face;
-  // otherwise retain its base weight. Regular families use 400; a name that
-  // identifies a single weight keeps that weight. Ambiguous names without a
-  // Regular face use CSS normal (400) as library policy; unknown names retain
-  // the authored bold request because the catalog supplies no face evidence.
-  // Weight selection is independent of italic availability: these controls
-  // have no italic faces, but italic cells still retain the selected weight.
-  const weights = new Set(profiles.map((profile) => profile.weight));
-  const baseWeight = weights.size === 1 ? profiles[0].weight : 400;
-  const weight = !profiles.length || weights.has(fallback.weight)
-    ? fallback.weight : baseWeight;
-  const weightMatches = profiles.filter((profile) => profile.weight === weight);
-  const styleMatches = weightMatches.filter((profile) => profile.style === (font.italic ? 'italic' : 'normal'));
-  const matches = styleMatches.length ? styleMatches : weightMatches;
-  // Office-produced controls covered Calibri/Arial, Latin/Japanese/mixed text:
-  // minor Gothic bold selects its 700 face; major Gothic Light, minor Mincho
-  // Regular, and major Mincho Demibold keep 300/400/600. PDF text mode 2 adds
-  // fill+stroke for bold Light and minor Mincho, but not Demibold or real
-  // Bold. Limit synthesis to catalog-proven Light/Regular weights (300/400);
-  // unknown faces keep the browser's bold request. Other retained weights are
-  // unverified. Do not request 700 to imitate the stroke: CSS may change face.
-  const postScriptBases = new Set(matches.flatMap((profile) => profile.aliases)
-    .filter((alias) => /-(?:Regular|Bold|Italic|BoldItalic|Light|Medium)$/i.test(alias))
-    .map((alias) => alias.replace(/-(?:Regular|Bold|Italic|BoldItalic|Light|Medium)$/i, '')));
-  const catalogFamilies = new Set(matches.map((profile) => profile.family));
-  const alias = postScriptBases.size === 1 ? [...postScriptBases][0]
-    : catalogFamilies.size === 1 ? [...catalogFamilies][0] : undefined;
-  return {
-    family: themeFace,
-    weight,
-    ...(font.bold && (weight === 300 || weight === 400) && profiles.length
-      ? { syntheticBold: true as const } : {}),
-    ...(alias && alias.toLocaleLowerCase('en-US') !== themeFace.toLocaleLowerCase('en-US')
-      ? { fallbackAlias: alias } : {}),
-  };
+  // Library policy: the theme face takes the cell's requested weight, and
+  // CSS font matching picks the installed face of that weight or synthesizes
+  // it, the same for every face. Excel keeps a theme face's own Light or
+  // Regular weight for a bold cell and strokes it (Windows Excel 16.0.20430
+  // PDF controls: 2 Tr, em / 35); which weights a face has is not knowable
+  // from the document, so that rule is not reproduced.
+  return { family: themeFace, weight: fallback.weight };
 }
 
 function themeFaceForCellFont(
@@ -1188,40 +1110,6 @@ function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): Resolv
   return selected;
 }
 
-/** Observed Japanese-UI Excel synthetic bold, separate from face selection.
- * Windows Excel 16.0.20430 PDF controls (Calibri/Arial authored names,
- * Latin/Japanese/mixed text) use 2 Tr and 0.31543 w at 11.04 pt for the retained
- * Light/Regular faces: stroke width = em / 35, independent of font name.
- * Demibold and real Bold are fill-only counterexamples. This is compatibility
- * paint, not a stroke prescribed by SpreadsheetML §18.8.2 b.
- *
- * These PDFs also have glyph-dependent TJ advance differences: Light Latin
- * deltas 0.002–0.011 em, Mincho mostly zero except b/space (~0.01 em), and CJK
- * zero. They do not establish a common tracking/advance rule. Retain Canvas
- * shaping rather than applying uniform spacing that would alter CJK and the
- * unchanged Latin advances. Exact Excel synthetic advance metrics remain
- * unsupported until a resource-based rule is established.
- */
-function paintCellText(
-  ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
-  font: CellFont, cs = 1,
-): void {
-  ctx.fillText(text, x, y);
-  if (!font.bold) return;
-  const state = themeCellFontByContext.get(ctx);
-  if (!state?.japanese || !cachedThemeCellFont(font, state).syntheticBold) return;
-  ctx.save();
-  ctx.strokeStyle = ctx.fillStyle;
-  ctx.lineWidth = Math.max(1, Math.round(font.size * PT_TO_PX * cs)) / 35;
-  // Borders/decorations may have left a dash or join on the context; PDF text
-  // mode 2 uses a solid stroke with the default PDF join/miter settings.
-  ctx.setLineDash([]);
-  ctx.lineJoin = 'miter';
-  ctx.miterLimit = 10;
-  ctx.strokeText(text, x, y);
-  ctx.restore();
-}
-
 function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = ''): string {
   const style = font.italic ? 'italic ' : '';
   const sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs));
@@ -1237,9 +1125,7 @@ function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, cjkFall
   const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
   return contextScoped(ctx, fontStackFor(
     selected.family, cjkFallback, text,
-    officeRoute(ctx, selected.family, font.bold, font.italic),
     contextSubstitutions(ctx),
-    selected.fallbackAlias,
     contextRegularAlias(ctx, selected.family),
     // The style font's records describe its own face only.
     selected.fontData
@@ -1491,7 +1377,7 @@ export function drawPhoneticBand(
     let pen = x;
     for (const part of parts) {
       ctx.font = buildFont(ctx, part.font, cs, cjkFallback, part.text);
-      paintCellText(ctx, part.text, pen, yy, part.font, cs);
+      ctx.fillText(part.text, pen, yy);
       pen += ctx.measureText(part.text).width;
     }
     return pen;
@@ -1707,9 +1593,9 @@ export interface RichCellGeom {
  *  The 0.55 / 0.35 / 0.5 font-size fractions (repeated by the single-run cell
  *  path in renderQuadrant) are library policy dating from the initial xlsx
  *  underline/strike support: SpreadsheetML `<u>` / `<strike>` (§18.4.13 /
- *  §18.4.10) give no geometry, no Excel measurement is recorded, and the font
- *  rule (OpenType post.underlinePosition / OS/2.yStrikeoutPosition) is not in
- *  the reference-font-metrics table. */
+ *  §18.4.10) give no geometry and no Excel measurement is recorded. The
+ *  face's own OpenType post.underlinePosition / OS/2.yStrikeoutPosition are
+ *  not observable through Canvas, so every face takes this geometry. */
 function decoYForBaseline(baseline: CanvasTextBaseline, textY: number, rSizePx: number): { underline: number; strike: number } {
   if (baseline === 'middle') return { underline: textY + Math.round(rSizePx * 0.55), strike: textY };
   if (baseline === 'bottom') return { underline: textY + 1, strike: textY - Math.round(rSizePx * 0.35) };
@@ -1782,7 +1668,7 @@ export function drawResolvedRichLine(
     let yShift = 0;
     if (seg.font.vertAlign === 'superscript') yShift = -Math.round(baseSizePx * 0.35);
     else if (seg.font.vertAlign === 'subscript') yShift = Math.round(baseSizePx * 0.10);
-    paintCellText(ctx, seg.text, x, textY + yShift, drawFont, cs);
+    ctx.fillText(seg.text, x, textY + yShift);
     const rSizePx = vMetricPx(drawFont.size, cs);
     if (seg.font.underline || seg.font.strike) {
       const deco = decoYForBaseline(baseline, textY, rSizePx);
@@ -1976,7 +1862,7 @@ function drawHashFill(
     leftPad: padding, paddingX: padding, paddingY: 2,
   });
   ctx.textBaseline = baseline;
-  paintCellText(ctx, painted.paint('#'.repeat(count)), left, textY, painted.font, cs);
+  ctx.fillText(painted.paint('#'.repeat(count)), left, textY);
 }
 
 /**
@@ -2031,7 +1917,7 @@ export function drawWrappedPlainText(
   if (lines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     ctx.textBaseline = baseline;
-    paintCellText(ctx, lines[0], textX, textY, font, cs);
+    ctx.fillText(lines[0], textX, textY);
     return;
   }
 
@@ -2043,7 +1929,7 @@ export function drawWrappedPlainText(
   else startY = cy + cellH - totalTextH - paddingY;
   ctx.textBaseline = 'top';
   for (let li = 0; li < lines.length; li++) {
-    paintCellText(ctx, lines[li], textX, startY + li * lineH, font, cs);
+    ctx.fillText(lines[li], textX, startY + li * lineH);
   }
 }
 
@@ -2138,7 +2024,7 @@ function drawStackedRichRuns(
     const cp = ch.codePointAt(0) ?? 0;
     const vertCapable = verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
     drawStackedVerticalChar(ctx, ch, centerX, charY, charH, vertCapable,
-      (value, x, y) => paintCellText(ctx, value, x, y, font, cs));
+      (value, x, y) => ctx.fillText(value, x, y));
     charY += charH;
   }
 }
@@ -2628,7 +2514,7 @@ function renderQuadrant(
         alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
       });
       ctx.textBaseline = baseline;
-      paintCellText(ctx, painted.text, textX, textY, painted.font, cs);
+      ctx.fillText(painted.text, textX, textY);
     }
     ctx.restore();
   }
@@ -3180,7 +3066,7 @@ function renderQuadrant(
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         const paintStacked = (value: string, x: number, y: number) =>
-          paintCellText(ctx, value, x, y, paintFont, cs);
+          ctx.fillText(value, x, y);
         for (const authored of text) {
           // UAX#50 per-glyph orientation (issue #790): CJK/Latin stay upright,
           // 、。 substitute their vertical form, fullwidth brackets substitute
@@ -3214,7 +3100,7 @@ function renderQuadrant(
         }
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        paintCellText(ctx, paintText, 0, 0, paintFont, cs);
+        ctx.fillText(paintText, 0, 0);
         ctx.restore();
         return;
       }
@@ -3353,14 +3239,14 @@ function renderQuadrant(
           else if (alignV === 'center') { startY = cy + (cellH - totalTextH) / 2; ctx.textBaseline = 'top'; }
           else { startY = cy + cellH - totalTextH - paddingY; ctx.textBaseline = 'top'; }
           for (let li = 0; li < lines.length; li++) {
-            paintCellText(ctx, lines[li], textX, startY + li * lineH + vaYShift, drawFont, cs);
+            ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
           }
         } else {
           const { baseline, textY } = singleLineVerticalAnchor({
             alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY,
           });
           ctx.textBaseline = baseline;
-          paintCellText(ctx, painted.paint(drawText), textX, textY + vaYShift, drawFont, cs);
+          ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
         }
       }
 
@@ -3883,6 +3769,9 @@ export function applyAutoRowHeights(
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
         if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
+        // A whole-sheet sweep: each cell gets a fresh CF pass, so the cached
+        // height uses the same CF result a viewport paint of the cell does.
+        beginCfPass(cfContext);
         const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? []);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
         const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
@@ -4302,7 +4191,7 @@ export function renderViewport(
   cjkFallback?: CjkLang,
 ): void {
   const regionalFormat = opts.regionalFormat ?? resolveRegionalFormat();
-  bindXlsxOfficeFontRoutes(ctx, worksheet, opts.officeFontRoutes, opts.fontSources, opts.symbolFaces);
+  bindXlsxCanvasFonts(ctx, worksheet, opts.installedFontFamilies, opts.fontSources, opts.symbolFaces);
   pinXlsxGridGeometry(worksheet, opts.authoritativeMdw);
   const dpr = opts.dpr ?? 1;
   const cs = opts.cellScale ?? 1;
@@ -4379,6 +4268,7 @@ export function renderViewport(
     hyperlinkMap, commentCells, structuredStyleMap, sparklineMap,
     nonEmptyColsByRow,
   } = getSheetRenderCache(worksheet, styles);
+  beginCfPass(cfContext);
 
   // Merge anchor sizes are cellScale-scaled, so they stay per-frame.
   const mergeAnchorMap = new Map<string, { totalW: number; totalH: number; right: number; bottom: number }>();
@@ -5684,9 +5574,7 @@ export function drawShapeText(
     const px = size * PT_TO_PX * cs * fontScale;
     const family = run.symbolUnicode ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
       : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, run.text,
-        officeRoute(ctx, run.fontFace, run.bold, run.italic),
-        contextSubstitutions(ctx),
-        undefined, contextRegularAlias(ctx, run.fontFace)));
+        contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
     return { font: `${run.italic ? 'italic ' : ''}${run.bold ? 'bold ' : ''}${px}px ${family}`, px };
   };
   // Every text run in its painted form (symbol-encoded faces): measured,
@@ -5717,30 +5605,33 @@ export function drawShapeText(
     return;
   }
 
-  // Excel's natural line box follows each run's font metrics (see
-  // excelDrawingMlLineRatios): Arial 1.150 em, Calibri 1.221 em, Meiryo
-  // 1.95 em, and so on, instead of a flat 1.2 em. A name alone cannot identify
-  // the selected bytes or their geometry. Use the metric box only when every
-  // text run's exact local face has loaded with unambiguous reference metrics.
-  // Otherwise the whole body keeps the ordinary 1.2 em Canvas line box, so one
-  // body never mixes two line-box models.
-  const runLineRatios = new Map<object, ShapeRunLineRatios>();
-  let metricBody = !txt.paragraphs.some((p) => p.runs.some((run) => run.type === 'math'));
-  const routes = officeRoutesByContext.get(ctx);
+  // Excel's natural line box follows each run's face (shapeRunLineRatios,
+  // core excelMeasuredLineRatios): the face's own box, 1.3 × that box for a
+  // face the document records in the Far East class, instead of a flat
+  // 1.2 em. Each broken line uses the metric box when every run stretch it
+  // holds is painted by faces the realm proves (canvasPaintingFaceBox), so the
+  // measured box is theirs; a line holding a stretch painted by a generic or
+  // browser fallback face (or an ambiguous one) keeps the ordinary 1.2 em
+  // Canvas line box, and only that line. A body with an equation keeps the
+  // ordinary model throughout, as equations size themselves by it.
+  const metricBody = !txt.paragraphs.some((p) => p.runs.some((run) => run.type === 'math'))
+    && txt.paragraphs.some((p) => p.runs.some((run) => run.type === 'text'));
+  const installed = installedFamiliesByContext.get(ctx);
   const fontBoxProbe = canvasShapeFontBoxProbe(ctx);
-  for (const paragraph of txt.paragraphs) for (const run of paragraph.runs) {
-    if (!metricBody) break;
-    if (run.type !== 'text') continue;
-    // A symbol piece keeps the line box of its authored run, as converted
-    // cell text keeps its cell font's line metrics (symbolPaintShapeText).
-    const owner = (run as ShapeTextRunPiece).symbolSource ?? run;
-    const ratios = owner.fontFace
-      ? shapeRunLineRatios(owner, routes ? ownValue(routes, shapeOfficeRouteKey(owner)) : undefined, fontBoxProbe)
-      : undefined;
-    if (!ratios) metricBody = false;
-    else runLineRatios.set(run, ratios);
-  }
-  if (!txt.paragraphs.some((p) => p.runs.some((run) => run.type === 'text'))) metricBody = false;
+  const paintingFaces = shapePaintingFaces();
+  // The line box of `text` painted with a run's style. A symbol piece keeps
+  // the line box of its authored run, as converted cell text keeps its cell
+  // font's line metrics (symbolPaintShapeText). When the realm cannot judge
+  // which faces paint, the authored face's box when it is installed.
+  const textLineRatios = (source: ShapeTextRunPiece | undefined, font: string, text: string): ShapeRunLineRatios | undefined => {
+    if (!metricBody || !source) return undefined;
+    const authored = source.symbolSource ?? source;
+    if (!authored.fontFace) return undefined;
+    const painting = source.symbolSource
+      ? canvasPaintingFaceBox(ctx, textFont(authored as ShapeTextRunPiece).font, authored.text, paintingFaces)
+      : canvasPaintingFaceBox(ctx, font, text || ' ', paintingFaces);
+    return shapeRunLineRatios(authored, installed, fontBoxProbe, painting);
+  };
 
   // A laid-out segment: measured text or a rasterized equation. `w` is the
   // advance width (px); math also carries baseline-relative ascent/descent.
@@ -5758,6 +5649,9 @@ export function drawShapeText(
   type Line = {
     segs: Seg[]; align: string; height: number; ascent: number; hasMath: boolean;
     leftInset: number; availW: number; gapBefore: number;
+    /** Sized by Excel's metric line box (one alphabetic baseline at `ascent`),
+     * not the ordinary 1.2 em box. */
+    metric?: boolean;
   };
 
   // Real font ascent for a line's alphabetic baseline (used on lines that mix
@@ -5801,9 +5695,14 @@ export function drawShapeText(
       display?: boolean;
       /** Authored face of a text run, for an empty line's fallback ascent. */
       face?: string;
-      /** Excel's natural line box of a text run, when the body uses it. */
-      ratios?: ShapeRunLineRatios;
+      /** The text run, for its line box (textLineRatios). Not compared when
+       * runs coalesce: runs differing only in it shape as one segment, and
+       * the segment's sources give each stretch its run. */
+      source?: ShapeTextRunPiece;
     };
+    // The line box of one stretch of a broken line, from its own run.
+    const lineRatios = (style: ShapeStyle, text: string): ShapeRunLineRatios | undefined =>
+      textLineRatios(style.source, style.font, text);
     const input: DrawingMlInputRun<ShapeStyle>[] = [];
     let lastTextPt = 0;
     for (const run of p.runs) {
@@ -5825,7 +5724,7 @@ export function drawShapeText(
       const { font, px } = textFont(run);
       input.push({ type: 'text', text: run.text,
         style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
-          ratios: metricBody ? runLineRatios.get(run) : undefined } });
+          source: run as ShapeTextRunPiece } });
     }
     const broken = breakDrawingMlText(input, {
       maxWidth: wrap ? paraW : Infinity,
@@ -5874,17 +5773,17 @@ export function drawShapeText(
     const emptyLineBox = (): { height: number; ascent: number } => {
       const pxSize = fallback?.pxSize ?? DEFAULT_FONT_SIZE * PT_TO_PX * cs;
       const face = fallback?.face;
-      if (fallback?.ratios) {
+      const ratios = fallback ? lineRatios(fallback, ' ') : undefined;
+      if (ratios) {
         return {
-          height: pxSize * (fallback.ratios.ascentRatio + fallback.ratios.descentRatio),
-          ascent: pxSize * fallback.ratios.ascentRatio,
+          height: pxSize * (ratios.ascentRatio + ratios.descentRatio),
+          ascent: pxSize * ratios.ascentRatio,
         };
       }
       return {
         height: pxSize * 1.2,
         ascent: measuredAscent(`${pxSize}px ${contextScoped(ctx, fontStackFor(face, undefined, '',
-          officeRoute(ctx, face), contextSubstitutions(ctx),
-          undefined, contextRegularAlias(ctx, face)))}`, pxSize),
+          contextSubstitutions(ctx), contextRegularAlias(ctx, face)))}`, pxSize),
       };
     };
     const reduction = txt.autoFit === 'norm' ? txt.lnSpcReduction ?? 0 : 0;
@@ -5907,6 +5806,14 @@ export function drawShapeText(
       let metricDescent = 0;
       let hasMath = false;
       let displayMath = false;
+      // A stretch without a metric box puts this line on the ordinary model.
+      let ordinaryLine = false;
+      const addMetric = (style: ShapeStyle, text: string): void => {
+        const ratios = lineRatios(style, text);
+        if (!ratios) { ordinaryLine = true; return; }
+        metricAscent = Math.max(metricAscent, style.pxSize * ratios.ascentRatio);
+        metricDescent = Math.max(metricDescent, style.pxSize * ratios.descentRatio);
+      };
       for (const part of brokenLine.segments) {
         if (part.type === 'tab') {
           segs.push({ kind: 'tab', w: part.width });
@@ -5930,9 +5837,13 @@ export function drawShapeText(
           color: style.color, w: part.width });
         naturalHeight = Math.max(naturalHeight, style.pxSize * 1.2);
         ascent = Math.max(ascent, measuredAscent(style.font, style.pxSize));
-        if (style.ratios) {
-          metricAscent = Math.max(metricAscent, style.pxSize * style.ratios.ascentRatio);
-          metricDescent = Math.max(metricDescent, style.pxSize * style.ratios.descentRatio);
+        // Coalesced runs share the paint font; each stretch is sized by its
+        // own run (its authored face's Far East class, say).
+        if (metricBody) {
+          for (const source of part.sources ?? [{ run: -1, start: 0, end: part.text.length }]) {
+            const item = input[source.run];
+            addMetric(item?.type === 'text' ? item.style : style, part.text.slice(source.start, source.end));
+          }
         }
         noteText(style);
       }
@@ -5948,14 +5859,14 @@ export function drawShapeText(
         if (item.type !== 'text') continue;
         naturalHeight = Math.max(naturalHeight, item.style.pxSize * 1.2);
         ascent = Math.max(ascent, measuredAscent(item.style.font, item.style.pxSize));
-        if (item.style.ratios) {
-          metricAscent = Math.max(metricAscent, item.style.pxSize * item.style.ratios.ascentRatio);
-          metricDescent = Math.max(metricDescent, item.style.pxSize * item.style.ratios.descentRatio);
-        }
+        // It paints nothing here: the face that paints a space (the first
+        // face of its stack) sizes it.
+        if (metricBody) addMetric(item.style, ' ');
         noteText(item.style);
       }
       let height: number;
-      if (metricBody) {
+      const metric = metricBody && !ordinaryLine;
+      if (metric) {
         // Office shares one baseline across the runs of a line and unions their
         // ascents and descents (#1604 controls: Arial+Meiryo, Arial+MS Gothic,
         // 11+40 pt runs in one line).
@@ -5975,7 +5886,7 @@ export function drawShapeText(
       // equation in the paragraph is display math.
       const isDisplayMath = displayMath;
       lines.push({
-        segs, align, height, ascent, hasMath,
+        segs, align, height, ascent, hasMath, metric,
         leftInset: isDisplayMath ? marLpx : marLpx + (index === 0 ? firstLineIndent : 0),
         availW: isDisplayMath ? paraW : paraW - (index === 0 ? firstLineIndent : 0),
         gapBefore: 0,
@@ -6066,7 +5977,7 @@ export function drawShapeText(
           ctx.drawImage(img, penX, baseline - seg.ascent, seg.w, seg.ascent + seg.descent);
         }
       });
-    } else if (metricBody) {
+    } else if (line.metric) {
       // Excel's metric line box: one alphabetic baseline at the line ascent.
       ctx.textBaseline = 'alphabetic';
       const baseline = lineTop + line.ascent;
@@ -7014,7 +6925,7 @@ export function drawSlicerFrame(
   }
   ctx.fillStyle = style?.header?.fontColor ?? SLICER_HEADER_FG;
   ctx.font = slicerFont(ctx, style?.header, SLICER_HEADER_FONT, cs, caption, cjkFallback);
-  const captionPaint = slicerSymbolPaint(ctx, style?.header, cs, caption);
+  const captionPaint = slicerSymbolPaint(ctx, style?.header, SLICER_HEADER_FONT, cs, caption);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const headerPad = 6 * cs;
@@ -7071,7 +6982,7 @@ export function drawSlicerFrame(
       }
     }
     ctx.font = slicerFont(ctx, itemStyle, SLICER_ITEM_FONT, cs, item.name, cjkFallback);
-    const itemPaint = slicerSymbolPaint(ctx, itemStyle, cs, item.name);
+    const itemPaint = slicerSymbolPaint(ctx, itemStyle, SLICER_ITEM_FONT, cs, item.name);
     ctx.fillStyle = itemStyle?.fontColor ??
       (selected ? SLICER_ITEM_SEL_FG : SLICER_ITEM_OFF_FG);
     drawClippedText(ctx, item.name, listX + itemPad, iy + itemH / 2 + 1, listW - 2 * itemPad, itemPaint);
@@ -7110,7 +7021,8 @@ interface SlicerPaint {
 }
 
 function slicerSymbolPaint(
-  ctx: CanvasRenderingContext2D, style: SlicerElementStyle | undefined, cs: number, text: string,
+  ctx: CanvasRenderingContext2D, style: SlicerElementStyle | undefined,
+  fallback: typeof SLICER_HEADER_FONT | typeof SLICER_ITEM_FONT, cs: number, text: string,
 ): SlicerPaint {
   const kept = ctx.font;
   // The face the label paints with (slicerFont): the authored one, or with
@@ -7120,8 +7032,8 @@ function slicerSymbolPaint(
     return { paint: (value) => value, segments: [{ authored: text, font: kept }] };
   }
   const painted = symbolPaint(symbolOracle(ctx), text, family, kept,
-    () => slicerFont(ctx, { ...style, fontSize: 24 }, SLICER_ITEM_FONT, 1, '', undefined, true));
-  const unicode = slicerFont(ctx, style, SLICER_ITEM_FONT, cs, text, undefined, true);
+    () => slicerFont(ctx, { ...style, fontSize: 24 }, fallback, 1, '', undefined, true));
+  const unicode = slicerFont(ctx, style, fallback, cs, text, undefined, true);
   return {
     paint: painted.paint,
     segments: painted.segments.map((segment) => ({ authored: segment.authored, font: segment.unicode ? unicode : kept })),

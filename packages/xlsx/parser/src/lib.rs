@@ -33,9 +33,9 @@ use shared_formula::{DefinedColumns, SharedFormulaCell};
 
 mod worksheet_reference;
 use worksheet_reference::{
-    extend_lookup_transactionally, resolve_worksheet_reference, ReferenceIndexLimit,
-    ReferencedCellValue, WorksheetCellLookup, WorksheetCellLookupBuilder,
-    WorksheetReferenceSession,
+    extend_lookup_transactionally, resolve_worksheet_reference, rows_index_growth,
+    ReferenceIndexLimit, ReferencedCellValue, ReusableReferenceSources, WorksheetCellLookup,
+    WorksheetCellLookupBuilder, WorksheetReferenceSession,
 };
 #[cfg(test)]
 use worksheet_reference::{extract_reference_cells, MAX_REFERENCE_CELLS};
@@ -815,7 +815,7 @@ fn finalize_projected_sheet(
         current_lookup,
         None,
     )
-    .map(|(worksheet, _)| worksheet)
+    .map(|(worksheet, _, _)| worksheet)
 }
 
 /// The cell-independent parts of a worksheet that the cursor preview has
@@ -825,7 +825,9 @@ fn finalize_projected_sheet(
 /// comment, table, slicer and pivot parts a second time. Charts and
 /// sparklines resolve cell references and are rebuilt with the complete
 /// current-sheet lookup, except that a drawing without any graphic frame
-/// yields no chart for any lookup.
+/// yields no chart for any lookup. Their other-sheet indexes and chart
+/// source-style answers do not depend on the current sheet, so the rebuild
+/// reuses them instead of parsing every source sheet a second time (#2138).
 struct FinalizedSheetParts {
     hyperlink_rids: HyperlinkRids,
     sheet_shell_xml: String,
@@ -839,6 +841,7 @@ struct FinalizedSheetParts {
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
     charts_without_frames: Option<Vec<ChartAnchor>>,
+    reference_sources: ReusableReferenceSources,
 }
 
 impl FinalizedSheetParts {
@@ -849,6 +852,7 @@ impl FinalizedSheetParts {
         hyperlink_rids: HyperlinkRids,
         sheet_shell_xml: String,
         saw_chart_frame: bool,
+        reference_sources: ReusableReferenceSources,
     ) -> Self {
         Self {
             hyperlink_rids,
@@ -864,12 +868,14 @@ impl FinalizedSheetParts {
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
             charts_without_frames: (!saw_chart_frame)
                 .then(|| std::mem::take(&mut worksheet.charts)),
+            reference_sources,
         }
     }
 }
 
 /// Finalize a projected sheet, reusing `reuse` when it was finalized from the
-/// same sheet shell. Also returns whether the chart loader saw a graphic frame.
+/// same sheet shell. Also returns whether the chart loader saw a graphic frame
+/// and the reference sources a later finalization of this sheet may reuse.
 #[allow(clippy::too_many_arguments)]
 fn finalize_projected_sheet_reusing(
     archive: &mut XlsxZip,
@@ -880,7 +886,7 @@ fn finalize_projected_sheet_reusing(
     parsed: (Worksheet, HyperlinkRids, String),
     current_lookup: CurrentSheetLookup,
     reuse: Option<FinalizedSheetParts>,
-) -> Result<(Worksheet, bool), String> {
+) -> Result<(Worksheet, bool, ReusableReferenceSources), String> {
     let wb_doc = parse_guarded(&shared.workbook_xml).map_err(|e| e.to_string())?;
     let rels_doc = parse_guarded(&shared.rels_xml).map_err(|e| e.to_string())?;
     let theme_colors = shared.theme_colors.as_ref();
@@ -895,6 +901,9 @@ fn finalize_projected_sheet_reusing(
         .as_ref()
         .is_none_or(|parts| parts.charts_without_frames.is_none());
     let mut reference_session = WorksheetReferenceSession::default();
+    if let Some(parts) = reuse.as_mut() {
+        reference_session.adopt_reusable_sources(std::mem::take(&mut parts.reference_sources));
+    }
     let materialized_rows = match current_lookup {
         CurrentSheetLookup::BuildFromMaterializedRows => Some(ws.rows.as_slice()),
         CurrentSheetLookup::Seed(lookup) => {
@@ -1006,7 +1015,8 @@ fn finalize_projected_sheet_reusing(
     // (ECMA-376 §18.2.28 / §18.17.4.1).
     ws.date1904 = shared.date1904;
 
-    Ok((ws, saw_chart_frame))
+    let reference_sources = reference_session.take_reusable_sources(name);
+    Ok((ws, saw_chart_frame, reference_sources))
 }
 
 fn parse_xlsx_inner_with(
@@ -4168,6 +4178,16 @@ struct ActiveWorksheetCursor {
     reference_index_failure: Option<ReferenceIndexLimit>,
 }
 
+impl ActiveWorksheetCursor {
+    /// The terminal product is prepared. Whatever the preview left for the
+    /// terminal finalization (including retained source indexes) is no
+    /// longer needed while the product awaits acknowledgement.
+    fn prepare_terminal(&mut self) {
+        self.source = ActiveWorksheetSource::Prepared;
+        self.preview_parts = None;
+    }
+}
+
 fn serialize_cursor_preview(
     worksheet: Option<&Worksheet>,
     reason: Option<&'static str>,
@@ -4253,7 +4273,7 @@ fn build_cursor_preview(
             .map(|bytes| (bytes, None));
     }
     let (hyperlink_rids, sheet_shell_xml) = (parsed.1.clone(), parsed.2.clone());
-    let (mut worksheet, saw_chart_frame) = finalize_projected_sheet_reusing(
+    let (mut worksheet, saw_chart_frame, reference_sources) = finalize_projected_sheet_reusing(
         zip,
         shared,
         sheet_index,
@@ -4270,6 +4290,7 @@ fn build_cursor_preview(
         hyperlink_rids,
         sheet_shell_xml,
         saw_chart_frame,
+        reference_sources,
     );
     Ok((bytes, Some(parts)))
 }
@@ -4636,7 +4657,7 @@ impl XlsxArchive {
             self.active_worksheet
                 .as_mut()
                 .expect("cursor checked above")
-                .source = ActiveWorksheetSource::Prepared;
+                .prepare_terminal();
             self.last_cursor_pull_terminal = true;
             self.terminal_awaiting_ack = true;
             return Ok(bytes);
@@ -4697,6 +4718,14 @@ impl XlsxArchive {
                     .active_worksheet
                     .as_mut()
                     .expect("cursor checked above");
+                if let Some(parts) = active.preview_parts.as_mut() {
+                    if parts.reference_sources.retains_indexes() {
+                        parts.reference_sources.reserve_for_current_index(
+                            active.reference_index.as_ref(),
+                            rows_index_growth(&rows, shared_strings.as_ref()),
+                        );
+                    }
+                }
                 if let Some(failure) = extend_lookup_transactionally(
                     &mut active.reference_index,
                     &rows,
@@ -4730,6 +4759,17 @@ impl XlsxArchive {
                     let current_index = if let Some(failure) = active.reference_index_failure {
                         CurrentSheetLookup::LimitExceeded(failure)
                     } else if let Some(mut builder) = active.reference_index.take() {
+                        if let Some(parts) = active.preview_parts.as_mut() {
+                            let hidden_columns = parsed
+                                .0
+                                .col_hidden
+                                .values()
+                                .filter(|hidden| **hidden)
+                                .count();
+                            parts
+                                .reference_sources
+                                .reserve_for_current_index(Some(&builder), (hidden_columns, 0));
+                        }
                         if builder.mark_hidden_columns(&parsed.0.col_hidden).is_none() {
                             CurrentSheetLookup::LimitExceeded(
                                 builder
@@ -4743,7 +4783,7 @@ impl XlsxArchive {
                         CurrentSheetLookup::Seed(None)
                     };
                     let zip = &mut self.archive;
-                    let (worksheet, _) = finalize_projected_sheet_reusing(
+                    let (worksheet, _, _) = finalize_projected_sheet_reusing(
                         zip,
                         shared,
                         active.sheet_index,
@@ -4786,7 +4826,7 @@ impl XlsxArchive {
                 self.active_worksheet
                     .as_mut()
                     .expect("cursor checked above")
-                    .source = ActiveWorksheetSource::Prepared;
+                    .prepare_terminal();
                 self.last_cursor_pull_terminal = true;
                 self.terminal_awaiting_ack = true;
                 Ok(bytes)
@@ -4812,7 +4852,7 @@ impl XlsxArchive {
                 self.active_worksheet
                     .as_mut()
                     .expect("cursor checked above")
-                    .source = ActiveWorksheetSource::Prepared;
+                    .prepare_terminal();
                 self.last_cursor_pull_terminal = true;
                 self.terminal_awaiting_ack = true;
                 Ok(bytes)
@@ -9321,6 +9361,32 @@ mod rb7_partial_degradation_tests {
         assert_eq!(
             model["charts"][0]["chart"]["series"][0]["values"],
             serde_json::json!([30.0, 40.0])
+        );
+    }
+
+    /// #2138: the cursor's preview and terminal both build the sheet's
+    /// charts. The terminal reuses the preview's index of another source
+    /// sheet instead of parsing that part again, with the same model: the
+    /// hidden source row still reaches the cached series.
+    #[test]
+    fn wasm_cursor_terminal_reuses_the_preview_source_index() {
+        let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData/><drawing r:id="rDrawing"/></worksheet>"#;
+        let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>1</v></c></row><row r="2" hidden="1"><c r="A2" s="1"><v>2</v></c></row><row r="3"><c r="A3" s="1"><v>3</v></c></row></sheetData></worksheet>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>Data!$A$1:$A$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="1"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>"#;
+        let data_bytes = build_chart_workbook(sheet, chart, Some(data));
+        let before = crate::worksheet_reference::package_index_parses();
+        let streamed = drain_cursor_model(data_bytes.clone());
+        assert_eq!(
+            crate::worksheet_reference::package_index_parses(),
+            before + 1
+        );
+        let legacy: serde_json::Value =
+            serde_json::from_str(&parse_sheet_native(&data_bytes, 0, "Sheet1").unwrap()).unwrap();
+        assert_eq!(streamed, legacy);
+        let series = &streamed["charts"][0]["chart"]["series"][0];
+        assert_eq!(
+            series["sourceHidden"],
+            serde_json::json!([false, true, false])
         );
     }
 

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { buildSegments, type LayoutTextSeg } from './line-layout.js';
-import { nativeRouteMetricKey } from './layout/font-service.js';
+import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.js';
+import { documentFarEastFamilies } from './layout/production-services.js';
+import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
+import { layoutSourceStore } from './layout-source-model-adapter.js';
+import { measuredMetricForAuthoredClass, projectedResourceMetric } from './line-breaker/font-metrics.js';
+import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
+import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { DocRun, DocxDocumentModel } from './types.js';
 
 function run(text: string, fields: Partial<Record<string, unknown>> = {}): DocRun {
@@ -45,5 +51,338 @@ describe('native route enumeration', () => {
     // Regional lists (zh-CN, ja-JP, the kr fallback) and three tuples occur.
     expect(requested.size).toBeGreaterThanOrEqual(5);
     for (const key of requested) expect(enumerated).toContain(key);
+  });
+});
+
+describe('native route enumeration of mixed-script text', () => {
+  const empty = { default: null, first: null, even: null };
+  const modelOf = (texts: string[]) => ({
+    section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
+    body: [{ type: 'paragraph', runs: texts.map((text) => run(text)), defaultFontFamily: 'Absent Serif 1843' }],
+    headers: empty, footers: empty,
+    // No class: the sans-serif stack, which has library faces for every script.
+    fontFamilyClasses: {},
+  }) as unknown as DocxDocumentModel;
+  const keysOf = (model: DocxDocumentModel) => nativeRouteLineRequests(model, model, {})
+    .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style));
+
+  it('requests the combined fallback list of a text with two complex scripts', () => {
+    const text = 'مرحبا สวัสดี';
+    const model = modelOf([text]);
+    const layoutServices = createLayoutServices(model, {});
+    const keys = keysOf(model);
+    for (const slot of ['ascii', 'complexScript'] as const) {
+      const resolved = layoutServices.text.resolve({ text, fonts: { ascii: 'Absent Serif 1843',
+        complexScript: 'Absent Serif 1843' }, slot, weight: 400, style: 'normal' });
+      expect(resolved.source).toBe('native');
+      if (resolved.source !== 'native') continue;
+      expect(keys).toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+      // The single-script probes alone never produce this list.
+      const single = keysOf(modelOf(['مرحبا']));
+      expect(single).not.toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+    }
+  });
+
+  // The lists layout really looks up for these runs: every native text
+  // segment's route, taken from the production segment builder.
+  const layoutKeys = (runs: DocRun[], options: { cjkFallback?: 'kr' } = {}) => {
+    const model = modelOf([]);
+    (model.body[0] as { runs: DocRun[] }).runs = runs;
+    const layoutServices = createLayoutServices(model, options);
+    const requested = new Set<string>();
+    for (const segment of buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices })) {
+      const text = segment as LayoutTextSeg;
+      if (text.fontSource !== 'native' || !text.fontRoute) continue;
+      requested.add(nativeRouteMetricKey(text.fontRoute.familyList, text.bold ? 700 : 400,
+        text.italic ? 'italic' : 'normal'));
+    }
+    const enumerated = new Set(nativeRouteLineRequests(model, model, options)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    return { requested, enumerated };
+  };
+
+  it('requests the list layout looks up for adjacent runs of one sequence', () => {
+    for (const runs of [
+      [run('مرحبا '), run('สวัสดี')],
+      // A language-only seam is no sequence boundary.
+      [run('مرحبا ', { lang: 'ar-SA' }), run('สวัสดี', { lang: 'th-TH' })],
+      [run('مرحبا '), run('hello '), run('שלום '), run('สวัสดี')],
+    ]) {
+      const { requested, enumerated } = layoutKeys(runs);
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) expect(enumerated).toContain(key);
+    }
+    // The cross-run list is one the single-run probes alone never produce.
+    const joined = layoutKeys([run('مرحبا '), run('สวัสดี')]).requested;
+    const alone = layoutKeys([run('مرحبا ')]).enumerated;
+    expect([...joined].some((key) => !alone.has(key))).toBe(true);
+  });
+
+  it('requests the list of a fragment with its own Han presence and the sequence scripts', () => {
+    for (const runs of [
+      [run('漢 مرحبا สวัสดี')],
+      [run('漢 '), run('مرحبا '), run('สวัสดี')],
+      [run('مرحبا 漢 '), run('สวัสดี')],
+    ]) {
+      const { requested, enumerated } = layoutKeys(runs, { cjkFallback: 'kr' });
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) expect(enumerated).toContain(key);
+    }
+  });
+
+  it('keeps language probes apart from mixed-script probes of the same face', () => {
+    // A language tag that spells a mixed-script key must not stand for it.
+    const arabicHebrew = run('ب א', { langEastAsia: 'ja-JP' });
+    const han = run('漢', { langEastAsia: '3:0' });
+    const model = modelOf([]);
+    const paragraph = (runs: DocRun[], defaultFontFamily: string) => ({ type: 'paragraph', runs, defaultFontFamily });
+    (model as { body: unknown[] }).body = [paragraph([arabicHebrew], 'Absent Other 1843'), paragraph([han], 'Absent Other 1843')];
+    const options = { cjkFallback: 'kr' as const };
+    const layoutServices = createLayoutServices(model, options);
+    const enumerated = new Set(nativeRouteLineRequests(model, model, options)
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    const requested = new Set<string>();
+    for (const segment of buildSegments([han], { pageIndex: 0, totalPages: 1, layoutServices })) {
+      const text = segment as LayoutTextSeg;
+      if (text.fontSource !== 'native' || !text.fontRoute) continue;
+      requested.add(nativeRouteMetricKey(text.fontRoute.familyList, 400, 'normal'));
+    }
+    expect(requested.size).toBeGreaterThan(0);
+    for (const key of requested) expect(enumerated).toContain(key);
+  });
+
+  it('joins the runs of a sequence whose complex-script usages interleave', () => {
+    const cs = { cs: true, fontFamilyCs: 'Absent CS 1843' };
+    const { requested, enumerated } = layoutKeys([run('مرحبا ', cs), run('สวัสดี', cs)]);
+    expect(requested.size).toBeGreaterThan(0);
+    for (const key of requested) expect(enumerated).toContain(key);
+  });
+
+  it('requests the same lists for any single-script document', () => {
+    const latin = new Set(keysOf(modelOf(['Latin text'])));
+    for (const text of ['مرحبا', 'สวัสดี', 'שלום', '漢字']) {
+      expect(new Set(keysOf(modelOf([text])))).toEqual(latin);
+    }
+  });
+});
+
+const EMPTY_STORIES = { default: null, first: null, even: null };
+
+function documentWith(runs: DocRun[], fonts: Readonly<{
+  codePages?: Record<string, string>; charsets?: Record<string, string>;
+}> = {}): DocxDocumentModel {
+  return {
+    section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+      marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
+    body: [{ type: 'paragraph', runs, defaultFontFamily: 'Absent Serif 1843' }],
+    headers: EMPTY_STORIES, footers: EMPTY_STORIES,
+    fontFamilyClasses: { 'Absent Serif 1843': 'roman', 'Absent Mincho 1843': 'roman' },
+    ...(fonts.codePages ? { fontFamilyCodePages: fonts.codePages } : {}),
+    ...(fonts.charsets ? { fontFamilyCharsets: fonts.charsets } : {}),
+  } as unknown as DocxDocumentModel;
+}
+
+/** A Canvas whose every scalar advances half an em, at any size. */
+function halfEmContext(): CanvasRenderingContext2D {
+  const ctx = {
+    font: '10px serif', letterSpacing: '0px', fontKerning: 'auto',
+    measureText(text: string) {
+      const px = Number.parseFloat(/([\d.]+)px/.exec(ctx.font)?.[1] ?? '10');
+      return { width: [...text].length * px / 2,
+        actualBoundingBoxAscent: px * 0.8, actualBoundingBoxDescent: px * 0.2,
+        fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 } as TextMetrics;
+    },
+  };
+  return ctx as unknown as CanvasRenderingContext2D;
+}
+
+/** A measured native route line: a Canvas font box 0.8/0.2 em with 0.1 em
+ * CSS normal-line leading, as admitDocxNativeRouteLines records it. */
+const MEASURED: ResolvedFontMetric = Object.freeze({
+  family: 'Painting Face', requestedFamily: 'Painting Face', weight: 400, style: 'normal',
+  requiresGlyphCoverage: true, nativeRoutePrimaryFamily: '"Painting Face"',
+  lineHeightRatio: 1.1, designAscentRatio: 0.9, designDescentRatio: 0.2, lineGapRatio: 0.1,
+  normalAscentRatio: 0.8, normalDescentRatio: 0.2, normalLineGapRatio: 0.1,
+});
+
+describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
+  it("sizes every native route from the face that paints it, in the authored face's Office class", () => {
+    // The class is the authored face's own document record: w:sig@csb0 bits
+    // 17-20, else the w:charset; a zero csb0 records nothing.
+    const source = layoutSourceStore(documentWith([run('x')], {
+      codePages: { 'Absent Mincho 1843': '00020000', 'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000' },
+      charsets: { 'Absent Gothic 1843': '80', 'Zero Sig 1843': '86', 'Absent Serif 1843': '80' },
+    }));
+    expect(documentFarEastFamilies(source)).toEqual(['absent gothic 1843', 'absent mincho 1843', 'zero sig 1843']);
+
+    // The resolver marks a native resolution of such a face, whatever paints.
+    const resolver = createFontResolver([], { farEastFamilies: ['Absent Mincho 1843'] });
+    expect(resolver.resolve({ requestedFamily: 'Absent Mincho 1843' }).authoredFarEast).toBe(true);
+    expect(resolver.resolve({ requestedFamily: 'Absent Serif 1843' }).authoredFarEast).toBeUndefined();
+
+    // Word gives a Far East face 1.3 x its box, the added leading split
+    // evenly: here over the measured font box 0.8 + 0.2 em.
+    const farEast = measuredMetricForAuthoredClass(MEASURED, true);
+    expect(farEast.farEastCodePage).toBe(true);
+    expect(farEast.lineHeightRatio).toBeCloseTo(1.3, 12);
+    expect(farEast.designAscentRatio).toBeCloseTo(0.95, 12);
+    expect(farEast.designDescentRatio).toBeCloseTo(0.35, 12);
+    // Any other face keeps the painting face's normal line.
+    expect(measuredMetricForAuthoredClass(MEASURED, false)).toMatchObject({
+      farEastCodePage: false, lineHeightRatio: 1.1, designAscentRatio: 0.9, designDescentRatio: 0.2,
+    });
+    // A metric that carries its own class (parsed tables) is unchanged.
+    const parsed = { ...MEASURED, farEastCodePage: false };
+    expect(measuredMetricForAuthoredClass(parsed, true)).toBe(parsed);
+    // A producer that lays out every face by its own box (plain) never takes
+    // the Far East projection.
+    expect(projectedResourceMetric(farEast, 'plain')).toMatchObject({
+      lineHeightRatio: 1.1, designAscentRatio: 0.9, designDescentRatio: 0.2,
+    });
+  });
+
+  it('floors Latin interword space at the measured average width of the face that paints', () => {
+    const model = documentWith([run('two words')]);
+    const layoutServices = createLayoutServices(model, { measureContext: halfEmContext() });
+    const font = layoutServices.text.resolve({ fonts: { ascii: 'Absent Serif 1843' }, slot: 'ascii',
+      weight: 400, style: 'normal' });
+    // No parsed OS/2 table: the measured, frequency-weighted xAvg.
+    expect(layoutServices.text.averageCharWidthRatio?.(font)).toBeCloseTo(0.5, 9);
+    const segments = buildSegments([run('two words')], {
+      pageIndex: 0, totalPages: 1, layoutServices, characterSpacingControl: 'compressPunctuation',
+      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: 'always' },
+    });
+    const text = segments.find((segment) => 'text' in segment) as LayoutTextSeg | undefined;
+    expect(text?.latinSpaceAverageWidthRatio).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe('native route enumeration across sequence seams (#2499)', () => {
+  const empty = { default: null, first: null, even: null };
+  const field = (fieldType: string, instruction: string, fallbackText: string): DocRun => ({
+    type: 'field', fieldType, instruction, fallbackText, fontFamily: 'Absent Serif 1843', fontSize: 11,
+    bold: false, italic: false, underline: false, strikethrough: false, color: null, background: null,
+    vertAlign: null,
+  } as unknown as DocRun);
+  const deleted = { revision: { kind: 'deletion', author: 'A', id: '1' } };
+  // Layout's lists for these runs in every environment given, against the
+  // enumeration of the one document (whose sections name `formats`).
+  const covered = (runs: DocRun[], environments: Array<Record<string, unknown>>, formats: string[] = []) => {
+    const model = {
+      section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
+        marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36,
+        ...(formats[0] ? { pageNumType: { fmt: formats[0] } } : {}) },
+      body: [
+        ...formats.slice(1).map((fmt) => ({ type: 'sectionBreak', pageNumType: { fmt } })),
+        { type: 'paragraph', runs, defaultFontFamily: 'Absent Serif 1843' },
+      ],
+      headers: empty, footers: empty, fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const layoutServices = createLayoutServices(model, {});
+    const enumerated = new Set(nativeRouteLineRequests(model, model, {})
+      .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style)));
+    const missing = new Set<string>();
+    for (const environment of environments) {
+      const requested = new Set<string>();
+      for (const segment of buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices, ...environment })) {
+        const text = segment as LayoutTextSeg;
+        if (text.fontSource !== 'native' || !text.fontRoute) continue;
+        requested.add(nativeRouteMetricKey(text.fontRoute.familyList, text.bold ? 700 : 400,
+          text.italic ? 'italic' : 'normal'));
+      }
+      // Every environment lays out native text.
+      expect(requested.size).toBeGreaterThan(0);
+      for (const key of requested) if (!enumerated.has(key)) missing.add(key);
+    }
+    return [...missing];
+  };
+  const views = [{}, { showTrackedChanges: true }];
+
+  it('joins a sequence across a run the final view omits', () => {
+    for (const kind of ['deletion', 'moveFrom']) {
+      const revision = { revision: { ...deleted.revision, kind } };
+      expect(covered([run('مرحبا '), run('שלום ', revision), run('สวัสดี')], views)).toEqual([]);
+      // A deleted run of another face, and a deleted anchor (a boundary in
+      // the markup view).
+      expect(covered([run('مرحبا '), run('שלום ', { ...revision, fontFamily: 'Absent Other 1843' }),
+        run('สวัสดี')], views)).toEqual([]);
+      // Adjacent omitted runs of one markup formatting join in the markup view.
+      expect(covered([run('hello '), run('مرحبا ', revision), run('สวัสดี', revision), run(' world')], views))
+        .toEqual([]);
+      expect(covered([run('مرحبا '), { type: 'anchorHost', fontFamily: 'Absent Serif 1843', ...revision } as unknown as DocRun,
+        run('สวัสดี')], views)).toEqual([]);
+    }
+    expect(covered([run('مرحبا '), field('page', 'PAGE', '1'), run('สวัสดี')].map((r, i) =>
+      i === 1 ? { ...r, ...deleted } as unknown as DocRun : r), views.map((view) => ({ ...view, pageNumberFormat: 'hebrew1' })), ['hebrew1'])).toEqual([]);
+  });
+
+  it('joins a sequence across an unselected optional hyphen and an empty run', () => {
+    expect(covered([run('مرحبا'), run('', { optionalHyphen: true }), run('สวัสดี')], views)).toEqual([]);
+    expect(covered([run('مرحبا '), run(''), run('สวัสดี')], views)).toEqual([]);
+    expect(covered([run('مرحبا '), field('other', 'REF x', ''), run('สวัสดี')], views)).toEqual([]);
+  });
+
+  it('probes the scripts of a generated PAGE or NUMPAGES result', () => {
+    const pages = (format: string) => [{ pageNumberFormat: format }, { pageNumberFormat: format, displayPageNumber: 0 }];
+    // The section format, and the field's own switch, select the script.
+    for (const format of ['hebrew1', 'thaiNumbers', 'hindiNumbers', 'arabicAbjad', 'chineseCounting', 'decimal']) {
+      expect(covered([run('مرحبا '), field('page', 'PAGE', '1'), run(' สวัสดี')], pages(format),
+        ['decimal', format])).toEqual([]);
+    }
+    expect(covered([run('مرحبا '), field('page', 'PAGE \\* HEBREW1', '1'), run(' สวัสดี')], pages('decimal')))
+      .toEqual([]);
+    expect(covered([run('مرحبا '), field('numPages', 'NUMPAGES \\* THAIARABIC', '1'), run(' שלום')],
+      [{ totalPages: 3 }])).toEqual([]);
+    // The cached result is never displayed: its script does not join.
+    expect(covered([run('مرحبا '), field('page', 'PAGE', 'א'), run(' สวัสดี')], pages('decimal')))
+      .toEqual([]);
+  });
+
+  it('shows in a page number of any value only scripts the number one shows', () => {
+    // native-route-line-metrics.ts pageNumberScripts: every ST_NumberFormat
+    // the core converter renders, and an unknown one (decimal).
+    const formats = ['decimal', 'upperRoman', 'lowerRoman', 'upperLetter', 'lowerLetter', 'decimalFullWidth',
+      'decimalHalfWidth', 'decimalZero', 'thaiNumbers', 'hindiNumbers', 'ideographDigital',
+      'japaneseDigitalTenThousand', 'koreanDigital', 'koreanDigital2', 'taiwaneseDigital', 'chineseCounting',
+      'taiwaneseCounting', 'chineseCountingThousand', 'chineseLegalSimplified', 'japaneseCounting',
+      'japaneseLegal', 'koreanCounting', 'koreanLegal', 'taiwaneseCountingThousand', 'ideographLegalTraditional',
+      'arabicAlpha', 'arabicAbjad', 'russianLower', 'russianUpper', 'thaiLetters', 'chosung', 'ganada',
+      'chicago', 'hindiVowels', 'hindiConsonants', 'decimalEnclosedCircle', 'decimalEnclosedCircleChinese',
+      'aiueoFullWidth', 'aiueo', 'hebrew1', 'hebrew2', 'hex', 'numberInDash', 'none', 'cardinalText',
+      'ordinalText', 'ordinal', 'unknownFormat'];
+    const values = [...Array.from({ length: 3001 }, (_, n) => n - 1),
+      ...Array.from({ length: 10 }, (_, k) => [10 ** k - 1, 10 ** k, 10 ** k + 1]).flat(), 2147483647];
+    for (const format of formats) {
+      const one = formatOrdinalNumber(1, format);
+      const scripts = new Set(fallbackScriptsOf(one));
+      for (const n of values) {
+        let text: string;
+        try {
+          text = formatOrdinalNumber(n, format);
+        } catch (error) {
+          // Only the converter's output budget declines a value.
+          expect(error, `${format} ${n}`).toBeInstanceOf(RangeError);
+          continue;
+        }
+        expect(fallbackScriptsOf(text).filter((script) => !scripts.has(script)), `${format} ${n}`).toEqual([]);
+        if (containsHanScript(text)) expect(containsHanScript(one), `${format} ${n}`).toBe(true);
+      }
+    }
+  });
+
+  it('probes the scripts of a generated DATE or TIME result', () => {
+    const now = [{ currentDateMs: Date.UTC(2026, 0, 2) }];
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "yyyy \'שנה\'"', '2020'), run(' สวัสดี')], now))
+      .toEqual([]);
+    expect(covered([run('مرحبا '), field('time', 'TIME \\@ "H:mm"', 'א'), run(' สวัสดี')], now)).toEqual([]);
+    // An unsupported picture keeps the cached result.
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "ggg"', 'שנה'), run(' สวัสดี')], now)).toEqual([]);
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ ""', 'שנה'), run(' สวัสดี')], now)).toEqual([]);
+    // Supported and declined pictures whose literals and cache differ.
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "yyyy \'ก\'"', 'שנה'), run(' हिन्दी')], now))
+      .toEqual([]);
+    expect(covered([run('مرحبا '), field('date', 'DATE \\@ "ggg \'ก\'"', 'שנה'), run(' हिन्दी')], now))
+      .toEqual([]);
   });
 });

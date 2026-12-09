@@ -16,9 +16,7 @@ Rerun one when its input changes, then commit the regenerated output with it.
 | `generate-ooxml-resource-policy.mjs` | `packages/core/src/worker/resource-policy.generated.ts` and `packages/ooxml-common/src/resource-policy.generated.rs` from `packages/ooxml-common/resource-policy.json` | `pnpm generate:resource-policy` (CI runs `pnpm check:resource-policy`) |
 | `generate-spreadsheet-style-presets.mjs` | `packages/ooxml-common/src/spreadsheet_style_presets.generated.rs` from ECMA-376 Annex G `presetTableStyles.xml` | `node scripts/generate-spreadsheet-style-presets.mjs <presetTableStyles.xml>` |
 | `generate-region-map-asset.mjs` | `packages/core/src/chart/region-map-natural-earth.generated.ts` from Natural Earth GeoJSON | `node scripts/generate-region-map-asset.mjs <geojson> [output]` |
-| `generate-font-reference-metrics.py` | `packages/core/src/fonts/reference-font-metrics-data.json` and `reference-font-metrics-provenance.json` from the fonts installed with Office and macOS | `uv run --no-project --with fonttools==4.67.0 python scripts/generate-font-reference-metrics.py` (test: `pnpm test:python`) |
 | `generate-font-demand-inert-ranges.py` | `packages/core/src/fonts/inert-scalar-ranges.ts` from Unicode 17 `UnicodeData.txt` | `python3 scripts/generate-font-demand-inert-ranges.py --unicode-data <UnicodeData.txt>` (`--check` to verify) |
-| `generate-pptx-east-asian-defaults.py` | `packages/pptx/src/east-asian-default-coverage.ts` from PowerPoint's bundled East Asian fonts | `uv run --with fonttools python scripts/generate-pptx-east-asian-defaults.py` |
 | `generate-fixture-font.py` | The synthetic test fonts in `tests/fixtures/fonts/` | `uv run --no-project --with fonttools==4.67.0 python scripts/generate-fixture-font.py` |
 
 Other committed generators live beside their output:
@@ -73,7 +71,6 @@ from `.github/workflows/ci.yml`.
 - Deleted code that must not return: `tombstones.mjs` (the list) and
   `check-tombstones.mjs`.
 - DOCX compatibility evidence: `check-docx-compatibility-evidence.mjs`.
-- Python generator tests: `run-python-tests.py` (`pnpm test:python`).
 
 ## Release
 

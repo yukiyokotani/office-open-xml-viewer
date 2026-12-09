@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { applyAutoRowHeights, bindXlsxOfficeFontRoutes, derivedAutoRowHeights, drawShapeText, drawSlicerFrame, renderViewport } from './renderer.js';
+import { applyAutoRowHeights, bindXlsxCanvasFonts, derivedAutoRowHeights, drawShapeText, drawSlicerFrame, renderViewport } from './renderer.js';
 import { SYMBOL_ENCODED, symbolRealm, type SymbolRealm } from './test-support/symbol-realm.js';
 import type { CellFont, CellValue, CellXf, ShapeText, Styles, Worksheet } from './types.js';
 
@@ -282,11 +282,15 @@ describe('XLSX symbol-font shape and slicer text', () => {
     // No slicer face: the label paints in the workbook default font (here
     // Wingdings), so its codes convert where that face is missing.
     const realm = symbolRealm();
-    bindXlsxOfficeFontRoutes(realm.ctx, { rows: [], defaultFontFamily: 'Wingdings' } as never, undefined, {
+    bindXlsxCanvasFonts(realm.ctx, { rows: [], defaultFontFamily: 'Wingdings' } as never, undefined, {
       substitutions: new Map(), regularAliases: new Map(), families: new Map(),
     });
     drawSlicerFrame(realm.ctx, 'J', [{ name: 'J', selected: true }], 0, 0, 200, 150, 1, undefined);
     expect(painted(realm, '☺').length).toBeGreaterThan(0);
     expect(realm.fills.some((fill) => fill.text === 'J')).toBe(false);
+    // The converted header glyphs keep the header's own size and weight
+    // (600 12px), the converted item glyphs the item's (11px).
+    expect(painted(realm, '☺')[0]?.font).toMatch(/^600 12px /u);
+    expect(painted(realm, '✓')).toHaveLength(0);
   });
 });

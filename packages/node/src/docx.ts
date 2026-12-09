@@ -91,15 +91,15 @@ export interface DocxRenderedPage {
 }
 
 /**
- * Ready, paginated Node document. DOCX pagination is necessarily sequential and
- * retained because preceding flow determines later pages and total page count.
- * Parsing and transfer are nevertheless bounded: no whole document XML/JSON
- * value crosses the cursor, and only one page canvas is created per pull.
+ * Node DOCX session opened without a canvas `factory`: it reads the pictures a
+ * document model names and renders nothing, so a process that only extracts
+ * content need not load a canvas backend. This is the same shape the XLSX and
+ * PPTX sessions already have without a factory (`getImage`, `resourceUsage`,
+ * `close`); only DOCX needs a factory to paginate, so only its factory-less
+ * session drops the page members.
  */
-export interface DocxDocumentSession extends AsyncIterable<DocxRenderedPage> {
-  readonly pageCount: number;
+export interface DocxPictureSession {
   readonly resourceUsage: OoxmlResourceUsageSnapshot | undefined;
-  pageSize(pageIndex: number): Readonly<{ widthPt: number; heightPt: number }>;
   /**
    * Raw bytes of one picture the document model names (an image run's
    * `imagePath`), as a Blob of `mimeType` (default
@@ -108,31 +108,65 @@ export interface DocxDocumentSession extends AsyncIterable<DocxRenderedPage> {
    * for an application model source, the picture keys its model assigns.
    * Another path rejects with a `TypeError` (or the archive's not-found
    * error) and leaves the session usable. Reads charge the session's archive
-   * budgets, results share the session's bounded raw-part cache with page
-   * rendering, a resource-limit failure fails the session, and the call
-   * rejects after `close()`.
+   * budgets, results are kept in a bounded raw-part cache (shared with page
+   * rendering in a {@link DocxDocumentSession}), a resource-limit failure
+   * fails the session, and the call rejects after `close()`.
    */
   getImage(path: string, mimeType?: string): Promise<Blob>;
+  close(): Promise<void>;
+}
+
+/**
+ * Ready, paginated Node document. DOCX pagination is necessarily sequential and
+ * retained because preceding flow determines later pages and total page count.
+ * Parsing and transfer are nevertheless bounded: no whole document XML/JSON
+ * value crosses the cursor, and only one page canvas is created per pull.
+ */
+export interface DocxDocumentSession
+  extends DocxPictureSession, AsyncIterable<DocxRenderedPage> {
+  readonly pageCount: number;
+  pageSize(pageIndex: number): Readonly<{ widthPt: number; heightPt: number }>;
   renderPage(pageIndex: number, options?: DocxPageRenderOptions): Promise<NodeCanvasLike>;
   pages(options?: DocxPageRenderOptions): AsyncGenerator<DocxRenderedPage, void, void>;
-  close(): Promise<void>;
 }
 
 /**
  * Open a Node DOCX session that parses through the same acknowledged body cursor
  * as the browser Viewer, seals the canonical layout source, completes pagination,
  * and then renders one caller-owned canvas at a time.
+ *
+ * Without `factory` nothing can measure text, so there are no pages: the
+ * document is parsed through the same cursor and archive budgets (which
+ * validates it and lets a `legacyDoc` / `odt` source build its picture store),
+ * no layout state is created, and the result is a {@link DocxPictureSession}
+ * for `getImage`. Pair it with {@link materializeDocxDocument} for the
+ * `imagePath`s to read.
  */
-export async function openDocxDocument(
+export function openDocxDocument(
+  buffer: ArrayBuffer | Uint8Array,
+  options?: Omit<OpenDocxDocumentOptions, 'factory'> & { factory?: undefined },
+): Promise<DocxPictureSession>;
+// The rendering signature stays last, so `Parameters` and `ReturnType` of
+// openDocxDocument keep describing it for existing wrappers.
+export function openDocxDocument(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenDocxDocumentOptions,
-): Promise<DocxDocumentSession> {
-  if (!options?.factory) throw new TypeError('openDocxDocument requires a canvas factory');
+): Promise<DocxDocumentSession>;
+export async function openDocxDocument(
+  buffer: ArrayBuffer | Uint8Array,
+  options: Omit<OpenDocxDocumentOptions, 'factory'> & { factory?: NodeCanvasFactory } = {},
+): Promise<DocxDocumentSession | DocxPictureSession> {
   const regionalFormat = resolveRegionalFormat(options.regionalFormat);
   if (__OOXML_MODEL_SOURCES__ && (options.legacyDoc !== undefined || options.odt !== undefined)) {
-    const { openDocxSource } = await import('./docx-model-source.ts');
-    return openDocxSource(buffer, options, getDocxWasmModule, regionalFormat);
+    const { openDocxSource, openDocxPicturesSource } = await import('./docx-model-source.ts');
+    // The caller's options object itself goes on, as before: a spread copy
+    // would drop inherited or non-enumerable limits and signals.
+    return options.factory
+      ? openDocxSource(buffer, options as OpenDocxDocumentOptions, getDocxWasmModule, regionalFormat)
+      : openDocxPicturesSource(buffer, options, getDocxWasmModule);
   }
+  if (!options.factory) return openDocxPictureSession(buffer, options);
+  const factory = options.factory;
   const cjkFallback = resolveCjkFallback(options.cjkFallback);
   const acquired = await acquireDocxNodeDocument(
     toUint8(buffer),
@@ -143,13 +177,13 @@ export async function openDocxDocument(
   );
   try {
     throwIfAborted(options.signal, ABORT_MESSAGE);
-    const measurementCanvas = options.factory.createCanvas(1, 1);
+    const measurementCanvas = factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
       internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,
       // Symbol colour probes draw on this session's own canvas backend.
-      createCanvas: (width: number, height: number) => options.factory.createCanvas(width, height) as never,
+      createCanvas: (width: number, height: number) => factory.createCanvas(width, height) as never,
       // Library default: continuation unless the caller passes exactly false.
       allowFootnoteContinuation: options.allowFootnoteContinuation !== false,
     });
@@ -166,7 +200,7 @@ export async function openDocxDocument(
       acquired.result,
       services,
       layout,
-      options.factory,
+      factory,
       defaultCurrentDateMs,
       acquired.usage,
       acquired.metrics,
@@ -238,6 +272,59 @@ export async function materializeDocxDocument(
   );
 }
 
+/** Factory-less OOXML branch of {@link openDocxDocument}: parse through the
+ * same body cursor and archive budgets, create no layout state. */
+async function openDocxPictureSession(
+  buffer: ArrayBuffer | Uint8Array,
+  options: Omit<OpenDocxDocumentOptions, 'factory'>,
+): Promise<DocxPictureSession> {
+  const acquired = await acquireDocxNodeDocument(
+    toUint8(buffer),
+    getDocxWasmModule(),
+    options,
+    (transport, identity, pullOptions) =>
+      materializeDocumentPullSession(transport, identity, pullOptions),
+  );
+  return admitDocxPictureSession(acquired, options.signal);
+}
+
+/** Wrap an acquired (already parsed) document in a picture session that owns
+ * its archive from here on, including on failure. */
+export function admitDocxPictureSession(
+  acquired: Readonly<{
+    archive: unknown;
+    usage: OoxmlResourceUsageSnapshot | undefined;
+    metrics: OoxmlResourceMetricsSession;
+    internalLimitScale?: number;
+    closeArchive(): void;
+  }>,
+  signal: AbortSignal | undefined,
+): DocxPictureSession {
+  try {
+    throwIfAborted(signal, ABORT_MESSAGE);
+    const session = new DocxPictureSessionImpl(
+      acquired.closeArchive,
+      acquired.archive as DocxNodeArchive,
+      acquired.usage,
+      acquired.metrics,
+      signal,
+      acquired.internalLimitScale,
+    );
+    acquired.metrics.observeUsage(session.resourceUsage);
+    acquired.metrics.checkpoint('pictures ready');
+    return session;
+  } catch (error) {
+    try {
+      acquired.closeArchive();
+    } catch {
+      // Preserve the admission failure.
+    }
+    const normalized = parseResourceLimitError(error) ?? error;
+    acquired.metrics.fail(normalized);
+    throw normalized;
+  }
+}
+
 type SessionState = Readonly<{
   source: Awaited<ReturnType<typeof materializeDocumentPullLayoutSession>>;
   services: ReturnType<typeof createLayoutServices>;
@@ -246,24 +333,25 @@ type SessionState = Readonly<{
 type DefaultDocumentLayout =
   ReturnType<typeof retainRenderWorkerDocumentLayout>['layoutVariants']['defaultLayout'];
 
-export class DocxDocumentSessionImpl implements DocxDocumentSession {
-  readonly pageCount: number;
-  private readonly sizes: ReadonlyArray<Readonly<{ widthPt: number; heightPt: number }>>;
-  private lastResourceUsage: OoxmlResourceUsageSnapshot | undefined;
-  private state: SessionState | null;
-  private renderTail: Promise<void> = Promise.resolve();
-  private pagesStarted = false;
-  private closed = false;
+/**
+ * Picture reads, resource accounting and archive ownership. Used alone for a
+ * factory-less {@link DocxPictureSession} and as the base of the rendering
+ * {@link DocxDocumentSessionImpl}, so both serve `getImage()` identically.
+ */
+export class DocxPictureSessionImpl implements DocxPictureSession {
+  protected lastResourceUsage: OoxmlResourceUsageSnapshot | undefined;
+  protected closed = false;
   private closePromise: Promise<void> | undefined;
+  /** Set just before the archive is freed: an accepted render may still read,
+   * but nothing reaches a freed archive. */
+  private released = false;
   private resourceFailure: OoxmlResourceLimitError | null = null;
   /** Page rendering and getImage() share one retained byte owner per part,
    * bounded like the PPTX session's raw-part cache. */
   private readonly rawParts: BoundedRawPartCache;
-  private readonly fetchImage = (path: string, mimeType: string): Promise<Blob> =>
+  protected readonly fetchImage = (path: string, mimeType: string): Promise<Blob> =>
     this.rawParts.get(path, mimeType, () => {
-      // `state` is released just before the archive: an accepted render may
-      // still read, but nothing reaches a freed archive.
-      if (!this.state) throw new Error('DOCX document session is closed');
+      if (this.released) throw new Error('DOCX document session is closed');
       throwIfAborted(this.signal, ABORT_MESSAGE);
       const bytes = this.archive.extract_image(path);
       this.refreshResourceUsage();
@@ -273,25 +361,13 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
   constructor(
     private readonly closeArchive: () => void,
     private readonly archive: DocxNodeArchive,
-    source: SessionState['source'],
-    services: SessionState['services'],
-    layout: DefaultDocumentLayout,
-    private readonly factory: NodeCanvasFactory,
-    private readonly defaultCurrentDateMs: number,
     usage: OoxmlResourceUsageSnapshot | undefined,
-    private readonly metrics: OoxmlResourceMetricsSession,
-    private readonly signal?: AbortSignal,
-    private readonly regionalFormat = resolveRegionalFormat(),
+    protected readonly metrics: OoxmlResourceMetricsSession,
+    protected readonly signal?: AbortSignal,
     internalLimitScale = 1,
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
-    this.state = { source, services };
-    this.pageCount = layout.pages.length;
     this.lastResourceUsage = usage;
-    this.sizes = Object.freeze(layout.pages.map((page) => Object.freeze({
-      widthPt: page.geometry.widthPt,
-      heightPt: page.geometry.heightPt,
-    })));
   }
 
   get resourceUsage(): OoxmlResourceUsageSnapshot | undefined {
@@ -310,16 +386,6 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
     return this.lastResourceUsage;
   }
 
-  pageSize(pageIndex: number): Readonly<{ widthPt: number; heightPt: number }> {
-    const size = this.sizes[pageIndex];
-    if (!size) throw new RangeError(`DOCX page index ${pageIndex} out of range`);
-    return size;
-  }
-
-  [Symbol.asyncIterator](): AsyncGenerator<DocxRenderedPage, void, void> {
-    return this.pages();
-  }
-
   async getImage(path: string, mimeType = 'application/octet-stream'): Promise<Blob> {
     this.assertOpen();
     try {
@@ -336,6 +402,90 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
       if (normalized instanceof OoxmlResourceLimitError) this.failOperation(normalized);
       throw normalized;
     }
+  }
+
+  close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    this.refreshResourceUsage();
+    this.closed = true;
+    this.closePromise = this.release();
+    return this.closePromise;
+  }
+
+  /** Terminal outcome reported to the resource metrics on a clean close. */
+  protected outcome(): Readonly<Record<string, number>> {
+    return { documents: 1 };
+  }
+
+  protected async release(): Promise<void> {
+    dropDecodedBitmapCache(this.fetchImage);
+    dropSvgImageCache(this.fetchImage);
+    this.rawParts.clear();
+    this.released = true;
+    try {
+      this.closeArchive();
+    } catch (error) {
+      const normalized = parseResourceLimitError(error) ?? error;
+      this.metrics.fail(normalized);
+      throw normalized;
+    }
+    this.metrics.checkpoint('document session closed', this.lastResourceUsage);
+    this.metrics.succeed(this.outcome());
+  }
+
+  protected assertOpen(): void {
+    if (this.closed) throw new Error('DOCX document session is closed');
+    if (this.resourceFailure) throw this.resourceFailure;
+  }
+
+  protected failOperation(error: unknown): never {
+    const normalized = parseResourceLimitError(error) ?? error;
+    if (normalized instanceof OoxmlResourceLimitError) {
+      this.resourceFailure ??= normalized;
+    }
+    this.metrics.fail(normalized);
+    throw normalized;
+  }
+}
+
+export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements DocxDocumentSession {
+  readonly pageCount: number;
+  private readonly sizes: ReadonlyArray<Readonly<{ widthPt: number; heightPt: number }>>;
+  private state: SessionState | null;
+  private renderTail: Promise<void> = Promise.resolve();
+  private pagesStarted = false;
+
+  constructor(
+    closeArchive: () => void,
+    archive: DocxNodeArchive,
+    source: SessionState['source'],
+    services: SessionState['services'],
+    layout: DefaultDocumentLayout,
+    private readonly factory: NodeCanvasFactory,
+    private readonly defaultCurrentDateMs: number,
+    usage: OoxmlResourceUsageSnapshot | undefined,
+    metrics: OoxmlResourceMetricsSession,
+    signal?: AbortSignal,
+    private readonly regionalFormat = resolveRegionalFormat(),
+    internalLimitScale = 1,
+  ) {
+    super(closeArchive, archive, usage, metrics, signal, internalLimitScale);
+    this.state = { source, services };
+    this.pageCount = layout.pages.length;
+    this.sizes = Object.freeze(layout.pages.map((page) => Object.freeze({
+      widthPt: page.geometry.widthPt,
+      heightPt: page.geometry.heightPt,
+    })));
+  }
+
+  pageSize(pageIndex: number): Readonly<{ widthPt: number; heightPt: number }> {
+    const size = this.sizes[pageIndex];
+    if (!size) throw new RangeError(`DOCX page index ${pageIndex} out of range`);
+    return size;
+  }
+
+  [Symbol.asyncIterator](): AsyncGenerator<DocxRenderedPage, void, void> {
+    return this.pages();
   }
 
   renderPage(pageIndex: number, options: DocxPageRenderOptions = {}): Promise<NodeCanvasLike> {
@@ -390,49 +540,20 @@ export class DocxDocumentSessionImpl implements DocxDocumentSession {
     }
   }
 
-  close(): Promise<void> {
-    if (this.closePromise) return this.closePromise;
-    this.refreshResourceUsage();
-    this.closed = true;
-    this.closePromise = this.release();
-    return this.closePromise;
+  protected override outcome(): Readonly<Record<string, number>> {
+    return { pages: this.pageCount };
+  }
+
+  protected override async release(): Promise<void> {
+    await this.renderTail;
+    this.state = null;
+    return super.release();
   }
 
   private enqueueRender<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.renderTail.then(operation, operation);
     this.renderTail = result.then(() => undefined, () => undefined);
     return result;
-  }
-
-  private async release(): Promise<void> {
-    await this.renderTail;
-    dropDecodedBitmapCache(this.fetchImage);
-    dropSvgImageCache(this.fetchImage);
-    this.rawParts.clear();
-    this.state = null;
-    try {
-      this.closeArchive();
-    } catch (error) {
-      const normalized = parseResourceLimitError(error) ?? error;
-      this.metrics.fail(normalized);
-      throw normalized;
-    }
-    this.metrics.checkpoint('document session closed', this.lastResourceUsage);
-    this.metrics.succeed({ pages: this.pageCount });
-  }
-
-  private assertOpen(): void {
-    if (this.closed) throw new Error('DOCX document session is closed');
-    if (this.resourceFailure) throw this.resourceFailure;
-  }
-
-  private failOperation(error: unknown): never {
-    const normalized = parseResourceLimitError(error) ?? error;
-    if (normalized instanceof OoxmlResourceLimitError) {
-      this.resourceFailure ??= normalized;
-    }
-    this.metrics.fail(normalized);
-    throw normalized;
   }
 
   private requireState(): SessionState {

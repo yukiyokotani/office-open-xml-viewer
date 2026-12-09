@@ -5,9 +5,8 @@
  * Library fallback, not a spec value and not an Office measurement. ECMA-376
  * takes a line's ascent and descent from the font (§17.3.1.33 / §21.1.2.1.2
  * line spacing is defined relative to the font's single line), and every caller
- * prefers real font metrics: Canvas `fontBoundingBox*`, a parsed resource
- * metric, or the generated reference-font-metrics table. The split is used only
- * where none of those exist — an engine without `TextMetrics` font boxes, a
+ * prefers real font metrics: the painting face's Canvas `fontBoundingBox*` or
+ * a parsed resource metric. The split is used only where neither exists — an engine without `TextMetrics` font boxes, a
  * zero-height measurement, or as the minimum line box reserved around inline
  * math whose ink is shorter than a text line. It is deliberately one shared
  * pair rather than a per-font value.

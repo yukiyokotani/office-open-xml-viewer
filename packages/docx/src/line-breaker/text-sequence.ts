@@ -69,6 +69,7 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
     allCaps: run.allCaps, smallCaps: run.smallCaps,
     underline: run.underline, underlineStyle: run.underlineStyle, underlineColor: run.underlineColor,
     strikethrough: run.strikethrough, doubleStrikethrough: run.doubleStrikethrough,
+    effects: run.effects,
     color: run.color, colorAuto: run.colorAuto, background: run.background,
     // An auto-fill composite picks automatic text colour differently from an
     // equal explicit fill (`wordAutoTextColor`), so the two never merge.

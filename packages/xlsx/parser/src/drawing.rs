@@ -1100,6 +1100,11 @@ pub(crate) fn parse_tx_body(
                             let mut spacing = None;
                             let mut color: Option<String> = None;
                             let mut font_face: Option<String> = None;
+                            // `<a:latin@charset>` (§20.1.4.2.24, ST_TextCharacterSet
+                            // §20.1.10.41 signed byte): the document's record of the
+                            // face's code page, which decides Excel's Far East line
+                            // class (core far-east-class.ts).
+                            let mut font_charset: Option<i16> = None;
                             // ECMA-376 §21.1.2.3.1 `<a:ea>` / `<a:cs>` typefaces.
                             // Parsed alongside `<a:latin>` so the renderer can
                             // floor the line box by a tabled East-Asian face
@@ -1132,6 +1137,9 @@ pub(crate) fn parse_tx_body(
                                                 "latin" => {
                                                     font_face =
                                                         rpc.attribute("typeface").map(String::from);
+                                                    font_charset = rpc
+                                                        .attribute("charset")
+                                                        .and_then(|v| v.trim().parse::<i16>().ok());
                                                 }
                                                 "ea" => {
                                                     font_face_ea =
@@ -1166,6 +1174,7 @@ pub(crate) fn parse_tx_body(
                                     spacing,
                                     color,
                                     font_face,
+                                    font_charset,
                                     font_face_ea,
                                     font_face_cs,
                                     font_face_sym,
@@ -2982,6 +2991,37 @@ mod math_tests {
             v.get("font_face").is_none(),
             "snake_case `font_face` must not appear"
         );
+    }
+
+    /// `<a:latin@charset>` (§20.1.10.41, a signed byte) is the document's
+    /// record of the Latin face's code page; the renderer takes Excel's Far
+    /// East line class from it. It serializes as camelCase `fontCharset` and
+    /// is omitted when absent or malformed.
+    #[test]
+    fn parses_latin_charset() {
+        let charset = |attrs: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:p><a:r><a:rPr sz="1400">
+                  <a:latin typeface="Meiryo"{attrs}/></a:rPr><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+            let run = text.paragraphs[0].runs[0].clone();
+            let value = serde_json::to_value(&run).unwrap();
+            match run {
+                ShapeTextRun::Text { font_charset, .. } => {
+                    (font_charset, value["fontCharset"].clone())
+                }
+                other => panic!("expected Text run, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            charset(r#" charset="-128""#),
+            (Some(-128), serde_json::json!(-128))
+        );
+        assert_eq!(charset(r#" charset="0""#), (Some(0), serde_json::json!(0)));
+        assert_eq!(charset(""), (None, serde_json::Value::Null));
+        assert_eq!(charset(r#" charset="x""#), (None, serde_json::Value::Null));
     }
 
     /// ECMA-376 §21.1.2.3.1 `<a:ea>` (East-Asian) / `<a:cs>` (complex-script)

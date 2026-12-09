@@ -49,7 +49,7 @@ vi.mock('./wasm/pptx_parser.js', () => ({
 }));
 vi.mock('./font-requests', async (load) => ({
   ...await load<typeof import('./font-requests')>(),
-  pptxSlideOfficeFontRequests: () => [],
+  pptxSlideFaceFamilies: () => [],
 }));
 vi.mock('./renderer', () => ({ renderSlideWithEmbeddedFonts: mocks.render, dropImageBitmapCache: vi.fn() }));
 

@@ -4,11 +4,18 @@ import type { HyperlinkTarget } from '@silurus/ooxml-core';
 import { layoutParagraph, prepareSlideMath, renderTextBody, shapeTextRotation, type PptxTextRunInfo } from './renderer.js';
 import { buildPptxTextLayer } from './text-layer.js';
 import type { Paragraph, TextBody, TextRunData } from './types.js';
+import { hostDrawsVerticalForm, hostFontBox } from './test-support/host-font-boxes.js';
 
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
   rasterizeMathSvg: vi.fn(async () => ({ source: {} })),
   tintMathRaster: () => ({}),
+}));
+// Whether a face draws a vertical presentation form is proven with route
+// sentinels in a real realm; the test host answers from its face list.
+vi.mock('@silurus/ooxml-core/internal/drawingml-text', async (load) => ({
+  ...await load<typeof import('@silurus/ooxml-core/internal/drawingml-text')>(),
+  stackedFontDrawsVerticalForm: (_context: unknown, font: string) => hostDrawsVerticalForm(font),
 }));
 
 // ECMA-376 §20.1.10.83 wordArtVert / wordArtVertRtl through the PowerPoint
@@ -48,6 +55,8 @@ function mockCtx(): { ctx: CanvasRenderingContext2D; calls: Call[]; images: { x:
       width: [...s].length * px() * 0.6,
       fontBoundingBoxAscent: px() * 0.9, fontBoundingBoxDescent: px() * 0.2,
       actualBoundingBoxAscent: px() * 0.7, actualBoundingBoxDescent: 0,
+      // A face of the test host reports its own box (host-font-boxes.ts).
+      ...hostFontBox(font),
     }) as TextMetrics,
     fillText: (text: string, x: number, y: number) => calls.push({ text, x, y, rot, tx, ty, align: textAlign }),
     save: () => { stack.push([rot, tx, ty]); },
@@ -112,11 +121,11 @@ describe('pptx stacked vertical text (wordArtVert / wordArtVertRtl)', () => {
     expect(r.calls[0].x).toBeCloseTo(60 - 7.2 - CELL / 2, 6);
   });
 
-  it('uses the font-table cell for an exceptional drawing face and its Latin column face', () => {
+  it('uses the measured face box for the drawing face and its Latin column face', () => {
     const { ctx, calls } = mockCtx();
     const b = body('日日', 'wordArtVert', 'Yu Gothic');
     renderTextBody(ctx, b, 0, 0, 100, 470, SCALE);
-    const cell = (7 / 6) * (2636 / 2048) * 24; // OS/2 usWin box, not a fitted pitch.
+    const cell = (7 / 6) * (2636 / 2048) * 24; // The host box (usWin), not a fitted pitch.
     expect(calls[1].y - calls[0].y).toBeCloseTo(cell, 6);
     const latin = mockCtx();
     const mixed = body('日日', 'wordArtVert', 'MS Mincho');
@@ -136,42 +145,26 @@ describe('pptx stacked vertical text (wordArtVert / wordArtVertRtl)', () => {
     expect(calls.some((c) => c.text === '「')).toBe(false);
   });
 
-  // #1827 PowerPoint controls: vrt2-only ∥ (Yu Gothic) stands unturned in a
-  // 1 em cell, left-aligned with the （ form; MS Gothic's vert ∥ is turned.
-  it('draws a vrt2-only ∥ unturned in the vertical-form frame and a vert ∥ turned', () => {
-    const face = (text: string, family: string) => {
-      const b = body(text, 'wordArtVert', family);
+  it('turns a sideways character without a presentation form, whatever the face', () => {
+    // ∥ and ー have no Unicode vertical presentation form, so no face draws
+    // one: both turn 90°, as they do for a face without vertical glyphs.
+    for (const family of ['Yu Gothic', 'MS Gothic', 'Arial']) {
+      const { ctx, calls } = mockCtx();
+      const b = body('∥ー', 'wordArtVert', family);
       (b.paragraphs[0].runs[0] as TextRunData).fontFamily = family;
-      return b;
-    };
-    const { ctx, calls } = mockCtx();
-    const runs: PptxTextRunInfo[] = [];
-    renderTextBody(ctx, face('∥（', 'Yu Gothic'), 0, 0, 60, 470, SCALE,
-      null, 0, false, false, '#000000', undefined, undefined, (run) => runs.push(run));
-    const bar = calls.find((c) => c.text === '∥')!;
-    const form = calls.find((c) => c.text === '︵')!;
-    expect(bar).toMatchObject({ rot: 0, align: 'left' });
-    expect(bar.x).toBeCloseTo(form.x, 6);
-    expect(form.y - bar.y).toBeCloseTo(24, 6);
-    expect(runs[0].h).toBeCloseTo(24, 6);
-    const ms = mockCtx();
-    renderTextBody(ms.ctx, face('∥', 'MS Gothic'), 0, 0, 60, 470, SCALE);
-    expect(ms.calls[0].rot).toBeCloseTo(Math.PI / 2, 6);
+      renderTextBody(ctx, b, 0, 0, 60, 470, SCALE);
+      expect(calls.map((c) => c.rot)).toEqual([Math.PI / 2, Math.PI / 2]);
+    }
   });
 
-  it.each([false, true])('uses bold-specific vert coverage for the drawing face (italic=%s)', (italic) => {
-    const advances = [false, true].map((bold) => {
-      const { ctx } = mockCtx();
-      const b = body('ーA', 'wordArtVert', 'Microsoft JhengHei');
-      (b.paragraphs[0].runs[0] as TextRunData).bold = bold;
-      (b.paragraphs[0].runs[0] as TextRunData).italic = italic;
-      const runs: PptxTextRunInfo[] = [];
-      renderTextBody(ctx, b, 0, 0, 100, 470, SCALE,
-        null, 0, false, false, '#000000', undefined, undefined, (run) => runs.push(run));
-      return runs[0].h;
-    });
-    // Regular has a vert glyph (one em); bold rotates the horizontal glyph.
-    expect(advances).toEqual([24, 24 * 0.6]);
+  it('draws a presentation form only when the drawing face draws it', () => {
+    const forms = (family: string) => {
+      const { ctx, calls } = mockCtx();
+      renderTextBody(ctx, body('「', 'wordArtVert', family), 0, 0, 60, 470, SCALE);
+      return calls.map((c) => [c.text, c.rot]);
+    };
+    expect(forms('Yu Gothic')).toEqual([['﹁', 0]]);
+    expect(forms('Arial')).toEqual([['「', Math.PI / 2]]);
   });
 
   it('stacks a grapheme cluster in one cell', () => {

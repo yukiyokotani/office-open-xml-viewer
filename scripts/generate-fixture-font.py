@@ -14,6 +14,11 @@ Writes these fonts under tests/fixtures/fonts/:
 - ooxml-fixture-weight-var.ttf: a variable font (wght 100-900) whose outlines
   thicken with the weight while its metrics stay fixed, so each weight paints
   differently;
+- ooxml-fixture-vert.ttf: U+300C, U+300D, U+FF08 and U+FF09, each with a GSUB
+  `vert` alternate of another shape and the same advance;
+- ooxml-fixture-vert-wide.ttf: the same, the alternates twice as wide, so a
+  test can tell which glyph's advance a vertical cell takes;
+- ooxml-fixture-novert.ttf: the same code points without GSUB;
 
 Every glyph is a synthetic rectangle (no outline is derived from any existing
 font, so the files carry no third-party copyright). Advances are fixed per
@@ -99,6 +104,54 @@ def build(path: Path | None, family: str, code_points: list[int], advance: int, 
     return builder
 
 
+def build_vert(path: Path, family: str, code_points: list[int], vert_advance: int | None) -> None:
+    """A full-width face; with `vert_advance`, each glyph has a `vert`
+    alternate (a low, wide bar instead of a tall one) of that advance."""
+    advance = 1000
+    glyph_order = ['.notdef']
+    glyphs = {'.notdef': rectangle(advance, ASCENT, 40)}
+    metrics = {'.notdef': (advance, 40)}
+    cmap = {}
+    rules = []
+    for index, cp in enumerate(code_points):
+        name = f'uni{cp:04X}'
+        glyph_order.append(name)
+        # A tall bar whose width encodes the code point.
+        glyphs[name] = rectangle(advance, 700, 300 - 40 * index)
+        metrics[name] = (advance, 300 - 40 * index)
+        cmap[cp] = name
+        if vert_advance is not None:
+            glyph_order.append(name + '.vert')
+            glyphs[name + '.vert'] = rectangle(vert_advance, 200 + 60 * index, 60)
+            metrics[name + '.vert'] = (vert_advance, 60)
+            rules.append(f'sub {name} by {name}.vert;')
+    builder = FontBuilder(UPM, isTTF=True)
+    builder.setupGlyphOrder(glyph_order)
+    builder.setupCharacterMap(cmap)
+    builder.setupGlyf(glyphs)
+    builder.setupHorizontalMetrics(metrics)
+    builder.setupHorizontalHeader(ascent=ASCENT, descent=-DESCENT, lineGap=0)
+    builder.setupNameTable({
+        'familyName': family,
+        'styleName': 'Regular',
+        'uniqueFontIdentifier': f'{family} Regular synthetic test font',
+        'fullName': f'{family} Regular',
+        'psName': family.replace(' ', '') + '-Regular',
+        'version': 'Version 1.000',
+        'licenseDescription': 'Synthetic test font of the office-open-xml-viewer project (MIT).',
+    })
+    builder.setupOS2(
+        sTypoAscender=ASCENT, sTypoDescender=-DESCENT, sTypoLineGap=0,
+        usWinAscent=ASCENT, usWinDescent=DESCENT, achVendID='OOXV', fsType=0, usWeightClass=400,
+    )
+    builder.setupPost()
+    builder.setupHead(unitsPerEm=UPM, created=0, modified=0)
+    if rules:
+        builder.addOpenTypeFeatures('feature vert { ' + ' '.join(rules) + ' } vert;')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    builder.save(str(path))
+
+
 def build_variable(path: Path, family: str, code_points: list[int], stroke: bool = False) -> None:
     from fontTools.designspaceLib import AxisDescriptor, DesignSpaceDocument, SourceDescriptor
     from fontTools.varLib import build as build_varfont
@@ -143,6 +196,10 @@ def main() -> None:
     save_flavors(OUT / 'ooxml-fixture-gap.ttf')
     build_variable(OUT / 'ooxml-fixture-gap-var.ttf', 'Ooxml Fixture Gap Var', latin)
     build_variable(OUT / 'ooxml-fixture-weight-var.ttf', 'Ooxml Fixture Weight Var', latin, stroke=True)
+    brackets = [0x300C, 0x300D, 0xFF08, 0xFF09]
+    build_vert(OUT / 'ooxml-fixture-vert.ttf', 'Ooxml Fixture Vert', brackets, 1000)
+    build_vert(OUT / 'ooxml-fixture-vert-wide.ttf', 'Ooxml Fixture Vert Wide', brackets, 2000)
+    build_vert(OUT / 'ooxml-fixture-novert.ttf', 'Ooxml Fixture No Vert', brackets, None)
 
 
 if __name__ == '__main__':

@@ -18,6 +18,10 @@ utils:
       # Pixel corrections, effect budgets and cache keys consume decoded resources without acquiring layout.
       - regex: "^blipPixelEffectsKey$"
       - regex: "^autoContrastColor$"
+      # Selects the document's OpenType `vert` alias session on the page's
+      # paint surface for one paint (core fonts/vert-feature-aliases.ts). It
+      # re-reads the FontFaceSet; it measures no text and acquires no layout.
+      - regex: "^bindVertAliasSession$"
       # A retained run-shading preset is rasterized as an 8x8 paint tile;
       # this helper cannot measure text or change the layout result.
       - regex: "^buildPatternBitmap$"
@@ -117,8 +121,10 @@ utils:
       - regex: "^withVertFeature$"
       # Draws retained text at the reference em layout planned for it (core
       # reference-advances.ts): save/translate/scale/fillText only, never
-      # measureText, so paint stays measurement-free.
+      # measureText, so paint stays measurement-free. The stroke form draws
+      # §17.3.2.23 outlined text the same way.
       - regex: "^fillTextAtReference$"
+      - regex: "^strokeTextAtReference$"
       - regex: "^preferVectorBlip$"
       - regex: "^releaseOwnedBitmap$"
       - regex: "^resolvedCachedBitmapVariantKey$"

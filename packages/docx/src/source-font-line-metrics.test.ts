@@ -1,12 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { findReferenceFontMetrics, parseOpenTypeResourceMetrics } from '@silurus/ooxml-core';
+import { parseOpenTypeResourceMetrics } from '@silurus/ooxml-core';
 import { parseVariableOpenTypeResourceMetrics } from '@silurus/ooxml-core/internal/font-sources';
 import { sourceFontLayoutOptions } from './testing/font-sources.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { buildSegments, layoutLines, lineBoxHeight, type LayoutTextSeg } from './line-layout.js';
 import { wordOpenTypeAutoLineRatios } from './layout/line-compatibility.js';
-import { referenceFontLineMetrics } from './reference-font-line-metrics.js';
 import { fontFamilyKey, fontFiles } from '@silurus/ooxml-core/internal/font-sources';
 import type { DocRun, DocxDocumentModel } from './types.js';
 import { sourceFontLineMetrics } from './source-font-metrics.js';
@@ -101,10 +100,9 @@ describe('served font line metrics', () => {
     expect(lineEm('Ooxml Fixture Gap', [served])).toBeCloseTo(word.lineHeightRatio, 6);
   });
 
-  it('uses the served bytes, not the catalogue entry of the authored name', () => {
+  it('sizes a face served under an Office name from the served bytes', () => {
     // Metric-compatible substitutes are commonly served under the Office name.
     const served = { family: 'Calibri', weight: '400', style: 'normal', resourceMetrics: TABLES };
-    expect(referenceFontLineMetrics('Calibri')!.lineHeightRatio).not.toBeCloseTo(1.3, 3);
     expect(lineEm('Calibri', [served])).toBeCloseTo(word.lineHeightRatio, 6);
   });
 
@@ -115,6 +113,34 @@ describe('served font line metrics', () => {
       substitutions: [{ for: 'Authored Missing', use: 'Ooxml Fixture Gap' }],
     })];
     expect(lineEm('Authored Missing', [served], sources)).toBeCloseTo(word.lineHeightRatio, 6);
+  });
+
+  it('lays a served substitute out in the authored face\'s Far East class from the document', () => {
+    // A usWin box unlike the hhea line, so the two classes differ.
+    const tables = { ...TABLES, winAscent: 900, winDescent: 300 };
+    const served = { family: 'Ooxml Fixture Gap', weight: '400', style: 'normal', resourceMetrics: tables };
+    const sources = [fontFiles({
+      faces: [{ family: 'Ooxml Fixture Gap', url: 'https://app.example/gap.ttf' }],
+      substitutions: [{ for: 'Authored Missing', use: 'Ooxml Fixture Gap' }],
+    })];
+    const farEast = wordOpenTypeAutoLineRatios({ ...tables, farEastCodePage: true })!;
+    expect(farEast.lineHeightRatio).not.toBeCloseTo(word.lineHeightRatio, 3);
+    // The parser keeps the font table records on the internal model.
+    const lineFor = (record: { fontFamilyCharsets?: Record<string, string>; fontFamilyCodePages?: Record<string, string> }) => {
+      const doc = { ...model('Authored Missing'), ...record } as DocxDocumentModel;
+      const ctx = canvasBoxContext();
+      const services = createLayoutServices(doc, { measureContext: ctx, ...sourceFontLayoutOptions(doc, [served], { sources }) });
+      const segments = buildSegments([run('Authored Missing')], { pageIndex: 0, totalPages: 1, layoutServices: services });
+      const [line] = layoutLines(ctx, segments, 400, 0, 1);
+      return (line!.ascent + line!.descent) / 10;
+    };
+    // SHIFTJIS_CHARSET (w:charset 80): the authored face is Far East, so the
+    // substitute's own non-Far-East tables are read in the Far East class.
+    expect(lineFor({ fontFamilyCharsets: { 'Authored Missing': '80' } })).toBeCloseTo(farEast.lineHeightRatio, 6);
+    // w:sig@csb0 bit 17 says the same; the substitute's own class is kept
+    // when the document records the authored face outside the class.
+    expect(lineFor({ fontFamilyCodePages: { 'Authored Missing': '00020000' } })).toBeCloseTo(farEast.lineHeightRatio, 6);
+    expect(lineFor({ fontFamilyCharsets: { 'Authored Missing': '00' } })).toBeCloseTo(word.lineHeightRatio, 6);
   });
 
   it('applies to synthesized bold and italic of a regular-only served family', () => {
@@ -247,23 +273,21 @@ describe('served font line metrics', () => {
     expect(lineEm('Measured Face', [{ family: 'Measured Face', weight: '400', style: 'normal' }])).toBeCloseTo(ASCENT + DESCENT, 6);
   });
 
-  it('declines a measured face of a family the catalogue lists as Far East', () => {
-    // A CSS normal line shows neither the code pages nor usWin, and two fonts
-    // can share an hhea box with different usWin: nothing is inferred from it,
-    // not even for a box equal to the catalogued face's.
+  it('admits a measured face by its own line whatever family name it is served under', () => {
+    // A CSS normal line shows neither the code pages nor usWin: the metric
+    // keeps an unknown class, and layout decides the Far East projection from
+    // the authored face's document data (font-metrics.ts
+    // measuredMetricForAuthoredClass), never from the family name.
     const loaded = sourceFontLayoutOptions(model('Yu Gothic'), [{ family: 'Yu Gothic', weight: '400', style: 'normal' }],
       { sources: [fontFiles({ faces: [{ family: 'Yu Gothic', url: 'https://app.example/yu.woff2' }] })] }).sourceFonts;
-    const prepared = (line: { ascentRatio: number; descentRatio: number; lineGapRatio: number }): PreparedServedFaceLines => ({
-      faceLines: new Map([[0, { ownershipFamily: '__probe', lines: { '400:normal': line } }]]), familyLines: new Map(),
-    });
-    const profiles = findReferenceFontMetrics('Yu Gothic', { weight: 400, style: 'normal' });
-    expect(profiles.length).toBeGreaterThan(0);
-    const [ascender, descender, gap] = profiles[0]!.hhea;
-    const em = profiles[0]!.unitsPerEm;
-    expect(Object.keys(sourceFontLineMetrics(loaded, null,
-      prepared({ ascentRatio: ascender / em, descentRatio: -descender / em, lineGapRatio: gap / em })))).toEqual([]);
-    expect(Object.keys(sourceFontLineMetrics(loaded, null,
-      prepared({ ascentRatio: 0.8, descentRatio: 0.2, lineGapRatio: 0.3 })))).toEqual([]);
+    const prepared: PreparedServedFaceLines = {
+      faceLines: new Map([[0, { ownershipFamily: '__probe', lines: { '400:normal': { ascentRatio: 0.8, descentRatio: 0.2, lineGapRatio: 0.3 } } }]]),
+      familyLines: new Map(),
+    };
+    const [metric] = Object.values(sourceFontLineMetrics(loaded, null, prepared));
+    expect(metric).toMatchObject({ family: 'Yu Gothic', nativeRoutePrimaryFamily: '"__probe"' });
+    expect(metric?.farEastCodePage).toBeUndefined();
+    expect(metric?.lineHeightRatio).toBeCloseTo(1.3, 9);
   });
 
   it.each(['served', 'app-registered'])('keeps the measured Noto Sans JP line and its grid cells for a %s face', (route) => {

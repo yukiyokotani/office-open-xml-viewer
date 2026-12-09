@@ -4,10 +4,22 @@
 export interface ResolvedFontMetric {
   /** Concrete FontFace family registered for Canvas measure and paint. */
   family: string;
-  /** Admitted allocation class accompanying this geometry. A format may use
-   * catalog classification when browser measurement cannot expose OS/2 bits;
-   * this does not assert that the resource bytes were inspected. */
+  /** Admitted allocation class accompanying this geometry: the resource's
+   * own OS/2 code pages, or, for a measured line that cannot expose them, the
+   * class the format takes from the document's record of the authored face. */
   farEastCodePage?: boolean;
+  /** The same parsed tables projected in the other Office line class (Word's
+   * automatic line, core office-auto-line.ts). A face drawn as the substitute
+   * of an authored face takes the authored face's class from the document,
+   * so it may need the line of the class its own tables do not declare.
+   * Absent when the tables cannot support that class (a Far East line without
+   * usWin) or the metric was not built from parsed tables. */
+  otherClassLine?: Readonly<{
+    farEastCodePage: boolean;
+    lineHeightRatio: number;
+    designAscentRatio: number;
+    designDescentRatio: number;
+  }>;
   /** General single-line height divided by em, when provided by the resource
    * owner for a documented format policy. */
   lineHeightRatio?: number;
@@ -41,11 +53,9 @@ export interface ResolvedFontMetric {
   /** Format-owned East-Asian single-line height divided by em, derived from
    * this resolved face's OpenType tables rather than its family name. */
   eastAsianLineHeightRatio?: number;
-  /** A local() face has no readable cmap. Host-derived geometry requires a
-   * native fallback probe; unavailable proof must not imply full coverage. */
+  /** A measured face has no readable cmap. Its geometry requires a native
+   * ownership proof; unavailable proof must not imply full coverage. */
   requiresGlyphCoverage?: boolean;
-  /** Exact-source size-adjust:0% registration retained beside the paint face. */
-  glyphCoverageProbeFamily?: string;
   /** Native route metric: the route's first available family (CSS syntax),
    * whose measured normal line this is. Ownership of a cluster is judged with
    * the route sentinels (native-route-line-metrics.ts). */

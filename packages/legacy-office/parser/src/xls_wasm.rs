@@ -39,13 +39,15 @@ impl LegacyXlsWorkbook {
 
     /// Called once before `parse`. `None` declines (pending drawings are
     /// omitted with a warning); a measured width without a pending decision
-    /// fails closed.
+    /// fails closed. `approximate` marks an unmeasured width: anchors it
+    /// cannot place are omitted with a warning instead of rejecting.
     pub fn configure_host_layout(
         &mut self,
         maximum_digit_width: Option<f64>,
+        approximate: Option<bool>,
     ) -> Result<(), JsValue> {
         self.wire
-            .configure_host_layout(maximum_digit_width)
+            .configure_host_layout(maximum_digit_width, approximate == Some(true))
             .map_err(string_error)
     }
 

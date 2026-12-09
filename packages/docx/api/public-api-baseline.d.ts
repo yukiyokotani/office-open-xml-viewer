@@ -1231,6 +1231,7 @@ export interface DocParagraph {
     wordWrap?: boolean;
     kinsoku?: boolean;
     endsAtHardBreak?: boolean;
+    continuesParagraph?: boolean;
     autoSpaceDE?: boolean;
     autoSpaceDN?: boolean;
     adjustRightInd?: boolean;
@@ -1421,6 +1422,7 @@ export class DocxDocument {
         currentDate?: Date | number;
     }>): Promise<void>;
     getBookmarkPage(bookmarkName: string): number | undefined;
+    getOutline(): Promise<readonly DocxOutlineEntry[]>;
     pageSize(pageIndex: number): {
         widthPt: number;
         heightPt: number;
@@ -1484,6 +1486,13 @@ export interface DocxHighlightMatch {
 export interface DocxMatchLocation {
     page: number;
 }
+export interface DocxOutlineEntry {
+    readonly level: number;
+    readonly text: string;
+    readonly paragraphId?: string;
+    readonly source: Readonly<DocxStorySource>;
+    readonly pageIndex?: number;
+}
 export interface DocxPageCommentThreadsOptions extends CollectPageRunsOptions, ResolveDocxCommentThreadsOptions {
 }
 export interface DocxPagePoint {
@@ -1499,6 +1508,12 @@ export interface DocxRunBorder {
     color?: string | null;
     width: number;
     space: number;
+}
+export interface DocxRunEffects {
+    outline?: boolean;
+    shadow?: boolean;
+    emboss?: boolean;
+    imprint?: boolean;
 }
 export class DocxScrollViewer implements ZoomableViewer {
     static fromDocument(container: HTMLElement, document: DocxDocument, opts?: Omit<DocxScrollViewerOptions, keyof LoadOptions>): Omit<DocxScrollViewer, 'load'>;
@@ -1602,6 +1617,7 @@ export interface DocxTextRun {
     allCaps?: boolean;
     smallCaps?: boolean;
     doubleStrikethrough?: boolean;
+    effects?: DocxRunEffects;
     highlight?: string | null;
     emphasisMark?: EmphasisMark;
     ruby?: RubyAnnotation;
@@ -1770,6 +1786,7 @@ export interface FieldRun {
     allCaps?: boolean;
     smallCaps?: boolean;
     doubleStrikethrough?: boolean;
+    effects?: DocxRunEffects;
     highlight?: string | null;
     emphasisMark?: EmphasisMark;
 }

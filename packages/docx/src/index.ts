@@ -178,7 +178,7 @@ export {
   type RevisionAnchorGeometryFallback,
   type RevisionAnchorRange,
 } from './revisions';
-export type { DocxStorySource } from './types';
+export type { DocxOutlineEntry, DocxStorySource } from './types';
 export type { DocxMatchLocation } from './find';
 export type { FindHighlightColors, FindMatch, FindMatchesOptions } from '@silurus/ooxml-core';
 export { autoResize, type AutoResizeOptions } from '@silurus/ooxml-core';
@@ -297,6 +297,7 @@ export type {
   ParagraphBorders,
   ParaBorderEdge,
   DocxRunBorder,
+  DocxRunEffects,
   // Table model (reachable via BodyElement table variant).
   DocTable,
   TblpPr,

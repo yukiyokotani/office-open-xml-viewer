@@ -183,13 +183,23 @@ export {
   type FontSubstituteScript,
 } from './fonts/substitute-script';
 export {
-  fontFaceWeightCovers,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
-  type OfficeFontFallbackRequest,
-  type OfficeFontFallbackRoute,
-  type LoadedOfficeFontFallbacks,
-} from './fonts/office-fallback';
+  normalizeLocalFontMetricFamily,
+  probeFontFamilyPresence,
+  type FontFamilyPresence,
+} from './fonts/family-presence';
+// Release faces a loader retained (route sentinels, font sources) once their
+// document closes.
+export { releaseFaces as releaseFontFaces } from './fonts/font-registry';
+export {
+  bindVertAliasSession,
+  createVertAliasSession,
+  vertAliasRouteApplies,
+  type VertAliasSession,
+} from './fonts/vert-feature-aliases';
+export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
+export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
+export { fontDrawsText, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
+export { canvasFontFaceBox, fontBoxAmbiguous } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.
@@ -199,6 +209,7 @@ export {
   createTextAdvancePlanner,
   fillTextAtReference,
   referenceTextFont,
+  strokeTextAtReference,
   scaleTextMetrics,
   withReferenceAdvances,
   type ReferenceAdvanceContext,
@@ -206,6 +217,7 @@ export {
   type ReferenceFontState,
   type ReferenceTextFont,
   type ReferenceTextPaintTarget,
+  type ReferenceTextStrokeTarget,
   type TextAdvanceLookup,
   type TextAdvanceMeasurer,
   type TextAdvancePlanner,
@@ -861,31 +873,8 @@ export {
   type ResolvedFontMetric,
 } from './fonts/resource-metrics';
 export {
-  findReferenceFontMetrics,
-  type FindReferenceFontMetricsOptions,
-  type ReferenceFontMetricProfile,
-  type ReferenceFontSource,
-  type ReferenceFontStyle,
-} from './fonts/reference-font-metrics';
-export { normalizeReferenceFontFamilyName } from './fonts/reference-font-name';
-// Backward-compatible exact-local resource loader. Format packages should not
-// add family-specific requests; DOCX now derives its metrics from resolved
-// resources and no longer uses this API for a Meiryo-only path.
-export {
-  loadLocalFontMetrics,
-  unloadLocalFontMetrics,
-  normalizeLocalFontMetricFamily,
-  type LocalFontMetricRequest,
-  type ResolvedLocalFontMetric,
-  type LoadedLocalFontMetrics,
-} from './fonts/local-metrics';
-export {
-  measureLocalFontNormalLine,
-  measureFontFaceNormalLine,
   measureFontFaceNormalLines,
-  loadLocalFontCoverageProbe,
   localFontMetricCoversText,
-  measureLocalFontSourceNormalLine,
   type FontFaceNormalLineRequest,
   type LocalFontNormalLine,
 } from './fonts/local-line-metrics';

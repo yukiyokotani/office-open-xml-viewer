@@ -282,7 +282,10 @@ describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION', () => {
   });
 
   it('never compresses a left-aligned line', async () => {
-    const [first] = await renderLines(paragraph(CONTROL, 'left'), 236.05);
+    // Without compressPunctuation, so the separate left-line xAvg floor
+    // (WORD_LATIN_INTERWORD_XAVG_FLOOR, from the face's measured average
+    // width when its tables are unreadable) cannot fit the word either.
+    const [first] = await renderLines(paragraph(CONTROL, 'left'), 236.05, { compatibilityMode: 15 });
     expect(words(first).at(-1)).toBe('the');
   });
 

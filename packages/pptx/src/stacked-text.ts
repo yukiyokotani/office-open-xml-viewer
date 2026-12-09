@@ -6,21 +6,19 @@
 // Glyph classes (issue #1626 controls, PowerPoint reference PDF export):
 //   upright        — every character outside the sideways set: stands upright,
 //                    centred on the column axis, in a cell of 7/6 × face box ×
-//                    size; its baseline sits usWinDescent × size (the face
-//                    box descent) above the cell bottom.
+//                    size; its baseline sits the face box descent × size
+//                    above the cell bottom.
 //   verticalGlyph  — a sideways character the drawing face has a vertical
 //                    glyph for: a 1 em cell, baseline face-box ascent below
 //                    the cell top, the face box centred on the axis.
 //   rotated        — a sideways character without one: turned 90° clockwise,
 //                    advancing by its horizontal advance, face box centred on
 //                    the axis (ascent to the page right).
-// Canvas cannot select a face's `vert` glyph portably, so a vertical glyph is
-// drawn as its Unicode vertical presentation form where one exists (、。 and
-// the fullwidth brackets) and otherwise as the character turned 90° clockwise
-// inside its 1 em cell, which is how those faces design the remaining forms
-// (ー ～ ＝ ＿ ￣ ｜ … ‥ ‐ arrows ― ∥). A vertical glyph from vrt2-only coverage
-// (`nominal`, e.g. Yu Gothic / Meiryo ∥) stands unturned as its horizontal
-// glyph in the presentation-form frame (#1827 controls; see stacked-faces.ts).
+// Canvas cannot select a face's `vert` glyph, so a sideways character is a
+// vertical glyph exactly when it has a Unicode vertical presentation form
+// (、。 and the fullwidth brackets) and the drawing face draws that form
+// (core stacked-faces.ts `stackedFontDrawsVerticalForm`); it is drawn as that
+// form. Every other sideways character is rotated.
 //
 // §20.1.10.82 names decoration styles but does not place them in stacked text.
 // PowerPoint electronic PDF controls (Arial 18/24/32pt, both modes, mixed sizes
@@ -39,6 +37,7 @@ import {
   STACKED_CELL_FACTOR,
   stackedClusters,
   stackedFaceBox,
+  stackedFontDrawsVerticalForm,
   stackedUprightBaseline,
   stackedVerticalGlyphText,
   type DrawingMlInputRun,
@@ -60,10 +59,8 @@ export interface StackedSegmentStyle {
   letterSpacingPx?: number;
   faceFamily?: string;
   faceFamilyLatin?: string;
-  /** Face box (em) of the drawing face: usWin, or typo under USE_TYPO_METRICS. */
-  lineMetric?: { readonly glyph: { ascent: number; descent: number } | undefined };
-  /** Face box of the run's latin face. */
-  lineMetricLatin?: { readonly glyph: { ascent: number; descent: number } | undefined } | null;
+  /** The Canvas font of the run's latin face (renderer LayoutSegment). */
+  fontLatin?: string;
   /** The run's resolved hyperlink, handed to the selection overlay per glyph. */
   hyperlink?: HyperlinkTarget;
 }
@@ -132,56 +129,56 @@ export interface StackedGlyphRun {
 
 type Ctx2D = CanvasRenderingContext2D;
 
-/**
- * Face box of a segment in em: the #1610 glyph box of its face, else the
- * catalogued box of that family at any weight, else the resolved Canvas font
- * box (an unknown face).
- */
-function faceBox(ctx: Ctx2D, style: StackedSegmentStyle): { ascent: number; descent: number } {
-  const known = style.lineMetric?.glyph
-    ?? (style.faceFamily
-      ? stackedFaceBox(style.faceFamily, /\bbold\b/.test(style.font), /\bitalic\b/.test(style.font)) : undefined);
-  if (known) return known;
-  ctx.font = style.font;
-  const m = ctx.measureText('M');
-  const size = style.sizePx || 1;
-  const ascent = m.fontBoundingBoxAscent;
-  const descent = m.fontBoundingBoxDescent;
-  if (Number.isFinite(ascent) && Number.isFinite(descent) && ascent + descent > 0) {
-    return { ascent: ascent / size, descent: descent / size };
-  }
-  return { ascent: 0.9, descent: 0.25 };
+/** Face box of a segment in em: the measured Canvas font box of the face
+ * that paints it (core `stackedFaceBox`), the same measurement for every
+ * face; a library default when the engine reports no font box. */
+function faceBox(ctx: Ctx2D, font: string): { ascent: number; descent: number } {
+  return stackedFaceBox(ctx, font) ?? { ascent: 0.9, descent: 0.25 };
 }
 
 interface Measured<T> extends StackedGlyph<T> {
   box: { ascent: number; descent: number };
   cell: number;
-  /** A vertical glyph drawn unturned as its horizontal glyph. */
-  nominal?: true;
 }
 
 function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D) {
-  const boxes = new Map<T, { ascent: number; descent: number }>();
+  const boxes = new Map<string, { ascent: number; descent: number }>();
+  // Whether a Canvas font draws a vertical presentation form, per font and
+  // form: one sentinel proof per pair for the whole body.
+  const forms = new Map<string, boolean>();
   return (text: string, style: T, upright = false): Measured<T>[] => {
-    let box = boxes.get(style);
-    if (!box) {
-      box = faceBox(ctx, style);
-      boxes.set(style, box);
-    }
+    const boxOf = (font: string) => {
+      let measured = boxes.get(font);
+      if (!measured) {
+        measured = faceBox(ctx, font);
+        boxes.set(font, measured);
+      }
+      return measured;
+    };
+    const box = boxOf(style.font);
     const family = style.faceFamily ?? '';
     const cellEm = box.ascent + box.descent;
     const cell = STACKED_CELL_FACTOR * cellEm * style.sizePx;
-    // The run's latin face also sizes the column (MS Mincho glyphs of a run
-    // whose latin face is Arial sit in an Arial-thick column, wordartvert
-    // slides 10-11), as it sizes a horizontal line (#1610).
+    // The run's latin face also sizes the column (Far East glyphs of a run
+    // whose latin face is a Latin face sit in a column as thick as the latin
+    // face's cell, wordartvert slides 10-11), as it sizes a horizontal line
+    // (#1610). Its box is the measured box of the latin face's Canvas font.
     const latinFamily = style.faceFamilyLatin ?? family;
-    const latinBox = style.lineMetricLatin?.glyph
-      ?? stackedFaceBox(latinFamily, /\bbold\b/.test(style.font), /\bitalic\b/.test(style.font));
-    const latinEm = latinFamily === family ? cellEm
-      : latinBox ? latinBox.ascent + latinBox.descent : cellEm;
+    const latinBox = latinFamily === family || !style.fontLatin ? box : boxOf(style.fontLatin);
+    const latinEm = latinBox.ascent + latinBox.descent;
     const thickness = Math.max(cell, STACKED_CELL_FACTOR * latinEm * style.sizePx);
     const spc = style.letterSpacingPx ?? 0;
-    const face = { family, bold: /\bbold\b/.test(style.font), italic: /\bitalic\b/.test(style.font) };
+    const face = {
+      drawsVerticalForm: (form: string, original: string) => {
+        const key = `${form}\0${original}\0${style.font}`;
+        let draws = forms.get(key);
+        if (draws === undefined) {
+          draws = stackedFontDrawsVerticalForm(ctx, style.font, form, original);
+          forms.set(key, draws);
+        }
+        return draws;
+      },
+    };
     return stackedClusters(text, face, {
       upright: cell,
       verticalGlyph: style.sizePx,
@@ -189,8 +186,8 @@ function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D) {
         ctx.font = style.font;
         return ctx.measureText(ch).width;
       },
-    }, upright).map(({ text: ch, kind, advance, nominal }) => (
-      { text: ch, style, kind, advance: advance + spc, thickness, space: ch === ' ', box, cell, ...(nominal ? { nominal } : {}) }));
+    }, upright).map(({ text: ch, kind, advance }) => (
+      { text: ch, style, kind, advance: advance + spc, thickness, space: ch === ' ', box, cell }));
   };
 }
 
@@ -325,33 +322,10 @@ export function renderStackedText<T extends StackedSegmentStyle>(
         strike(g.text, axisX, baseline, true);
         if (!g.space) target.fillText(g.text, axisX, baseline);
       } else if (g.kind === 'verticalGlyph') {
-        // A `vert` cluster with a mark has no presentation form and takes the
-        // turned fallback.
-        const form = stackedVerticalGlyphText(g);
-        if (form !== null) {
-          paintStackedVerticalForm(target, form, axisX, cellTop, box, size, (left, baseline) => strike(form, left, baseline));
-        } else {
-          const left = axisX - (box.ascent + box.descent) * size / 2;
-          target.save();
-          target.translate(left + size / 2, cellTop + size / 2);
-          target.rotate(Math.PI / 2);
-          target.textAlign = 'center';
-          if (!marker && style.strikethrough && body.drawStrike) {
-            target.textBaseline = 'alphabetic';
-            const alphabeticAscent = target.measureText(g.text).fontBoundingBoxAscent;
-            target.textBaseline = 'middle';
-            const middleAscent = target.measureText(g.text).fontBoundingBoxAscent;
-            // TextMetrics ascent is relative to the active baseline. Subtract
-            // to locate the alphabetic strike frame without moving the glyph;
-            // engines without these metrics use the segment's face-box centre.
-            const baseline = Number.isFinite(alphabeticAscent - middleAscent)
-              ? alphabeticAscent - middleAscent : (box.ascent - box.descent) * size / 2;
-            strike(g.text, 0, baseline, true);
-          }
-          target.textBaseline = 'middle';
-          target.fillText(g.text, 0, 0);
-          target.restore();
-        }
+        // stackedClusters admits a vertical glyph only for a lone character
+        // with a presentation form the face draws.
+        const form = stackedVerticalGlyphText(g) ?? g.text;
+        paintStackedVerticalForm(target, form, axisX, cellTop, box, size, (left, baseline) => strike(form, left, baseline));
       } else {
         paintStackedRotated(target, g.text, axisX, cellTop, box, size, () => strike(g.text, 0, 0));
       }

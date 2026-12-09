@@ -557,7 +557,7 @@ export function layoutTableFragment(
  * horizontal layout because a nested table cannot be re-acquired along the
  * rotated line axis. Those cells lay out horizontally.
  */
-function verticalCellMode(
+export function verticalCellMode(
   cell: TableLayoutSource['rows'][number]['cells'][number],
 ): TableCellVerticalMode | undefined {
   if (cell.content.some((element) => element.type === 'table')) return undefined;

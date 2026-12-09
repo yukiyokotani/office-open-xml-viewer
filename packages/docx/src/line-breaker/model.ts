@@ -1,4 +1,4 @@
-import type { LineSpacing, TabStop, DocxRunBorder, EmphasisMark } from '../types';
+import type { LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import { type FloatRect, type LineWindowAdmission } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
@@ -122,6 +122,11 @@ export interface RubyCellGeometry {
   readonly headPx: number;
   /** The guide units are planned as a vertical run. */
   readonly vertical: boolean;
+  /** A rightVertical guide in a horizontal line (WORD_RUBY_ALIGN_PLACEMENT):
+   * a vertical column right of the base. `axisPx` is the column's centre
+   * from the cell start; the units' `originPx` run down the column from its
+   * top, which is centred across the line on the base's font box. */
+  readonly column?: Readonly<{ axisPx: number; lengthPx: number }>;
 }
 
 /** Consecutive segments placed on one line as one unit. */
@@ -136,6 +141,9 @@ export interface RubyGroup {
   /** The paragraph's base direction is right to left (§17.3.1.6): the
    * embedding the cell's runs, and its guide's, are reordered in. */
   readonly baseRtl?: boolean;
+  /** A rightVertical guide in a horizontal line flow: set as a column right
+   * of a narrowed base (WORD_RUBY_ALIGN_PLACEMENT). */
+  readonly rightVerticalColumn?: true;
   /** The Far East single-line class of a face the guide selects for `text`,
    * from the same admitted face data as a base run's
    * (`resolvedFarEastLineClass` / `resolvedLineHeightRatio`); undefined
@@ -181,11 +189,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * substitute without inspecting the CSS alias or changing its paint route. */
   authoredFontFamily?: string | null;
   fontSource?: import('../layout/font-service.js').FontResolutionSource;
-  /** Native resolution of a family installed in another tuple (present). */
-  fontInstalledFamily?: true;
-  /** Existing selected-face reference policy; application-provided SFNT
-   * resources are local inventory entries but are not installed Office faces. */
-  authoredReferenceMetricAllowed?: boolean;
   /** §17.3.2.26 script slot selected by the authoritative shaping service. */
   script?: FontScriptSlot;
   /** Internal §17.6.5 snapToChars allocation retained from measure to paint. */
@@ -270,12 +273,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedLineHeightRatio?: number;
   /** A selected route supplied this ratio from measured or parsed geometry. */
   resolvedResourceVerticalMetric?: true;
-  /** Metadata-only vertical reference for a native authored family. It grants
-   * no width, cmap, resource ownership, shaping, or paint-route authority. */
-  referenceFontVerticalMetric?: true;
-  /** The painted catalogued face's own underline / strikethrough geometry
-   *  (see segment-builder `admittedFaceDecoration`). */
-  referenceFontDecoration?: import('@silurus/ooxml-core/internal/font-decoration').FontDecorationGeometry;
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
@@ -353,6 +350,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * remains atomic even when either side otherwise exposes CJK/SEA breaks. */
   hardJoinPrev?: true;
   doubleStrikethrough?: boolean;
+  /** Run effects (§17.3.2.13/.18/.23/.31) of the source run. */
+  effects?: DocxRunEffects;
   highlight?: string | null;
   /** ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark stamped on
    *  every non-space character of this segment (§17.18.24 ST_Em). The renderer
@@ -962,6 +961,11 @@ export interface LineLayoutEnvironment {
    * story or a vertical table cell): its lines take the vertical single line
    * of WORD_VERTICAL_LINE_CENTRED_BOX in their own horizontal partition. */
   readonly verticalFrameLines?: 'rotated' | 'upright';
+  /** The paragraph's lines run in the physical horizontal direction: a
+   * horizontal section's body, header, footer, note or table cell, in no
+   * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
+   * guide stands as a column right of its base there). */
+  readonly horizontalLineFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;

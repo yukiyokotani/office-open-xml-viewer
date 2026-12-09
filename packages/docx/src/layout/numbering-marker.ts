@@ -1,4 +1,3 @@
-import { referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
@@ -8,7 +7,7 @@ import {
 } from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
-import { allowsReferenceFontMetric, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
+import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
   readonly shape: TextShapeResult;
@@ -142,12 +141,10 @@ export function shapeNumberingMarkerText(
   let descentPt = 0;
   let intendedSinglePt = 0;
   for (const span of shape.spans) {
-    const { resourceMetric, referenceMetric, lineMetric } = selectedFontLineMetric(
-      span.font, selectResourceMetric(metrics, span.font, span.text), true,
-      allowsReferenceFontMetric(metrics, span.font),
-      { text: service, probe: span.text }, 'word', referenceFontFormatOf(service),
+    const { resourceMetric, lineMetric } = selectedFontLineMetric(
+      selectResourceMetric(metrics, span.font, span.text), true, 'word',
     );
-    const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : referenceMetric;
+    const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
     // Body text admits these same selected-face sides. Using raw Canvas boxes
     // only for markers adds device-pixel rounding to otherwise precise lines,
     // including same-face/same-size numbered headings near a keepNext boundary.

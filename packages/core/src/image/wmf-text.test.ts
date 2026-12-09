@@ -181,12 +181,12 @@ describe('WMF text: Font object and DC state records', () => {
     expect(served.texts()[0].font).toBe('400 20px "Calibri", "ooxml-font-source-1-0", "Carlito", sans-serif');
   });
 
-  it('uses catalogued usWinAscent/usWinDescent for the authored face', () => {
-    // Times New Roman: unitsPerEm 2048, usWinAscent 1825, usWinDescent 443.
+  it('uses the font box of the face Canvas selects, whatever the authored name', () => {
+    // usWin is not observable from Canvas: the mock face box is 0.9 / 0.3 em.
     const top = play(picture(font({ face: 'Times New Roman', height: -2048 }), textAlign(0), extText(0, 0, ascii('A'))));
-    expect(top.texts()[0].args.slice(1)).toEqual([0, 1825]);
+    expect(top.texts()[0].args.slice(1)).toEqual([0, 0.9 * 2048]);
     const bottom = play(picture(font({ face: 'Times New Roman', height: -2048 }), textAlign(8), extText(0, 0, ascii('A'))));
-    expect(bottom.texts()[0].args.slice(1)).toEqual([0, -443]);
+    expect(bottom.texts()[0].args.slice(1)).toEqual([0, -0.3 * 2048]);
   });
 
   it.each([
@@ -338,40 +338,46 @@ describe('WMF text: Font object and DC state records', () => {
   });
 
   it('aligns and advances by the whole ETO_PDY advance vector', () => {
-    // "AB" with Dx/Dy pairs (10, -5), (10, -3): advance vector (20, -8).
+    // "AB" with Dx/Dy pairs (10, -5), (10, -3): advance vector (20, -8), a
+    // positive Dy being up the glyphs (GDI-compatible playback), so 8 down.
     const pdy = (x: number, y: number) => extText(x, y, ascii('AB'), { options: 0x2000, dx: [10, -5, 10, -3] });
     const right = play(picture(font(), textAlign(0x1a), pdy(40, 50)));
-    expect(right.texts().map((op) => op.args)).toEqual([['A', 20, 58], ['B', 30, 53]]);
+    expect(right.texts().map((op) => op.args)).toEqual([['A', 20, 42], ['B', 30, 47]]);
     const centre = play(picture(font(), textAlign(0x1e), pdy(40, 50)));
-    expect(centre.texts().map((op) => op.args)).toEqual([['A', 30, 54], ['B', 40, 49]]);
-    // TA_RIGHT | TA_UPDATECP moves the current position to the start (20, 58).
+    expect(centre.texts().map((op) => op.args)).toEqual([['A', 30, 46], ['B', 40, 51]]);
+    // TA_RIGHT | TA_UPDATECP moves the current position to the start (20, 42).
     const cp = play(picture(font(), moveTo(40, 50), textAlign(0x1b), pdy(0, 0), textAlign(0x19), textOut(0, 0, ascii('C'))));
-    expect(cp.texts().map((op) => op.args)).toEqual([['A', 20, 58], ['B', 30, 53], ['C', 20, 58]]);
+    expect(cp.texts().map((op) => op.args)).toEqual([['A', 20, 42], ['B', 30, 47], ['C', 20, 42]]);
     // Rotated 90° counterclockwise: the same local shift, and the current
-    // position moves by the rotated start vector (+8, +20).
+    // position moves by the rotated start vector (-8, +20).
     const rotated = play(picture(font({ escapement: 900 }), moveTo(40, 50), textAlign(0x1b), pdy(0, 0),
       textAlign(0x19), textOut(0, 0, ascii('C'))));
-    expect(rotated.texts().map((op) => op.args)).toEqual([['A', -20, 8], ['B', -10, 3], ['C', 0, 0]]);
+    expect(rotated.texts().map((op) => op.args)).toEqual([['A', -20, -8], ['B', -10, -3], ['C', 0, 0]]);
     const origins = rotated.ops.filter((op) => op.op === 'translate').map((op) => op.args as number[]);
     expect(origins[0]).toEqual([40, 50]);
-    expect(origins[1][0]).toBeCloseTo(48);
+    expect(origins[1][0]).toBeCloseTo(32);
     expect(origins[1][1]).toBeCloseTo(70);
   });
 
-  it('scales glyphs horizontally to a non-zero Width against the catalogued xAvgCharWidth', () => {
-    // Times New Roman normal: xAvgCharWidth 821 / 2048 em.
-    const run = play(picture(font({ face: 'Times New Roman', height: -2048, width: 1642 }), extText(0, 50, ascii('A'))));
+  it('scales glyphs horizontally to a non-zero Width against the measured average width', () => {
+    // The OS/2 weighted average of the mock face (every glyph 0.5 em).
+    const run = play(picture(font({ face: 'Times New Roman', height: -2048, width: 2048 }), extText(0, 50, ascii('A'))));
     const scale = run.ops.find((op) => op.op === 'scale');
     expect(scale?.args[0]).toBeCloseTo(2);
     expect(scale?.args[1]).toBe(1);
   });
 
-  it('draws Underline and StrikeOut from the catalogued post/OS/2 metrics', () => {
-    // Times New Roman: underline -223/100, strikeout 530/102 design units.
+  it('draws Underline and StrikeOut with the library geometry for every face', () => {
+    // post/OS/2 decoration tables are not observable from Canvas: a 0.05 em
+    // rule one rule-width below the baseline, and a strike centred 0.32 em up.
     const run = play(picture(font({ face: 'Times New Roman', height: -2048, underline: true, strikeout: true }),
       extText(0, 3000, ascii('AB'))));
-    const rects = run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args);
-    expect(rects).toEqual([[0, 3223, 2048, 100], [0, 2470, 2048, 102]]);
+    const rects = run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args as number[]);
+    const rule = 0.05 * 2048;
+    expect(rects[0]![1]).toBeCloseTo(3000 + rule, 6);
+    expect(rects[0]![3]).toBeCloseTo(rule, 6);
+    expect(rects[1]![1]).toBeCloseTo(3000 - 0.32 * 2048 - rule / 2, 6);
+    expect(rects[1]![3]).toBeCloseTo(rule, 6);
   });
 });
 
@@ -391,8 +397,8 @@ describe('WMF text: META_EXTTEXTOUT options and Dx', () => {
   it('applies interleaved vertical advances with ETO_PDY to glyphs and background cells', () => {
     const run = play(join(header(), windowExt(), record(0x0201, u32(0x00ff00)), bkMode(2), font(), select(0), textAlign(0x18),
       extText(0, 50, ascii('AB'), { options: 0x2000, dx: [10, -5, 12, 0] }), eof()));
-    expect(run.texts().map((op) => op.args)).toEqual([['A', 0, 50], ['B', 10, 45]]);
-    expect(run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args)).toEqual([[0, 32, 10, 24], [10, 27, 12, 24]]);
+    expect(run.texts().map((op) => op.args)).toEqual([['A', 0, 50], ['B', 10, 55]]);
+    expect(run.ops.filter((op) => op.op === 'fillRect').map((op) => op.args)).toEqual([[0, 32, 10, 24], [10, 37, 12, 24]]);
   });
 
   it('fills the ETO_OPAQUE rectangle with the background color and clips to ETO_CLIPPED', () => {

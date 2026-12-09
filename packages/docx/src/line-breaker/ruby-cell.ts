@@ -5,6 +5,7 @@ import type { VerticalGlyphMeasurementService } from '../layout/measurement-capa
 import { rubyGuideShapeRequest } from '../layout/text.js';
 import {
   WORD_RUBY_ALIGN_PLACEMENT,
+  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
   wordArabicTextKerned,
   wordRubyBaseOffset,
   wordRubyGuideSpacing,
@@ -36,7 +37,7 @@ export function placedUnitOf(segment: Pick<LayoutTextSeg, 'placedUnit'>): Placed
  * shaped and painted whole, or its joining forms would be lost. */
 const CURSIVE_JOINING_RE = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Mongolian}\p{Script=Nko}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\p{Script=Sogdian}\p{Script=Manichaean}\p{Script=Psalter_Pahlavi}\p{Script=Phags_Pa}]/u;
 
-function joinsCursively(text: string): boolean {
+export function joinsCursively(text: string): boolean {
   return CURSIVE_JOINING_RE.test(text);
 }
 
@@ -67,6 +68,10 @@ export interface RubyCellInputs {
    * upright frame's): the rightVertical guide axis stands half the guide
    * size nearer the base (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). */
   readonly verticalLine: boolean;
+  /** The guide's own vertical single line, the width of a rightVertical
+   * guide column in a horizontal line (WORD_VERTICAL_LINE_CENTRED_BOX),
+   * given the faces the shaped guide selects. */
+  readonly columnAcrossPx: (guideFaces: readonly RubyGuideFaceBox[] | undefined) => number;
   /** Plans the guide as a vertical run (a vertical section's base). */
   readonly verticalGlyphMeasurement?: VerticalGlyphMeasurementService;
   /** snapToChars pitch: the widened cell takes whole cells. */
@@ -297,7 +302,7 @@ function shapedGuideRuns(
  * character still selects the one face. Each run is shaped once to learn
  * its face and slots, and each joined text once: linear in the guide. */
 function guideShapes(
-  first: LayoutTextSeg,
+  first: Pick<LayoutTextSeg, 'textLayoutService' | 'textShapeRequest'>,
   ruby: NonNullable<LayoutTextSeg['ruby']>,
   sizePx: number,
   vertical: boolean,
@@ -385,25 +390,14 @@ function guideShapes(
 /** A vertical guide is planned, and so painted, without kerning. */
 const GUIDE_PLAN_KERNING = 'none' as const;
 
-/** WORD_RUBY_ALIGN_PLACEMENT: the one geometry of the ruby run that `s` is a
- * piece of, computed once per ruby (and layout scale) and shared by every
- * piece: the base box, the guide units, the widened cell and the raise. */
-export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): RubyCellGeometry | undefined {
-  const group = s.rubyGroup;
-  if (!group) return undefined;
-  if (group.cell?.scale === inputs.scale) return group.cell;
-  void WORD_RUBY_ALIGN_PLACEMENT;
-  const { ruby, pieces } = group;
-  const first = pieces[0]!;
-  const sizePx = ruby.fontSizePt * inputs.scale;
-  const service = inputs.verticalGlyphMeasurement;
-  const vertical = service !== undefined && (first.verticalRun === true || first.tateChuYoko === true);
-  // §17.3.3.24: each w:rt run is shaped with its own faces (guideShapes).
-  const shapes = guideShapes(first, ruby, sizePx, vertical);
-  if (vertical && shapes?.some(({ shape }) => shape.spans.length === 0)) {
-    throw new Error('Ruby shaping produced no selected-face span');
-  }
-  // Each font span (its rFonts slot) is planned in its own face.
+/** Each font span (its rFonts slot) of a vertical guide planned in its own
+ * face, and the guide's extent along its column. */
+function verticalGuideCells(
+  shapes: NonNullable<ReturnType<typeof guideShapes>>,
+  ruby: NonNullable<LayoutTextSeg['ruby']>,
+  sizePx: number,
+  service: VerticalGlyphMeasurementService,
+): Readonly<{ cells: SpanGuideCell[]; spanPenPx: number }> {
   let spanPenPx = 0;
   // The guide is planned by extended grapheme clusters (UAX #29). A cluster
   // that stands upright or is rotated is one glyph cell: it is planned by
@@ -411,10 +405,10 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
   // selector or the rest of an emoji sequence with it), in that character's
   // face, whichever font span or run holds the rest. Clusters laid sideways
   // are planned as the text they are, shaped in context.
-  const clusterStarts = vertical ? new Set([0, ...graphemeClusterOffsets(ruby.text)]) : undefined;
+  const clusterStarts = new Set([0, ...graphemeClusterOffsets(ruby.text)]);
   let lastCell: { cell: { range: { start: number; end: number }; text: string } } | undefined;
-  const cells = vertical && shapes ? shapes.flatMap(({ shape, start }) => shape.spans.flatMap((span): SpanGuideCell[] => {
-    const plan = (part: string) => service!.planRun({
+  const cells = shapes.flatMap(({ shape, start }) => shape.spans.flatMap((span): SpanGuideCell[] => {
+    const plan = (part: string) => service.planRun({
       text: part,
       font: canvasFontString(span.fontRoute, sizePx, span.font.weight, span.font.style),
       fontKerning: GUIDE_PLAN_KERNING,
@@ -436,7 +430,7 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
     for (let offset = 0; offset < span.text.length;) {
       const char = String.fromCodePoint(span.text.codePointAt(offset)!);
       // A cluster's first character decides; the rest of it follows.
-      const opensCluster = clusterStarts!.has(spanStart + offset);
+      const opensCluster = clusterStarts.has(spanStart + offset);
       if (opensCluster) keep = true;
       if (keep) {
         for (let unit = 0; unit < char.length; unit += 1) offsets.push(spanStart + offset + unit);
@@ -467,7 +461,35 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
     lastCell = spanCells.at(-1) ?? lastCell;
     spanPenPx += spanCells.reduce((sum, { cell }) => sum + cell.advancePt, 0);
     return spanCells;
-  })) : undefined;
+  }));
+  return { cells, spanPenPx };
+}
+
+/** WORD_RUBY_ALIGN_PLACEMENT: the one geometry of the ruby run that `s` is a
+ * piece of, computed once per ruby (and layout scale) and shared by every
+ * piece: the base box, the guide units, the widened cell and the raise. */
+export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): RubyCellGeometry | undefined {
+  const group = s.rubyGroup;
+  if (!group) return undefined;
+  if (group.cell?.scale === inputs.scale) return group.cell;
+  void WORD_RUBY_ALIGN_PLACEMENT;
+  const { ruby, pieces } = group;
+  const first = pieces[0]!;
+  const sizePx = ruby.fontSizePt * inputs.scale;
+  const service = inputs.verticalGlyphMeasurement;
+  // WORD_RUBY_ALIGN_PLACEMENT: in a horizontal line a rightVertical guide is
+  // planned as a vertical run and stands as a column right of the base.
+  const columnGuide = service !== undefined && group.rightVerticalColumn === true;
+  const vertical = service !== undefined
+    && (first.verticalRun === true || first.tateChuYoko === true || columnGuide);
+  // §17.3.3.24: each w:rt run is shaped with its own faces (guideShapes).
+  const shapes = guideShapes(first, ruby, sizePx, vertical);
+  if (vertical && shapes?.some(({ shape }) => shape.spans.length === 0)) {
+    throw new Error('Ruby shaping produced no selected-face span');
+  }
+  const planned = vertical && shapes ? verticalGuideCells(shapes, ruby, sizePx, service!) : undefined;
+  const cells = planned?.cells;
+  const spanPenPx = planned?.spanPenPx ?? 0;
   // A horizontal guide's shaped runs stand in bidirectional order
   // (runDisplayOrder, resolved over the guide's characters): right-to-left
   // letters in runs of different formatting are separate shapes, and the
@@ -489,21 +511,40 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
     ? spanPenPx
     : shapes ? runPenPx : inputs.fallbackGuideAdvancePx(ruby.text);
   const basePx = pieces.reduce((sum, piece) => sum + inputs.baseAdvancePx(piece), 0);
+  // The guide's own faces bound its extent, each by its own box and class.
+  const guideFaces = shapes && shapes.length > 0 && sizePx > 0
+    ? shapes.flatMap(({ shape }) => shape.spans.map((span): RubyGuideFaceBox => ({
+      boxPerEm: (span.ascentPt + span.descentPt) / sizePx,
+      text: span.text,
+      farEast: group.guideFarEastClass?.(span.font, span.text),
+    })))
+    : undefined;
+  // A column stands beside the base: it does not widen it, and the base's
+  // last letter gives back its narrowing (segment-builder).
+  const columnAcrossPx = columnGuide ? inputs.columnAcrossPx(guideFaces) : 0;
+  // Only where the narrowing acted (fitText and a snapToChars cell replace
+  // the character spacing it is applied through).
+  const columnRestorePx = columnGuide && inputs.snapPitchPx === undefined
+    && pieces.every((piece) => piece.fitTextRegionIndex === undefined)
+    ? WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * pieces[edgePieces(group).trailing]!.fontSize * inputs.scale : 0;
   // Only an authored alignment widens the base to a longer guide.
-  const widenedPx = ruby.align ? Math.max(basePx, guidePx) : basePx;
+  const widenedPx = columnGuide ? basePx : ruby.align ? Math.max(basePx, guidePx) : basePx;
   // Only the distributed alignments space a longer base's guide letter by
   // letter (wordRubyGuideSpacing).
   const spaced = widenedPx > guidePx
     && (ruby.align === 'distributeLetter' || ruby.align === 'distributeSpace');
   const units = cells ? verticalUnits(cells, spaced) : horizontal ?? [];
   const pitch = inputs.snapPitchPx;
-  const advancePx = pitch && pitch > 0 && widenedPx > basePx
-    ? Math.ceil(widenedPx / pitch - 1e-9) * pitch
-    : widenedPx;
+  const advancePx = columnGuide
+    ? basePx + columnRestorePx + columnAcrossPx
+    : pitch && pitch > 0 && widenedPx > basePx
+      ? Math.ceil(widenedPx / pitch - 1e-9) * pitch
+      : widenedPx;
   const overhangPx = widenedPx - basePx;
-  const baseOffsetPx = wordRubyBaseOffset(ruby.align, overhangPx);
-  const spacing = wordRubyGuideSpacing(ruby.align, widenedPx - guidePx, units.length);
-  const unitRanks = ranksOf(units.map((unit) => unit.offsetPx));
+  const baseOffsetPx = columnGuide ? 0 : wordRubyBaseOffset(ruby.align, overhangPx);
+  const spacing = columnGuide ? { leadPt: 0, gapPt: 0 } : wordRubyGuideSpacing(ruby.align, widenedPx - guidePx, units.length);
+  // The alignment's gaps are the only use of a unit's rank on the line.
+  const unitRanks = spacing.gapPt === 0 ? undefined : ranksOf(units.map((unit) => unit.offsetPx));
   const cell: RubyCellGeometry = {
     scale: inputs.scale,
     basePx,
@@ -515,18 +556,13 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
     units: units.map(({ offsetPx, ...unit }, index) => ({
       ...unit,
       penPx: offsetPx,
-      originPx: spacing.leadPt + offsetPx + unitRanks[index]! * spacing.gapPt,
+      originPx: spacing.leadPt + offsetPx + (unitRanks ? unitRanks[index]! * spacing.gapPt : 0),
     })),
-    raisePx: inputs.reservePx - (inputs.verticalLine && ruby.align === 'rightVertical' ? sizePx / 2 : 0),
-    // The guide's own faces bound its extent, each by its own box and class.
-    headPx: inputs.headPx(shapes && shapes.length > 0 && sizePx > 0
-      ? shapes.flatMap(({ shape }) => shape.spans.map((span): RubyGuideFaceBox => ({
-        boxPerEm: (span.ascentPt + span.descentPt) / sizePx,
-        text: span.text,
-        farEast: group.guideFarEastClass?.(span.font, span.text),
-      })))
-      : undefined),
+    // hpsRaise does not move a column (it is centred on the base's box).
+    raisePx: columnGuide ? 0 : inputs.reservePx - (inputs.verticalLine && ruby.align === 'rightVertical' ? sizePx / 2 : 0),
+    headPx: columnGuide ? 0 : inputs.headPx(guideFaces),
     vertical: cells !== undefined,
+    ...(columnGuide ? { column: { axisPx: basePx + columnRestorePx + columnAcrossPx / 2, lengthPx: guidePx } } : {}),
   };
   group.cell = cell;
   return cell;

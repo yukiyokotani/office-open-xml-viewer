@@ -17,6 +17,9 @@ import {
   type FontSubstitution,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { declaredFontSubstitutions } from './font-substitution-scope.js';
+import type { DocxFontPresence } from './font-plan.js';
+
+export { docxFontPresence, type DocxFontPresence } from './font-plan.js';
 import type { DocxDocumentModel } from './types.js';
 import { docxRenderedTextUsages } from './document-content.js';
 
@@ -220,31 +223,26 @@ export interface DocxFontFamilyPlan {
 /**
  * Library policy: the authored family names the face to use, so an installed
  * authored face is never displaced by a source face. A family counts as
- * installed when any exact local route of it loaded, or when the family
- * presence probe that {@link docxOfficeFontFallbackRequests} queues for every
- * authored family found it. Installed families are therefore never demanded,
- * and a source is never asked for a family the host already has.
+ * installed when the family presence probe (font-plan.ts
+ * {@link docxFontPresenceFamilies}, core probeFontFamilyPresence) found it.
+ * Installed families are therefore never demanded, and a source is never
+ * asked for a family the host already has.
  */
 export function docxFontFamilyPlan(
   doc: DocxDocumentModel,
   sources: readonly FontSourceDescriptor[],
   cjkFallback: CjkLang | undefined,
-  officeFonts: DocxOfficeFontPresence,
+  presence: DocxFontPresence,
 ): DocxFontFamilyPlan {
   const substitutions = declaredFontSubstitutions(sources);
   const candidates = docxFontDemandCandidates(doc, substitutions, cjkFallback);
-  const probed = new Set(officeFonts.installed ?? []);
-  const checked = officeFonts.presenceChecked === undefined ? undefined : new Set(officeFonts.presenceChecked);
-  // Any proven face of the family counts, whichever styles produced it.
-  const routedFamilies = new Set(Object.keys(officeFonts.routes).map((key) => key.split(':')[0]));
-  const installed = (family: string) => {
-    const key = family.trim().toLowerCase();
-    return routedFamilies.has(key) || probed.has(key);
-  };
-  // Only a family proven missing is demanded: one whose presence probe did
-  // not complete (past the probe's source cap or deadline) keeps its host
-  // face, so a source face never shadows an installed font it was not
-  // checked against. Without presence facts every family counts as checked.
+  const probed = new Set(presence.installed ?? []);
+  const checked = presence.presenceChecked === undefined ? undefined : new Set(presence.presenceChecked);
+  const installed = (family: string) => probed.has(family.trim().toLowerCase());
+  // Only a family proven missing is demanded: one whose presence the realm
+  // could not judge keeps its host face, so a source face never shadows an
+  // installed font it was not checked against. Without presence facts every
+  // family counts as checked.
   const families = candidates.authored.filter((family) => !installed(family)
     && (checked === undefined || checked.has(family.trim().toLowerCase())));
   // A family with an admissible substitute: unscoped, or scoped to a script
@@ -268,45 +266,34 @@ export function docxFontFamilyPlan(
   });
 }
 
-/** The installed-face facts {@link docxFontFamilyPlan} reads: exact local
- * routes, families the presence probe found installed, and every family whose
- * presence probe completed. */
-export type DocxOfficeFontPresence = Readonly<{
-  routes: Readonly<Record<string, unknown>>;
-  installed?: readonly string[];
-  presenceChecked?: readonly string[];
-}>;
-
 /**
- * Complete the presence facts of `officeFonts` for font-source demand: the
- * office-fallback load probes at most one capped batch of families, so every
- * authored candidate it did not prove installed or check is probed now in
- * batches ({@link probeFontFamilyPresence}), and the results are merged. Only
- * called with font sources configured; the default path keeps its single
- * capped probe.
+ * Complete the presence facts of `presence` for font-source demand: every
+ * demanded authored candidate (chart faces included) that the load's probe
+ * did not prove installed or check is probed now
+ * ({@link probeFontFamilyPresence}), and the results are merged. Only called
+ * with font sources configured.
  */
-export async function completeDocxFontPresence<T extends DocxOfficeFontPresence>(
+export async function completeDocxFontPresence<T extends DocxFontPresence>(
   doc: DocxDocumentModel,
   sources: readonly FontSourceDescriptor[],
   cjkFallback: CjkLang | undefined,
-  officeFonts: T,
+  presence: T,
   probe: (families: readonly string[]) => Promise<FontFamilyPresence> = (families) => probeFontFamilyPresence(families),
 ): Promise<T> {
-  const routed = new Set(Object.keys(officeFonts.routes).map((key) => key.split(':')[0]));
-  const installed = new Set(officeFonts.installed ?? []);
-  const checked = new Set(officeFonts.presenceChecked ?? []);
+  const installed = new Set(presence.installed ?? []);
+  const checked = new Set(presence.presenceChecked ?? []);
   const unproven = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback).authored
     .filter((family) => {
       const key = family.trim().toLowerCase();
-      return !routed.has(key) && !installed.has(key) && !checked.has(key);
+      return !installed.has(key) && !checked.has(key);
     });
   if (unproven.length > 0) {
-    const presence = await probe(unproven);
-    for (const family of presence.installed) installed.add(family);
-    for (const family of presence.checked) checked.add(family);
+    const probed = await probe(unproven);
+    for (const family of probed.installed) installed.add(family);
+    for (const family of probed.checked) checked.add(family);
   }
   return {
-    ...officeFonts,
+    ...presence,
     ...(installed.size > 0 ? { installed: [...installed].sort() } : {}),
     presenceChecked: [...checked].sort(),
   };

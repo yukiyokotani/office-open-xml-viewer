@@ -450,6 +450,24 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     ]);
   });
 
+  it('registers no face when the load is cancelled while the vert alias session opens', async () => {
+    const added = installFontFaceSet();
+    const refs: EmbeddedFontRef[] = [
+      { fontName: 'Roboto', style: 'regular', partPath: 'word/fonts/font1.ttf', fontKey: '' },
+    ];
+    let cancelled = false;
+    const release = vi.fn();
+    // The opener's own checks pass; destroy() lands after it settles.
+    const opener = async () => {
+      cancelled = true;
+      return { release } as unknown as import('@silurus/ooxml-core').VertAliasSession;
+    };
+    await expect(loadEmbeddedFonts(modelWith(refs), async () => validHeader(), 1, opener, () => cancelled))
+      .rejects.toMatchObject({ name: 'PaginationAbortError' });
+    expect(added).toHaveLength(0);
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('skips a face whose fetch rejects, keeping the rest', async () => {
     const added = installFontFaceSet();
     const refs: EmbeddedFontRef[] = [

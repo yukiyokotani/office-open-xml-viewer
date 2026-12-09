@@ -36,22 +36,22 @@ describe('PptxPresentation canvas font ownership', () => {
     instance._assertSlideIndex = () => undefined;
     instance._waitForSlide = async () => undefined;
     instance._rethrowWithResourceFailure = (error: unknown) => { throw error; };
-    const selectRoutes = vi.fn(async (requests: unknown[], set: FontFaceSet | null) => ({ routes: { set }, installed: [] }));
-    instance._officeRoutesForRequests = selectRoutes;
+    const installedFor = vi.fn(async (_families: string[], set: FontFaceSet | null) => [set === popupFonts ? 'popup' : 'main']);
+    instance._installedFamiliesFor = installedFor;
     const presentation = instance as unknown as PptxPresentation;
 
     await presentation.renderSlide(new PopupCanvas() as unknown as HTMLCanvasElement, 0);
-    expect(selectRoutes).toHaveBeenLastCalledWith(expect.any(Array), popupFonts);
+    expect(installedFor).toHaveBeenLastCalledWith(expect.any(Array), popupFonts, expect.objectContaining({ fonts: popupFonts }));
     expect(renderSlideWithEmbeddedFonts.mock.calls[0]?.[4]).toMatchObject({
       width: 720,
-      officeFontRoutes: { set: popupFonts },
+      officeInstalledFamilies: ['popup'],
     });
 
     await presentation.renderSlide(new FakeOffscreenCanvas() as unknown as OffscreenCanvas, 0);
-    expect(selectRoutes).toHaveBeenLastCalledWith(expect.any(Array), mainFonts);
+    expect(installedFor).toHaveBeenLastCalledWith(expect.any(Array), mainFonts, expect.objectContaining({ fonts: mainFonts }));
     expect(renderSlideWithEmbeddedFonts.mock.calls[1]?.[4]).toMatchObject({
       width: 960,
-      officeFontRoutes: { set: mainFonts },
+      officeInstalledFamilies: ['main'],
     });
   });
 });

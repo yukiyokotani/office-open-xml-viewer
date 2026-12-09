@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { XlsxViewer } from './viewer.js';
 import { installDom, makeContainer, type FakeEl } from './viewer-destroy-test-dom.js';
-import { bindXlsxOfficeFontRoutes, getGridGeometryForWorksheet } from './renderer.js';
+import { bindXlsxCanvasFonts, getGridGeometryForWorksheet } from './renderer.js';
 import { WorksheetViewProjectionCache, type WireSizeOverrides } from './worker-protocol.js';
 import { GridGeometry } from './internal/grid-geometry.js';
 import type { Worksheet } from './types.js';
@@ -89,7 +89,7 @@ describe('SelectionInput resize across a retained-font MDW rebind', () => {
     const priv = buildViewer();
     const ws = priv.currentWorksheet;
     const metric = metricContext();
-    bindXlsxOfficeFontRoutes(metric.ctx, ws);
+    bindXlsxCanvasFonts(metric.ctx, ws);
     expect(getGridGeometryForWorksheet(ws).maximumDigitWidth).toBe(7);
 
     const left = (priv.canvasArea as unknown as { getBoundingClientRect(): DOMRect })
@@ -103,7 +103,7 @@ describe('SelectionInput resize across a retained-font MDW rebind', () => {
     expect(at7.col.sizeOf(2)).toBe(84);
 
     metric.setDigit(8);
-    bindXlsxOfficeFontRoutes(metric.ctx, ws);
+    bindXlsxCanvasFonts(metric.ctx, ws);
     const at8 = getGridGeometryForWorksheet(ws);
     expect(at8.maximumDigitWidth).toBe(8);
     expect(at8.col.sizeOf(1)).toBe(84);

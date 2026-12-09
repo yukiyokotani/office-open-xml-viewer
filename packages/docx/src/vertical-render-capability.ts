@@ -11,13 +11,29 @@ const DOM_VERTICAL_TEXT_BOX_DIRECTIONS = new Set(['eaVert', 'mongolianVert']);
 export interface DocumentRenderCapabilities {
   /**
    * Whether correct retained glyph acquisition may require the DOM-only
-   * Canvas OpenType `vert` route. OffscreenCanvas exposes neither an
-   * equivalent feature switch nor a way to prove the selected font's vertical
-   * alternate, so such a document must not silently take the worker
-   * renderer's geometric fallback. Vertical sections can occur in the body or
-   * in a later section transition. Text-box textVert is intentionally
-   * excluded: that layout path does not yet use the DOM vertical-glyph
-   * planner.
+   * Canvas OpenType `vert` route, so the document is laid out on the main
+   * thread rather than taking the worker renderer's geometric fallback.
+   * Vertical sections can occur in the body or in a later section
+   * transition. Text-box textVert is intentionally excluded: that layout
+   * path does not yet use the DOM vertical-glyph planner.
+   *
+   * Why the worker cannot select `vert` (measured 2026-12, Chromium 156/158,
+   * Firefox 157, WebKit 27.2; core fonts/vert-feature-aliases.ts): the
+   * standard route, a FontFace with the `featureSettings` descriptor, works
+   * in a worker for faces built from bytes or a URL, which only the
+   * library's own faces (embedded, font sources) are. A face the document
+   * names by family (an installed font), a generic family and per-glyph
+   * system fallback cannot be aliased: `local()` matches only full or
+   * PostScript names (CSS Fonts 4 §4.3; Chromium enforces it), which the
+   * library does not know, and Local Font Access is main-thread only and
+   * prompts. Those faces get `vert` only through the element
+   * `font-feature-settings` route, which needs a DOM canvas and applies in
+   * Chromium alone. WebKit applies neither route. Chromium before 140
+   * accepts the descriptor without applying it; the element route still
+   * covers it there. On the main thread, an engine that ignores the element
+   * route (Firefox) selects `vert` of the document's embedded faces through
+   * such aliases (vert-feature-alias-load.ts); Chromium keeps the element
+   * route alone.
    */
   readonly requiresDomVerticalGlyphLayout: boolean;
   /** Whether any run names a language Canvas `lang` may take

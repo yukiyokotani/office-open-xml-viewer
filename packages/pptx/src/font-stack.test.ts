@@ -151,60 +151,21 @@ describe('cssFontStack — serif/sans generic classification (core classifier)',
 });
 
 describe('buildFont — style encoded in a face name', () => {
-  it('keeps the existing CSS fallback for an unresolved theme-minor face', () => {
-    const route = {
-      requestedFamily: 'Calibri' as const, family: '__pinned_regular', source: 'substitute' as const,
-      resourceIdentity: 'bundled:carlito:test', weight: 400 as const, style: 'normal' as const,
-      metric: { family: '__pinned_regular' },
-    };
-    const rc = {
-      themeMajorFont: 'Calibri Light', themeMinorFont: 'Calibri', dpr: 1,
-      officeFontRoutes: { calibri: route },
-    };
-    expect(buildFont(false, false, 24, 'Calibri', rc, 'unstyled', false)).not.toContain('__pinned_regular');
-    expect(buildFont(false, false, 24, 'Calibri', rc, 'explicit', true)).toContain('__pinned_regular');
-  });
-
-  it('uses only the matching retained Calibri tuple for Canvas selection', () => {
-    const route = {
-      requestedFamily: 'Calibri' as const,
-      family: '__pinned_bold',
-      source: 'substitute' as const,
-      resourceIdentity: 'bundled:carlito:test',
-      weight: 700 as const,
-      style: 'normal' as const,
-      metric: { family: '__pinned_bold' },
-    };
-    const rc = {
-      themeMajorFont: null, themeMinorFont: 'Calibri', dpr: 1,
-      officeFontRoutes: { 'calibri:700:normal': route },
-    };
-    expect(buildFont(true, false, 24, '+mn-lt', rc)).toContain('"__pinned_bold"');
-    expect(buildFont(false, false, 24, '+mn-lt', rc)).not.toContain('"__pinned_bold"');
-    expect(buildFont(true, false, 24, 'Arial', rc)).not.toContain('"__pinned_bold"');
-  });
-  it('keeps an embedded regular Calibri face while routing its uncovered bold style', () => {
-    const route = {
-      requestedFamily: 'Calibri' as const, family: '__pinned_bold', source: 'substitute' as const,
-      resourceIdentity: 'bundled:carlito:test', weight: 700 as const, style: 'normal' as const,
-      metric: { family: '__pinned_bold' },
-    };
+  it('paints a deck-embedded face for every style, CSS synthesizing a missing one', () => {
     const rc = {
       themeMajorFont: null, themeMinorFont: 'Calibri', dpr: 1,
       embeddedFontAliases: new Map([['calibri', '__deck_calibri']]),
       embeddedFontAuthoredFamilies: new Map([['__deck_calibri', 'calibri']]),
-      embeddedFontTuples: new Set(['calibri:400:normal']),
-      officeFontRoutes: { 'calibri:700:normal': route },
     };
     expect(buildFont(false, false, 24, '+mn-lt', rc)).toContain('"__deck_calibri"');
-    expect(buildFont(true, false, 24, '+mn-lt', rc)).toContain('"__pinned_bold"');
+    expect(buildFont(true, false, 24, '+mn-lt', rc)).toContain('"__deck_calibri"');
   });
   it('builds the aliased family stack from a trimmed native name', () => {
     const font = buildFont(false, false, 24, ' Noto Sans CJK SC ', {
       themeMajorFont: null,
       themeMinorFont: null,
       dpr: 1,
-    }, '', true, GB2312);
+    }, '', GB2312);
     expect(font).toMatch(/^24px "Noto Sans CJK SC", "Noto Sans SC", /);
   });
 

@@ -71,6 +71,8 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   readonly verticalPageFrame?: boolean;
   /** Text flows along a turned text box or cell independently of the section. */
   readonly nonHorizontalContainerFlow?: true;
+  /** The story is a horizontal box inside a turned box, or turned by its own shape rotation. */
+  readonly withinRotatedFrame?: true;
 }
 
 export interface TextMeasurer {

@@ -26,11 +26,6 @@ import {
   segmentCharacterGridDeltaPx,
   type CondensedAdvanceUnits,
 } from '../line-breaker/advance.js';
-import {
-  authoredReferenceVerticalMetric,
-  mayUseAuthoredReferenceVerticalMetric,
-} from '../line-breaker/font-metrics.js';
-import { referenceFontDecorationMetrics, referenceFontFormatOf } from '../reference-font-line-metrics.js';
 import { shadowInkBounds } from './vml-shadow.js';
 import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js';
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
@@ -87,7 +82,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordAutoTextColor, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
+import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -315,10 +310,6 @@ type RetainedInkMetric = Pick<
 
 interface RetainedTextGeometryPlan {
   readonly base: RetainedInkMetric;
-  readonly fontRule?: Readonly<{
-    geometry: import('@silurus/ooxml-core/internal/font-decoration').FontDecorationGeometry;
-    sizePt: number;
-  }>;
   readonly underline?: Readonly<{
     authoredStyle?: string;
     color: string;
@@ -365,11 +356,6 @@ export interface MeasuredTabPlanSegment {
     readonly authoredStyle?: string;
     readonly color: string;
     readonly probe: RetainedInkMetric;
-    /** The admitted catalogued face's rule, as for text segments. */
-    readonly fontRule?: Readonly<{
-      geometry: import('@silurus/ooxml-core/internal/font-decoration').FontDecorationGeometry;
-      sizePt: number;
-    }>;
   }>;
   readonly leaderShape?: Readonly<{
     glyph: string;
@@ -2078,7 +2064,6 @@ export function planLine(input: PlanLineInput): LineLayout {
             base: segment.underline.base,
             color: segment.underline.color,
             underline: segment.underline,
-            ...(segment.underline.fontRule ? { fontRule: segment.underline.fontRule } : {}),
           })
         : undefined;
       // The tab's own font box centres its over-side underline.
@@ -2213,7 +2198,6 @@ export function planLine(input: PlanLineInput): LineLayout {
             color: retainedColorString(style.color),
             ...(retainedGeometry.underline ? { underline: retainedGeometry.underline } : {}),
             ...(retainedGeometry.strike ? { strike: retainedGeometry.strike } : {}),
-            ...(retainedGeometry.fontRule ? { fontRule: retainedGeometry.fontRule } : {}),
           })
         : style.decorations;
       const emphasis = retainedGeometry?.emphasis ? {
@@ -2924,10 +2908,23 @@ function textPlacement(
   // The vertical guide follows its positioned base. Horizontal guides
   // retain their placement relative to the line baseline.
   const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
+  // WORD_RUBY_ALIGN_PLACEMENT: a rightVertical column stands at its axis,
+  // its top half its length above the centre of the base's font box.
+  const rubyColumn = rubyCell?.column;
+  const rubyColumnBox = rubyColumn ? segment.selectedFaceFontBox : undefined;
+  if (rubyColumn && !rubyColumnBox) {
+    throw new Error('A rightVertical ruby column requires the base face font box');
+  }
+  const rubyColumnTopPt = rubyColumn && rubyColumnBox
+    ? baselineOffsetPt - (rubyColumnBox.ascentPt - rubyColumnBox.descentPt) / 2 - rubyColumn.lengthPx / rubyScale / 2
+    : 0;
   const rubyPaintOps: RetainedGlyphPaintOperation[] | undefined = rubyCell && rubyOriginsPx
     ? rubyCell.units.map((unit, index) => ({
         text: unit.text,
-        origin: { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
+        origin: rubyColumn
+          ? { xPt: rubyColumn.axisPx / rubyScale, yPt: rubyColumnTopPt + rubyOriginsPx[index]! / rubyScale }
+          : { xPt: rubyOriginsPx[index]! / rubyScale, yPt: rubyBaselineOffsetPt - rubyCell.raisePx / rubyScale },
+        ...(rubyColumn ? { turnedColumn: true as const } : {}),
         advancePt: unit.advancePx / rubyScale,
         fontRoute: unit.fontRoute,
         fontSizePt: segment.ruby!.fontSizePt,
@@ -3006,6 +3003,10 @@ function textPlacement(
       paintOps: rubyPaintOps,
     } } : {}),
     ...(segment.emphasisMark ? { emphasisMark: segment.emphasisMark } : {}),
+    ...(segment.effects ? (() => {
+      const textEffects = wordRunTextEffects(segment.effects, calcEffectiveFontPx(segment, 1));
+      return textEffects ? { textEffects } : {};
+    })() : {}),
     ...(segment.highlight ? {
       highlight: retainedHighlightColor(segment.highlight),
     } : {}),
@@ -3522,16 +3523,8 @@ function retainedGeometryPlan(
       clusterInk,
     };
   })() : undefined;
-  // The admitted reference face's own rule, when the decorated text draws in
-  // that face (the low-line probe resolves to it); other faces keep the
-  // glyph-probe geometry.
-  const fontRule = (underline || strike) && segment.referenceFontDecoration
-    && shapeProbe('_').spans[0]?.font.requestedFamily === segment.authoredFontFamily
-    ? { geometry: segment.referenceFontDecoration, sizePt: request.fontSizePt }
-    : undefined;
   return {
     base,
-    ...(fontRule ? { fontRule } : {}),
     ...(underline ? { underline } : {}),
     ...(strike ? { strike } : {}),
     ...(emphasis ? { emphasis } : {}),
@@ -4617,21 +4610,9 @@ function planMeasuredLines(
         };
         if (textSource?.underline) {
           const textColor = textSource.color ? `#${textSource.color}` : '#000000';
-          // The face's own rule when its exact catalogued tuple is admitted,
-          // as for the run's text (retainedGeometryPlan).
-          const ruleFont = shapeTabGlyph('_').spans[0]?.font;
-          const ruleGeometry = ruleFont && ((ruleFont.source === 'local'
-              && ruleFont.resourceIdentity?.startsWith('office-local:') === true)
-            || (ruleFont.source === 'native' && ruleFont.installedFamily === true)
-            || (mayUseAuthoredReferenceVerticalMetric(ruleFont)
-              && authoredReferenceVerticalMetric(ruleFont, undefined, 'word', referenceFontFormatOf(textService))))
-            ? referenceFontDecorationMetrics(ruleFont.requestedFamily, ruleFont.weight, ruleFont.style,
-              referenceFontFormatOf(textService))
-            : undefined;
           underline = {
             base: selectedMetric('M'),
             probe: selectedMetric('_'),
-            ...(ruleGeometry ? { fontRule: { geometry: ruleGeometry, sizePt: tab.fontSize } } : {}),
             color: richRun?.underlineColor && richRun.underlineColor !== 'auto'
               ? `#${richRun.underlineColor}` : textColor,
             ...(richRun?.underlineStyle ? { authoredStyle: richRun.underlineStyle } : {}),
@@ -6609,6 +6590,18 @@ export function acquireShapeTextBoxLayout(
       bounds: innerBounds,
       ...(stackedWordArt ? { quarterTurnMath: true } : {}),
       ...(verticalMode ? { quarterTurned: true } : {}),
+      // Inside a turned host (a rotated text box or cell), or turned itself
+      // by its shape rotation, a horizontal box's lines are turned: its ruby
+      // guide stays as it was (WORD_RUBY_ALIGN_PLACEMENT is unmeasured there).
+      ...(!verticalMode && (options.environment.nonHorizontalContainerFlow === true
+        || options.environment.withinRotatedFrame === true
+        || options.environment.verticalFrameLines !== undefined
+        || options.environment.verticalCJK === true
+        || (options.environment.pageWritingMode !== undefined
+          && options.environment.pageWritingMode !== 'horizontal-tb')
+        || (!shape.textUpright && (shape.rotation ?? 0) % 360 !== 0)
+        || (stackedWordArt && shape.flipV))
+        ? { withinRotatedFrame: true } : {}),
       ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
       ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),

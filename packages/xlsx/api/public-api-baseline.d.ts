@@ -2280,6 +2280,7 @@ export type ShapeTextRun = {
     spacing?: number;
     color?: string;
     fontFace?: string;
+    fontCharset?: number;
     fontFaceEa?: string;
     fontFaceCs?: string;
     fontFaceSym?: string;

@@ -213,6 +213,31 @@ const picture = await session.getImage(run.imagePath, run.mimeType); // Blob
 `openXlsxWorkbook(bytes, { legacyXls })` sessions offer the same `getImage`
 for worksheet pictures, and `openPptxPresentation` sessions already do.
 
+To read pictures without rendering, open the session without a canvas
+`factory`. Every Node session then reads pictures the same way: XLS and PPT
+sessions need no factory to begin with, and a DOCX or DOC session opened
+without one parses the document but creates no layout state. It has no pages
+and offers only `getImage`, `resourceUsage` and `close`:
+
+```typescript
+import { materializeDocxDocument, openDocxDocument } from '@silurus/ooxml/node';
+
+const document = await materializeDocxDocument(legacyDocBytes, { legacyDoc });
+const images = document.body.flatMap((block) =>
+  block.type === 'paragraph' ? block.runs.filter((run) => run.type === 'image') : []);
+const pictures = await openDocxDocument(legacyDocBytes, { legacyDoc });
+try {
+  for (const run of images) {
+    const picture = await pictures.getImage(run.imagePath, run.mimeType); // Blob
+  }
+} finally {
+  await pictures.close();
+}
+```
+
+Rendering pages (`renderPage`, `pages()`) needs the `factory`, because
+pagination measures text.
+
 Both browser rendering modes and progressive layout use the same retained
 layout pipeline. The native source remains alive for image reads until the
 document is destroyed; finishing a model cursor does not dispose it.
@@ -367,9 +392,17 @@ host-layout capability, and the XLSX renderer answers with its own
 `computeMdw`, the same measurement that sizes the painted grid, in the
 rendering realm: the render Worker in `mode: 'worker'`, the page in main
 mode, and the session canvas `factory` in Node. There is no measurement
-callback option. Without a measured width (for example in Node without a
-`factory`), drawings that need the worksheet grid to resolve their anchors
-are omitted; a chart sheet's charts use absolute anchors and remain.
+callback option. In Node without a `factory` nothing can measure the font
+and the session renders nothing, so anchors resolve with the grid's fallback
+width of 8 pixels, the width the grid itself uses when it cannot measure.
+That width is recorded as the workbook's `layoutMetrics`, so a later render
+sizes the grid to match; the drawings and their `getImage` bytes stay
+available, but column positions are approximate when the Normal font's
+real digit width differs. A drawing that the grid cannot place at this width
+(for example on a sheet that shows formulas) is omitted with a warning
+instead of rejecting the workbook. When a `factory` is given but its measurement is
+unusable, drawings that need the worksheet grid to resolve their anchors are
+omitted; a chart sheet's charts use absolute anchors and remain.
 
 XLS worksheets are delivered complete, without an early row preview.
 
