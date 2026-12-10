@@ -4,15 +4,16 @@ import { enumerateRootChildNames } from '../errors/cfb-sniff.js';
 const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 /**
- * Format-neutral [MS-CFB] names of the root storage's direct children
- * (§2.6.4), for a model source that classifies compound files by their
- * top-level streams: a stream inside an embedded object's storage is not
- * among them. Names keep their stored case; [MS-CFB] compares them
- * case-insensitively, so callers fold case. It reuses core's own CFB FAT
- * walker (the one behind the encryption and container sniffer) and names no
- * stream; this separate entry leaves the ordinary OOXML container sniffer and
- * its allocation path unchanged. A malformed CFB has no trustworthy names;
- * non-CFB bytes return null.
+ * Format-neutral [MS-CFB] names of the streams directly under the root
+ * storage (§2.6.4), for a model source that classifies compound files by
+ * their top-level streams: a storage, or a stream inside an embedded
+ * object's storage, is not among them. Names keep their stored case;
+ * [MS-CFB] compares them case-insensitively, so callers fold case. It reuses
+ * core's own CFB FAT walker (the one behind the encryption and container
+ * sniffer) and names no stream; this separate entry leaves the ordinary OOXML
+ * container sniffer and its allocation path unchanged. A malformed CFB,
+ * including a root tree with a broken link, has no trustworthy names and
+ * yields an empty set; non-CFB bytes return null.
  */
 export function cfbDirectoryNames(bytes: Uint8Array): ReadonlySet<string> | null {
   if (bytes.length < 512) return null;

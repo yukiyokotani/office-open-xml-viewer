@@ -227,8 +227,9 @@ export function buildCfbWithStreams(streams: CfbStream[]): ArrayBuffer {
 /**
  * [MS-CFB] §2.6.1 tree links: every non-root entry is a child of the root,
  * the root's child ID naming entry 1 and the others chained through their
- * right-sibling IDs (a valid, if unbalanced, tree). Unused links are
- * NOSTREAM.
+ * right-sibling IDs; unused links are NOSTREAM. The names are not in the
+ * §2.6.4 comparison order and the colours are not balanced: the readers
+ * under test follow links and never rely on either.
  */
 function writeTreeLinks(view: DataView, off: number, idx: number, count: number): void {
   const NOSTREAM = 0xffffffff;

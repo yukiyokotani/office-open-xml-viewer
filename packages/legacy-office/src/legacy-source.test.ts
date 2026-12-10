@@ -142,7 +142,6 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
     }
     // Encrypted packages stay on the OOXML path, which reports them.
     expect(source.claim(cfb('EncryptionInfo', 'EncryptedPackage', ...streams[0]))).toBe(false);
-    expect(source.claim(cfb('ENCRYPTIONINFO', 'EncryptedPackage', ...streams[0]))).toBe(false);
     expect(source.claim(cfb())).toBe(false);
     expect(source.claim(buildStoredZip({ '[Content_Types].xml': '<Types/>' }))).toBe(false);
     expect(source.claim(new Uint8Array([1, 2, 3]))).toBe(false);
@@ -156,6 +155,11 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
     const foreign = factories.find((other) => other.family !== family)!.streams[0];
     expect(source.claim(cfb(...foreign))).toBe(false);
     expect(source.claim(buildStoredZip({ big: new Uint8Array(own.byteLength) }))).toBe(false);
+    // A root tree with a broken link names nothing, so it is declined, not
+    // measured against the limit.
+    const broken = cfb(...streams[0]);
+    new DataView(broken.buffer).setUint32(1024 + 128 + 0x48, 999, true);
+    expect(source.claim(broken)).toBe(false);
   });
 });
 

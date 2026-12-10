@@ -44,7 +44,7 @@ const TARGETS: Readonly<Record<LegacyFamily, ModelSourceTarget>> = {
 /**
  * [MS-CFB] stream names that identify each binary family: WordDocument
  * ([MS-DOC] 2.1.1), Workbook/Book ([MS-XLS] 2.1.2) and PowerPoint Document
- * ([MS-PPT] 2.1.1), among the root storage's children only (a stream inside
+ * ([MS-PPT] 2.1.1), among the root storage's streams only (a stream inside
  * an embedded object's storage belongs to that object). [MS-CFB] 2.6.4
  * compares names case-insensitively, and writers other than Office store
  * them in other cases (`WORKBOOK`, `worddocument`); these names are ASCII,
@@ -90,10 +90,9 @@ export function createLegacySource<T extends ModelSourceTarget>(
     target,
     claim(bytes: Uint8Array): boolean {
       const stored = cfbDirectoryNames(bytes);
-      if (!stored) return false;
-      const names = foldedNames(stored);
-      // Encrypted packages stay on the OOXML path, which reports them.
-      if (names.has('ENCRYPTIONINFO') || cfbFamily(names) !== family) return false;
+      // Encrypted packages stay on the OOXML path, whose sniffer reports
+      // them by the exact name it matches.
+      if (!stored || stored.has('EncryptionInfo') || cfbFamily(foldedNames(stored)) !== family) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

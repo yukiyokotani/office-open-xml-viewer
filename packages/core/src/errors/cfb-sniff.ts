@@ -181,12 +181,14 @@ export function enumerateDirectoryNames(
 const NOSTREAM = 0xffffffff;
 
 /**
- * Names of the root storage's direct children: the entries of the
- * red-black tree under the root entry's child ID ([MS-CFB] §2.6.1, §2.6.4),
- * so a stream inside an embedded object's storage is not among them. The
- * same chain, sector and entry bounds as {@link enumerateDirectoryNames}
- * apply; an ID past the entries read, or one already visited, ends that
- * branch. Returns null when the directory cannot be read.
+ * Names of the streams that are direct children of the root storage: the
+ * entries of the red-black tree under the root entry's child ID ([MS-CFB]
+ * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
+ * stream inside an embedded object's storage is among them. The tree is
+ * trusted only whole: null when the directory cannot be read, entry 0 is not
+ * the root storage, or a link of the root's tree is neither NOSTREAM nor an
+ * unvisited entry within the {@link MAX_DIR_ENTRIES} read (so a cycle, a
+ * dangling ID or an entry past the cap never hides a sibling).
  */
 export function enumerateRootChildNames(
   view: DataView,
@@ -215,18 +217,21 @@ export function enumerateRootChildNames(
     if (next === null) break;
     sector = next;
   }
-  // The root entry is entry 0 (§2.6.2); its children hang off its child ID.
-  if (offsets.length === 0) return null;
+  // The root entry is entry 0, a root storage (§2.6.2).
+  if (offsets.length === 0 || view.getUint8(offsets[0] + 0x42) !== 5) return null;
   const names = new Set<string>();
   const seen = new Set<number>();
   const pending = [view.getUint32(offsets[0] + 0x4c, true)];
   while (pending.length > 0) {
     const id = pending.pop()!;
-    if (id === NOSTREAM || id === 0 || id >= offsets.length || seen.has(id)) continue;
+    if (id === NOSTREAM) continue;
+    if (id === 0 || id >= offsets.length || seen.has(id)) return null;
     seen.add(id);
     const entry = offsets[id];
+    const type = view.getUint8(entry + 0x42);
+    if (type !== 1 && type !== 2) return null;
     const name = readEntryName(view, entry);
-    if (name) names.add(name);
+    if (type === 2 && name) names.add(name);
     pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
   }
   return names;

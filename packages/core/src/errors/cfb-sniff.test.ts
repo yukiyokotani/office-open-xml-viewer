@@ -315,15 +315,47 @@ describe('cfbDirectoryNames', () => {
 
   it('leaves out the streams of an embedded storage ([MS-CFB] 2.6.4)', () => {
     const names = cfbDirectoryNames(new Uint8Array(nested().buffer));
-    expect([...(names ?? [])].sort()).toEqual(['ObjectPool', 'WordDocument']);
+    expect([...(names ?? [])]).toEqual(['WordDocument']);
   });
 
-  it('ends a branch at a cyclic, root or out-of-range sibling ID', () => {
+  it('counts streams only: a root storage named like a stream is not one', () => {
+    const { buffer, view, entry } = nested();
+    'Workbook'.split('').forEach((c, i) => view.setUint16(entry(2) + i * 2, c.charCodeAt(0), true));
+    view.setUint16(entry(2) + 0x40, 18, true);
+    view.setUint32(entry(2) + 0x4c, 0xffffffff, true);
+    expect([...(cfbDirectoryNames(new Uint8Array(buffer)) ?? [])]).toEqual(['WordDocument']);
+  });
+
+  it('trusts no name of a root tree with a cyclic, root, out-of-range or unused link', () => {
     for (const id of [1, 0, 999]) {
       const { buffer, view, entry } = nested();
       view.setUint32(entry(2) + 0x44, id, true);
-      expect([...(cfbDirectoryNames(new Uint8Array(buffer)) ?? [])].sort()).toEqual(['ObjectPool', 'WordDocument']);
+      expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
     }
+    const { buffer, view, entry } = nested();
+    view.setUint8(entry(1) + 0x42, 0); // the root's child is an unused entry
+    expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
+    const notRoot = nested();
+    notRoot.view.setUint8(notRoot.entry(0) + 0x42, 1);
+    expect(cfbDirectoryNames(new Uint8Array(notRoot.buffer))?.size).toBe(0);
+  });
+
+  it('follows left and right siblings across directory sectors', () => {
+    // Seven entries fill two 512-byte directory sectors (four per sector).
+    const names = ['Root Entry', 'A', 'B', 'C', 'D', 'E', 'F'];
+    const buffer = buildCfbFixture(names);
+    const view = new DataView(buffer);
+    // Sector 1 holds entries 0-3, sector 2 entries 4-6.
+    const entry = (id: number) => (id < 4 ? 1024 + id * 128 : 1536 + (id - 4) * 128);
+    for (let id = 1; id < names.length; id++) {
+      for (const link of [0x44, 0x48, 0x4c]) view.setUint32(entry(id) + link, 0xffffffff, true);
+    }
+    // Root -> C; C.left = A, C.right = E; A.right = B. D and F are unreachable.
+    view.setUint32(entry(0) + 0x4c, 3, true);
+    view.setUint32(entry(3) + 0x44, 1, true);
+    view.setUint32(entry(3) + 0x48, 5, true);
+    view.setUint32(entry(1) + 0x48, 2, true);
+    expect([...(cfbDirectoryNames(new Uint8Array(buffer)) ?? [])].sort()).toEqual(['A', 'B', 'C', 'E']);
   });
 });
 
