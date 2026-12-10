@@ -26,6 +26,18 @@ import { createLegacyXls, legacyXls } from './legacy-xls.js';
 import { buildStoredZip } from './zip-fixture.js';
 
 const cfb = (...streams: string[]) => new Uint8Array(buildCfbFixture(['Root Entry', ...streams]));
+/** `own` at the root and `inner` inside an embedded object's storage. */
+const embedded = (own: string, inner: string) => {
+  const buffer = buildCfbFixture(['Root Entry', own, 'ObjectPool', inner]);
+  const view = new DataView(buffer);
+  const entry = (id: number) => 1024 + id * 128; // directory sector 1 of a v3 file
+  view.setUint8(entry(2) + 0x42, 1); // storage
+  view.setUint32(entry(2) + 0x48, 0xffffffff, true); // no right sibling
+  view.setUint32(entry(2) + 0x4c, 3, true); // child: the inner stream
+  return new Uint8Array(buffer);
+};
+const upper = (name: string) => name.toUpperCase();
+const lower = (name: string) => name.toLowerCase();
 const WASM = 'https://cdn.example.test/legacy.wasm';
 const MODULE = 'https://cdn.example.test/legacy-source-module.js';
 
@@ -118,8 +130,35 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
       // Embedded objects can make the family ambiguous; do not guess.
       expect(source.claim(cfb(...streams[0], ...other.streams[0]))).toBe(false);
     }
-    // Encrypted packages stay on the OOXML path, which reports them.
+    // [MS-CFB] 2.6.4 compares names case-insensitively.
+    for (const own of streams) {
+      expect(source.claim(cfb(...own.map(upper)))).toBe(true);
+      expect(source.claim(cfb(...own.map(lower)))).toBe(true);
+    }
+    // A family stream inside an embedded object's storage is that object's.
+    for (const other of others) {
+      expect(source.claim(embedded(streams[0][0], other.streams[0][0]))).toBe(true);
+      expect(source.claim(embedded(other.streams[0][0], streams[0][0]))).toBe(false);
+    }
+    // Encrypted packages stay on the OOXML path, which reports them, wherever
+    // its sniffer finds the marker.
     expect(source.claim(cfb('EncryptionInfo', 'EncryptedPackage', ...streams[0]))).toBe(false);
+    expect(source.claim(cfb('encryptioninfo', 'EncryptedPackage', ...streams[0].map(lower)))).toBe(false);
+    expect(source.claim(cfb('Encrypt\u0131onInfo', 'encryptedpackage', ...streams[0].map(lower)))).toBe(false);
+    // Family names compare by MS-CFB's simple upper-case mapping too.
+    const dotless = (name: string) => name.replace(/i/gu, '\u0131');
+    for (const other of others) {
+      expect(source.claim(cfb(...streams[0], ...other.streams[0].map(dotless)))).toBe(false);
+    }
+    // An IRM package has an EncryptedPackage and no EncryptionInfo, at the
+    // root only, and stays on the OOXML path before any size gate.
+    expect(source.claim(cfb('encryptedpackage', ...streams[0].map(upper)))).toBe(false);
+    expect(create({ maxInputBytes: 1 }).claim(cfb('EncryptedPackage', ...streams[0]))).toBe(false);
+    expect(source.claim(embedded(streams[0][0], 'EncryptedPackage'))).toBe(true);
+    // A vendor stream merely named like EncryptionInfo does not veto.
+    expect(source.claim(cfb('encryptioninfo', ...streams[0]))).toBe(true);
+    expect(source.claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
+    expect(create({ maxInputBytes: 1 }).claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
     expect(source.claim(cfb())).toBe(false);
     expect(source.claim(buildStoredZip({ '[Content_Types].xml': '<Types/>' }))).toBe(false);
     expect(source.claim(new Uint8Array([1, 2, 3]))).toBe(false);
@@ -133,6 +172,11 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
     const foreign = factories.find((other) => other.family !== family)!.streams[0];
     expect(source.claim(cfb(...foreign))).toBe(false);
     expect(source.claim(buildStoredZip({ big: new Uint8Array(own.byteLength) }))).toBe(false);
+    // A root tree with a broken link names nothing, so it is declined, not
+    // measured against the limit.
+    const broken = cfb(...streams[0]);
+    new DataView(broken.buffer).setUint32(1024 + 128 + 0x48, 999, true);
+    expect(source.claim(broken)).toBe(false);
   });
 });
 

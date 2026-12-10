@@ -9,7 +9,7 @@ import {
   type ModelSourceModuleDescriptor,
   type ModelSourceTarget,
 } from '@silurus/ooxml-core';
-import { cfbDirectoryNames } from '@silurus/ooxml-core/internal/cfb-directory-names';
+import { cfbDirectoryNames, cfbIsEncrypted } from '@silurus/ooxml-core/internal/cfb-directory-names';
 import { assertCompanionRuntime, MODEL_SOURCE_MODULE_PROTOCOL } from '@silurus/ooxml/internal/companion';
 import { COMPANION_VERSION } from '../../../src/companion-version.js';
 
@@ -44,16 +44,36 @@ const TARGETS: Readonly<Record<LegacyFamily, ModelSourceTarget>> = {
 /**
  * [MS-CFB] stream names that identify each binary family: WordDocument
  * ([MS-DOC] 2.1.1), Workbook/Book ([MS-XLS] 2.1.2) and PowerPoint Document
- * ([MS-PPT] 2.1.1). A container carrying more than one family (for example
- * through embedded objects) is ambiguous and is not claimed.
+ * ([MS-PPT] 2.1.1), among the root storage's streams only (a stream inside
+ * an embedded object's storage belongs to that object). [MS-CFB] 2.6.4
+ * compares names case-insensitively, and writers other than Office store
+ * them in other cases (`WORKBOOK`, `worddocument`). A root carrying more
+ * than one family is ambiguous and is not claimed.
  */
 function cfbFamily(names: ReadonlySet<string>): LegacyFamily | null {
   const families: LegacyFamily[] = [];
-  if (names.has('WordDocument')) families.push('doc');
-  if (names.has('Workbook') || names.has('Book')) families.push('xls');
-  if (names.has('PowerPoint Document')) families.push('ppt');
+  if (names.has('WORDDOCUMENT')) families.push('doc');
+  if (names.has('WORKBOOK') || names.has('BOOK')) families.push('xls');
+  if (names.has('POWERPOINT DOCUMENT')) families.push('ppt');
   return families.length === 1 ? families[0] as LegacyFamily : null;
 }
+
+/** A name with each character upper-cased by its simple (one-character)
+ *  mapping, [MS-CFB] 2.6.4's comparison, so `ı` (U+0131) matches `I`. */
+const simpleUpper = (name: string): string => [...name].map((c) => {
+  const upper = c.toUpperCase();
+  return [...upper].length === 1 ? upper : c;
+}).join('');
+
+const ROUTING_STREAMS = new Set(['WORDDOCUMENT', 'WORKBOOK', 'BOOK', 'POWERPOINT DOCUMENT', 'ENCRYPTEDPACKAGE']);
+
+/** The root streams a claim routes on, compared by [MS-CFB] 2.6.4: the
+ *  family streams and an [MS-OFFCRYPTO] package's EncryptedPackage. At most
+ *  these five keys are held, whatever the directory holds. */
+const routingKey = (name: string): string | null => {
+  const upper = simpleUpper(name);
+  return ROUTING_STREAMS.has(upper) ? upper : null;
+};
 
 export function createLegacySource<T extends ModelSourceTarget>(
   family: LegacyFamily,
@@ -80,9 +100,13 @@ export function createLegacySource<T extends ModelSourceTarget>(
   return Object.freeze({
     target,
     claim(bytes: Uint8Array): boolean {
-      const names = cfbDirectoryNames(bytes);
-      // Encrypted packages stay on the OOXML path, which reports them.
-      if (!names || names.has('EncryptionInfo') || cfbFamily(names) !== family) return false;
+      const names = cfbDirectoryNames(bytes, routingKey);
+      if (!names || cfbFamily(names) !== family) return false;
+      // Encrypted packages stay on the OOXML path, which reports them: a root
+      // EncryptedPackage stream in any case (password-encrypted and IRM
+      // packages both carry one, [MS-OFFCRYPTO] 2.3.4.4 and 2.2.10; no binary
+      // family does), or wherever the OOXML sniffer finds its marker.
+      if (names.has('ENCRYPTEDPACKAGE') || cfbIsEncrypted(bytes)) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

@@ -177,6 +177,93 @@ export function enumerateDirectoryNames(
   return names;
 }
 
+/** End of a FAT chain ([MS-CFB] §2.3). */
+const ENDOFCHAIN = 0xfffffffe;
+
+/** No sibling or child ([MS-CFB] §2.6.1 NOSTREAM). */
+const NOSTREAM = 0xffffffff;
+
+/**
+ * Names of the streams that are direct children of the root storage, each
+ * mapped through `key` (identity by default; null drops it), so a caller
+ * holds just the few names it routes on: the
+ * entries of the red-black tree under the root entry's child ID ([MS-CFB]
+ * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
+ * stream inside an embedded object's storage is among them. Entry IDs resolve
+ * through the directory's sectors, never an entry cap, so unused slots never
+ * hide a root child. The tree is trusted only whole: null when the directory
+ * chain is broken (cycle, sector outside the input, unreadable FAT link,
+ * terminator other than ENDOFCHAIN), a stream entry has a child, entry 0 is not a root storage
+ * without siblings, or a link of the root's tree is neither NOSTREAM nor an
+ * unvisited entry of the directory.
+ */
+export function enumerateRootChildNames(
+  view: DataView,
+  totalLen: number,
+  sectorSize: number,
+  firstDirSector: number,
+  fatSectors: number[],
+  key: (name: string) => string | null = (name) => name,
+): Set<string> | null {
+  if (!isRegularSector(firstDirSector)) return null;
+  const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
+  if (entriesPerSector < 1) return null;
+  const sectorOffsets: number[] = [];
+  // Each sector is visited once and must lie inside the input, so the walk
+  // is linear in the input's size (already bounded by the caller's input
+  // limit) and needs no sector budget that would cut a valid directory.
+  // Byte maps, not Sets, track what was visited: a Set would hit the
+  // engine's collection size limit on a directory of millions of sectors or
+  // entries.
+  const visitedSectors = new Uint8Array(Math.floor(totalLen / sectorSize));
+  let sector = firstDirSector;
+  while (sector !== ENDOFCHAIN) {
+    // A sector inside the input has a slot in the map; one past it is not.
+    const sectorOffset = fileOffsetOfSector(sector, sectorSize);
+    if (!isRegularSector(sector) || sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
+    if (visitedSectors[sector]) return null;
+    visitedSectors[sector] = 1;
+    for (let i = 0; i < entriesPerSector; i++) {
+      const entry = sectorOffset + i * DIR_ENTRY_SIZE;
+      // A stream has no children (§2.6.1), wherever it sits.
+      if (view.getUint8(entry + 0x42) === 2 && view.getUint32(entry + 0x4c, true) !== NOSTREAM) return null;
+    }
+    sectorOffsets.push(sectorOffset);
+    const next = nextCfbFatSector(view, totalLen, sectorSize, fatSectors, sector);
+    if (next === null) return null;
+    sector = next;
+  }
+  const entryCount = sectorOffsets.length * entriesPerSector;
+  const offsetOf = (id: number): number =>
+    sectorOffsets[Math.floor(id / entriesPerSector)] + (id % entriesPerSector) * DIR_ENTRY_SIZE;
+  // The root entry is entry 0, a root storage without siblings (§2.6.2).
+  if (entryCount === 0) return null;
+  const root = offsetOf(0);
+  if (view.getUint8(root + 0x42) !== 5
+    || view.getUint32(root + 0x44, true) !== NOSTREAM
+    || view.getUint32(root + 0x48, true) !== NOSTREAM) return null;
+  const names = new Set<string>();
+  const seen = new Uint8Array(entryCount);
+  const pending = [view.getUint32(root + 0x4c, true)];
+  while (pending.length > 0) {
+    const id = pending.pop()!;
+    if (id === NOSTREAM) continue;
+    if (id === 0 || id >= entryCount || seen[id]) return null;
+    seen[id] = 1;
+    const entry = offsetOf(id);
+    const type = view.getUint8(entry + 0x42);
+    // A storage's children are its own and are not walked.
+    if (type !== 1 && type !== 2) return null;
+    const name = readEntryName(view, entry);
+    if (type === 2 && name) {
+      const kept = key(name);
+      if (kept !== null) names.add(kept);
+    }
+    pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
+  }
+  return names;
+}
+
 /** Read a directory entry's name (§2.6.1): UTF-16LE at +0x00, byte length at
  *  +0x40 (includes the terminating NUL). Returns '' for an empty / invalid
  *  entry. */
