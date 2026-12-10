@@ -150,32 +150,35 @@ fn decode_fopte(
 }
 
 /// The element encoding an IMsoArray-valued complex property (MS-ODRAW
-/// 2.2.51 and each property's definition) permits: `cbElem` values and an
-/// exact `nElems` where the property fixes one.
-fn array_shape(property: u16) -> Option<(&'static [u16], Option<u16>)> {
-    // POINT (2.2.55) and MSOSHADECOLOR (2.2.61) are 8-byte elements, which
-    // 2.2.51 also allows truncated to their low four bytes (0xFFF0).
+/// 2.2.51 and each property's definition) permits: its `cbElem` values and
+/// the element counts the property allows.
+type ArrayShape = (&'static [u16], fn(u16) -> bool);
+
+fn array_shape(property: u16) -> Option<ArrayShape> {
+    // POINT (2.2.55), SG (2.2.58) and MSOSHADECOLOR (2.2.61) are 8-byte
+    // elements, which 2.2.51 also allows truncated to their low four bytes
+    // (0xFFF0).
     const EIGHT: &[u16] = &[8, 0xfff0];
+    let any: fn(u16) -> bool = |_| true;
     Some(match property {
-        // pVertices, pConnectionSites, pWrapPolygonVertices: POINT.
-        0x0145 | 0x0151 | 0x0383 => (EIGHT, None),
+        // pVertices, pConnectionSites, pWrapPolygonVertices: POINT;
+        // fillShadeColors: MSOSHADECOLOR.
+        0x0145 | 0x0151 | 0x0383 | 0x0197 => (EIGHT, any),
         // pSegmentInfo: MSOPATHINFO (2.2.53).
-        0x0146 => (&[2], None),
+        0x0146 => (&[2], any),
         // pConnectionSitesDir: FixedPoint; tableRowProperties and the five
         // dash styles: 32-bit integers.
-        0x0152 | 0x03a0 | 0x01cf | 0x054f | 0x058f | 0x05cf | 0x060f => (&[4], None),
+        0x0152 | 0x03a0 | 0x01cf | 0x054f | 0x058f | 0x05cf | 0x060f => (&[4], any),
         // pAdjustHandles: ADJH (2.2.57).
-        0x0155 => (&[36], None),
-        // pGuides: SG (2.2.58).
-        0x0156 => (&[8], None),
-        // pInscribe: RECT (2.2.56).
-        0x0157 => (&[16], None),
-        // fillShadeColors: MSOSHADECOLOR.
-        0x0197 => (EIGHT, None),
+        0x0155 => (&[36], any),
+        // pGuides: at most 128 SG (2.3.6.27).
+        0x0156 => (EIGHT, |n| n <= 128),
+        // pInscribe: 0, 1, 2, 3 or 6 RECT (2.2.56, 2.3.6.29).
+        0x0157 => (&[16], |n| matches!(n, 0..=3 | 6)),
         // pRelationTbl: three ULONGs per element (2.3.17.4).
-        0x0504 => (&[12], None),
+        0x0504 => (&[12], any),
         // dgmConstrainBounds: exactly four 32-bit integers (2.3.17.9).
-        0x0508 => (&[4], Some(4)),
+        0x0508 => (&[4], |n| n == 4),
         _ => return None,
     })
 }
@@ -190,7 +193,7 @@ fn array_shape(property: u16) -> Option<(&'static [u16], Option<u16>)> {
 /// conforming table is read unchanged; anything else falls through to the
 /// declared size and the usual consistency checks.
 fn headerless_array_size(opid: u16, value: u32, data: &[u8]) -> Option<usize> {
-    let (widths, exact) = array_shape(opid & 0x3fff)?;
+    let (widths, counts) = array_shape(opid & 0x3fff)?;
     if value == 0 {
         return None;
     }
@@ -198,7 +201,7 @@ fn headerless_array_size(opid: u16, value: u32, data: &[u8]) -> Option<usize> {
     let count = u16::from_le_bytes([header[0], header[1]]);
     let allocated = u16::from_le_bytes([header[2], header[3]]);
     let encoded = u16::from_le_bytes([header[4], header[5]]);
-    if allocated < count || !widths.contains(&encoded) || exact.is_some_and(|n| n != count) {
+    if allocated < count || !widths.contains(&encoded) || !counts(count) {
         return None;
     }
     let width = if encoded == 0xfff0 {
@@ -278,7 +281,7 @@ mod tests {
         let segments = array(3, 3, 2, &[2; 6]);
         let shades = array(2, 4, 0xfff0, &[3; 8]);
         let dashes = array(2, 2, 4, &[5; 8]);
-        // Headerless `op` for four arrays, header-inclusive for the last,
+        // Headerless `op` for five arrays, header-inclusive for ADJH,
         // with an ordinary scalar between them.
         let payload = [
             entry(0xc145, 16),
@@ -287,20 +290,23 @@ mod tests {
             entry(0x8197, 8),
             entry(0x81cf, 8),
             entry(0xc155, 42),
+            entry(0xc156, 8),
             vertices.clone(),
             segments.clone(),
             shades.clone(),
             dashes.clone(),
             array(1, 1, 36, &[4; 36]),
+            array(2, 2, 0xfff0, &[7; 8]),
         ]
         .concat();
-        for values in complexes(0xf00b, &payload, 6) {
+        for values in complexes(0xf00b, &payload, 7) {
             let values = values.unwrap();
             assert_eq!(values[0], (0xc145, vertices.clone()));
             assert_eq!(values[2], (0xc146, segments.clone()));
             assert_eq!(values[3], (0x8197, shades.clone()));
             assert_eq!(values[4], (0x81cf, dashes.clone()));
             assert_eq!(values[5], (0xc155, array(1, 1, 36, &[4; 36])));
+            assert_eq!(values[6], (0xc156, array(2, 2, 0xfff0, &[7; 8])));
         }
         let bounds = array(4, 4, 4, &[6; 16]);
         let tertiary = [entry(0x8508, 16), bounds.clone()].concat();
@@ -329,6 +335,18 @@ mod tests {
             [entry(0xc145, 8), array(1, 1, 8, &[])].concat(),
         ];
         for payload in cases {
+            for result in complexes(0xf00b, &payload, 1) {
+                assert!(result.unwrap_err().contains("OfficeArt"));
+            }
+        }
+        // Counts the property does not allow: pGuides over 128 SG, four
+        // pInscribe rectangles.
+        let guides = array(129, 129, 8, &[1; 129 * 8]);
+        let inscribe = array(4, 4, 16, &[1; 64]);
+        for payload in [
+            [entry(0xc156, 129 * 8), guides].concat(),
+            [entry(0xc157, 64), inscribe].concat(),
+        ] {
             for result in complexes(0xf00b, &payload, 1) {
                 assert!(result.unwrap_err().contains("OfficeArt"));
             }
