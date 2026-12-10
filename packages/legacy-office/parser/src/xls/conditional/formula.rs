@@ -699,6 +699,28 @@ enum Item {
     Name(String),
     /// A PtgNameX add-in function name, valid only as a UDF call target.
     Function(String),
+    /// A union of references (`A1,B2`), written bare only where a comma
+    /// cannot read as an argument separator: as a formula, inside
+    /// parentheses, or as an operand of another union. Elsewhere it is
+    /// parenthesized, as Excel writes it (ECMA-376 18.17.2.5: the union
+    /// operator in a function argument needs parentheses).
+    Union(String),
+    /// An intersection (`A1:B2 B1:C3`), parenthesized as an operand of a
+    /// range, whose colon binds more tightly.
+    Isect(String),
+}
+
+impl Item {
+    /// Writes `space` before the item's text.
+    fn prefix(&mut self, space: &str) {
+        match self {
+            Item::Text(text)
+            | Item::Name(text)
+            | Item::Function(text)
+            | Item::Union(text)
+            | Item::Isect(text) => text.insert_str(0, space),
+        }
+    }
 }
 
 /// Column letters for a zero-based column (at most 0xFF in BIFF8).
@@ -942,13 +964,51 @@ fn decompile_inner(
     let mut at = 0;
     let pop = |stack: &mut Vec<Item>| -> Result<String, String> {
         match stack.pop() {
-            Some(Item::Text(text) | Item::Name(text)) => Ok(text),
+            Some(Item::Text(text) | Item::Name(text) | Item::Isect(text)) => Ok(text),
+            Some(Item::Union(text)) => Ok(format!("({text})")),
             Some(Item::Function(_)) => Err(reject()),
             // An operator without its operand is not a formula.
             None => Err(malformed()),
         }
     };
+    // An operand where a union is written bare.
+    let bare = |stack: &mut Vec<Item>| -> Result<String, String> {
+        match stack.pop() {
+            Some(Item::Union(text)) => Ok(text),
+            other => {
+                stack.extend(other);
+                pop(stack)
+            }
+        }
+    };
+    // An operand of a range: a union or an intersection is parenthesized,
+    // and so is a defined name, which before a colon would read as the
+    // first sheet of a 3-D span (`Start:Other!A1`).
+    let tight = |stack: &mut Vec<Item>| -> Result<String, String> {
+        match stack.pop() {
+            Some(Item::Isect(text) | Item::Name(text)) => Ok(format!("({text})")),
+            other => {
+                stack.extend(other);
+                pop(stack)
+            }
+        }
+    };
+    // Spaces before a mem token, written before the expression it caches
+    // once that expression ends: (end offset, stack depth at its start).
+    let mut leading: Vec<(usize, usize, String)> = Vec::new();
+    let lead = |leading: &mut Vec<(usize, usize, String)>, stack: &mut Vec<Item>, at: usize| {
+        while let Some((end, depth, space)) = leading.pop_if(|(end, ..)| *end <= at) {
+            // A cce that does not end at a token, or an expression that
+            // does not leave one value, keeps no spaces.
+            if end == at && stack.len() == depth + 1 {
+                if let Some(item) = stack.last_mut() {
+                    item.prefix(&space);
+                }
+            }
+        }
+    };
     while at < rgce.len() {
+        lead(&mut leading, &mut stack, at);
         let token = rgce[at];
         let pending = std::mem::take(&mut space);
         match token {
@@ -959,6 +1019,33 @@ fn decompile_inner(
                     "+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>",
                 ][usize::from(token - 0x03)];
                 stack.push(Item::Text(format!("{left}{pending}{op}{right}")));
+                at += 1;
+            }
+            // PtgIsect, PtgUnion, PtgRange (2.5.198.62, .104, .83): the
+            // reference operators, written as a space, a comma and a colon.
+            0x0f => {
+                let right = pop(&mut stack)?;
+                let left = pop(&mut stack)?;
+                stack.push(Item::Isect(format!("{left}{pending} {right}")));
+                at += 1;
+            }
+            0x11 => {
+                let mut right = tight(&mut stack)?;
+                let mut left = tight(&mut stack)?;
+                // Beside a sheet-qualified operand, a colon would join the
+                // two into one qualified area (`Other!A1:B2`) or a sheet span
+                // (`A1:Other!B2`): both operands are then parenthesized.
+                if left.contains('!') || right.contains('!') {
+                    left = format!("({left})");
+                    right = format!("({right})");
+                }
+                stack.push(Item::Text(format!("{left}{pending}:{right}")));
+                at += 1;
+            }
+            0x10 => {
+                let right = bare(&mut stack)?;
+                let left = bare(&mut stack)?;
+                stack.push(Item::Union(format!("{left}{pending},{right}")));
                 at += 1;
             }
             0x12 | 0x13 => {
@@ -973,7 +1060,7 @@ fn decompile_inner(
                 at += 1;
             }
             0x15 => {
-                let value = pop(&mut stack)?;
+                let value = bare(&mut stack)?;
                 stack.push(Item::Text(format!("{pending}({value})")));
                 at += 1;
             }
@@ -1146,6 +1233,29 @@ fn decompile_inner(
                     stack.push(Item::Text(format!("{pending}{text}")));
                     at += 9;
                 }
+                // PtgMemArea, PtgMemErr, PtgMemNoMem and PtgMemFunc
+                // (2.5.198.70-73): a mem token caches the result of the
+                // binary-reference-expression its cce bytes follow with
+                // (2.2.2.1 mem-area-expression). The expression writes the
+                // text; the token itself writes none, and a space before it
+                // stays with what follows. A PtgMemArea's cached range is the
+                // next PtgExtraMem of the RgbExtra (2.5.198.104): count, then
+                // count Ref8U.
+                0x06..=0x09 => {
+                    let size = if token & 0x1f == 0x09 { 3 } else { 7 };
+                    let cce = rgce.get(at + size - 2..at + size).ok_or_else(truncated)?;
+                    let cce = usize::from(u16::from_le_bytes([cce[0], cce[1]]));
+                    if token & 0x1f == 0x06 {
+                        let count = usize::from(u16_at(extra, *used)?);
+                        let end = *used + 2 + count * 8;
+                        extra.get(*used..end).ok_or_else(truncated)?;
+                        *used = end;
+                    }
+                    if !pending.is_empty() {
+                        leading.push((at + size + cce, stack.len(), pending));
+                    }
+                    at += size;
+                }
                 // PtgArray (2.5.198.32): its values are the next
                 // PtgExtraArray of the RgbExtra.
                 0x00 => {
@@ -1263,6 +1373,7 @@ fn decompile_inner(
             _ => return Err(reject()),
         }
     }
+    lead(&mut leading, &mut stack, at);
     // The last token must end where the program does: a token whose
     // payload the branch above does not read (an attribute, an error
     // reference) may not run past it.
@@ -1273,7 +1384,10 @@ fn decompile_inner(
         return Err(reject());
     }
     match (stack.pop(), stack.is_empty()) {
-        (Some(Item::Text(text) | Item::Name(text)), true) => Ok(text),
+        (
+            Some(Item::Text(text) | Item::Name(text) | Item::Union(text) | Item::Isect(text)),
+            true,
+        ) => Ok(text),
         _ => Err(malformed()),
     }
 }
@@ -1296,7 +1410,8 @@ fn arguments(stack: &mut Vec<Item>, count: usize) -> Result<Vec<String>, String>
     stack
         .drain(start..)
         .map(|item| match item {
-            Item::Text(text) | Item::Name(text) => Ok(text),
+            Item::Text(text) | Item::Name(text) | Item::Isect(text) => Ok(text),
+            Item::Union(text) => Ok(format!("({text})")),
             Item::Function(_) => Err(reject()),
         })
         .collect()
@@ -1429,6 +1544,133 @@ mod tests {
         let externs = Externs::parse(&records).unwrap();
         let cut = [0x3b, 0, 0, 0, 0, 0];
         assert_eq!(decompile(&cut, (0, 0), &externs).unwrap_err(), truncated());
+    }
+
+    #[test]
+    fn writes_reference_operators() {
+        let externs = Externs::default();
+        let a1 = [0x44, 0, 0, 0, 0];
+        let b2 = [0x44, 1, 0, 1, 0];
+        let c3 = [0x44, 2, 0, 2, 0];
+        let program = |parts: &[&[u8]]| parts.concat();
+        let text = |rgce: Vec<u8>| decompile(&rgce, (0, 0), &externs).unwrap();
+        assert_eq!(text(program(&[&a1, &b2, &[0x11]])), "$A$1:$B$2");
+        assert_eq!(text(program(&[&a1, &b2, &[0x0f]])), "$A$1 $B$2");
+        // A union: bare as the formula, in parentheses and in a union.
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10], &c3, &[0x10]])),
+            "$A$1,$B$2,$C$3"
+        );
+        assert_eq!(text(program(&[&a1, &b2, &[0x10, 0x15]])), "($A$1,$B$2)");
+        // As a function argument or an intersect operand it is parenthesized.
+        // PtgFuncVar SUM (0x0004), one argument.
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10, 0x42, 1, 4, 0]])),
+            "SUM(($A$1,$B$2))"
+        );
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10], &c3, &[0x0f]])),
+            "($A$1,$B$2) $C$3"
+        );
+        // An intersection or union as a range operand is parenthesized.
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x0f], &c3, &[0x11]])),
+            "($A$1 $B$2):$C$3"
+        );
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10], &c3, &[0x11]])),
+            "($A$1,$B$2):$C$3"
+        );
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x11], &c3, &[0x0f]])),
+            "$A$1:$B$2 $C$3"
+        );
+        // A defined name as a range operand cannot read as a sheet span.
+        let mut named_externs = Externs::default();
+        named_externs.names.push(Some(("Start".to_string(), false)));
+        let named = [&[0x23, 1, 0, 0, 0][..], &a1, &[0x11]].concat();
+        assert_eq!(
+            decompile(&named, (0, 0), &named_externs).unwrap(),
+            "(Start):$A$1"
+        );
+        // Nor a range beside a sheet-qualified operand as one area or a span.
+        let sheets = Externs {
+            links: vec![Book::Own],
+            own_sheets: {
+                let mut sheets = SheetNames::default();
+                sheets.push("Other");
+                sheets
+            },
+            xtis: vec![(0, 0, 0)],
+            ..Externs::default()
+        };
+        let other = [0x3a, 0, 0, 0, 0, 0, 0];
+        for (rgce, expected) in [
+            ([&other[..], &b2, &[0x11]].concat(), "(Other!$A$1):($B$2)"),
+            ([&b2[..], &other, &[0x11]].concat(), "($B$2):(Other!$A$1)"),
+        ] {
+            assert_eq!(decompile(&rgce, (0, 0), &sheets).unwrap(), expected);
+        }
+        // Written by Excel: PtgMemFunc around the union, then PtgParen.
+        assert_eq!(
+            text(program(&[
+                &[0x29, 11, 0],
+                &a1,
+                &b2,
+                &[0x10, 0x15, 0x42, 1, 4, 0]
+            ])),
+            "SUM(($A$1,$B$2))"
+        );
+    }
+
+    #[test]
+    fn mem_tokens_write_only_the_expression_they_cache() {
+        let externs = Externs::default();
+        // PtgRef $C$3 (absolute).
+        let reference = [0x24, 2, 0, 2, 0];
+        let wrap = |head: &[u8]| {
+            let mut rgce = head.to_vec();
+            rgce.extend(reference);
+            rgce
+        };
+        // PtgMemFunc, PtgMemErr, PtgMemNoMem: no RgbExtra.
+        for head in [
+            &[0x29, 5, 0][..],
+            &[0x47, 0x17, 0, 0, 0, 5, 0],
+            &[0x28, 0, 0, 0, 0, 5, 0],
+        ] {
+            assert_eq!(
+                decompile(&wrap(head), (0, 0), &externs).unwrap(),
+                "$C$3",
+                "{head:?}"
+            );
+        }
+        // A space before the token stays with the expression.
+        let mut spaced = vec![0x19, 0x40, 0, 1];
+        spaced.extend(wrap(&[0x29, 5, 0]));
+        assert_eq!(decompile(&spaced, (0, 0), &externs).unwrap(), " $C$3");
+        // ... before the whole expression, even one that ends in parentheses.
+        let mut grouped = vec![0x19, 0x40, 0, 2, 0x29, 6, 0];
+        grouped.extend(reference);
+        grouped.push(0x15);
+        assert_eq!(decompile(&grouped, (0, 0), &externs).unwrap(), "  ($C$3)");
+        // PtgMemArea reads its PtgExtraMem (one Ref8U) from the RgbExtra.
+        let area = wrap(&[0x26, 0, 0, 0, 0, 5, 0]);
+        let extra = [1, 0, 2, 0, 2, 0, 2, 0, 2, 0];
+        assert_eq!(
+            decompile_cell(&area, &extra, (0, 0), &externs).unwrap(),
+            "$C$3"
+        );
+        // Without its PtgExtraMem, or cut short, it does not read.
+        assert_eq!(
+            decompile_cell(&area, &extra[..9], (0, 0), &externs).unwrap_err(),
+            truncated()
+        );
+        assert!(decompile(&area, (0, 0), &externs).is_err());
+        assert_eq!(
+            decompile(&[0x29, 5], (0, 0), &externs).unwrap_err(),
+            truncated()
+        );
     }
 
     #[test]
