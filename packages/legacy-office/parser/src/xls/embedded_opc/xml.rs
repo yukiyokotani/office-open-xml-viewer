@@ -32,37 +32,40 @@ pub(in crate::xls) fn parse(bytes: &[u8]) -> Result<Node, String> {
     parse_with(
         bytes,
         false,
+        false,
         "BIFF theme",
         &mut MAX_RETAINED_STRINGS.clone(),
     )
 }
 
 /// Element tree of a part whose elements carry no text, `what` naming it in
-/// diagnostics; retained strings are charged to the caller's `strings`.
+/// diagnostics; retained strings and name resolution are charged to the
+/// caller's `strings` (`parse_with`).
 pub(in crate::xls) fn parse_labelled(
     bytes: &[u8],
     what: &str,
     strings: &mut usize,
 ) -> Result<Node, String> {
-    parse_with(bytes, false, what, strings)
+    parse_with(bytes, false, true, what, strings)
 }
 
 /// Element tree of a part whose element text is not read (a shape's
 /// alternative DrawingML): character data, CDATA and the predefined or
 /// character references in it are checked and skipped, not retained.
-/// Retained strings are charged to `strings`, which the caller shares
-/// between parts.
+/// Retained strings and name resolution are charged to `strings`, which the
+/// caller shares between parts.
 pub(in crate::xls) fn parse_skipping_text(
     bytes: &[u8],
     what: &str,
     strings: &mut usize,
 ) -> Result<Node, String> {
-    parse_with(bytes, true, what, strings)
+    parse_with(bytes, true, true, what, strings)
 }
 
 fn parse_with(
     bytes: &[u8],
     skip_text: bool,
+    metered: bool,
     what: &str,
     string_budget: &mut usize,
 ) -> Result<Node, String> {
@@ -82,10 +85,11 @@ fn parse_with(
     let mut stack = Vec::<Node>::new();
     let mut root = None;
     let mut declaration = false;
-    // Namespace declarations so far: a bound on those in scope, which the
-    // reader scans to resolve each name. Where the caller shares
-    // `string_budget` between parts (`skip_text`), each resolution is charged
-    // to it at that cost.
+    // Namespace declarations of each open element, and their sum: the
+    // bindings in scope, which the reader scans to resolve each name. Where
+    // the caller shares `string_budget` between parts (`metered`), each
+    // element, attribute and end tag resolved is charged to it at that cost.
+    let mut scopes = Vec::<usize>::new();
     let mut bindings = 0usize;
     // Resource policy: cap parser work and retained metadata tree, not just ZIP size.
     for _ in 0..20_000 {
@@ -97,13 +101,15 @@ fn parse_with(
         }
         match event {
             Event::Start(element) => {
-                if skip_text {
-                    bindings += element
+                if metered {
+                    let declared = element
                         .attributes()
                         .with_checks(false)
                         .flatten()
                         .filter(|a| a.key.as_namespace_binding().is_some())
                         .count();
+                    scopes.push(declared);
+                    bindings += declared;
                     charge(string_budget, bindings.max(1), what)?;
                 }
                 // Implementation tree ceiling, independent of XML well-formedness.
@@ -132,7 +138,7 @@ fn parse_with(
                     let attribute = attribute
                         .map_err(|_| unsupported(format!("invalid {what} XML attribute")))?;
                     // Only unqualified attributes are meaningful to this projection.
-                    if skip_text {
+                    if metered {
                         charge(string_budget, bindings.max(1), what)?;
                     }
                     let (attribute_ns, local) = reader.resolver().resolve_attribute(attribute.key);
@@ -166,6 +172,10 @@ fn parse_with(
                 });
             }
             Event::End(_) => {
+                if metered {
+                    charge(string_budget, bindings.max(1), what)?;
+                    bindings -= scopes.pop().unwrap_or(0);
+                }
                 let node = stack
                     .pop()
                     .ok_or_else(|| unsupported(format!("unmatched {what} XML end")))?;
@@ -255,6 +265,32 @@ mod tests {
         // Resolving the attributes costs the declarations in scope each.
         assert!(cost(60, 60) - cost(60, 0) >= 60 * 60);
         assert!(cost(1, 60) - cost(1, 0) < 60 * 60);
+        // A declaration leaves scope with its element: siblings that each
+        // declare one cost a few units apiece, not the declarations so far.
+        let siblings: String = (0..3000)
+            .map(|i| format!("<y xmlns:p{i}=\"urn:{i}\"/>"))
+            .collect();
+        let mut budget = usize::MAX;
+        parse_skipping_text(format!("<x>{siblings}</x>").as_bytes(), "test", &mut budget).unwrap();
+        assert!(usize::MAX - budget < 3000 * 8);
+        // End tags are charged too, and the strict metered path (relationship
+        // parts) is charged as the shape path is.
+        let nested = |depth: usize| {
+            let xmlns: String = (0..30)
+                .map(|i| format!(" xmlns:p{i}=\"urn:{i}\""))
+                .collect();
+            format!(
+                "<x{xmlns}>{}{}</x>",
+                "<y>".repeat(depth),
+                "</y>".repeat(depth)
+            )
+        };
+        let strict = |xml: String| {
+            let mut budget = usize::MAX;
+            parse_labelled(xml.as_bytes(), "test", &mut budget).unwrap();
+            usize::MAX - budget
+        };
+        assert!(strict(nested(20)) - strict(nested(0)) >= 2 * 20 * 30);
         let mut budget = 100;
         assert!(parse_skipping_text(
             format!(
