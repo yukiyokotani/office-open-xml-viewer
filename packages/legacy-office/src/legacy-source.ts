@@ -9,7 +9,7 @@ import {
   type ModelSourceModuleDescriptor,
   type ModelSourceTarget,
 } from '@silurus/ooxml-core';
-import { cfbDirectoryNames } from '@silurus/ooxml-core/internal/cfb-directory-names';
+import { cfbDirectoryNames, cfbIsEncrypted } from '@silurus/ooxml-core/internal/cfb-directory-names';
 import { assertCompanionRuntime, MODEL_SOURCE_MODULE_PROTOCOL } from '@silurus/ooxml/internal/companion';
 import { COMPANION_VERSION } from '../../../src/companion-version.js';
 
@@ -91,8 +91,8 @@ export function createLegacySource<T extends ModelSourceTarget>(
     claim(bytes: Uint8Array): boolean {
       const stored = cfbDirectoryNames(bytes);
       // Encrypted packages stay on the OOXML path, whose sniffer reports
-      // them by the exact name it matches.
-      if (!stored || stored.has('EncryptionInfo') || cfbFamily(foldedNames(stored)) !== family) return false;
+      // them: its decision is kept as it stands.
+      if (!stored || cfbIsEncrypted(bytes) || cfbFamily(foldedNames(stored)) !== family) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

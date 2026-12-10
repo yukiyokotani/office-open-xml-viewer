@@ -1,5 +1,5 @@
 import { collectCfbFatSectors } from '../errors/cfb-read.js';
-import { enumerateRootChildNames } from '../errors/cfb-sniff.js';
+import { enumerateRootChildNames, sniffCfb } from '../errors/cfb-sniff.js';
 
 const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
@@ -34,4 +34,13 @@ export function cfbDirectoryNames(bytes: Uint8Array): ReadonlySet<string> | null
   return enumerateRootChildNames(
     view, bytes.length, sectorSize, view.getUint32(0x30, true), fatSectors,
   ) ?? new Set();
+}
+
+/**
+ * Whether core's container sniffer reports these bytes as an encrypted
+ * package ([MS-OFFCRYPTO] `EncryptionInfo`), so a model source can leave them
+ * to the OOXML path, which reports them, before applying its own gates.
+ */
+export function cfbIsEncrypted(bytes: Uint8Array): boolean {
+  return sniffCfb(bytes) === 'encrypted';
 }

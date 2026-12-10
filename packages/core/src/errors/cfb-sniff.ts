@@ -177,6 +177,9 @@ export function enumerateDirectoryNames(
   return names;
 }
 
+/** End of a FAT chain ([MS-CFB] §2.3). */
+const ENDOFCHAIN = 0xfffffffe;
+
 /** No sibling or child ([MS-CFB] §2.6.1 NOSTREAM). */
 const NOSTREAM = 0xffffffff;
 
@@ -185,10 +188,12 @@ const NOSTREAM = 0xffffffff;
  * entries of the red-black tree under the root entry's child ID ([MS-CFB]
  * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
  * stream inside an embedded object's storage is among them. The tree is
- * trusted only whole: null when the directory cannot be read, entry 0 is not
- * the root storage, or a link of the root's tree is neither NOSTREAM nor an
- * unvisited entry within the {@link MAX_DIR_ENTRIES} read (so a cycle, a
- * dangling ID or an entry past the cap never hides a sibling).
+ * trusted only whole: null when the directory chain is broken (cycle,
+ * unreadable FAT link, terminator other than ENDOFCHAIN), entry 0 is not a
+ * root storage without siblings, a stream has a child, or a link of the
+ * root's tree is neither NOSTREAM nor an unvisited entry within the
+ * {@link MAX_DIR_ENTRIES} read (so a cycle, a dangling ID or an entry past
+ * the cap never hides a sibling).
  */
 export function enumerateRootChildNames(
   view: DataView,
@@ -204,8 +209,12 @@ export function enumerateRootChildNames(
   const visitedSectors = new Set<number>();
   let sector = firstDirSector;
   let steps = 0;
-  read: while (isRegularSector(sector)) {
-    if (steps++ > MAX_CHAIN_SECTORS || visitedSectors.has(sector)) break;
+  // The directory chain must be whole: a cycle, an unreadable FAT link or a
+  // terminator other than ENDOFCHAIN is a corrupt directory. Reading stops
+  // early only at the entry cap, past which every link is out of range.
+  read: while (sector !== ENDOFCHAIN) {
+    if (!isRegularSector(sector) || visitedSectors.has(sector)) return null;
+    if (steps++ > MAX_CHAIN_SECTORS) break;
     visitedSectors.add(sector);
     const sectorOffset = fileOffsetOfSector(sector, sectorSize);
     if (sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
@@ -214,14 +223,18 @@ export function enumerateRootChildNames(
       offsets.push(sectorOffset + i * DIR_ENTRY_SIZE);
     }
     const next = nextCfbFatSector(view, totalLen, sectorSize, fatSectors, sector);
-    if (next === null) break;
+    if (next === null) return null;
     sector = next;
   }
-  // The root entry is entry 0, a root storage (§2.6.2).
-  if (offsets.length === 0 || view.getUint8(offsets[0] + 0x42) !== 5) return null;
+  // The root entry is entry 0, a root storage without siblings (§2.6.2).
+  if (offsets.length === 0) return null;
+  const root = offsets[0];
+  if (view.getUint8(root + 0x42) !== 5
+    || view.getUint32(root + 0x44, true) !== NOSTREAM
+    || view.getUint32(root + 0x48, true) !== NOSTREAM) return null;
   const names = new Set<string>();
   const seen = new Set<number>();
-  const pending = [view.getUint32(offsets[0] + 0x4c, true)];
+  const pending = [view.getUint32(root + 0x4c, true)];
   while (pending.length > 0) {
     const id = pending.pop()!;
     if (id === NOSTREAM) continue;
@@ -229,7 +242,8 @@ export function enumerateRootChildNames(
     seen.add(id);
     const entry = offsets[id];
     const type = view.getUint8(entry + 0x42);
-    if (type !== 1 && type !== 2) return null;
+    // A stream has no children (§2.6.1); a storage's are its own, not walked.
+    if (type !== 1 && (type !== 2 || view.getUint32(entry + 0x4c, true) !== NOSTREAM)) return null;
     const name = readEntryName(view, entry);
     if (type === 2 && name) names.add(name);
     pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));

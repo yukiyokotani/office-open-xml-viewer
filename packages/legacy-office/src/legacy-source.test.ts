@@ -140,8 +140,11 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
       expect(source.claim(embedded(streams[0][0], other.streams[0][0]))).toBe(true);
       expect(source.claim(embedded(other.streams[0][0], streams[0][0]))).toBe(false);
     }
-    // Encrypted packages stay on the OOXML path, which reports them.
+    // Encrypted packages stay on the OOXML path, which reports them, wherever
+    // its sniffer finds the marker.
     expect(source.claim(cfb('EncryptionInfo', 'EncryptedPackage', ...streams[0]))).toBe(false);
+    expect(source.claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
+    expect(create({ maxInputBytes: 1 }).claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
     expect(source.claim(cfb())).toBe(false);
     expect(source.claim(buildStoredZip({ '[Content_Types].xml': '<Types/>' }))).toBe(false);
     expect(source.claim(new Uint8Array([1, 2, 3]))).toBe(false);

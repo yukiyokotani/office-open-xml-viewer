@@ -340,6 +340,33 @@ describe('cfbDirectoryNames', () => {
     expect(cfbDirectoryNames(new Uint8Array(notRoot.buffer))?.size).toBe(0);
   });
 
+  it('trusts no name when the root has siblings or a stream has a child', () => {
+    for (const [id, link] of [[0, 0x44], [0, 0x48], [1, 0x4c]] as const) {
+      const { buffer, view, entry } = nested();
+      view.setUint32(entry(id) + link, 999, true);
+      expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
+    }
+  });
+
+  it('trusts no name of a directory chain that cycles or ends without ENDOFCHAIN', () => {
+    // FAT sector 0 maps the single directory sector (1).
+    for (const next of [1, 0xffffffff]) {
+      const { buffer, view } = nested();
+      view.setUint32(512 + 4, next, true);
+      expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
+    }
+  });
+
+  it('trusts no name when a root link points past the entry cap', () => {
+    // 4097 entries: ID 4096 exists physically but lies past MAX_DIR_ENTRIES.
+    const names = ['Root Entry', 'WordDocument', ...Array.from({ length: 4094 }, (_, i) => `s${i}`), 'Workbook'];
+    const buffer = buildCfbFixture(names);
+    const view = new DataView(buffer);
+    const entry = (id: number) => 1024 + id * 128; // directory sectors are consecutive here
+    view.setUint32(entry(1) + 0x48, 4096, true);
+    expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
+  });
+
   it('follows left and right siblings across directory sectors', () => {
     // Seven entries fill two 512-byte directory sectors (four per sector).
     const names = ['Root Entry', 'A', 'B', 'C', 'D', 'E', 'F'];
