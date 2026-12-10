@@ -1690,9 +1690,25 @@ fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
     );
 }
 
-/// A workbook (globals, one worksheet) whose sheet drawing holds one text
-/// rectangle per alternative, each TxO at rot 1.
-fn workbook_with_alternatives(blobs: &[Vec<u8>]) -> Vec<(u16, Vec<u8>)> {
+/// A workbook whose worksheets' drawings hold one text rectangle per
+/// alternative, each TxO at rot 1.
+fn workbook_with_alternatives(sheets: &[&[Vec<u8>]]) -> Vec<(u16, Vec<u8>)> {
+    let text = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let mut data = vec![(0x0809, vec![0, 6, 5, 0]), text[0].clone(), text[1].clone()];
+    for _ in sheets {
+        data.push((0x0085, vec![0, 0, 0, 0, 0, 0, 1, 0, b'A']));
+    }
+    data.push((0x000a, vec![]));
+    let mut id = 1025;
+    for (tab, blobs) in sheets.iter().enumerate() {
+        let start = data.iter().map(|(_, d)| d.len() + 4).sum::<usize>() as u32;
+        data[3 + tab].1[..4].copy_from_slice(&start.to_le_bytes());
+        data.extend(sheet_with_alternatives(blobs, &mut id));
+    }
+    data
+}
+
+fn sheet_with_alternatives(blobs: &[Vec<u8>], id: &mut u32) -> Vec<(u16, Vec<u8>)> {
     fn art(kind: u16, options: u16, data: &[u8]) -> Vec<u8> {
         [
             options.to_le_bytes().as_slice(),
@@ -1722,7 +1738,7 @@ fn workbook_with_alternatives(blobs: &[Vec<u8>]) -> Vec<(u16, Vec<u8>)> {
             art(
                 0xf00a,
                 (1 << 4) | 2,
-                &[(1025 + i as u32).to_le_bytes(), 0xa00u32.to_le_bytes()].concat(),
+                &[(*id + i as u32).to_le_bytes(), 0xa00u32.to_le_bytes()].concat(),
             ),
             art(0xf00b, ((RECTANGLE.len() as u16 + 1) << 4) | 3, &fopt),
             art(0xf010, 0, &anchor),
@@ -1734,20 +1750,12 @@ fn workbook_with_alternatives(blobs: &[Vec<u8>]) -> Vec<(u16, Vec<u8>)> {
         at += before.len() + 8 + 8;
         shapes.push(art(0xf004, 15, &[before, art(0xf00d, 0, &[])].concat()));
     }
+    *id += blobs.len() as u32;
     let whole = art(0xf002, 15, &shapes.concat());
     let text = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
     let mut txo = text[TXO].1.clone();
     txo[2] = 1;
-    let mut data = vec![
-        (0x0809, vec![0, 6, 5, 0]),
-        text[0].clone(),
-        text[1].clone(),
-        (0x0085, vec![0, 0, 0, 0, 0, 0, 1, 0, b'A']),
-        (0x000a, vec![]),
-    ];
-    let start = data.iter().map(|(_, d)| d.len() + 4).sum::<usize>() as u32;
-    data[3].1[..4].copy_from_slice(&start.to_le_bytes());
-    data.push((0x0809, vec![0, 6, 0x10, 0]));
+    let mut data = vec![(0x0809, vec![0, 6, 0x10, 0])];
     let mut from = 0;
     for (i, pair) in cuts.chunks(2).enumerate() {
         let mut cmo = vec![0; 22];
@@ -1766,28 +1774,35 @@ fn workbook_with_alternatives(blobs: &[Vec<u8>]) -> Vec<(u16, Vec<u8>)> {
 
 #[test]
 fn one_workbook_allowance_spans_every_shape() {
-    let directions = |blobs: &[Vec<u8>]| {
-        let owned = workbook_with_alternatives(blobs);
+    let directions = |sheets: &[&[Vec<u8>]]| {
+        let owned = workbook_with_alternatives(sheets);
         let records = records(&owned);
         let styles = styles::Styles::parse(&records).unwrap();
-        let shapes = Shapes::prepare(&records, &[0], &styles).unwrap();
-        shapes.sheets[&0]
-            .iter()
-            .map(|shape| shape.leaves[0].info.text.as_ref().unwrap().vert.clone())
+        let tabs: Vec<usize> = (0..sheets.len()).collect();
+        let shapes = Shapes::prepare(&records, &tabs, &styles).unwrap();
+        (0..sheets.len())
+            .map(|sheet| {
+                shapes.sheets[&sheet]
+                    .iter()
+                    .map(|shape| shape.leaves[0].info.text.as_ref().unwrap().vert.clone())
+                    .collect::<Vec<_>>()
+            })
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        directions(&[alternative("<a:bodyPr vert=\"eaVert\"/>")]),
-        ["eaVert"]
-    );
-    // Shape parts that inflate to 200 KiB each: the first forty fit the
-    // workbook's allowance and are drawn as stated; once it is spent, the
-    // later shapes keep their binary direction.
+    let stated = alternative("<a:bodyPr vert=\"eaVert\"/>");
+    assert_eq!(directions(&[std::slice::from_ref(&stated)]), [["eaVert"]]);
+    // Shape parts that inflate to 200 KiB each: the first sheet's thirty
+    // spend most of the workbook's allowance, the second sheet's first ones
+    // the rest; every later shape is still drawn, in its binary direction.
     let heavy = padded_alternative("twoCellAnchor", "<a:bodyPr vert=\"eaVert\"/>", 200 * 1024);
     take_best_effort();
-    let drawn = directions(&vec![heavy; 45]);
-    let read = drawn.iter().take_while(|vert| *vert == "eaVert").count();
-    assert!((30..45).contains(&read), "{read}");
-    assert!(drawn[read..].iter().all(|vert| vert == "wordArtVertRtl"));
+    let first = vec![heavy.clone(); 30];
+    let second = vec![heavy; 15];
+    let drawn = directions(&[&first, &second]);
+    assert!(drawn[0].iter().all(|vert| vert == "eaVert"));
+    assert_eq!(drawn[1].len(), 15);
+    let read = drawn[1].iter().take_while(|vert| *vert == "eaVert").count();
+    assert!((1..15).contains(&read), "{read}");
+    assert!(drawn[1][read..].iter().all(|vert| vert == "wordArtVertRtl"));
     assert!(take_best_effort().is_empty());
 }
