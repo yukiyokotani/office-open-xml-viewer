@@ -222,14 +222,25 @@ fn book(data: &[u8], external: &mut usize) -> Result<Book, String> {
         return Ok(Book::Other);
     }
     *external += 1;
+    // Each name conforms to BoundSheet8's stName (1 to 31 characters). The
+    // names read before one that does not read (a DDE or OLE link has none;
+    // a list continued in a CONTINUE record is not reassembled) are kept, so
+    // a reference to an earlier sheet still resolves.
     let mut sheets = Vec::with_capacity(ctab.min(data.len() / 3));
     for _ in 0..ctab {
-        let Ok((name, next)) = xl_string(data, at, None) else {
-            crate::rejection::ignored_value("XLS supporting link without sheet names");
-            return Ok(Book::External(*external, Vec::new()));
+        let name = match xl_string(data, at, None) {
+            Ok((name, next)) if (1..=31).contains(&name.chars().count()) => {
+                at = next;
+                name
+            }
+            _ => {
+                crate::rejection::ignored_value(
+                    "XLS supporting link sheet name that does not read",
+                );
+                break;
+            }
         };
         sheets.push(name);
-        at = next;
     }
     Ok(Book::External(*external, sheets))
 }
@@ -413,13 +424,15 @@ fn truncated() -> String {
 /// of `names` writes before `!` (ECMA-376 18.17 formula grammar): one sheet
 /// (`Data`), a span (`First:Last`), each prefixed with `[n]` for the n-th
 /// external reference; an itab of -1 (a sheet that could not be found) is
-/// `#REF!`. Tabs outside `names`, or a span whose last precedes its first,
-/// have no text.
+/// `#REF!`. Other negative tabs, tabs outside `names`, or a span whose last
+/// precedes its first (which 2.5.172 forbids), have no text.
 fn sheets(names: &[String], book: Option<usize>, first: u16, last: u16) -> Option<Sheets> {
+    // itabFirst and itabLast are signed: -1 is a missing sheet, and any
+    // other negative value is invalid. itabLast MUST NOT precede itabFirst.
     if first == 0xffff || last == 0xffff {
         return Some(Sheets::Missing);
     }
-    if last < first {
+    if first >= 0x8000 || last >= 0x8000 || last < first {
         return None;
     }
     let first_name = names.get(usize::from(first))?;
@@ -1280,6 +1293,59 @@ mod tests {
         for xti in [7, 8, 9, 10] {
             assert_eq!(text(xti).unwrap_err(), unsupported(WITHOUT_TEXT[2]));
         }
+        // A negative tab other than -1 is invalid, even with enough sheets.
+        assert!(three_d(&[(0, 0x8000, 0x8000)], 0, false).is_err());
+        // A missing sheet needs the whole token.
+        let table = externsheet(&[(0, 0xffff, 0xffff)]);
+        let records = [record(0x01ae, &[3, 0, 1, 4]), record(0x0017, &table)];
+        let externs = Externs::parse(&records).unwrap();
+        let cut = [0x3b, 0, 0, 0, 0, 0];
+        assert_eq!(decompile(&cut, (0, 0), &externs).unwrap_err(), truncated());
+    }
+
+    #[test]
+    fn counts_external_references_and_reads_their_sheet_names() {
+        let own = [1u8, 0, 0x01, 0x04];
+        let addin = [1u8, 0, 0x01, 0x3a];
+        let unused = external(" ", &[" "]);
+        let same = external("\0", &[]);
+        // UTF-16 names, one with an apostrophe.
+        let mut wide = 2u16.to_le_bytes().to_vec();
+        wide.extend(6u16.to_le_bytes());
+        wide.push(0);
+        wide.extend(b"\x01B.xls");
+        for name in ["\u{30c7}\u{30fc}\u{30bf}", "Bob's"] {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            wide.extend((units.len() as u16).to_le_bytes());
+            wide.push(1);
+            for unit in units {
+                wide.extend(unit.to_le_bytes());
+            }
+        }
+        // A list whose second name is longer than 31 characters.
+        let long = external("\u{1}C.xls", &["Kept", &"x".repeat(32)]);
+        let table = externsheet(&[(4, 0, 0), (4, 1, 1), (5, 0, 0), (5, 1, 1)]);
+        let records = [
+            record(0x01ae, &own),
+            record(0x01ae, &addin),
+            record(0x01ae, &unused),
+            record(0x01ae, &same),
+            record(0x01ae, &wide),
+            record(0x01ae, &long),
+            record(0x0017, &table),
+        ];
+        let externs = Externs::parse(&records).unwrap();
+        let text = |xti: u16| {
+            let mut rgce = vec![0x3a];
+            rgce.extend(xti.to_le_bytes());
+            rgce.extend([0, 0, 0, 0]);
+            decompile(&rgce, (0, 0), &externs)
+        };
+        // Self, add-in, unused and same-sheet links take no position.
+        assert_eq!(text(0).unwrap(), "[1]\u{30c7}\u{30fc}\u{30bf}!$A$1");
+        assert_eq!(text(1).unwrap(), "'[1]Bob''s'!$A$1");
+        assert_eq!(text(2).unwrap(), "[2]Kept!$A$1");
+        assert!(text(3).is_err());
     }
 
     #[test]

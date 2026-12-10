@@ -855,8 +855,11 @@ function checkArity(name: string, count: number): void {
 function stripSheetPrefix(formula: string): string {
   // Match `'Sheet Name'!ref` or `SheetName!ref`. Only the leading reference
   // prefix is stripped; we don't need cross-sheet lookups because defined
-  // names here point to cells on the active sheet.
-  const m = formula.match(/^(?:'[^']*'|[A-Za-z_][A-Za-z0-9_.]*)!(.*)$/);
+  // names here point to cells on the active sheet. An external workbook
+  // (`'[1]Sheet'!`) or a span of sheets (`'First:Last'!`) is kept, so the
+  // name stays unevaluable instead of reading the active sheet's cells
+  // (ECMA-376 18.17 book-prefix and sheet-range).
+  const m = formula.match(/^(?:'(?!\[)[^':]*'|[A-Za-z_][A-Za-z0-9_.]*)!(.*)$/);
   return m ? m[1] : formula;
 }
 
