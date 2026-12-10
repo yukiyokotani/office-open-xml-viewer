@@ -5373,6 +5373,10 @@ export function renderTextBody(
   // layout uses them: rotated, stacked and warped re-entries, and any other
   // renderTextBody call, lay out afresh.
   tableCell?: TableCellText,
+  // ECMA-376 §20.1.10.83 `mongolianVert`: set only by the rotated re-entry
+  // below. Each line box is placed at its reflection across the inset
+  // rectangle, so the lines of the +90° frame advance left to right.
+  linesReflected = false,
 ): number | void {
   const tableLayouts = tableCell?.layouts;
   // Layouts of this call at its current font scale: a body laid out again
@@ -5402,9 +5406,14 @@ export function renderTextBody(
   }
 
   // Vertical text: rotate rendering context so text flows top-to-bottom.
-  // "vert" and "eaVert" both approximate to 90° clockwise rotation.
-  // "vert270" rotates 270° (= 90° counterclockwise).
-  const isVert    = body.vert === 'vert' || body.vert === 'eaVert';
+  // "vert", "eaVert" and "mongolianVert" turn 90° clockwise; "vert270"
+  // turns 270° (= 90° counterclockwise). `mongolianVert` (§20.1.10.83) is
+  // eaVert's glyph orientation with the lines advancing left to right:
+  // PowerPoint places `v1` at the left and `v2` to its right with anchor t
+  // against the left inset, where eaVert starts at the right (tests/corpus
+  // pptx-021 slide 7, cells V3 and V6, Windows and Mac PDFs). In the turned
+  // frame that is each line box reflected across the inset rectangle.
+  const isVert    = body.vert === 'vert' || body.vert === 'eaVert' || body.vert === 'mongolianVert';
   const isVert270 = body.vert === 'vert270';
 
   if (isVert || isVert270) {
@@ -5448,10 +5457,13 @@ export function renderTextBody(
     ctx.translate(cx, cy);
     ctx.rotate(isVert270 ? -Math.PI / 2 : Math.PI / 2);
     // After rotation the "width" direction of the new frame is the original height.
-    // `eaVert` re-enters with per-glyph uprighting (UAX#50): CJK stands up, Latin
-    // stays sideways. `vert`/`vert270` re-enter WITHOUT it — their spec meaning is
-    // to rotate every glyph — so those stay byte-identical to before.
-    renderTextBody(ctx, { ...body, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage, body.vert === 'eaVert');
+    // `eaVert` and `mongolianVert` re-enter with per-glyph uprighting (UAX#50):
+    // CJK stands up, Latin stays sideways. `vert`/`vert270` re-enter WITHOUT
+    // it — their spec meaning is to rotate every glyph — so those stay
+    // byte-identical to before.
+    const mongolian = body.vert === 'mongolianVert';
+    renderTextBody(ctx, { ...body, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
+      body.vert === 'eaVert' || mongolian, false, undefined, mongolian);
     ctx.restore();
     return;
   }
@@ -6160,6 +6172,12 @@ export function renderTextBody(
     }
     cursorY += topGapPx;
     entriesInCol++;
+    // The painted line box: in flow, or (mongolianVert) reflected across the
+    // inset rectangle, which also reflects the anchored block and keeps the
+    // insets where eaVert has them.
+    const lineTop = linesReflected
+      ? 2 * (effectiveBy + tPad) + contentH - cursorY - lineHeight
+      : cursorY;
     // §21.1.2.1.1 bodyPr@rtlCol: columns fill right-to-left — mirror the
     // visual column index. LTR bodies (rtlCol false/absent) are unchanged.
     const visCol = body.rtlCol ? numCol - 1 - colIdx : colIdx;
@@ -6285,8 +6303,8 @@ export function renderTextBody(
     // reference and each run sits at its own offset from it. A list marker
     // follows the line's first run.
     const referenceY = metricAscent !== undefined
-      ? cursorY + metricAscent
-      : cursorY + baselineOffset;
+      ? lineTop + metricAscent
+      : lineTop + baselineOffset;
     const baseline = referenceY
       + (line.segments.find((seg) => !seg.isTab && !seg.math && !!seg.text)?.fontAlgnOffsetPx ?? 0);
 
@@ -6808,7 +6826,7 @@ export function renderTextBody(
         onTextRun({
           text: seg.text,
           inShapeX: penX - bx,
-          inShapeY: cursorY - by,
+          inShapeY: lineTop - by,
           w: segW + jext,
           h: lineHeight,
           fontSize: drawSizePx,
@@ -8524,8 +8542,8 @@ export function renderTableWithLayoutMemo(
   // - a cell that is not effectively horizontal (isHorizontalCellVert, the
   //   same admission as the horizontal clip below). The supported rotated
   //   and stacked tokens (vert, eaVert, vert270, wordArtVert,
-  //   wordArtVertRtl) measure by their box width, which is not their
-  //   laid-out extent; mongolianVert, padded tokens and unknown values are
+  //   wordArtVertRtl, mongolianVert) measure by their box width, which is
+  //   not their laid-out extent; padded tokens and unknown values are
   //   laid out and measured as flat text, but the PowerPoint controls cover
   //   horizontal text only, so they keep the earlier rule too;
   // - every cell of a table whose row heights are fixed or minimum heights

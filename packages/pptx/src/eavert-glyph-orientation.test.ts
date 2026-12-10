@@ -400,3 +400,48 @@ describe('drawEaVertRun — per-glyph orientation helper', () => {
     expect(k1[1].tx - k1[0].tx).toBeCloseTo(FONT_PX + 8, 5);
   });
 });
+
+// ECMA-376 §20.1.10.83 `mongolianVert`: eaVert's glyph orientation with the
+// lines advancing left to right (tests/corpus pptx-021 slide 7, V3 against V6
+// in the PowerPoint PDFs). In the +90° frame each line box is eaVert's,
+// reflected across the inset rectangle.
+describe('pptx mongolianVert — eaVert lines reflected across the inset rectangle', () => {
+  const para = (text: string, size: number, spaceBefore: number | null = null): Paragraph => ({
+    ...eaVertBody(text).paragraphs[0],
+    spaceBefore,
+    runs: [{ ...run(text), fontSize: size }],
+  } as Paragraph);
+  const body = (vert: string, anchor: TextBody['verticalAnchor']): TextBody => ({
+    ...eaVertBody(''),
+    vert,
+    verticalAnchor: anchor,
+    // Unequal insets: the reflection keeps the inset rectangle in place.
+    lIns: 3 * 12700, tIns: 15 * 12700, rIns: 30 * 12700, bIns: 0,
+    paragraphs: [para('縦書きAB', 20), para('二行目', 32, 600)],
+  });
+  const paint = (vert: string, anchor: TextBody['verticalAnchor']) => {
+    const { ctx, calls } = mockCtx();
+    const runs: { text: string; y: number; h: number }[] = [];
+    renderTextBody(ctx, body(vert, anchor), 0, 0, 200, 400, SCALE, null, 0, false, false, '#000000', undefined,
+      undefined, (r) => runs.push({ text: r.text, y: r.inShapeY, h: r.h }));
+    return { calls, runs };
+  };
+
+  for (const anchor of ['t', 'ctr', 'b'] as const) {
+    it(`anchor ${anchor}: same glyphs and orientation as eaVert, each line box reflected`, () => {
+      const ea = paint('eaVert', anchor);
+      const mongolian = paint('mongolianVert', anchor);
+      expect(mongolian.calls.map((c) => [c.text, norm(c.rot)])).toEqual(ea.calls.map((c) => [c.text, norm(c.rot)]));
+      expect(mongolian.runs.map((r) => r.text)).toEqual(ea.runs.map((r) => r.text));
+      expect(new Set(ea.runs.map((r) => r.h)).size, 'the two lines differ in height').toBe(2);
+      // Text-layer frame: box 200 × 400 px, tIns 15 px and bIns 0 in the turned
+      // frame. A line box [y, y + h] reflects to [bh + tIns - bIns - y - h].
+      for (const [i, r] of mongolian.runs.entries()) {
+        expect(r.y + ea.runs[i].y + ea.runs[i].h).toBeCloseTo(400 + 15 - 0, 6);
+      }
+      // First line on the left: +y of the turned frame points to the page's left.
+      expect(mongolian.runs[0].y).toBeGreaterThan(mongolian.runs[mongolian.runs.length - 1].y);
+      expect(ea.runs[0].y).toBeLessThan(ea.runs[ea.runs.length - 1].y);
+    });
+  }
+});
