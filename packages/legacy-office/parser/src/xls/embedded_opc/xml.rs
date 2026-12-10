@@ -1,6 +1,10 @@
 //! Bounded passive metadata XML. No DTDs, PIs, entities or external resolution.
 use crate::xls::unsupported;
-use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
+use quick_xml::{
+    events::Event,
+    name::{PrefixDeclaration, ResolveResult},
+    NsReader, XmlVersion,
+};
 use std::collections::BTreeMap;
 
 pub(in crate::xls) struct Node {
@@ -85,10 +89,11 @@ fn parse_with(
     let mut stack = Vec::<Node>::new();
     let mut root = None;
     let mut declaration = false;
-    // Namespace declarations of each open element, and their sum: the
-    // bindings in scope, which the reader scans to resolve each name. Where
-    // the caller shares `string_budget` between parts (`metered`), each
-    // element, attribute and end tag resolved is charged to it at that cost.
+    // Namespace declarations of each open element, weighed by their prefix
+    // bytes plus one, and their sum: the bindings in scope, whose prefixes the
+    // reader scans and compares to resolve each name. Where the caller shares
+    // `string_budget` between parts (`metered`), each element, attribute and
+    // end tag resolved is charged to it at that cost.
     let mut scopes = Vec::<usize>::new();
     let mut bindings = 0usize;
     // Resource policy: cap parser work and retained metadata tree, not just ZIP size.
@@ -106,8 +111,11 @@ fn parse_with(
                         .attributes()
                         .with_checks(false)
                         .flatten()
-                        .filter(|a| a.key.as_namespace_binding().is_some())
-                        .count();
+                        .filter_map(|a| match a.key.as_namespace_binding()? {
+                            PrefixDeclaration::Default => Some(1),
+                            PrefixDeclaration::Named(prefix) => Some(prefix.len() + 1),
+                        })
+                        .sum::<usize>();
                     scopes.push(declared);
                     bindings += declared;
                     charge(string_budget, bindings.max(1), what)?;
@@ -265,6 +273,22 @@ mod tests {
         // Resolving the attributes costs the declarations in scope each.
         assert!(cost(60, 60) - cost(60, 0) >= 60 * 60);
         assert!(cost(1, 60) - cost(1, 0) < 60 * 60);
+        // Longer prefixes cost more to compare.
+        let long = |length: usize| {
+            let xmlns: String = (0..20)
+                .map(|i| format!(" xmlns:{}{i}=\"urn:{i}\"", "p".repeat(length)))
+                .collect();
+            let attrs: String = (0..60).map(|i| format!(" a{i}=\"\"")).collect();
+            let mut budget = usize::MAX;
+            parse_skipping_text(
+                format!("<x{xmlns}><y{attrs}/></x>").as_bytes(),
+                "test",
+                &mut budget,
+            )
+            .unwrap();
+            usize::MAX - budget
+        };
+        assert!(long(200) - long(1) >= 60 * 20 * 199);
         // A declaration leaves scope with its element: siblings that each
         // declare one cost a few units apiece, not the declarations so far.
         let siblings: String = (0..3000)
@@ -272,7 +296,7 @@ mod tests {
             .collect();
         let mut budget = usize::MAX;
         parse_skipping_text(format!("<x>{siblings}</x>").as_bytes(), "test", &mut budget).unwrap();
-        assert!(usize::MAX - budget < 3000 * 8);
+        assert!(usize::MAX - budget < 3000 * 32);
         // End tags are charged too, and the strict metered path (relationship
         // parts) is charged as the shape path is.
         let nested = |depth: usize| {

@@ -1321,6 +1321,12 @@ fn alternative(body_pr: &str) -> Vec<u8> {
 
 /// `alternative` with the shape under the anchor element `wrapper`.
 fn alternative_in(wrapper: &str, body_pr: &str) -> Vec<u8> {
+    padded_alternative(wrapper, body_pr, 0)
+}
+
+/// `alternative_in`, its shape part padded with `padding` spaces.
+fn padded_alternative(wrapper: &str, body_pr: &str, padding: usize) -> Vec<u8> {
+    let pad = " ".repeat(padding);
     const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
     const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
     const PR: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -1341,7 +1347,7 @@ fn alternative_in(wrapper: &str, body_pr: &str) -> Vec<u8> {
             "drs/shapexml.xml",
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
-                 <xdr:anchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\"><xdr:{wrapper}>\
+                 <xdr:anchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\">{pad}<xdr:{wrapper}>\
                  <xdr:from><xdr:col>0</xdr:col><xdr:colOff>254000</xdr:colOff></xdr:from><xdr:sp macro=\"\" textlink=\"\">\
                  <xdr:txBody>{body_pr}<a:p><a:r><a:t>AB &amp; 縦書き</a:t></a:r></a:p></xdr:txBody></xdr:sp>\
                  <xdr:clientData/></xdr:{wrapper}></xdr:anchor>"
@@ -1682,4 +1688,106 @@ fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
         place(0, 1, 7, Some("mongolianVert")),
         at("mongolianVert", "dist", "l")
     );
+}
+
+/// A workbook (globals, one worksheet) whose sheet drawing holds one text
+/// rectangle per alternative, each TxO at rot 1.
+fn workbook_with_alternatives(blobs: &[Vec<u8>]) -> Vec<(u16, Vec<u8>)> {
+    fn art(kind: u16, options: u16, data: &[u8]) -> Vec<u8> {
+        [
+            options.to_le_bytes().as_slice(),
+            &kind.to_le_bytes(),
+            &(data.len() as u32).to_le_bytes(),
+            data,
+        ]
+        .concat()
+    }
+    let anchor: Vec<u8> = [3u16, 1, 0, 1, 0, 3, 0, 5, 0]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut shapes = Vec::new();
+    let mut cuts = Vec::new();
+    let mut at = 16; // Past the f002 and first f004 headers.
+    for (i, blob) in blobs.iter().enumerate() {
+        let mut fopt = Vec::new();
+        for (id, value) in RECTANGLE {
+            fopt.extend_from_slice(&id.to_le_bytes());
+            fopt.extend_from_slice(&value.to_le_bytes());
+        }
+        fopt.extend_from_slice(&(0x8000u16 | 0x3a9).to_le_bytes());
+        fopt.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+        fopt.extend_from_slice(blob);
+        let before = [
+            art(
+                0xf00a,
+                (1 << 4) | 2,
+                &[(1025 + i as u32).to_le_bytes(), 0xa00u32.to_le_bytes()].concat(),
+            ),
+            art(0xf00b, ((RECTANGLE.len() as u16 + 1) << 4) | 3, &fopt),
+            art(0xf010, 0, &anchor),
+            art(0xf011, 0, &[]),
+        ]
+        .concat();
+        cuts.push(at + before.len());
+        cuts.push(at + before.len() + 8);
+        at += before.len() + 8 + 8;
+        shapes.push(art(0xf004, 15, &[before, art(0xf00d, 0, &[])].concat()));
+    }
+    let whole = art(0xf002, 15, &shapes.concat());
+    let text = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let mut txo = text[TXO].1.clone();
+    txo[2] = 1;
+    let mut data = vec![
+        (0x0809, vec![0, 6, 5, 0]),
+        text[0].clone(),
+        text[1].clone(),
+        (0x0085, vec![0, 0, 0, 0, 0, 0, 1, 0, b'A']),
+        (0x000a, vec![]),
+    ];
+    let start = data.iter().map(|(_, d)| d.len() + 4).sum::<usize>() as u32;
+    data[3].1[..4].copy_from_slice(&start.to_le_bytes());
+    data.push((0x0809, vec![0, 6, 0x10, 0]));
+    let mut from = 0;
+    for (i, pair) in cuts.chunks(2).enumerate() {
+        let mut cmo = vec![0; 22];
+        cmo[..10].copy_from_slice(&[0x15, 0, 0x12, 0, 2, 0, i as u8 + 1, 0, 0x11, 0]);
+        data.push((0xec, whole[from..pair[0]].to_vec()));
+        data.push((0x5d, cmo));
+        data.push((0xec, whole[pair[0]..pair[1]].to_vec()));
+        data.push((0x1b6, txo.clone()));
+        data.push(text[3].clone());
+        data.push(text[4].clone());
+        from = pair[1];
+    }
+    data.push((0x000a, vec![]));
+    data
+}
+
+#[test]
+fn one_workbook_allowance_spans_every_shape() {
+    let directions = |blobs: &[Vec<u8>]| {
+        let owned = workbook_with_alternatives(blobs);
+        let records = records(&owned);
+        let styles = styles::Styles::parse(&records).unwrap();
+        let shapes = Shapes::prepare(&records, &[0], &styles).unwrap();
+        shapes.sheets[&0]
+            .iter()
+            .map(|shape| shape.leaves[0].info.text.as_ref().unwrap().vert.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        directions(&[alternative("<a:bodyPr vert=\"eaVert\"/>")]),
+        ["eaVert"]
+    );
+    // Shape parts that inflate to 200 KiB each: the first forty fit the
+    // workbook's allowance and are drawn as stated; once it is spent, the
+    // later shapes keep their binary direction.
+    let heavy = padded_alternative("twoCellAnchor", "<a:bodyPr vert=\"eaVert\"/>", 200 * 1024);
+    take_best_effort();
+    let drawn = directions(&vec![heavy; 45]);
+    let read = drawn.iter().take_while(|vert| *vert == "eaVert").count();
+    assert!((30..45).contains(&read), "{read}");
+    assert!(drawn[read..].iter().all(|vert| vert == "wordArtVertRtl"));
+    assert!(take_best_effort().is_empty());
 }
