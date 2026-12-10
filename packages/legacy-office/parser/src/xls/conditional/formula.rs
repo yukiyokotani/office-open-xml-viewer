@@ -1030,8 +1030,15 @@ fn decompile_inner(
                 at += 1;
             }
             0x11 => {
-                let right = tight(&mut stack)?;
-                let left = tight(&mut stack)?;
+                let mut right = tight(&mut stack)?;
+                let mut left = tight(&mut stack)?;
+                // Beside a sheet-qualified operand, a colon would join the
+                // two into one qualified area (`Other!A1:B2`) or a sheet span
+                // (`A1:Other!B2`): both operands are then parenthesized.
+                if left.contains('!') || right.contains('!') {
+                    left = format!("({left})");
+                    right = format!("({right})");
+                }
                 stack.push(Item::Text(format!("{left}{pending}:{right}")));
                 at += 1;
             }
@@ -1586,6 +1593,24 @@ mod tests {
             decompile(&named, (0, 0), &named_externs).unwrap(),
             "(Start):$A$1"
         );
+        // Nor a range beside a sheet-qualified operand as one area or a span.
+        let sheets = Externs {
+            links: vec![Book::Own],
+            own_sheets: {
+                let mut sheets = SheetNames::default();
+                sheets.push("Other");
+                sheets
+            },
+            xtis: vec![(0, 0, 0)],
+            ..Externs::default()
+        };
+        let other = [0x3a, 0, 0, 0, 0, 0, 0];
+        for (rgce, expected) in [
+            ([&other[..], &b2, &[0x11]].concat(), "(Other!$A$1):($B$2)"),
+            ([&b2[..], &other, &[0x11]].concat(), "($B$2):(Other!$A$1)"),
+        ] {
+            assert_eq!(decompile(&rgce, (0, 0), &sheets).unwrap(), expected);
+        }
         // Written by Excel: PtgMemFunc around the union, then PtgParen.
         assert_eq!(
             text(program(&[
