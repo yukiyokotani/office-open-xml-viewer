@@ -187,7 +187,9 @@ enum Book {
     /// An external workbook: its one-based position among the supporting
     /// links SpreadsheetML keeps as external references, and its sheets.
     External(usize, SheetNames),
-    /// An add-in, same-sheet, unused, DDE or OLE link: no sheets.
+    /// An add-in (cch 0x3A01), whose ExternName records follow.
+    Addin,
+    /// A same-sheet or unused link, or one that does not read: no sheets.
     Other,
 }
 
@@ -218,10 +220,10 @@ impl<'a> Continued<'a> {
         Some(&self.parts[self.part][self.at..])
     }
 
+    /// A two-byte field, whose bytes may lie on either side of a boundary.
     fn u16(&mut self) -> Option<u16> {
-        let bytes = self.current()?.get(..2)?;
-        self.at += 2;
-        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+        let low = self.byte()?;
+        Some(u16::from_le_bytes([low, self.byte()?]))
     }
 
     fn byte(&mut self) -> Option<u8> {
@@ -276,23 +278,35 @@ impl<'a> Continued<'a> {
 /// (ECMA-376 18.14), so each takes a position. `rgst` lists an external
 /// workbook's `ctab` sheet names; a DDE or OLE link has none, so a list that
 /// does not read keeps the names read before it.
-fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
+///
+/// A link that does not read is ignored, as one no reference resolves
+/// through, rather than rejecting the workbook: only a 3-D reference needs
+/// it, and that reference then has no text.
+fn book(parts: Vec<&[u8]>, external: &mut usize) -> Book {
     let mut data = Continued::new(parts);
-    let ctab = usize::from(data.u16().ok_or_else(truncated)?);
-    let cch = data.u16().ok_or_else(truncated)?;
-    if cch == 0x0401 || cch == 0x3a01 {
-        return Ok(if cch == 0x0401 {
-            Book::Own
-        } else {
-            Book::Other
-        });
+    let (Some(ctab), Some(cch)) = (data.u16(), data.u16()) else {
+        crate::rejection::ignored_value("XLS supporting link that does not read");
+        return Book::Other;
+    };
+    let ctab = usize::from(ctab);
+    match cch {
+        0x0401 => return Book::Own,
+        0x3a01 => return Book::Addin,
+        0x0001..=0x00ff => {}
+        _ => {
+            crate::rejection::ignored_value("XLS supporting link of no known type");
+            return Book::Other;
+        }
     }
-    if !(0x0001..=0x00ff).contains(&cch) {
-        return Err(unsupported("invalid XLS supporting link"));
-    }
-    let path = data.string(Some(usize::from(cch))).ok_or_else(truncated)?;
+    let Some(path) = data.string(Some(usize::from(cch))) else {
+        // A path this long is no unused or same-sheet link: it holds an
+        // external reference's position, with no sheets.
+        crate::rejection::ignored_value("XLS supporting link path that does not read");
+        *external += 1;
+        return Book::External(*external, SheetNames::default());
+    };
     if path == " " || path == "\0" {
-        return Ok(Book::Other);
+        return Book::Other;
     }
     *external += 1;
     // 2.4.271 holds each name to BoundSheet8's stName (1 to 31 characters),
@@ -326,7 +340,7 @@ fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
             }
         }
     }
-    Ok(Book::External(*external, sheets))
+    Book::External(*external, sheets)
 }
 
 impl Externs {
@@ -345,8 +359,6 @@ impl Externs {
         for (index, record) in globals.iter().enumerate() {
             match record.kind {
                 0x01ae => {
-                    let addin = u16_at(record.data, 2).is_ok_and(|cch| cch == 0x3a01);
-                    books.push(addin.then(Vec::new));
                     let parts = std::iter::once(record.data)
                         .chain(
                             globals[index + 1..]
@@ -355,7 +367,9 @@ impl Externs {
                                 .map(|r| r.data),
                         )
                         .collect();
-                    links.push(book(parts, &mut external)?);
+                    let link = book(parts, &mut external);
+                    books.push(matches!(link, Book::Addin).then(Vec::new));
+                    links.push(link);
                 }
                 0x0085 => {
                     // BoundSheet8: lbPlyPos, flags, stName (ShortXLUnicodeString).
@@ -489,7 +503,7 @@ impl Externs {
         match self.links.get(usize::from(book))? {
             Book::Own => sheets(&self.own_sheets, None, first, last),
             Book::External(position, names) => sheets(names, Some(*position), first, last),
-            Book::Other => None,
+            Book::Addin | Book::Other => None,
         }
     }
 
@@ -1416,12 +1430,38 @@ mod tests {
     }
 
     #[test]
+    fn reads_supbook_fields_split_across_continue_records() {
+        let data = external("\u{1}F.xls", &["One", "Data"]);
+        // Split inside cch, then inside the second name's length.
+        let at_name = 4 + 1 + 6 + 2 + 1 + 3;
+        for split in [3, at_name + 1] {
+            let (base, rest) = data.split_at(split);
+            let mut position = 0;
+            let Book::External(1, names) = book(vec![base, rest], &mut position) else {
+                panic!("an external workbook, split at {split}");
+            };
+            assert_eq!(names.get(1), Some("Data"), "split at {split}");
+        }
+        // A link that does not read is ignored, not rejected.
+        let mut position = 0;
+        assert!(matches!(
+            book(vec![&[1, 0, 0x01]], &mut position),
+            Book::Other
+        ));
+        assert!(matches!(
+            book(vec![&[1, 0, 0x34, 0x12]], &mut position),
+            Book::Other
+        ));
+        assert_eq!(position, 0);
+    }
+
+    #[test]
     fn holds_external_sheet_names_to_64_characters() {
         let long = "x".repeat(65);
         let edge = "y".repeat(64);
         let data = external("\u{1}E.xls", &[&long, &edge]);
         let mut position = 0;
-        let Book::External(1, names) = book(vec![data.as_slice()], &mut position).unwrap() else {
+        let Book::External(1, names) = book(vec![data.as_slice()], &mut position) else {
             panic!("an external workbook");
         };
         assert_eq!(names.get(0), Some(""));
