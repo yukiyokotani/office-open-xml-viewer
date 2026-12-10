@@ -39,7 +39,9 @@ export function cfbDirectoryNames(bytes: Uint8Array): ReadonlySet<string> | null
 /**
  * Whether core's container sniffer reports these bytes as an encrypted
  * package ([MS-OFFCRYPTO] `EncryptionInfo`), so a model source can leave them
- * to the OOXML path, which reports them, before applying its own gates.
+ * to the OOXML path, which reports them, before applying its own gates. A
+ * second directory pass: call it only for bytes the caller would otherwise
+ * claim.
  */
 export function cfbIsEncrypted(bytes: Uint8Array): boolean {
   return sniffCfb(bytes) === 'encrypted';

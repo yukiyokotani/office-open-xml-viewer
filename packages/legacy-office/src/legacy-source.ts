@@ -92,7 +92,7 @@ export function createLegacySource<T extends ModelSourceTarget>(
       const stored = cfbDirectoryNames(bytes);
       // Encrypted packages stay on the OOXML path, whose sniffer reports
       // them: its decision is kept as it stands.
-      if (!stored || cfbIsEncrypted(bytes) || cfbFamily(foldedNames(stored)) !== family) return false;
+      if (!stored || cfbFamily(foldedNames(stored)) !== family || cfbIsEncrypted(bytes)) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }
