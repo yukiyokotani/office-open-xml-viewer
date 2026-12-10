@@ -981,10 +981,12 @@ fn decompile_inner(
             }
         }
     };
-    // An operand of a range: a union or an intersection is parenthesized.
+    // An operand of a range: a union or an intersection is parenthesized,
+    // and so is a defined name, which before a colon would read as the
+    // first sheet of a 3-D span (`Start:Other!A1`).
     let tight = |stack: &mut Vec<Item>| -> Result<String, String> {
         match stack.pop() {
-            Some(Item::Isect(text)) => Ok(format!("({text})")),
+            Some(Item::Isect(text) | Item::Name(text)) => Ok(format!("({text})")),
             other => {
                 stack.extend(other);
                 pop(stack)
@@ -1575,6 +1577,14 @@ mod tests {
         assert_eq!(
             text(program(&[&a1, &b2, &[0x11], &c3, &[0x0f]])),
             "$A$1:$B$2 $C$3"
+        );
+        // A defined name as a range operand cannot read as a sheet span.
+        let mut named_externs = Externs::default();
+        named_externs.names.push(Some(("Start".to_string(), false)));
+        let named = [&[0x23, 1, 0, 0, 0][..], &a1, &[0x11]].concat();
+        assert_eq!(
+            decompile(&named, (0, 0), &named_externs).unwrap(),
+            "(Start):$A$1"
         );
         // Written by Excel: PtgMemFunc around the union, then PtgParen.
         assert_eq!(
