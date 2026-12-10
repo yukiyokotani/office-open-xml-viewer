@@ -10,6 +10,7 @@
 
 mod budget;
 use budget::Budget;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -167,10 +168,15 @@ impl<'a> CompoundFile<'a> {
         if mini_sector_shift != 6 {
             return Err("unsupported CFB mini-sector size".into());
         }
-        if bytes.len() < sector_size || !(bytes.len() - sector_size).is_multiple_of(sector_size) {
+        if bytes.len() < sector_size {
             return Err("truncated CFB sector area".into());
         }
-        let physical_sectors = (bytes.len() - sector_size) / sector_size;
+        // A sector area that is not a whole number of sectors is read as if
+        // its last sector were padded with zeros (see `sector_slice`):
+        // writers append a stray byte or stop short of a final sector's
+        // unused end, and the declared sizes and chains still bound every
+        // read.
+        let physical_sectors = (bytes.len() - sector_size).div_ceil(sector_size);
         if physical_sectors == 0 {
             return Err("empty CFB sector area".into());
         }
@@ -229,10 +235,10 @@ impl<'a> CompoundFile<'a> {
             if !budget.insert(&mut seen_difat, difat_sector)? {
                 return Err("cyclic CFB DIFAT chain".into());
             }
-            let sector = sector_slice(bytes, sector_size, physical_sectors, difat_sector)?;
+            let sector = sector_slice(bytes, sector_size, physical_sectors, difat_sector, &budget)?;
             for index in 0..difat_entries_per_sector {
                 budget.step()?;
-                let id = u32_at(sector, index * 4)?;
+                let id = u32_at(&sector, index * 4)?;
                 if id != FREE_SECTOR {
                     push_sector_id(
                         &mut fat_sector_ids,
@@ -244,7 +250,7 @@ impl<'a> CompoundFile<'a> {
                     )?;
                 }
             }
-            difat_sector = u32_at(sector, difat_entries_per_sector * 4)?;
+            difat_sector = u32_at(&sector, difat_entries_per_sector * 4)?;
         }
         if num_difat_sectors == 0 && first_difat_sector != END_OF_CHAIN {
             return Err("inconsistent CFB DIFAT header".into());
@@ -265,7 +271,7 @@ impl<'a> CompoundFile<'a> {
         let mut fat = Vec::new();
         for id in fat_sector_ids {
             budget.step()?;
-            let sector = sector_slice(bytes, sector_size, physical_sectors, id)?;
+            let sector = sector_slice(bytes, sector_size, physical_sectors, id, &budget)?;
             budget.reserve(&mut fat, sector.len() / 4)?;
             for chunk in sector.as_chunks::<4>().0 {
                 budget.step()?;
@@ -596,12 +602,17 @@ fn parse_directory(
         if !(2..=64).contains(&name_bytes) || !name_bytes.is_multiple_of(2) {
             return Err("invalid CFB directory name length".into());
         }
-        if entry_bytes[name_bytes - 2..name_bytes] != [0, 0] {
-            return Err("unterminated CFB directory name".into());
-        }
-        let mut utf16 = [0u16; 31];
-        let length = name_bytes / 2 - 1;
-        for (index, chunk) in entry_bytes[..name_bytes - 2]
+        // MS-CFB 2.6.1 counts the terminating NUL in the name length. Some
+        // writers count only the characters (a root entry of length 2 holding
+        // `R`, a storage name cut to its declared length): without the
+        // terminator, every declared character is the name.
+        let length = if entry_bytes[name_bytes - 2..name_bytes] == [0, 0] {
+            name_bytes / 2 - 1
+        } else {
+            name_bytes / 2
+        };
+        let mut utf16 = [0u16; 32];
+        for (index, chunk) in entry_bytes[..length * 2]
             .as_chunks::<2>()
             .0
             .iter()
@@ -679,7 +690,7 @@ fn read_regular_chain(
         if !budget.insert(&mut seen, current)? {
             return Err("cyclic CFB sector chain".into());
         }
-        let sector = sector_slice(bytes, sector_size, physical_sectors, current)?;
+        let sector = sector_slice(bytes, sector_size, physical_sectors, current, budget)?;
         let count = declared_size.map_or(sector_size, |size| {
             (size as usize - output.len()).min(sector_size)
         });
@@ -756,12 +767,16 @@ fn validate_sector_id(id: u32, physical_sectors: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn sector_slice(
-    bytes: &[u8],
+/// A sector's bytes. Only the last sector may end past the input (see
+/// `open_with_budget`); its missing bytes read as zeros, in a copy charged
+/// to `budget`.
+fn sector_slice<'a>(
+    bytes: &'a [u8],
     sector_size: usize,
     physical_sectors: usize,
     id: u32,
-) -> Result<&[u8], String> {
+    budget: &Budget,
+) -> Result<Cow<'a, [u8]>, String> {
     validate_sector_id(id, physical_sectors)?;
     let offset = (id as usize + 1)
         .checked_mul(sector_size)
@@ -769,9 +784,18 @@ fn sector_slice(
     let end = offset
         .checked_add(sector_size)
         .ok_or_else(|| "CFB sector end overflow".to_string())?;
-    bytes
-        .get(offset..end)
-        .ok_or_else(|| "truncated CFB sector".into())
+    if let Some(sector) = bytes.get(offset..end) {
+        return Ok(Cow::Borrowed(sector));
+    }
+    let partial = bytes
+        .get(offset..)
+        .filter(|rest| !rest.is_empty())
+        .ok_or_else(|| "truncated CFB sector".to_string())?;
+    let mut sector = Vec::new();
+    budget.reserve(&mut sector, sector_size)?;
+    sector.extend_from_slice(partial);
+    sector.resize(sector_size, 0);
+    Ok(Cow::Owned(sector))
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> Result<u16, String> {
@@ -1521,6 +1545,79 @@ mod tests {
         let mut bytes = build_cfb(&[("Workbook", vec![0; 16])]);
         bytes[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
         assert!(CompoundFile::open(&bytes).is_ok());
+    }
+
+    #[test]
+    fn reads_a_sector_area_that_is_not_whole_sectors() {
+        let source = b"hello compound file".to_vec();
+        let whole = build_cfb(&[("Workbook", source.clone())]);
+        // A stray trailing byte.
+        let mut longer = whole.clone();
+        longer.push(0x5a);
+        let cfb = CompoundFile::open(&longer).unwrap();
+        assert_eq!(&cfb.stream("Workbook").unwrap()[..source.len()], source);
+        // A final sector cut short (here the FAT's unused tail): its missing
+        // bytes read as zeros.
+        let cut = &whole[..whole.len() - 412];
+        let cfb = CompoundFile::open(cut).unwrap();
+        assert_eq!(&cfb.stream("Workbook").unwrap()[..source.len()], source);
+        // Less than a header still rejects; a header alone has no sectors.
+        assert!(CompoundFile::open(&whole[..511]).is_err());
+        assert_eq!(
+            CompoundFile::open(&whole[..512]).err().as_deref(),
+            Some("empty CFB sector area")
+        );
+    }
+
+    #[test]
+    fn pads_only_the_last_partial_sector() {
+        let bytes: Vec<u8> = (0..512 + 512 + 100).map(|i| (i % 251) as u8 + 1).collect();
+        let last = super::sector_slice(&bytes, 512, 2, 1, &super::Budget::default()).unwrap();
+        assert_eq!(&last[..100], &bytes[1024..]);
+        assert!(last[100..].iter().all(|&byte| byte == 0));
+        assert!(matches!(
+            super::sector_slice(&bytes, 512, 2, 0, &super::Budget::default()).unwrap(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert!(super::sector_slice(&bytes, 512, 2, 2, &super::Budget::default()).is_err());
+        assert!(super::sector_slice(&bytes[..1024], 512, 2, 1, &super::Budget::default()).is_err());
+    }
+
+    #[test]
+    fn charges_the_padded_sector_to_the_budget() {
+        let bytes = vec![1u8; 512 + 100];
+        let error = super::sector_slice(&bytes, 512, 1, 0, &super::Budget::with_limits(511, 16))
+            .unwrap_err();
+        assert!(error.starts_with("LEGACY_RESOURCE_LIMIT:"), "{error}");
+        assert!(
+            super::sector_slice(&bytes, 512, 1, 0, &super::Budget::with_limits(512, 16)).is_ok()
+        );
+    }
+
+    #[test]
+    fn reads_directory_names_without_their_terminator() {
+        let source = b"hello compound file".to_vec();
+        let mut bytes = build_cfb(&[("Workbook", source.clone())]);
+        let root = directory_offset(1);
+        // A root entry of length 2 holding `R`, with no terminator.
+        bytes[root..root + 64].fill(0);
+        bytes[root..root + 2].copy_from_slice(&[b'R', 0]);
+        bytes[root + 64..root + 66].copy_from_slice(&2u16.to_le_bytes());
+        // A stream name whose declared length stops short of its NUL.
+        bytes[root + 128 + 64..root + 128 + 66].copy_from_slice(&8u16.to_le_bytes());
+        let cfb = CompoundFile::open(&bytes).unwrap();
+        assert_eq!(&cfb.stream("Work").unwrap()[..source.len()], source);
+        assert!(cfb.stream("Workbook").is_err());
+        // An odd or overlong length, or a NUL inside the name, still rejects.
+        for (length, name) in [(7u16, None), (66, None), (8, Some([b'W', 0, 0, 0]))] {
+            let mut broken = build_cfb(&[("Workbook", source.clone())]);
+            let entry = directory_offset(1) + 128;
+            broken[entry + 64..entry + 66].copy_from_slice(&length.to_le_bytes());
+            if let Some(name) = name {
+                broken[entry..entry + 4].copy_from_slice(&name);
+            }
+            assert!(CompoundFile::open(&broken).is_err(), "{length} {name:?}");
+        }
     }
 
     #[test]
