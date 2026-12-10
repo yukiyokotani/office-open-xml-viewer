@@ -21,9 +21,9 @@ import type { Paragraph, Slide, SlideElement } from './types';
  * Paint paths and what they demand:
  * - shape and table text (master, layout and slide elements alike: the model
  *   flattens inherited placeholders and group children into `elements`), in
- *   horizontal, `vert`/`vert270` (the horizontal layout under a rotation) and
- *   `mongolianVert` (painted horizontally) bodies, plus the vertical
- *   presentation forms an `eaVert` or stacked (`wordArtVert*`) body
+ *   horizontal and `vert`/`vert270` (the horizontal layout under a rotation)
+ *   bodies, plus the vertical presentation forms an `eaVert`,
+ *   `mongolianVert` or stacked (`wordArtVert*`) body
  *   substitutes for corner punctuation and brackets (core ea-vert-run.ts and
  *   stacked-glyphs.ts), and text warps (the flat layout's glyphs mapped
  *   through the envelope);
@@ -172,13 +172,14 @@ export function collectSlideFontDemand(
 const EQUATION_UNAVAILABLE = 'Equation unavailable';
 
 /** §20.1.10.83 ST_TextVerticalType. `vert` / `vert270` lay the body out
- * horizontally under a rotation and `mongolianVert` paints horizontally
- * (renderer renderTextBody), so each paints exactly its horizontal glyphs;
- * {@link VERTICAL_FORM_VERTS} add vertical forms. */
+ * horizontally under a rotation (renderer renderTextBody), so each paints
+ * exactly its horizontal glyphs; {@link VERTICAL_FORM_VERTS} add vertical
+ * forms. */
 const TEXT_VERTS: ReadonlySet<string> = new Set(['horz', 'vert', 'vert270', 'mongolianVert', 'eaVert', 'wordArtVert', 'wordArtVertRtl']);
 /** Vertical-type values whose painter substitutes vertical presentation
- * forms: eaVert (core ea-vert-run.ts) and stacked text (renderStackedTextBody). */
-const VERTICAL_FORM_VERTS: ReadonlySet<string> = new Set(['eaVert', 'wordArtVert', 'wordArtVertRtl']);
+ * forms: eaVert and mongolianVert (core ea-vert-run.ts) and stacked text
+ * (renderStackedTextBody). */
+const VERTICAL_FORM_VERTS: ReadonlySet<string> = new Set(['eaVert', 'mongolianVert', 'wordArtVert', 'wordArtVertRtl']);
 
 /** Every scalar `formatAutoNum` (autonum-label.ts) can write for any scheme
  * and counter: Arabic digits and sign, Latin letters (alphabetic and roman

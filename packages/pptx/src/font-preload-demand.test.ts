@@ -192,17 +192,17 @@ describe('complete conservative PPTX paint demand', () => {
     expect(has(numbered('arabicPeriod', 'Wingdings'), '\uf030')).toBe(true);
   });
 
-  it('demands rotated and vertical bodies, including eaVert and stacked vertical forms', () => {
+  it('demands rotated and vertical bodies, including eaVert, mongolianVert and stacked vertical forms', () => {
     const vertical = (vert: string, text: string) => {
       const value = slide(text);
       (value.elements[0] as unknown as { textBody: { vert: string } }).textBody.vert = vert;
       return collectSlideFontDemand(value, new Set(), 10000);
     };
-    for (const vert of ['vert', 'vert270', 'mongolianVert']) {
+    for (const vert of ['vert', 'vert270']) {
       expect(vertical(vert, 'Ab、「')).toEqual(collectSlideFontDemand(slide('Ab、「'), new Set(), 10000));
     }
     // 、 → U+FE11, 「 → U+FE41, （ → U+FE35 (core vertical-orientation).
-    for (const vert of ['eaVert', 'wordArtVert', 'wordArtVertRtl']) {
+    for (const vert of ['eaVert', 'mongolianVert', 'wordArtVert', 'wordArtVertRtl']) {
       expect(vertical(vert, 'あ、「（'), vert).toEqual(expect.arrayContaining([0x3042, 0x3001, 0xfe11, 0x300c, 0xfe41, 0xff08, 0xfe35]));
     }
   });
