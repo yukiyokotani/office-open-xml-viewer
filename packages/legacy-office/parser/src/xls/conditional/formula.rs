@@ -312,7 +312,13 @@ fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
             {
                 sheets.push(&name)
             }
-            _ => {
+            // Read but unusable: it keeps its index, as an empty name that
+            // no reference resolves, so later sheets still do.
+            Some(_) => {
+                crate::rejection::ignored_value("XLS supporting link sheet name that is not one");
+                sheets.push("");
+            }
+            None => {
                 crate::rejection::ignored_value(
                     "XLS supporting link sheet name that does not read",
                 );
@@ -528,6 +534,9 @@ fn sheets(names: &SheetNames, book: Option<usize>, first: u16, last: u16) -> Opt
     let (Some(first_name), Some(last_name)) = (tab(first)?, tab(last)?) else {
         return Some(Sheets::Missing);
     };
+    if first_name.is_empty() || last_name.is_empty() {
+        return None;
+    }
     let book = book.map(|n| format!("[{n}]")).unwrap_or_default();
     let span = if first == last {
         first_name.to_string()
@@ -927,6 +936,14 @@ fn decompile_inner(
         .ok_or_else(|| crate::rejection::resource("XLS formula text budget exceeded"))?;
     externs.text_spent.set(spent);
     Ok(text)
+}
+
+impl Externs {
+    /// Return the charge for decompiled text a caller drops unkept.
+    pub(in super::super) fn refund(&self, text: &str) {
+        self.text_spent
+            .set(self.text_spent.get().saturating_sub(text.len()));
+    }
 }
 
 /// Formula text one workbook may decompile, the model's own byte limit.
@@ -1442,6 +1459,8 @@ mod tests {
         decompile_cell(&[0x1e, 1, 0], &[], (0, 0), &externs).unwrap();
         decompile_name(&[0x1e, 1, 0], &[], &externs).unwrap();
         assert_eq!(externs.text_spent.get(), 3);
+        externs.refund("1");
+        assert_eq!(externs.text_spent.get(), 2);
         externs.text_spent.set(MAX_FORMULA_TEXT_BYTES);
         let error = decompile(&[0x1e, 1, 0], (0, 0), &externs).unwrap_err();
         assert!(error.contains("budget"), "{error}");
@@ -1501,9 +1520,9 @@ mod tests {
             }
         }
         // A list whose second name is not a sheet name (a colon would read
-        // as a span): the names before it are kept.
-        let long = external("\u{1}C.xls", &["Kept", "North:South"]);
-        let table = externsheet(&[(4, 0, 0), (4, 1, 1), (5, 0, 0), (5, 1, 1)]);
+        // as a span): it keeps its index, so the third still resolves.
+        let long = external("\u{1}C.xls", &["Kept", "North:South", "Final"]);
+        let table = externsheet(&[(4, 0, 0), (4, 1, 1), (5, 0, 0), (5, 1, 1), (5, 2, 2)]);
         let records = [
             record(0x01ae, &own),
             record(0x01ae, &addin),
@@ -1525,6 +1544,7 @@ mod tests {
         assert_eq!(text(1).unwrap(), "'[1]Bob''s'!$A$1");
         assert_eq!(text(2).unwrap(), "[2]Kept!$A$1");
         assert!(text(3).is_err());
+        assert_eq!(text(4).unwrap(), "[2]Final!$A$1");
     }
 
     #[test]

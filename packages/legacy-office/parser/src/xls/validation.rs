@@ -201,7 +201,11 @@ fn dv(data: &[u8], externs: &Externs) -> Result<Option<xlsx_model::DataValidatio
     let [prompt_title, error_title, prompt, error_message]: [Option<String>; 4] =
         texts.try_into().expect("four texts");
     if kind == 3 && suppress {
-        // Every field was read, so a malformed rule still rejects.
+        // Every field was read, so a malformed rule still rejects. Its
+        // formulas are not kept, so their text is not charged.
+        for text in [&formula1, &formula2].into_iter().flatten() {
+            externs.refund(text);
+        }
         crate::rejection::skipped("XLS list validation without its drop-down is not representable");
         return Ok(None);
     }
