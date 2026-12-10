@@ -373,7 +373,7 @@ export function createProductionTextLayoutService(
   // is not located (not installed, not application-shadowed, no inventory
   // face of its own): the alternates locate the font, they are not glyph
   // fallbacks of a font that was found.
-  const openAltNames: Record<string, readonly string[]> = {};
+  const openAltNames: Record<string, readonly string[]> = Object.create(null);
   if (source.fonts.familyAltNames) {
     const documentKey = (family: string): string => family.trim().toLowerCase();
     const tupleKey = (face: FontInventoryFace): string => `${face.weight ?? 400}:${face.style ?? 'normal'}`;
