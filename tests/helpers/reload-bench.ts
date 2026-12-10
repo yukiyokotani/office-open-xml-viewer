@@ -31,8 +31,8 @@ export interface BenchInput {
   readonly v1: Uint8Array;
   readonly v2: Uint8Array;
   readonly edit: string;
-  /** XLSX: the sheet both timed loads open (the edited one). */
-  readonly sheet: number;
+  /** The slide or sheet (0-based) both timed loads show: the edited one. */
+  readonly unit: number;
 }
 
 /** Files to measure: RELOAD_BENCH_FILES (comma-separated paths) or the demo
@@ -49,7 +49,7 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       // The underlying error names the local path; report the position only.
       throw new Error(`RELOAD_BENCH_FILES entry ${label} is not a readable OOXML package`);
     }
-    const { parts: edited, edit, sheet } = editPackage(format, parts);
+    const { parts: edited, edit, unit } = editPackage(format, parts);
     return {
       label,
       // Both revisions are re-deflated the same way, so the comparison is not
@@ -57,9 +57,15 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       v1: deflatedZip(parts),
       v2: deflatedZip(edited),
       edit,
-      sheet,
+      unit,
     };
   });
+}
+
+/** One attribute of a start tag (either quote style), or undefined. */
+function attribute(tag: string, name: string): string | undefined {
+  const m = new RegExp(`\\s${name.replace(':', '\\:')}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+  return m ? m[1] ?? m[2] : undefined;
 }
 
 /** Targets of a part's relationships, by id, as package part names. */
@@ -69,64 +75,73 @@ function relationshipTargets(parts: Map<string, Buffer>, partName: string): Map<
   const rels = parts.get(`${dir}/_rels/${partName.slice(slash + 1)}.rels`)?.toString('utf8') ?? '';
   const targets = new Map<string, string>();
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
-    const id = /\bId="([^"]+)"/.exec(m[0])?.[1];
-    const target = /\bTarget="([^"]+)"/.exec(m[0])?.[1];
-    if (!id || !target || /\bTargetMode="External"/.test(m[0])) continue;
+    const id = attribute(m[0], 'Id');
+    const target = attribute(m[0], 'Target');
+    if (!id || !target || attribute(m[0], 'TargetMode') === 'External') continue;
     targets.set(id, target.startsWith('/') ? target.slice(1) : posix.normalize(`${dir}/${target}`));
   }
   return targets;
 }
 
+/** The parts of the elements named `element` in `partName`, in document
+ *  order, at their ordinal (undefined where a relationship is missing). */
+function orderedTargets(parts: Map<string, Buffer>, partName: string, element: RegExp): Array<string | undefined> {
+  const xml = parts.get(partName)?.toString('utf8') ?? '';
+  const targets = relationshipTargets(parts, partName);
+  return [...xml.matchAll(element)].map((m) => {
+    const id = attribute(m[0], 'r:id');
+    return id ? targets.get(id) : undefined;
+  });
+}
+
 /** One small edit of the kind an agent makes: one run of text in the DOCX
- *  body, one run on the first slide in presentation order, or one literal
- *  number on the first worksheet (the one a viewer opens; a later sheet only
- *  when the first has none, and then the timed loads open that sheet). The
- *  description gives ordinals only, never part names, which may be private. */
+ *  body, one run of text on a slide, or one literal number on a worksheet.
+ *  The first slide or sheet with such content is edited; `unit` is its
+ *  0-based index, which both timed loads then show (a viewer opens unit 0).
+ *  The description gives ordinals only, never part names, which may be
+ *  private. */
 export function editPackage(
   format: BenchFormat, parts: Map<string, Buffer>,
-): { parts: Map<string, Buffer>; edit: string; sheet: number } {
+): { parts: Map<string, Buffer>; edit: string; unit: number } {
   const next = new Map(parts);
-  const replaceIn = (name: string, pattern: RegExp, replace: (...m: string[]) => string): boolean => {
-    const source = parts.get(name);
-    if (!source) return false;
+  /** Replace the first match whose replacement differs; false when none. */
+  const replaceIn = (name: string | undefined, pattern: RegExp, replace: (...m: string[]) => string | undefined): boolean => {
+    const source = name ? parts.get(name) : undefined;
+    if (!name || !source) return false;
     const xml = source.toString('utf8');
-    const match = pattern.exec(xml);
-    if (!match) return false;
-    const edited = xml.slice(0, match.index) + replace(...match) + xml.slice(match.index + match[0].length);
-    if (edited === xml) return false;
-    next.set(name, Buffer.from(edited, 'utf8'));
-    return true;
+    for (const match of xml.matchAll(pattern)) {
+      const replacement = replace(...match);
+      if (replacement === undefined || replacement === match[0]) continue;
+      next.set(name, Buffer.from(xml.slice(0, match.index) + replacement + xml.slice(match.index! + match[0].length), 'utf8'));
+      return true;
+    }
+    return false;
   };
   const appendText = (_m: string, open: string, text: string, close: string) => `${open}${text} edited${close}`;
   if (format === 'docx') {
-    if (replaceIn('word/document.xml', /(<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/, appendText)) {
-      return { parts: next, edit: 'body: one run of text', sheet: 0 };
+    if (replaceIn('word/document.xml', /(<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendText)) {
+      return { parts: next, edit: 'body: one run of text', unit: 0 };
     }
   } else if (format === 'pptx') {
-    const presentation = parts.get('ppt/presentation.xml')?.toString('utf8') ?? '';
-    const targets = relationshipTargets(parts, 'ppt/presentation.xml');
-    const slides = [...presentation.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)]
-      .map((m) => targets.get(m[1])).filter((t): t is string => !!t);
+    const slides = orderedTargets(parts, 'ppt/presentation.xml', /<p:sldId\b[^>]*>/g);
     for (const [index, slide] of slides.entries()) {
-      if (replaceIn(slide, /(<a:t>)([^<]+)(<\/a:t>)/, appendText)) {
-        return { parts: next, edit: `slide ${index + 1}: one run of text`, sheet: 0 };
+      if (replaceIn(slide, /(<a:t>)([^<]+)(<\/a:t>)/g, appendText)) {
+        return { parts: next, edit: `slide ${index + 1}: one run of text`, unit: index };
       }
     }
   } else {
-    const workbook = parts.get('xl/workbook.xml')?.toString('utf8') ?? '';
-    const targets = relationshipTargets(parts, 'xl/workbook.xml');
-    const sheets = [...workbook.matchAll(/<sheet\b[^>]*\br:id="([^"]+)"/g)]
-      .map((m) => targets.get(m[1])).filter((t): t is string => !!t);
+    const sheets = orderedTargets(parts, 'xl/workbook.xml', /<sheet\b[^>]*>/g);
     for (const [index, sheet] of sheets.entries()) {
-      // A literal number cell: `t` absent or "n", a cached value, no formula.
-      // The new value must parse to a different number.
-      if (replaceIn(sheet, /(<c\b(?![^>]*\bt="(?!n")[^"]*")[^>]*><v>)([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(<\/v>)/,
-        (_m, open, value, close) => {
-          const before = Number(value);
-          const after = before + 1 !== before ? before + 1 : before * 2 || 1;
-          return `${open}${after}${close}`;
-        })) {
-        return { parts: next, edit: `sheet ${index + 1}: one number`, sheet: index };
+      // A literal number cell: type absent or "n", a cached value, no
+      // formula. The new value must be finite and parse differently.
+      if (replaceIn(sheet, /(<c\b[^>]*>)<v>([^<]*)<\/v>/g, (_m, open, value) => {
+        const type = attribute(open, 't');
+        if ((type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
+        const before = Number(value);
+        const after = Number.isFinite(before + 1) && before + 1 !== before ? before + 1 : before / 2 || 1;
+        return Number.isFinite(after) && after !== before ? `${open}<v>${after}</v>` : undefined;
+      })) {
+        return { parts: next, edit: `sheet ${index + 1}: one number`, unit: index };
       }
     }
   }
@@ -142,8 +157,12 @@ function readParts(bytes: Buffer): Map<string, Buffer> {
   const isEnd = (at: number): boolean => {
     if (bytes.readUInt32LE(at) !== 0x06054b50 || at + 22 + bytes.readUInt16LE(at + 20) !== bytes.length) return false;
     const directory = bytes.readUInt32LE(at + 16);
-    if (directory + bytes.readUInt32LE(at + 12) !== at) return false;
-    return bytes.readUInt16LE(at + 10) === 0 || bytes.readUInt32LE(directory) === 0x02014b50;
+    const size = bytes.readUInt32LE(at + 12);
+    const entries = bytes.readUInt16LE(at + 10);
+    if (directory + size !== at) return false;
+    // Each directory header is at least 46 bytes; an empty directory is empty.
+    if (entries === 0) return size === 0;
+    return size >= entries * 46 && bytes.readUInt32LE(directory) === 0x02014b50;
   };
   let eocd = bytes.length - 22;
   while (eocd >= 0 && !isEnd(eocd)) eocd--;
@@ -231,9 +250,12 @@ export type StageTimes = Record<string, number>;
 export interface LoadTiming {
   readonly wallMs: number;
   /** CPU-sampled milliseconds per thread and stage. Threads: `page`, and
-   *  each dedicated worker as `worker-existing-<n>` (it ran before the load
-   *  started, e.g. the previous revision's) or `worker-new-<n>`. A minified
-   *  bundle has no source boundaries, so its time is one `cpu` stage. */
+   *  each dedicated worker of the page's process as `worker-<n>`, numbered
+   *  in the order their profiles opened. The trace cannot tell whether a
+   *  worker belongs to the previous revision (V8 opens an idle worker's
+   *  profile only when it next runs), so the label says nothing about its
+   *  age. A minified bundle has no source boundaries, so its time is one
+   *  `cpu` stage. */
   readonly threads: Record<string, StageTimes>;
   /** Image decode on any thread (overlapping decode events united),
    *  milliseconds. */
@@ -368,21 +390,15 @@ function analyseTrace(
     }
   }
   // Thread labels. The page is the thread that emitted the markers; other
-  // renderers' main threads are left out. Tracing starts before the start
-  // marker, so a worker whose profile opened before the marker existed
-  // before this load (e.g. the previous revision's); one opened after it is
-  // new. Workers of other renderer processes are left out.
-  const workerCounts = { existing: 0, new: 0 };
+  // renderers' threads are left out.
+  let workers = 0;
   const label = new Map<string, string>([[pageThread, 'page']]);
   const pagePid = pageThread.split(':')[0];
   const workerKeys = [...new Set([...profiles.values()].map((p) => p.thread))]
     .filter((key) => key.split(':')[0] === pagePid && /DedicatedWorker/i.test(threadNames.get(key) ?? ''))
     .map((key) => ({ key, opened: Math.min(...[...profiles.values()].filter((p) => p.thread === key).map((p) => p.opened)) }))
     .sort((a, b) => a.opened - b.opened);
-  for (const { key, opened } of workerKeys) {
-    const kind = opened < startTs ? 'existing' : 'new';
-    label.set(key, `worker-${kind}-${++workerCounts[kind]}`);
-  }
+  for (const { key } of workerKeys) label.set(key, `worker-${++workers}`);
   const threadLabel = (key: string) => label.get(key);
   const threads: Record<string, StageTimes> = {};
   for (const [key, stages] of cpu) {
@@ -540,7 +556,7 @@ export async function runReloadBench(
   const checkpoints: Record<'cold' | 'reload', Array<Record<string, number>>> = { cold: [], reload: [] };
   for (let run = 0; run < runs; run++) {
     await page.goto(`${origin}/reload-bench-probe.html`);
-    await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, sheet }) => {
+    await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, unit }) => {
       if (entry.startsWith('/')) await import('/@vite/env');
       const lib = await import(entry);
       let metrics: Record<string, number> = {};
@@ -570,16 +586,17 @@ export async function runReloadBench(
         const start = performance.now();
         await viewer.load(url);
         metrics['viewer.load resolved'] = Math.round((performance.now() - start) * 10) / 10;
-        if (sheet > 0) {
-          await (viewer as any).goToSheet(sheet);
-          metrics['edited sheet shown'] = Math.round((performance.now() - start) * 10) / 10;
+        if (unit > 0) {
+          if (format === 'pptx') await (viewer as any).goToSlide(unit);
+          else await (viewer as any).goToSheet(unit);
+          metrics['edited unit shown'] = Math.round((performance.now() - start) * 10) / 10;
         }
         await new Promise(requestAnimationFrame);
         const elapsed = performance.now() - start;
         console.timeStamp(markers[1]);
         return elapsed;
       };
-    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], sheet: input.sheet });
+    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], unit: input.unit });
     for (const step of ['cold', 'reload'] as const) {
       if (step === 'reload' && settle) await page.evaluate(() => (window as any).benchSettled);
       const url = `/generated/reload-${step === 'cold' ? 'v1' : 'v2'}.${format}`;
