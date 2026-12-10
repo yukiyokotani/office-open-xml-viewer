@@ -39,7 +39,12 @@ impl Rect {
         } else {
             (values[0], values[1])
         };
-        if values[2] < left || values[3] < top {
+        // Group bounds (OfficeArtFSPGR) are checked where they are used: an
+        // ordinary group needs a positive child extent (`direct_transform::
+        // group`), and a patriarch's bounds define no coordinate space and are
+        // never read. Writers leave a patriarch's bounds uninitialized
+        // (observed: 0, 0, -32767, -32767 and arbitrary values).
+        if record.kind != 0xf009 && (values[2] < left || values[3] < top) {
             return Err(unsupported("inverted PowerPoint shape anchor"));
         }
         // One master unit = 1/576 inch = 1587.5 EMU. Signed rounding to nearest
@@ -1666,6 +1671,36 @@ mod tests {
             .err()
             .expect("property work must be charged")
             .contains("work budget"));
+    }
+
+    #[test]
+    fn ignores_uninitialized_patriarch_bounds_but_not_group_bounds() {
+        let shape = sp(0, vec![record(0, 0xf010, &ints(&[0, 0, 576, 576]))]);
+        for bounds in [[0, 0, -32767, -32767], [350, 119, 347, 136]] {
+            let patriarch = sp(0x005, vec![record(1, 0xf009, &ints(&bounds))]);
+            let tree = drawing(vec![record(
+                15,
+                0xf003,
+                &[patriarch, shape.clone()].concat(),
+            )]);
+            assert_eq!(shapes(&project(&tree).unwrap()).len(), 1, "{bounds:?}");
+        }
+        // An ordinary group's inverted bounds still give no coordinate space.
+        let group = sp(
+            0x201,
+            vec![
+                record(0, 0xf010, &ints(&[0, 0, 576, 576])),
+                record(1, 0xf009, &ints(&[0, 0, -576, 576])),
+            ],
+        );
+        assert!(project(&drawing(vec![record(15, 0xf003, &group)]))
+            .unwrap_err()
+            .contains("group coordinate space"));
+        // An inverted shape anchor still rejects.
+        let inverted = sp(0, vec![record(0, 0xf010, &ints(&[0, 0, -576, 576]))]);
+        assert!(project(&drawing(vec![inverted]))
+            .unwrap_err()
+            .contains("inverted PowerPoint shape anchor"));
     }
 
     #[test]
