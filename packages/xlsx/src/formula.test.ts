@@ -156,7 +156,9 @@ describe('CF formula evaluation boundary', () => {
     c.definedNames.set('Local', { name: 'Local', formula: "'Sales Data'!$A$1" });
     c.definedNames.set('Linked', { name: 'Linked', formula: "'[1]Sales Data'!$A$1" });
     c.definedNames.set('Bare', { name: 'Bare', formula: '[1]Sales!$A$1' });
+    c.definedNames.set('Own', { name: 'Own', formula: "'[0]Sales Data'!$A$1" });
     expect(evaluateFormula('Local', c)).toEqual({ kind: 'value', value: 5 });
+    expect(evaluateFormula('Own', c)).toEqual({ kind: 'value', value: 5 });
     for (const name of ['Linked', 'Bare']) {
       expect(evaluateFormula(`${name}>0`, c), name).toEqual({ kind: 'unsupported' });
     }
