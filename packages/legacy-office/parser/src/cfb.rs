@@ -235,7 +235,7 @@ impl<'a> CompoundFile<'a> {
             if !budget.insert(&mut seen_difat, difat_sector)? {
                 return Err("cyclic CFB DIFAT chain".into());
             }
-            let sector = sector_slice(bytes, sector_size, physical_sectors, difat_sector)?;
+            let sector = sector_slice(bytes, sector_size, physical_sectors, difat_sector, &budget)?;
             for index in 0..difat_entries_per_sector {
                 budget.step()?;
                 let id = u32_at(&sector, index * 4)?;
@@ -271,7 +271,7 @@ impl<'a> CompoundFile<'a> {
         let mut fat = Vec::new();
         for id in fat_sector_ids {
             budget.step()?;
-            let sector = sector_slice(bytes, sector_size, physical_sectors, id)?;
+            let sector = sector_slice(bytes, sector_size, physical_sectors, id, &budget)?;
             budget.reserve(&mut fat, sector.len() / 4)?;
             for chunk in sector.as_chunks::<4>().0 {
                 budget.step()?;
@@ -690,7 +690,7 @@ fn read_regular_chain(
         if !budget.insert(&mut seen, current)? {
             return Err("cyclic CFB sector chain".into());
         }
-        let sector = sector_slice(bytes, sector_size, physical_sectors, current)?;
+        let sector = sector_slice(bytes, sector_size, physical_sectors, current, budget)?;
         let count = declared_size.map_or(sector_size, |size| {
             (size as usize - output.len()).min(sector_size)
         });
@@ -768,13 +768,15 @@ fn validate_sector_id(id: u32, physical_sectors: usize) -> Result<(), String> {
 }
 
 /// A sector's bytes. Only the last sector may end past the input (see
-/// `open_with_budget`); its missing bytes read as zeros.
-fn sector_slice(
-    bytes: &[u8],
+/// `open_with_budget`); its missing bytes read as zeros, in a copy charged
+/// to `budget`.
+fn sector_slice<'a>(
+    bytes: &'a [u8],
     sector_size: usize,
     physical_sectors: usize,
     id: u32,
-) -> Result<Cow<'_, [u8]>, String> {
+    budget: &Budget,
+) -> Result<Cow<'a, [u8]>, String> {
     validate_sector_id(id, physical_sectors)?;
     let offset = (id as usize + 1)
         .checked_mul(sector_size)
@@ -789,8 +791,10 @@ fn sector_slice(
         .get(offset..)
         .filter(|rest| !rest.is_empty())
         .ok_or_else(|| "truncated CFB sector".to_string())?;
-    let mut sector = vec![0; sector_size];
-    sector[..partial.len()].copy_from_slice(partial);
+    let mut sector = Vec::new();
+    budget.reserve(&mut sector, sector_size)?;
+    sector.extend_from_slice(partial);
+    sector.resize(sector_size, 0);
     Ok(Cow::Owned(sector))
 }
 
@@ -1568,15 +1572,26 @@ mod tests {
     #[test]
     fn pads_only_the_last_partial_sector() {
         let bytes: Vec<u8> = (0..512 + 512 + 100).map(|i| (i % 251) as u8 + 1).collect();
-        let last = super::sector_slice(&bytes, 512, 2, 1).unwrap();
+        let last = super::sector_slice(&bytes, 512, 2, 1, &super::Budget::default()).unwrap();
         assert_eq!(&last[..100], &bytes[1024..]);
         assert!(last[100..].iter().all(|&byte| byte == 0));
         assert!(matches!(
-            super::sector_slice(&bytes, 512, 2, 0).unwrap(),
+            super::sector_slice(&bytes, 512, 2, 0, &super::Budget::default()).unwrap(),
             std::borrow::Cow::Borrowed(_)
         ));
-        assert!(super::sector_slice(&bytes, 512, 2, 2).is_err());
-        assert!(super::sector_slice(&bytes[..1024], 512, 2, 1).is_err());
+        assert!(super::sector_slice(&bytes, 512, 2, 2, &super::Budget::default()).is_err());
+        assert!(super::sector_slice(&bytes[..1024], 512, 2, 1, &super::Budget::default()).is_err());
+    }
+
+    #[test]
+    fn charges_the_padded_sector_to_the_budget() {
+        let bytes = vec![1u8; 512 + 100];
+        let error = super::sector_slice(&bytes, 512, 1, 0, &super::Budget::with_limits(511, 16))
+            .unwrap_err();
+        assert!(error.starts_with("LEGACY_RESOURCE_LIMIT:"), "{error}");
+        assert!(
+            super::sector_slice(&bytes, 512, 1, 0, &super::Budget::with_limits(512, 16)).is_ok()
+        );
     }
 
     #[test]
