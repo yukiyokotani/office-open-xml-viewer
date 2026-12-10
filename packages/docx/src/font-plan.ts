@@ -58,9 +58,21 @@ export function docxFontPresenceFamilies(
  * order. The font table alone adds nothing: only a name in `families` (a
  * rendered or theme family) contributes its alternates. */
 export function docxAlternateFontFamilies(doc: DocxDocumentModel, families: readonly string[]): string[] {
+  return docxFontFamilyAlternates(doc, families).flatMap((entry) => entry.alternates);
+}
+
+/** Each of `families` that has §17.8.3.1 `w:altName` names, with them in
+ * authored order. */
+export function docxFontFamilyAlternates(
+  doc: DocxDocumentModel,
+  families: readonly string[],
+): { family: string; alternates: readonly string[] }[] {
   const altNames = (doc as { fontFamilyAltNames?: Record<string, readonly string[]> }).fontFamilyAltNames;
   if (!altNames) return [];
-  return families.flatMap((family) => fontFamilyAlternates(altNames, family));
+  return families.flatMap((family) => {
+    const alternates = fontFamilyAlternates(altNames, family);
+    return alternates.length > 0 ? [{ family, alternates }] : [];
+  });
 }
 
 

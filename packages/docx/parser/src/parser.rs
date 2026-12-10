@@ -5488,9 +5488,10 @@ fn parse_font_table(
         // primary name owns its list; a name repeated in the list, or equal
         // to the primary name, locates nothing new.
         if !alternates.contains_key(name) {
+            let mut seen: HashSet<&str> = HashSet::new();
             let mut names: Vec<String> = Vec::new();
             for alternate_name in alternate_names {
-                if alternate_name != name && !names.contains(alternate_name) {
+                if alternate_name != name && seen.insert(alternate_name.as_str()) {
                     names.push(alternate_name.clone());
                 }
             }

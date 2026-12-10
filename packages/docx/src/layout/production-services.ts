@@ -21,6 +21,7 @@ import { appFontResourceIdentity, sourceFontLineMetrics, sourceFontResourceIdent
 import type { PreparedServedFaceLines } from '../served-face-lines.js';
 import type { LoadedEmbeddedFontRoute } from '../embedded-fonts.js';
 import { normalizeFontFamilyStack } from '../line-layout.js';
+import { fontFamilyAlternates } from '../font-alt-names.js';
 import type { LayoutSourceStore } from './layout-source-store.js';
 import { createFontResolver, type FontInventoryFace, type NativeRouteLineMetric } from './font-service.js';
 import type {
@@ -334,30 +335,72 @@ export function createProductionTextLayoutService(
       }
     }
   }
-  // ECMA-376 §17.8.3.1: an authored family with no face of its own resolves
-  // to the faces of its first available `w:altName`. A served, embedded or
-  // application face of that alternate is registered under the authored name
-  // here, so the route carries the face's own metrics; an installed alternate
-  // needs nothing, because the native family list names the alternates right
-  // after the authored family (font-routes.ts normalizeFontFamilyStack) and
-  // CSS matching selects it. An installed or application-shadowed authored
-  // family is available and keeps its own face, and so does one a source
-  // serves a declared substitute for: that is the caller's choice for the
-  // name. A script-scoped substitute of an alternate stays with the alternate
-  // (its scope is keyed by that name).
-  const installedNames = new Set((options.installedFamilies ?? []).map(normalizedFaceFamily));
-  for (const [primary, alternates] of Object.entries(source.fonts.familyAltNames ?? {})) {
-    const primaryKey = normalizedFaceFamily(primary);
-    if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey)
-      || inventory.some((face) => normalizedFaceFamily(face.requestedFamily) === primaryKey)) continue;
-    for (const alternate of alternates) {
-      const key = normalizedFaceFamily(alternate);
-      if (installedNames.has(key)) break;
-      const faces = inventory.filter((face) =>
-        normalizedFaceFamily(face.requestedFamily) === key && face.script === undefined);
-      if (faces.length === 0) continue;
-      for (const face of faces) inventory.push({ ...face, requestedFamily: primary });
-      break;
+  // ECMA-376 §17.8.3.1: the `w:altName` names locate the same font when its
+  // primary name is unavailable, so a face found under one of them ranks
+  // right after a face of the authored name and before any substitute, which
+  // is a different font. For each routed family without a face of its own
+  // (installed, application-shadowed, embedded, local or served), its own
+  // alternates are tried in authored order against the inventory as built
+  // above, never against a registration made here for another family:
+  //  - an alternate with a face of its own (not a substitute) is registered
+  //    under the authored name, so the route carries that face's metrics;
+  //    this is the face a run naming the alternate itself resolves to;
+  //  - else an installed alternate ends the search: the native family list
+  //    names the alternates right after the authored family
+  //    (font-routes.ts normalizeFontFamilyStack) and CSS matching selects
+  //    it. A substitute declared for the authored name would paint ahead of
+  //    it, so that substitute is not registered;
+  //  - else a substitute declared for the authored name stays; without one,
+  //    the first alternate's unscoped substitute is used.
+  // Names are compared as the document wrote them (trimmed, lower-cased).
+  if (source.fonts.familyAltNames) {
+    const documentKey = (family: string): string => family.trim().toLowerCase();
+    const facesByFamily = new Map<string, FontInventoryFace[]>();
+    for (const face of inventory) {
+      const key = documentKey(face.requestedFamily);
+      const faces = facesByFamily.get(key);
+      if (faces) faces.push(face); else facesByFamily.set(key, [face]);
+    }
+    const installedNames = new Set((options.installedFamilies ?? []).map(documentKey));
+    const ownFace = (face: FontInventoryFace) => face.source !== 'substitute';
+    const withoutSubstitute = new Set<string>();
+    const routed = new Set<string>();
+    for (const primary of routedFontFamilies) {
+      const primaryKey = documentKey(primary);
+      if (routed.has(primaryKey)) continue;
+      routed.add(primaryKey);
+      const alternates = fontFamilyAlternates(source.fonts.familyAltNames, primary);
+      if (alternates.length === 0) continue;
+      const primaryFaces = facesByFamily.get(primaryKey) ?? [];
+      if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey) || primaryFaces.some(ownFace)) continue;
+      let located = false;
+      for (const alternate of alternates) {
+        const key = documentKey(alternate);
+        const faces = (facesByFamily.get(key) ?? []).filter(ownFace);
+        if (faces.length > 0) {
+          for (const face of faces) inventory.push({ ...face, requestedFamily: primary });
+          located = true;
+          break;
+        }
+        if (installedNames.has(key) || shadowedFamilies.has(key)) {
+          if (primaryFaces.length > 0) withoutSubstitute.add(primaryKey);
+          located = true;
+          break;
+        }
+      }
+      if (located || primaryFaces.length > 0) continue;
+      for (const alternate of alternates) {
+        const faces = (facesByFamily.get(documentKey(alternate)) ?? []).filter((face) => face.script === undefined);
+        if (faces.length === 0) continue;
+        for (const face of faces) inventory.push({ ...face, requestedFamily: primary });
+        break;
+      }
+    }
+    if (withoutSubstitute.size > 0) {
+      for (let index = inventory.length - 1; index >= 0; index--) {
+        const face = inventory[index]!;
+        if (face.source === 'substitute' && withoutSubstitute.has(documentKey(face.requestedFamily))) inventory.splice(index, 1);
+      }
     }
   }
   // An explicitly directed request uses the same metric implementation as

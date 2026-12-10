@@ -17,7 +17,7 @@ import {
   type FontSubstitution,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { declaredFontSubstitutions } from './font-substitution-scope.js';
-import { docxAlternateFontFamilies, type DocxFontPresence } from './font-plan.js';
+import { docxFontFamilyAlternates, type DocxFontPresence } from './font-plan.js';
 
 export { docxFontPresence, type DocxFontPresence } from './font-plan.js';
 import type { DocxDocumentModel } from './types.js';
@@ -65,6 +65,9 @@ export interface DocxFontDemandCandidates {
   /** Theme major/minor, then every rendered authored family, first spelling
    * per family. */
   readonly authored: readonly string[];
+  /** The §17.8.3.1 `w:altName` names of each theme or rendered family that
+   * has some, in authored order. */
+  readonly alternates: readonly { family: string; alternates: readonly string[] }[];
   /** Library script fallback families (Noto per script present in the text,
    * CJK ordered by language). */
   readonly fallback: readonly string[];
@@ -195,11 +198,14 @@ export function docxFontDemandCandidates(
   // Chart text paints its own faces (title, axes, labels, legend, theme
   // faces) with the loaded unscoped substitutions (ChartModel
   // .fontSubstitutions), so a face named only by a chart is demanded too.
+  // §17.8.3.1: a source may serve a rendered or theme family under one of
+  // its alternate names. Chart text resolves its own faces by the authored
+  // name alone (core chart-font-sources.ts), so a face only a chart names
+  // contributes none.
+  const alternates = docxFontFamilyAlternates(doc, [...authored.values()]);
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
-  // §17.8.3.1: a source may serve a rendered family under one of its
-  // alternate names, so those are demanded after every authored name.
-  for (const alternate of docxAlternateFontFamilies(doc, [...authored.values()])) addAuthored(alternate);
   return {
+    alternates,
     authored: [...authored.values()],
     // Routed faces precede the generic script demand.
     fallback: [...new Set([...languageNames, ...scripts.names()])],
@@ -246,8 +252,22 @@ export function docxFontFamilyPlan(
   // could not judge keeps its host face, so a source face never shadows an
   // installed font it was not checked against. Without presence facts every
   // family counts as checked.
-  const families = candidates.authored.filter((family) => !installed(family)
-    && (checked === undefined || checked.has(family.trim().toLowerCase())));
+  const demandable = (family: string) => !installed(family)
+    && (checked === undefined || checked.has(family.trim().toLowerCase()));
+  const families = candidates.authored.filter(demandable);
+  // §17.8.3.1 alternates are demanded only while the lookup is open: for a
+  // family that is not installed, up to its first installed alternate.
+  const demanded = new Set(families.map((family) => fontFamilyKey(family)));
+  for (const { family, alternates } of candidates.alternates) {
+    if (!demandable(family)) continue;
+    for (const alternate of alternates) {
+      if (installed(alternate)) break;
+      const key = fontFamilyKey(alternate);
+      if (!key || demanded.has(key) || !demandable(alternate)) continue;
+      demanded.add(key);
+      families.push(alternate);
+    }
+  }
   // A family with an admissible substitute: unscoped, or scoped to a script
   // its text proves. Only such a substitute could have displaced it.
   // Own-property read: keys are document font names (e.g. `constructor`).
@@ -285,7 +305,8 @@ export async function completeDocxFontPresence<T extends DocxFontPresence>(
 ): Promise<T> {
   const installed = new Set(presence.installed ?? []);
   const checked = new Set(presence.presenceChecked ?? []);
-  const unproven = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback).authored
+  const candidates = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback);
+  const unproven = [...candidates.authored, ...candidates.alternates.flatMap((entry) => entry.alternates)]
     .filter((family) => {
       const key = family.trim().toLowerCase();
       return !installed.has(key) && !checked.has(key);

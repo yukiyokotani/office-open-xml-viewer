@@ -1007,23 +1007,27 @@ describe('production layout service integration', () => {
     }
   });
 
-  it('resolves an unavailable family through its first available w:altName (§17.8.3.1)', () => {
-    const doc = {
-      ...model({ fontFamilyClasses: { 'Review Primary': 'swiss', 'Review Later': 'swiss' } }),
-      fontFamilyAltNames: { 'Review Primary': ['Review Absent', 'Review Served', 'Review Later'] },
-    } as DocxDocumentModel;
+  describe('w:altName font lookup (§17.8.3.1)', () => {
+    const classes = Object.fromEntries(['Review Primary', 'Review Other', 'Review Later'].map((name) => [name, 'swiss']));
+    const altDoc = (fontFamilyAltNames: Record<string, string[]>) =>
+      ({ ...model({ fontFamilyClasses: classes }), fontFamilyAltNames }) as DocxDocumentModel;
     const face = (family: string) => ({
       family, unicodeRange: 'U+0-10FFFF', sourceIndex: 0, face: {} as FontFace,
       style: 'normal', weight: '400', stretch: 'normal',
     });
-    const services = (names: string[], served: string[], installedFamilies: string[] = []) => createLayoutServices(doc, {
+    const services = (
+      doc: DocxDocumentModel,
+      served: string[],
+      installedFamilies: string[] = [],
+      substitutions: [string, string][] = [],
+    ) => createLayoutServices(doc, {
       measureContext: measureContext(),
       installedFamilies,
       sourceFonts: {
-        names,
+        names: ['Review Primary', 'Review Other', 'Review Absent', 'Review Served', 'Review Later'],
         loaded: {
           faces: served.map(face),
-          substitutions: new Map(),
+          substitutions: new Map(substitutions.map(([name, family]) => [name.toLowerCase(), { family }])),
           regularAliases: new Map(),
           families: new Map(served.map((family, index) => [family.toLowerCase(), `ooxml-font-source-test-${index}`])),
         },
@@ -1032,25 +1036,59 @@ describe('production layout service integration', () => {
     });
     const font = (service: ReturnType<typeof services>, family = 'Review Primary') =>
       service.text.shape({ text: 'x', fontSizePt: 10, fonts: { ascii: family } }).spans[0]!.font;
-    const demanded = ['Review Primary', 'Review Absent', 'Review Served', 'Review Later'];
+    const doc = altDoc({ 'Review Primary': ['Review Absent', 'Review Served', 'Review Later'] });
 
-    // The first alternate with a face paints, under its own served family.
-    const alternate = font(services(demanded, ['Review Served', 'Review Later']));
-    expect(alternate).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
-    expect(alternate.route.familyList).toMatch(
-      /^"ooxml-font-source-test-0", "Review Served", "Review Primary", "Review Absent", "ooxml-font-source-test-0", "Review Served", "ooxml-font-source-test-1", "Review Later", /,
-    );
-    // A face of the authored family itself is never displaced.
-    expect(font(services(demanded, ['Review Primary', 'Review Served'])))
-      .toMatchObject({ source: 'source', resolvedFamily: 'Review Primary' });
-    expect(font(services(demanded, ['Review Served'], ['review primary'])))
-      .toMatchObject({ source: 'native', resolvedFamily: 'Review Primary' });
-    // An installed earlier alternate wins by CSS matching on the native list.
-    const installed = font(services(demanded, ['Review Served'], ['review absent']));
-    expect(installed.source).toBe('native');
-    expect(installed.route.familyList).toMatch(/^"Review Primary", "Review Absent", /);
-    // The alternates belong to the primary name only.
-    expect(font(services(demanded, ['Review Served']), 'Review Later')).toMatchObject({ source: 'native' });
+    it('resolves an unavailable family to the first alternate with a face, under that face', () => {
+      const alternate = font(services(doc, ['Review Served', 'Review Later']));
+      expect(alternate).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      expect(alternate.route.familyList).toMatch(
+        /^"ooxml-font-source-test-0", "Review Served", "Review Primary", "Review Absent", "ooxml-font-source-test-0", "Review Served", "ooxml-font-source-test-1", "Review Later", /,
+      );
+      // The alternates belong to the primary name only.
+      expect(font(services(doc, ['Review Served']), 'Review Later')).toMatchObject({ source: 'native' });
+    });
+
+    it('never displaces a face of the authored family or an installed authored family', () => {
+      expect(font(services(doc, ['Review Primary', 'Review Served'])))
+        .toMatchObject({ source: 'source', resolvedFamily: 'Review Primary' });
+      expect(font(services(doc, ['Review Served'], ['review primary'])))
+        .toMatchObject({ source: 'native', resolvedFamily: 'Review Primary' });
+    });
+
+    it('leaves an installed earlier alternate to CSS matching on the native list', () => {
+      const installed = font(services(doc, ['Review Served'], ['review absent']));
+      expect(installed.source).toBe('native');
+      expect(installed.route.familyList).toMatch(/^"Review Primary", "Review Absent", /);
+    });
+
+    it('prefers a served face of an alternate to its installed family, as a run naming the alternate does', () => {
+      const both = services(doc, ['Review Served'], ['review served']);
+      expect(font(both)).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      expect(font(both, 'Review Served')).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+    });
+
+    it('ranks an alternate face or installation ahead of a substitute for the authored name', () => {
+      const substitute: [string, string][] = [['Review Primary', 'Review Stand In']];
+      expect(font(services(doc, ['Review Stand In', 'Review Served'], [], substitute)))
+        .toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      expect(font(services(doc, ['Review Stand In'], ['review absent'], substitute)).source).toBe('native');
+      // Without an available alternate the declared substitute paints.
+      expect(font(services(doc, ['Review Stand In'], [], substitute)))
+        .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
+      // A substitute declared for an alternate serves a family with nothing else.
+      expect(font(services(doc, ['Review Stand In'], [], [['Review Later', 'Review Stand In']])))
+        .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
+    });
+
+    it('tries each family\'s own alternates, never a registration made for another family', () => {
+      const chained = altDoc({
+        'Review Primary': ['Review Served'],
+        'Review Other': ['Review Primary', 'Review Later'],
+      });
+      const service = services(chained, ['Review Served', 'Review Later']);
+      expect(font(service)).toMatchObject({ resolvedFamily: 'Review Served' });
+      expect(font(service, 'Review Other')).toMatchObject({ source: 'source', resolvedFamily: 'Review Later' });
+    });
   });
 
   it('collects every currently representable math story, including rich text boxes and nested tables', () => {

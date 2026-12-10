@@ -264,16 +264,34 @@ it('probes and demands the w:altName names of rendered families only (§17.8.3.1
     { type: 'text', text: 'b', fontFamily: 'Plain Face' },
   ];
   (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = {
-    'primary face': ['Second Name', 'Plain Face'],
+    'primary face': ['Second Name', 'Third Name', 'Plain Face'],
     'Unused Face': ['Unused Alternate'],
   };
+  const all = ['primary face', 'plain face', 'second name', 'third name'];
 
-  expect(docxFontPresenceFamilies(doc)).toEqual(['Primary Face', 'Plain Face', 'Second Name']);
-  expect(docxFontPreloadNames(doc)).toEqual(['Primary Face', 'Plain Face', 'Second Name']);
-  // An installed alternate is never demanded from a source.
-  const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, {
-    installed: ['second name'],
-    presenceChecked: ['primary face', 'plain face', 'second name'],
+  expect(docxFontPresenceFamilies(doc)).toEqual(['Primary Face', 'Plain Face', 'Second Name', 'Third Name']);
+  const families = (installed: string[]) =>
+    docxFontFamilyPlan(doc, GOOGLE, undefined, { installed, presenceChecked: all }).families;
+  // Alternates follow every authored name, each demanded once.
+  expect(families([])).toEqual(['Primary Face', 'Plain Face', 'Second Name', 'Third Name']);
+  // An installed family needs no alternate; an installed alternate ends the lookup.
+  expect(families(['primary face'])).toEqual(['Plain Face']);
+  expect(families(['second name'])).toEqual(['Primary Face', 'Plain Face']);
+  expect(families(['third name'])).toEqual(['Primary Face', 'Plain Face', 'Second Name']);
+});
+
+it('probes the alternates the load did not check, and none for a face only a chart names', async () => {
+  const doc = docWith('body');
+  doc.majorFont = undefined;
+  doc.minorFont = undefined;
+  (doc.body[0] as { runs: object[] }).runs = [{ type: 'text', text: 'a', fontFamily: 'Primary Face' }];
+  (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = {
+    'Primary Face': ['Second Name'],
+  };
+  const probed: string[][] = [];
+  await completeDocxFontPresence(doc, GOOGLE, undefined, { presenceChecked: ['primary face'] }, async (names) => {
+    probed.push([...names]);
+    return { installed: new Set<string>(), checked: new Set(names.map((name) => name.toLowerCase())) };
   });
-  expect(plan.families).toEqual(['Primary Face', 'Plain Face']);
+  expect(probed).toEqual([['Second Name']]);
 });
