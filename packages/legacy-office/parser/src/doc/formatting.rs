@@ -3914,7 +3914,7 @@ mod tests {
         assert!(!formatting.unsupported_piece_properties);
 
         // A defined property without a projection keeps its gate.
-        let unsupported = [0x43, 0x24, 0];
+        let unsupported = [0x65, 0x64, 0, 0, 0, 0];
         let mut formatting = empty();
         formatting
             .direct_paragraph(0, None, 0, 1, &[&unsupported])
@@ -4309,10 +4309,14 @@ mod tests {
         assert!(f
             .direct_text_run(0, None, 0, 1, &[&piece], "x".into())
             .is_err());
-        // An inserted paragraph mark stays unsupported.
+        // An inserted paragraph mark is shown as the paragraph stands.
         f.revision_authors = Some(table);
+        crate::rejection::take_best_effort();
         f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
-        assert!(f.unsupported_character_properties);
+        assert!(!f.unsupported_character_properties);
+        assert!(crate::rejection::take_best_effort()
+            .iter()
+            .any(|(_, site)| *site == "Word paragraph mark revision"));
     }
 
     #[test]

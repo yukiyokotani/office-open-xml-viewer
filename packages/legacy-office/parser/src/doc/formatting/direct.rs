@@ -123,9 +123,10 @@ impl Formatting<'_> {
         };
         let native_frame = resolved.properties.native_frame();
         if mark.direct_insertion().is_some() {
-            // An inserted paragraph mark has no DOCX-model run to carry the
-            // revision; keep it unsupported rather than drop the markup.
-            self.unsupported_character_properties = true;
+            // An inserted paragraph mark (ECMA-376 17.13.5.16 in the mark's
+            // w:rPr) has no DOCX-model run to carry the revision; the DOCX
+            // reader shows the paragraph as it stands, and so does this one.
+            crate::rejection::approximated("Word paragraph mark revision", ());
         }
         paragraph.mark_vanish = mark.direct_vanish();
         let mark_facts = mark.direct_font_facts(&self.fonts)?;

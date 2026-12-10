@@ -365,6 +365,9 @@ impl Properties {
             0x0837 => Some("strike"),
             0x0838 => Some("outline"),
             0x0839 => Some("shadow"),
+            // sprmCFImprint / sprmCFEmboss (ECMA-376 17.3.2.18 / 17.3.2.13).
+            0x0854 => Some("imprint"),
+            0x0858 => Some("emboss"),
             0x083a => Some("smallCaps"),
             0x083b => Some("caps"),
             0x083c => Some("vanish"),
@@ -532,6 +535,45 @@ impl Properties {
                 self.insertion.date = Some(u32_at(operand, 0)?);
                 return Ok(true);
             }
+            0x4807 | 0x4867 => {
+                // sprmCIdslRMark / sprmCIdslRMarkDel: the reason for an
+                // insertion or deletion (2.6.1), which nothing displays.
+                if operand.len() != 2 {
+                    return Err(unsupported("invalid Word revision reason"));
+                }
+                return Ok(true);
+            }
+            0xca57 | 0xca89 => {
+                // sprmCPropRMark90 / sprmCPropRMark (PropRMarkOperand, cb = 7,
+                // 2.9.220): text whose formatting changed while revision
+                // marking was on. The text shows its current formatting, as
+                // the DOCX model shows a run with w:rPrChange.
+                if operand.len() != 8 || operand[0] != 7 {
+                    return Err(unsupported("invalid Word property revision mark"));
+                }
+                return Ok(true);
+            }
+            0x2a83 => {
+                // sprmCWall (Bool8): the character sprms before it state the
+                // properties before revision marking, those after it the
+                // current ones (2.6.1). Applied in order, the current ones
+                // win, which is the text as shown.
+                if operand.len() != 1 || operand[0] > 1 {
+                    return Err(unsupported("invalid Word sprmCWall operand"));
+                }
+                return Ok(true);
+            }
+            0x2859 => {
+                // sprmCSfxText: an animated text effect (2.6.1, 0 to 6). It
+                // is an on-screen animation that print output, and the DOCX
+                // reader for w:effect (ECMA-376 17.3.2.11), do not draw.
+                match operand {
+                    [0] => {}
+                    [1..=6] => crate::rejection::approximated("Word animated text effect", ()),
+                    _ => return Err(unsupported("invalid Word text effect")),
+                }
+                return Ok(true);
+            }
             0x0868 | 0x0802 => {
                 // ToggleOperand (MS-DOC 2.9.327), relative to the style value.
                 if operand.len() != 1 {
@@ -663,22 +705,9 @@ impl Properties {
                     return Err(unsupported("invalid Word character Brc80 type"));
                 }
                 super::border::Border::read(bytes, old)?;
-                let size = bytes.len();
-                if u32_at(bytes, size - 4)? != u32::MAX {
-                    // Brc80/Brc: brcType is byte 1 / 5; byte 3 / 6 holds
-                    // dptSpace (5 bits), fShadow (0x20) and fFrame (0x40).
-                    let kind = bytes[if old { 1 } else { 5 }];
-                    let flags = bytes[if old { 3 } else { 6 }];
-                    // The DOCX run-border model has no shadow. fFrame only
-                    // reverses a border's appearance across its width
-                    // (MS-DOC 2.9.16/17), which is invisible for symmetric
-                    // single, double, triple and dash/dot strokes.
-                    if flags & 0x20 != 0
-                        || (flags & 0x40 != 0 && !matches!(kind, 0 | 1 | 3 | 5..=10 | 22))
-                    {
-                        return Ok(false);
-                    }
-                }
+                // fShadow and fFrame travel in the border's CT_Border facts
+                // (`direct_typography`), as w:bdr's w:shadow and w:frame do in
+                // the DOCX reader.
                 let mut raw = [0; 8];
                 raw[..bytes.len()].copy_from_slice(bytes);
                 self.direct_only.border = Some((old, raw));
@@ -958,6 +987,11 @@ fn colorref(operand: &[u8]) -> Result<String, String> {
 /// accidentally enter the character interpreter; unsupported entries warn.
 pub fn prm0(prm: u16) -> Option<[u8; 3]> {
     let code: u16 = match (prm >> 1) & 127 {
+        // MS-DOC 2.9.215 Prm0: sprmCFRMarkIns and the text effects.
+        0x42 => 0x0801,
+        0x4e => 0x0858,
+        0x4f => 0x2859,
+        0x74 => 0x0854,
         0x53 => 0x2a33,
         0x55 => 0x0835,
         0x56 => 0x0836,
@@ -1152,6 +1186,21 @@ mod tests {
         assert!(base.clone().apply(0x6887, &[0, 0, 0, 0x80], &base).is_err());
         assert!(base.clone().apply(0x6887, &[0, 0, 0], &base).is_err());
         assert!(base.clone().apply(0x4888, &[0], &base).is_err());
+    }
+
+    #[test]
+    fn prm0_reaches_insertion_and_text_effect_sprms() {
+        // MS-DOC 2.9.215: isprm in bits 1-7, val in bits 8-15.
+        assert_eq!(prm0((0x42 << 1) | (1 << 8)), Some([0x01, 0x08, 1]));
+        assert_eq!(prm0((0x4e << 1) | (1 << 8)), Some([0x58, 0x08, 1]));
+        assert_eq!(prm0((0x4f << 1) | (2 << 8)), Some([0x59, 0x28, 2]));
+        assert_eq!(prm0((0x74 << 1) | (1 << 8)), Some([0x54, 0x08, 1]));
+        // sprmCFRMarkDel stays outside the character subset.
+        assert_eq!(prm0((0x41 << 1) | (1 << 8)), None);
+        assert_eq!(
+            crate::doc::paragraph::prm0((0x7e << 1) | (1 << 8)),
+            Some([0x43, 0x24, 1])
+        );
     }
 
     #[test]
