@@ -22,7 +22,7 @@ import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, 
 import { optionFontSources } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from '../embedded-fonts';
 import { prepareServedFaceLines } from '../served-face-lines.js';
-import { documentRoutedFontFamilies } from '../layout/production-services.js';
+import { documentFontFaceFamilies } from '../layout/production-services.js';
 import { unchangedLeadingPageCount } from '../layout/unchanged-pages.js';
 import {
   documentLayoutRuntimeOf,
@@ -318,7 +318,7 @@ export async function loadDocxModelSource(
         let servedFaceLines: Awaited<ReturnType<typeof prepareServedFaceLines>>;
         try {
           servedFaceLines = await prepareServedFaceLines(
-            sourceFonts?.loaded, activeFontSet(), documentRoutedFontFamilies(doc._source), undefined, probe.signal,
+            sourceFonts?.loaded, activeFontSet(), documentFontFaceFamilies(doc._source), undefined, probe.signal,
           );
         } finally {
           signal?.removeEventListener('abort', onLoadAbort);

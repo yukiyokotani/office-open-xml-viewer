@@ -5311,6 +5311,10 @@ fn find_internal_rel_target_by_types(
 /// built for the font repeats its alternates, so an unbounded list would let
 /// one font-table entry multiply the work of each list.
 const MAX_FONT_ALT_NAMES: usize = 8;
+/// Resource bound on one retained alternate name, in UTF-8 bytes; a longer
+/// name is skipped. A font family name is at most 31 UTF-16 code units in
+/// the font table of a Word binary file and in a GDI LOGFONT.
+const MAX_FONT_ALT_NAME_BYTES: usize = 128;
 
 #[allow(clippy::type_complexity)]
 fn parse_font_table(
@@ -5498,14 +5502,22 @@ fn parse_font_table(
         // lower-cased name in document order, also when the first
         // declaration has no alternates. At most MAX_FONT_ALT_NAMES are
         // kept: every family list of the font repeats them.
-        if alternate_owners.insert(name.to_lowercase()) {
-            let mut seen: HashSet<&str> = HashSet::new();
+        // Ownership, the primary name and repeats are compared by the
+        // renderer's key (trimmed, lower-cased); the first authored
+        // spelling is emitted.
+        let key = name.trim().to_lowercase();
+        if alternate_owners.insert(key.clone()) {
+            let mut seen: HashSet<String> = HashSet::new();
             let mut names: Vec<String> = Vec::new();
             for alternate_name in alternate_names {
                 if names.len() == MAX_FONT_ALT_NAMES {
                     break;
                 }
-                if alternate_name != name && seen.insert(alternate_name.as_str()) {
+                if alternate_name.len() > MAX_FONT_ALT_NAME_BYTES {
+                    continue;
+                }
+                let alternate_key = alternate_name.trim().to_lowercase();
+                if alternate_key != key && seen.insert(alternate_key) {
                     names.push(alternate_name.clone());
                 }
             }
@@ -5619,8 +5631,12 @@ mod font_table_tests {
                  <w:font w:name="PRIMARY A">
                    <w:altName w:val="Ignored"/>
                  </w:font>
+                 <w:font w:name=" Primary B "/>
                  <w:font w:name="primary b">
                    <w:altName w:val="Ignored"/>
+                 </w:font>
+                 <w:font w:name="Primary D">
+                   <w:altName w:val="Absent,ABSENT,primary d,Kept"/>
                  </w:font>
                  <w:font w:name="Primary C">
                    <w:altName w:val="1,2,3,4,5,6,7,8,9,10"/>
@@ -5638,8 +5654,9 @@ mod font_table_tests {
         // also when it declares none; the list is bounded.
         assert_eq!(
             alternates.keys().collect::<Vec<_>>(),
-            ["Primary A", "Primary C"]
+            ["Primary A", "Primary C", "Primary D"]
         );
+        assert_eq!(alternates["Primary D"], ["Absent", "Kept"]);
         assert_eq!(alternates["Primary C"].len(), MAX_FONT_ALT_NAMES);
     }
 

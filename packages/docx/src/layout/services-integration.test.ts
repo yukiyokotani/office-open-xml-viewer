@@ -1,5 +1,5 @@
 import { compatProfile } from '../test-support/compat-environment.test-support.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { sourceFontLayoutOptions } from '../testing/font-sources.js';
 import { servedFontLineMetrics } from '../served-font-metrics.js';
 import {
@@ -1074,6 +1074,26 @@ describe('production layout service integration', () => {
       // A substitute declared for an alternate serves a family with nothing else.
       expect(font(services(doc, ['Review Stand In'], [], [['Review Later', 'Review Stand In']])))
         .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
+    });
+
+    it('finds an earlier alternate served only by a loaded application face', () => {
+      const appFace = { family: 'Review Absent', status: 'loaded', weight: '400', style: 'normal' } as FontFace;
+      vi.stubGlobal('document', { fonts: [appFace] });
+      onTestFinished(() => { vi.unstubAllGlobals(); });
+      const service = createLayoutServices(doc, {
+        measureContext: measureContext(),
+        sourceFonts: {
+          names: ['Review Served'],
+          loaded: {
+            faces: [face('Review Served')],
+            substitutions: new Map(),
+            regularAliases: new Map(),
+            families: new Map([['review served', 'ooxml-font-source-test-0']]),
+          },
+          lineMetrics: servedFontLineMetrics,
+        },
+      });
+      expect(font(service)).toMatchObject({ source: 'css', resolvedFamily: 'Review Absent' });
     });
 
     it('registers no alternate for a name with a script-scoped substitution', () => {

@@ -173,6 +173,17 @@ export function documentRoutedFontFamilies(source: LayoutSourceStore): string[] 
   ])];
 }
 
+/** The routed families and their §17.8.3.1 alternate names: every name an
+ * application face can serve this document under. An alternate's application
+ * face is snapshotted and measured like a routed family's, so the first
+ * alternate with a face is the one found, whenever its face loaded. */
+export function documentFontFaceFamilies(source: LayoutSourceStore): string[] {
+  const routed = documentRoutedFontFamilies(source);
+  const altNames = source.fonts.familyAltNames;
+  if (!altNames) return routed;
+  return [...new Set([...routed, ...routed.flatMap((family) => fontFamilyAlternates(altNames, family))])];
+}
+
 /** The production text service alone: font inventory, resolver and Canvas
  * measurer. Native route enumeration resolves through this same service, so
  * the routes it measures are exactly the routes layout requests. */
@@ -310,7 +321,7 @@ export function createProductionTextLayoutService(
   // tuples at service creation so line layout uses Canvas's own line box rather
   // than the pinned reference for a different version of the same family.
   // A face loaded after this snapshot needs a new layout service/pagination.
-  const requestedNames = new Set(routedFontFamilies.map(normalizedFaceFamily));
+  const requestedNames = new Set(documentFontFaceFamilies(source).map(normalizedFaceFamily));
   // Any loaded application face declaring an authored family shadows the
   // system family for every tuple, whatever its descriptors (oblique, weight
   // 950...), even ones the exact-tuple inventory below cannot represent.
