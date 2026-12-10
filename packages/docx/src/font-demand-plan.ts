@@ -217,9 +217,11 @@ export function docxFontDemandCandidates(
 
 /** The family part of one document's font demand. */
 export interface DocxFontFamilyPlan {
-  /** Authored families not proven installed, in demand order, then the
-   * §17.8.3.1 alternate names of those families. */
+  /** Authored families not proven installed, in demand order. */
   readonly families: readonly string[];
+  /** The §17.8.3.1 alternate names of those families still worth locating:
+   * authored names, demanded after everything else. */
+  readonly alternateFamilies: readonly string[];
   /** Library script fallback families. */
   readonly fallbackFamilies: readonly string[];
   /** See {@link DocxFontDemandCandidates.substituteScripts}. */
@@ -260,10 +262,11 @@ export function docxFontFamilyPlan(
   // §17.8.3.1 alternates are demanded only while the lookup is open: for a
   // family that is not installed, up to its first installed alternate. They
   // are document-authored names, so a `fontResolver` sees them as authored
-  // families, not as library script fallbacks. A session admits families in
-  // demand order up to HARD_MAX_FONT_SOURCE_FAMILIES, authored before
-  // fallback; only as many alternates are demanded as leave room for every
-  // authored family and script fallback of this plan.
+  // families, not as library script fallbacks. A session admits families
+  // and their declarations in demand order, so the alternates are a second
+  // demand (font-source-load.ts) after every authored family and script
+  // fallback of this plan, and only as many as leave those room under
+  // HARD_MAX_FONT_SOURCE_FAMILIES.
   const demanded = new Set([...families, ...candidates.fallback].map((family) => fontFamilyKey(family)));
   const alternateFamilies: string[] = [];
   const room = Math.max(0, HARD_MAX_FONT_SOURCE_FAMILIES - demanded.size);
@@ -292,7 +295,8 @@ export function docxFontFamilyPlan(
     .filter((family) => installed(family) && substituted(family))
     .map((family) => family.trim().toLowerCase()))].sort();
   return Object.freeze({
-    families: Object.freeze([...families, ...alternateFamilies]),
+    families: Object.freeze(families),
+    alternateFamilies: Object.freeze(alternateFamilies),
     fallbackFamilies: Object.freeze([...candidates.fallback]),
     installedSubstituteFamilies: Object.freeze(installedSubstituteFamilies),
     substituteScripts: candidates.substituteScripts,

@@ -1152,7 +1152,7 @@ describe('production layout service integration', () => {
       expect(route).toMatch(/^"SERIF", /);
     });
 
-    it('builds one family list per name, whatever spellings the document uses', () => {
+    it('resolves every spelling of a name through its alternates', () => {
       const spellings = ['Review Primary', 'REVIEW PRIMARY', 'review primary'];
       const cased = {
         ...model({ fontFamilyClasses: Object.fromEntries(spellings.map((name) => [name, 'swiss'])) }),

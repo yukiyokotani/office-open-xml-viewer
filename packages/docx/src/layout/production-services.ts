@@ -400,13 +400,6 @@ export function createProductionTextLayoutService(
       }
     }
   }
-  // The resolver keys family lists by the lower-cased name and keeps the last
-  // spelling's list, so one list per name is built (each copies the family's
-  // alternate names).
-  const onePerName = (families: readonly string[]): string[] =>
-    [...new Map(families.map((family) => [family.trim().toLowerCase(), family])).values()];
-  const stackFamilies = onePerName(routedFontFamilies);
-  const regionalStackFamilies = onePerName([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]);
   // An explicitly directed request uses the same metric implementation as
   // ordinary acquisition, but only a context exposing Canvas direction opts in.
   // Unknown structural/custom contexts retain their ordinary contract.
@@ -542,7 +535,7 @@ export function createProductionTextLayoutService(
       shadowedFamilies: [...shadowedFamilies],
       regionalFamilyLists: Object.fromEntries((['sc', 'tc', 'hk', 'jp', 'kr'] as const).map(region => [
         region,
-        Object.fromEntries(regionalStackFamilies
+        Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
           .map(family => [family, normalizeFontFamilyStack(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
             source.fontFamilyCharsets, source.fonts.familyPanoses, source.fonts.familyAltNames,
@@ -551,7 +544,7 @@ export function createProductionTextLayoutService(
       scriptScopedFamilies,
       nativeRouteMetrics: options.nativeRouteMetrics,
       ...(options.sourceFonts ? { servedFamilies: options.sourceFonts.loaded.families } : {}),
-      nativeFamilyLists: Object.fromEntries(stackFamilies.map((family) => [
+      nativeFamilyLists: Object.fromEntries(routedFontFamilies.map((family) => [
         family,
         normalizeFontFamilyStack(
           family,

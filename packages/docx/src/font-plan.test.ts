@@ -273,11 +273,12 @@ it('probes and demands the w:altName names of rendered families only (§17.8.3.1
   const plan = (installed: string[]) =>
     docxFontFamilyPlan(doc, GOOGLE, undefined, { installed, presenceChecked: all });
   // Alternates are authored names: they follow the document's families, each once.
-  expect(plan([]).families).toEqual(['Primary Face', 'Plain Face', 'Second Name', 'Third Name']);
+  expect(plan([]).families).toEqual(['Primary Face', 'Plain Face']);
+  expect(plan([]).alternateFamilies).toEqual(['Second Name', 'Third Name']);
   // An installed family needs no alternate; an installed alternate ends the lookup.
-  expect(plan(['primary face']).families).toEqual(['Plain Face']);
-  expect(plan(['second name']).families).toEqual(['Primary Face', 'Plain Face']);
-  expect(plan(['third name']).families).toEqual(['Primary Face', 'Plain Face', 'Second Name']);
+  expect(plan(['primary face']).alternateFamilies).toEqual([]);
+  expect(plan(['second name']).alternateFamilies).toEqual([]);
+  expect(plan(['third name']).alternateFamilies).toEqual(['Second Name']);
 });
 
 it('demands only the alternates that leave room for every authored family and script fallback', () => {
@@ -290,9 +291,9 @@ it('demands only the alternates that leave room for every authored family and sc
     faces.map((family, index) => [family, Array.from({ length: 8 }, (_, alt) => `Alternate ${index} ${alt}`)]),
   );
   const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, {});
-  expect(plan.families.slice(0, 60)).toEqual(faces);
+  expect(plan.families).toEqual(faces);
   expect(plan.fallbackFamilies.length).toBeGreaterThan(0);
-  expect(plan.families.length + plan.fallbackFamilies.length).toBe(256);
+  expect(plan.families.length + plan.fallbackFamilies.length + plan.alternateFamilies.length).toBe(256);
 });
 
 it('probes the alternates the load did not check, and none for a face only a chart names', async () => {

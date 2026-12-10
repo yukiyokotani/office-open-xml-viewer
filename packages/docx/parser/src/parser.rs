@@ -5317,9 +5317,9 @@ const MAX_FONT_ALT_NAMES: usize = 8;
 const MAX_FONT_ALT_NAME_BYTES: usize = 128;
 
 /// The renderer's font name key: lower-cased after ECMAScript
-/// `String.prototype.trim`, which also removes U+FEFF.
+/// `String.prototype.trim`, which removes U+FEFF and keeps U+0085.
 fn font_name_key(name: &str) -> String {
-    name.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+    name.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
         .to_lowercase()
 }
 
