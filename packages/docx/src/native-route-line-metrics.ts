@@ -187,16 +187,22 @@ const probeOf = (code: string): string => {
 export function docxNativeRouteRequests(
   doc: DocxDocumentModel,
   text: Pick<TextLayoutService, 'resolve'>,
+  // A second resolver for the families `applies` names, whose lists differ
+  // by an outcome enumeration cannot know (layout-runtime.ts
+  // nativeRouteLineRequests): both lists are requested in this one walk.
+  variant?: { readonly text: Pick<TextLayoutService, 'resolve'>; readonly applies: (family: string) => boolean },
 ): NativeRouteLineRequest[] {
   const requests = new Map<string, NativeRouteLineRequest>();
   const visited = new Set<string>();
   const request = (name: string, weight: number, style: 'italic' | 'normal',
     eastAsiaLanguage: string | undefined, slot: 'ascii' | 'eastAsia' | 'complexScript', probe: string) => {
     const fonts = { ascii: name, highAnsi: name, eastAsia: name, complexScript: name };
-    const resolved = text.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
-    if (resolved.source !== 'native') return;
-    const entry = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
-    requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
+    for (const service of variant?.applies(name) ? [text, variant.text] : [text]) {
+      const resolved = service.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
+      if (resolved.source !== 'native') continue;
+      const entry = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
+      requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
+    }
   };
   const visit = (
     family: string | null | undefined, bold: boolean, italic: boolean,
