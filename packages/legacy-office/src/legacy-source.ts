@@ -90,9 +90,12 @@ export function createLegacySource<T extends ModelSourceTarget>(
     target,
     claim(bytes: Uint8Array): boolean {
       const stored = cfbDirectoryNames(bytes);
-      // Encrypted packages stay on the OOXML path, whose sniffer reports
-      // them: its decision is kept as it stands.
-      if (!stored || cfbFamily(foldedNames(stored)) !== family || cfbIsEncrypted(bytes)) return false;
+      if (!stored) return false;
+      const names = foldedNames(stored);
+      // Encrypted packages stay on the OOXML path, which reports them: an
+      // EncryptionInfo root stream in any case, or wherever the OOXML
+      // sniffer finds one.
+      if (cfbFamily(names) !== family || names.has('ENCRYPTIONINFO') || cfbIsEncrypted(bytes)) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

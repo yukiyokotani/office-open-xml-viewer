@@ -187,14 +187,14 @@ const NOSTREAM = 0xffffffff;
  * Names of the streams that are direct children of the root storage: the
  * entries of the red-black tree under the root entry's child ID ([MS-CFB]
  * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
- * stream inside an embedded object's storage is among them. The tree is
- * trusted only whole: null when the directory chain is broken (cycle,
- * unreadable FAT link, terminator other than ENDOFCHAIN, longer than
- * {@link MAX_CHAIN_SECTORS}), entry 0 is not a root storage without
- * siblings, a stream entry read has a child, or a link of the
- * root's tree is neither NOSTREAM nor an unvisited entry within the
- * {@link MAX_DIR_ENTRIES} read (so a cycle, a dangling ID or an entry past
- * the cap never hides a sibling).
+ * stream inside an embedded object's storage is among them. Entry IDs resolve
+ * through the directory's sectors, bounded by {@link MAX_CHAIN_SECTORS}
+ * rather than an entry count, so unused slots never hide a root child. The
+ * tree is trusted only whole: null when the directory chain is broken (cycle,
+ * unreadable FAT link, terminator other than ENDOFCHAIN, longer than the
+ * sector budget), a stream entry has a child, entry 0 is not a root storage
+ * without siblings, or a link of the root's tree is neither NOSTREAM nor an
+ * unvisited entry of the directory.
  */
 export function enumerateRootChildNames(
   view: DataView,
@@ -206,35 +206,31 @@ export function enumerateRootChildNames(
   if (!isRegularSector(firstDirSector)) return null;
   const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
   if (entriesPerSector < 1) return null;
-  const offsets: number[] = [];
+  const sectorOffsets: number[] = [];
   const visitedSectors = new Set<number>();
   let sector = firstDirSector;
-  let steps = 0;
-  // The directory chain must be whole: a cycle, an unreadable FAT link or a
-  // terminator other than ENDOFCHAIN is a corrupt directory. Reading stops
-  // early only at the entry cap, past which every link is out of range.
-  // Past the entry cap the chain is still followed, within the sector
-  // budget, so a corrupt tail is not mistaken for an ending; a chain longer
-  // than the budget is declined.
   while (sector !== ENDOFCHAIN) {
     if (!isRegularSector(sector) || visitedSectors.has(sector)) return null;
-    if (steps++ >= MAX_CHAIN_SECTORS) return null;
+    if (sectorOffsets.length >= MAX_CHAIN_SECTORS) return null;
     visitedSectors.add(sector);
     const sectorOffset = fileOffsetOfSector(sector, sectorSize);
     if (sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
-    for (let i = 0; i < entriesPerSector && offsets.length < MAX_DIR_ENTRIES; i++) {
+    for (let i = 0; i < entriesPerSector; i++) {
       const entry = sectorOffset + i * DIR_ENTRY_SIZE;
       // A stream has no children (§2.6.1), wherever it sits.
       if (view.getUint8(entry + 0x42) === 2 && view.getUint32(entry + 0x4c, true) !== NOSTREAM) return null;
-      offsets.push(entry);
     }
+    sectorOffsets.push(sectorOffset);
     const next = nextCfbFatSector(view, totalLen, sectorSize, fatSectors, sector);
     if (next === null) return null;
     sector = next;
   }
+  const entryCount = sectorOffsets.length * entriesPerSector;
+  const offsetOf = (id: number): number =>
+    sectorOffsets[Math.floor(id / entriesPerSector)] + (id % entriesPerSector) * DIR_ENTRY_SIZE;
   // The root entry is entry 0, a root storage without siblings (§2.6.2).
-  if (offsets.length === 0) return null;
-  const root = offsets[0];
+  if (entryCount === 0) return null;
+  const root = offsetOf(0);
   if (view.getUint8(root + 0x42) !== 5
     || view.getUint32(root + 0x44, true) !== NOSTREAM
     || view.getUint32(root + 0x48, true) !== NOSTREAM) return null;
@@ -244,9 +240,9 @@ export function enumerateRootChildNames(
   while (pending.length > 0) {
     const id = pending.pop()!;
     if (id === NOSTREAM) continue;
-    if (id === 0 || id >= offsets.length || seen.has(id)) return null;
+    if (id === 0 || id >= entryCount || seen.has(id)) return null;
     seen.add(id);
-    const entry = offsets[id];
+    const entry = offsetOf(id);
     const type = view.getUint8(entry + 0x42);
     // A storage's children are its own and are not walked.
     if (type !== 1 && type !== 2) return null;

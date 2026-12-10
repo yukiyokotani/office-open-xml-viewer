@@ -358,8 +358,8 @@ describe('cfbDirectoryNames', () => {
   });
 
   // Version 4: 32 entries per 4096-byte sector, one FAT sector maps 1024.
-  // 4097 entries fill 129 directory sectors; ID 4096 lies past the entry cap.
-  const capped = () => {
+  // 4097 entries fill 129 directory sectors, more than MAX_DIR_ENTRIES.
+  const large = () => {
     const names = ['Root Entry', 'WordDocument', ...Array.from({ length: 4094 }, (_, i) => `s${i}`), 'Workbook'];
     const buffer = buildCfbFixture(names, { majorVersion: 4 });
     const view = new DataView(buffer);
@@ -368,17 +368,19 @@ describe('cfbDirectoryNames', () => {
     return { buffer, view, entry };
   };
 
-  it('reads up to the entry cap and trusts no link past it', () => {
-    const { buffer, view, entry } = capped();
+  it('resolves a root child at any directory ID', () => {
+    const { buffer, view, entry } = large();
     expect([...(cfbDirectoryNames(new Uint8Array(buffer)) ?? [])]).toEqual(['WordDocument']);
     view.setUint32(entry(1) + 0x48, 4096, true);
+    expect([...(cfbDirectoryNames(new Uint8Array(buffer)) ?? [])].sort()).toEqual(['WordDocument', 'Workbook']);
+    view.setUint32(entry(1) + 0x48, 4097, true); // past the last entry
     expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
   });
 
-  it('follows the directory chain past the entry cap', () => {
+  it('follows the directory chain to its end', () => {
     // FAT sector 0 entry 129 holds the last directory sector's successor.
     for (const next of [129, 0xffffffff]) {
-      const { buffer, view } = capped();
+      const { buffer, view } = large();
       view.setUint32(4096 + 129 * 4, next, true);
       expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
     }
