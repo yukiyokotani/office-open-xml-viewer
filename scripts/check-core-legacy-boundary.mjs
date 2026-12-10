@@ -301,6 +301,8 @@ export const ALLOWED_COMPUTED_IMPORTS = new Map([
   // Local benchmark CLIs load the caller-specified build they are measuring.
   ['packages/node/src/bench-handle.mjs', ['jsPath']],
   ['packages/node/src/bench-parse.mjs', ['resolve(HERE, relJs)']],
+  // The reload benchmark loads the dev or production entry it is timing.
+  ['tests/helpers/reload-bench.ts', ['probeEntry', 'entry']],
   // Tests load a selected fixture or module after setting up mocks. These
   // files are never package entries, but the allowance is still path/expression
   // specific so a new computed import is reviewed.

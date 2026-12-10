@@ -648,10 +648,10 @@ async function editedPage(
   page: Page, origin: string, entry: string, mode: 'main' | 'worker', fonts: boolean,
 ): Promise<number | undefined> {
   await page.goto(`${origin}/reload-bench-probe.html`);
-  const pages = await page.evaluate(async ({ entry, mode, fonts, token }) => {
-    if (entry.startsWith('/')) await import('/@vite/env');
+  const pages = await page.evaluate(async ({ probeEntry, mode, fonts, token }) => {
+    if (probeEntry.startsWith('/')) await import('/@vite/env');
     // A failed import names the URL, which can hold the checkout path.
-    const lib = await import(entry).catch(() => { throw new Error('cannot load the viewer entry (with RELOAD_BENCH_DIST=1, run `vite build` first)'); });
+    const lib = await import(probeEntry).catch(() => { throw new Error('cannot load the viewer entry (with RELOAD_BENCH_DIST=1, run `vite build` first)'); });
     const viewer = new lib.DocxViewer(document.getElementById('canvas'), {
       mode, ...(fonts ? { fonts: [lib.googleFonts()] } : {}),
     });
@@ -662,7 +662,7 @@ async function editedPage(
     } finally {
       viewer.destroy();
     }
-  }, { entry, mode, fonts, token: DOCX_EDIT_TOKEN });
+  }, { probeEntry: entry, mode, fonts, token: DOCX_EDIT_TOKEN });
   // A run repeated on later pages (a repeated table header row) is first
   // shown on the lowest page.
   return pages.length ? Math.min(...pages) : undefined;
