@@ -150,8 +150,11 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
     for (const other of others) {
       expect(source.claim(cfb(...streams[0], ...other.streams[0].map(dotless)))).toBe(false);
     }
-    // An IRM package has an EncryptedPackage and no EncryptionInfo.
+    // An IRM package has an EncryptedPackage and no EncryptionInfo, at the
+    // root only, and stays on the OOXML path before any size gate.
     expect(source.claim(cfb('encryptedpackage', ...streams[0].map(upper)))).toBe(false);
+    expect(create({ maxInputBytes: 1 }).claim(cfb('EncryptedPackage', ...streams[0]))).toBe(false);
+    expect(source.claim(embedded(streams[0][0], 'EncryptedPackage'))).toBe(true);
     // A vendor stream merely named like EncryptionInfo does not veto.
     expect(source.claim(cfb('encryptioninfo', ...streams[0]))).toBe(true);
     expect(source.claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
