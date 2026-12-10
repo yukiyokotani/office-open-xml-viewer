@@ -313,9 +313,10 @@ describe('cfbDirectoryNames', () => {
     return { buffer, view, entry };
   };
 
-  it('holds only the names the caller keeps', () => {
-    const bytes = new Uint8Array(buildCfbFixture(['Root Entry', 'WordDocument', 'Data', '1Table']));
-    expect([...(cfbDirectoryNames(bytes, (name) => name === 'Data') ?? [])]).toEqual(['Data']);
+  it('holds only the keys the caller maps names to', () => {
+    const bytes = new Uint8Array(buildCfbFixture(['Root Entry', 'WordDocument', 'Data', 'DATA', '1Table']));
+    const key = (name: string) => (name.toUpperCase() === 'DATA' ? 'DATA' : null);
+    expect([...(cfbDirectoryNames(bytes, key) ?? [])]).toEqual(['DATA']);
   });
 
   it('leaves out the streams of an embedded storage ([MS-CFB] 2.6.4)', () => {

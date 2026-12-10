@@ -7,9 +7,10 @@ const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
  * Format-neutral [MS-CFB] names of the streams directly under the root
  * storage (§2.6.4), for a model source that classifies compound files by
  * their top-level streams: a storage, or a stream inside an embedded
- * object's storage, is not among them, and only those `keep` accepts (all
- * by default), so a caller holds just the names it routes on. Names keep
- * their stored case;
+ * object's storage, is not among them. Each name is mapped through `key`
+ * (identity by default; null drops it), so a caller can hold just the few
+ * names it routes on, already normalised. Unmapped names keep their stored
+ * case;
  * [MS-CFB] compares them case-insensitively, so callers fold case. It reuses
  * core's own CFB FAT walker (the one behind the encryption and container
  * sniffer) and names no stream; this separate entry leaves the ordinary OOXML
@@ -19,7 +20,7 @@ const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
  */
 export function cfbDirectoryNames(
   bytes: Uint8Array,
-  keep?: (name: string) => boolean,
+  key?: (name: string) => string | null,
 ): ReadonlySet<string> | null {
   if (bytes.length < 512) return null;
   for (let i = 0; i < CFB_SIGNATURE.length; i++) {
@@ -37,7 +38,7 @@ export function cfbDirectoryNames(
   });
   if (fatSectors === null) return new Set();
   return enumerateRootChildNames(
-    view, bytes.length, sectorSize, view.getUint32(0x30, true), fatSectors, keep,
+    view, bytes.length, sectorSize, view.getUint32(0x30, true), fatSectors, key,
   ) ?? new Set();
 }
 

@@ -184,8 +184,9 @@ const ENDOFCHAIN = 0xfffffffe;
 const NOSTREAM = 0xffffffff;
 
 /**
- * Names of the streams that are direct children of the root storage (only
- * those `keep` accepts, so a caller holds just the names it routes on): the
+ * Names of the streams that are direct children of the root storage, each
+ * mapped through `key` (identity by default; null drops it), so a caller
+ * holds just the few names it routes on: the
  * entries of the red-black tree under the root entry's child ID ([MS-CFB]
  * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
  * stream inside an embedded object's storage is among them. Entry IDs resolve
@@ -202,7 +203,7 @@ export function enumerateRootChildNames(
   sectorSize: number,
   firstDirSector: number,
   fatSectors: number[],
-  keep: (name: string) => boolean = () => true,
+  key: (name: string) => string | null = (name) => name,
 ): Set<string> | null {
   if (!isRegularSector(firstDirSector)) return null;
   const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
@@ -254,7 +255,10 @@ export function enumerateRootChildNames(
     // A storage's children are its own and are not walked.
     if (type !== 1 && type !== 2) return null;
     const name = readEntryName(view, entry);
-    if (type === 2 && name && keep(name)) names.add(name);
+    if (type === 2 && name) {
+      const kept = key(name);
+      if (kept !== null) names.add(kept);
+    }
     pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
   }
   return names;

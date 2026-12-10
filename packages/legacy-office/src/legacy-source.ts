@@ -47,9 +47,8 @@ const TARGETS: Readonly<Record<LegacyFamily, ModelSourceTarget>> = {
  * ([MS-PPT] 2.1.1), among the root storage's streams only (a stream inside
  * an embedded object's storage belongs to that object). [MS-CFB] 2.6.4
  * compares names case-insensitively, and writers other than Office store
- * them in other cases (`WORKBOOK`, `worddocument`); these names are ASCII,
- * so ASCII case folding is exact. A root carrying more than one family is
- * ambiguous and is not claimed.
+ * them in other cases (`WORKBOOK`, `worddocument`). A root carrying more
+ * than one family is ambiguous and is not claimed.
  */
 function cfbFamily(names: ReadonlySet<string>): LegacyFamily | null {
   const families: LegacyFamily[] = [];
@@ -59,10 +58,6 @@ function cfbFamily(names: ReadonlySet<string>): LegacyFamily | null {
   return families.length === 1 ? families[0] as LegacyFamily : null;
 }
 
-/** A name with ASCII letters upper-cased: the native reader resolves the
- *  family streams this way, so a claim matches exactly what it will open. */
-const asciiUpper = (name: string): string => name.replace(/[a-z]/gu, (c) => c.toUpperCase());
-
 /** A name with each character upper-cased by its simple (one-character)
  *  mapping, [MS-CFB] 2.6.4's comparison, so `ı` (U+0131) matches `I`. */
 const simpleUpper = (name: string): string => [...name].map((c) => {
@@ -70,13 +65,17 @@ const simpleUpper = (name: string): string => [...name].map((c) => {
   return [...upper].length === 1 ? upper : c;
 }).join('');
 
-const FAMILY_STREAMS = new Set(['WORDDOCUMENT', 'WORKBOOK', 'BOOK', 'POWERPOINT DOCUMENT']);
-const ENCRYPTION_STREAMS = new Set(['ENCRYPTIONINFO', 'ENCRYPTEDPACKAGE']);
+const ROUTING_STREAMS = new Set([
+  'WORDDOCUMENT', 'WORKBOOK', 'BOOK', 'POWERPOINT DOCUMENT', 'ENCRYPTIONINFO', 'ENCRYPTEDPACKAGE',
+]);
 
-/** The root streams a claim routes on: family streams and the two streams
- *  of an [MS-OFFCRYPTO] encrypted package. */
-const routingName = (name: string): boolean =>
-  FAMILY_STREAMS.has(asciiUpper(name)) || ENCRYPTION_STREAMS.has(simpleUpper(name));
+/** The root streams a claim routes on, compared by [MS-CFB] 2.6.4: the
+ *  family streams and the two streams of an [MS-OFFCRYPTO] encrypted
+ *  package. At most these six keys are held, whatever the directory holds. */
+const routingKey = (name: string): string | null => {
+  const upper = simpleUpper(name);
+  return ROUTING_STREAMS.has(upper) ? upper : null;
+};
 
 export function createLegacySource<T extends ModelSourceTarget>(
   family: LegacyFamily,
@@ -103,14 +102,12 @@ export function createLegacySource<T extends ModelSourceTarget>(
   return Object.freeze({
     target,
     claim(bytes: Uint8Array): boolean {
-      const stored = cfbDirectoryNames(bytes, routingName);
-      if (!stored) return false;
-      if (cfbFamily(new Set([...stored].map(asciiUpper))) !== family) return false;
+      const names = cfbDirectoryNames(bytes, routingKey);
+      if (!names || cfbFamily(names) !== family) return false;
       // Encrypted packages stay on the OOXML path, which reports them: root
       // EncryptionInfo and EncryptedPackage streams in any case, or wherever
       // the OOXML sniffer finds its marker.
-      const encryption = new Set([...stored].map(simpleUpper));
-      if ([...ENCRYPTION_STREAMS].every((name) => encryption.has(name)) || cfbIsEncrypted(bytes)) return false;
+      if ((names.has('ENCRYPTIONINFO') && names.has('ENCRYPTEDPACKAGE')) || cfbIsEncrypted(bytes)) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }
