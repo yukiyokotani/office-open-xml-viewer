@@ -55,7 +55,7 @@ const body = (vert: string, text = 'AB'): ShapeText => ({
   paragraphs: [{ align: 'l', runs: [{ type: 'text', text, size: 18, bold: false, italic: false, fontFace: 'Arial' }] }],
 });
 
-describe('DrawingML vertical shape text (vert, vert270, eaVert)', () => {
+describe('DrawingML vertical shape text (vert, vert270, eaVert, mongolianVert)', () => {
   it('vert turns the body 90 degrees clockwise: the first line runs down the right edge', () => {
     const { ctx, calls } = record();
     drawShapeText(ctx, body('vert'), 100, 300, 1);
@@ -143,6 +143,54 @@ describe('DrawingML vertical shape text (vert, vert270, eaVert)', () => {
     expect(ea.calls[0].baseline).toBe('alphabetic');
     // alphabetic − middle ascent = 14 − 8 = 6 px below the middle line.
     expect(ea.calls[0].cross - horz.calls[0].cross).toBeCloseTo(6, 6);
+  });
+
+  const twoLines = (vert: string): ShapeText => {
+    const text = body(vert, '縦A');
+    text.paragraphs.push({ align: 'l', runs: [{ type: 'text', text: '二B', size: 18, bold: false, italic: false, fontFace: 'Arial' }] });
+    return text;
+  };
+  const column = (calls: { text: string; x: number }[], first: string) => calls.find((c) => c.text === first)!.x;
+
+  it('mongolianVert places eaVert lines left to right: each line takes the mirrored line slot', () => {
+    const ea = record();
+    drawShapeText(ea.ctx, twoLines('eaVert'), 100, 300, 1);
+    const mongolian = record();
+    drawShapeText(mongolian.ctx, twoLines('mongolianVert'), 100, 300, 1);
+    // Glyphs keep eaVert's orientation and order down the column.
+    expect(mongolian.calls.map((c) => [c.text, c.angle])).toEqual(ea.calls.map((c) => [c.text, c.angle]));
+    // eaVert: first line at the right; mongolianVert: first line at the left.
+    expect(column(ea.calls, '縦')).toBeGreaterThan(column(ea.calls, '二'));
+    expect(column(mongolian.calls, '縦')).toBeLessThan(column(mongolian.calls, '二'));
+    // Each line box is eaVert's reflected across the box while the glyph keeps
+    // its place inside the line box, so the two origins of a line sum to the
+    // same value for every line (equal line heights).
+    const sum = (first: string) => column(mongolian.calls, first) + column(ea.calls, first);
+    expect(sum('縦')).toBeCloseTo(sum('二'), 6);
+    for (const [i, call] of mongolian.calls.entries()) expect(call.y).toBeCloseTo(ea.calls[i].y, 6);
+  });
+
+  it('mongolianVert anchors t at the left inset and b at the right inset', () => {
+    const top = record();
+    drawShapeText(top.ctx, body('mongolianVert', '縦'), 100, 300, 1);
+    const ea = record();
+    drawShapeText(ea.ctx, body('eaVert', '縦'), 100, 300, 1);
+    const bottom = record();
+    drawShapeText(bottom.ctx, { ...body('mongolianVert', '縦'), anchor: 'b' }, 100, 300, 1);
+    expect(top.calls[0].x).toBeLessThan(50);
+    // The b-anchored line takes the slot eaVert's t-anchored line takes.
+    expect(bottom.calls[0].x).toBeCloseTo(ea.calls[0].x, 6);
+  });
+
+  it('mongolianVert keeps each inset on its physical side (Excel)', () => {
+    const plain = record();
+    drawShapeText(plain.ctx, body('mongolianVert', 'A'), 100, 300, 1);
+    const inset = record();
+    drawShapeText(inset.ctx, { ...body('mongolianVert', 'A'), lIns: 9525 * 20, tIns: 9525 * 10, rIns: 9525 * 30, bIns: 0 }, 100, 300, 1);
+    // Anchored at the physical left (lIns) and starting at the top (tIns);
+    // rIns lies on the far side.
+    expect(inset.calls[0].x - plain.calls[0].x).toBeCloseTo(20, 6);
+    expect(inset.calls[0].y - plain.calls[0].y).toBeCloseTo(10, 6);
   });
 
   it('horz is unchanged', () => {
