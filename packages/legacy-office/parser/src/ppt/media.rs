@@ -72,11 +72,11 @@ fn catalog_core<'a, T: CatalogEntry<'a>>(
             if result.is_some() || store_view.version != 15 {
                 return Err(unsupported("invalid PowerPoint image store"));
             }
-            let entries = store.children(backing, budget)?;
-            if entries.len() != usize::from(store_view.instance) {
-                return Err(unsupported("PowerPoint image store count mismatch"));
-            }
-            result = Some(entries);
+            // MS-ODRAW 2.2.20: rh.recInstance counts the BLIPs, and pib
+            // indices address them in record order. Some writers store a
+            // recInstance of 1 whatever the count; the store's own length
+            // frames its records exactly, so the records are the catalog.
+            result = Some(store.children(backing, budget)?);
         }
     }
     Ok(result.unwrap_or_default())
@@ -613,6 +613,24 @@ mod tests {
     }
 
     #[test]
+    fn image_store_entries_follow_its_framing_not_its_instance() {
+        let entries = [bse(4, 0, &[]), bse(4, 0, &[])].concat();
+        for instance in [0u16, 1, 2, 3] {
+            let store = record(0xf001, (instance << 4) | 0xf, &entries);
+            let dgg = record(0xf000, 0xf, &store);
+            let document = record(1035, 0xf, &dgg);
+            let catalog = catalog_spans(&document, &[spanned(&document, 0)], &mut 1000).unwrap();
+            assert_eq!(catalog.len(), 2, "{instance}");
+        }
+        // A store whose records overrun it still rejects.
+        let mut store = record(0xf001, 0x2f, &entries);
+        store[4] -= 1;
+        let dgg = record(0xf000, 0xf, &store);
+        let document = record(1035, 0xf, &dgg);
+        assert!(catalog_spans(&document, &[spanned(&document, 0)], &mut 1000).is_err());
+    }
+
+    #[test]
     fn external_hyperlink_id_resolves_to_its_utf16_target() {
         let atom = record(EX_HYPERLINK_ATOM, 0, &7u32.to_le_bytes());
         let url = "https://example.test/path";
@@ -867,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_validates_counts_and_does_not_scan_unrelated_containers() {
+    fn catalog_validates_groups_and_does_not_scan_unrelated_containers() {
         let blip = blip(&png(1, 1), false);
         let group = record(1035, 15, &record(0xf000, 15, &record(0xf001, 0x1f, &blip)));
         let mut document = vec![0xaa; 7];
@@ -890,8 +908,9 @@ mod tests {
             catalog_spans(&document, &spans, &mut 100).map(|entries| entries.len())
         };
         assert!(catalog(&[&group, &group]).is_err());
-        let bad = record(1035, 15, &record(0xf000, 15, &record(0xf001, 0x2f, &blip)));
-        assert!(catalog(&[&bad]).is_err());
+        // The store's framing, not its instance, gives the entries.
+        let counted = record(1035, 15, &record(0xf000, 15, &record(0xf001, 0x2f, &blip)));
+        assert_eq!(catalog(&[&counted]).unwrap(), 1);
         assert_eq!(catalog(&[&blip]).unwrap(), 0);
     }
 
