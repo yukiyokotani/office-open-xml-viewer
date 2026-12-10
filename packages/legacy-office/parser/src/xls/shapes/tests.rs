@@ -95,7 +95,14 @@ fn project(
     let styles = styles::Styles::parse(&records).unwrap();
     let mut budget = usize::MAX;
     leaf(flags)
-        .project(&records, &styles, defaults, shape, &mut budget)
+        .project(
+            &records,
+            &styles,
+            defaults,
+            shape,
+            &mut budget,
+            &mut MAX_ALTERNATIVE_WORK.clone(),
+        )
         .map(|leaf| leaf.map(|projected| projected.info))
 }
 
@@ -123,7 +130,14 @@ fn project_limited(
     budget: &mut usize,
 ) -> Result<Option<(xlsx_model::ShapeInfo, i32)>, String> {
     leaf(0xa00)
-        .project(records, styles, &excel_defaults(), shape, budget)
+        .project(
+            records,
+            styles,
+            &excel_defaults(),
+            shape,
+            budget,
+            &mut MAX_ALTERNATIVE_WORK.clone(),
+        )
         .map(|leaf| leaf.map(|projected| (projected.info, projected.rotation)))
 }
 
@@ -383,8 +397,7 @@ fn shape_facts_without_a_projection_still_reject() {
         "non-solid XLS shape lines",
     );
     reject(&[(0x0085, 1)], 1, 0xa00, "wrapping");
-    // Vertical text flow and rotated fonts.
-    reject(&[(0x0088, 2)], 1, 0xa00, "property 0x0088");
+    // Rotated fonts.
     reject(&[(0x0089, 1)], 1, 0xa00, "property 0x0089");
     reject(&[(0x0087, 0)], 1, 0xa00, "disagrees");
     reject(&[(0x033f, 0x0001_0001)], 1, 0xa00, "background");
@@ -472,10 +485,6 @@ fn shape_facts_without_a_projection_still_reject() {
             "XLS shape text linked to a formula is not projected"
         )]
     );
-    assert!(text_error(&workbook(0x0244, &compressed("2018"), 4, &[(0, 0)])).contains("justified"));
-    let mut rotated = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
-    rotated[TXO].1[2] = 3;
-    assert!(text_error(&rotated).contains("rotated XLS shape text"));
     assert!(text_error(&workbook(0x0224, &compressed("2018"), 4, &[(1, 0)])).contains("runs"));
     assert!(text_error(&workbook(0x0224, &compressed("20189"), 4, &[(0, 0)])).contains("longer"));
 }
@@ -495,6 +504,7 @@ fn shape_types_are_the_presets_office_converts_them_to() {
                 &excel_defaults(),
                 &shape,
                 &mut budget,
+                &mut MAX_ALTERNATIVE_WORK.clone(),
             )
             .unwrap()
             .unwrap()
@@ -902,6 +912,7 @@ fn picture_fills_wait_for_their_media() {
                 &excel_defaults(),
                 &shape,
                 &mut budget,
+                &mut MAX_ALTERNATIVE_WORK.clone(),
             )
             .unwrap()
             .unwrap()
@@ -1257,4 +1268,541 @@ fn open_freeform_paths_are_projected_only_without_a_shape_fill() {
         .unwrap();
     assert!(info.fill.is_none());
     assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths } if paths[0].stroke));
+}
+
+#[test]
+fn txo_rot_is_the_body_direction_excel_draws_whatever_the_flow() {
+    let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let vert = |flow: Option<u32>, rot: u8| {
+        let mut owned = owned.clone();
+        owned[TXO].1[2] = rot;
+        let mut properties = RECTANGLE.to_vec();
+        properties.extend(flow.map(|flow| (0x0088, flow)));
+        let shape = source(&owned, 1, &properties);
+        project(&owned, &excel_defaults(), &shape, 0xa00)
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("shape text")
+            .vert
+    };
+    take_best_effort();
+    // Excel 16.0 controls: no flow and every MSOTXFL value draw by rot.
+    for flow in [
+        None,
+        Some(0),
+        Some(1),
+        Some(2),
+        Some(3),
+        Some(4),
+        Some(5),
+        Some(6),
+    ] {
+        for (rot, expected) in [
+            (0, "horz"),
+            (1, "wordArtVertRtl"),
+            (2, "vert270"),
+            (3, "vert"),
+        ] {
+            assert_eq!(vert(flow, rot), expected, "flow {flow:?} rot {rot}");
+        }
+    }
+    assert!(take_best_effort().is_empty());
+    assert_eq!(vert(None, 4), "horz");
+    assert_eq!(
+        take_best_effort(),
+        [(BestEffort::IgnoredValue, "XLS TxO orientation outside rot")]
+    );
+}
+
+/// An alternative DrawingML package as Excel stores it in metroBlob.
+fn alternative(body_pr: &str) -> Vec<u8> {
+    alternative_in("twoCellAnchor", body_pr)
+}
+
+/// `alternative` with the shape under the anchor element `wrapper`.
+fn alternative_in(wrapper: &str, body_pr: &str) -> Vec<u8> {
+    padded_alternative(wrapper, body_pr, 0)
+}
+
+/// `alternative_in`, its shape part padded with `padding` spaces.
+fn padded_alternative(wrapper: &str, body_pr: &str, padding: usize) -> Vec<u8> {
+    let pad = " ".repeat(padding);
+    const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const PR: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+    const MS: &str = "http://schemas.microsoft.com/office/2006/relationships";
+    super::super::embedded_opc::test_zip(&[
+        (
+            "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>".into(),
+        ),
+        (
+            "_rels/.rels",
+            format!(
+                "<Relationships xmlns=\"{PR}\"><Relationship Id=\"rId2\" Type=\"{MS}/downRev\" Target=\"drs/downrev.xml\"/>\
+                 <Relationship Id=\"rId1\" Type=\"{MS}/shapeXml\" Target=\"drs/shapexml.xml\"/></Relationships>"
+            ),
+        ),
+        (
+            "drs/shapexml.xml",
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+                 <xdr:anchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\">{pad}<xdr:{wrapper}>\
+                 <xdr:from><xdr:col>0</xdr:col><xdr:colOff>254000</xdr:colOff></xdr:from><xdr:sp macro=\"\" textlink=\"\">\
+                 <xdr:txBody>{body_pr}<a:p><a:r><a:t>AB &amp; 縦書き</a:t></a:r></a:p></xdr:txBody></xdr:sp>\
+                 <xdr:clientData/></xdr:{wrapper}></xdr:anchor>"
+            ),
+        ),
+        ("drs/downrev.xml", format!("<a:downRevStg xmlns:a=\"{A}\"/>")),
+    ])
+}
+
+#[test]
+fn alternative_drawingml_states_the_direction_excel_draws() {
+    let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let project_with = |rot: u8, blob: Vec<u8>| {
+        let mut owned = owned.clone();
+        owned[TXO].1[2] = rot;
+        let mut properties = RECTANGLE.to_vec();
+        properties.push((0x0088, 5));
+        let mut shape = source(&owned, 1, &properties);
+        shape.complex.push((0x3a9, blob));
+        project(&owned, &excel_defaults(), &shape, 0xa00)
+            .unwrap()
+            .and_then(|info| info.text)
+            .expect("shape text")
+            .vert
+    };
+    let stating = |vert: &str| alternative(&format!("<a:bodyPr vert=\"{vert}\"/>"));
+    take_best_effort();
+    // The rot Excel saves for each direction (Excel 16.0 controls).
+    for (rot, vert) in [
+        (1, "eaVert"),
+        (1, "wordArtVertRtl"),
+        (1, "wordArtVert"),
+        (0, "mongolianVert"),
+        (2, "vert270"),
+        (3, "vert"),
+    ] {
+        assert_eq!(project_with(rot, stating(vert)), vert);
+    }
+    // An omitted vert is the default horz.
+    assert_eq!(project_with(0, alternative("<a:bodyPr/>")), "horz");
+    // An alternative that disagrees with rot is not drawn (Excel controls:
+    // eaVert over rot 3, mongolianVert over rot 2, vert270 over rot 0).
+    assert_eq!(project_with(3, stating("eaVert")), "vert");
+    assert_eq!(project_with(2, stating("mongolianVert")), "vert270");
+    assert_eq!(project_with(0, stating("vert270")), "horz");
+    assert_eq!(project_with(3, alternative("<a:bodyPr/>")), "vert");
+    // An alternative without a text body states nothing, nor does a shape
+    // under an element other than the three spreadsheet anchors.
+    assert_eq!(project_with(2, alternative("")), "vert270");
+    let grouped = alternative_in("grpSp", "<a:bodyPr vert=\"eaVert\"/>");
+    assert_eq!(project_with(1, grouped), "wordArtVertRtl");
+    assert!(take_best_effort().is_empty());
+    // An orientation outside rot agrees with no direction, rot 0's included.
+    assert_eq!(project_with(9, stating("mongolianVert")), "horz");
+    assert_eq!(
+        take_best_effort(),
+        [(BestEffort::IgnoredValue, "XLS TxO orientation outside rot")]
+    );
+    // A value outside ST_TextVerticalType states nothing.
+    assert_eq!(project_with(3, stating("diagonal")), "vert");
+    assert_eq!(
+        take_best_effort(),
+        [(
+            BestEffort::IgnoredValue,
+            "XLS shape XML text direction outside ST_TextVerticalType"
+        )]
+    );
+    // An unreadable alternative keeps the binary direction.
+    assert_eq!(project_with(2, b"not a package".to_vec()), "vert270");
+    assert_eq!(
+        take_best_effort(),
+        [(
+            BestEffort::Approximated,
+            "unreadable XLS shape XML alternative"
+        )]
+    );
+    // So does one with an encrypted entry, even one it does not read: the
+    // optional alternative does not classify the workbook.
+    let mut encrypted = stating("eaVert");
+    for (signature, flag, length, header) in
+        [(b"PK\x03\x04", 6, 26, 30), (b"PK\x01\x02", 8, 28, 46)]
+    {
+        let name = b"drs/downrev.xml";
+        let at = encrypted
+            .windows(4)
+            .enumerate()
+            .position(|(at, sig)| {
+                sig == signature
+                    && encrypted.get(at + header..at + header + name.len()) == Some(&name[..])
+                    && encrypted.get(at + length..at + length + 2)
+                        == Some(&(name.len() as u16).to_le_bytes()[..])
+            })
+            .unwrap();
+        encrypted[at + flag] |= 1;
+    }
+    assert_eq!(project_with(1, encrypted), "wordArtVertRtl");
+    assert_eq!(
+        take_best_effort(),
+        [(
+            BestEffort::Approximated,
+            "unreadable XLS shape XML alternative"
+        )]
+    );
+}
+
+#[test]
+fn alternatives_share_one_workbook_budget() {
+    let mut owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    owned[TXO].1[2] = 1;
+    let mut shape = source(&owned, 1, &RECTANGLE);
+    shape
+        .complex
+        .push((0x3a9, alternative("<a:bodyPr vert=\"eaVert\"/>")));
+    let records = records(&owned);
+    let styles = styles::Styles::parse(&records).unwrap();
+    let vert = |work: &mut usize| {
+        let mut budget = usize::MAX;
+        leaf(0xa00)
+            .project(
+                &records,
+                &styles,
+                &excel_defaults(),
+                &shape,
+                &mut budget,
+                work,
+            )
+            .unwrap()
+            .unwrap()
+            .info
+            .text
+            .unwrap()
+            .vert
+    };
+    take_best_effort();
+    let mut work = MAX_ALTERNATIVE_WORK;
+    assert_eq!(vert(&mut work), "eaVert");
+    let spent = MAX_ALTERNATIVE_WORK - work;
+    assert!(spent > 0);
+    // What is left after one read pays for one more, and no further: the
+    // shape then keeps its binary direction, silently.
+    let mut work = spent + spent / 2;
+    assert_eq!(vert(&mut work), "eaVert");
+    assert_eq!(vert(&mut work), "wordArtVertRtl");
+    assert_eq!(vert(&mut work), "wordArtVertRtl");
+    assert!(take_best_effort().is_empty());
+}
+
+#[test]
+fn a_package_over_its_own_limit_leaves_the_workbook_allowance() {
+    let mut owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    owned[TXO].1[2] = 1;
+    let records = records(&owned);
+    let styles = styles::Styles::parse(&records).unwrap();
+    let vert = |blob: Vec<u8>, work: &mut usize| {
+        let mut shape = source(&owned, 1, &RECTANGLE);
+        shape.complex.push((0x3a9, blob));
+        let mut budget = usize::MAX;
+        leaf(0xa00)
+            .project(
+                &records,
+                &styles,
+                &excel_defaults(),
+                &shape,
+                &mut budget,
+                work,
+            )
+            .unwrap()
+            .unwrap()
+            .info
+            .text
+            .unwrap()
+            .vert
+    };
+    // An unused entry larger than a part may be: that package only is
+    // skipped, before it costs any work.
+    let oversized = super::super::embedded_opc::test_zip(&[
+        ("[Content_Types].xml", "<Types/>".into()),
+        ("big.bin", "a".repeat(300 * 1024)),
+    ]);
+    take_best_effort();
+    let mut work = MAX_ALTERNATIVE_WORK;
+    assert_eq!(vert(oversized, &mut work), "wordArtVertRtl");
+    assert_eq!(work, MAX_ALTERNATIVE_WORK);
+    assert_eq!(
+        vert(alternative("<a:bodyPr vert=\"eaVert\"/>"), &mut work),
+        "eaVert"
+    );
+    assert!(take_best_effort().is_empty());
+}
+
+/// Every body Excel 16.0 saved in the alignment control (5 directions,
+/// anchors t, ctr and b, paragraph alignments l, ctr, r, just and dist) with
+/// the TxO rot and alignments it wrote, read back to the same body.
+#[test]
+fn every_measured_excel_alignment_reads_back() {
+    const ANCHORS: [&str; 3] = ["t", "ctr", "b"];
+    const ALIGNS: [&str; 5] = ["l", "ctr", "r", "just", "dist"];
+    // (direction, rot, the saved value of each anchor, of each alignment,
+    // whether the anchor is on the horizontal alignment).
+    type Saved = (&'static str, u8, [u16; 3], [u16; 5], bool);
+    let measured: [Saved; 5] = [
+        ("vert270", 2, [1, 2, 3], [3, 2, 1, 4, 7], true),
+        ("vert", 3, [3, 2, 1], [1, 2, 3, 4, 7], true),
+        ("mongolianVert", 0, [1, 2, 3], [1, 2, 3, 4, 7], false),
+        ("wordArtVertRtl", 1, [3, 2, 1], [1, 2, 3, 4, 7], true),
+        ("eaVert", 1, [3, 2, 1], [1, 2, 3, 4, 7], true),
+    ];
+    for (vert, rot, anchors, aligns, anchor_on_horizontal) in measured {
+        for (anchor, saved_anchor) in ANCHORS.iter().zip(anchors) {
+            for (align, saved_align) in ALIGNS.iter().zip(aligns) {
+                let (horizontal, vertical) = if anchor_on_horizontal {
+                    (saved_anchor, saved_align)
+                } else {
+                    (saved_align, saved_anchor)
+                };
+                let mut owned = workbook(
+                    (horizontal << 1) | (vertical << 4),
+                    &compressed("2018"),
+                    4,
+                    &[(0, 0)],
+                );
+                owned[TXO].1[2] = rot;
+                let properties: Vec<_> = RECTANGLE
+                    .iter()
+                    .copied()
+                    .filter(|(id, _)| *id != 0x0087)
+                    .collect();
+                let mut shape = source(&owned, 1, &properties);
+                shape
+                    .complex
+                    .push((0x3a9, alternative(&format!("<a:bodyPr vert=\"{vert}\"/>"))));
+                let text = project(&owned, &excel_defaults(), &shape, 0xa00)
+                    .unwrap()
+                    .and_then(|info| info.text)
+                    .expect("shape text");
+                assert_eq!(
+                    (
+                        text.vert.as_str(),
+                        text.anchor.as_str(),
+                        text.paragraphs[0].align.as_str()
+                    ),
+                    (vert, *anchor, *align),
+                    "{vert} {anchor} {align}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
+    // TxO grbit: horizontal alignment in bits 1-3, vertical in bits 4-6.
+    let grbit = |horizontal: u16, vertical: u16| (horizontal << 1) | (vertical << 4);
+    let place = |rot: u8, horizontal: u16, vertical: u16, stated: Option<&str>| {
+        let mut owned = workbook(
+            grbit(horizontal, vertical),
+            &compressed("2018"),
+            4,
+            &[(0, 0)],
+        );
+        owned[TXO].1[2] = rot;
+        // Without anchorText, which Excel writes for none of these.
+        let properties: Vec<_> = RECTANGLE
+            .iter()
+            .copied()
+            .filter(|(id, _)| *id != 0x0087)
+            .collect();
+        let mut shape = source(&owned, 1, &properties);
+        if let Some(vert) = stated {
+            shape
+                .complex
+                .push((0x3a9, alternative(&format!("<a:bodyPr vert=\"{vert}\"/>"))));
+        }
+        project(&owned, &excel_defaults(), &shape, 0xa00).map(|info| {
+            let text = info.and_then(|info| info.text).expect("shape text");
+            (text.vert, text.anchor, text.paragraphs[0].align.clone())
+        })
+    };
+    let at = |vert: &str, anchor: &str, align: &str| {
+        Ok((vert.to_owned(), anchor.to_owned(), align.to_owned()))
+    };
+    // Horizontal left 1, centre 2, right 3, justify 4, distributed 7;
+    // vertical top 1, middle 2, bottom 3, justify 4, distributed 7.
+    // Excel's own saves (75 Excel 16.0 controls): vert270 anchor t, algn l =
+    // left, bottom; vert, eaVert and wordArtVertRtl anchor t, algn l =
+    // right, top; wordArtVert anchor t, algn l = left, top; a mongolianVert
+    // body (rot 0) keeps the frame's axes: algn on the horizontal, anchor on
+    // the vertical.
+    assert_eq!(place(2, 1, 3, None), at("vert270", "t", "l"));
+    assert_eq!(place(3, 3, 1, None), at("vert", "t", "l"));
+    assert_eq!(place(1, 3, 1, Some("eaVert")), at("eaVert", "t", "l"));
+    assert_eq!(
+        place(0, 1, 1, Some("mongolianVert")),
+        at("mongolianVert", "t", "l")
+    );
+    assert_eq!(
+        place(0, 1, 2, Some("mongolianVert")),
+        at("mongolianVert", "ctr", "l")
+    );
+    assert_eq!(
+        place(0, 2, 1, Some("mongolianVert")),
+        at("mongolianVert", "t", "ctr")
+    );
+    assert_eq!(
+        place(0, 4, 3, Some("mongolianVert")),
+        at("mongolianVert", "b", "just")
+    );
+    assert_eq!(
+        place(1, 1, 1, Some("wordArtVert")),
+        at("wordArtVert", "t", "l")
+    );
+    assert_eq!(
+        place(1, 3, 3, Some("wordArtVert")),
+        at("wordArtVert", "b", "r")
+    );
+    // The opposite page sides.
+    assert_eq!(place(2, 3, 1, None), at("vert270", "b", "r"));
+    assert_eq!(place(3, 1, 3, None), at("vert", "b", "r"));
+    assert_eq!(place(1, 1, 3, None), at("wordArtVertRtl", "b", "r"));
+    assert_eq!(
+        place(0, 3, 3, Some("mongolianVert")),
+        at("mongolianVert", "b", "r")
+    );
+    // Centres, and a justified or distributed line axis.
+    assert_eq!(place(3, 2, 2, None), at("vert", "ctr", "ctr"));
+    assert_eq!(place(3, 3, 4, None), at("vert", "t", "just"));
+    assert_eq!(place(2, 1, 7, None), at("vert270", "t", "dist"));
+    // Horizontal text keeps the page axes.
+    assert_eq!(place(0, 3, 2, None), at("horz", "ctr", "r"));
+    // An orientation outside rot is placed as unrotated text.
+    assert_eq!(place(9, 3, 3, None), at("horz", "b", "r"));
+    // Justified and distributed across the lines are the ST_TextAnchoringType
+    // anchors just and dist, in either direction.
+    assert_eq!(place(3, 4, 1, None), at("vert", "just", "l"));
+    assert_eq!(place(2, 7, 1, None), at("vert270", "dist", "r"));
+    assert_eq!(place(0, 1, 4, None), at("horz", "just", "l"));
+    assert_eq!(
+        place(0, 1, 7, Some("mongolianVert")),
+        at("mongolianVert", "dist", "l")
+    );
+}
+
+/// A workbook whose worksheets' drawings hold one text rectangle per
+/// alternative, each TxO at rot 1.
+fn workbook_with_alternatives(sheets: &[&[Vec<u8>]]) -> Vec<(u16, Vec<u8>)> {
+    let text = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let mut data = vec![(0x0809, vec![0, 6, 5, 0]), text[0].clone(), text[1].clone()];
+    for _ in sheets {
+        data.push((0x0085, vec![0, 0, 0, 0, 0, 0, 1, 0, b'A']));
+    }
+    data.push((0x000a, vec![]));
+    let mut id = 1025;
+    for (tab, blobs) in sheets.iter().enumerate() {
+        let start = data.iter().map(|(_, d)| d.len() + 4).sum::<usize>() as u32;
+        data[3 + tab].1[..4].copy_from_slice(&start.to_le_bytes());
+        data.extend(sheet_with_alternatives(blobs, &mut id));
+    }
+    data
+}
+
+fn sheet_with_alternatives(blobs: &[Vec<u8>], id: &mut u32) -> Vec<(u16, Vec<u8>)> {
+    fn art(kind: u16, options: u16, data: &[u8]) -> Vec<u8> {
+        [
+            options.to_le_bytes().as_slice(),
+            &kind.to_le_bytes(),
+            &(data.len() as u32).to_le_bytes(),
+            data,
+        ]
+        .concat()
+    }
+    let anchor: Vec<u8> = [3u16, 1, 0, 1, 0, 3, 0, 5, 0]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut shapes = Vec::new();
+    let mut cuts = Vec::new();
+    let mut at = 16; // Past the f002 and first f004 headers.
+    for (i, blob) in blobs.iter().enumerate() {
+        let mut fopt = Vec::new();
+        for (id, value) in RECTANGLE {
+            fopt.extend_from_slice(&id.to_le_bytes());
+            fopt.extend_from_slice(&value.to_le_bytes());
+        }
+        fopt.extend_from_slice(&(0x8000u16 | 0x3a9).to_le_bytes());
+        fopt.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+        fopt.extend_from_slice(blob);
+        let before = [
+            art(
+                0xf00a,
+                (1 << 4) | 2,
+                &[(*id + i as u32).to_le_bytes(), 0xa00u32.to_le_bytes()].concat(),
+            ),
+            art(0xf00b, ((RECTANGLE.len() as u16 + 1) << 4) | 3, &fopt),
+            art(0xf010, 0, &anchor),
+            art(0xf011, 0, &[]),
+        ]
+        .concat();
+        cuts.push(at + before.len());
+        cuts.push(at + before.len() + 8);
+        at += before.len() + 8 + 8;
+        shapes.push(art(0xf004, 15, &[before, art(0xf00d, 0, &[])].concat()));
+    }
+    *id += blobs.len() as u32;
+    let whole = art(0xf002, 15, &shapes.concat());
+    let text = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let mut txo = text[TXO].1.clone();
+    txo[2] = 1;
+    let mut data = vec![(0x0809, vec![0, 6, 0x10, 0])];
+    let mut from = 0;
+    for (i, pair) in cuts.chunks(2).enumerate() {
+        let mut cmo = vec![0; 22];
+        cmo[..10].copy_from_slice(&[0x15, 0, 0x12, 0, 2, 0, i as u8 + 1, 0, 0x11, 0]);
+        data.push((0xec, whole[from..pair[0]].to_vec()));
+        data.push((0x5d, cmo));
+        data.push((0xec, whole[pair[0]..pair[1]].to_vec()));
+        data.push((0x1b6, txo.clone()));
+        data.push(text[3].clone());
+        data.push(text[4].clone());
+        from = pair[1];
+    }
+    data.push((0x000a, vec![]));
+    data
+}
+
+#[test]
+fn one_workbook_allowance_spans_every_shape() {
+    let directions = |sheets: &[&[Vec<u8>]]| {
+        let owned = workbook_with_alternatives(sheets);
+        let records = records(&owned);
+        let styles = styles::Styles::parse(&records).unwrap();
+        let tabs: Vec<usize> = (0..sheets.len()).collect();
+        let shapes = Shapes::prepare(&records, &tabs, &styles).unwrap();
+        (0..sheets.len())
+            .map(|sheet| {
+                shapes.sheets[&sheet]
+                    .iter()
+                    .map(|shape| shape.leaves[0].info.text.as_ref().unwrap().vert.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let stated = alternative("<a:bodyPr vert=\"eaVert\"/>");
+    assert_eq!(directions(&[std::slice::from_ref(&stated)]), [["eaVert"]]);
+    // Shape parts that inflate to 200 KiB each: the first sheet's thirty
+    // spend most of the workbook's allowance, the second sheet's first ones
+    // the rest; every later shape is still drawn, in its binary direction.
+    let heavy = padded_alternative("twoCellAnchor", "<a:bodyPr vert=\"eaVert\"/>", 200 * 1024);
+    take_best_effort();
+    let first = vec![heavy.clone(); 30];
+    let second = vec![heavy; 15];
+    let drawn = directions(&[&first, &second]);
+    assert_eq!((drawn[0].len(), drawn[1].len()), (30, 15));
+    assert!(drawn[0].iter().all(|vert| vert == "eaVert"));
+    let read = drawn[1].iter().take_while(|vert| *vert == "eaVert").count();
+    assert!((1..15).contains(&read), "{read}");
+    assert!(drawn[1][read..].iter().all(|vert| vert == "wordArtVertRtl"));
+    assert!(take_best_effort().is_empty());
 }

@@ -64,8 +64,8 @@ pub struct ShapeSource {
     pub properties: Vec<(u16, u32)>,
     /// Complex data of the geometry arrays (MS-ODRAW 2.3.6: pVertices,
     /// pSegmentInfo, pConnectionSites and their directions, pAdjustHandles,
-    /// pGuides and pInscribe) and of fillShadeColors (2.3.7.27), by
-    /// property id.
+    /// pGuides and pInscribe), of fillShadeColors (2.3.7.27) and of the
+    /// alternative DrawingML package (metroBlob, 2.3.4.41), by property id.
     pub complex: Vec<(u16, Vec<u8>)>,
     pub text: Option<usize>,
 }
@@ -115,22 +115,32 @@ enum Policy {
 
 #[cfg(any(test, all(feature = "inspection", not(target_arch = "wasm32"))))]
 pub(super) fn workbook(records: &[Record<'_>]) -> Result<Vec<DrawingAnchor>, String> {
-    workbook_with_policy(records, Policy::All)
+    workbook_with_policy(records, Policy::All, 0)
 }
 
 /// Every sheet-anchored drawing object, rejecting any drawn shape whose
 /// placement is not projected (grouped shapes and their children).
 pub(super) fn strict(records: &[Record<'_>]) -> Result<Vec<DrawingAnchor>, String> {
-    workbook_with_policy(records, Policy::Strict)
+    workbook_with_policy(records, Policy::Strict, 0)
+}
+
+/// `strict`, each text shape's source also holding its alternative DrawingML
+/// (`METRO_BLOB`) within `MAX_RETAINED_ALTERNATIVES` over the workbook: the
+/// shape projection's walk, the only one that reads them.
+pub(super) fn strict_with_alternatives(
+    records: &[Record<'_>],
+) -> Result<Vec<DrawingAnchor>, String> {
+    workbook_with_policy(records, Policy::Strict, MAX_RETAINED_ALTERNATIVES)
 }
 
 pub(super) fn projectable(records: &[Record<'_>]) -> Result<Vec<DrawingAnchor>, String> {
-    workbook_with_policy(records, Policy::Projectable)
+    workbook_with_policy(records, Policy::Projectable, 0)
 }
 
 fn workbook_with_policy(
     records: &[Record<'_>],
     policy: Policy,
+    mut alternatives: usize,
 ) -> Result<Vec<DrawingAnchor>, String> {
     let first = records
         .first()
@@ -193,7 +203,9 @@ fn workbook_with_policy(
             &mut remaining,
         )?;
         if let Some(mut drawing) = data {
+            drawing.alternatives = alternatives;
             walk_with_policy(&mut drawing, tab, &mut work, &mut output, policy)?;
+            alternatives = drawing.alternatives;
         }
     }
     Ok(output)
@@ -418,6 +430,10 @@ pub(super) fn chart_sheet_charts(
 
 struct Drawing<'a> {
     bytes: Vec<u8>,
+    /// Alternative DrawingML bytes the walk may still retain, carried from
+    /// drawing to drawing: none outside the shape walk
+    /// (`strict_with_alternatives`).
+    alternatives: usize,
     /// Assembled byte boundary -> the immediately following native client.
     clients: BTreeMap<usize, Record<'a>>,
     /// Client boundary -> absolute chart substream record range.
@@ -575,6 +591,7 @@ fn assemble<'a>(
     }
     Ok(Some(Drawing {
         bytes,
+        alternatives: 0,
         clients,
         charts,
     }))
@@ -758,11 +775,12 @@ struct Facts<'a> {
 }
 
 impl Facts<'_> {
-    fn source(&self) -> ShapeSource {
+    /// The shape's source; its complex properties move into it.
+    fn source(&mut self) -> ShapeSource {
         ShapeSource {
             kind: self.kind,
             properties: self.properties.clone(),
-            complex: self.complex.clone(),
+            complex: std::mem::take(&mut self.complex),
             text: self.text,
         }
     }
@@ -794,6 +812,13 @@ impl Facts<'_> {
 /// a freeform and the colors of a shaded fill (fillShadeColors).
 const GEOMETRY_ARRAYS: [u16; 8] = [0x145, 0x146, 0x151, 0x152, 0x155, 0x156, 0x157, 0x197];
 const MAX_SHAPE_COMPLEX_BYTES: usize = 4 * 1024 * 1024;
+/// metroBlob (MS-ODRAW 2.3.4.41): the alternative DrawingML of a text shape,
+/// whose text direction `shapes::alternative` reads.
+pub(super) const METRO_BLOB: u16 = 0x3a9;
+/// Alternative DrawingML bytes the shape walk retains, over every sheet:
+/// past them, text shapes keep their binary direction
+/// (`shapes::alternative`).
+const MAX_RETAINED_ALTERNATIVES: usize = 8 * 1024 * 1024;
 
 fn rectangle(payload: &[u8]) -> Result<[i32; 4], String> {
     if payload.len() != 16 {
@@ -830,6 +855,10 @@ fn read_shape<'a>(
         complex: Vec::new(),
     };
     let mut complex_bytes = 0usize;
+    // The alternative's span in `drawing.bytes`, copied below for a text
+    // shape only.
+    let mut alternative = None;
+    let base = drawing.bytes.as_ptr() as usize;
     let mut textbox = false;
     while position < next {
         let (child, child_end) =
@@ -859,7 +888,18 @@ fn read_shape<'a>(
                     }
                     facts.properties.push((p.opid, p.value));
                     if let Some(data) = p.complex {
-                        if GEOMETRY_ARRAYS.contains(&(p.opid & 0x3fff)) {
+                        if p.opid & 0x3fff == METRO_BLOB {
+                            // Kept for a text shape only (below), and only within the
+                            // embedded-package byte budget: a larger alternative is
+                            // not read, as one that cannot be read keeps the binary
+                            // projection.
+                            if !data.is_empty() && data.len() <= super::embedded_opc::MAX_ZIP_BYTES
+                            {
+                                alternative = (data.as_ptr() as usize)
+                                    .checked_sub(base)
+                                    .map(|offset| (offset, data.len()));
+                            }
+                        } else if GEOMETRY_ARRAYS.contains(&(p.opid & 0x3fff)) {
                             complex_bytes += data.len();
                             if complex_bytes > MAX_SHAPE_COMPLEX_BYTES {
                                 return Err(crate::rejection::resource(
@@ -952,6 +992,14 @@ fn read_shape<'a>(
     }
     let (shape_id, shape_flags, kind) =
         shape.ok_or_else(|| unsupported("missing BIFF shape identity"))?;
+    if let (Some(_), Some((offset, length))) = (facts.text, alternative) {
+        if length <= drawing.alternatives {
+            if let Some(blob) = drawing.bytes.get(offset..offset.saturating_add(length)) {
+                drawing.alternatives -= length;
+                facts.complex.push((METRO_BLOB, blob.to_vec()));
+            }
+        }
+    }
     facts.shape_id = shape_id;
     facts.shape_flags = shape_flags;
     facts.kind = kind;
@@ -1016,7 +1064,7 @@ fn read_group_members<'a>(
                 drawing, head_end, next, &inner, work, ids, objects, order, members,
             )?;
         } else {
-            let facts = read_shape(drawing, at + 8, next, work, ids, objects)?;
+            let mut facts = read_shape(drawing, at + 8, next, work, ids, objects)?;
             let child = facts
                 .child_anchor
                 .filter(|_| facts.shape_flags & 0x3 == 0x2 && facts.anchor.is_none())
@@ -1066,7 +1114,7 @@ fn read_sheet_group<'a>(
     if head.kind != 0xf004 || head.version != 15 || head.instance != 0 {
         return Err(unsupported("invalid BIFF drawing group child"));
     }
-    let facts = read_shape(drawing, at + 16, head_end, work, ids, objects)?;
+    let mut facts = read_shape(drawing, at + 16, head_end, work, ids, objects)?;
     let Some((behavior, from, to)) = facts.anchor else {
         return Err(unsupported("BIFF drawing group without its anchor"));
     };
@@ -1188,7 +1236,7 @@ fn walk_with_policy(
                 break;
             }
             if record.kind == 0xf004 {
-                let facts = read_shape(drawing, at + 8, next, work, &mut ids, &mut objects)?;
+                let mut facts = read_shape(drawing, at + 8, next, work, &mut ids, &mut objects)?;
                 order += 1;
                 if group_head {
                     // Only the top-level patriarch is transparent to sheet

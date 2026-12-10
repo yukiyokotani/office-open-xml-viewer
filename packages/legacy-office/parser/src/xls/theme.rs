@@ -1,18 +1,20 @@
 //! Passive color projection of MS-XLS Theme (2.4.326).
+#[cfg(test)]
+pub(super) use super::embedded_opc::test_zip;
+use super::embedded_opc::{self, xml};
+#[cfg(test)]
+use super::embedded_opc::{MAX_ENTRIES, MAX_PART_BYTES};
 use super::{u16_at, u32_at, unsupported, Record};
 use std::collections::BTreeSet;
-mod xml;
 
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_A: &str = "http://purl.oclc.org/ooxml/drawingml/main";
-const R: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 // Resource policy, independent of the BIFF/OPC format limits.
-const MAX_ZIP_BYTES: usize = 4 * 1024 * 1024;
-const MAX_ENTRIES: usize = 64;
-const MAX_PART_BYTES: usize = 256 * 1024;
-const MAX_EXPANDED_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_ZIP_BYTES: usize = embedded_opc::MAX_ZIP_BYTES;
+/// The package's name in diagnostics.
+const WHAT: &str = "BIFF theme";
 
 #[derive(Default)]
 pub(super) struct Colors([Option<[u8; 3]>; 12]);
@@ -119,62 +121,9 @@ impl Colors {
     }
 
     fn package(bytes: &[u8]) -> Result<Self, String> {
-        let (entries, end) = preflight(bytes)?;
+        let mut archive = embedded_opc::open(bytes, WHAT)?;
         // Share actual decoder-input work across the entire relationship chain.
         let mut work_budget = super::MAX_RECORDS;
-        // Preflight proved the directory ends at its EOCD with no prefix, so
-        // open at offset 0 rather than letting the reader scan for signatures.
-        let config = zip::read::Config {
-            archive_offset: zip::read::ArchiveOffset::Known(0),
-        };
-        // Index through the validated footer and directory only (shared
-        // `IndexView` rules), then read entries from the real bytes.
-        let directory_start = u32_at(bytes, end + 16)? as usize;
-        let view =
-            ooxml_common::zip::IndexView::for_validated_directory(bytes, directory_start, end, &[]);
-        let (reader, indexing) = ooxml_common::zip::PackageReader::with_view(bytes, view);
-        let mut archive = zip::ZipArchive::with_config(config, reader)
-            .map_err(|_| unsupported("invalid BIFF theme ZIP"))?;
-        indexing.set(false);
-        let mut names = BTreeSet::new();
-        let mut total = 0u64;
-        // Preflight excludes ZIP64/split declarations and caps the entry
-        // count before ZIP allocation. Only directory consistency remains.
-        if archive.len() != entries {
-            return Err(unsupported("ambiguous BIFF theme ZIP entry table"));
-        }
-        for i in 0..archive.len() {
-            let entry = archive
-                .by_index_raw(i)
-                .map_err(|_| unsupported("invalid BIFF theme ZIP entry"))?;
-            if entry.is_dir() {
-                continue;
-            }
-            total = total
-                .checked_add(entry.size())
-                .ok_or_else(|| crate::rejection::resource("BIFF theme size overflow"))?;
-            if total > MAX_EXPANDED_BYTES || entry.size() > MAX_PART_BYTES as u64 {
-                return Err(crate::rejection::resource(
-                    "BIFF theme ZIP retention budget exceeded",
-                ));
-            }
-            if entry.encrypted() {
-                return Err(crate::rejection::encryption(
-                    "encrypted BIFF theme ZIP entry",
-                ));
-            }
-            let name = entry
-                .name()
-                .map_err(|_| unsupported("invalid BIFF theme ZIP entry"))?;
-            if entry.is_symlink()
-                || !names.insert(ooxml_common::rels::part_name_equivalence_key(&name))
-                || (name != "[Content_Types].xml"
-                    && ooxml_common::rels::part_name_equivalence_key(&normalize("", &name)?)
-                        != ooxml_common::rels::part_name_equivalence_key(&name))
-            {
-                return Err(unsupported("unsafe or oversized BIFF theme ZIP entry"));
-            }
-        }
         // Resolve the explicit package relationship chain. Filenames and ZIP
         // enumeration order do not identify the active theme.
         let root = xml::parse(&part(&mut archive, "_rels/.rels", &mut work_budget)?)?;
@@ -203,8 +152,8 @@ impl Colors {
             return Err(unsupported("invalid BIFF theme XML root"));
         }
         let ns = root.ns.as_str();
-        let elements = root.only_child(ns, "themeElements")?;
-        let scheme = elements.only_child(ns, "clrScheme")?;
+        let elements = only_child(root, ns, "themeElements")?;
+        let scheme = only_child(elements, ns, "clrScheme")?;
         let mut colors = Self::default();
         let mut seen = BTreeSet::new();
         // MS-XLS ColorTheme 2.5.49 / ECMA-376 20.1.6.2: use names,
@@ -252,127 +201,46 @@ impl Colors {
     }
 }
 
+/// The one child `ns:name` of `node`.
+fn only_child<'a>(node: &'a xml::Node, ns: &str, name: &str) -> Result<&'a xml::Node, String> {
+    let mut matches = node
+        .children
+        .iter()
+        .filter(|c| c.ns == ns && c.name == name);
+    let child = matches
+        .next()
+        .ok_or_else(|| unsupported("missing BIFF theme XML child"))?;
+    if matches.next().is_some() {
+        return Err(unsupported("duplicate BIFF theme XML child"));
+    }
+    Ok(child)
+}
+
 fn part(
-    archive: &mut zip::ZipArchive<ooxml_common::zip::PackageReader<&[u8]>>,
+    archive: &mut embedded_opc::Archive<'_>,
     name: &str,
     work_budget: &mut usize,
 ) -> Result<Vec<u8>, String> {
-    let index = if name == "[Content_Types].xml" {
-        archive.index_for_name(name)
-    } else {
-        crate::opc_part::entry_index(archive, name)
-    }
-    .ok_or_else(|| unsupported("missing BIFF theme part"))?;
-    let mut entry = crate::opc_part::Entry::open(archive, index)?;
-    let declared = entry.size();
-    if declared > MAX_PART_BYTES as u64 {
-        return Err(crate::rejection::resource(
-            "BIFF theme part byte budget exceeded",
-        ));
-    }
-    let bytes = entry.read_to_end(work_budget, declared)?;
-    if bytes.len() as u64 != declared {
-        return Err(unsupported("BIFF theme inflated size mismatch"));
-    }
-    Ok(bytes)
+    embedded_opc::part(archive, name, work_budget, WHAT)
 }
 
 fn relationship(root: &xml::Node, source: &str, kind: &str) -> Result<String, String> {
-    if root.ns != R || root.name != "Relationships" {
-        return Err(unsupported("invalid BIFF theme relationships"));
-    }
-    let mut target = None;
-    let mut ids = BTreeSet::new();
-    for item in &root.children {
-        if item.ns != R || item.name != "Relationship" {
-            continue;
-        }
-        let id = item
-            .attrs
-            .get("Id")
-            .ok_or_else(|| unsupported("missing BIFF theme relationship id"))?;
-        if id.is_empty() || !ids.insert(id) {
-            return Err(unsupported("duplicate BIFF theme relationship id"));
-        }
-        let typ = item.attrs.get("Type").map(String::as_str).unwrap_or("");
-        if typ != format!("{REL}/{kind}") && typ != format!("{STRICT_REL}/{kind}") {
-            continue;
-        }
-        if target.is_some()
-            || item
-                .attrs
-                .get("TargetMode")
-                .is_some_and(|m| m != "Internal")
-        {
-            return Err(unsupported("ambiguous or external BIFF theme relationship"));
-        }
-        target = Some(normalize(
-            source,
-            item.attrs
-                .get("Target")
-                .ok_or_else(|| unsupported("missing BIFF theme relationship target"))?,
-        )?);
-    }
-    target.ok_or_else(|| unsupported("missing BIFF theme relationship"))
+    embedded_opc::relationship(
+        root,
+        source,
+        |typ| typ == format!("{REL}/{kind}") || typ == format!("{STRICT_REL}/{kind}"),
+        WHAT,
+    )
 }
 
-fn normalize(source: &str, target: &str) -> Result<String, String> {
-    // Embedded Theme records are OPC packages (MS-XLS 2.4.326). Apply the
-    // same source-part resolution as ordinary OOXML relationships.
-    ooxml_common::rels::resolve_part_name(source, target)
-        .ok_or_else(|| unsupported("unsupported BIFF theme part URI"))
-}
-
-/// Validate the embedded package's footer and directory; returns the entry
-/// count and the EOCD offset.
-fn preflight(bytes: &[u8]) -> Result<(usize, usize), String> {
-    if bytes.len() > MAX_ZIP_BYTES {
-        return Err(crate::rejection::resource(
-            "BIFF theme ZIP byte budget exceeded",
-        ));
-    }
-    if bytes.len() < 22 {
-        return Err(unsupported("truncated BIFF theme ZIP"));
-    }
-    // Bound entry-table allocation before invoking the ZIP reader. ZIP64,
-    // split archives and trailing data are outside this small embedded subset.
-    let end = (bytes.len().saturating_sub(65557)..=bytes.len() - 22)
-        .rev()
-        .find(|&i| {
-            bytes[i..].starts_with(b"PK\x05\x06")
-                && u16_at(bytes, i + 20).is_ok_and(|n| i + 22 + usize::from(n) == bytes.len())
-        })
-        .ok_or_else(|| unsupported("missing BIFF theme ZIP directory"))?;
-    let count = usize::from(u16_at(bytes, end + 10)?);
-    if count > MAX_ENTRIES {
-        return Err(crate::rejection::resource(
-            "BIFF theme ZIP entry budget exceeded",
-        ));
-    }
-    if u16_at(bytes, end + 4)? != 0
-        || u16_at(bytes, end + 6)? != 0
-        || usize::from(u16_at(bytes, end + 8)?) != count
-        || u32_at(bytes, end + 12)? as u64 + u32_at(bytes, end + 16)? as u64 != end as u64
-    {
-        return Err(unsupported("unsupported BIFF theme ZIP directory"));
-    }
-    Ok((count, end))
-}
-
-/// Test fixture: a deflated ZIP of the given parts, as Office stores a
-/// theme package in the Theme record.
 #[cfg(test)]
-pub(super) fn test_zip(parts: &[(&str, String)]) -> Vec<u8> {
-    use std::io::Write;
-    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .unix_permissions(0o644);
-    for (name, body) in parts {
-        writer.start_file(*name, options).unwrap();
-        writer.write_all(body.as_bytes()).unwrap();
-    }
-    writer.finish().unwrap().into_inner()
+fn normalize(source: &str, target: &str) -> Result<String, String> {
+    embedded_opc::normalize(source, target, WHAT)
+}
+
+#[cfg(test)]
+fn preflight(bytes: &[u8]) -> Result<(usize, usize), String> {
+    embedded_opc::preflight(bytes, WHAT)
 }
 
 #[cfg(test)]

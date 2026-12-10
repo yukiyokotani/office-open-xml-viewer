@@ -362,6 +362,7 @@ fn enforces_shape_identity_and_global_retained_anchor_limits() {
     }
     let mut drawing = Drawing {
         bytes: art(0xf002, 15, &body),
+        alternatives: 0,
         clients: BTreeMap::new(),
         charts: BTreeMap::new(),
     };
@@ -630,4 +631,102 @@ fn workbook_sheet_count_ceiling_is_resource_policy() {
         .err()
         .unwrap()
         .starts_with("LEGACY_RESOURCE_LIMIT:"));
+}
+
+const ALTERNATIVE: &[u8] = b"PK\x05\x06 alternative";
+
+/// `fixture`'s sheet, its shape a rectangle (projected) carrying an
+/// alternative DrawingML property.
+fn with_alternative() -> Vec<(u16, Vec<u8>)> {
+    with_blob(ALTERNATIVE)
+}
+
+fn with_blob(blob: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    let prop = art(
+        0xf00b,
+        0x13,
+        &[
+            (0x8000u16 | METRO_BLOB).to_le_bytes().to_vec(),
+            (blob.len() as u32).to_le_bytes().to_vec(),
+            blob.to_vec(),
+        ]
+        .concat(),
+    );
+    let mut source = fixture();
+    for at in [4, 12] {
+        let n = u32::from_le_bytes(source[1].1[at..at + 4].try_into().unwrap()) + prop.len() as u32;
+        source[1].1[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    source[1].1.splice(32..32, prop);
+    source[2].1[4] = 2;
+    source
+}
+
+#[test]
+fn retains_a_text_shapes_alternative_drawingml_within_the_allowance() {
+    let source = with_alternative();
+    let complex = |allowance: usize| {
+        let mut work = 1000;
+        let mut remaining = MAX_BYTES;
+        let mut drawing = assemble(&records(&source), 0, WORKSHEET, &mut work, &mut remaining)
+            .unwrap()
+            .unwrap();
+        drawing.alternatives = allowance;
+        let mut result = Vec::new();
+        walk(&mut drawing, 4, &mut work, &mut result).unwrap();
+        (
+            result[0].shape.as_ref().unwrap().complex.clone(),
+            drawing.alternatives,
+        )
+    };
+    let blob = ALTERNATIVE.to_vec();
+    assert_eq!(
+        complex(MAX_RETAINED_ALTERNATIVES),
+        (
+            vec![(METRO_BLOB, blob.clone())],
+            MAX_RETAINED_ALTERNATIVES - blob.len()
+        )
+    );
+    assert_eq!(complex(blob.len() - 1), (vec![], blob.len() - 1));
+}
+
+#[test]
+fn only_the_shape_walk_retains_alternatives_on_every_sheet() {
+    let mut data = vec![
+        (BOF, vec![0, 6, 5, 0]),
+        (BOUNDSHEET8, vec![0, 0, 0, 0, 0, 0, 1, 0, b'A']),
+        (BOUNDSHEET8, vec![0, 0, 0, 0, 0, 0, 1, 0, b'B']),
+        (EOF, vec![]),
+    ];
+    for sheet in [1, 2] {
+        let start = data.iter().map(|(_, d)| d.len() + 4).sum::<usize>();
+        data[sheet].1[..4].copy_from_slice(&(start as u32).to_le_bytes());
+        data.extend(with_alternative());
+    }
+    let sheets = records(&data);
+    let retained = |anchors: Vec<DrawingAnchor>| {
+        anchors
+            .iter()
+            .filter(|anchor| {
+                anchor
+                    .shape
+                    .as_ref()
+                    .is_some_and(|shape| shape.complex.iter().any(|(id, _)| *id == METRO_BLOB))
+            })
+            .count()
+    };
+    assert_eq!(retained(strict_with_alternatives(&sheets).unwrap()), 2);
+    assert_eq!(retained(strict(&sheets).unwrap()), 0);
+    assert_eq!(retained(projectable(&sheets).unwrap()), 0);
+    // An empty alternative is not retained, even within the allowance.
+    let mut empty = data[..4].to_vec();
+    for sheet in [1, 2] {
+        let start = empty.iter().map(|(_, d)| d.len() + 4).sum::<usize>();
+        empty[sheet].1[..4].copy_from_slice(&(start as u32).to_le_bytes());
+        empty.extend(with_blob(&[]));
+    }
+    assert_eq!(
+        retained(strict_with_alternatives(&records(&empty)).unwrap()),
+        0
+    );
 }

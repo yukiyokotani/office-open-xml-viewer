@@ -28,6 +28,7 @@ mod direct_styles_tests;
 pub(crate) mod direct_wire;
 pub(crate) mod drawing_anchors;
 mod drawing_media;
+mod embedded_opc;
 mod filters;
 mod geometry;
 mod hyperlinks;

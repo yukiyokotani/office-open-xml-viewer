@@ -33,28 +33,4 @@ export const LEGACY_CORPUS_REJECTIONS: readonly LegacyCorpusRejection[] = [
       '0ddede6e6e90d4b821059aa887f9313f531edb65c82958fe9f4dae36ce2808b7',
     ],
   },
-  {
-    format: 'xls',
-    class: 'pending',
-    reason: 'UNSUPPORTED:XLS drawing shape property 0x0088=0x2 is not projected',
-    sha256: [
-      '18f94fbf4819a9ef15c6407dbeddac3713422debc8b9c66cd06cc3ee883cd6d6',
-    ],
-  },
-  {
-    format: 'xls',
-    class: 'pending',
-    reason: 'UNSUPPORTED:XLS drawing shape property 0x0088=0x3 is not projected',
-    sha256: [
-      '96ef23e7b199816dccb1d7c92da5c3bce4dbc4524bab5c985c2d97e1a2edd8ab',
-    ],
-  },
-  {
-    format: 'xls',
-    class: 'pending',
-    reason: 'UNSUPPORTED:XLS drawing shape property 0x0088=0x5 is not projected',
-    sha256: [
-      'ce2cb68a7fd54e431aafa0c6e1f8c35d0ac0b4931f7da0e5cc50400e9a4aaf79',
-    ],
-  },
 ];
