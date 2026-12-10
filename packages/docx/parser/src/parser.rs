@@ -5316,6 +5316,13 @@ const MAX_FONT_ALT_NAMES: usize = 8;
 /// the font table of a Word binary file and in a GDI LOGFONT.
 const MAX_FONT_ALT_NAME_BYTES: usize = 128;
 
+/// The renderer's font name key: lower-cased after ECMAScript
+/// `String.prototype.trim`, which also removes U+FEFF.
+fn font_name_key(name: &str) -> String {
+    name.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .to_lowercase()
+}
+
 #[allow(clippy::type_complexity)]
 fn parse_font_table(
     xml: &str,
@@ -5505,7 +5512,7 @@ fn parse_font_table(
         // Ownership, the primary name and repeats are compared by the
         // renderer's key (trimmed, lower-cased); the first authored
         // spelling is emitted.
-        let key = name.trim().to_lowercase();
+        let key = font_name_key(name);
         if alternate_owners.insert(key.clone()) {
             let mut seen: HashSet<String> = HashSet::new();
             let mut names: Vec<String> = Vec::new();
@@ -5516,7 +5523,7 @@ fn parse_font_table(
                 if alternate_name.len() > MAX_FONT_ALT_NAME_BYTES {
                     continue;
                 }
-                let alternate_key = alternate_name.trim().to_lowercase();
+                let alternate_key = font_name_key(alternate_name);
                 if alternate_key != key && seen.insert(alternate_key) {
                     names.push(alternate_name.clone());
                 }

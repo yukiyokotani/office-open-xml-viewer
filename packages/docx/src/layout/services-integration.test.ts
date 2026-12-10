@@ -1145,6 +1145,13 @@ describe('production layout service integration', () => {
       }
     });
 
+    it('keeps the route of a font spelled like a generic keyword', () => {
+      const named = model({ fontFamilyClasses: { serif: 'swiss', SERIF: 'swiss' } });
+      const route = createLayoutServices(named, { measureContext: measureContext() }).text
+        .shape({ text: '語', fontSizePt: 10, fonts: { eastAsia: 'SERIF' }, language: 'ja-JP' }).spans[0]!.font.route.familyList;
+      expect(route).toMatch(/^"SERIF", /);
+    });
+
     it('builds one family list per name, whatever spellings the document uses', () => {
       const spellings = ['Review Primary', 'REVIEW PRIMARY', 'review primary'];
       const cased = {

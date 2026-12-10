@@ -8,6 +8,7 @@ import {
   substituteEntryCoversText,
 } from '@silurus/ooxml-core';
 import {
+  HARD_MAX_FONT_SOURCE_FAMILIES,
   chartFontFamilies,
   fontFamilyKey,
   probeFontFamilyPresence,
@@ -216,10 +217,10 @@ export function docxFontDemandCandidates(
 
 /** The family part of one document's font demand. */
 export interface DocxFontFamilyPlan {
-  /** Authored families not proven installed, in demand order. */
+  /** Authored families not proven installed, in demand order, then the
+   * §17.8.3.1 alternate names of those families. */
   readonly families: readonly string[];
-  /** Library script fallback families, then the §17.8.3.1 alternate names
-   * of the demanded authored families. */
+  /** Library script fallback families. */
   readonly fallbackFamilies: readonly string[];
   /** See {@link DocxFontDemandCandidates.substituteScripts}. */
   readonly substituteScripts: Readonly<Record<string, readonly FontSubstituteScript[]>>;
@@ -258,14 +259,19 @@ export function docxFontFamilyPlan(
   const families = candidates.authored.filter(demandable);
   // §17.8.3.1 alternates are demanded only while the lookup is open: for a
   // family that is not installed, up to its first installed alternate. They
-  // follow the script fallbacks, so under the session's family ceiling they
-  // never take a slot from an authored family or a script fallback.
+  // are document-authored names, so a `fontResolver` sees them as authored
+  // families, not as library script fallbacks. A session admits families in
+  // demand order up to HARD_MAX_FONT_SOURCE_FAMILIES, authored before
+  // fallback; only as many alternates are demanded as leave room for every
+  // authored family and script fallback of this plan.
   const demanded = new Set([...families, ...candidates.fallback].map((family) => fontFamilyKey(family)));
   const alternateFamilies: string[] = [];
+  const room = Math.max(0, HARD_MAX_FONT_SOURCE_FAMILIES - demanded.size);
   for (const { family, alternates } of candidates.alternates) {
+    if (alternateFamilies.length >= room) break;
     if (!demandable(family)) continue;
     for (const alternate of alternates) {
-      if (installed(alternate)) break;
+      if (installed(alternate) || alternateFamilies.length >= room) break;
       const key = fontFamilyKey(alternate);
       if (!key || demanded.has(key) || !demandable(alternate)) continue;
       demanded.add(key);
@@ -286,8 +292,8 @@ export function docxFontFamilyPlan(
     .filter((family) => installed(family) && substituted(family))
     .map((family) => family.trim().toLowerCase()))].sort();
   return Object.freeze({
-    families: Object.freeze(families),
-    fallbackFamilies: Object.freeze([...candidates.fallback, ...alternateFamilies]),
+    families: Object.freeze([...families, ...alternateFamilies]),
+    fallbackFamilies: Object.freeze([...candidates.fallback]),
     installedSubstituteFamilies: Object.freeze(installedSubstituteFamilies),
     substituteScripts: candidates.substituteScripts,
   });
