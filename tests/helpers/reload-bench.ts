@@ -34,6 +34,12 @@ export interface BenchInput {
   readonly edit: string;
   /** The slide or sheet (0-based) both timed loads show: the edited one. */
   readonly unit: number;
+  /** XLSX: the edited cell, scrolled into view in both timed loads. */
+  readonly cell?: string;
+  /** DOCX: revision 2 with the `skip`-th later candidate run edited instead,
+   *  or undefined when there is none (a run may never render: a field
+   *  result, a style-hidden run). */
+  readonly retry?: (skip: number) => Uint8Array | undefined;
 }
 
 /** Files to measure: RELOAD_BENCH_FILES (comma-separated paths) or the demo
@@ -50,7 +56,7 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       // The underlying error names the local path; report the position only.
       throw new Error(`RELOAD_BENCH_FILES entry ${label} is not a readable OOXML package`);
     }
-    const { parts: edited, edit, unit } = editPackage(format, parts);
+    const { parts: edited, edit, unit, cell } = editPackage(format, parts);
     return {
       label,
       // Both revisions are re-deflated the same way, so the comparison is not
@@ -59,6 +65,12 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       v2: deflatedZip(edited),
       edit,
       unit,
+      cell,
+      ...(format === 'docx' ? {
+        retry: (skip: number) => {
+          try { return deflatedZip(editPackage(format, parts, skip).parts); } catch { return undefined; }
+        },
+      } : {}),
     };
   });
 }
@@ -109,11 +121,11 @@ function orderedTargets(parts: Map<string, Buffer>, partName: string, element: R
  *  The description gives ordinals only, never part names, which may be
  *  private. */
 export function editPackage(
-  format: BenchFormat, parts: Map<string, Buffer>,
-): { parts: Map<string, Buffer>; edit: string; unit: number } {
+  format: BenchFormat, parts: Map<string, Buffer>, skip = 0,
+): { parts: Map<string, Buffer>; edit: string; unit: number; cell?: string } {
   const next = new Map(parts);
   /** Replace the first match whose replacement differs; false when none. */
-  const replaceIn = (name: string | undefined, pattern: RegExp, replace: (...m: string[]) => string | undefined): boolean => {
+  const replaceIn = (name: string | undefined, pattern: RegExp, replace: (...m: string[]) => string | undefined, skipped = 0): boolean => {
     const source = name ? parts.get(name) : undefined;
     if (!name || !source) return false;
     const xml = source.toString('utf8');
@@ -122,6 +134,7 @@ export function editPackage(
       if (xml.slice(match.index, match.index! + match[0].length) !== match[0]) continue;
       const replacement = replace(...match);
       if (replacement === undefined || replacement === match[0]) continue;
+      if (skipped-- > 0) continue;
       next.set(name, Buffer.from(xml.slice(0, match.index) + replacement + xml.slice(match.index! + match[0].length), 'utf8'));
       return true;
     }
@@ -135,7 +148,7 @@ export function editPackage(
     // shows up as no search hit, which the probe reports.
     const appendToken = (_m: string, open: string, text: string, close: string) =>
       /<w:vanish(?![^>]*w:val="(?:0|false|off)")/.test(open) ? undefined : `${open}${text} ${DOCX_EDIT_TOKEN}${close}`;
-    if (replaceIn('word/document.xml', /(<w:r(?:\s[^>]*)?>(?:(?!<\/w:r>)[\s\S])*?<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendToken)) {
+    if (replaceIn('word/document.xml', /(<w:r(?:\s[^>]*)?>(?:(?!<\/w:r>)[\s\S])*?<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendToken, skip)) {
       return { parts: next, edit: 'body: one run of text', unit: 0 };
     }
   } else if (format === 'pptx') {
@@ -150,16 +163,18 @@ export function editPackage(
   } else {
     const sheets = orderedTargets(parts, 'xl/workbook.xml', /<(?:[\w.-]+:)?sheet\b[^>]*>/g);
     for (const [index, sheet] of sheets.entries()) {
-      // A literal number cell: type absent or "n", a cached value, no
-      // formula. The new value must be finite and parse differently.
+      // A literal number cell with an address: type absent or "n", a cached
+      // value, no formula. The new value must be finite and parse differently.
+      let cell: string | undefined;
       if (replaceIn(sheet, /(<(?:[\w.-]+:)?c\b[^>]*>)<((?:[\w.-]+:)?v)>([^<]*)<\/\2>/g, (_m, open, v, value) => {
         const type = attribute(open, 't');
-        if ((type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
+        cell = attribute(open, 'r');
+        if (!cell || (type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
         const before = Number(value);
         const after = Number.isFinite(before + 1) && before + 1 !== before ? before + 1 : before / 2 || 1;
         return Number.isFinite(after) && after !== before ? `${open}<${v}>${after}</${v}>` : undefined;
       })) {
-        return { parts: next, edit: `sheet ${index + 1}: one number`, unit: index };
+        return { parts: next, edit: `sheet ${index + 1}: one number`, unit: index, cell };
       }
     }
   }
@@ -317,7 +332,7 @@ export function stageOf(functionName: string, url: string): string | undefined {
   // The measure-only pass of a function that also paints (PPTX
   // `renderTextBody` sizing table rows) still counts as paint.
   if (!/^(paint|draw)/.test(functionName)
-    && /^(layout|measure|paginat|lineBreak|lineMetric|lineOverflows|naturalWidth)|Layout$|InputRuns|Kinsoku/.test(functionName)) return 'layout';
+    && /^(layout|measure|paginat|lineBreak|lineMetric|lineOverflows|naturalWidth)|Layout$|InputRuns|Kinsoku|^applyAutoRowHeights$|^requiredAutoCellHeight|^wrapTextLines$/.test(functionName)) return 'layout';
   if (/_parser\.js$|\/wasm\/|wasm-guard|wasm-loader/.test(path)) return 'wasm';
   if (/\/(zip|container|crypto|encryption|offcrypto)/i.test(path)) return 'unzip';
   if (/\/fonts?\/|font/i.test(path)) return 'fonts';
@@ -487,8 +502,10 @@ export async function tracedStep(
   if (process.env.RELOAD_BENCH_TRACE_DIR) {
     // Dev-server URLs carry the checkout's absolute path (`/@fs/...`).
     let text = buffer.toString('utf8');
-    for (const [path, name] of [[REPOSITORY_ROOT, '<repo>/'], [homedir(), '~']]) {
-      text = text.split(path).join(name).split(encodeURI(path)).join(name);
+    // Each path as the file system and as Vite's forward-slash URLs give it.
+    for (const [native, name] of [[REPOSITORY_ROOT, '<repo>/'], [homedir(), '~']]) {
+      const slashed = native.replace(/\\/g, '/');
+      for (const path of [native, slashed, encodeURI(slashed)]) text = text.split(path).join(name);
     }
     writeFileSync(resolve(process.env.RELOAD_BENCH_TRACE_DIR, `trace-${Date.now()}.json`), text);
   }
@@ -543,8 +560,8 @@ function runCount(): number {
 /** The page of revision 2 that shows the DOCX edit, found untimed with the
  *  viewer's search after a full layout, so both timed loads show it. */
 async function editedPage(
-  page: Page, origin: string, entry: string, mode: 'main' | 'worker', fonts: boolean, label: string,
-): Promise<number> {
+  page: Page, origin: string, entry: string, mode: 'main' | 'worker', fonts: boolean,
+): Promise<number | undefined> {
   await page.goto(`${origin}/reload-bench-probe.html`);
   const pages = await page.evaluate(async ({ entry, mode, fonts, token }) => {
     if (entry.startsWith('/')) await import('/@vite/env');
@@ -562,8 +579,7 @@ async function editedPage(
   }, { entry, mode, fonts, token: DOCX_EDIT_TOKEN });
   // A run repeated on later pages (a repeated table header row) is first
   // shown on the lowest page.
-  if (pages.length === 0) throw new Error(`${label}: the edited run is not visible; use another file`);
-  return Math.min(...pages);
+  return pages.length ? Math.min(...pages) : undefined;
 }
 
 /**
@@ -583,8 +599,9 @@ export async function runReloadBench(
   await page.route(`**/generated/reload-v1.${format}`, (route) => route.fulfill({
     status: 200, contentType: 'application/octet-stream', body: Buffer.from(input.v1),
   }));
+  let v2 = input.v2;
   await page.route(`**/generated/reload-v2.${format}`, (route) => route.fulfill({
-    status: 200, contentType: 'application/octet-stream', body: Buffer.from(input.v2),
+    status: 200, contentType: 'application/octet-stream', body: Buffer.from(v2),
   }));
   await page.route('**/reload-bench-probe.html', (route) => route.fulfill({
     contentType: 'text/html',
@@ -610,12 +627,25 @@ export async function runReloadBench(
   const entry = process.env.RELOAD_BENCH_DIST === '1'
     ? (origin ? `${origin}/dist/${format}.mjs` : `/@fs${fileURLToPath(new URL('../../dist/', import.meta.url))}${format}.mjs`)
     : '/src/index.ts';
-  const unit = format === 'docx' ? await editedPage(page, origin, entry, mode, fonts, input.label) : input.unit;
+  let unit = input.unit;
+  if (format === 'docx') {
+    // The first candidate run whose edit renders; the probe loads `v2`.
+    let found: number | undefined;
+    for (let skip = 0; found === undefined && skip < 20; skip++) {
+      const candidate = skip === 0 ? input.v2 : input.retry?.(skip);
+      if (!candidate) break;
+      v2 = candidate;
+      found = await editedPage(page, origin, entry, mode, fonts);
+    }
+    if (found === undefined) throw new Error(`${input.label}: no edited run renders; use another file`);
+    unit = found;
+  }
+  const cell = input.cell;
   const steps: Record<'cold' | 'reload', LoadTiming[]> = { cold: [], reload: [] };
   const checkpoints: Record<'cold' | 'reload', Array<Record<string, number>>> = { cold: [], reload: [] };
   for (let run = 0; run < runs; run++) {
     await page.goto(`${origin}/reload-bench-probe.html`);
-    await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, unit }) => {
+    await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, unit, cell }) => {
       if (entry.startsWith('/')) await import('/@vite/env');
       const lib = await import(entry);
       let metrics: Record<string, number> = {};
@@ -651,12 +681,16 @@ export async function runReloadBench(
           else await (viewer as any).goToSheet(unit);
           metrics['edited unit shown'] = Math.round((performance.now() - start) * 10) / 10;
         }
+        if (cell) {
+          await (viewer as any).scrollToCell(cell);
+          metrics['edited cell shown'] = Math.round((performance.now() - start) * 10) / 10;
+        }
         await new Promise(requestAnimationFrame);
         const elapsed = performance.now() - start;
         console.timeStamp(markers[1]);
         return elapsed;
       };
-    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], unit });
+    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], unit, cell });
     for (const step of ['cold', 'reload'] as const) {
       if (step === 'reload' && settle) await page.evaluate(() => (window as any).benchSettled);
       const url = `/generated/reload-${step === 'cold' ? 'v1' : 'v2'}.${format}`;
