@@ -131,14 +131,19 @@ export function editPackage(
   if (format === 'docx') {
     // DOCX has no unit index in the package, so the run gets a word the
     // benchmark finds with the viewer's own search to learn the edited page.
-    const appendToken = (_m: string, open: string, text: string, close: string) => `${open}${text} ${DOCX_EDIT_TOKEN}${close}`;
-    if (replaceIn('word/document.xml', /(<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendToken)) {
+    // A run hidden by its own `w:vanish` is skipped; hiding through a style
+    // shows up as no search hit, which the probe reports.
+    const appendToken = (_m: string, open: string, text: string, close: string) =>
+      /<w:vanish(?![^>]*w:val="(?:0|false|off)")/.test(open) ? undefined : `${open}${text} ${DOCX_EDIT_TOKEN}${close}`;
+    if (replaceIn('word/document.xml', /(<w:r(?:\s[^>]*)?>(?:(?!<\/w:r>)[\s\S])*?<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendToken)) {
       return { parts: next, edit: 'body: one run of text', unit: 0 };
     }
   } else if (format === 'pptx') {
     const slides = orderedTargets(parts, 'ppt/presentation.xml', /<(?:[\w.-]+:)?sldId\b[^>]*>/g);
     for (const [index, slide] of slides.entries()) {
-      if (replaceIn(slide, /(<a:t>)([^<]+)(<\/a:t>)/g, appendText)) {
+      // A literal run (`a:r`), not a field (`a:fld`), whose text the renderer
+      // substitutes.
+      if (replaceIn(slide, /(<a:r(?:\s[^>]*)?>(?:(?!<\/a:r>)[\s\S])*?<a:t>)([^<]+)(<\/a:t>)/g, appendText)) {
         return { parts: next, edit: `slide ${index + 1}: one run of text`, unit: index };
       }
     }
@@ -309,7 +314,10 @@ export function stageOf(functionName: string, url: string): string | undefined {
   const path = sourcePath(url);
   // Some renderer modules also hold text layout (PPTX renderer.ts lays out
   // paragraphs); their layout functions are named for it.
-  if (/^(layout|measure|paginat|lineBreak|lineMetric|lineOverflows|naturalWidth)|InputRuns|Kinsoku/.test(functionName)) return 'layout';
+  // The measure-only pass of a function that also paints (PPTX
+  // `renderTextBody` sizing table rows) still counts as paint.
+  if (!/^(paint|draw)/.test(functionName)
+    && /^(layout|measure|paginat|lineBreak|lineMetric|lineOverflows|naturalWidth)|Layout$|InputRuns|Kinsoku/.test(functionName)) return 'layout';
   if (/_parser\.js$|\/wasm\/|wasm-guard|wasm-loader/.test(path)) return 'wasm';
   if (/\/(zip|container|crypto|encryption|offcrypto)/i.test(path)) return 'unzip';
   if (/\/fonts?\/|font/i.test(path)) return 'fonts';
@@ -478,7 +486,10 @@ export async function tracedStep(
   // RELOAD_BENCH_TRACE_DIR keeps each raw trace for inspection in DevTools.
   if (process.env.RELOAD_BENCH_TRACE_DIR) {
     // Dev-server URLs carry the checkout's absolute path (`/@fs/...`).
-    const text = buffer.toString('utf8').split(REPOSITORY_ROOT).join('<repo>/').split(homedir()).join('~');
+    let text = buffer.toString('utf8');
+    for (const [path, name] of [[REPOSITORY_ROOT, '<repo>/'], [homedir(), '~']]) {
+      text = text.split(path).join(name).split(encodeURI(path)).join(name);
+    }
     writeFileSync(resolve(process.env.RELOAD_BENCH_TRACE_DIR, `trace-${Date.now()}.json`), text);
   }
   const parsed = JSON.parse(buffer.toString('utf8'));
@@ -549,8 +560,10 @@ async function editedPage(
       viewer.destroy();
     }
   }, { entry, mode, fonts, token: DOCX_EDIT_TOKEN });
-  if (pages.length !== 1) throw new Error(`${label}: the edited run is not visible once (${pages.length} matches)`);
-  return pages[0];
+  // A run repeated on later pages (a repeated table header row) is first
+  // shown on the lowest page.
+  if (pages.length === 0) throw new Error(`${label}: the edited run is not visible; use another file`);
+  return Math.min(...pages);
 }
 
 /**
