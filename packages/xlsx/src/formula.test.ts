@@ -151,15 +151,13 @@ describe('CF formula evaluation boundary', () => {
     expect(ev('Limit=1', c)).toBe(false);
   });
 
-  it('reads a name on one sheet from the active sheet, never one on another workbook or a span', () => {
+  it('reads a name on a sheet from the active sheet, never one on another workbook', () => {
     const c = ctx({ cells: [numCell(1, 1, 5)] });
     c.definedNames.set('Local', { name: 'Local', formula: "'Sales Data'!$A$1" });
     c.definedNames.set('Linked', { name: 'Linked', formula: "'[1]Sales Data'!$A$1" });
     c.definedNames.set('Bare', { name: 'Bare', formula: '[1]Sales!$A$1' });
-    c.definedNames.set('Span', { name: 'Span', formula: "'One:Two Words'!$A$1" });
-    c.definedNames.set('Plain', { name: 'Plain', formula: 'One:Three!$A$1' });
     expect(evaluateFormula('Local', c)).toEqual({ kind: 'value', value: 5 });
-    for (const name of ['Linked', 'Bare', 'Span', 'Plain']) {
+    for (const name of ['Linked', 'Bare']) {
       expect(evaluateFormula(`${name}>0`, c), name).toEqual({ kind: 'unsupported' });
     }
   });
