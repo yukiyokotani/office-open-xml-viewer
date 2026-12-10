@@ -188,11 +188,10 @@ const NOSTREAM = 0xffffffff;
  * entries of the red-black tree under the root entry's child ID ([MS-CFB]
  * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
  * stream inside an embedded object's storage is among them. Entry IDs resolve
- * through the directory's sectors, bounded by {@link MAX_CHAIN_SECTORS}
- * rather than an entry count, so unused slots never hide a root child. The
- * tree is trusted only whole: null when the directory chain is broken (cycle,
- * unreadable FAT link, terminator other than ENDOFCHAIN, longer than the
- * sector budget), a stream entry has a child, entry 0 is not a root storage
+ * through the directory's sectors, never an entry cap, so unused slots never
+ * hide a root child. The tree is trusted only whole: null when the directory
+ * chain is broken (cycle, sector outside the input, unreadable FAT link,
+ * terminator other than ENDOFCHAIN), a stream entry has a child, entry 0 is not a root storage
  * without siblings, or a link of the root's tree is neither NOSTREAM nor an
  * unvisited entry of the directory.
  */
@@ -207,11 +206,13 @@ export function enumerateRootChildNames(
   const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
   if (entriesPerSector < 1) return null;
   const sectorOffsets: number[] = [];
+  // Each sector is visited once and must lie inside the input, so the walk
+  // is linear in the input's size (already bounded by the caller's input
+  // limit) and needs no sector budget that would cut a valid directory.
   const visitedSectors = new Set<number>();
   let sector = firstDirSector;
   while (sector !== ENDOFCHAIN) {
     if (!isRegularSector(sector) || visitedSectors.has(sector)) return null;
-    if (sectorOffsets.length >= MAX_CHAIN_SECTORS) return null;
     visitedSectors.add(sector);
     const sectorOffset = fileOffsetOfSector(sector, sectorSize);
     if (sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;

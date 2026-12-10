@@ -59,9 +59,26 @@ function cfbFamily(names: ReadonlySet<string>): LegacyFamily | null {
   return families.length === 1 ? families[0] as LegacyFamily : null;
 }
 
-/** Root stream names with ASCII letters upper-cased ([MS-CFB] 2.6.4). */
+/**
+ * Root stream names with ASCII letters upper-cased: the family streams are
+ * resolved this way by the native reader, so a claim matches exactly what it
+ * will open.
+ */
 function foldedNames(names: ReadonlySet<string>): ReadonlySet<string> {
   return new Set([...names].map((name) => name.replace(/[a-z]/gu, (c) => c.toUpperCase())));
+}
+
+/**
+ * Whether a root stream equals `EncryptionInfo` under [MS-CFB] 2.6.4's
+ * comparison: each character upper-cased by its simple (one-character)
+ * mapping, so `ı` (U+0131) matches `I`. The veto declines in doubt.
+ */
+function hasEncryptionInfo(names: ReadonlySet<string>): boolean {
+  const simpleUpper = (c: string) => {
+    const upper = c.toUpperCase();
+    return [...upper].length === 1 ? upper : c;
+  };
+  return [...names].some((name) => [...name].map(simpleUpper).join('') === 'ENCRYPTIONINFO');
 }
 
 export function createLegacySource<T extends ModelSourceTarget>(
@@ -91,11 +108,12 @@ export function createLegacySource<T extends ModelSourceTarget>(
     claim(bytes: Uint8Array): boolean {
       const stored = cfbDirectoryNames(bytes);
       if (!stored) return false;
-      const names = foldedNames(stored);
       // Encrypted packages stay on the OOXML path, which reports them: an
       // EncryptionInfo root stream in any case, or wherever the OOXML
       // sniffer finds one.
-      if (cfbFamily(names) !== family || names.has('ENCRYPTIONINFO') || cfbIsEncrypted(bytes)) return false;
+      if (cfbFamily(foldedNames(stored)) !== family || hasEncryptionInfo(stored) || cfbIsEncrypted(bytes)) {
+        return false;
+      }
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

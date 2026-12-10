@@ -144,6 +144,7 @@ describe.each(factories)('legacy $family source factory', ({ family, target, cre
     // its sniffer finds the marker.
     expect(source.claim(cfb('EncryptionInfo', 'EncryptedPackage', ...streams[0]))).toBe(false);
     expect(source.claim(cfb('encryptioninfo', 'EncryptedPackage', ...streams[0].map(lower)))).toBe(false);
+    expect(source.claim(cfb('Encrypt\u0131onInfo', 'EncryptedPackage', ...streams[0].map(lower)))).toBe(false);
     expect(source.claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
     expect(create({ maxInputBytes: 1 }).claim(embedded(streams[0][0], 'EncryptionInfo'))).toBe(false);
     expect(source.claim(cfb())).toBe(false);
