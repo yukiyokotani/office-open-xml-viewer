@@ -162,7 +162,15 @@ export function editPackage(
     }
   } else {
     const sheets = orderedTargets(parts, 'xl/workbook.xml', /<(?:[\w.-]+:)?sheet\b[^>]*>/g);
-    for (const [index, sheet] of sheets.entries()) {
+    // Plain shared strings (one `t`, no rich runs), by index, still escaped.
+    const sharedName = [...parts.keys()].find((n) => /^xl\/sharedStrings\.xml$/i.test(n));
+    const shared: Array<string | undefined> = [];
+    for (const m of markupOnly(parts.get(sharedName ?? '')?.toString('utf8') ?? '')
+      .matchAll(/<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/g)) {
+      shared.push(/^\s*<((?:[\w.-]+:)?t)(?:\s[^>]*)?>([^<]*)<\/\1>\s*$/.exec(m[1])?.[2]);
+    }
+    // A number first; a workbook without one gets one text cell edited.
+    for (const kind of ['number', 'text'] as const) for (const [index, sheet] of sheets.entries()) {
       // Hidden or zero-height rows and hidden columns never paint their cells.
       const xml = sheet ? markupOnly(parts.get(sheet)?.toString('utf8') ?? '') : '';
       const hiddenRows = new Set<number>();
@@ -186,16 +194,26 @@ export function editPackage(
       // A literal number cell with a visible address: type absent or "n", a
       // cached value, no formula. The new value must be finite and parse
       // differently. Rows hidden by an outline or filter are caught in the page.
+      // The text edit turns one plain shared-string cell into an inline
+      // string, so other cells sharing the entry keep their text.
       let cell: string | undefined;
       if (replaceIn(sheet, /(<(?:[\w.-]+:)?c\b[^>]*>)<((?:[\w.-]+:)?v)>([^<]*)<\/\2>/g, (_m, open, v, value) => {
         const type = attribute(open, 't');
         cell = attribute(open, 'r');
-        if (!cell || hidden(cell) || (type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
+        if (!cell || hidden(cell)) return undefined;
+        if (kind === 'text') {
+          const text = type === 's' && /^\d+$/.test(value) ? shared[Number(value)] : undefined;
+          if (text === undefined) return undefined;
+          const prefix = /^([\w.-]+:)?/.exec(v)![0];
+          const inline = open.replace(/(\st\s*=\s*)(["'])s\2/, '$1"inlineStr"');
+          return `${inline}<${prefix}is><${prefix}t xml:space="preserve">${text} edited</${prefix}t></${prefix}is>`;
+        }
+        if ((type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
         const before = Number(value);
         const after = Number.isFinite(before + 1) && before + 1 !== before ? before + 1 : before / 2 || 1;
         return Number.isFinite(after) && after !== before ? `${open}<${v}>${after}</${v}>` : undefined;
       })) {
-        return { parts: next, edit: `sheet ${index + 1}: one number`, unit: index, cell };
+        return { parts: next, edit: `sheet ${index + 1}: one ${kind}`, unit: index, cell };
       }
     }
   }
@@ -519,7 +537,13 @@ export async function tracedStep(
   attributeStages: boolean,
 ): Promise<LoadTiming> {
   await browser.startTracing(page, { categories: TRACE_CATEGORIES });
-  const wallMs = await action();
+  let wallMs: number;
+  try {
+    wallMs = await action();
+  } catch (error) {
+    await browser.stopTracing().catch(() => undefined);
+    throw error;
+  }
   const buffer = await browser.stopTracing();
   // RELOAD_BENCH_TRACE_DIR keeps each raw trace for inspection in DevTools.
   if (process.env.RELOAD_BENCH_TRACE_DIR) {
@@ -705,11 +729,14 @@ export async function runReloadBench(
           metrics['edited unit shown'] = Math.round((performance.now() - start) * 10) / 10;
         }
         if (cell) {
-          // Scroll only when the presented frame does not show the cell.
+          // Scroll only when the presented frame does not show the cell. The
+          // grid canvas, not the host, bounds it: the sheet tabs take the
+          // host's bottom band.
+          const grid = host!.querySelector('canvas')!;
           const shown = () => {
             const r = (viewer as any).getCellViewportRect(cell);
             return !!r && r.width > 0 && r.height > 0 && r.x + r.width > 0 && r.y + r.height > 0
-              && r.x < host!.clientWidth && r.y < host!.clientHeight;
+              && r.x < grid.clientWidth && r.y < grid.clientHeight;
           };
           if (!shown()) {
             await (viewer as any).scrollToCell(cell);
