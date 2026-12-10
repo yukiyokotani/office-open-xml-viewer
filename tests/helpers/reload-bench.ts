@@ -163,13 +163,34 @@ export function editPackage(
   } else {
     const sheets = orderedTargets(parts, 'xl/workbook.xml', /<(?:[\w.-]+:)?sheet\b[^>]*>/g);
     for (const [index, sheet] of sheets.entries()) {
-      // A literal number cell with an address: type absent or "n", a cached
-      // value, no formula. The new value must be finite and parse differently.
+      // Hidden or zero-height rows and hidden columns never paint their cells.
+      const xml = sheet ? markupOnly(parts.get(sheet)?.toString('utf8') ?? '') : '';
+      const hiddenRows = new Set<number>();
+      for (const m of xml.matchAll(/<(?:[\w.-]+:)?row\b[^>]*>/g)) {
+        if (/^(1|true)$/.test(attribute(m[0], 'hidden') ?? '') || Number(attribute(m[0], 'ht') ?? 1) === 0) {
+          hiddenRows.add(Number(attribute(m[0], 'r')));
+        }
+      }
+      const hiddenCols: Array<[number, number]> = [];
+      for (const m of xml.matchAll(/<(?:[\w.-]+:)?col\b[^>]*>/g)) {
+        if (/^(1|true)$/.test(attribute(m[0], 'hidden') ?? '') || Number(attribute(m[0], 'width') ?? 1) === 0) {
+          hiddenCols.push([Number(attribute(m[0], 'min')), Number(attribute(m[0], 'max'))]);
+        }
+      }
+      const hidden = (address: string) => {
+        const m = /^([A-Z]+)(\d+)$/.exec(address);
+        if (!m) return true;
+        const col = [...m[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+        return hiddenRows.has(Number(m[2])) || hiddenCols.some(([lo, hi]) => col >= lo && col <= hi);
+      };
+      // A literal number cell with a visible address: type absent or "n", a
+      // cached value, no formula. The new value must be finite and parse
+      // differently. Rows hidden by an outline or filter are caught in the page.
       let cell: string | undefined;
       if (replaceIn(sheet, /(<(?:[\w.-]+:)?c\b[^>]*>)<((?:[\w.-]+:)?v)>([^<]*)<\/\2>/g, (_m, open, v, value) => {
         const type = attribute(open, 't');
         cell = attribute(open, 'r');
-        if (!cell || (type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
+        if (!cell || hidden(cell) || (type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
         const before = Number(value);
         const after = Number.isFinite(before + 1) && before + 1 !== before ? before + 1 : before / 2 || 1;
         return Number.isFinite(after) && after !== before ? `${open}<${v}>${after}</${v}>` : undefined;
@@ -329,8 +350,10 @@ export function stageOf(functionName: string, url: string): string | undefined {
   const path = sourcePath(url);
   // Some renderer modules also hold text layout (PPTX renderer.ts lays out
   // paragraphs); their layout functions are named for it.
-  // The measure-only pass of a function that also paints (PPTX
-  // `renderTextBody` sizing table rows) still counts as paint.
+  // Accepted limits: the measure-only pass of a function that also paints
+  // (PPTX `renderTextBody` sizing table rows) and renderer helpers shared by
+  // layout and paint (XLSX `cellCanGrowAutomaticRow` in the auto-fit sweep)
+  // count as paint.
   if (!/^(paint|draw)/.test(functionName)
     && /^(layout|measure|paginat|lineBreak|lineMetric|lineOverflows|naturalWidth)|Layout$|InputRuns|Kinsoku|^applyAutoRowHeights$|^requiredAutoCellHeight|^wrapTextLines$/.test(functionName)) return 'layout';
   if (/_parser\.js$|\/wasm\/|wasm-guard|wasm-loader/.test(path)) return 'wasm';
@@ -631,7 +654,7 @@ export async function runReloadBench(
   if (format === 'docx') {
     // The first candidate run whose edit renders; the probe loads `v2`.
     let found: number | undefined;
-    for (let skip = 0; found === undefined && skip < 20; skip++) {
+    for (let skip = 0; found === undefined; skip++) {
       const candidate = skip === 0 ? input.v2 : input.retry?.(skip);
       if (!candidate) break;
       v2 = candidate;
@@ -682,8 +705,17 @@ export async function runReloadBench(
           metrics['edited unit shown'] = Math.round((performance.now() - start) * 10) / 10;
         }
         if (cell) {
-          await (viewer as any).scrollToCell(cell);
-          metrics['edited cell shown'] = Math.round((performance.now() - start) * 10) / 10;
+          // Scroll only when the presented frame does not show the cell.
+          const shown = () => {
+            const r = (viewer as any).getCellViewportRect(cell);
+            return !!r && r.width > 0 && r.height > 0 && r.x + r.width > 0 && r.y + r.height > 0
+              && r.x < host!.clientWidth && r.y < host!.clientHeight;
+          };
+          if (!shown()) {
+            await (viewer as any).scrollToCell(cell);
+            if (!shown()) throw new Error('the edited cell is not shown; use another file');
+            metrics['edited cell shown'] = Math.round((performance.now() - start) * 10) / 10;
+          }
         }
         await new Promise(requestAnimationFrame);
         const elapsed = performance.now() - start;
