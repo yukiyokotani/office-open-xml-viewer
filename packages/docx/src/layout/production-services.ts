@@ -352,9 +352,9 @@ export function createProductionTextLayoutService(
   // tuple the authored name has no inventory face for takes the face of the
   // first alternate, in authored order, that has one for the tuple; the face
   // is registered under the authored name, so the route carries its metrics.
-  // An installed alternate ends the search: the native family list names the
-  // alternates right after the authored family (font-routes.ts
-  // normalizeFontFamilyStack) and CSS matching selects it. Any inventory face
+  // An installed alternate ends the search: the native family list of a
+  // family with no face of its own names the alternates right after it
+  // (font-routes.ts normalizeFontFamilyStack) and CSS matching selects it. Any inventory face
   // of the authored name keeps its tuple, a declared substitute included:
   // that is the caller's routing for the name, and alternates then act only
   // through the family list. The same holds for a name with a script-scoped
@@ -364,6 +364,11 @@ export function createProductionTextLayoutService(
   const scriptScopedFamilies = options.fontSubstitutes?.length
     ? docxScriptScopedFamilies(options.fontSubstitutes, options.installedSubstituteFamilies ?? [])
     : undefined;
+  // The family lists name the alternates of a family only while that family
+  // is not located (not installed, not application-shadowed, no inventory
+  // face of its own): the alternates locate the font, they are not glyph
+  // fallbacks of a font that was found.
+  const openAltNames: Record<string, readonly string[]> = {};
   if (source.fonts.familyAltNames) {
     const documentKey = (family: string): string => family.trim().toLowerCase();
     const tupleKey = (face: FontInventoryFace): string => `${face.weight ?? 400}:${face.style ?? 'normal'}`;
@@ -386,6 +391,7 @@ export function createProductionTextLayoutService(
       if (scriptScopedFamilies && Object.hasOwn(scriptScopedFamilies, fontFamilyKey(primary))) continue;
       const alternates = fontFamilyAlternates(source.fonts.familyAltNames, primary);
       if (alternates.length === 0) continue;
+      if (!facesByFamily.has(primaryKey)) openAltNames[primaryKey] = alternates;
       const covered = new Set((facesByFamily.get(primaryKey) ?? []).map(tupleKey));
       for (const alternate of alternates) {
         const key = documentKey(alternate);
@@ -538,7 +544,7 @@ export function createProductionTextLayoutService(
         Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
           .map(family => [family, normalizeFontFamilyStack(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
-            source.fontFamilyCharsets, source.fonts.familyPanoses, source.fonts.familyAltNames,
+            source.fontFamilyCharsets, source.fonts.familyPanoses, openAltNames,
           )])),
       ])),
       scriptScopedFamilies,
@@ -553,7 +559,7 @@ export function createProductionTextLayoutService(
           undefined,
           source.fontFamilyCharsets,
           source.fonts.familyPanoses,
-          source.fonts.familyAltNames,
+          openAltNames,
         ),
       ])),
     }),

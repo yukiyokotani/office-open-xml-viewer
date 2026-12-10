@@ -133,13 +133,6 @@ export const fontFamilyPanosesByClasses = new WeakMap<
 >();
 
 
-/** Companion for the §17.8.3.1 `<w:altName>` lists (primary font name -> its
- *  alternate names in authored order), bound by {@link fontClassesWithPitches}. */
-export const fontFamilyAltNamesByClasses = new WeakMap<
-  Record<string, string>,
-  FontFamilyAltNames
->();
-
 // fontTable names and run names refer to the same family regardless of casing.
 // Normalize each immutable per-document facts map once rather than scanning it
 // for every glyph's fallback chain. This uses the same key as metric resolution.
@@ -172,12 +165,8 @@ export function fontClassesWithPitches(
   pitches: Record<string, string> | undefined,
   charsets?: Record<string, string>,
   panoses?: Readonly<Record<string, string>>,
-  altNames?: FontFamilyAltNames,
 ): Record<string, string> {
   const c = classes ?? {};
-  if (altNames && Object.keys(altNames).length > 0) {
-    fontFamilyAltNamesByClasses.set(c, altNames);
-  }
   if (panoses && Object.keys(panoses).length > 0) {
     fontFamilyPanosesByClasses.set(c, panoses);
   }
@@ -216,7 +205,6 @@ export function normalizeFontFamily(
     undefined,
     fontFamilyCharsetsByClasses.get(fontFamilyClasses),
     fontFamilyPanosesByClasses.get(fontFamilyClasses),
-    fontFamilyAltNamesByClasses.get(fontFamilyClasses),
   );
   perDoc.set(key, result);
   return result;

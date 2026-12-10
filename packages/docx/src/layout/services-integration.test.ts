@@ -1055,6 +1055,17 @@ describe('production layout service integration', () => {
         .toMatchObject({ source: 'native', resolvedFamily: 'Review Primary' });
     });
 
+    it('names no alternate in the list of a family that was located', () => {
+      // The alternates locate a font; they are not glyph fallbacks of one that was found.
+      for (const located of [
+        font(services(doc, ['Review Primary', 'Review Served'])),
+        font(services(doc, ['Review Served'], ['review primary'])),
+      ]) {
+        expect(located.route.familyList).not.toContain('Review Served');
+        expect(located.route.familyList).not.toContain('Review Absent');
+      }
+    });
+
     it('leaves an installed earlier alternate to CSS matching on the native list', () => {
       const installed = font(services(doc, ['Review Served'], ['review absent']));
       expect(installed.source).toBe('native');

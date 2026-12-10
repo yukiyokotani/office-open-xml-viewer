@@ -263,9 +263,4 @@ describe('normalizeFontFamily — w:altName names (§17.8.3.1)', () => {
       .not.toContain('Primary Face');
   });
 
-  it('reaches the memoized list through the classes object', () => {
-    const classes = fontClassesWithPitches({}, undefined, undefined, undefined, { 'Primary Face': ['Second Name'] });
-
-    expect(normalizeFontFamily('Primary Face', classes).startsWith('"Primary Face", "Second Name", ')).toBe(true);
-  });
 });
