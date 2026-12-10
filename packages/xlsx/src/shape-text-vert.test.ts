@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { drawShapeText } from './renderer.js';
-import type { ShapeText } from './types.js';
+import { PT_TO_PX } from '@silurus/ooxml-core';
+import { bindXlsxCanvasFonts, drawShapeText } from './renderer.js';
+import type { ShapeText, Worksheet } from './types.js';
 
 /** A canvas that maps each fillText origin through the current transform. */
-function record() {
+function record(faceBox?: { ascent: number; descent: number }) {
   const calls: { text: string; x: number; y: number; angle: number; along: number; cross: number; baseline: string }[] = [];
   let m = [1, 0, 0, 1, 0, 0];
   const frames: number[][] = [];
@@ -21,7 +22,14 @@ function record() {
       const kerns = (text.match(/AV/gu) ?? []).length;
       return {
         width: [...text].length * 10 - 3 * kerns,
-        fontBoundingBoxAscent: 18, fontBoundingBoxDescent: 4,
+        ...(faceBox
+          ? (() => {
+            // A face box proportional to the font size (em), so Excel's
+            // metric line box applies to a face proven present.
+            const px = Number(/(\d*\.?\d+)px/u.exec(state.font)?.[1] ?? 10);
+            return { fontBoundingBoxAscent: faceBox.ascent * px, fontBoundingBoxDescent: faceBox.descent * px };
+          })()
+          : { fontBoundingBoxAscent: 18, fontBoundingBoxDescent: 4 }),
         actualBoundingBoxAscent: this.textBaseline === 'middle' ? 8 : 14,
       };
     },
@@ -194,6 +202,36 @@ describe('DrawingML vertical shape text (vert, vert270, eaVert, mongolianVert)',
     for (const [i, call] of mongolian.calls.entries()) {
       expect(call.cross + ea.calls[i].cross, call.text).toBeCloseTo(R + 12, 6);
       expect(call.along).toBeCloseTo(ea.calls[i].along, 6);
+    }
+  });
+
+  it('mongolianVert reflects the metric line box of a face proven present', () => {
+    // Arial proven present with a 1.0 + 0.5 em box: Excel's metric line box
+    // (1.5 em, baseline at the ascent) instead of the ordinary 1.2 em one.
+    const lines = (vert: string): ShapeText => ({
+      ...body(vert), lIns: 9525 * 7, tIns: 0, rIns: 9525 * 23, bIns: 0,
+      paragraphs: [20, 20, 20].map((size, i) => ({
+        align: 'l' as const, runs: [{ type: 'text' as const, text: `L${i}`, size, bold: false, italic: false, fontFace: 'Arial' }],
+      })),
+    });
+    const paint = (vert: string) => {
+      const recorded = record({ ascent: 1.0, descent: 0.5 });
+      bindXlsxCanvasFonts(recorded.ctx, {} as Worksheet, new Set(['arial']));
+      drawShapeText(recorded.ctx, lines(vert), 100, 300, 1);
+      return recorded.calls;
+    };
+    const ea = paint('eaVert');
+    const mongolian = paint('mongolianVert');
+    const em = 20 * PT_TO_PX;
+    // The metric pitch (1.5 em), not the ordinary one (1.2 em).
+    expect(Math.abs(ea[1].cross - ea[0].cross)).toBeCloseTo(1.5 * em, 6);
+    // A line box [t, t + h] reflects to [R - t - h, R - t] and keeps its
+    // baseline at the ascent a inside it, so one line's two frame offsets
+    // sum to R + 2a - h = R + 0.5 em.
+    const R = 23 + (100 - 7);
+    expect(mongolian.map((c) => c.text)).toEqual(ea.map((c) => c.text));
+    for (const [i, call] of mongolian.entries()) {
+      expect(call.cross + ea[i].cross, call.text).toBeCloseTo(R + 0.5 * em, 6);
     }
   });
 

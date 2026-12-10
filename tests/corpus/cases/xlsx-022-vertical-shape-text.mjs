@@ -57,14 +57,14 @@ export default {
     const s = sheet({
       id: 'xlsx-022',
       title: 'Vertical shape text',
-      verify: 'Verify: each shape holds its captioned vert; row one anchor t, row two (b) anchor b, right aligned; insets 12 pt.',
+      verify: 'Verify: captioned vert per shape; top row anchor t, bottom row anchor b, algn r; insets 12 pt.',
       cols: [['A', MARGIN_COL], ['B', MODULE], ['C', MARGIN_COL], ['D', MODULE], ['E', MARGIN_COL], ['F', MODULE], ['G', MARGIN_COL], ['H', MODULE]],
       gridLines: true,
     });
     VERTS.forEach((vert, i) => {
       const col = 'BDFH'[i];
       s.set(`${col}${FIRST_ROW}`, vert, { font: 'captionBold' });
-      s.set(`${col}${SECOND_ROW}`, `${vert}, b`, { font: 'captionBold' });
+      s.set(`${col}${SECOND_ROW}`, vert, { font: 'captionBold' });
     });
     s.after('<drawing r:id="rId1"/>');
     s.attach({
