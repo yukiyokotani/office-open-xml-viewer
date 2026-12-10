@@ -297,12 +297,19 @@ fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
     *external += 1;
     // 2.4.271 holds each name to BoundSheet8's stName (1 to 31 characters),
     // but real external links store longer ones (observed: 36 to 51
-    // characters), so only an empty name is refused. The record bounds every
-    // name, and SheetNames keeps the list compact.
+    // characters), so the length is held only to 255 characters, which keeps
+    // a 3-D reference's text bounded. A name with a character no sheet name
+    // may contain (2.5.277 invalid-sheet-character) would change what the
+    // prefix denotes (`A:B` is a span) and is refused.
     let mut sheets = SheetNames::default();
     for _ in 0..ctab {
         match data.string(None) {
-            Some(name) if !name.is_empty() => sheets.push(&name),
+            Some(name)
+                if (1..=255).contains(&name.chars().count())
+                    && !name.contains(['\u{3}', '*', '?', '[', ']', '\\', ':', '/']) =>
+            {
+                sheets.push(&name)
+            }
             _ => {
                 crate::rejection::ignored_value(
                     "XLS supporting link sheet name that does not read",
@@ -1450,8 +1457,9 @@ mod tests {
                 wide.extend(unit.to_le_bytes());
             }
         }
-        // A list whose second name is empty: the names before it are kept.
-        let long = external("\u{1}C.xls", &["Kept", ""]);
+        // A list whose second name is not a sheet name (a colon would read
+        // as a span): the names before it are kept.
+        let long = external("\u{1}C.xls", &["Kept", "North:South"]);
         let table = externsheet(&[(4, 0, 0), (4, 1, 1), (5, 0, 0), (5, 1, 1)]);
         let records = [
             record(0x01ae, &own),
