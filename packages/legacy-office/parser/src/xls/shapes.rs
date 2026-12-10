@@ -1346,12 +1346,17 @@ fn alternative_vert(source: &ShapeSource, work: &mut usize) -> Option<&'static s
     }
     match alternative::text_vert(blob, work) {
         Ok(vert) => vert,
-        // Past the allowance no later shape reads its alternative.
+        // A package over one of its own limits is skipped; once the
+        // workbook's allowance is spent, no later shape reads its alternative.
         Err(error)
             if error.starts_with("LEGACY_RESOURCE_LIMIT:")
                 || error.starts_with("OOXML_RESOURCE_LIMIT:") =>
         {
-            *work = 0;
+            if error.contains("work budget exceeded")
+                || error.contains("retained string budget exceeded")
+            {
+                *work = 0;
+            }
             None
         }
         Err(_) => crate::rejection::approximated("unreadable XLS shape XML alternative", None),

@@ -82,6 +82,11 @@ fn parse_with(
     let mut stack = Vec::<Node>::new();
     let mut root = None;
     let mut declaration = false;
+    // Namespace declarations so far: a bound on those in scope, which the
+    // reader scans to resolve each name. Where the caller shares
+    // `string_budget` between parts (`skip_text`), each resolution is charged
+    // to it at that cost.
+    let mut bindings = 0usize;
     // Resource policy: cap parser work and retained metadata tree, not just ZIP size.
     for _ in 0..20_000 {
         let (ns, event) = reader
@@ -92,6 +97,15 @@ fn parse_with(
         }
         match event {
             Event::Start(element) => {
+                if skip_text {
+                    bindings += element
+                        .attributes()
+                        .with_checks(false)
+                        .flatten()
+                        .filter(|a| a.key.as_namespace_binding().is_some())
+                        .count();
+                    charge(string_budget, bindings.max(1), what)?;
+                }
                 // Implementation tree ceiling, independent of XML well-formedness.
                 if stack.len() >= 32 {
                     return Err(crate::rejection::resource(format!(
@@ -118,6 +132,9 @@ fn parse_with(
                     let attribute = attribute
                         .map_err(|_| unsupported(format!("invalid {what} XML attribute")))?;
                     // Only unqualified attributes are meaningful to this projection.
+                    if skip_text {
+                        charge(string_budget, bindings.max(1), what)?;
+                    }
                     let (attribute_ns, local) = reader.resolver().resolve_attribute(attribute.key);
                     if matches!(attribute_ns, ResolveResult::Unknown(_)) {
                         return Err(unsupported(format!("unbound {what} attribute prefix")));
@@ -223,6 +240,37 @@ mod tests {
             parse(b"<p:x xmlns:p='urn:test' a='A&amp;B' xmlns:q='urn:q' q:a='ignored'/>").unwrap();
         assert_eq!(normal.attrs.get("a").unwrap(), "A&B");
     }
+    #[test]
+    fn charges_each_shared_resolution_at_the_declarations_in_scope() {
+        let cost = |declarations: usize, attributes: usize| {
+            let xmlns: String = (0..declarations)
+                .map(|i| format!(" xmlns:p{i}=\"urn:{i}\""))
+                .collect();
+            let attrs: String = (0..attributes).map(|i| format!(" a{i}=\"\"")).collect();
+            let xml = format!("<x{xmlns}><y{attrs}/></x>");
+            let mut budget = usize::MAX;
+            parse_skipping_text(xml.as_bytes(), "test", &mut budget).unwrap();
+            usize::MAX - budget
+        };
+        // Resolving the attributes costs the declarations in scope each.
+        assert!(cost(60, 60) - cost(60, 0) >= 60 * 60);
+        assert!(cost(1, 60) - cost(1, 0) < 60 * 60);
+        let mut budget = 100;
+        assert!(parse_skipping_text(
+            format!(
+                "<x{}/>",
+                (0..60)
+                    .map(|i| format!(" xmlns:p{i}=\"u\""))
+                    .collect::<String>()
+            )
+            .as_bytes(),
+            "test",
+            &mut budget,
+        )
+        .err()
+        .is_some_and(|e| e.starts_with("LEGACY_RESOURCE_LIMIT:")));
+    }
+
     #[test]
     fn skips_element_text_only_where_asked() {
         let xml = "<x a='1'><y>t&amp;&#x41;<![CDATA[c]]></y> <z/></x>";

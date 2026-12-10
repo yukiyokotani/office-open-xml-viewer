@@ -638,13 +638,17 @@ const ALTERNATIVE: &[u8] = b"PK\x05\x06 alternative";
 /// `fixture`'s sheet, its shape a rectangle (projected) carrying an
 /// alternative DrawingML property.
 fn with_alternative() -> Vec<(u16, Vec<u8>)> {
+    with_blob(ALTERNATIVE)
+}
+
+fn with_blob(blob: &[u8]) -> Vec<(u16, Vec<u8>)> {
     let prop = art(
         0xf00b,
         0x13,
         &[
             (0x8000u16 | METRO_BLOB).to_le_bytes().to_vec(),
-            (ALTERNATIVE.len() as u32).to_le_bytes().to_vec(),
-            ALTERNATIVE.to_vec(),
+            (blob.len() as u32).to_le_bytes().to_vec(),
+            blob.to_vec(),
         ]
         .concat(),
     );
@@ -699,7 +703,7 @@ fn only_the_shape_walk_retains_alternatives_on_every_sheet() {
         data[sheet].1[..4].copy_from_slice(&(start as u32).to_le_bytes());
         data.extend(with_alternative());
     }
-    let records = records(&data);
+    let sheets = records(&data);
     let retained = |anchors: Vec<DrawingAnchor>| {
         anchors
             .iter()
@@ -711,7 +715,18 @@ fn only_the_shape_walk_retains_alternatives_on_every_sheet() {
             })
             .count()
     };
-    assert_eq!(retained(strict_with_alternatives(&records).unwrap()), 2);
-    assert_eq!(retained(strict(&records).unwrap()), 0);
-    assert_eq!(retained(projectable(&records).unwrap()), 0);
+    assert_eq!(retained(strict_with_alternatives(&sheets).unwrap()), 2);
+    assert_eq!(retained(strict(&sheets).unwrap()), 0);
+    assert_eq!(retained(projectable(&sheets).unwrap()), 0);
+    // An empty alternative is not retained, even within the allowance.
+    let mut empty = data[..4].to_vec();
+    for sheet in [1, 2] {
+        let start = empty.iter().map(|(_, d)| d.len() + 4).sum::<usize>();
+        empty[sheet].1[..4].copy_from_slice(&(start as u32).to_le_bytes());
+        empty.extend(with_blob(&[]));
+    }
+    assert_eq!(
+        retained(strict_with_alternatives(&records(&empty)).unwrap()),
+        0
+    );
 }

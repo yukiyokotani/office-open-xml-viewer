@@ -13,7 +13,7 @@
 use super::super::embedded_opc::{self, xml};
 
 /// The package's name in diagnostics.
-const WHAT: &str = "XLS shape XML";
+const WHAT: &str = "XLS shape";
 const SHAPE_XML: &str = "http://schemas.microsoft.com/office/2006/relationships/shapeXml";
 const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";

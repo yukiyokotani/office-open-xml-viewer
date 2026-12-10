@@ -893,7 +893,8 @@ fn read_shape<'a>(
                             // embedded-package byte budget: a larger alternative is
                             // not read, as one that cannot be read keeps the binary
                             // projection.
-                            if data.len() <= super::embedded_opc::MAX_ZIP_BYTES {
+                            if !data.is_empty() && data.len() <= super::embedded_opc::MAX_ZIP_BYTES
+                            {
                                 alternative = (data.as_ptr() as usize)
                                     .checked_sub(base)
                                     .map(|offset| (offset, data.len()));

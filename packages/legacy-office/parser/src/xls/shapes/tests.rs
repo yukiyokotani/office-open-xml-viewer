@@ -1391,8 +1391,8 @@ fn alternative_drawingml_states_the_direction_excel_draws() {
     // An alternative without a text body states nothing, nor does a shape
     // under an element other than the three spreadsheet anchors.
     assert_eq!(project_with(2, alternative("")), "vert270");
-    let grouped = alternative_in("grpSp", "<a:bodyPr vert=\"vert270\"/>");
-    assert_eq!(project_with(3, grouped), "vert");
+    let grouped = alternative_in("grpSp", "<a:bodyPr vert=\"eaVert\"/>");
+    assert_eq!(project_with(1, grouped), "wordArtVertRtl");
     assert!(take_best_effort().is_empty());
     // An orientation outside rot agrees with no direction, rot 0's included.
     assert_eq!(project_with(9, stating("mongolianVert")), "horz");
@@ -1486,6 +1486,49 @@ fn alternatives_share_one_workbook_budget() {
     assert_eq!(vert(&mut work), "eaVert");
     assert_eq!(vert(&mut work), "wordArtVertRtl");
     assert_eq!(vert(&mut work), "wordArtVertRtl");
+    assert!(take_best_effort().is_empty());
+}
+
+#[test]
+fn a_package_over_its_own_limit_leaves_the_workbook_allowance() {
+    let mut owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    owned[TXO].1[2] = 1;
+    let records = records(&owned);
+    let styles = styles::Styles::parse(&records).unwrap();
+    let vert = |blob: Vec<u8>, work: &mut usize| {
+        let mut shape = source(&owned, 1, &RECTANGLE);
+        shape.complex.push((0x3a9, blob));
+        let mut budget = usize::MAX;
+        leaf(0xa00)
+            .project(
+                &records,
+                &styles,
+                &excel_defaults(),
+                &shape,
+                &mut budget,
+                work,
+            )
+            .unwrap()
+            .unwrap()
+            .info
+            .text
+            .unwrap()
+            .vert
+    };
+    // An unused entry larger than a part may be: that package only is
+    // skipped, before it costs any work.
+    let oversized = super::super::embedded_opc::test_zip(&[
+        ("[Content_Types].xml", "<Types/>".into()),
+        ("big.bin", "a".repeat(300 * 1024)),
+    ]);
+    take_best_effort();
+    let mut work = MAX_ALTERNATIVE_WORK;
+    assert_eq!(vert(oversized, &mut work), "wordArtVertRtl");
+    assert_eq!(work, MAX_ALTERNATIVE_WORK);
+    assert_eq!(
+        vert(alternative("<a:bodyPr vert=\"eaVert\"/>"), &mut work),
+        "eaVert"
+    );
     assert!(take_best_effort().is_empty());
 }
 
