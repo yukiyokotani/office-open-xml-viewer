@@ -17,6 +17,7 @@
 // production bundle with RELOAD_BENCH_DIST=1 and RELOAD_BENCH_STATIC_ORIGIN
 // (see runReloadBench for every variable).
 import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
@@ -128,7 +129,10 @@ export function editPackage(
   };
   const appendText = (_m: string, open: string, text: string, close: string) => `${open}${text} edited${close}`;
   if (format === 'docx') {
-    if (replaceIn('word/document.xml', /(<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendText)) {
+    // DOCX has no unit index in the package, so the run gets a word the
+    // benchmark finds with the viewer's own search to learn the edited page.
+    const appendToken = (_m: string, open: string, text: string, close: string) => `${open}${text} ${DOCX_EDIT_TOKEN}${close}`;
+    if (replaceIn('word/document.xml', /(<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/g, appendToken)) {
       return { parts: next, edit: 'body: one run of text', unit: 0 };
     }
   } else if (format === 'pptx') {
@@ -252,6 +256,9 @@ const TRACE_CATEGORIES = [
 ];
 
 export const START_MARKER = 'reload-bench:start';
+/** The word appended to the edited DOCX run (one word, so search finds it). */
+export const DOCX_EDIT_TOKEN = 'reloadbenchedit';
+const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const END_MARKER = 'reload-bench:end';
 
 export type StageTimes = Record<string, number>;
@@ -300,6 +307,9 @@ export function stageOf(functionName: string, url: string): string | undefined {
     return undefined; // (program), (root) or a builtin: attribute to the caller
   }
   const path = sourcePath(url);
+  // Some renderer modules also hold text layout (PPTX renderer.ts lays out
+  // paragraphs); their layout functions are named for it.
+  if (/^(layout|measure|paginat|lineBreak|lineMetric|lineOverflows|naturalWidth)|InputRuns|Kinsoku/.test(functionName)) return 'layout';
   if (/_parser\.js$|\/wasm\/|wasm-guard|wasm-loader/.test(path)) return 'wasm';
   if (/\/(zip|container|crypto|encryption|offcrypto)/i.test(path)) return 'unzip';
   if (/\/fonts?\/|font/i.test(path)) return 'fonts';
@@ -467,7 +477,9 @@ export async function tracedStep(
   const buffer = await browser.stopTracing();
   // RELOAD_BENCH_TRACE_DIR keeps each raw trace for inspection in DevTools.
   if (process.env.RELOAD_BENCH_TRACE_DIR) {
-    writeFileSync(resolve(process.env.RELOAD_BENCH_TRACE_DIR, `trace-${Date.now()}.json`), buffer);
+    // Dev-server URLs carry the checkout's absolute path (`/@fs/...`).
+    const text = buffer.toString('utf8').split(REPOSITORY_ROOT).join('<repo>/').split(homedir()).join('~');
+    writeFileSync(resolve(process.env.RELOAD_BENCH_TRACE_DIR, `trace-${Date.now()}.json`), text);
   }
   const parsed = JSON.parse(buffer.toString('utf8'));
   const events: TraceEvent[] = Array.isArray(parsed) ? parsed : parsed.traceEvents;
@@ -517,6 +529,30 @@ function runCount(): number {
   return runs;
 }
 
+/** The page of revision 2 that shows the DOCX edit, found untimed with the
+ *  viewer's search after a full layout, so both timed loads show it. */
+async function editedPage(
+  page: Page, origin: string, entry: string, mode: 'main' | 'worker', fonts: boolean, label: string,
+): Promise<number> {
+  await page.goto(`${origin}/reload-bench-probe.html`);
+  const pages = await page.evaluate(async ({ entry, mode, fonts, token }) => {
+    if (entry.startsWith('/')) await import('/@vite/env');
+    const lib = await import(entry);
+    const viewer = new lib.DocxViewer(document.getElementById('canvas'), {
+      mode, ...(fonts ? { fonts: [lib.googleFonts()] } : {}),
+    });
+    try {
+      await viewer.load('/generated/reload-v2.docx');
+      const matches: Array<{ location: { page: number } }> = await viewer.findText(token);
+      return matches.map((m) => m.location.page);
+    } finally {
+      viewer.destroy();
+    }
+  }, { entry, mode, fonts, token: DOCX_EDIT_TOKEN });
+  if (pages.length !== 1) throw new Error(`${label}: the edited run is not visible once (${pages.length} matches)`);
+  return pages[0];
+}
+
 /**
  * Per input and mode: a cold load of revision 1 in a fresh page, then
  * `viewer.load(revision2)` on the same viewer (the reload). Each is timed
@@ -561,6 +597,7 @@ export async function runReloadBench(
   const entry = process.env.RELOAD_BENCH_DIST === '1'
     ? (origin ? `${origin}/dist/${format}.mjs` : `/@fs${fileURLToPath(new URL('../../dist/', import.meta.url))}${format}.mjs`)
     : '/src/index.ts';
+  const unit = format === 'docx' ? await editedPage(page, origin, entry, mode, fonts, input.label) : input.unit;
   const steps: Record<'cold' | 'reload', LoadTiming[]> = { cold: [], reload: [] };
   const checkpoints: Record<'cold' | 'reload', Array<Record<string, number>>> = { cold: [], reload: [] };
   for (let run = 0; run < runs; run++) {
@@ -596,7 +633,8 @@ export async function runReloadBench(
         await viewer.load(url);
         metrics['viewer.load resolved'] = Math.round((performance.now() - start) * 10) / 10;
         if (unit > 0) {
-          if (format === 'pptx') await (viewer as any).goToSlide(unit);
+          if (format === 'docx') await (viewer as any).goToPage(unit);
+          else if (format === 'pptx') await (viewer as any).goToSlide(unit);
           else await (viewer as any).goToSheet(unit);
           metrics['edited unit shown'] = Math.round((performance.now() - start) * 10) / 10;
         }
@@ -605,7 +643,7 @@ export async function runReloadBench(
         console.timeStamp(markers[1]);
         return elapsed;
       };
-    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], unit: input.unit });
+    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], unit });
     for (const step of ['cold', 'reload'] as const) {
       if (step === 'reload' && settle) await page.evaluate(() => (window as any).benchSettled);
       const url = `/generated/reload-${step === 'cold' ? 'v1' : 'v2'}.${format}`;
