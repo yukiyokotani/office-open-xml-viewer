@@ -606,6 +606,10 @@ function buildLayoutSourceModelAdapter(
     familyPitches: { ...(privateDocument.fontFamilyPitches ?? {}) },
     familyPanoses: { ...((privateDocument as { fontFamilyPanoses?: Record<string, string> }).fontFamilyPanoses ?? {}) },
     familyCodePages: { ...(privateDocument.fontFamilyCodePages ?? {}) },
+    ...(privateDocument.fontFamilyAltNames && Object.keys(privateDocument.fontFamilyAltNames).length > 0
+      ? { familyAltNames: Object.fromEntries(Object.entries(privateDocument.fontFamilyAltNames)
+        .map(([family, names]) => [family, [...names]])) }
+      : {}),
     majorFamily: privateDocument.majorFont ?? null,
     minorFamily: privateDocument.minorFont ?? null,
     embeddedFonts: [...(privateDocument.embeddedFonts ?? [])],

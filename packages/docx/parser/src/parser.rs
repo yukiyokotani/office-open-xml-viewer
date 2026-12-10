@@ -2432,6 +2432,7 @@ fn finish_document_in_final_section(
         font_family_charsets,
         font_family_panoses,
         font_family_code_pages,
+        font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
     // ECMA-376 §17.8.3.3-.6 — embedded fonts. The `<w:embed*>` r:ids resolve
     // through the fontTable part's OWN relationships (Part 2 §6.5.2.3).
@@ -2613,6 +2614,7 @@ fn finish_document_in_final_section(
         font_family_charsets,
         font_family_panoses,
         font_family_code_pages,
+        font_family_alt_names,
         embedded_fonts,
         revisions,
         comments,
@@ -5313,14 +5315,16 @@ fn parse_font_table(
     BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, String>,
+    BTreeMap<String, Vec<String>>,
 ) {
     let mut classes = BTreeMap::new();
     let mut pitches = BTreeMap::new();
     let mut charsets = BTreeMap::new();
     let mut panoses = BTreeMap::new();
     let mut code_pages = BTreeMap::new();
+    let mut alternates: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let Ok(doc) = parse_guarded(xml) else {
-        return (classes, pitches, charsets, panoses, code_pages);
+        return (classes, pitches, charsets, panoses, code_pages, alternates);
     };
     let fonts = doc.root_element().descendants().filter(|n| {
         n.is_element() && n.tag_name().name() == "font" && is_w_ns(n.tag_name().namespace())
@@ -5478,7 +5482,22 @@ fn parse_font_table(
             panoses.insert(name.clone(), value.clone());
         }
     }
-    for (_, family, pitch, charset, panose, code_page, alternate_names) in &records {
+    for (name, family, pitch, charset, panose, code_page, alternate_names) in &records {
+        // The §17.8.3.1 list in authored order, for locating the font when
+        // its primary name is unavailable. The first declaration of a
+        // primary name owns its list; a name repeated in the list, or equal
+        // to the primary name, locates nothing new.
+        if !alternates.contains_key(name) {
+            let mut names: Vec<String> = Vec::new();
+            for alternate_name in alternate_names {
+                if alternate_name != name && !names.contains(alternate_name) {
+                    names.push(alternate_name.clone());
+                }
+            }
+            if !names.is_empty() {
+                alternates.insert(name.clone(), names);
+            }
+        }
         for alternate_name in alternate_names {
             // A primary font declaration owns its name as a whole. Protect it
             // even when it omits an individual metadata field; otherwise an
@@ -5513,7 +5532,7 @@ fn parse_font_table(
             }
         }
     }
-    (classes, pitches, charsets, panoses, code_pages)
+    (classes, pitches, charsets, panoses, code_pages, alternates)
 }
 
 /// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
@@ -5563,7 +5582,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("Meiryo UI").map(String::as_str), Some("modern"));
         assert_eq!(
@@ -5572,6 +5591,29 @@ mod font_table_tests {
         );
         assert!(!pitches.contains_key("No Pitch"));
         assert_eq!(charsets.get("Meiryo UI").map(String::as_str), Some("86"));
+    }
+
+    #[test]
+    fn lists_alternate_font_names_in_authored_order() {
+        let xml = format!(
+            r#"<w:fonts xmlns:w="{W_NS}">
+                 <w:font w:name="Primary A">
+                   <w:altName w:val="Second A,, Primary A , Third A,Second A"/>
+                 </w:font>
+                 <w:font w:name="Primary B"/>
+                 <w:font w:name="Primary A">
+                   <w:altName w:val="Ignored"/>
+                 </w:font>
+               </w:fonts>"#,
+        );
+
+        let (_, _, _, _, _, alternates) = parse_font_table(&xml);
+
+        assert_eq!(
+            alternates.get("Primary A"),
+            Some(&vec!["Second A".to_string(), "Third A".to_string()])
+        );
+        assert_eq!(alternates.len(), 1);
     }
 
     #[test]
@@ -5592,7 +5634,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("MS Mincho").map(String::as_str), Some("roman"));
         assert_eq!(pitches.get("MS Mincho").map(String::as_str), Some("fixed"));
@@ -5627,7 +5669,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
 
         assert!(!classes.contains_key("Explicit Partial"));
         assert_eq!(
@@ -5659,7 +5701,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, charsets, panoses, _) = parse_font_table(&xml);
+        let (_, _, charsets, panoses, _, _) = parse_font_table(&xml);
 
         assert_eq!(charsets.get("Strict GBK").map(String::as_str), Some("86"));
         assert_eq!(charsets.get("Strict JIS").map(String::as_str), Some("80"));
@@ -5688,7 +5730,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, _, _, code_pages) = parse_font_table(&xml);
+        let (_, _, _, _, code_pages, _) = parse_font_table(&xml);
 
         assert_eq!(
             code_pages.get("Face A").map(String::as_str),

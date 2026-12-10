@@ -9,6 +9,7 @@ import type {
   DocxDocumentModel,
 } from './types.js';
 import { docxRenderedTextUsages } from './document-content.js';
+import { fontFamilyAlternates } from './font-alt-names.js';
 
 /**
  * DOCX font facts every load gathers: the authored families whose presence
@@ -46,7 +47,20 @@ export function docxFontPresenceFamilies(
   for (const usage of docxRenderedTextUsages(doc, options.fontDemand ? 'font-demand' : 'native-preflight')) {
     for (const family of usage.fontFamilies) add(family);
   }
+  // §17.8.3.1: an alternate name of a rendered family may be the installed
+  // one, so it is probed with it.
+  for (const alternate of docxAlternateFontFamilies(doc, [...families.values()])) add(alternate);
   return [...families.values()];
+}
+
+
+/** The §17.8.3.1 `w:altName` names of `families`, in family then authored
+ * order. The font table alone adds nothing: only a name in `families` (a
+ * rendered or theme family) contributes its alternates. */
+export function docxAlternateFontFamilies(doc: DocxDocumentModel, families: readonly string[]): string[] {
+  const altNames = (doc as { fontFamilyAltNames?: Record<string, readonly string[]> }).fontFamilyAltNames;
+  if (!altNames) return [];
+  return families.flatMap((family) => fontFamilyAlternates(altNames, family));
 }
 
 

@@ -1007,6 +1007,52 @@ describe('production layout service integration', () => {
     }
   });
 
+  it('resolves an unavailable family through its first available w:altName (§17.8.3.1)', () => {
+    const doc = {
+      ...model({ fontFamilyClasses: { 'Review Primary': 'swiss', 'Review Later': 'swiss' } }),
+      fontFamilyAltNames: { 'Review Primary': ['Review Absent', 'Review Served', 'Review Later'] },
+    } as DocxDocumentModel;
+    const face = (family: string) => ({
+      family, unicodeRange: 'U+0-10FFFF', sourceIndex: 0, face: {} as FontFace,
+      style: 'normal', weight: '400', stretch: 'normal',
+    });
+    const services = (names: string[], served: string[], installedFamilies: string[] = []) => createLayoutServices(doc, {
+      measureContext: measureContext(),
+      installedFamilies,
+      sourceFonts: {
+        names,
+        loaded: {
+          faces: served.map(face),
+          substitutions: new Map(),
+          regularAliases: new Map(),
+          families: new Map(served.map((family, index) => [family.toLowerCase(), `ooxml-font-source-test-${index}`])),
+        },
+        lineMetrics: servedFontLineMetrics,
+      },
+    });
+    const font = (service: ReturnType<typeof services>, family = 'Review Primary') =>
+      service.text.shape({ text: 'x', fontSizePt: 10, fonts: { ascii: family } }).spans[0]!.font;
+    const demanded = ['Review Primary', 'Review Absent', 'Review Served', 'Review Later'];
+
+    // The first alternate with a face paints, under its own served family.
+    const alternate = font(services(demanded, ['Review Served', 'Review Later']));
+    expect(alternate).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+    expect(alternate.route.familyList).toMatch(
+      /^"ooxml-font-source-test-0", "Review Served", "Review Primary", "Review Absent", "ooxml-font-source-test-0", "Review Served", "ooxml-font-source-test-1", "Review Later", /,
+    );
+    // A face of the authored family itself is never displaced.
+    expect(font(services(demanded, ['Review Primary', 'Review Served'])))
+      .toMatchObject({ source: 'source', resolvedFamily: 'Review Primary' });
+    expect(font(services(demanded, ['Review Served'], ['review primary'])))
+      .toMatchObject({ source: 'native', resolvedFamily: 'Review Primary' });
+    // An installed earlier alternate wins by CSS matching on the native list.
+    const installed = font(services(demanded, ['Review Served'], ['review absent']));
+    expect(installed.source).toBe('native');
+    expect(installed.route.familyList).toMatch(/^"Review Primary", "Review Absent", /);
+    // The alternates belong to the primary name only.
+    expect(font(services(demanded, ['Review Served']), 'Review Later')).toMatchObject({ source: 'native' });
+  });
+
   it('collects every currently representable math story, including rich text boxes and nested tables', () => {
     const math = (value: string) => ({
       type: 'math', nodes: [{ type: 'text', text: value }], display: false, fontSize: 10,

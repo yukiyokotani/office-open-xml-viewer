@@ -254,3 +254,26 @@ it('demands only families whose presence was probed, probing what the load did n
   expect(plan.families).toEqual(names.slice(0, 32));
   expect(completed.installed).toEqual(['face 33']);
 });
+
+it('probes and demands the w:altName names of rendered families only (§17.8.3.1)', () => {
+  const doc = docWith('body');
+  doc.majorFont = undefined;
+  doc.minorFont = undefined;
+  (doc.body[0] as { runs: object[] }).runs = [
+    { type: 'text', text: 'a', fontFamily: 'Primary Face' },
+    { type: 'text', text: 'b', fontFamily: 'Plain Face' },
+  ];
+  (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = {
+    'primary face': ['Second Name', 'Plain Face'],
+    'Unused Face': ['Unused Alternate'],
+  };
+
+  expect(docxFontPresenceFamilies(doc)).toEqual(['Primary Face', 'Plain Face', 'Second Name']);
+  expect(docxFontPreloadNames(doc)).toEqual(['Primary Face', 'Plain Face', 'Second Name']);
+  // An installed alternate is never demanded from a source.
+  const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, {
+    installed: ['second name'],
+    presenceChecked: ['primary face', 'plain face', 'second name'],
+  });
+  expect(plan.families).toEqual(['Primary Face', 'Plain Face']);
+});

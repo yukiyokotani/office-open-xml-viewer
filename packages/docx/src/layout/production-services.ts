@@ -334,6 +334,32 @@ export function createProductionTextLayoutService(
       }
     }
   }
+  // ECMA-376 §17.8.3.1: an authored family with no face of its own resolves
+  // to the faces of its first available `w:altName`. A served, embedded or
+  // application face of that alternate is registered under the authored name
+  // here, so the route carries the face's own metrics; an installed alternate
+  // needs nothing, because the native family list names the alternates right
+  // after the authored family (font-routes.ts normalizeFontFamilyStack) and
+  // CSS matching selects it. An installed or application-shadowed authored
+  // family is available and keeps its own face, and so does one a source
+  // serves a declared substitute for: that is the caller's choice for the
+  // name. A script-scoped substitute of an alternate stays with the alternate
+  // (its scope is keyed by that name).
+  const installedNames = new Set((options.installedFamilies ?? []).map(normalizedFaceFamily));
+  for (const [primary, alternates] of Object.entries(source.fonts.familyAltNames ?? {})) {
+    const primaryKey = normalizedFaceFamily(primary);
+    if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey)
+      || inventory.some((face) => normalizedFaceFamily(face.requestedFamily) === primaryKey)) continue;
+    for (const alternate of alternates) {
+      const key = normalizedFaceFamily(alternate);
+      if (installedNames.has(key)) break;
+      const faces = inventory.filter((face) =>
+        normalizedFaceFamily(face.requestedFamily) === key && face.script === undefined);
+      if (faces.length === 0) continue;
+      for (const face of faces) inventory.push({ ...face, requestedFamily: primary });
+      break;
+    }
+  }
   // An explicitly directed request uses the same metric implementation as
   // ordinary acquisition, but only a context exposing Canvas direction opts in.
   // Unknown structural/custom contexts retain their ordinary contract.
@@ -472,7 +498,7 @@ export function createProductionTextLayoutService(
         Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
           .map(family => [family, normalizeFontFamilyStack(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
-            source.fontFamilyCharsets, source.fonts.familyPanoses,
+            source.fontFamilyCharsets, source.fonts.familyPanoses, source.fonts.familyAltNames,
           )])),
       ])),
       scriptScopedFamilies: options.fontSubstitutes?.length
@@ -489,6 +515,7 @@ export function createProductionTextLayoutService(
           undefined,
           source.fontFamilyCharsets,
           source.fonts.familyPanoses,
+          source.fonts.familyAltNames,
         ),
       ])),
     }),

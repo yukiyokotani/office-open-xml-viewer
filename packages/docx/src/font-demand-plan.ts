@@ -17,7 +17,7 @@ import {
   type FontSubstitution,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { declaredFontSubstitutions } from './font-substitution-scope.js';
-import type { DocxFontPresence } from './font-plan.js';
+import { docxAlternateFontFamilies, type DocxFontPresence } from './font-plan.js';
 
 export { docxFontPresence, type DocxFontPresence } from './font-plan.js';
 import type { DocxDocumentModel } from './types.js';
@@ -196,6 +196,9 @@ export function docxFontDemandCandidates(
   // faces) with the loaded unscoped substitutions (ChartModel
   // .fontSubstitutions), so a face named only by a chart is demanded too.
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
+  // §17.8.3.1: a source may serve a rendered family under one of its
+  // alternate names, so those are demanded after every authored name.
+  for (const alternate of docxAlternateFontFamilies(doc, [...authored.values()])) addAuthored(alternate);
   return {
     authored: [...authored.values()],
     // Routed faces precede the generic script demand.
