@@ -419,8 +419,10 @@ describe('cfbDirectoryNames', () => {
     // 8,193 directory sectors after 65 FAT sectors.
     const chain = Array.from({ length: 8193 }, (_, i) => 65 + i);
     const { bytes, view, entry, stream } = manualCfb(65, chain, 65 + 8193);
-    stream(1, 'Workbook');
-    view.setUint32(entry(0) + 0x4c, 1, true);
+    // The only root stream sits in the last sector, past the old budget.
+    const last = 8192 * 4 + 1;
+    stream(last, 'Workbook');
+    view.setUint32(entry(0) + 0x4c, last, true);
     expect([...(cfbDirectoryNames(bytes) ?? [])]).toEqual(['Workbook']);
   });
 

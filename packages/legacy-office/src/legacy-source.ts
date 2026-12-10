@@ -65,13 +65,11 @@ const simpleUpper = (name: string): string => [...name].map((c) => {
   return [...upper].length === 1 ? upper : c;
 }).join('');
 
-const ROUTING_STREAMS = new Set([
-  'WORDDOCUMENT', 'WORKBOOK', 'BOOK', 'POWERPOINT DOCUMENT', 'ENCRYPTIONINFO', 'ENCRYPTEDPACKAGE',
-]);
+const ROUTING_STREAMS = new Set(['WORDDOCUMENT', 'WORKBOOK', 'BOOK', 'POWERPOINT DOCUMENT', 'ENCRYPTEDPACKAGE']);
 
 /** The root streams a claim routes on, compared by [MS-CFB] 2.6.4: the
- *  family streams and the two streams of an [MS-OFFCRYPTO] encrypted
- *  package. At most these six keys are held, whatever the directory holds. */
+ *  family streams and an [MS-OFFCRYPTO] package's EncryptedPackage. At most
+ *  these five keys are held, whatever the directory holds. */
 const routingKey = (name: string): string | null => {
   const upper = simpleUpper(name);
   return ROUTING_STREAMS.has(upper) ? upper : null;
@@ -104,10 +102,11 @@ export function createLegacySource<T extends ModelSourceTarget>(
     claim(bytes: Uint8Array): boolean {
       const names = cfbDirectoryNames(bytes, routingKey);
       if (!names || cfbFamily(names) !== family) return false;
-      // Encrypted packages stay on the OOXML path, which reports them: root
-      // EncryptionInfo and EncryptedPackage streams in any case, or wherever
-      // the OOXML sniffer finds its marker.
-      if ((names.has('ENCRYPTIONINFO') && names.has('ENCRYPTEDPACKAGE')) || cfbIsEncrypted(bytes)) return false;
+      // Encrypted packages stay on the OOXML path, which reports them: a root
+      // EncryptedPackage stream in any case (password-encrypted and IRM
+      // packages both carry one, [MS-OFFCRYPTO] 2.3.4.4 and 2.2.10; no binary
+      // family does), or wherever the OOXML sniffer finds its marker.
+      if (names.has('ENCRYPTEDPACKAGE') || cfbIsEncrypted(bytes)) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }
