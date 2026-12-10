@@ -23,6 +23,7 @@ use crate::officeart::{paint::Paint, record_with_end};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
 use std::collections::BTreeMap;
 
+mod alternative;
 mod fill;
 mod pattern;
 
@@ -477,9 +478,10 @@ impl Table {
     fn add(&mut self, opid: u16, value: u32) -> Result<(), String> {
         let id = opid & 0x3fff;
         if opid & 0x8000 != 0 {
-            // Name, description, hyperlink, tooltip and the alternate
-            // DrawingML blob identify, link or duplicate the shape; they
-            // never change its binary rendering.
+            // Name, description, hyperlink and tooltip identify or link the
+            // shape. The alternative DrawingML (metroBlob) is not a table
+            // value: its data travels in `ShapeSource::complex` and only its
+            // text direction is read (`alternative`).
             return match id {
                 0x380 | 0x381 | 0x382 | 0x38d | 0x3a9 => Ok(()),
                 // Geometry arrays and fillShadeColors: the value is the
@@ -645,7 +647,6 @@ impl Leaf {
         let mut margins = DEFAULT_MARGINS;
         let mut wrap = "square";
         let mut anchor_text = None;
-        let mut vert = None;
         let mut direction = Direction::LeftToRight;
         let mut rotation = 0i32;
         let mut inscribed = false;
@@ -703,27 +704,12 @@ impl Leaf {
                 0x0157 => inscribed = value != 0,
                 // Geometry Boolean Properties (2.3.6.31): fill/line vetoes.
                 0x017f => paint.property(id, value)?,
-                // txflTextFlow (2.3.21.9, MSOTXFL 2.4.5) as the DrawingML
-                // body direction (ECMA-376 20.1.10.83). Excel's controls
-                // write upward text as BtoT (vert270), downward text as
-                // TtoBN (vert) and East Asian vertical text as VertN
-                // (eaVert). Excel reads TtoBA as VertN and drops HorzA
-                // (MS-ODRAW 2.4.5 notes <109>, <112>).
-                0x0088 => {
-                    vert = match value {
-                        0 => Some("horz"),
-                        1 | 5 => Some("eaVert"),
-                        2 => Some("vert270"),
-                        3 => Some("vert"),
-                        // Excel removes HorzA on read (note <112>): the shape
-                        // then has no flow, and the TxO orientation decides.
-                        4 => None,
-                        _ => Some(crate::rejection::spec_default(
-                            "XLS text flow outside MSOTXFL",
-                            "horz",
-                        )),
-                    };
-                }
+                // txflTextFlow (2.3.21.9, MSOTXFL 2.4.5). Excel 16.0 draws
+                // the direction from TxO rot (`text`) whatever the flow: an
+                // .xls without the alternative DrawingML, its flow set to
+                // HorzN, TtoBA, BtoT, TtoBN, HorzA or VertN and its rot
+                // patched independently, draws by rot in every combination.
+                0x0088 => {}
                 // cdirFont (2.3.21.10): rotated glyphs are not projected.
                 0x0089 => {
                     if value != 0 {
@@ -849,7 +835,7 @@ impl Leaf {
                 offset,
                 TextLayout {
                     anchor_text,
-                    vert,
+                    stated_vert: alternative_vert(source)?,
                     margins,
                     wrap,
                     direction,
@@ -1327,9 +1313,39 @@ fn single_ptg(rgce: &[u8]) -> bool {
     rgce.len() == 1 + operands
 }
 
+/// The text direction the shape's alternative DrawingML states
+/// (`alternative`). Reading it is bounded by the retained package's own
+/// bytes. An alternative that cannot be read keeps the binary direction, as
+/// one over a resource limit does; encryption keeps its classification.
+fn alternative_vert(source: &ShapeSource) -> Result<Option<&'static str>, String> {
+    let Some((_, blob)) = source
+        .complex
+        .iter()
+        .find(|(id, _)| *id == drawing_anchors::METRO_BLOB)
+    else {
+        return Ok(None);
+    };
+    let mut work = blob.len();
+    match alternative::text_vert(blob, &mut work) {
+        Ok(vert) => Ok(vert),
+        Err(error) if error.starts_with("LEGACY_UNSUPPORTED_ENCRYPTION:") => Err(error),
+        Err(error)
+            if error.starts_with("LEGACY_RESOURCE_LIMIT:")
+                || error.starts_with("OOXML_RESOURCE_LIMIT:") =>
+        {
+            Ok(None)
+        }
+        Err(_) => Ok(crate::rejection::approximated(
+            "unreadable XLS shape XML alternative",
+            None,
+        )),
+    }
+}
+
 struct TextLayout<'a> {
     anchor_text: Option<u32>,
-    vert: Option<&'static str>,
+    /// The direction the alternative DrawingML states, which Excel draws.
+    stated_vert: Option<&'static str>,
     margins: [u32; 4],
     wrap: &'a str,
     direction: Direction,
@@ -1347,7 +1363,7 @@ fn text(
 ) -> Result<Option<xlsx_model::ShapeText>, String> {
     let TextLayout {
         anchor_text,
-        vert,
+        stated_vert,
         margins,
         wrap,
         direction,
@@ -1371,59 +1387,94 @@ fn text(
         linked_formula(txo)?;
         crate::rejection::skipped("XLS shape text linked to a formula is not projected");
     }
-    // rot (TxO 2.4.329) is the BIFF orientation of the same text: no
-    // rotation 0, stacked or vertical 1, 90 degrees counter-clockwise 2,
-    // 90 degrees clockwise 3. Excel writes it beside txflTextFlow (upward 2
-    // with BtoT, downward 3 with TtoBN, 1 with VertN in Excel's controls), so
-    // it decides the body direction only where the drawing omits the flow.
-    // The drawing-layer flow wins over a disagreeing rot.
-    let from_rot = match rotation {
-        0 => "horz",
-        1 => "eaVert",
-        2 => "vert270",
-        3 => "vert",
-        // MS-XLS gives no default for another value; the reader draws the
-        // text unrotated.
-        _ => {
-            crate::rejection::ignored_value("XLS TxO orientation outside rot");
-            "horz"
-        }
-    };
-    let vert = match vert {
-        Some(flow) => {
-            if rotation <= 3 && flow != from_rot {
-                crate::rejection::ignored_value(
-                    "XLS TxO orientation disagreeing with the text flow",
-                );
+    // rot (TxO 2.4.329): no rotation 0, stacked 1, 90 degrees
+    // counter-clockwise 2, 90 degrees clockwise 3. Excel 16.0 draws a shape
+    // without alternative DrawingML by rot alone (txflTextFlow above): 0
+    // horizontal, 1 stacked with columns right to left (wordArtVertRtl), 2
+    // upward (vert270) and 3 downward (vert). The alternative's direction,
+    // when it states one, is what Excel draws (`alternative`).
+    let vert = match stated_vert {
+        Some(vert) => vert,
+        None => match rotation {
+            0 => "horz",
+            1 => "wordArtVertRtl",
+            2 => "vert270",
+            3 => "vert",
+            // MS-XLS gives no default for another value; the reader draws the
+            // text unrotated.
+            _ => {
+                crate::rejection::ignored_value("XLS TxO orientation outside rot");
+                "horz"
             }
-            flow
-        }
-        None => from_rot,
+        },
     };
-    let align = match (grbit >> 1) & 7 {
-        1 => "l",
-        2 => "ctr",
-        3 => "r",
-        4 => "just",
-        7 => "dist",
-        _ => return Err(unsupported("invalid XLS text horizontal alignment")),
-    };
-    let (anchor, vertical) = match (grbit >> 4) & 7 {
-        1 => ("t", 0),
-        2 => ("ctr", 1),
-        3 => ("b", 2),
-        4 | 7 => {
-            return Err(unsupported(
-                "justified XLS vertical text alignment is not projected",
-            ))
-        }
-        _ => return Err(unsupported("invalid XLS text vertical alignment")),
-    };
-    if anchor_text.is_some_and(|value| value != vertical) {
-        return Err(unsupported(
-            "XLS text anchor disagrees with its TxO alignment",
-        ));
+    // TxO alignment is on the page: Excel saves eaVert and vert bodies
+    // anchored at their first line (the right) as horizontal right, vert270
+    // and mongolianVert ones (first line at the left) as horizontal left,
+    // and a vert270 body aligned to its line start (the bottom) as vertical
+    // bottom. Without alternative DrawingML, Excel places rot 1, 2 and 3
+    // text by the same page alignment. The body's anchor is on its line
+    // progression and its paragraph alignment along the line, so a
+    // vertical body takes them from the other page axis.
+    let horizontal = (grbit >> 1) & 7;
+    let vertical = (grbit >> 4) & 7;
+    if !matches!(horizontal, 1..=4 | 7) {
+        return Err(unsupported("invalid XLS text horizontal alignment"));
     }
+    if !matches!(vertical, 1..=4 | 7) {
+        return Err(unsupported("invalid XLS text vertical alignment"));
+    }
+    let progression = |start: u16, end: u16| match horizontal {
+        h if h == start => Ok("t"),
+        2 => Ok("ctr"),
+        h if h == end => Ok("b"),
+        _ => Err(unsupported(
+            "justified XLS vertical text alignment is not projected",
+        )),
+    };
+    let along = |start: u16, end: u16| match vertical {
+        v if v == start => "l",
+        2 => "ctr",
+        v if v == end => "r",
+        4 => "just",
+        _ => "dist",
+    };
+    let (anchor, align) = match vert {
+        "horz" => {
+            let anchor = match vertical {
+                1 => "t",
+                2 => "ctr",
+                3 => "b",
+                _ => {
+                    return Err(unsupported(
+                        "justified XLS vertical text alignment is not projected",
+                    ))
+                }
+            };
+            let align = match horizontal {
+                1 => "l",
+                2 => "ctr",
+                3 => "r",
+                4 => "just",
+                _ => "dist",
+            };
+            if anchor_text.is_some_and(|value| value != u32::from(vertical) - 1) {
+                return Err(unsupported(
+                    "XLS text anchor disagrees with its TxO alignment",
+                ));
+            }
+            (anchor, align)
+        }
+        // anchorText (MS-ODRAW 2.3.21.8) is not compared for a vertical
+        // body: Excel's controls of these directions write none, and Excel
+        // places the text by the TxO alignment.
+        // First line at the right, lines read downward.
+        "vert" | "eaVert" | "wordArtVertRtl" => (progression(3, 1)?, along(1, 3)),
+        // First line at the left, lines read downward.
+        "mongolianVert" | "wordArtVert" => (progression(1, 3)?, along(1, 3)),
+        // First line at the left, lines read upward.
+        _ => (progression(1, 3)?, along(3, 1)),
+    };
     if characters == 0 {
         if run_bytes != 0 {
             return Err(unsupported("invalid BIFF TxO formatting runs"));

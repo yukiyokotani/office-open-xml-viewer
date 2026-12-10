@@ -64,8 +64,8 @@ pub struct ShapeSource {
     pub properties: Vec<(u16, u32)>,
     /// Complex data of the geometry arrays (MS-ODRAW 2.3.6: pVertices,
     /// pSegmentInfo, pConnectionSites and their directions, pAdjustHandles,
-    /// pGuides and pInscribe) and of fillShadeColors (2.3.7.27), by
-    /// property id.
+    /// pGuides and pInscribe), of fillShadeColors (2.3.7.27) and of the
+    /// alternative DrawingML package (metroBlob, 2.3.4.41), by property id.
     pub complex: Vec<(u16, Vec<u8>)>,
     pub text: Option<usize>,
 }
@@ -794,6 +794,9 @@ impl Facts<'_> {
 /// a freeform and the colors of a shaded fill (fillShadeColors).
 const GEOMETRY_ARRAYS: [u16; 8] = [0x145, 0x146, 0x151, 0x152, 0x155, 0x156, 0x157, 0x197];
 const MAX_SHAPE_COMPLEX_BYTES: usize = 4 * 1024 * 1024;
+/// metroBlob (MS-ODRAW 2.3.4.41): the alternative DrawingML of a text shape,
+/// whose text direction `shapes::alternative` reads.
+pub(super) const METRO_BLOB: u16 = 0x3a9;
 
 fn rectangle(payload: &[u8]) -> Result<[i32; 4], String> {
     if payload.len() != 16 {
@@ -830,6 +833,7 @@ fn read_shape<'a>(
         complex: Vec::new(),
     };
     let mut complex_bytes = 0usize;
+    let mut alternative = None;
     let mut textbox = false;
     while position < next {
         let (child, child_end) =
@@ -859,7 +863,15 @@ fn read_shape<'a>(
                     }
                     facts.properties.push((p.opid, p.value));
                     if let Some(data) = p.complex {
-                        if GEOMETRY_ARRAYS.contains(&(p.opid & 0x3fff)) {
+                        if p.opid & 0x3fff == METRO_BLOB {
+                            // Kept for a text shape only (below), and only within the
+                            // embedded-package byte budget: a larger alternative is
+                            // not read, as one that cannot be read keeps the binary
+                            // projection.
+                            if data.len() <= super::embedded_opc::MAX_ZIP_BYTES {
+                                alternative = Some(data.to_vec());
+                            }
+                        } else if GEOMETRY_ARRAYS.contains(&(p.opid & 0x3fff)) {
                             complex_bytes += data.len();
                             if complex_bytes > MAX_SHAPE_COMPLEX_BYTES {
                                 return Err(crate::rejection::resource(
@@ -952,6 +964,9 @@ fn read_shape<'a>(
     }
     let (shape_id, shape_flags, kind) =
         shape.ok_or_else(|| unsupported("missing BIFF shape identity"))?;
+    if let (Some(_), Some(blob)) = (facts.text, alternative) {
+        facts.complex.push((METRO_BLOB, blob));
+    }
     facts.shape_id = shape_id;
     facts.shape_flags = shape_flags;
     facts.kind = kind;

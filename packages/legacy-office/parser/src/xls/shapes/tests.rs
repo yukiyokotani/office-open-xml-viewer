@@ -1256,94 +1256,187 @@ fn open_freeform_paths_are_projected_only_without_a_shape_fill() {
 }
 
 #[test]
-fn text_flow_is_the_body_direction_excel_draws() {
+fn txo_rot_is_the_body_direction_excel_draws_whatever_the_flow() {
     let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
-    // Excel writes the TxO rot that goes with the flow.
-    let project_flow = |flow: u32, rot: u8| {
+    let vert = |flow: Option<u32>, rot: u8| {
         let mut owned = owned.clone();
         owned[TXO].1[2] = rot;
         let mut properties = RECTANGLE.to_vec();
-        properties.push((0x0088, flow));
+        properties.extend(flow.map(|flow| (0x0088, flow)));
         let shape = source(&owned, 1, &properties);
         project(&owned, &excel_defaults(), &shape, 0xa00)
-    };
-    let rot = |flow: u32| match flow {
-        1 | 5 => 1,
-        2 => 2,
-        3 => 3,
-        _ => 0,
-    };
-    let vert = |flow: u32| {
-        project_flow(flow, rot(flow))
             .unwrap()
             .and_then(|info| info.text)
             .expect("shape text")
             .vert
     };
     take_best_effort();
-    // HorzN, TtoBA (read as VertN), BtoT, TtoBN, HorzA (dropped), VertN.
-    for (flow, expected) in [
-        (0, "horz"),
-        (1, "eaVert"),
-        (2, "vert270"),
-        (3, "vert"),
-        (4, "horz"),
-        (5, "eaVert"),
+    // Excel 16.0 controls: no flow and every MSOTXFL value draw by rot.
+    for flow in [
+        None,
+        Some(0),
+        Some(1),
+        Some(2),
+        Some(3),
+        Some(4),
+        Some(5),
+        Some(6),
     ] {
-        assert_eq!(vert(flow), expected, "txflTextFlow {flow}");
+        for (rot, expected) in [
+            (0, "horz"),
+            (1, "wordArtVertRtl"),
+            (2, "vert270"),
+            (3, "vert"),
+        ] {
+            assert_eq!(vert(flow, rot), expected, "flow {flow:?} rot {rot}");
+        }
     }
     assert!(take_best_effort().is_empty());
-    // HorzA is removed on read (MS-ODRAW note <112>): the TxO orientation decides.
-    let text = project_flow(4, 2)
-        .unwrap()
-        .and_then(|info| info.text)
-        .expect("shape text");
-    assert_eq!(text.vert, "vert270");
-    assert!(take_best_effort().is_empty());
-    // The drawing-layer flow wins over a disagreeing TxO orientation.
-    for (flow, rot, expected) in [
-        (0, 2, "horz"),
-        (2, 3, "vert270"),
-        (3, 0, "vert"),
-        (5, 3, "eaVert"),
-    ] {
-        let text = project_flow(flow, rot)
-            .unwrap()
-            .and_then(|info| info.text)
-            .expect("shape text");
-        assert_eq!(text.vert, expected, "txflTextFlow {flow} with rot {rot}");
-        assert_eq!(
-            take_best_effort(),
-            [(
-                BestEffort::IgnoredValue,
-                "XLS TxO orientation disagreeing with the text flow"
-            )]
-        );
-    }
-    // Without a flow, rot alone gives the direction (MS-XLS 2.4.329).
-    let project_rot = |rot: u8| {
+    assert_eq!(vert(None, 4), "horz");
+    assert_eq!(
+        take_best_effort(),
+        [(BestEffort::IgnoredValue, "XLS TxO orientation outside rot")]
+    );
+}
+
+/// An alternative DrawingML package as Excel stores it in metroBlob.
+fn alternative(body_pr: &str) -> Vec<u8> {
+    const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const PR: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+    const MS: &str = "http://schemas.microsoft.com/office/2006/relationships";
+    super::super::embedded_opc::test_zip(&[
+        (
+            "[Content_Types].xml",
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>".into(),
+        ),
+        (
+            "_rels/.rels",
+            format!(
+                "<Relationships xmlns=\"{PR}\"><Relationship Id=\"rId2\" Type=\"{MS}/downRev\" Target=\"drs/downrev.xml\"/>\
+                 <Relationship Id=\"rId1\" Type=\"{MS}/shapeXml\" Target=\"drs/shapexml.xml\"/></Relationships>"
+            ),
+        ),
+        (
+            "drs/shapexml.xml",
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+                 <xdr:anchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\"><xdr:twoCellAnchor>\
+                 <xdr:from><xdr:col>0</xdr:col><xdr:colOff>254000</xdr:colOff></xdr:from><xdr:sp macro=\"\" textlink=\"\">\
+                 <xdr:txBody>{body_pr}<a:p><a:r><a:t>AB &amp; 縦書き</a:t></a:r></a:p></xdr:txBody></xdr:sp>\
+                 <xdr:clientData/></xdr:twoCellAnchor></xdr:anchor>"
+            ),
+        ),
+        ("drs/downrev.xml", format!("<a:downRevStg xmlns:a=\"{A}\"/>")),
+    ])
+}
+
+#[test]
+fn alternative_drawingml_states_the_direction_excel_draws() {
+    let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    let project_with = |rot: u8, blob: Vec<u8>| {
         let mut owned = owned.clone();
         owned[TXO].1[2] = rot;
-        let shape = source(&owned, 1, &RECTANGLE);
+        let mut properties = RECTANGLE.to_vec();
+        properties.push((0x0088, 5));
+        let mut shape = source(&owned, 1, &properties);
+        shape.complex.push((0x3a9, blob));
         project(&owned, &excel_defaults(), &shape, 0xa00)
             .unwrap()
             .and_then(|info| info.text)
             .expect("shape text")
             .vert
     };
-    for (rot, expected) in [(0, "horz"), (1, "eaVert"), (2, "vert270"), (3, "vert")] {
-        assert_eq!(project_rot(rot), expected, "rot {rot}");
+    let stating = |vert: &str| alternative(&format!("<a:bodyPr vert=\"{vert}\"/>"));
+    take_best_effort();
+    // Excel saves eaVert and wordArtVertRtl as rot 1, mongolianVert as rot 0.
+    for (rot, vert) in [
+        (1, "eaVert"),
+        (1, "wordArtVertRtl"),
+        (0, "mongolianVert"),
+        (2, "vert270"),
+        (3, "vert"),
+    ] {
+        assert_eq!(project_with(rot, stating(vert)), vert);
     }
+    // An omitted vert is the default horz, whatever rot says.
+    assert_eq!(project_with(3, alternative("<a:bodyPr/>")), "horz");
+    // An alternative without a text body states nothing.
+    assert_eq!(project_with(2, alternative("")), "vert270");
     assert!(take_best_effort().is_empty());
-    assert_eq!(project_rot(4), "horz");
+    // A value outside ST_TextVerticalType states nothing.
+    assert_eq!(project_with(3, stating("diagonal")), "vert");
     assert_eq!(
         take_best_effort(),
-        [(BestEffort::IgnoredValue, "XLS TxO orientation outside rot")]
+        [(
+            BestEffort::IgnoredValue,
+            "XLS shape XML text direction outside ST_TextVerticalType"
+        )]
     );
-    // A value outside MSOTXFL takes the default, HorzN.
-    assert_eq!(vert(6), "horz");
+    // An unreadable alternative keeps the binary direction.
+    assert_eq!(project_with(2, b"not a package".to_vec()), "vert270");
     assert_eq!(
         take_best_effort(),
-        [(BestEffort::IgnoredValue, "XLS text flow outside MSOTXFL")]
+        [(
+            BestEffort::Approximated,
+            "unreadable XLS shape XML alternative"
+        )]
     );
+}
+
+#[test]
+fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
+    // TxO grbit: horizontal alignment in bits 1-3, vertical in bits 4-6.
+    let grbit = |horizontal: u16, vertical: u16| (horizontal << 1) | (vertical << 4);
+    let place = |rot: u8, horizontal: u16, vertical: u16, stated: Option<&str>| {
+        let mut owned = workbook(
+            grbit(horizontal, vertical),
+            &compressed("2018"),
+            4,
+            &[(0, 0)],
+        );
+        owned[TXO].1[2] = rot;
+        let mut shape = source(&owned, 1, &RECTANGLE);
+        if let Some(vert) = stated {
+            shape
+                .complex
+                .push((0x3a9, alternative(&format!("<a:bodyPr vert=\"{vert}\"/>"))));
+        }
+        project(&owned, &excel_defaults(), &shape, 0xa00).map(|info| {
+            let text = info.and_then(|info| info.text).expect("shape text");
+            (text.vert, text.anchor, text.paragraphs[0].align.clone())
+        })
+    };
+    let at = |vert: &str, anchor: &str, align: &str| {
+        Ok((vert.to_owned(), anchor.to_owned(), align.to_owned()))
+    };
+    // Horizontal left 1, centre 2, right 3, justify 4, distributed 7;
+    // vertical top 1, middle 2, bottom 3, justify 4, distributed 7.
+    // Excel's own saves: vert270 anchor t, algn l = left, bottom; vert and
+    // eaVert anchor t, algn l = right, top; mongolianVert = left, top.
+    assert_eq!(place(2, 1, 3, None), at("vert270", "t", "l"));
+    assert_eq!(place(3, 3, 1, None), at("vert", "t", "l"));
+    assert_eq!(place(1, 3, 1, Some("eaVert")), at("eaVert", "t", "l"));
+    assert_eq!(
+        place(0, 1, 1, Some("mongolianVert")),
+        at("mongolianVert", "t", "l")
+    );
+    // The opposite page sides.
+    assert_eq!(place(2, 3, 1, None), at("vert270", "b", "r"));
+    assert_eq!(place(3, 1, 3, None), at("vert", "b", "r"));
+    assert_eq!(place(1, 1, 3, None), at("wordArtVertRtl", "b", "r"));
+    assert_eq!(
+        place(0, 3, 3, Some("mongolianVert")),
+        at("mongolianVert", "b", "r")
+    );
+    // Centres, and a justified or distributed line axis.
+    assert_eq!(place(3, 2, 2, None), at("vert", "ctr", "ctr"));
+    assert_eq!(place(3, 3, 4, None), at("vert", "t", "just"));
+    assert_eq!(place(2, 1, 7, None), at("vert270", "t", "dist"));
+    // Horizontal text keeps the page axes (the fixture's anchorText is
+    // middle, which the vertical alignment must match).
+    assert_eq!(place(0, 3, 2, None), at("horz", "ctr", "r"));
+    // Justification across the lines is not projected, in either direction.
+    assert!(place(3, 4, 1, None).is_err());
+    assert!(place(0, 1, 4, None).is_err());
 }

@@ -3,7 +3,7 @@ use crate::xls::unsupported;
 use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
 use std::collections::BTreeMap;
 
-pub(super) struct Node {
+pub(in crate::xls) struct Node {
     pub ns: String,
     pub name: String,
     pub attrs: BTreeMap<String, String>,
@@ -37,7 +37,19 @@ fn charge(remaining: &mut usize, size: usize) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Result<Node, String> {
+/// Element tree of a part whose elements carry no text (a theme).
+pub(in crate::xls) fn parse(bytes: &[u8]) -> Result<Node, String> {
+    parse_with(bytes, false)
+}
+
+/// Element tree of a part whose element text is not read (a shape's
+/// alternative DrawingML): text, CDATA and the predefined or character
+/// references in it are skipped, not retained.
+pub(in crate::xls) fn parse_skipping_text(bytes: &[u8]) -> Result<Node, String> {
+    parse_with(bytes, true)
+}
+
+fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
     if bytes.len() > super::MAX_PART_BYTES {
         return Err(crate::rejection::resource(
             "BIFF theme XML byte budget exceeded",
@@ -133,6 +145,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Node, String> {
                 }
             }
             Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {}
+            Event::Text(_) | Event::CData(_) if skip_text && !stack.is_empty() => {}
+            Event::GeneralRef(r)
+                if skip_text
+                    && !stack.is_empty()
+                    && (matches!(&*r as &[u8], b"amp" | b"lt" | b"gt" | b"quot" | b"apos")
+                        || r.resolve_char_ref()
+                            .is_ok_and(|c| c.is_some_and(xml_character))) => {}
             Event::Comment(_) => {}
             Event::Decl(d) if !declaration && stack.is_empty() && root.is_none() => {
                 declaration = true;
@@ -187,6 +206,27 @@ mod tests {
             parse(b"<p:x xmlns:p='urn:test' a='A&amp;B' xmlns:q='urn:q' q:a='ignored'/>").unwrap();
         assert_eq!(normal.attrs.get("a").unwrap(), "A&B");
     }
+    #[test]
+    fn skips_element_text_only_where_asked() {
+        let xml = "<x a='1'><y>t&amp;&#x41;<![CDATA[c]]></y> <z/></x>";
+        assert!(parse(xml.as_bytes()).is_err());
+        let tree = parse_skipping_text(xml.as_bytes()).unwrap();
+        assert_eq!(tree.children.len(), 2);
+        assert!(tree.children[0].children.is_empty());
+        // Skipping text admits nothing else.
+        for xml in [
+            "<x>&unknown;</x>",
+            "<x>&#1;</x>",
+            "<!DOCTYPE x [<!ENTITY y 'z'>]><x>&y;</x>",
+            "<?execute test?><x/>",
+            "text<x/>",
+            "<x/>text",
+            "<x>",
+        ] {
+            assert!(parse_skipping_text(xml.as_bytes()).is_err(), "{xml}");
+        }
+    }
+
     #[test]
     fn bounds_depth_attributes_and_event_fanout() {
         assert!(
