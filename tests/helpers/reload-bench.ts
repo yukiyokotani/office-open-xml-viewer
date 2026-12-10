@@ -706,13 +706,15 @@ export async function runReloadBench(
   // RELOAD_BENCH_DIST=1 measures the production bundle (`vite build` at the
   // repository root) instead of the dev server's per-module sources, whose
   // module-by-module worker start-up a consumer never pays.
-  // RELOAD_BENCH_STATIC_ORIGIN (with RELOAD_BENCH_DIST=1): a plain static
-  // server whose root is the repository, so the bundle and worker chunks are
-  // served as files rather than through the dev server's transform.
+  // It needs RELOAD_BENCH_STATIC_ORIGIN: a plain static server whose root is
+  // the repository, so the bundle and worker chunks are served as files. The
+  // dev server's transform of the bundle inflated worker start-up by about
+  // 200 ms and printed warnings that name the checkout path.
   const origin = process.env.RELOAD_BENCH_STATIC_ORIGIN ?? '';
-  const entry = process.env.RELOAD_BENCH_DIST === '1'
-    ? (origin ? `${origin}/dist/${format}.mjs` : `/@fs${fileURLToPath(new URL('../../dist/', import.meta.url))}${format}.mjs`)
-    : '/src/index.ts';
+  if (process.env.RELOAD_BENCH_DIST === '1' && !origin) {
+    throw new Error('RELOAD_BENCH_DIST=1 needs RELOAD_BENCH_STATIC_ORIGIN (a static server at the repository root)');
+  }
+  const entry = process.env.RELOAD_BENCH_DIST === '1' ? `${origin}/dist/${format}.mjs` : '/src/index.ts';
   let unit = input.unit;
   if (format === 'docx') {
     // The first candidate run whose edit renders; the probe loads `v2`.
@@ -808,7 +810,7 @@ export async function runReloadBench(
     const phases = Object.fromEntries(names.map((n) => [n, median(checkpoints[step].map((c) => c[n] ?? 0))]));
     console.log(`RELOAD_BENCH ${JSON.stringify({
       format, file: input.label, edit: input.edit, bytes: input.v1.byteLength,
-      mode, fonts: fonts ? 'google' : 'none', progressive, settle, build: entry === '/src/index.ts' ? 'dev' : origin ? 'dist-static' : 'dist',
+      mode, fonts: fonts ? 'google' : 'none', progressive, settle, build: entry === '/src/index.ts' ? 'dev' : 'dist-static',
       step, runs: timings.length, wallMsRuns: timings.map((r) => r.wallMs), checkpoints: phases,
       ...summarise(timings),
     })}`);
