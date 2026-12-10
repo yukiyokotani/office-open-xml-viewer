@@ -705,6 +705,22 @@ enum Item {
     /// parenthesized, as Excel writes it (ECMA-376 18.17.2.5: the union
     /// operator in a function argument needs parentheses).
     Union(String),
+    /// An intersection (`A1:B2 B1:C3`), parenthesized as an operand of a
+    /// range, whose colon binds more tightly.
+    Isect(String),
+}
+
+impl Item {
+    /// Writes `space` before the item's text.
+    fn prefix(&mut self, space: &str) {
+        match self {
+            Item::Text(text)
+            | Item::Name(text)
+            | Item::Function(text)
+            | Item::Union(text)
+            | Item::Isect(text) => text.insert_str(0, space),
+        }
+    }
 }
 
 /// Column letters for a zero-based column (at most 0xFF in BIFF8).
@@ -948,7 +964,7 @@ fn decompile_inner(
     let mut at = 0;
     let pop = |stack: &mut Vec<Item>| -> Result<String, String> {
         match stack.pop() {
-            Some(Item::Text(text) | Item::Name(text)) => Ok(text),
+            Some(Item::Text(text) | Item::Name(text) | Item::Isect(text)) => Ok(text),
             Some(Item::Union(text)) => Ok(format!("({text})")),
             Some(Item::Function(_)) => Err(reject()),
             // An operator without its operand is not a formula.
@@ -965,7 +981,32 @@ fn decompile_inner(
             }
         }
     };
+    // An operand of a range: a union or an intersection is parenthesized.
+    let tight = |stack: &mut Vec<Item>| -> Result<String, String> {
+        match stack.pop() {
+            Some(Item::Isect(text)) => Ok(format!("({text})")),
+            other => {
+                stack.extend(other);
+                pop(stack)
+            }
+        }
+    };
+    // Spaces before a mem token, written before the expression it caches
+    // once that expression ends: (end offset, stack depth at its start).
+    let mut leading: Vec<(usize, usize, String)> = Vec::new();
+    let lead = |leading: &mut Vec<(usize, usize, String)>, stack: &mut Vec<Item>, at: usize| {
+        while let Some((end, depth, space)) = leading.pop_if(|(end, ..)| *end <= at) {
+            // A cce that does not end at a token, or an expression that
+            // does not leave one value, keeps no spaces.
+            if end == at && stack.len() == depth + 1 {
+                if let Some(item) = stack.last_mut() {
+                    item.prefix(&space);
+                }
+            }
+        }
+    };
     while at < rgce.len() {
+        lead(&mut leading, &mut stack, at);
         let token = rgce[at];
         let pending = std::mem::take(&mut space);
         match token {
@@ -980,11 +1021,16 @@ fn decompile_inner(
             }
             // PtgIsect, PtgUnion, PtgRange (2.5.198.62, .104, .83): the
             // reference operators, written as a space, a comma and a colon.
-            0x0f | 0x11 => {
+            0x0f => {
                 let right = pop(&mut stack)?;
                 let left = pop(&mut stack)?;
-                let op = if token == 0x0f { " " } else { ":" };
-                stack.push(Item::Text(format!("{left}{pending}{op}{right}")));
+                stack.push(Item::Isect(format!("{left}{pending} {right}")));
+                at += 1;
+            }
+            0x11 => {
+                let right = tight(&mut stack)?;
+                let left = tight(&mut stack)?;
+                stack.push(Item::Text(format!("{left}{pending}:{right}")));
                 at += 1;
             }
             0x10 => {
@@ -1187,19 +1233,18 @@ fn decompile_inner(
                 // next PtgExtraMem of the RgbExtra (2.5.198.104): count, then
                 // count Ref8U.
                 0x06..=0x09 => {
-                    let size = match token & 0x1f {
-                        0x07 => 6,
-                        0x09 => 3,
-                        _ => 7,
-                    };
-                    rgce.get(at + 1..at + size).ok_or_else(truncated)?;
+                    let size = if token & 0x1f == 0x09 { 3 } else { 7 };
+                    let cce = rgce.get(at + size - 2..at + size).ok_or_else(truncated)?;
+                    let cce = usize::from(u16::from_le_bytes([cce[0], cce[1]]));
                     if token & 0x1f == 0x06 {
                         let count = usize::from(u16_at(extra, *used)?);
                         let end = *used + 2 + count * 8;
                         extra.get(*used..end).ok_or_else(truncated)?;
                         *used = end;
                     }
-                    space = pending;
+                    if !pending.is_empty() {
+                        leading.push((at + size + cce, stack.len(), pending));
+                    }
                     at += size;
                 }
                 // PtgArray (2.5.198.32): its values are the next
@@ -1319,6 +1364,7 @@ fn decompile_inner(
             _ => return Err(reject()),
         }
     }
+    lead(&mut leading, &mut stack, at);
     // The last token must end where the program does: a token whose
     // payload the branch above does not read (an attribute, an error
     // reference) may not run past it.
@@ -1329,7 +1375,10 @@ fn decompile_inner(
         return Err(reject());
     }
     match (stack.pop(), stack.is_empty()) {
-        (Some(Item::Text(text) | Item::Name(text) | Item::Union(text)), true) => Ok(text),
+        (
+            Some(Item::Text(text) | Item::Name(text) | Item::Union(text) | Item::Isect(text)),
+            true,
+        ) => Ok(text),
         _ => Err(malformed()),
     }
 }
@@ -1352,7 +1401,7 @@ fn arguments(stack: &mut Vec<Item>, count: usize) -> Result<Vec<String>, String>
     stack
         .drain(start..)
         .map(|item| match item {
-            Item::Text(text) | Item::Name(text) => Ok(text),
+            Item::Text(text) | Item::Name(text) | Item::Isect(text) => Ok(text),
             Item::Union(text) => Ok(format!("({text})")),
             Item::Function(_) => Err(reject()),
         })
@@ -1514,6 +1563,19 @@ mod tests {
             text(program(&[&a1, &b2, &[0x10], &c3, &[0x0f]])),
             "($A$1,$B$2) $C$3"
         );
+        // An intersection or union as a range operand is parenthesized.
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x0f], &c3, &[0x11]])),
+            "($A$1 $B$2):$C$3"
+        );
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10], &c3, &[0x11]])),
+            "($A$1,$B$2):$C$3"
+        );
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x11], &c3, &[0x0f]])),
+            "$A$1:$B$2 $C$3"
+        );
         // Written by Excel: PtgMemFunc around the union, then PtgParen.
         assert_eq!(
             text(program(&[
@@ -1539,7 +1601,7 @@ mod tests {
         // PtgMemFunc, PtgMemErr, PtgMemNoMem: no RgbExtra.
         for head in [
             &[0x29, 5, 0][..],
-            &[0x47, 0x17, 0, 0, 5, 0],
+            &[0x47, 0x17, 0, 0, 0, 5, 0],
             &[0x28, 0, 0, 0, 0, 5, 0],
         ] {
             assert_eq!(
@@ -1552,6 +1614,11 @@ mod tests {
         let mut spaced = vec![0x19, 0x40, 0, 1];
         spaced.extend(wrap(&[0x29, 5, 0]));
         assert_eq!(decompile(&spaced, (0, 0), &externs).unwrap(), " $C$3");
+        // ... before the whole expression, even one that ends in parentheses.
+        let mut grouped = vec![0x19, 0x40, 0, 2, 0x29, 6, 0];
+        grouped.extend(reference);
+        grouped.push(0x15);
+        assert_eq!(decompile(&grouped, (0, 0), &externs).unwrap(), "  ($C$3)");
         // PtgMemArea reads its PtgExtraMem (one Ref8U) from the RgbExtra.
         let area = wrap(&[0x26, 0, 0, 0, 0, 5, 0]);
         let extra = [1, 0, 2, 0, 2, 0, 2, 0, 2, 0];
