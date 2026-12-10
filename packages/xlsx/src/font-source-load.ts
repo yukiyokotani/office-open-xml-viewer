@@ -66,12 +66,12 @@ export function declaredFontSubstitutions(sources: readonly FontSourceDescriptor
 const RENDERER_SENTINEL_TEXT = `${String.fromCharCode(...Array.from({ length: 0x7f - 0x20 }, (_, i) => 0x20 + i))}…`;
 
 /** §20.1.10.83 ST_TextVerticalType. `vert` / `vert270` rotate the
- * horizontal layout and `mongolianVert` paints horizontally;
- * {@link VERTICAL_FORM_SHAPE_TEXT} may also substitute vertical forms. */
+ * horizontal layout; {@link VERTICAL_FORM_SHAPE_TEXT} may also substitute
+ * vertical forms. */
 const SHAPE_TEXT_VERTS: ReadonlySet<string> = new Set(['horz', 'vert', 'vert270', 'mongolianVert', 'eaVert', 'wordArtVert', 'wordArtVertRtl']);
 /** Vertical-type values whose painter may substitute vertical presentation
- * forms (eaVert, stacked WordArt). */
-const VERTICAL_FORM_SHAPE_TEXT: ReadonlySet<string> = new Set(['eaVert', 'wordArtVert', 'wordArtVertRtl']);
+ * forms (eaVert and mongolianVert, stacked WordArt). */
+const VERTICAL_FORM_SHAPE_TEXT: ReadonlySet<string> = new Set(['eaVert', 'mongolianVert', 'wordArtVert', 'wordArtVertRtl']);
 
 /** Text of printable ASCII only. {@link RENDERER_SENTINEL_TEXT} demands each
  * of these scalars for every style font (a symbol-encoded one's conversions

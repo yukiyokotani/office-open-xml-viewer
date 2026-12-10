@@ -5548,6 +5548,7 @@ export function drawShapeText(
   cs: number,
   cjkFallback?: CjkLang,
   eaVertUpright = false,
+  linesReflected = false,
 ): void {
   if (sw <= 0 || sh <= 0 || txt.paragraphs.length === 0) return;
   // ECMA-376 §20.1.10.83: `vert` turns all text 90 degrees clockwise and
@@ -5559,8 +5560,13 @@ export function drawShapeText(
   // shows these placements, with CJK upright and Latin and digits sideways;
   // an unequal-inset variant of it shows that Excel keeps each inset on its
   // own physical side (lIns left, tIns top, ...), so the insets are handed to
-  // the turned frame by the side they land on.
-  if (txt.vert === 'vert' || txt.vert === 'vert270' || txt.vert === 'eaVert') {
+  // the turned frame by the side they land on. `mongolianVert` is eaVert
+  // whose lines advance left to right instead of right to left (§20.1.10.83);
+  // the same specimen's export shows eaVert's line placement mirrored across
+  // the box (anchor t at the left inset, b at the right; glyphs, alignment
+  // along the line and insets as eaVert), so it paints the eaVert frame with
+  // each line box reflected across the inset rectangle's line axis.
+  if (txt.vert === 'vert' || txt.vert === 'vert270' || txt.vert === 'eaVert' || txt.vert === 'mongolianVert') {
     const clockwise = txt.vert !== 'vert270';
     const { lIns, tIns, rIns, bIns } = txt;
     const insets = clockwise
@@ -5572,7 +5578,9 @@ export function drawShapeText(
     ctx.translate(sw / 2, sh / 2);
     ctx.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2);
     ctx.translate(-sh / 2, -sw / 2);
-    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz' }, sh, sw, cs, cjkFallback, txt.vert === 'eaVert');
+    const upright = txt.vert === 'eaVert' || txt.vert === 'mongolianVert';
+    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz' }, sh, sw, cs, cjkFallback, upright,
+      txt.vert === 'mongolianVert');
     ctx.restore();
     return;
   }
@@ -5988,6 +5996,9 @@ export function drawShapeText(
   let lineTop = y0;
   for (const line of lines) {
     lineTop += line.gapBefore;
+    // The painted line box: in place, or (mongolianVert) reflected across the
+    // inset rectangle, which also reflects the anchored block.
+    const boxTop = linesReflected ? 2 * rect.top + rect.height - lineTop - line.height : lineTop;
     const totalW = line.segs.reduce((s, seg) => s + seg.w, 0);
     // Per-line region: the left edge is padLeft + the paragraph's left inset
     // (marL, plus first-line indent on the first line), and alignment happens
@@ -6017,7 +6028,7 @@ export function drawShapeText(
       // Math's constants is out of policy. Adjudicated won't-fix in #877 — see
       // the measurement comment there before re-litigating.
       ctx.textBaseline = 'alphabetic';
-      const baseline = lineTop + line.ascent;
+      const baseline = boxTop + line.ascent;
       paintDrawingMlLine(paintSegments, x, baseline, (part, penX) => {
         const seg = part.style;
         if (seg.kind === 'text') {
@@ -6032,7 +6043,7 @@ export function drawShapeText(
     } else if (line.metric) {
       // Excel's metric line box: one alphabetic baseline at the line ascent.
       ctx.textBaseline = 'alphabetic';
-      const baseline = lineTop + line.ascent;
+      const baseline = boxTop + line.ascent;
       paintDrawingMlLine(paintSegments, x, baseline, (part, penX) => {
         const seg = part.style;
         if (seg.kind === 'text') {
@@ -6046,7 +6057,7 @@ export function drawShapeText(
       // puts every run of a line on one baseline (#1604 mixed-run controls),
       // so runs in another font or size share that run's alphabetic baseline
       // instead of each being centred on its own em box.
-      const drawY = lineTop + line.height / 2;
+      const drawY = boxTop + line.height / 2;
       const textSegs = line.segs.filter((seg): seg is Extract<Seg, { kind: 'text' }> => seg.kind === 'text');
       const lead = textSegs.reduce<Extract<Seg, { kind: 'text' }> | undefined>((best, seg) => (
         !best || fontPx(seg.font) > fontPx(best.font) ? seg : best), undefined);
