@@ -699,6 +699,12 @@ enum Item {
     Name(String),
     /// A PtgNameX add-in function name, valid only as a UDF call target.
     Function(String),
+    /// A union of references (`A1,B2`), written bare only where a comma
+    /// cannot read as an argument separator: as a formula, inside
+    /// parentheses, or as an operand of another union. Elsewhere it is
+    /// parenthesized, as Excel writes it (ECMA-376 18.17.2.5: the union
+    /// operator in a function argument needs parentheses).
+    Union(String),
 }
 
 /// Column letters for a zero-based column (at most 0xFF in BIFF8).
@@ -943,9 +949,20 @@ fn decompile_inner(
     let pop = |stack: &mut Vec<Item>| -> Result<String, String> {
         match stack.pop() {
             Some(Item::Text(text) | Item::Name(text)) => Ok(text),
+            Some(Item::Union(text)) => Ok(format!("({text})")),
             Some(Item::Function(_)) => Err(reject()),
             // An operator without its operand is not a formula.
             None => Err(malformed()),
+        }
+    };
+    // An operand where a union is written bare.
+    let bare = |stack: &mut Vec<Item>| -> Result<String, String> {
+        match stack.pop() {
+            Some(Item::Union(text)) => Ok(text),
+            other => {
+                stack.extend(other);
+                pop(stack)
+            }
         }
     };
     while at < rgce.len() {
@@ -961,6 +978,21 @@ fn decompile_inner(
                 stack.push(Item::Text(format!("{left}{pending}{op}{right}")));
                 at += 1;
             }
+            // PtgIsect, PtgUnion, PtgRange (2.5.198.62, .104, .83): the
+            // reference operators, written as a space, a comma and a colon.
+            0x0f | 0x11 => {
+                let right = pop(&mut stack)?;
+                let left = pop(&mut stack)?;
+                let op = if token == 0x0f { " " } else { ":" };
+                stack.push(Item::Text(format!("{left}{pending}{op}{right}")));
+                at += 1;
+            }
+            0x10 => {
+                let right = bare(&mut stack)?;
+                let left = bare(&mut stack)?;
+                stack.push(Item::Union(format!("{left}{pending},{right}")));
+                at += 1;
+            }
             0x12 | 0x13 => {
                 let value = pop(&mut stack)?;
                 let op = if token == 0x12 { "+" } else { "-" };
@@ -973,7 +1005,7 @@ fn decompile_inner(
                 at += 1;
             }
             0x15 => {
-                let value = pop(&mut stack)?;
+                let value = bare(&mut stack)?;
                 stack.push(Item::Text(format!("{pending}({value})")));
                 at += 1;
             }
@@ -1146,6 +1178,30 @@ fn decompile_inner(
                     stack.push(Item::Text(format!("{pending}{text}")));
                     at += 9;
                 }
+                // PtgMemArea, PtgMemErr, PtgMemNoMem and PtgMemFunc
+                // (2.5.198.70-73): a mem token caches the result of the
+                // binary-reference-expression its cce bytes follow with
+                // (2.2.2.1 mem-area-expression). The expression writes the
+                // text; the token itself writes none, and a space before it
+                // stays with what follows. A PtgMemArea's cached range is the
+                // next PtgExtraMem of the RgbExtra (2.5.198.104): count, then
+                // count Ref8U.
+                0x06..=0x09 => {
+                    let size = match token & 0x1f {
+                        0x07 => 6,
+                        0x09 => 3,
+                        _ => 7,
+                    };
+                    rgce.get(at + 1..at + size).ok_or_else(truncated)?;
+                    if token & 0x1f == 0x06 {
+                        let count = usize::from(u16_at(extra, *used)?);
+                        let end = *used + 2 + count * 8;
+                        extra.get(*used..end).ok_or_else(truncated)?;
+                        *used = end;
+                    }
+                    space = pending;
+                    at += size;
+                }
                 // PtgArray (2.5.198.32): its values are the next
                 // PtgExtraArray of the RgbExtra.
                 0x00 => {
@@ -1273,7 +1329,7 @@ fn decompile_inner(
         return Err(reject());
     }
     match (stack.pop(), stack.is_empty()) {
-        (Some(Item::Text(text) | Item::Name(text)), true) => Ok(text),
+        (Some(Item::Text(text) | Item::Name(text) | Item::Union(text)), true) => Ok(text),
         _ => Err(malformed()),
     }
 }
@@ -1297,6 +1353,7 @@ fn arguments(stack: &mut Vec<Item>, count: usize) -> Result<Vec<String>, String>
         .drain(start..)
         .map(|item| match item {
             Item::Text(text) | Item::Name(text) => Ok(text),
+            Item::Union(text) => Ok(format!("({text})")),
             Item::Function(_) => Err(reject()),
         })
         .collect()
@@ -1429,6 +1486,89 @@ mod tests {
         let externs = Externs::parse(&records).unwrap();
         let cut = [0x3b, 0, 0, 0, 0, 0];
         assert_eq!(decompile(&cut, (0, 0), &externs).unwrap_err(), truncated());
+    }
+
+    #[test]
+    fn writes_reference_operators() {
+        let externs = Externs::default();
+        let a1 = [0x44, 0, 0, 0, 0];
+        let b2 = [0x44, 1, 0, 1, 0];
+        let c3 = [0x44, 2, 0, 2, 0];
+        let program = |parts: &[&[u8]]| parts.concat();
+        let text = |rgce: Vec<u8>| decompile(&rgce, (0, 0), &externs).unwrap();
+        assert_eq!(text(program(&[&a1, &b2, &[0x11]])), "$A$1:$B$2");
+        assert_eq!(text(program(&[&a1, &b2, &[0x0f]])), "$A$1 $B$2");
+        // A union: bare as the formula, in parentheses and in a union.
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10], &c3, &[0x10]])),
+            "$A$1,$B$2,$C$3"
+        );
+        assert_eq!(text(program(&[&a1, &b2, &[0x10, 0x15]])), "($A$1,$B$2)");
+        // As a function argument or an intersect operand it is parenthesized.
+        // PtgFuncVar SUM (0x0004), one argument.
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10, 0x42, 1, 4, 0]])),
+            "SUM(($A$1,$B$2))"
+        );
+        assert_eq!(
+            text(program(&[&a1, &b2, &[0x10], &c3, &[0x0f]])),
+            "($A$1,$B$2) $C$3"
+        );
+        // Written by Excel: PtgMemFunc around the union, then PtgParen.
+        assert_eq!(
+            text(program(&[
+                &[0x29, 11, 0],
+                &a1,
+                &b2,
+                &[0x10, 0x15, 0x42, 1, 4, 0]
+            ])),
+            "SUM(($A$1,$B$2))"
+        );
+    }
+
+    #[test]
+    fn mem_tokens_write_only_the_expression_they_cache() {
+        let externs = Externs::default();
+        // PtgRef $C$3 (absolute).
+        let reference = [0x24, 2, 0, 2, 0];
+        let wrap = |head: &[u8]| {
+            let mut rgce = head.to_vec();
+            rgce.extend(reference);
+            rgce
+        };
+        // PtgMemFunc, PtgMemErr, PtgMemNoMem: no RgbExtra.
+        for head in [
+            &[0x29, 5, 0][..],
+            &[0x47, 0x17, 0, 0, 5, 0],
+            &[0x28, 0, 0, 0, 0, 5, 0],
+        ] {
+            assert_eq!(
+                decompile(&wrap(head), (0, 0), &externs).unwrap(),
+                "$C$3",
+                "{head:?}"
+            );
+        }
+        // A space before the token stays with the expression.
+        let mut spaced = vec![0x19, 0x40, 0, 1];
+        spaced.extend(wrap(&[0x29, 5, 0]));
+        assert_eq!(decompile(&spaced, (0, 0), &externs).unwrap(), " $C$3");
+        // PtgMemArea reads its PtgExtraMem (one Ref8U) from the RgbExtra.
+        let area = wrap(&[0x26, 0, 0, 0, 0, 5, 0]);
+        let extra = [1, 0, 2, 0, 2, 0, 2, 0, 2, 0];
+        assert_eq!(
+            decompile_cell(&area, &extra, (0, 0), &externs).unwrap(),
+            "$C$3"
+        );
+        // Without its PtgExtraMem, or cut short, it does not read.
+        assert_eq!(
+            decompile_cell(&area, &extra[..9], (0, 0), &externs).unwrap_err(),
+            truncated()
+        );
+        assert!(decompile(&area, (0, 0), &externs).is_err());
+        assert_eq!(
+            decompile(&[0x29, 5], (0, 0), &externs).unwrap_err(),
+            truncated()
+        );
     }
 
     #[test]
