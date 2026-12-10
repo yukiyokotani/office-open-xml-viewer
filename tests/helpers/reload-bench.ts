@@ -158,14 +158,18 @@ export function editPackage(
     const [slideCx, slideCy] = [Number(attribute(size, 'cx') ?? Infinity), Number(attribute(size, 'cy') ?? Infinity)];
     for (const [index, slide] of slides.entries()) {
       const xml = markupOnly(parts.get(slide ?? '')?.toString('utf8') ?? '');
-      // A top-level shape parked wholly off the slide never paints; a shape
-      // inside a group is kept (its group transform is not resolved here).
+      // A hidden shape, or a top-level shape parked wholly off the slide,
+      // never paints; a shape inside a group is kept otherwise (neither its
+      // group transform nor a hidden ancestor group is resolved here).
       const offSlide = (at: number) => {
         const before = xml.slice(0, at);
         const groupDepth = (before.match(/<p:grpSp\b/g) ?? []).length - (before.match(/<\/p:grpSp>/g) ?? []).length;
         const spAt = before.lastIndexOf('<p:sp>') >= 0 ? before.lastIndexOf('<p:sp>') : before.lastIndexOf('<p:sp ');
-        if (groupDepth > 0 || spAt < 0) return false;
+        if (spAt < 0) return false;
         const shape = xml.slice(spAt, at);
+        // Hidden in the Selection Pane: the parser drops the shape.
+        if (/<p:cNvPr\b[^>]*\shidden\s*=\s*["'](?:1|true)["']/.test(shape)) return true;
+        if (groupDepth > 0) return false;
         const off = /<a:off\b[^>]*>/.exec(shape)?.[0];
         const ext = /<a:ext\b[^>]*>/.exec(shape)?.[0];
         if (!off || !ext) return false;
@@ -763,6 +767,9 @@ export async function runReloadBench(
           };
           if (!shown()) {
             await (viewer as any).scrollToCell(cell);
+            // Worker mode reports the presented frame, which can lag the
+            // scroll by a few frames.
+            for (let frame = 0; frame < 30 && !shown(); frame++) await new Promise(requestAnimationFrame);
             if (!shown()) throw new Error('the edited cell is not shown; use another file');
             metrics['edited cell shown'] = Math.round((performance.now() - start) * 10) / 10;
           }
