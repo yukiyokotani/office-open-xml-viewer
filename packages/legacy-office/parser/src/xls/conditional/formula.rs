@@ -139,9 +139,34 @@ pub(in super::super) struct Externs {
     /// the `_xlnm.` spelling of the model's defined names (see `names`); an
     /// unknown built-in code or an empty name is `None`.
     names: Vec<Option<(String, bool)>>,
-    /// What a 3-D reference through each XTI reads as: a formula sheet
-    /// prefix, `#REF!`, or nothing this decompiler can write.
-    xti_sheets: Vec<Option<Sheets>>,
+    /// Supporting links (SupBook 2.4.271) in record order.
+    links: Vec<Book>,
+    /// This workbook's sheet names (BoundSheet8 2.4.28).
+    own_sheets: SheetNames,
+    /// Each XTI (2.5.172): its SupBook index, itabFirst and itabLast. The
+    /// prefix a 3-D reference writes is built when one reads it.
+    xtis: Vec<(u16, u16, u16)>,
+}
+
+/// Sheet names held as one string and each name's end, so a list costs a
+/// few bytes per name beyond its text, whatever the count.
+#[derive(Default)]
+struct SheetNames {
+    text: String,
+    ends: Vec<u32>,
+}
+
+impl SheetNames {
+    fn push(&mut self, name: &str) {
+        self.text.push_str(name);
+        self.ends.push(self.text.len() as u32);
+    }
+
+    fn get(&self, index: usize) -> Option<&str> {
+        let end = *self.ends.get(index)? as usize;
+        let start = index.checked_sub(1).map_or(0, |i| self.ends[i] as usize);
+        self.text.get(start..end)
+    }
 }
 
 /// The sheets an XTI (2.5.172) names, as a 3-D reference writes them.
@@ -161,52 +186,100 @@ enum Book {
     Own,
     /// An external workbook: its one-based position among the supporting
     /// links SpreadsheetML keeps as external references, and its sheets.
-    External(usize, Vec<String>),
+    External(usize, SheetNames),
     /// An add-in, same-sheet, unused, DDE or OLE link: no sheets.
     Other,
 }
 
-/// An XLUnicodeString (2.5.294) or, with `count`, an XLUnicodeStringNoCch
-/// (2.5.296) at `at`; returns the text and the offset after it.
-fn xl_string(data: &[u8], at: usize, count: Option<usize>) -> Result<(String, usize), String> {
-    let (count, at) = match count {
-        Some(count) => (count, at),
-        None => (usize::from(u16_at(data, at)?), at + 2),
-    };
-    let high = *data.get(at).ok_or_else(truncated)? & 1 != 0;
-    let start = at + 1;
-    if high {
-        let bytes = data.get(start..start + count * 2).ok_or_else(truncated)?;
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        Ok((
-            String::from_utf16(&units).map_err(|_| truncated())?,
-            start + count * 2,
-        ))
-    } else {
-        let bytes = data.get(start..start + count).ok_or_else(truncated)?;
-        Ok((
-            bytes.iter().map(|&byte| char::from(byte)).collect(),
-            start + count,
-        ))
+/// A record and its CONTINUE records (2.4.58) read as one: an
+/// XLUnicodeString's character array may cross into a CONTINUE record, which
+/// then begins with a fresh fHighByte for the rest (2.5.293).
+struct Continued<'a> {
+    parts: Vec<&'a [u8]>,
+    part: usize,
+    at: usize,
+}
+
+impl<'a> Continued<'a> {
+    fn new(parts: Vec<&'a [u8]>) -> Self {
+        Self {
+            parts,
+            part: 0,
+            at: 0,
+        }
+    }
+
+    /// Bytes left in the current part, moving to the next once it is spent.
+    fn current(&mut self) -> Option<&'a [u8]> {
+        while self.at == self.parts.get(self.part)?.len() {
+            self.part += 1;
+            self.at = 0;
+        }
+        Some(&self.parts[self.part][self.at..])
+    }
+
+    fn u16(&mut self) -> Option<u16> {
+        let bytes = self.current()?.get(..2)?;
+        self.at += 2;
+        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn byte(&mut self) -> Option<u8> {
+        let byte = *self.current()?.first()?;
+        self.at += 1;
+        Some(byte)
+    }
+
+    /// An XLUnicodeString (2.5.294), or with `count` an XLUnicodeStringNoCch
+    /// (2.5.296). A character array that crosses into the next part resumes
+    /// after that part's fHighByte.
+    fn string(&mut self, count: Option<usize>) -> Option<String> {
+        let mut left = match count {
+            Some(count) => count,
+            None => usize::from(self.u16()?),
+        };
+        let mut high = self.byte()? & 1 != 0;
+        let mut units = Vec::with_capacity(left.min(256));
+        loop {
+            let data = &self.parts[self.part][self.at..];
+            let width = if high { 2 } else { 1 };
+            let take = left.min(data.len() / width);
+            for index in 0..take {
+                units.push(if high {
+                    u16::from_le_bytes([data[index * 2], data[index * 2 + 1]])
+                } else {
+                    u16::from(data[index])
+                });
+            }
+            self.at += take * width;
+            left -= take;
+            if left == 0 {
+                return String::from_utf16(&units).ok();
+            }
+            // The array continues only at the end of a part.
+            if self.at != self.parts[self.part].len() || self.part + 1 >= self.parts.len() {
+                return None;
+            }
+            self.part += 1;
+            self.at = 0;
+            high = self.byte()? & 1 != 0;
+        }
     }
 }
 
-/// A SupBook record's kind (2.4.271): `cch` 0x0401 is this workbook, 0x3A01
-/// an add-in; otherwise `virtPath` says. A single SPACE is an unused link and
-/// a single NUL a same-sheet link. Any other path is an external workbook,
-/// DDE or OLE link (2.5.277 VirtualPath; the grammar does not tell them
-/// apart, since `%x0003` also separates directories), each kept by
-/// SpreadsheetML as an external reference (ECMA-376 18.14), so each takes a
-/// position. `rgst` lists an external workbook's `ctab` sheet names; a DDE or
-/// OLE link has none, so a list that does not read leaves no sheets.
-fn book(data: &[u8], external: &mut usize) -> Result<Book, String> {
-    let ctab = usize::from(u16_at(data, 0)?);
-    let cch = u16_at(data, 2)?;
+/// A SupBook record's kind (2.4.271), read with its CONTINUE records: `cch`
+/// 0x0401 is this workbook, 0x3A01 an add-in; otherwise `virtPath` says. A
+/// single SPACE is an unused link and a single NUL a same-sheet link. Any
+/// other path is an external workbook, DDE or OLE link (2.5.277 VirtualPath;
+/// the grammar does not tell them apart, since `%x0003` also separates
+/// directories), each kept by SpreadsheetML as an external reference
+/// (ECMA-376 18.14), so each takes a position. `rgst` lists an external
+/// workbook's `ctab` sheet names; a DDE or OLE link has none, so a list that
+/// does not read keeps the names read before it.
+fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
+    let mut data = Continued::new(parts);
+    let ctab = usize::from(data.u16().ok_or_else(truncated)?);
+    let cch = data.u16().ok_or_else(truncated)?;
     if cch == 0x0401 || cch == 0x3a01 {
         return Ok(if cch == 0x0401 {
             Book::Own
@@ -217,30 +290,26 @@ fn book(data: &[u8], external: &mut usize) -> Result<Book, String> {
     if !(0x0001..=0x00ff).contains(&cch) {
         return Err(unsupported("invalid XLS supporting link"));
     }
-    let (path, mut at) = xl_string(data, 4, Some(usize::from(cch)))?;
+    let path = data.string(Some(usize::from(cch))).ok_or_else(truncated)?;
     if path == " " || path == "\0" {
         return Ok(Book::Other);
     }
     *external += 1;
-    // Each name conforms to BoundSheet8's stName (1 to 31 characters). The
-    // names read before one that does not read (a DDE or OLE link has none;
-    // a list continued in a CONTINUE record is not reassembled) are kept, so
-    // a reference to an earlier sheet still resolves.
-    let mut sheets = Vec::with_capacity(ctab.min(data.len() / 3));
+    // 2.4.271 holds each name to BoundSheet8's stName (1 to 31 characters),
+    // but real external links store longer ones (observed: 36 to 51
+    // characters), so only an empty name is refused. The record bounds every
+    // name, and SheetNames keeps the list compact.
+    let mut sheets = SheetNames::default();
     for _ in 0..ctab {
-        let name = match xl_string(data, at, None) {
-            Ok((name, next)) if (1..=31).contains(&name.chars().count()) => {
-                at = next;
-                name
-            }
+        match data.string(None) {
+            Some(name) if !name.is_empty() => sheets.push(&name),
             _ => {
                 crate::rejection::ignored_value(
                     "XLS supporting link sheet name that does not read",
                 );
                 break;
             }
-        };
-        sheets.push(name);
+        }
     }
     Ok(Book::External(*external, sheets))
 }
@@ -252,14 +321,26 @@ impl Externs {
         let mut defined = Vec::new();
         let mut links = Vec::new();
         let mut external = 0usize;
-        let mut sheet_names = Vec::new();
+        let mut sheet_names = SheetNames::default();
         let mut xti_tabs = Vec::new();
-        for record in records.iter().take_while(|r| r.kind != super::super::EOF) {
+        let globals = records
+            .iter()
+            .position(|r| r.kind == super::super::EOF)
+            .map_or(records, |end| &records[..end]);
+        for (index, record) in globals.iter().enumerate() {
             match record.kind {
                 0x01ae => {
                     let addin = u16_at(record.data, 2).is_ok_and(|cch| cch == 0x3a01);
                     books.push(addin.then(Vec::new));
-                    links.push(book(record.data, &mut external)?);
+                    let parts = std::iter::once(record.data)
+                        .chain(
+                            globals[index + 1..]
+                                .iter()
+                                .take_while(|r| r.kind == 0x003c)
+                                .map(|r| r.data),
+                        )
+                        .collect();
+                    links.push(book(parts, &mut external)?);
                 }
                 0x0085 => {
                     // BoundSheet8: lbPlyPos, flags, stName (ShortXLUnicodeString).
@@ -283,7 +364,7 @@ impl Externs {
                             String::from_utf16(&units).map_err(|_| truncated())?
                         }
                     };
-                    sheet_names.push(name);
+                    sheet_names.push(&name);
                 }
                 0x0023 => {
                     // ExternName 2.4.105 of an add-in SupBook: flags (all
@@ -378,28 +459,27 @@ impl Externs {
                 .map(|book| books.get(usize::from(*book)).cloned().flatten())
                 .collect(),
             names: defined,
-            xti_sheets: xtis
+            xtis: xtis
                 .iter()
                 .zip(&xti_tabs)
-                .map(
-                    |(book, &(first, last))| match links.get(usize::from(*book))? {
-                        Book::Own => sheets(&sheet_names, None, first, last),
-                        Book::External(position, names) => {
-                            sheets(names, Some(*position), first, last)
-                        }
-                        Book::Other => None,
-                    },
-                )
+                .map(|(&book, &(first, last))| (book, first, last))
                 .collect(),
+            links,
+            own_sheets: sheet_names,
         })
     }
 
-    fn sheet(&self, xti: u16) -> Option<&Sheets> {
-        self.xti_sheets.get(usize::from(xti))?.as_ref()
+    fn sheet(&self, xti: u16) -> Option<Sheets> {
+        let &(book, first, last) = self.xtis.get(usize::from(xti))?;
+        match self.links.get(usize::from(book))? {
+            Book::Own => sheets(&self.own_sheets, None, first, last),
+            Book::External(position, names) => sheets(names, Some(*position), first, last),
+            Book::Other => None,
+        }
     }
 
     fn has_xti(&self, xti: u16) -> bool {
-        usize::from(xti) < self.xti_sheets.len()
+        usize::from(xti) < self.xtis.len()
     }
 
     /// A one-based Lbl index as the name the model defines it under.
@@ -420,26 +500,27 @@ fn truncated() -> String {
     unsupported("truncated XLS conditional formatting formula")
 }
 
-/// What a 3-D reference through an XTI with tabs `first`..`last` (2.5.172)
-/// of `names` writes before `!` (ECMA-376 18.17 formula grammar): one sheet
-/// (`Data`), a span (`First:Last`), each prefixed with `[n]` for the n-th
-/// external reference; an itab of -1 (a sheet that could not be found) is
-/// `#REF!`. Other negative tabs, tabs outside `names`, or a span whose last
-/// precedes its first (which 2.5.172 forbids), have no text.
-fn sheets(names: &[String], book: Option<usize>, first: u16, last: u16) -> Option<Sheets> {
-    // itabFirst and itabLast are signed: -1 is a missing sheet, and any
-    // other negative value is invalid. itabLast MUST NOT precede itabFirst.
-    if first == 0xffff || last == 0xffff {
+/// What a 3-D reference through an XTI with tabs `first` and `last`
+/// (2.5.172) of `names` writes before `!` (ECMA-376 18.17 formula grammar):
+/// one sheet (`Data`) or a span (`First:Last`, in the stored order, since XTI
+/// does not order its tabs), each prefixed with `[n]` for the n-th external
+/// reference. A tab of -1 (a sheet that could not be found) makes the
+/// reference `#REF!`. Another negative tab, or one outside `names`, has no
+/// text, and is checked before `#REF!` is chosen.
+fn sheets(names: &SheetNames, book: Option<usize>, first: u16, last: u16) -> Option<Sheets> {
+    let tab = |tab: u16| -> Option<Option<&str>> {
+        match tab {
+            0xffff => Some(None),
+            0x8000.. => None,
+            _ => names.get(usize::from(tab)).map(Some),
+        }
+    };
+    let (Some(first_name), Some(last_name)) = (tab(first)?, tab(last)?) else {
         return Some(Sheets::Missing);
-    }
-    if first >= 0x8000 || last >= 0x8000 || last < first {
-        return None;
-    }
-    let first_name = names.get(usize::from(first))?;
-    let last_name = names.get(usize::from(last))?;
+    };
     let book = book.map(|n| format!("[{n}]")).unwrap_or_default();
     let span = if first == last {
-        first_name.clone()
+        first_name.to_string()
     } else {
         format!("{first_name}:{last_name}")
     };
@@ -1288,19 +1369,66 @@ mod tests {
         assert_eq!(text(5).unwrap(), "'[2]Data:A1'!$C$3");
         assert_eq!(text(6).unwrap(), "#REF!");
         assert_eq!(three_d(&xtis, 1, true).unwrap(), "One:Three!$C$3:$D$4");
-        // A reversed span, a tab past the sheets, a DDE link and an XTI past
-        // the table have no text.
-        for xti in [7, 8, 9, 10] {
+        // XTI does not order its tabs: a reversed span keeps its order.
+        assert_eq!(text(7).unwrap(), "'Three:Two Words'!$C$3");
+        // A tab past the sheets, a DDE link and an XTI past the table have
+        // no text.
+        for xti in [8, 9, 10] {
             assert_eq!(text(xti).unwrap_err(), unsupported(WITHOUT_TEXT[2]));
         }
-        // A negative tab other than -1 is invalid, even with enough sheets.
-        assert!(three_d(&[(0, 0x8000, 0x8000)], 0, false).is_err());
+        // A negative tab other than -1 is invalid, even beside a missing
+        // sheet, and so is a tab past the sheets beside one.
+        for tabs in [
+            (0x8000, 0x8000),
+            (0x8000, 0xffff),
+            (0xffff, 0x8000),
+            (0xffff, 9),
+        ] {
+            assert!(
+                three_d(&[(0, tabs.0, tabs.1)], 0, false).is_err(),
+                "{tabs:?}"
+            );
+        }
         // A missing sheet needs the whole token.
         let table = externsheet(&[(0, 0xffff, 0xffff)]);
         let records = [record(0x01ae, &[3, 0, 1, 4]), record(0x0017, &table)];
         let externs = Externs::parse(&records).unwrap();
         let cut = [0x3b, 0, 0, 0, 0, 0];
         assert_eq!(decompile(&cut, (0, 0), &externs).unwrap_err(), truncated());
+    }
+
+    #[test]
+    fn reads_external_sheet_names_across_continue_records() {
+        // Names "Alpha" (split mid-array, resumed as UTF-16) and "Beta"
+        // (starting in the second CONTINUE).
+        let mut base = 2u16.to_le_bytes().to_vec();
+        base.extend(6u16.to_le_bytes());
+        base.push(0);
+        base.extend(b"\x01D.xls");
+        base.extend(5u16.to_le_bytes());
+        base.extend([0, b'A', b'l']);
+        let mut first = vec![1];
+        for unit in "pha".encode_utf16() {
+            first.extend(unit.to_le_bytes());
+        }
+        let mut second = 4u16.to_le_bytes().to_vec();
+        second.extend([0, b'B', b'e', b't', b'a']);
+        let table = externsheet(&[(0, 0, 0), (0, 1, 1)]);
+        let records = [
+            record(0x01ae, &base),
+            record(0x003c, &first),
+            record(0x003c, &second),
+            record(0x0017, &table),
+        ];
+        let externs = Externs::parse(&records).unwrap();
+        let text = |xti: u16| {
+            let mut rgce = vec![0x3a];
+            rgce.extend(xti.to_le_bytes());
+            rgce.extend([0, 0, 0, 0]);
+            decompile(&rgce, (0, 0), &externs).unwrap()
+        };
+        assert_eq!(text(0), "[1]Alpha!$A$1");
+        assert_eq!(text(1), "[1]Beta!$A$1");
     }
 
     #[test]
@@ -1322,8 +1450,8 @@ mod tests {
                 wide.extend(unit.to_le_bytes());
             }
         }
-        // A list whose second name is longer than 31 characters.
-        let long = external("\u{1}C.xls", &["Kept", &"x".repeat(32)]);
+        // A list whose second name is empty: the names before it are kept.
+        let long = external("\u{1}C.xls", &["Kept", ""]);
         let table = externsheet(&[(4, 0, 0), (4, 1, 1), (5, 0, 0), (5, 1, 1)]);
         let records = [
             record(0x01ae, &own),
@@ -1381,7 +1509,13 @@ mod tests {
                 None,
                 Some(("_xlnm.Print_Area".into(), false)),
             ],
-            xti_sheets: vec![Some(Sheets::Prefix("Data".into()))],
+            links: vec![Book::Own],
+            own_sheets: {
+                let mut sheets = SheetNames::default();
+                sheets.push("Data");
+                sheets
+            },
+            xtis: vec![(0, 0, 0)],
         };
         // 'Data'!$B$4:$I$49 through a name's PtgArea3d.
         let area = [0x3b, 0, 0, 3, 0, 48, 0, 1, 0xc0, 8, 0xc0];
@@ -1449,7 +1583,7 @@ mod tests {
         // An in-range XTI whose sheet was deleted (None) is still valid for
         // PtgRefErr3d and PtgAreaErr3d.
         let with_xti = Externs {
-            xti_sheets: vec![None],
+            xtis: vec![(0, 0, 0)],
             ..Externs::default()
         };
         for token in [0x3c, 0x5c, 0x7c] {
