@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { PT_TO_PX } from '@silurus/ooxml-core';
-import { bindXlsxCanvasFonts, drawShapeText } from './renderer.js';
+import { describe, expect, it, vi } from 'vitest';
+import { PT_TO_PX, type MathNode } from '@silurus/ooxml-core';
+import { bindXlsxCanvasFonts, drawShapeText, prepareWorksheetMath } from './renderer.js';
 import type { ShapeText, Worksheet } from './types.js';
+
+// Equations rasterize to a stub image: only their placement is recorded.
+vi.mock('@silurus/ooxml-core', async (load) => ({
+  ...await load<typeof import('@silurus/ooxml-core')>(),
+  rasterizeMathSvg: async () => ({}),
+  tintMathRaster: () => ({}),
+}));
 
 /** A canvas that maps each fillText origin through the current transform. */
 function record(faceBox?: { ascent: number; descent: number }) {
@@ -37,6 +44,12 @@ function record(faceBox?: { ascent: number; descent: number }) {
       calls.push({
         text, x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], angle: Math.atan2(m[1], m[0]),
         along: x, cross: y, baseline: this.textBaseline,
+      });
+    },
+    drawImage(_image: unknown, x: number, y: number) {
+      calls.push({
+        text: '<image>', x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], angle: Math.atan2(m[1], m[0]),
+        along: x, cross: y, baseline: '',
       });
     },
     save() { frames.push([...m]); },
@@ -233,6 +246,34 @@ describe('DrawingML vertical shape text (vert, vert270, eaVert, mongolianVert)',
     for (const [i, call] of mongolian.entries()) {
       expect(call.cross + ea[i].cross, call.text).toBeCloseTo(R + 0.5 * em, 6);
     }
+  });
+
+  it('mongolianVert reflects an equation line: one line anchored t paints where eaVert anchored b does', async () => {
+    // A line holding an inline equation takes the equation paint branch. One
+    // line has nothing to reorder, so reflecting it across the text rectangle
+    // is the eaVert placement at the opposite anchor, glyphs and raster alike.
+    const equation: ShapeText = {
+      ...body('eaVert'), lIns: 9525 * 7, tIns: 9525 * 5, rIns: 9525 * 23, bIns: 9525 * 2,
+      paragraphs: [{ align: 'l', runs: [
+        { type: 'text', text: 'AB', size: 18, bold: false, italic: false, fontFace: 'Arial' },
+        { type: 'math', nodes: [{ kind: 'run', text: 'x', style: {} } as MathNode], display: false, fontSize: 30 },
+      ] }],
+    };
+    await prepareWorksheetMath({ shapeGroups: [{ shapes: [{ text: equation }] }] } as unknown as Worksheet, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async () => ({ svg: '<svg/>', widthEm: 1, ascentEm: 0.8, descentEm: 0.2 }),
+    } as unknown as Parameters<typeof prepareWorksheetMath>[1]);
+    const paint = (vert: string, anchor: 't' | 'b') => {
+      const recorded = record();
+      drawShapeText(recorded.ctx, { ...equation, vert, anchor }, 100, 300, 1);
+      return recorded.calls.map((c) => [c.text, c.x, c.y]);
+    };
+    const mongolianTop = paint('mongolianVert', 't');
+    expect(mongolianTop.map(([text]) => text)).toEqual(['AB', '<image>']);
+    expect(mongolianTop).toEqual(paint('eaVert', 'b'));
+    expect(paint('mongolianVert', 'b')).toEqual(paint('eaVert', 't'));
+    // The two anchors really are apart.
+    expect(mongolianTop).not.toEqual(paint('eaVert', 't'));
   });
 
   it('mongolianVert anchors t at the left inset and b at the right inset', () => {
