@@ -254,6 +254,21 @@ describe('loadDocxFontSources', () => {
     second.session.release();
   });
 
+  it('demands w:altName names as authored families, after every other family', async () => {
+    const { set } = install();
+    const asked: string[][] = [];
+    const source = fontResolver((request) => { asked.push([...request.authoredFamilies]); return []; });
+    const doc = docWith([text('Hello', { fontFamily: 'Brand' })]);
+    const plan = {
+      ...docxFontFamilyPlan(doc, [source], undefined, {}),
+      families: ['Brand'], fallbackFamilies: [], alternateFamilies: ['Brand Alternate'],
+    };
+    const loaded = await loadDocxFontSources(doc, plan, [source], { fontSet: set });
+    expect(asked).toEqual([['Brand'], ['Brand Alternate']]);
+    expect(loaded.names).toEqual(['Brand', 'Brand Alternate']);
+    loaded.session.release();
+  });
+
   it('keeps a Symbol-bullet document lazy: only the subsets of its painted scalars load', async () => {
     const { faces, set } = install();
     const doc = docWith([text('Hello')]);

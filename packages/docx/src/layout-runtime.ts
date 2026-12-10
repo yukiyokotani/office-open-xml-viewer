@@ -17,6 +17,7 @@ import type { LoadedEmbeddedFontRoute } from './embedded-fonts.js';
 import type { ResolvedFontMetric } from './layout/text.js';
 import { snapshotFontMetrics } from './layout/text.js';
 import type { NativeRouteLineMetric } from './layout/font-service.js';
+import { fontFamilyAlternates } from './font-alt-names.js';
 import type { MathLayoutResource } from './layout/resources.js';
 import type { BodyLayoutKernel } from './layout/body-layout-kernel.js';
 import type { LayoutServices } from './layout/types.js';
@@ -96,13 +97,22 @@ export function nativeRouteLineRequests(
   options: Readonly<{ fontSubstitutes?: readonly FontSubstitution[]; cjkFallback?: CjkLang }> = {},
 ): NativeRouteLineRequest[] {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
-  const text = createProductionTextLayoutService(source, {
+  const service = (familiesLocated: boolean) => createProductionTextLayoutService(source, {
     fontSubstitutes: options.fontSubstitutes,
     cjkFallback: layoutCjkFallback(source, options.cjkFallback),
     measureContext: null,
     fontSet: null,
+    familiesLocated,
   });
-  return docxNativeRouteRequests(model, text);
+  // A family with §17.8.3.1 alternate names has two native lists: with the
+  // alternates while it is not located, without them once the host proves
+  // it installed. Which one layout requests is known only after this
+  // enumeration, so both are requested, for those families only.
+  const altNames = source.fonts.familyAltNames;
+  return docxNativeRouteRequests(model, service(false), altNames && {
+    text: service(true),
+    applies: (family) => fontFamilyAlternates(altNames, family).length > 0,
+  });
 }
 
 /** Main-thread preparation: enumerate, measure and admit in this realm. The

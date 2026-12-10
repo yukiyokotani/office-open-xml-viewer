@@ -254,3 +254,74 @@ it('demands only families whose presence was probed, probing what the load did n
   expect(plan.families).toEqual(names.slice(0, 32));
   expect(completed.installed).toEqual(['face 33']);
 });
+
+it('probes and demands the w:altName names of rendered families only (§17.8.3.1)', () => {
+  const doc = docWith('body');
+  doc.majorFont = undefined;
+  doc.minorFont = undefined;
+  (doc.body[0] as { runs: object[] }).runs = [
+    { type: 'text', text: 'a', fontFamily: 'Primary Face' },
+    { type: 'text', text: 'b', fontFamily: 'Plain Face' },
+  ];
+  (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = {
+    'primary face': ['Second Name', 'Third Name', 'Plain Face'],
+    'Unused Face': ['Unused Alternate'],
+  };
+  const all = ['primary face', 'plain face', 'second name', 'third name'];
+
+  expect(docxFontPresenceFamilies(doc)).toEqual(['Primary Face', 'Plain Face', 'Second Name', 'Third Name']);
+  const plan = (installed: string[]) =>
+    docxFontFamilyPlan(doc, GOOGLE, undefined, { installed, presenceChecked: all });
+  // Alternates are authored names: they follow the document's families, each once.
+  expect(plan([]).families).toEqual(['Primary Face', 'Plain Face']);
+  expect(plan([]).alternateFamilies).toEqual(['Second Name', 'Third Name']);
+  // An installed family needs no alternate; an installed alternate ends the lookup.
+  expect(plan(['primary face']).alternateFamilies).toEqual([]);
+  expect(plan(['second name']).alternateFamilies).toEqual([]);
+  expect(plan(['third name']).alternateFamilies).toEqual(['Second Name']);
+});
+
+it('demands only the alternates that leave room for every authored family and script fallback', () => {
+  const doc = docWith('日本語');
+  doc.majorFont = undefined;
+  doc.minorFont = undefined;
+  const faces = Array.from({ length: 60 }, (_, index) => `Face ${index}`);
+  (doc.body[0] as { runs: object[] }).runs = faces.map((fontFamily) => ({ type: 'text', text: '日本語', fontFamily }));
+  (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = Object.fromEntries(
+    faces.map((family, index) => [family, Array.from({ length: 8 }, (_, alt) => `Alternate ${index} ${alt}`)]),
+  );
+  const plan = docxFontFamilyPlan(doc, GOOGLE, undefined, {});
+  expect(plan.families).toEqual(faces);
+  expect(plan.fallbackFamilies.length).toBeGreaterThan(0);
+  expect(plan.families.length + plan.fallbackFamilies.length + plan.alternateFamilies.length).toBe(256);
+});
+
+it('probes the alternates the load did not check, and none for a face only a chart names', async () => {
+  const doc = docWith('body');
+  doc.majorFont = undefined;
+  doc.minorFont = undefined;
+  (doc.body[0] as { runs: object[] }).runs = [{ type: 'text', text: 'a', fontFamily: 'Primary Face' }];
+  (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = {
+    'Primary Face': ['Second Name'],
+  };
+  const probed: string[][] = [];
+  await completeDocxFontPresence(doc, GOOGLE, undefined, { presenceChecked: ['primary face'] }, async (names) => {
+    probed.push([...names]);
+    return { installed: new Set<string>(), checked: new Set(names.map((name) => name.toLowerCase())) };
+  });
+  expect(probed).toEqual([['Second Name']]);
+
+  // A face only a chart names is demanded; its alternates are not.
+  (doc.body[0] as { runs: object[] }).runs.push({
+    type: 'chart',
+    chart: { title: { fontFace: 'Chart Face' } },
+  });
+  (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = {
+    'Primary Face': ['Second Name'],
+    'Chart Face': ['Chart Alternate'],
+  };
+  const candidates = docxFontDemandCandidates(doc, SUBSTITUTES);
+  expect(candidates.authored).toContain('Chart Face');
+  expect(candidates.alternates).toEqual([{ family: 'Primary Face', alternates: ['Second Name'] }]);
+  expect(docxFontPresenceFamilies(doc, { fontDemand: true })).not.toContain('Chart Alternate');
+});

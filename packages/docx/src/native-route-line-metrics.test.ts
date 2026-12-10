@@ -67,6 +67,17 @@ describe('native route enumeration of mixed-script text', () => {
   const keysOf = (model: DocxDocumentModel) => nativeRouteLineRequests(model, model, {})
     .map((request) => nativeRouteMetricKey(request.familyList, request.weight, request.style));
 
+  it('requests the list of a family with w:altName names both located and not located', () => {
+    const model = { ...modelOf(['abc']), fontFamilyAltNames: { 'Absent Serif 1843': ['Other Name 1843'] } } as DocxDocumentModel;
+    const keys = keysOf(model);
+    for (const installedFamilies of [[], ['absent serif 1843']]) {
+      const resolved = createLayoutServices(model, { installedFamilies }).text.resolve({ text: 'abc',
+        fonts: { ascii: 'Absent Serif 1843' }, slot: 'ascii', weight: 400, style: 'normal' });
+      expect(resolved.route.familyList.includes('Other Name 1843')).toBe(installedFamilies.length === 0);
+      expect(keys).toContain(nativeRouteMetricKey(resolved.route.familyList, resolved.weight, resolved.style));
+    }
+  });
+
   it('requests the combined fallback list of a text with two complex scripts', () => {
     const text = 'مرحبا สวัสดี';
     const model = modelOf([text]);

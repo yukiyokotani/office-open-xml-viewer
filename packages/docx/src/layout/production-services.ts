@@ -21,6 +21,7 @@ import { appFontResourceIdentity, sourceFontLineMetrics, sourceFontResourceIdent
 import type { PreparedServedFaceLines } from '../served-face-lines.js';
 import type { LoadedEmbeddedFontRoute } from '../embedded-fonts.js';
 import { normalizeFontFamilyStack } from '../line-layout.js';
+import { fontFamilyAlternates } from '../font-alt-names.js';
 import type { LayoutSourceStore } from './layout-source-store.js';
 import { createFontResolver, type FontInventoryFace, type NativeRouteLineMetric } from './font-service.js';
 import type {
@@ -76,6 +77,11 @@ export interface ProductionLayoutServiceOptions {
   /** The canvas factory of the measuring/painting backend, for those
    * probes (a Node session's canvas factory). */
   readonly symbolProbeCanvas?: import('@silurus/ooxml-core').SymbolProbeCanvasFactory;
+  /** Native route enumeration only: build every family list as for a family
+   * that was located, without its §17.8.3.1 alternate names. Enumeration
+   * runs before the host's installed families are known, so it takes the
+   * lists of both outcomes (layout-runtime.ts nativeRouteLineRequests). */
+  readonly familiesLocated?: boolean;
   /** FontFaceSet of the measuring canvas, including foreign DOM realms. */
   readonly fontSet?: FontFaceSet | null;
   readonly verticalGlyphMeasurement: VerticalGlyphMeasurementService;
@@ -170,6 +176,17 @@ export function documentRoutedFontFamilies(source: LayoutSourceStore): string[] 
     ...(source.fonts.majorFamily ? [source.fonts.majorFamily] : []),
     ...(source.fonts.minorFamily ? [source.fonts.minorFamily] : []),
   ])];
+}
+
+/** The routed families and their §17.8.3.1 alternate names: every name an
+ * application face can serve this document under. An alternate's application
+ * face is snapshotted and measured like a routed family's, so the first
+ * alternate with a face is the one found, whenever its face loaded. */
+export function documentFontFaceFamilies(source: LayoutSourceStore): string[] {
+  const routed = documentRoutedFontFamilies(source);
+  const altNames = source.fonts.familyAltNames;
+  if (!altNames) return routed;
+  return [...new Set([...routed, ...routed.flatMap((family) => fontFamilyAlternates(altNames, family))])];
 }
 
 /** The production text service alone: font inventory, resolver and Canvas
@@ -309,7 +326,7 @@ export function createProductionTextLayoutService(
   // tuples at service creation so line layout uses Canvas's own line box rather
   // than the pinned reference for a different version of the same family.
   // A face loaded after this snapshot needs a new layout service/pagination.
-  const requestedNames = new Set(routedFontFamilies.map(normalizedFaceFamily));
+  const requestedNames = new Set(documentFontFaceFamilies(source).map(normalizedFaceFamily));
   // Any loaded application face declaring an authored family shadows the
   // system family for every tuple, whatever its descriptors (oblique, weight
   // 950...), even ones the exact-tuple inventory below cannot represent.
@@ -331,6 +348,66 @@ export function createProductionTextLayoutService(
           weight: loaded.weight,
           style: loaded.style,
         });
+      }
+    }
+  }
+  // ECMA-376 §17.8.3.1: the `w:altName` names locate the same font when its
+  // primary name is unavailable. For each routed family that is neither
+  // installed nor application-shadowed, every regular/bold × upright/italic
+  // tuple the authored name has no inventory face for takes the face of the
+  // first alternate, in authored order, that has one for the tuple; the face
+  // is registered under the authored name, so the route carries its metrics.
+  // An installed alternate ends the search: the native family list of a
+  // family with no face of its own names the alternates right after it
+  // (font-routes.ts normalizeFontFamilyStack) and CSS matching selects it. Any inventory face
+  // of the authored name keeps its tuple, a declared substitute included:
+  // that is the caller's routing for the name, and alternates then act only
+  // through the family list. The same holds for a name with a script-scoped
+  // substitution, whether or not its substitute loaded. Each family's own alternates are tried against
+  // the inventory as built above, never against a registration made here for
+  // another family. Names are compared as the document wrote them.
+  const scriptScopedFamilies = options.fontSubstitutes?.length
+    ? docxScriptScopedFamilies(options.fontSubstitutes, options.installedSubstituteFamilies ?? [])
+    : undefined;
+  // The family lists name the alternates of a family only while that family
+  // is not located (not installed, not application-shadowed, no inventory
+  // face of its own): the alternates locate the font, they are not glyph
+  // fallbacks of a font that was found.
+  const openAltNames: Record<string, readonly string[]> = Object.create(null);
+  if (source.fonts.familyAltNames) {
+    const documentKey = (family: string): string => family.trim().toLowerCase();
+    const tupleKey = (face: FontInventoryFace): string => `${face.weight ?? 400}:${face.style ?? 'normal'}`;
+    const facesByFamily = new Map<string, FontInventoryFace[]>();
+    for (const face of inventory) {
+      const key = documentKey(face.requestedFamily);
+      const faces = facesByFamily.get(key);
+      if (faces) faces.push(face); else facesByFamily.set(key, [face]);
+    }
+    const installedNames = new Set((options.installedFamilies ?? []).map(documentKey));
+    const routed = new Set<string>();
+    for (const primary of routedFontFamilies) {
+      const primaryKey = documentKey(primary);
+      if (routed.has(primaryKey)) continue;
+      routed.add(primaryKey);
+      if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey)) continue;
+      // A script-scoped substitution for the authored name filters its
+      // routes by script (font-service.ts withoutScopedSubstitutes); such a
+      // name keeps the caller's routing and takes no registered alternate.
+      if (scriptScopedFamilies && Object.hasOwn(scriptScopedFamilies, fontFamilyKey(primary))) continue;
+      const alternates = fontFamilyAlternates(source.fonts.familyAltNames, primary);
+      if (alternates.length === 0) continue;
+      if (!facesByFamily.has(primaryKey) && !options.familiesLocated) openAltNames[primaryKey] = alternates;
+      const covered = new Set((facesByFamily.get(primaryKey) ?? []).map(tupleKey));
+      for (const alternate of alternates) {
+        const key = documentKey(alternate);
+        // A script-scoped substitute of the alternate stays with it: its
+        // scope is keyed by the alternate's name.
+        for (const face of facesByFamily.get(key) ?? []) {
+          if (face.script !== undefined || covered.has(tupleKey(face))) continue;
+          covered.add(tupleKey(face));
+          inventory.push({ ...face, requestedFamily: primary });
+        }
+        if (installedNames.has(key) || shadowedFamilies.has(key)) break;
       }
     }
   }
@@ -472,12 +549,10 @@ export function createProductionTextLayoutService(
         Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
           .map(family => [family, normalizeFontFamilyStack(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
-            source.fontFamilyCharsets, source.fonts.familyPanoses,
+            source.fontFamilyCharsets, source.fonts.familyPanoses, openAltNames,
           )])),
       ])),
-      scriptScopedFamilies: options.fontSubstitutes?.length
-        ? docxScriptScopedFamilies(options.fontSubstitutes, options.installedSubstituteFamilies ?? [])
-        : undefined,
+      scriptScopedFamilies,
       nativeRouteMetrics: options.nativeRouteMetrics,
       ...(options.sourceFonts ? { servedFamilies: options.sourceFonts.loaded.families } : {}),
       nativeFamilyLists: Object.fromEntries(routedFontFamilies.map((family) => [
@@ -489,6 +564,7 @@ export function createProductionTextLayoutService(
           undefined,
           source.fontFamilyCharsets,
           source.fonts.familyPanoses,
+          openAltNames,
         ),
       ])),
     }),

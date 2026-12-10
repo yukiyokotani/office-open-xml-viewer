@@ -1,5 +1,5 @@
 import { measureServedFaceLines, prepareServedFaceLines } from './served-face-lines.js';
-import { documentRoutedFontFamilies } from './layout/production-services.js';
+import { documentFontFaceFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
 import type { DocxDiagnostic } from './types.js';
 import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
@@ -833,7 +833,7 @@ export class DocxDocument {
         let servedFaceLines: Awaited<ReturnType<typeof prepareServedFaceLines>>;
         try {
           servedFaceLines = await prepareServedFaceLines(
-            sourceFonts?.loaded, activeFontSet(), documentRoutedFontFamilies(doc._source), undefined, probe.signal,
+            sourceFonts?.loaded, activeFontSet(), documentFontFaceFamilies(doc._source), undefined, probe.signal,
           );
         } finally {
           signal?.removeEventListener('abort', onLoadAbort);

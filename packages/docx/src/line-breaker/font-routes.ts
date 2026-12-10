@@ -7,6 +7,9 @@ import { cjkLangFromCharset, genericClassFromFontData, isArabicCharset, normaliz
 import { cjkFallbackGroup, fallbackFamilyList, nonCjkFallbackGroups, type FallbackFamilyStack, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { ParagraphLayoutSource } from '../layout/text.js';
 import { type LayoutTextSeg } from './model.js';
+import { fontFamilyAlternates, type FontFamilyAltNames } from '../font-alt-names.js';
+
+export { fontFamilyAlternates, type FontFamilyAltNames };
 
 // -- Math (OMML) rendering via MathJax ---------------------------------------
 // Each equation is converted OMML AST -> MathML -> MathJax SVG, then rasterized
@@ -215,9 +218,11 @@ export function normalizeFontFamilyUncached(
   cjkFallback?: CjkLang,
   fontFamilyCharsets: Record<string, string> = {},
   fontFamilyPanoses: Readonly<Record<string, string>> = {},
+  fontFamilyAltNames: FontFamilyAltNames = {},
 ): string {
   return fallbackFamilyList(normalizeFontFamilyStack(
     family, fontFamilyClasses, fontFamilyPitches, cjkFallback, fontFamilyCharsets, fontFamilyPanoses,
+    fontFamilyAltNames,
   ));
 }
 
@@ -231,6 +236,7 @@ export function normalizeFontFamilyStack(
   cjkFallback?: CjkLang,
   fontFamilyCharsets: Record<string, string> = {},
   fontFamilyPanoses: Readonly<Record<string, string>> = {},
+  fontFamilyAltNames: FontFamilyAltNames = {},
 ): FallbackFamilyStack {
   if (!family || family === 'sans-serif') return tailStack('sans', null, cjkFallback);
   if (family === 'serif') return tailStack('serif', null, cjkFallback);
@@ -243,8 +249,12 @@ export function normalizeFontFamilyStack(
       : { lead: [], generic: 'monospace', after: [chain] };
   };
   if (family === 'monospace') return monoTail(null);
+  // §17.8.3.1: the alternate names locate the same font when the primary
+  // name is unavailable, so they follow it in authored order and precede
+  // every fallback. CSS first-available matching then tries them in order.
+  const alternates = fontFamilyAlternates(fontFamilyAltNames, family);
   const withHead = (stack: FallbackFamilyStack, lead: readonly string[] = []): FallbackFamilyStack =>
-    ({ ...stack, lead: [family, ...lead, ...stack.lead] });
+    ({ ...stack, lead: [family, ...alternates, ...lead, ...stack.lead] });
 
   const charset = fontTableFact(fontFamilyCharsets, family);
   const cjk = cjkLangFromCharset(charset);

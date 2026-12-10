@@ -242,3 +242,25 @@ describe('document-scoped ambiguous CJK fallback', () => {
     expect(facts).toEqual({ Arial: 'swiss' });
   });
 });
+
+describe('normalizeFontFamily — w:altName names (§17.8.3.1)', () => {
+  it('lists the alternate names after the authored family, in authored order, before every fallback', () => {
+    const chain = normalizeFontFamilyUncached(
+      'Primary Face', { 'Primary Face': 'roman' }, {}, undefined, {}, {},
+      { 'primary face': ['Second Name', 'Third Name'] },
+    );
+
+    expect(chain.startsWith('"Primary Face", "Second Name", "Third Name", ')).toBe(true);
+    expect(chain).toContain(', serif');
+  });
+
+  it('adds nothing to a family without alternates, or to an alternate itself', () => {
+    const altNames = { 'Primary Face': ['Second Name'] };
+    const plain = normalizeFontFamilyUncached('Other Face', {}, {}, undefined, {}, {});
+
+    expect(normalizeFontFamilyUncached('Other Face', {}, {}, undefined, {}, {}, altNames)).toBe(plain);
+    expect(normalizeFontFamilyUncached('Second Name', {}, {}, undefined, {}, {}, altNames))
+      .not.toContain('Primary Face');
+  });
+
+});

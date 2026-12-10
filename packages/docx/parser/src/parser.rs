@@ -2432,6 +2432,7 @@ fn finish_document_in_final_section(
         font_family_charsets,
         font_family_panoses,
         font_family_code_pages,
+        font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
     // ECMA-376 §17.8.3.3-.6 — embedded fonts. The `<w:embed*>` r:ids resolve
     // through the fontTable part's OWN relationships (Part 2 §6.5.2.3).
@@ -2613,6 +2614,7 @@ fn finish_document_in_final_section(
         font_family_charsets,
         font_family_panoses,
         font_family_code_pages,
+        font_family_alt_names,
         embedded_fonts,
         revisions,
         comments,
@@ -5304,6 +5306,23 @@ fn find_internal_rel_target_by_types(
 /// `ulCodePageRange1` (eight hex digits). It is kept as authored so the
 /// renderer can tell, from the document's own data, which code pages the
 /// authored face supports (the East Asian line rule keys on that).
+/// Resource bound on the §17.8.3.1 alternate names kept per font. The
+/// standard sets no limit; producers write one or two. Every family list
+/// built for the font repeats its alternates, so an unbounded list would let
+/// one font-table entry multiply the work of each list.
+const MAX_FONT_ALT_NAMES: usize = 8;
+/// Resource bound on one retained alternate name, in UTF-8 bytes; a longer
+/// name is skipped. A font family name is at most 31 UTF-16 code units in
+/// the font table of a Word binary file and in a GDI LOGFONT.
+const MAX_FONT_ALT_NAME_BYTES: usize = 128;
+
+/// The renderer's font name key: lower-cased after ECMAScript
+/// `String.prototype.trim`, which removes U+FEFF and keeps U+0085.
+fn font_name_key(name: &str) -> String {
+    name.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+        .to_lowercase()
+}
+
 #[allow(clippy::type_complexity)]
 fn parse_font_table(
     xml: &str,
@@ -5313,14 +5332,17 @@ fn parse_font_table(
     BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, String>,
+    BTreeMap<String, Vec<String>>,
 ) {
     let mut classes = BTreeMap::new();
     let mut pitches = BTreeMap::new();
     let mut charsets = BTreeMap::new();
     let mut panoses = BTreeMap::new();
     let mut code_pages = BTreeMap::new();
+    let mut alternates: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut alternate_owners: HashSet<String> = HashSet::new();
     let Ok(doc) = parse_guarded(xml) else {
-        return (classes, pitches, charsets, panoses, code_pages);
+        return (classes, pitches, charsets, panoses, code_pages, alternates);
     };
     let fonts = doc.root_element().descendants().filter(|n| {
         n.is_element() && n.tag_name().name() == "font" && is_w_ns(n.tag_name().namespace())
@@ -5478,7 +5500,38 @@ fn parse_font_table(
             panoses.insert(name.clone(), value.clone());
         }
     }
-    for (_, family, pitch, charset, panose, code_page, alternate_names) in &records {
+    for (name, family, pitch, charset, panose, code_page, alternate_names) in &records {
+        // The §17.8.3.1 list in authored order, for locating the font when
+        // its primary name is unavailable. The first declaration of a
+        // primary name owns its list; a name repeated in the list, or equal
+        // to the primary name, locates nothing new.
+        // Font names match without regard to case, so ownership is by the
+        // lower-cased name in document order, also when the first
+        // declaration has no alternates. At most MAX_FONT_ALT_NAMES are
+        // kept: every family list of the font repeats them.
+        // Ownership, the primary name and repeats are compared by the
+        // renderer's key (trimmed, lower-cased); the first authored
+        // spelling is emitted.
+        let key = font_name_key(name);
+        if alternate_owners.insert(key.clone()) {
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut names: Vec<String> = Vec::new();
+            for alternate_name in alternate_names {
+                if names.len() == MAX_FONT_ALT_NAMES {
+                    break;
+                }
+                if alternate_name.len() > MAX_FONT_ALT_NAME_BYTES {
+                    continue;
+                }
+                let alternate_key = font_name_key(alternate_name);
+                if alternate_key != key && seen.insert(alternate_key) {
+                    names.push(alternate_name.clone());
+                }
+            }
+            if !names.is_empty() {
+                alternates.insert(name.clone(), names);
+            }
+        }
         for alternate_name in alternate_names {
             // A primary font declaration owns its name as a whole. Protect it
             // even when it omits an individual metadata field; otherwise an
@@ -5513,7 +5566,7 @@ fn parse_font_table(
             }
         }
     }
-    (classes, pitches, charsets, panoses, code_pages)
+    (classes, pitches, charsets, panoses, code_pages, alternates)
 }
 
 /// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
@@ -5563,7 +5616,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("Meiryo UI").map(String::as_str), Some("modern"));
         assert_eq!(
@@ -5572,6 +5625,46 @@ mod font_table_tests {
         );
         assert!(!pitches.contains_key("No Pitch"));
         assert_eq!(charsets.get("Meiryo UI").map(String::as_str), Some("86"));
+    }
+
+    #[test]
+    fn lists_alternate_font_names_in_authored_order() {
+        let xml = format!(
+            r#"<w:fonts xmlns:w="{W_NS}">
+                 <w:font w:name="Primary A">
+                   <w:altName w:val="Second A,, Primary A , Third A,Second A"/>
+                 </w:font>
+                 <w:font w:name="Primary B"/>
+                 <w:font w:name="PRIMARY A">
+                   <w:altName w:val="Ignored"/>
+                 </w:font>
+                 <w:font w:name=" Primary B "/>
+                 <w:font w:name="primary b">
+                   <w:altName w:val="Ignored"/>
+                 </w:font>
+                 <w:font w:name="Primary D">
+                   <w:altName w:val="Absent,ABSENT,primary d,Kept"/>
+                 </w:font>
+                 <w:font w:name="Primary C">
+                   <w:altName w:val="1,2,3,4,5,6,7,8,9,10"/>
+                 </w:font>
+               </w:fonts>"#,
+        );
+
+        let (_, _, _, _, _, alternates) = parse_font_table(&xml);
+
+        assert_eq!(
+            alternates.get("Primary A"),
+            Some(&vec!["Second A".to_string(), "Third A".to_string()])
+        );
+        // The first declaration of a case-insensitive name owns the list,
+        // also when it declares none; the list is bounded.
+        assert_eq!(
+            alternates.keys().collect::<Vec<_>>(),
+            ["Primary A", "Primary C", "Primary D"]
+        );
+        assert_eq!(alternates["Primary D"], ["Absent", "Kept"]);
+        assert_eq!(alternates["Primary C"].len(), MAX_FONT_ALT_NAMES);
     }
 
     #[test]
@@ -5592,7 +5685,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("MS Mincho").map(String::as_str), Some("roman"));
         assert_eq!(pitches.get("MS Mincho").map(String::as_str), Some("fixed"));
@@ -5627,7 +5720,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
 
         assert!(!classes.contains_key("Explicit Partial"));
         assert_eq!(
@@ -5659,7 +5752,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, charsets, panoses, _) = parse_font_table(&xml);
+        let (_, _, charsets, panoses, _, _) = parse_font_table(&xml);
 
         assert_eq!(charsets.get("Strict GBK").map(String::as_str), Some("86"));
         assert_eq!(charsets.get("Strict JIS").map(String::as_str), Some("80"));
@@ -5688,7 +5781,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, _, _, code_pages) = parse_font_table(&xml);
+        let (_, _, _, _, code_pages, _) = parse_font_table(&xml);
 
         assert_eq!(
             code_pages.get("Face A").map(String::as_str),

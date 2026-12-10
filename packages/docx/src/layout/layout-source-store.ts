@@ -79,6 +79,9 @@ export interface LayoutSourceFontFacts {
   readonly familyPanoses?: Readonly<Record<string, string>>;
   /** §17.8.3.20 `w:sig@csb0` per font-table name; absent in hand-built sources. */
   readonly familyCodePages?: Readonly<Record<string, string>>;
+  /** §17.8.3.1 `w:altName` names per primary font-table name, in authored
+   * order; absent when the document declares none. */
+  readonly familyAltNames?: Readonly<Record<string, readonly string[]>>;
   readonly majorFamily: string | null;
   readonly minorFamily: string | null;
   readonly embeddedFonts: readonly EmbeddedFontRef[];

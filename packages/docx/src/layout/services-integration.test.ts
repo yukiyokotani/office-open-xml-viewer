@@ -1,5 +1,5 @@
 import { compatProfile } from '../test-support/compat-environment.test-support.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { sourceFontLayoutOptions } from '../testing/font-sources.js';
 import { servedFontLineMetrics } from '../served-font-metrics.js';
 import {
@@ -1005,6 +1005,185 @@ describe('production layout service integration', () => {
         }
       }
     }
+  });
+
+  describe('w:altName font lookup (§17.8.3.1)', () => {
+    const classes = Object.fromEntries(['Review Primary', 'Review Other', 'Review Later'].map((name) => [name, 'swiss']));
+    const altDoc = (fontFamilyAltNames: Record<string, string[]>) =>
+      ({ ...model({ fontFamilyClasses: classes }), fontFamilyAltNames }) as DocxDocumentModel;
+    const face = (family: string) => ({
+      family, unicodeRange: 'U+0-10FFFF', sourceIndex: 0, face: {} as FontFace,
+      style: 'normal', weight: '400', stretch: 'normal',
+    });
+    const services = (
+      doc: DocxDocumentModel,
+      served: string[],
+      installedFamilies: string[] = [],
+      substitutions: [string, string][] = [],
+    ) => createLayoutServices(doc, {
+      measureContext: measureContext(),
+      installedFamilies,
+      sourceFonts: {
+        names: ['Review Primary', 'Review Other', 'Review Absent', 'Review Served', 'Review Later'],
+        loaded: {
+          faces: served.map(face),
+          substitutions: new Map(substitutions.map(([name, family]) => [name.toLowerCase(), { family }])),
+          regularAliases: new Map(),
+          families: new Map(served.map((family, index) => [family.toLowerCase(), `ooxml-font-source-test-${index}`])),
+        },
+        lineMetrics: servedFontLineMetrics,
+      },
+    });
+    const font = (service: ReturnType<typeof services>, family = 'Review Primary') =>
+      service.text.shape({ text: 'x', fontSizePt: 10, fonts: { ascii: family } }).spans[0]!.font;
+    const doc = altDoc({ 'Review Primary': ['Review Absent', 'Review Served', 'Review Later'] });
+
+    it('resolves an unavailable family to the first alternate with a face, under that face', () => {
+      const alternate = font(services(doc, ['Review Served', 'Review Later']));
+      expect(alternate).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      expect(alternate.route.familyList).toMatch(
+        /^"ooxml-font-source-test-0", "Review Served", "Review Primary", "Review Absent", "ooxml-font-source-test-0", "Review Served", "ooxml-font-source-test-1", "Review Later", /,
+      );
+      // The alternates belong to the primary name only.
+      expect(font(services(doc, ['Review Served']), 'Review Later')).toMatchObject({ source: 'native' });
+    });
+
+    it('never displaces a face of the authored family or an installed authored family', () => {
+      expect(font(services(doc, ['Review Primary', 'Review Served'])))
+        .toMatchObject({ source: 'source', resolvedFamily: 'Review Primary' });
+      expect(font(services(doc, ['Review Served'], ['review primary'])))
+        .toMatchObject({ source: 'native', resolvedFamily: 'Review Primary' });
+    });
+
+    it('names no alternate in the list of a family that was located', () => {
+      // The alternates locate a font; they are not glyph fallbacks of one that was found.
+      for (const located of [
+        font(services(doc, ['Review Primary', 'Review Served'])),
+        font(services(doc, ['Review Served'], ['review primary'])),
+      ]) {
+        expect(located.route.familyList).not.toContain('Review Served');
+        expect(located.route.familyList).not.toContain('Review Absent');
+      }
+    });
+
+    it('leaves an installed earlier alternate to CSS matching on the native list', () => {
+      const installed = font(services(doc, ['Review Served'], ['review absent']));
+      expect(installed.source).toBe('native');
+      expect(installed.route.familyList).toMatch(/^"Review Primary", "Review Absent", /);
+    });
+
+    it('prefers a served face of an alternate to its installed family, as a run naming the alternate does', () => {
+      const both = services(doc, ['Review Served'], ['review served']);
+      expect(font(both)).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      expect(font(both, 'Review Served')).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+    });
+
+    it('keeps a declared substitute for the authored name: the caller routes that name', () => {
+      const substitute: [string, string][] = [['Review Primary', 'Review Stand In']];
+      expect(font(services(doc, ['Review Stand In', 'Review Served'], [], substitute)))
+        .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
+      // A substitute declared for an alternate serves a family with nothing else.
+      expect(font(services(doc, ['Review Stand In'], [], [['Review Later', 'Review Stand In']])))
+        .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
+    });
+
+    it('finds an earlier alternate served only by a loaded application face', () => {
+      const appFace = { family: 'Review Absent', status: 'loaded', weight: '400', style: 'normal' } as FontFace;
+      vi.stubGlobal('document', { fonts: [appFace] });
+      onTestFinished(() => { vi.unstubAllGlobals(); });
+      const service = createLayoutServices(doc, {
+        measureContext: measureContext(),
+        sourceFonts: {
+          names: ['Review Served'],
+          loaded: {
+            faces: [face('Review Served')],
+            substitutions: new Map(),
+            regularAliases: new Map(),
+            families: new Map([['review served', 'ooxml-font-source-test-0']]),
+          },
+          lineMetrics: servedFontLineMetrics,
+        },
+      });
+      expect(font(service)).toMatchObject({ source: 'css', resolvedFamily: 'Review Absent' });
+    });
+
+    it('registers no alternate for a name with a script-scoped substitution', () => {
+      const scoped = createLayoutServices(doc, {
+        measureContext: measureContext(),
+        fontSubstitutes: [{ for: 'Review Primary', use: 'Review Served', script: 'arabic' }],
+        sourceFonts: {
+          names: ['Review Primary', 'Review Served'],
+          loaded: {
+            faces: [face('Review Served')],
+            substitutions: new Map(),
+            regularAliases: new Map(),
+            families: new Map([['review served', 'ooxml-font-source-test-0']]),
+          },
+          lineMetrics: servedFontLineMetrics,
+        },
+      });
+      expect(font(scoped).source).toBe('native');
+    });
+
+    it('fills only the tuples the authored name lacks, each from the first alternate that has it', () => {
+      const embedded = (requestedFamily: string, style: 'normal' | 'italic') => ({
+        requestedFamily, resolvedFamily: `ooxml-embedded-${requestedFamily}-${style}`,
+        resourceIdentity: `embedded:${requestedFamily}:${style}`, weight: 400, style,
+      });
+      const service = createLayoutServices(doc, {
+        measureContext: measureContext(),
+        embeddedRoutes: [
+          embedded('Review Primary', 'normal'),
+          embedded('Review Served', 'normal'),
+          embedded('Review Later', 'italic'),
+        ],
+      });
+      const shaped = (style: 'normal' | 'italic') =>
+        service.text.shape({ text: 'x', fontSizePt: 10, fonts: { ascii: 'Review Primary' }, style }).spans[0]!.font;
+      expect(shaped('normal')).toMatchObject({ source: 'embedded', resolvedFamily: 'ooxml-embedded-Review Primary-normal' });
+      expect(shaped('italic')).toMatchObject({ source: 'embedded', resolvedFamily: 'ooxml-embedded-Review Later-italic' });
+    });
+
+    it('consults no alternates for a name routed as a CSS generic keyword', () => {
+      const generic = {
+        ...model({ fontFamilyClasses: { serif: 'roman', SERIF: 'roman' } }),
+        fontFamilyAltNames: { SERIF: ['Review Served'] },
+      } as DocxDocumentModel;
+      for (const name of ['serif', 'SERIF']) {
+        const resolved = font(services(generic, ['Review Served']), name);
+        expect(resolved.source).not.toBe('source');
+        expect(resolved.route.familyList).not.toContain('Review Served');
+      }
+    });
+
+    it('keeps the route of a font spelled like a generic keyword', () => {
+      const named = model({ fontFamilyClasses: { serif: 'swiss', SERIF: 'swiss' } });
+      const route = createLayoutServices(named, { measureContext: measureContext() }).text
+        .shape({ text: '語', fontSizePt: 10, fonts: { eastAsia: 'SERIF' }, language: 'ja-JP' }).spans[0]!.font.route.familyList;
+      expect(route).toMatch(/^"SERIF", /);
+    });
+
+    it('resolves every spelling of a name through its alternates', () => {
+      const spellings = ['Review Primary', 'REVIEW PRIMARY', 'review primary'];
+      const cased = {
+        ...model({ fontFamilyClasses: Object.fromEntries(spellings.map((name) => [name, 'swiss'])) }),
+        fontFamilyAltNames: { 'Review Primary': ['Review Served'] },
+      } as DocxDocumentModel;
+      const service = services(cased, ['Review Served']);
+      for (const spelling of spellings) {
+        expect(font(service, spelling)).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      }
+    });
+
+    it('tries each family\'s own alternates, never a registration made for another family', () => {
+      const chained = altDoc({
+        'Review Primary': ['Review Served'],
+        'Review Other': ['Review Primary', 'Review Later'],
+      });
+      const service = services(chained, ['Review Served', 'Review Later']);
+      expect(font(service)).toMatchObject({ resolvedFamily: 'Review Served' });
+      expect(font(service, 'Review Other')).toMatchObject({ source: 'source', resolvedFamily: 'Review Later' });
+    });
   });
 
   it('collects every currently representable math story, including rich text boxes and nested tables', () => {

@@ -59,6 +59,7 @@ export {
   type LoadedFontSources,
   type LoadedSourceFace,
 } from '../fonts/source-session.js';
+export { HARD_MAX_FONT_SOURCE_FAMILIES } from '../worker/resource-policy.generated.js';
 export { fetchFontStylesheet, parseFontFaceCss } from '../fonts/css-source.js';
 export { parseUnicodeRange } from '../fonts/unicode-range.js';
 export { inRealmResolverFaceAcquirer } from '../fonts/face-download.js';

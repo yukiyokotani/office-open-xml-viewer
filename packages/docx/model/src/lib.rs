@@ -126,6 +126,11 @@ pub struct Document {
     /// font's OS/2 ulCodePageRange1, uppercase hex).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub font_family_code_pages: BTreeMap<String, String>,
+    /// ECMA-376 §17.8.3.1 primary font name → its `w:altName` names in
+    /// authored order: the names to locate the font by when the primary name
+    /// is unavailable.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub font_family_alt_names: BTreeMap<String, Vec<String>>,
     /// ECMA-376 §17.8.3.3-.6 — embedded fonts declared in `word/fontTable.xml`
     /// (`<w:embedRegular>` / `embedBold` / `embedItalic` / `embedBoldItalic`),
     /// resolved through `word/_rels/fontTable.xml.rels` to their obfuscated
