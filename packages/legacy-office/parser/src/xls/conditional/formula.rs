@@ -367,9 +367,11 @@ impl Externs {
                                 .map(|r| r.data),
                         )
                         .collect();
-                    let link = book(parts, &mut external);
-                    books.push(matches!(link, Book::Addin).then(Vec::new));
-                    links.push(link);
+                    // Add-in function names (ExternName) are read only for
+                    // an add-in marked in the base record, as before.
+                    let addin = u16_at(record.data, 2).is_ok_and(|cch| cch == 0x3a01);
+                    books.push(addin.then(Vec::new));
+                    links.push(book(parts, &mut external));
                 }
                 0x0085 => {
                     // BoundSheet8: lbPlyPos, flags, stName (ShortXLUnicodeString).
