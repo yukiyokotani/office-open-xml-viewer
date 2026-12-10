@@ -146,8 +146,6 @@ pub(in super::super) struct Externs {
     /// Each XTI (2.5.172): its SupBook index, itabFirst and itabLast. The
     /// prefix a 3-D reference writes is built when one reads it.
     xtis: Vec<(u16, u16, u16)>,
-    /// Bytes of formula text decompiled so far for this workbook.
-    text_spent: std::cell::Cell<usize>,
 }
 
 /// Sheet names held as one string and each name's end, so a list costs a
@@ -299,16 +297,18 @@ fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
     *external += 1;
     // 2.4.271 holds each name to BoundSheet8's stName (1 to 31 characters),
     // but real external links store longer ones (observed: 36 to 51
-    // characters, some with `]` from a repeatedly re-linked path), so the
-    // length is held only to 255 characters, which keeps a 3-D reference's
-    // text bounded. A colon would change what the quoted prefix denotes
-    // (`'[1]A:B'` is a span) and U+0003 is a path separator, so a name with
-    // either is refused; other characters stay inside the quotes.
+    // characters, some with `]` from a repeatedly re-linked path). Names are
+    // held to 64 characters: a 3-D reference then writes at most about
+    // twice the text this workbook's own sheet names allow, so formula text
+    // grows from its tokens by the same order as before. A colon would
+    // change what the quoted prefix denotes (`'[1]A:B'` is a span) and
+    // U+0003 is a path separator, so a name with either is refused; other
+    // characters stay inside the quotes.
     let mut sheets = SheetNames::default();
     for _ in 0..ctab {
         match data.string(None) {
             Some(name)
-                if (1..=255).contains(&name.chars().count()) && !name.contains(['\u{3}', ':']) =>
+                if (1..=64).contains(&name.chars().count()) && !name.contains(['\u{3}', ':']) =>
             {
                 sheets.push(&name)
             }
@@ -481,7 +481,6 @@ impl Externs {
                 .collect(),
             links,
             own_sheets: sheet_names,
-            text_spent: Default::default(),
         })
     }
 
@@ -914,42 +913,7 @@ fn array(extra: &[u8], used: &mut usize) -> Result<String, String> {
     Ok(text)
 }
 
-/// Decompile and charge the text to the workbook's budget: a formula's text
-/// can be far longer than its tokens (each 3-D reference writes its sheet
-/// names), and every caller (cell formulas, defined names, conditional
-/// formatting, data validation) keeps what it gets, so the text is charged
-/// here, before any caller retains it.
 fn decompile_inner(
-    rgce: &[u8],
-    extra: &[u8],
-    used: &mut usize,
-    anchor: (u16, u16),
-    externs: &Externs,
-    name: bool,
-) -> Result<String, String> {
-    let text = decompile_text(rgce, extra, used, anchor, externs, name)?;
-    let spent = externs
-        .text_spent
-        .get()
-        .checked_add(text.len())
-        .filter(|&spent| spent <= MAX_FORMULA_TEXT_BYTES)
-        .ok_or_else(|| crate::rejection::resource("XLS formula text budget exceeded"))?;
-    externs.text_spent.set(spent);
-    Ok(text)
-}
-
-impl Externs {
-    /// Return the charge for decompiled text a caller drops unkept.
-    pub(in super::super) fn refund(&self, text: &str) {
-        self.text_spent
-            .set(self.text_spent.get().saturating_sub(text.len()));
-    }
-}
-
-/// Formula text one workbook may decompile, the model's own byte limit.
-const MAX_FORMULA_TEXT_BYTES: usize = super::super::rich::MAX_MODEL_BYTES;
-
-fn decompile_text(
     rgce: &[u8],
     extra: &[u8],
     used: &mut usize,
@@ -1452,18 +1416,16 @@ mod tests {
     }
 
     #[test]
-    fn charges_decompiled_text_to_one_workbook_budget() {
-        let externs = Externs::default();
-        // PtgInt 1 writes "1".
-        decompile(&[0x1e, 1, 0], (0, 0), &externs).unwrap();
-        decompile_cell(&[0x1e, 1, 0], &[], (0, 0), &externs).unwrap();
-        decompile_name(&[0x1e, 1, 0], &[], &externs).unwrap();
-        assert_eq!(externs.text_spent.get(), 3);
-        externs.refund("1");
-        assert_eq!(externs.text_spent.get(), 2);
-        externs.text_spent.set(MAX_FORMULA_TEXT_BYTES);
-        let error = decompile(&[0x1e, 1, 0], (0, 0), &externs).unwrap_err();
-        assert!(error.contains("budget"), "{error}");
+    fn holds_external_sheet_names_to_64_characters() {
+        let long = "x".repeat(65);
+        let edge = "y".repeat(64);
+        let data = external("\u{1}E.xls", &[&long, &edge]);
+        let mut position = 0;
+        let Book::External(1, names) = book(vec![data.as_slice()], &mut position).unwrap() else {
+            panic!("an external workbook");
+        };
+        assert_eq!(names.get(0), Some(""));
+        assert_eq!(names.get(1), Some(edge.as_str()));
     }
 
     #[test]
@@ -1587,7 +1549,6 @@ mod tests {
                 sheets
             },
             xtis: vec![(0, 0, 0)],
-            text_spent: Default::default(),
         };
         // 'Data'!$B$4:$I$49 through a name's PtgArea3d.
         let area = [0x3b, 0, 0, 3, 0, 48, 0, 1, 0xc0, 8, 0xc0];
