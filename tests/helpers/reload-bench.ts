@@ -62,6 +62,13 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
   });
 }
 
+/** The XML with comments, CDATA sections and processing instructions
+ *  blanked to spaces of the same length, so matches on the result are
+ *  real markup and their offsets still index the original text. */
+function markupOnly(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g, (m) => ' '.repeat(m.length));
+}
+
 /** One attribute of a start tag (either quote style), or undefined. */
 function attribute(tag: string, name: string): string | undefined {
   const m = new RegExp(`\\s${name.replace(':', '\\:')}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
@@ -74,7 +81,7 @@ function relationshipTargets(parts: Map<string, Buffer>, partName: string): Map<
   const dir = partName.slice(0, slash);
   const rels = parts.get(`${dir}/_rels/${partName.slice(slash + 1)}.rels`)?.toString('utf8') ?? '';
   const targets = new Map<string, string>();
-  for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
+  for (const m of markupOnly(rels).matchAll(/<(?:[\w.-]+:)?Relationship\b[^>]*>/g)) {
     const id = attribute(m[0], 'Id');
     const target = attribute(m[0], 'Target');
     if (!id || !target || attribute(m[0], 'TargetMode') === 'External') continue;
@@ -86,7 +93,7 @@ function relationshipTargets(parts: Map<string, Buffer>, partName: string): Map<
 /** The parts of the elements named `element` in `partName`, in document
  *  order, at their ordinal (undefined where a relationship is missing). */
 function orderedTargets(parts: Map<string, Buffer>, partName: string, element: RegExp): Array<string | undefined> {
-  const xml = parts.get(partName)?.toString('utf8') ?? '';
+  const xml = markupOnly(parts.get(partName)?.toString('utf8') ?? '');
   const targets = relationshipTargets(parts, partName);
   return [...xml.matchAll(element)].map((m) => {
     const id = attribute(m[0], 'r:id');
@@ -109,7 +116,9 @@ export function editPackage(
     const source = name ? parts.get(name) : undefined;
     if (!name || !source) return false;
     const xml = source.toString('utf8');
-    for (const match of xml.matchAll(pattern)) {
+    for (const match of markupOnly(xml).matchAll(pattern)) {
+      // A match that spans a blanked comment is not one element: skip it.
+      if (xml.slice(match.index, match.index! + match[0].length) !== match[0]) continue;
       const replacement = replace(...match);
       if (replacement === undefined || replacement === match[0]) continue;
       next.set(name, Buffer.from(xml.slice(0, match.index) + replacement + xml.slice(match.index! + match[0].length), 'utf8'));
@@ -123,23 +132,23 @@ export function editPackage(
       return { parts: next, edit: 'body: one run of text', unit: 0 };
     }
   } else if (format === 'pptx') {
-    const slides = orderedTargets(parts, 'ppt/presentation.xml', /<p:sldId\b[^>]*>/g);
+    const slides = orderedTargets(parts, 'ppt/presentation.xml', /<(?:[\w.-]+:)?sldId\b[^>]*>/g);
     for (const [index, slide] of slides.entries()) {
       if (replaceIn(slide, /(<a:t>)([^<]+)(<\/a:t>)/g, appendText)) {
         return { parts: next, edit: `slide ${index + 1}: one run of text`, unit: index };
       }
     }
   } else {
-    const sheets = orderedTargets(parts, 'xl/workbook.xml', /<sheet\b[^>]*>/g);
+    const sheets = orderedTargets(parts, 'xl/workbook.xml', /<(?:[\w.-]+:)?sheet\b[^>]*>/g);
     for (const [index, sheet] of sheets.entries()) {
       // A literal number cell: type absent or "n", a cached value, no
       // formula. The new value must be finite and parse differently.
-      if (replaceIn(sheet, /(<c\b[^>]*>)<v>([^<]*)<\/v>/g, (_m, open, value) => {
+      if (replaceIn(sheet, /(<(?:[\w.-]+:)?c\b[^>]*>)<((?:[\w.-]+:)?v)>([^<]*)<\/\2>/g, (_m, open, v, value) => {
         const type = attribute(open, 't');
         if ((type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
         const before = Number(value);
         const after = Number.isFinite(before + 1) && before + 1 !== before ? before + 1 : before / 2 || 1;
-        return Number.isFinite(after) && after !== before ? `${open}<v>${after}</v>` : undefined;
+        return Number.isFinite(after) && after !== before ? `${open}<${v}>${after}</${v}>` : undefined;
       })) {
         return { parts: next, edit: `sheet ${index + 1}: one number`, unit: index };
       }
@@ -160,9 +169,9 @@ function readParts(bytes: Buffer): Map<string, Buffer> {
     const size = bytes.readUInt32LE(at + 12);
     const entries = bytes.readUInt16LE(at + 10);
     if (directory + size !== at) return false;
-    // Each directory header is at least 46 bytes; an empty directory is empty.
-    if (entries === 0) return size === 0;
-    return size >= entries * 46 && bytes.readUInt32LE(directory) === 0x02014b50;
+    // An OOXML package is never empty, and each directory header is at
+    // least 46 bytes.
+    return entries > 0 && size >= entries * 46 && bytes.readUInt32LE(directory) === 0x02014b50;
   };
   let eocd = bytes.length - 22;
   while (eocd >= 0 && !isEnd(eocd)) eocd--;
