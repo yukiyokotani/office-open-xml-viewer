@@ -57,7 +57,7 @@ export default {
     const s = sheet({
       id: 'xlsx-022',
       title: 'Vertical shape text',
-      verify: 'Verify: B, D, F, H hold vert, vert270, eaVert and mongolianVert bodies; row one anchor t, row two (b) anchor b, right aligned; insets 12 pt.',
+      verify: 'Verify: each shape holds its captioned vert; row one anchor t, row two (b) anchor b, right aligned; insets 12 pt.',
       cols: [['A', MARGIN_COL], ['B', MODULE], ['C', MARGIN_COL], ['D', MODULE], ['E', MARGIN_COL], ['F', MODULE], ['G', MARGIN_COL], ['H', MODULE]],
       gridLines: true,
     });

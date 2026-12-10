@@ -170,6 +170,33 @@ describe('DrawingML vertical shape text (vert, vert270, eaVert, mongolianVert)',
     for (const [i, call] of mongolian.calls.entries()) expect(call.y).toBeCloseTo(ea.calls[i].y, 6);
   });
 
+  it('mongolianVert reflects each line box, keeping the glyph offset inside it (unequal lines, spcBef, ctr, unequal insets)', () => {
+    const lines = (vert: string): ShapeText => ({
+      ...body(vert, '縦A'), anchor: 'ctr', lIns: 9525 * 7, tIns: 9525 * 5, rIns: 9525 * 23, bIns: 9525 * 2,
+      paragraphs: [
+        { align: 'l', runs: [{ type: 'text', text: 'AB', size: 18, bold: false, italic: false, fontFace: 'Arial' }] },
+        { align: 'l', spaceBefore: { type: 'pts', val: 9 }, runs: [{ type: 'text', text: 'CD', size: 40, bold: false, italic: false, fontFace: 'Arial' }] },
+        { align: 'l', spaceBefore: { type: 'pts', val: 3 }, runs: [{ type: 'text', text: 'EF', size: 11, bold: false, italic: false, fontFace: 'Arial' }] },
+      ],
+    });
+    const ea = record();
+    drawShapeText(ea.ctx, lines('eaVert'), 100, 300, 1);
+    const mongolian = record();
+    drawShapeText(mongolian.ctx, lines('mongolianVert'), 100, 300, 1);
+    expect(mongolian.calls.map((c) => c.text)).toEqual(ea.calls.map((c) => c.text));
+    // Sideways (Latin) runs are painted in the turned frame itself. There the
+    // inset rectangle spans [rIns, sw - lIns] across the lines. A line box [t, t + h] reflects to [R - t - h, R - t] with
+    // R = rIns + (sw - lIns); each glyph sits at h / 2 + 6 px (middle line
+    // plus the mock's middle-to-alphabetic offset) inside its box either way,
+    // so the two frame offsets of one glyph sum to R + 12 whatever the line
+    // height or the space before it.
+    const R = 23 + (100 - 7);
+    for (const [i, call] of mongolian.calls.entries()) {
+      expect(call.cross + ea.calls[i].cross, call.text).toBeCloseTo(R + 12, 6);
+      expect(call.along).toBeCloseTo(ea.calls[i].along, 6);
+    }
+  });
+
   it('mongolianVert anchors t at the left inset and b at the right inset', () => {
     const top = record();
     drawShapeText(top.ctx, body('mongolianVert', '縦'), 100, 300, 1);
