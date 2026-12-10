@@ -66,7 +66,7 @@ fn keeps_local_index_signed_crop_and_rotation_without_layout_guesses() {
         .unwrap()
         .is_none());
     assert!(props.reference(0x200, None).unwrap().is_none());
-    for flag in [1, 4, 8, 16, 1024] {
+    for flag in [1, 4, 8, 1024] {
         assert!(props
             .reference(0x200 | flag, Some(&object()))
             .unwrap()
@@ -77,6 +77,42 @@ fn keeps_local_index_signed_crop_and_rotation_without_layout_guesses() {
         data[26..28].copy_from_slice(&cf.to_le_bytes());
         assert!(passive_object(&data).unwrap());
     }
+}
+
+#[test]
+fn an_ole_shape_shows_its_stored_presentation_picture() {
+    let props = parse(&[(0x4104, 3)]).unwrap();
+    // An embedded object, one shown as an icon and an ActiveX control, each
+    // with an FtPictFmla behind the ordinary fields.
+    for (flags, site) in [
+        (0x0001u16, "XLS OLE object drawn from its stored picture"),
+        (0x0009, "XLS OLE object drawn as its stored icon"),
+        (0x0031, "XLS ActiveX control drawn from its stored picture"),
+    ] {
+        let mut data = object();
+        data[32..34].copy_from_slice(&flags.to_le_bytes());
+        data.extend([9, 0, 4, 0, 0, 0, 0, 0]);
+        crate::rejection::take_best_effort();
+        let reference = props.reference(0x200 | 16, Some(&data)).unwrap().unwrap();
+        assert_eq!(reference.store_index, 3);
+        assert!(crate::rejection::take_best_effort()
+            .iter()
+            .any(|(_, recorded)| *recorded == site));
+        // The same object outside an OLE shape stays a non-plain picture.
+        assert!(props.reference(0x200, Some(&data)).unwrap().is_none());
+    }
+    // Without a stored picture, or with malformed fields, nothing is shown.
+    assert!(parse(&[(0x4104, 0)])
+        .unwrap()
+        .reference(0x200 | 16, Some(&object()))
+        .unwrap()
+        .is_none());
+    let mut bad = object();
+    bad[22] = 6;
+    assert!(props.reference(0x200 | 16, Some(&bad)).is_err());
+    let mut both = object();
+    both[32..34].copy_from_slice(&0x12u16.to_le_bytes());
+    assert!(props.reference(0x200 | 16, Some(&both)).is_err());
 }
 
 #[test]
