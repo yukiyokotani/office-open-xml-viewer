@@ -406,42 +406,61 @@ describe('drawEaVertRun — per-glyph orientation helper', () => {
 // in the PowerPoint PDFs). In the +90° frame each line box is eaVert's,
 // reflected across the inset rectangle.
 describe('pptx mongolianVert — eaVert lines reflected across the inset rectangle', () => {
-  const para = (text: string, size: number, spaceBefore: number | null = null): Paragraph => ({
+  const para = (text: string, size: number, spacing: Partial<Paragraph> = {}): Paragraph => ({
     ...eaVertBody(text).paragraphs[0],
-    spaceBefore,
+    ...spacing,
     runs: [{ ...run(text), fontSize: size }],
   } as Paragraph);
-  const body = (vert: string, anchor: TextBody['verticalAnchor']): TextBody => ({
+  const body = (vert: string, anchor: TextBody['verticalAnchor'], fitted: boolean): TextBody => ({
     ...eaVertBody(''),
     vert,
     verticalAnchor: anchor,
     // Unequal insets: the reflection keeps the inset rectangle in place.
     lIns: 3 * 12700, tIns: 15 * 12700, rIns: 30 * 12700, bIns: 0,
-    paragraphs: [para('縦書きAB', 20), para('二行目', 32, 600)],
+    // Stored normAutofit scaling, applied before the lines are placed.
+    ...(fitted ? { autoFit: 'norm', fontScale: 0.625, lnSpcReduction: 0.2 } : {}),
+    paragraphs: [
+      para('縦書きAB', 20, { spaceAfter: 900 }),
+      para('二行目CD', 32, { spaceBefore: 600 }),
+    ],
   });
-  const paint = (vert: string, anchor: TextBody['verticalAnchor']) => {
+  const paint = (vert: string, anchor: TextBody['verticalAnchor'], fitted: boolean) => {
     const { ctx, calls } = mockCtx();
     const runs: { text: string; y: number; h: number }[] = [];
-    renderTextBody(ctx, body(vert, anchor), 0, 0, 200, 400, SCALE, null, 0, false, false, '#000000', undefined,
+    renderTextBody(ctx, body(vert, anchor, fitted), 0, 0, 200, 400, SCALE, null, 0, false, false, '#000000', undefined,
       undefined, (r) => runs.push({ text: r.text, y: r.inShapeY, h: r.h }));
     return { calls, runs };
   };
 
-  for (const anchor of ['t', 'ctr', 'b'] as const) {
-    it(`anchor ${anchor}: same glyphs and orientation as eaVert, each line box reflected`, () => {
-      const ea = paint('eaVert', anchor);
-      const mongolian = paint('mongolianVert', anchor);
-      expect(mongolian.calls.map((c) => [c.text, norm(c.rot)])).toEqual(ea.calls.map((c) => [c.text, norm(c.rot)]));
-      expect(mongolian.runs.map((r) => r.text)).toEqual(ea.runs.map((r) => r.text));
-      expect(new Set(ea.runs.map((r) => r.h)).size, 'the two lines differ in height').toBe(2);
-      // Text-layer frame: box 200 × 400 px, tIns 15 px and bIns 0 in the turned
-      // frame. A line box [y, y + h] reflects to [bh + tIns - bIns - y - h].
-      for (const [i, r] of mongolian.runs.entries()) {
-        expect(r.y + ea.runs[i].y + ea.runs[i].h).toBeCloseTo(400 + 15 - 0, 6);
-      }
-      // First line on the left: +y of the turned frame points to the page's left.
-      expect(mongolian.runs[0].y).toBeGreaterThan(mongolian.runs[mongolian.runs.length - 1].y);
-      expect(ea.runs[0].y).toBeLessThan(ea.runs[ea.runs.length - 1].y);
-    });
+  for (const fitted of [false, true]) {
+    for (const anchor of ['t', 'ctr', 'b'] as const) {
+      it(`anchor ${anchor}${fitted ? ', normAutofit' : ''}: eaVert's glyphs and orientation, each line box reflected`, () => {
+        const ea = paint('eaVert', anchor, fitted);
+        const mongolian = paint('mongolianVert', anchor, fitted);
+        expect(mongolian.calls.map((c) => [c.text, norm(c.rot)])).toEqual(ea.calls.map((c) => [c.text, norm(c.rot)]));
+        expect(mongolian.runs.map((r) => r.text)).toEqual(ea.runs.map((r) => r.text));
+        expect(new Set(ea.runs.map((r) => r.h)).size, 'the two lines differ in height').toBe(2);
+        // Text-layer frame: box 200 × 400 px, tIns 15 px and bIns 0 in the
+        // turned frame. A line box [y, y + h] reflects to [bh + tIns - bIns - y - h].
+        for (const [i, r] of mongolian.runs.entries()) {
+          expect(r.y + ea.runs[i].y + ea.runs[i].h).toBeCloseTo(400 + 15 - 0, 6);
+        }
+        // First line on the left: +y of the turned frame points to the page's left.
+        expect(mongolian.runs[0].y).toBeGreaterThan(mongolian.runs[mongolian.runs.length - 1].y);
+        expect(ea.runs[0].y).toBeLessThan(ea.runs[ea.runs.length - 1].y);
+        // The canvas paint moves with the reported line box: each sideways Latin
+        // run keeps eaVert's baseline offset inside its line box (the turned
+        // frame's origin is -bw/2, the text-layer frame adds bh/2 - bw/2).
+        for (const [glyph, text] of [['A', 'AB'], ['C', '二行目CD']]) {
+          const at = (paint: { calls: DrawCall[]; runs: { text: string; y: number }[] }) => {
+            const call = paint.calls.find((c) => c.text.startsWith(glyph));
+            const box = paint.runs.find((r) => r.text === text);
+            expect(call && box, text).toBeTruthy();
+            return call!.y - (box!.y - 200);
+          };
+          expect(at(mongolian), text).toBeCloseTo(at(ea), 6);
+        }
+      });
+    }
   }
 });
