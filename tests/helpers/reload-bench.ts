@@ -56,7 +56,13 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       // The underlying error names the local path; report the position only.
       throw new Error(`RELOAD_BENCH_FILES entry ${label} is not a readable OOXML package`);
     }
-    const { parts: edited, edit, unit, cell } = editPackage(format, parts);
+    let selected: ReturnType<typeof editPackage>;
+    try {
+      selected = editPackage(format, parts);
+    } catch (error) {
+      throw new Error(`${label}: ${(error as Error).message}`);
+    }
+    const { parts: edited, edit, unit, cell } = selected;
     return {
       label,
       // Both revisions are re-deflated the same way, so the comparison is not
@@ -644,7 +650,8 @@ async function editedPage(
   await page.goto(`${origin}/reload-bench-probe.html`);
   const pages = await page.evaluate(async ({ entry, mode, fonts, token }) => {
     if (entry.startsWith('/')) await import('/@vite/env');
-    const lib = await import(entry);
+    // A failed import names the URL, which can hold the checkout path.
+    const lib = await import(entry).catch(() => { throw new Error('cannot load the viewer entry (with RELOAD_BENCH_DIST=1, run `vite build` first)'); });
     const viewer = new lib.DocxViewer(document.getElementById('canvas'), {
       mode, ...(fonts ? { fonts: [lib.googleFonts()] } : {}),
     });
@@ -726,7 +733,8 @@ export async function runReloadBench(
     await page.goto(`${origin}/reload-bench-probe.html`);
     await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, unit, cell }) => {
       if (entry.startsWith('/')) await import('/@vite/env');
-      const lib = await import(entry);
+      // A failed import names the URL, which can hold the checkout path.
+      const lib = await import(entry).catch(() => { throw new Error('cannot load the viewer entry (with RELOAD_BENCH_DIST=1, run `vite build` first)'); });
       let metrics: Record<string, number> = {};
       const options = {
         mode,
