@@ -581,7 +581,12 @@ export async function tracedStep(
       const slashed = native.replace(/\\/g, '/');
       for (const path of [native, slashed, encodeURI(slashed)]) text = text.split(path).join(name);
     }
-    writeFileSync(resolve(process.env.RELOAD_BENCH_TRACE_DIR, `trace-${Date.now()}.json`), text);
+    try {
+      writeFileSync(resolve(process.env.RELOAD_BENCH_TRACE_DIR, `trace-${Date.now()}.json`), text);
+    } catch (error) {
+      // The underlying error names the destination; report the code only.
+      throw new Error(`RELOAD_BENCH_TRACE_DIR: cannot write a trace (${(error as NodeJS.ErrnoException).code ?? 'error'})`);
+    }
   }
   const parsed = JSON.parse(buffer.toString('utf8'));
   const events: TraceEvent[] = Array.isArray(parsed) ? parsed : parsed.traceEvents;
