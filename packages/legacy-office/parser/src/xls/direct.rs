@@ -1143,12 +1143,15 @@ pub(super) mod tests {
             .expect("rejected")
             .contains("truncated"));
         assert!(crate::rejection::take_best_effort().is_empty());
-        // The same formula on a worksheet still rejects the workbook.
+        // On a worksheet the same formula also keeps its cached value.
         let mut worksheet = macro_substream(0x00b7, &[0x42, 0x00, 0xff, 0x7f]);
         worksheet[6] = 0x10;
         let bytes = two_tab_workbook(0, worksheet);
         let cfb = CompoundFile::open(&bytes).unwrap();
-        assert!(DirectSession::new(&cfb).is_err());
+        assert!(DirectSession::new(&cfb).is_ok());
+        assert!(crate::rejection::take_best_effort()
+            .iter()
+            .any(|(_, site)| *site == "XLS cell formula text without a projection"));
         // A macro tab must point at a macro sheet substream.
         let mut worksheet = macro_substream(0x00b7, &rgce);
         worksheet[6] = 0x10;

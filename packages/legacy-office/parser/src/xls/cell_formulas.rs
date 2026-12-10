@@ -12,7 +12,10 @@
 //! PtgRefN/PtgAreaN tokens, written for the anchor cell as the Excel-saved
 //! .xlsx counterparts do (observed with a shared formula whose members each
 //! refer to a neighbouring cell).
-//! Formulas the decompiler cannot express reject the workbook.
+//! A well-framed formula the decompiler has no text for (a macro-sheet
+//! command, a VBA user-defined function, an add-in function outside the
+//! Analysis ToolPak) has no text and its cell keeps the cached value; a
+//! formula that cannot be read rejects the workbook.
 
 use super::conditional::{decompile_cell, Externs};
 use super::{u16_at, unsupported};
@@ -25,10 +28,11 @@ fn truncated() -> String {
 /// Project FORMULA (0x0006), SHRFMLA (0x04BC), ARRAY (0x0221) and TABLE
 /// (0x0236) records, in stream order, to formula text by cell.
 ///
-/// `macro_sheet`: a formula of a macro sheet uses command and macro-control
-/// functions the decompiler has no text for. Such a formula has no text
-/// (its cell keeps the cached value); every other formula of the sheet is
-/// still read, and one that cannot be read still rejects.
+/// A formula [`without_text`](super::conditional::without_text) has no text
+/// (its cell keeps the cached value) once its token program is complete;
+/// every other formula is still read, and one that cannot be read still
+/// rejects. `macro_sheet` only names the approximation: a macro sheet uses
+/// command and macro-control functions the decompiler has no text for.
 pub(super) fn project<'a>(
     records: impl Iterator<Item = (u16, &'a [u8])>,
     externs: &Externs,
@@ -45,14 +49,20 @@ pub(super) fn project<'a>(
                 output.insert(cell, formula);
             }
             Err(error)
-                if macro_sheet
-                    && super::conditional::without_text(&error)
+                if super::conditional::without_text(&error)
                     // RgbExtra (array constants) is read only by a
                     // complete decompilation.
                     && extra.is_empty()
                     && super::conditional::framed(rgce) =>
             {
-                crate::rejection::approximated("XLS macro sheets are not projected", ());
+                if macro_sheet {
+                    crate::rejection::approximated("XLS macro sheets are not projected", ());
+                } else {
+                    crate::rejection::approximated(
+                        "XLS cell formula text without a projection",
+                        (),
+                    );
+                }
             }
             Err(error) => return Err(error),
         }
@@ -165,8 +175,8 @@ mod tests {
         assert_eq!(output.get(&(0, 0)).map(String::as_str), Some("TODAY()"));
         assert_eq!(output.get(&(0, 1)).map(String::as_str), Some("A1+1"));
         assert!(!output.contains_key(&(0, 2)) && !output.contains_key(&(0, 3)));
-        // On a macro sheet a formula without text is passed over and the
-        // formulas beside it are read; on a worksheet it rejects.
+        // A formula without text is passed over and the formulas beside it
+        // are read; only the approximation names the macro sheet.
         let unknown = formula(1, 0, &[0x42, 0x00, 0xff, 0x7f]);
         let mixed = [(0x0006u16, unknown.as_slice()), (0x0006, today.as_slice())];
         crate::rejection::take_best_effort();
@@ -180,7 +190,15 @@ mod tests {
                 "XLS macro sheets are not projected"
             )]
         );
-        assert!(project(mixed.into_iter(), &Externs::default(), false).is_err());
+        let output = project(mixed.into_iter(), &Externs::default(), false).unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(
+            crate::rejection::take_best_effort(),
+            [(
+                crate::rejection::BestEffort::Approximated,
+                "XLS cell formula text without a projection"
+            )]
+        );
         // A truncated token behind the unknown function still rejects.
         let broken = formula(1, 0, &[0x42, 0x00, 0xff, 0x7f, 0x1e]);
         assert!(project(
