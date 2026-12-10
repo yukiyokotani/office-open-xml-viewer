@@ -119,19 +119,34 @@ pub(super) fn read<'a>(
     if length == 0 && size == 0 {
         return Ok(None);
     }
-    if length == 0 || size == 0 || sections == 0 || sections > 16384 {
+    if size == 0 || sections == 0 || sections > 16384 {
         return Err(unsupported("inconsistent Word header document"));
     }
     // CP-only PLC: story starts, final story end, and one undefined CP.
     let count = 6 + sections * 6;
+    let offset = u32_at(word, 0xf2)? as usize;
+    let plc = |size: usize| {
+        table
+            .get(offset..)
+            .and_then(|b| b.get(..size))
+            .ok_or_else(|| unsupported("Word header table outside its stream"))
+    };
+    if length == 0 {
+        // An empty header document whose writer still stored the table: every
+        // story is empty (all CPs 0), with or without the trailing undefined
+        // CP. That is the same document as one with no PlcfHdd.
+        if size != (count + 1) * 4 && size != (count + 2) * 4 {
+            return Err(unsupported("inconsistent Word header document"));
+        }
+        if plc(size)?.iter().any(|byte| *byte != 0) {
+            return Err(unsupported("inconsistent Word header document"));
+        }
+        return Ok(None);
+    }
     if size != (count + 2) * 4 {
         return Err(unsupported("invalid Word header table length"));
     }
-    let offset = u32_at(word, 0xf2)? as usize;
-    let plc = table
-        .get(offset..)
-        .and_then(|b| b.get(..size))
-        .ok_or_else(|| unsupported("Word header table outside its stream"))?;
+    let plc = plc(size)?;
     let mut cps = Vec::with_capacity(count + 1);
     for i in 0..=count {
         let cp = u32_at(plc, i * 4)? as usize;
@@ -341,6 +356,29 @@ mod tests {
         cps.extend((1..=4097).map(|n| n * 2));
         assert!(split(&text, &cps).is_err());
     }
+    #[test]
+    fn an_all_empty_table_without_header_text_is_no_header_document() {
+        // ccpHdd = 0 with every story CP at 0, stored with or without the
+        // trailing undefined CP.
+        for cps in [13, 14] {
+            let (mut word, _, clx) = fixture();
+            word[0x54..0x58].fill(0);
+            word[0xf6..0xfa].copy_from_slice(&(cps * 4u32).to_le_bytes());
+            let table = vec![0; 32 + 56];
+            assert!(read(&word, &table, &clx, 1).unwrap().is_none(), "{cps}");
+            // A non-empty story, another length, or a table outside its
+            // stream stays inconsistent.
+            let mut nonempty = table.clone();
+            nonempty[4] = 1;
+            assert!(read(&word, &nonempty, &clx, 1).is_err());
+            assert!(read(&word, &table[..cps as usize * 4 - 1], &clx, 1).is_err());
+        }
+        let (mut word, _, clx) = fixture();
+        word[0x54..0x58].fill(0);
+        word[0xf6..0xfa].copy_from_slice(&60u32.to_le_bytes());
+        assert!(read(&word, &[0; 64], &clx, 1).is_err());
+    }
+
     #[test]
     fn distinguishes_inherited_and_explicit_blank_across_sections() {
         // Skip six separators; first default header is text, second is inherited,
