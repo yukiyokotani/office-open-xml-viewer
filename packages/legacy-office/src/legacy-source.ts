@@ -59,27 +59,24 @@ function cfbFamily(names: ReadonlySet<string>): LegacyFamily | null {
   return families.length === 1 ? families[0] as LegacyFamily : null;
 }
 
-/**
- * Root stream names with ASCII letters upper-cased: the family streams are
- * resolved this way by the native reader, so a claim matches exactly what it
- * will open.
- */
-function foldedNames(names: ReadonlySet<string>): ReadonlySet<string> {
-  return new Set([...names].map((name) => name.replace(/[a-z]/gu, (c) => c.toUpperCase())));
-}
+/** A name with ASCII letters upper-cased: the native reader resolves the
+ *  family streams this way, so a claim matches exactly what it will open. */
+const asciiUpper = (name: string): string => name.replace(/[a-z]/gu, (c) => c.toUpperCase());
 
-/**
- * Whether a root stream equals `EncryptionInfo` under [MS-CFB] 2.6.4's
- * comparison: each character upper-cased by its simple (one-character)
- * mapping, so `ı` (U+0131) matches `I`. The veto declines in doubt.
- */
-function hasEncryptionInfo(names: ReadonlySet<string>): boolean {
-  const simpleUpper = (c: string) => {
-    const upper = c.toUpperCase();
-    return [...upper].length === 1 ? upper : c;
-  };
-  return [...names].some((name) => [...name].map(simpleUpper).join('') === 'ENCRYPTIONINFO');
-}
+/** A name with each character upper-cased by its simple (one-character)
+ *  mapping, [MS-CFB] 2.6.4's comparison, so `ı` (U+0131) matches `I`. */
+const simpleUpper = (name: string): string => [...name].map((c) => {
+  const upper = c.toUpperCase();
+  return [...upper].length === 1 ? upper : c;
+}).join('');
+
+const FAMILY_STREAMS = new Set(['WORDDOCUMENT', 'WORKBOOK', 'BOOK', 'POWERPOINT DOCUMENT']);
+const ENCRYPTION_STREAMS = new Set(['ENCRYPTIONINFO', 'ENCRYPTEDPACKAGE']);
+
+/** The root streams a claim routes on: family streams and the two streams
+ *  of an [MS-OFFCRYPTO] encrypted package. */
+const routingName = (name: string): boolean =>
+  FAMILY_STREAMS.has(asciiUpper(name)) || ENCRYPTION_STREAMS.has(simpleUpper(name));
 
 export function createLegacySource<T extends ModelSourceTarget>(
   family: LegacyFamily,
@@ -106,14 +103,14 @@ export function createLegacySource<T extends ModelSourceTarget>(
   return Object.freeze({
     target,
     claim(bytes: Uint8Array): boolean {
-      const stored = cfbDirectoryNames(bytes);
+      const stored = cfbDirectoryNames(bytes, routingName);
       if (!stored) return false;
-      // Encrypted packages stay on the OOXML path, which reports them: an
-      // EncryptionInfo root stream in any case, or wherever the OOXML
-      // sniffer finds one.
-      if (cfbFamily(foldedNames(stored)) !== family || hasEncryptionInfo(stored) || cfbIsEncrypted(bytes)) {
-        return false;
-      }
+      if (cfbFamily(new Set([...stored].map(asciiUpper))) !== family) return false;
+      // Encrypted packages stay on the OOXML path, which reports them: root
+      // EncryptionInfo and EncryptedPackage streams in any case, or wherever
+      // the OOXML sniffer finds its marker.
+      const encryption = new Set([...stored].map(simpleUpper));
+      if ([...ENCRYPTION_STREAMS].every((name) => encryption.has(name)) || cfbIsEncrypted(bytes)) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

@@ -180,14 +180,12 @@ export function enumerateDirectoryNames(
 /** End of a FAT chain ([MS-CFB] §2.3). */
 const ENDOFCHAIN = 0xfffffffe;
 
-/** Root streams named before a directory is declined as implausible. */
-const MAX_ROOT_STREAM_NAMES = 1 << 20;
-
 /** No sibling or child ([MS-CFB] §2.6.1 NOSTREAM). */
 const NOSTREAM = 0xffffffff;
 
 /**
- * Names of the streams that are direct children of the root storage: the
+ * Names of the streams that are direct children of the root storage (only
+ * those `keep` accepts, so a caller holds just the names it routes on): the
  * entries of the red-black tree under the root entry's child ID ([MS-CFB]
  * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
  * stream inside an embedded object's storage is among them. Entry IDs resolve
@@ -204,6 +202,7 @@ export function enumerateRootChildNames(
   sectorSize: number,
   firstDirSector: number,
   fatSectors: number[],
+  keep: (name: string) => boolean = () => true,
 ): Set<string> | null {
   if (!isRegularSector(firstDirSector)) return null;
   const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
@@ -212,13 +211,17 @@ export function enumerateRootChildNames(
   // Each sector is visited once and must lie inside the input, so the walk
   // is linear in the input's size (already bounded by the caller's input
   // limit) and needs no sector budget that would cut a valid directory.
-  const visitedSectors = new Set<number>(); // at most input / 512 sectors
+  // Byte maps, not Sets, track what was visited: a Set would hit the
+  // engine's collection size limit on a directory of millions of sectors or
+  // entries.
+  const visitedSectors = new Uint8Array(Math.floor(totalLen / sectorSize));
   let sector = firstDirSector;
   while (sector !== ENDOFCHAIN) {
-    if (!isRegularSector(sector) || visitedSectors.has(sector)) return null;
-    visitedSectors.add(sector);
+    // A sector inside the input has a slot in the map; one past it is not.
     const sectorOffset = fileOffsetOfSector(sector, sectorSize);
-    if (sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
+    if (!isRegularSector(sector) || sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
+    if (visitedSectors[sector]) return null;
+    visitedSectors[sector] = 1;
     for (let i = 0; i < entriesPerSector; i++) {
       const entry = sectorOffset + i * DIR_ENTRY_SIZE;
       // A stream has no children (§2.6.1), wherever it sits.
@@ -239,8 +242,6 @@ export function enumerateRootChildNames(
     || view.getUint32(root + 0x44, true) !== NOSTREAM
     || view.getUint32(root + 0x48, true) !== NOSTREAM) return null;
   const names = new Set<string>();
-  // One byte per entry: a Set of IDs would hit the engine's collection size
-  // limit on a directory of millions of entries.
   const seen = new Uint8Array(entryCount);
   const pending = [view.getUint32(root + 0x4c, true)];
   while (pending.length > 0) {
@@ -253,11 +254,7 @@ export function enumerateRootChildNames(
     // A storage's children are its own and are not walked.
     if (type !== 1 && type !== 2) return null;
     const name = readEntryName(view, entry);
-    if (type === 2 && name) {
-      // Far beyond any real file, and under the engine's Set size limit.
-      if (names.size >= MAX_ROOT_STREAM_NAMES) return null;
-      names.add(name);
-    }
+    if (type === 2 && name && keep(name)) names.add(name);
     pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
   }
   return names;
