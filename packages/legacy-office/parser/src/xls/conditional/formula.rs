@@ -297,16 +297,16 @@ fn book(parts: Vec<&[u8]>, external: &mut usize) -> Result<Book, String> {
     *external += 1;
     // 2.4.271 holds each name to BoundSheet8's stName (1 to 31 characters),
     // but real external links store longer ones (observed: 36 to 51
-    // characters), so the length is held only to 255 characters, which keeps
-    // a 3-D reference's text bounded. A name with a character no sheet name
-    // may contain (2.5.277 invalid-sheet-character) would change what the
-    // prefix denotes (`A:B` is a span) and is refused.
+    // characters, some with `]` from a repeatedly re-linked path), so the
+    // length is held only to 255 characters, which keeps a 3-D reference's
+    // text bounded. A colon would change what the quoted prefix denotes
+    // (`'[1]A:B'` is a span) and U+0003 is a path separator, so a name with
+    // either is refused; other characters stay inside the quotes.
     let mut sheets = SheetNames::default();
     for _ in 0..ctab {
         match data.string(None) {
             Some(name)
-                if (1..=255).contains(&name.chars().count())
-                    && !name.contains(['\u{3}', '*', '?', '[', ']', '\\', ':', '/']) =>
+                if (1..=255).contains(&name.chars().count()) && !name.contains(['\u{3}', ':']) =>
             {
                 sheets.push(&name)
             }
