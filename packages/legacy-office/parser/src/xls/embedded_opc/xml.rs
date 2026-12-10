@@ -10,25 +10,15 @@ pub(in crate::xls) struct Node {
     pub children: Vec<Node>,
 }
 
-impl Node {
-    pub fn only_child(&self, ns: &str, name: &str) -> Result<&Self, String> {
-        let mut matches = self
-            .children
-            .iter()
-            .filter(|c| c.ns == ns && c.name == name);
-        let child = matches
-            .next()
-            .ok_or_else(|| unsupported("missing BIFF theme XML child"))?;
-        if matches.next().is_some() {
-            return Err(unsupported("duplicate BIFF theme XML child"));
-        }
-        Ok(child)
-    }
-}
-
 fn xml_character(c: char) -> bool {
     matches!(c as u32, 9 | 10 | 13 | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff)
 }
+
+/// Retained strings one part may hold. An inherited namespace URI can be
+/// copied into many nodes even in a small input. Bound retained strings
+/// before copying; event limits bound node and collection overhead
+/// separately. This is resource policy, not XML syntax.
+const MAX_RETAINED_STRINGS: usize = 2 * 1024 * 1024;
 
 fn charge(remaining: &mut usize, size: usize, what: &str) -> Result<(), String> {
     *remaining = remaining.checked_sub(size).ok_or_else(|| {
@@ -39,23 +29,43 @@ fn charge(remaining: &mut usize, size: usize, what: &str) -> Result<(), String> 
 
 /// Element tree of a theme part, whose elements carry no text.
 pub(in crate::xls) fn parse(bytes: &[u8]) -> Result<Node, String> {
-    parse_with(bytes, false, "BIFF theme")
+    parse_with(
+        bytes,
+        false,
+        "BIFF theme",
+        &mut MAX_RETAINED_STRINGS.clone(),
+    )
 }
 
 /// Element tree of a part whose elements carry no text, `what` naming it in
-/// diagnostics.
-pub(in crate::xls) fn parse_labelled(bytes: &[u8], what: &str) -> Result<Node, String> {
-    parse_with(bytes, false, what)
+/// diagnostics; retained strings are charged to the caller's `strings`.
+pub(in crate::xls) fn parse_labelled(
+    bytes: &[u8],
+    what: &str,
+    strings: &mut usize,
+) -> Result<Node, String> {
+    parse_with(bytes, false, what, strings)
 }
 
 /// Element tree of a part whose element text is not read (a shape's
 /// alternative DrawingML): character data, CDATA and the predefined or
 /// character references in it are checked and skipped, not retained.
-pub(in crate::xls) fn parse_skipping_text(bytes: &[u8], what: &str) -> Result<Node, String> {
-    parse_with(bytes, true, what)
+/// Retained strings are charged to `strings`, which the caller shares
+/// between parts.
+pub(in crate::xls) fn parse_skipping_text(
+    bytes: &[u8],
+    what: &str,
+    strings: &mut usize,
+) -> Result<Node, String> {
+    parse_with(bytes, true, what, strings)
 }
 
-fn parse_with(bytes: &[u8], skip_text: bool, what: &str) -> Result<Node, String> {
+fn parse_with(
+    bytes: &[u8],
+    skip_text: bool,
+    what: &str,
+    string_budget: &mut usize,
+) -> Result<Node, String> {
     if bytes.len() > super::MAX_PART_BYTES {
         return Err(crate::rejection::resource(format!(
             "{what} XML byte budget exceeded"
@@ -72,10 +82,6 @@ fn parse_with(bytes: &[u8], skip_text: bool, what: &str) -> Result<Node, String>
     let mut stack = Vec::<Node>::new();
     let mut root = None;
     let mut declaration = false;
-    // An inherited namespace URI can be copied into many nodes even in a small
-    // input. Bound retained strings before copying; event limits bound node and
-    // collection overhead separately. This is resource policy, not XML syntax.
-    let mut string_budget = 2 * 1024 * 1024;
     // Resource policy: cap parser work and retained metadata tree, not just ZIP size.
     for _ in 0..20_000 {
         let (ns, event) = reader
@@ -97,7 +103,7 @@ fn parse_with(bytes: &[u8], skip_text: bool, what: &str) -> Result<Node, String>
                 }
                 let uri = match ns {
                     ResolveResult::Bound(n) => {
-                        charge(&mut string_budget, n.as_ref().len(), what)?;
+                        charge(string_budget, n.as_ref().len(), what)?;
                         String::from_utf8_lossy(n.as_ref()).into_owned()
                     }
                     _ => String::new(),
@@ -127,18 +133,14 @@ fn parse_with(bytes: &[u8], skip_text: bool, what: &str) -> Result<Node, String>
                     if !matches!(attribute_ns, ResolveResult::Unbound) {
                         continue;
                     }
-                    charge(&mut string_budget, local.as_ref().len(), what)?;
-                    charge(&mut string_budget, value.len(), what)?;
+                    charge(string_budget, local.as_ref().len(), what)?;
+                    charge(string_budget, value.len(), what)?;
                     attrs.insert(
                         String::from_utf8_lossy(local.as_ref()).into_owned(),
                         value.into_owned(),
                     );
                 }
-                charge(
-                    &mut string_budget,
-                    element.local_name().as_ref().len(),
-                    what,
-                )?;
+                charge(string_budget, element.local_name().as_ref().len(), what)?;
                 stack.push(Node {
                     ns: uri,
                     name: String::from_utf8_lossy(element.local_name().as_ref()).into_owned(),
@@ -225,7 +227,7 @@ mod tests {
     fn skips_element_text_only_where_asked() {
         let xml = "<x a='1'><y>t&amp;&#x41;<![CDATA[c]]></y> <z/></x>";
         assert!(parse(xml.as_bytes()).is_err());
-        let tree = parse_skipping_text(xml.as_bytes(), "test").unwrap();
+        let tree = parse_skipping_text(xml.as_bytes(), "test", &mut usize::MAX.clone()).unwrap();
         assert_eq!(tree.children.len(), 2);
         assert!(tree.children[0].children.is_empty());
         // Skipping text admits nothing else.
@@ -240,7 +242,7 @@ mod tests {
             "<x>a]]>b</x>",
         ] {
             assert!(
-                parse_skipping_text(xml.as_bytes(), "test").is_err(),
+                parse_skipping_text(xml.as_bytes(), "test", &mut usize::MAX.clone()).is_err(),
                 "{xml}"
             );
         }

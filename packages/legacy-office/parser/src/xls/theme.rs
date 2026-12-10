@@ -152,8 +152,8 @@ impl Colors {
             return Err(unsupported("invalid BIFF theme XML root"));
         }
         let ns = root.ns.as_str();
-        let elements = root.only_child(ns, "themeElements")?;
-        let scheme = elements.only_child(ns, "clrScheme")?;
+        let elements = only_child(root, ns, "themeElements")?;
+        let scheme = only_child(elements, ns, "clrScheme")?;
         let mut colors = Self::default();
         let mut seen = BTreeSet::new();
         // MS-XLS ColorTheme 2.5.49 / ECMA-376 20.1.6.2: use names,
@@ -199,6 +199,21 @@ impl Colors {
         }
         Ok(colors)
     }
+}
+
+/// The one child `ns:name` of `node`.
+fn only_child<'a>(node: &'a xml::Node, ns: &str, name: &str) -> Result<&'a xml::Node, String> {
+    let mut matches = node
+        .children
+        .iter()
+        .filter(|c| c.ns == ns && c.name == name);
+    let child = matches
+        .next()
+        .ok_or_else(|| unsupported("missing BIFF theme XML child"))?;
+    if matches.next().is_some() {
+        return Err(unsupported("duplicate BIFF theme XML child"));
+    }
+    Ok(child)
 }
 
 fn part(

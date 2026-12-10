@@ -115,22 +115,32 @@ enum Policy {
 
 #[cfg(any(test, all(feature = "inspection", not(target_arch = "wasm32"))))]
 pub(super) fn workbook(records: &[Record<'_>]) -> Result<Vec<DrawingAnchor>, String> {
-    workbook_with_policy(records, Policy::All)
+    workbook_with_policy(records, Policy::All, 0)
 }
 
 /// Every sheet-anchored drawing object, rejecting any drawn shape whose
 /// placement is not projected (grouped shapes and their children).
 pub(super) fn strict(records: &[Record<'_>]) -> Result<Vec<DrawingAnchor>, String> {
-    workbook_with_policy(records, Policy::Strict)
+    workbook_with_policy(records, Policy::Strict, 0)
+}
+
+/// `strict`, each text shape's source also holding its alternative DrawingML
+/// (`METRO_BLOB`) within `MAX_RETAINED_ALTERNATIVES` over the workbook: the
+/// shape projection's walk, the only one that reads them.
+pub(super) fn strict_with_alternatives(
+    records: &[Record<'_>],
+) -> Result<Vec<DrawingAnchor>, String> {
+    workbook_with_policy(records, Policy::Strict, MAX_RETAINED_ALTERNATIVES)
 }
 
 pub(super) fn projectable(records: &[Record<'_>]) -> Result<Vec<DrawingAnchor>, String> {
-    workbook_with_policy(records, Policy::Projectable)
+    workbook_with_policy(records, Policy::Projectable, 0)
 }
 
 fn workbook_with_policy(
     records: &[Record<'_>],
     policy: Policy,
+    mut alternatives: usize,
 ) -> Result<Vec<DrawingAnchor>, String> {
     let first = records
         .first()
@@ -174,7 +184,6 @@ fn workbook_with_policy(
     let starts: Vec<_> = starts.into_iter().collect();
     let mut work = 2_000_000;
     let mut remaining = MAX_BYTES;
-    let mut alternatives = MAX_RETAINED_ALTERNATIVES;
     let mut output = Vec::new();
     // Disjoint physical ranges prevent overlapping BoundSheet pointers from
     // making us repeatedly scan the same worksheet or its embedded charts.
@@ -421,8 +430,9 @@ pub(super) fn chart_sheet_charts(
 
 struct Drawing<'a> {
     bytes: Vec<u8>,
-    /// Alternative DrawingML bytes the walk may still retain
-    /// (`MAX_RETAINED_ALTERNATIVES`), carried from drawing to drawing.
+    /// Alternative DrawingML bytes the walk may still retain, carried from
+    /// drawing to drawing: none outside the shape walk
+    /// (`strict_with_alternatives`).
     alternatives: usize,
     /// Assembled byte boundary -> the immediately following native client.
     clients: BTreeMap<usize, Record<'a>>,
@@ -765,11 +775,12 @@ struct Facts<'a> {
 }
 
 impl Facts<'_> {
-    fn source(&self) -> ShapeSource {
+    /// The shape's source; its complex properties move into it.
+    fn source(&mut self) -> ShapeSource {
         ShapeSource {
             kind: self.kind,
             properties: self.properties.clone(),
-            complex: self.complex.clone(),
+            complex: std::mem::take(&mut self.complex),
             text: self.text,
         }
     }
@@ -804,8 +815,9 @@ const MAX_SHAPE_COMPLEX_BYTES: usize = 4 * 1024 * 1024;
 /// metroBlob (MS-ODRAW 2.3.4.41): the alternative DrawingML of a text shape,
 /// whose text direction `shapes::alternative` reads.
 pub(super) const METRO_BLOB: u16 = 0x3a9;
-/// Alternative DrawingML bytes one walk retains, over every sheet: past
-/// them, text shapes keep their binary direction (`shapes::alternative`).
+/// Alternative DrawingML bytes the shape walk retains, over every sheet:
+/// past them, text shapes keep their binary direction
+/// (`shapes::alternative`).
 const MAX_RETAINED_ALTERNATIVES: usize = 8 * 1024 * 1024;
 
 fn rectangle(payload: &[u8]) -> Result<[i32; 4], String> {
@@ -1051,7 +1063,7 @@ fn read_group_members<'a>(
                 drawing, head_end, next, &inner, work, ids, objects, order, members,
             )?;
         } else {
-            let facts = read_shape(drawing, at + 8, next, work, ids, objects)?;
+            let mut facts = read_shape(drawing, at + 8, next, work, ids, objects)?;
             let child = facts
                 .child_anchor
                 .filter(|_| facts.shape_flags & 0x3 == 0x2 && facts.anchor.is_none())
@@ -1101,7 +1113,7 @@ fn read_sheet_group<'a>(
     if head.kind != 0xf004 || head.version != 15 || head.instance != 0 {
         return Err(unsupported("invalid BIFF drawing group child"));
     }
-    let facts = read_shape(drawing, at + 16, head_end, work, ids, objects)?;
+    let mut facts = read_shape(drawing, at + 16, head_end, work, ids, objects)?;
     let Some((behavior, from, to)) = facts.anchor else {
         return Err(unsupported("BIFF drawing group without its anchor"));
     };
@@ -1223,7 +1235,7 @@ fn walk_with_policy(
                 break;
             }
             if record.kind == 0xf004 {
-                let facts = read_shape(drawing, at + 8, next, work, &mut ids, &mut objects)?;
+                let mut facts = read_shape(drawing, at + 8, next, work, &mut ids, &mut objects)?;
                 order += 1;
                 if group_head {
                     // Only the top-level patriarch is transparent to sheet

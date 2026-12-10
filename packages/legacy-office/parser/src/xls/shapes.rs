@@ -185,7 +185,7 @@ impl Shapes {
         let sheet_ids: BTreeMap<_, _> = tabs.iter().enumerate().map(|(i, &tab)| (tab, i)).collect();
         let mut prepared = Self::default();
         let mut defaults = None;
-        for anchor in drawing_anchors::strict(records)? {
+        for anchor in drawing_anchors::strict_with_alternatives(records)? {
             let Some(&sheet) = sheet_ids.get(&anchor.sheet) else {
                 continue;
             };
@@ -1325,7 +1325,8 @@ fn single_ptg(rgce: &[u8]) -> bool {
     rgce.len() == 1 + operands
 }
 
-/// Work (compressed bytes consumed plus bytes inflated) the alternative
+/// Work (compressed bytes consumed, bytes inflated and XML strings
+/// retained) the alternative
 /// DrawingML of one workbook's shapes may cost, together. Excel's packages
 /// are a few KiB each, so this reads thousands; past it, shapes keep their
 /// binary direction.
@@ -1345,10 +1346,12 @@ fn alternative_vert(source: &ShapeSource, work: &mut usize) -> Option<&'static s
     }
     match alternative::text_vert(blob, work) {
         Ok(vert) => vert,
+        // Past the allowance no later shape reads its alternative.
         Err(error)
             if error.starts_with("LEGACY_RESOURCE_LIMIT:")
                 || error.starts_with("OOXML_RESOURCE_LIMIT:") =>
         {
+            *work = 0;
             None
         }
         Err(_) => crate::rejection::approximated("unreadable XLS shape XML alternative", None),
@@ -1357,7 +1360,8 @@ fn alternative_vert(source: &ShapeSource, work: &mut usize) -> Option<&'static s
 
 struct TextLayout<'a> {
     anchor_text: Option<u32>,
-    /// The direction the alternative DrawingML states, which Excel draws.
+    /// The direction the alternative DrawingML states, which Excel draws
+    /// where it agrees with the TxO rot (`text`).
     stated_vert: Option<&'static str>,
     margins: [u32; 4],
     wrap: &'a str,

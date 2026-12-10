@@ -33,22 +33,18 @@ const VERTS: [&str; 7] = [
 /// omits it (its default). `None` when the part holds no shape text body
 /// (a picture, connector or group alternative, or a shape without text) or
 /// states a value outside ST_TextVerticalType. `work_budget` is charged with
-/// the compressed bytes the decoder consumes and the bytes it inflates.
+/// the compressed bytes the decoder consumes, each part's inflated bytes
+/// (before inflating them) and the strings its element tree retains.
 pub(super) fn text_vert(
     blob: &[u8],
     work_budget: &mut usize,
 ) -> Result<Option<&'static str>, String> {
     let mut archive = embedded_opc::open(blob, WHAT)?;
-    let mut read = |archive: &mut embedded_opc::Archive<'_>, name: &str| {
-        let bytes = embedded_opc::part(archive, name, work_budget, WHAT)?;
-        *work_budget = work_budget
-            .checked_sub(bytes.len())
-            .ok_or_else(|| crate::rejection::resource(format!("{WHAT} work budget exceeded")))?;
-        Ok::<_, String>(bytes)
-    };
-    let root = xml::parse_labelled(&read(&mut archive, "_rels/.rels")?, WHAT)?;
-    let target = embedded_opc::relationship(&root, "", |typ| typ == SHAPE_XML, WHAT)?;
-    let shape = xml::parse_skipping_text(&read(&mut archive, &target)?, WHAT)?;
+    let rels = embedded_opc::charged_part(&mut archive, "_rels/.rels", work_budget, WHAT)?;
+    let rels = xml::parse_labelled(&rels, WHAT, work_budget)?;
+    let target = embedded_opc::relationship(&rels, "", |typ| typ == SHAPE_XML, WHAT)?;
+    let shape = embedded_opc::charged_part(&mut archive, &target, work_budget, WHAT)?;
+    let shape = xml::parse_skipping_text(&shape, WHAT, work_budget)?;
     // xdr:anchor > xdr:twoCellAnchor | xdr:oneCellAnchor | xdr:absoluteAnchor > xdr:sp.
     if shape.ns != XDR || shape.name != "anchor" {
         return Ok(None);

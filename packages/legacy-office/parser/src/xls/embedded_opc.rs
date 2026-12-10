@@ -80,6 +80,27 @@ pub(super) fn part(
     work_budget: &mut usize,
     what: &str,
 ) -> Result<Vec<u8>, String> {
+    read_part(archive, name, work_budget, false, what)
+}
+
+/// `part`, also charging `work_budget` with the bytes the part inflates to,
+/// before inflating it: a read that fails midway has paid for its output.
+pub(super) fn charged_part(
+    archive: &mut Archive<'_>,
+    name: &str,
+    work_budget: &mut usize,
+    what: &str,
+) -> Result<Vec<u8>, String> {
+    read_part(archive, name, work_budget, true, what)
+}
+
+fn read_part(
+    archive: &mut Archive<'_>,
+    name: &str,
+    work_budget: &mut usize,
+    charge_output: bool,
+    what: &str,
+) -> Result<Vec<u8>, String> {
     let index = if name == "[Content_Types].xml" {
         archive.index_for_name(name)
     } else {
@@ -92,6 +113,11 @@ pub(super) fn part(
         return Err(crate::rejection::resource(format!(
             "{what} part byte budget exceeded"
         )));
+    }
+    if charge_output {
+        *work_budget = work_budget
+            .checked_sub(declared as usize)
+            .ok_or_else(|| crate::rejection::resource(format!("{what} work budget exceeded")))?;
     }
     let bytes = entry.read_to_end(work_budget, declared)?;
     if bytes.len() as u64 != declared {

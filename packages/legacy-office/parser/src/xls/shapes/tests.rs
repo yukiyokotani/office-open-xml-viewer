@@ -1316,6 +1316,11 @@ fn txo_rot_is_the_body_direction_excel_draws_whatever_the_flow() {
 
 /// An alternative DrawingML package as Excel stores it in metroBlob.
 fn alternative(body_pr: &str) -> Vec<u8> {
+    alternative_in("twoCellAnchor", body_pr)
+}
+
+/// `alternative` with the shape under the anchor element `wrapper`.
+fn alternative_in(wrapper: &str, body_pr: &str) -> Vec<u8> {
     const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
     const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
     const PR: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -1336,10 +1341,10 @@ fn alternative(body_pr: &str) -> Vec<u8> {
             "drs/shapexml.xml",
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
-                 <xdr:anchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\"><xdr:twoCellAnchor>\
+                 <xdr:anchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{A}\"><xdr:{wrapper}>\
                  <xdr:from><xdr:col>0</xdr:col><xdr:colOff>254000</xdr:colOff></xdr:from><xdr:sp macro=\"\" textlink=\"\">\
                  <xdr:txBody>{body_pr}<a:p><a:r><a:t>AB &amp; 縦書き</a:t></a:r></a:p></xdr:txBody></xdr:sp>\
-                 <xdr:clientData/></xdr:twoCellAnchor></xdr:anchor>"
+                 <xdr:clientData/></xdr:{wrapper}></xdr:anchor>"
             ),
         ),
         ("drs/downrev.xml", format!("<a:downRevStg xmlns:a=\"{A}\"/>")),
@@ -1383,9 +1388,18 @@ fn alternative_drawingml_states_the_direction_excel_draws() {
     assert_eq!(project_with(2, stating("mongolianVert")), "vert270");
     assert_eq!(project_with(0, stating("vert270")), "horz");
     assert_eq!(project_with(3, alternative("<a:bodyPr/>")), "vert");
-    // An alternative without a text body states nothing.
+    // An alternative without a text body states nothing, nor does a shape
+    // under an element other than the three spreadsheet anchors.
     assert_eq!(project_with(2, alternative("")), "vert270");
+    let grouped = alternative_in("grpSp", "<a:bodyPr vert=\"vert270\"/>");
+    assert_eq!(project_with(3, grouped), "vert");
     assert!(take_best_effort().is_empty());
+    // An orientation outside rot agrees with no direction, rot 0's included.
+    assert_eq!(project_with(9, stating("mongolianVert")), "horz");
+    assert_eq!(
+        take_best_effort(),
+        [(BestEffort::IgnoredValue, "XLS TxO orientation outside rot")]
+    );
     // A value outside ST_TextVerticalType states nothing.
     assert_eq!(project_with(3, stating("diagonal")), "vert");
     assert_eq!(
