@@ -2,18 +2,11 @@
 //! (`metroBlob`, MS-ODRAW 2.3.4.41, opid 0x3A9).
 //!
 //! Excel 2007 and later store, per shape, an OPC package whose shapeXml part
-//! holds the shape as SpreadsheetML DrawingML. The binary text direction
-//! cannot express every `a:bodyPr@vert` value. Excel 16.0 controls (Windows,
-//! build 20625; shapes set to each TextFrame2.Orientation, saved as .xls and
-//! read back):
-//! - eaVert and wordArtVertRtl are both saved as TxO rot 1 (with txflTextFlow
-//!   VertN); mongolianVert as rot 0 with no flow. Excel reads all three back
-//!   exactly and draws them as eaVert, stacked right to left and
-//!   mongolianVert respectively, so the direction it draws comes from this
-//!   part.
-//! - Shapes without the part (an .xls written by another producer, its
-//!   txflTextFlow and rot patched) draw from TxO rot alone (the shape
-//!   module's `text`).
+//! holds the shape as SpreadsheetML DrawingML. The binary TxO rot cannot
+//! express every `a:bodyPr@vert` value: Excel 16.0 (Windows, build 20625)
+//! saves horz and mongolianVert as rot 0, eaVert, wordArtVertRtl and
+//! wordArtVert as rot 1, vert270 as 2 and vert as 3, and draws the direction
+//! this part states where it agrees with rot (the shape module's `text`).
 //!
 //! Only the direction is read here; every other text and shape property
 //! keeps its binary projection.
@@ -39,30 +32,34 @@ const VERTS: [&str; 7] = [
 /// The `a:bodyPr@vert` of the alternative's text body, `horz` when the body
 /// omits it (its default). `None` when the part holds no shape text body
 /// (a picture, connector or group alternative, or a shape without text) or
-/// states a value outside ST_TextVerticalType.
+/// states a value outside ST_TextVerticalType. `work_budget` is charged with
+/// the compressed bytes the decoder consumes and the bytes it inflates.
 pub(super) fn text_vert(
     blob: &[u8],
     work_budget: &mut usize,
 ) -> Result<Option<&'static str>, String> {
     let mut archive = embedded_opc::open(blob, WHAT)?;
-    let root = xml::parse_skipping_text(&embedded_opc::part(
-        &mut archive,
-        "_rels/.rels",
-        work_budget,
-        WHAT,
-    )?)?;
+    let mut read = |archive: &mut embedded_opc::Archive<'_>, name: &str| {
+        let bytes = embedded_opc::part(archive, name, work_budget, WHAT)?;
+        *work_budget = work_budget
+            .checked_sub(bytes.len())
+            .ok_or_else(|| crate::rejection::resource(format!("{WHAT} work budget exceeded")))?;
+        Ok::<_, String>(bytes)
+    };
+    let root = xml::parse_labelled(&read(&mut archive, "_rels/.rels")?, WHAT)?;
     let target = embedded_opc::relationship(&root, "", |typ| typ == SHAPE_XML, WHAT)?;
-    let shape = xml::parse_skipping_text(&embedded_opc::part(
-        &mut archive,
-        &target,
-        work_budget,
-        WHAT,
-    )?)?;
+    let shape = xml::parse_skipping_text(&read(&mut archive, &target)?, WHAT)?;
     // xdr:anchor > xdr:twoCellAnchor | xdr:oneCellAnchor | xdr:absoluteAnchor > xdr:sp.
     if shape.ns != XDR || shape.name != "anchor" {
         return Ok(None);
     }
-    let mut anchors = shape.children.iter().filter(|child| child.ns == XDR);
+    let mut anchors = shape.children.iter().filter(|child| {
+        child.ns == XDR
+            && matches!(
+                child.name.as_str(),
+                "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor"
+            )
+    });
     let (Some(anchor), None) = (anchors.next(), anchors.next()) else {
         return Ok(None);
     };

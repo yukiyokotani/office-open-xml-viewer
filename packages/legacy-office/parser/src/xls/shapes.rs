@@ -181,6 +181,7 @@ impl Shapes {
         styles: &styles::Styles<'_>,
     ) -> Result<Self, String> {
         let mut budget = super::rich::MAX_MODEL_BYTES;
+        let mut alternative_work = MAX_ALTERNATIVE_WORK;
         let sheet_ids: BTreeMap<_, _> = tabs.iter().enumerate().map(|(i, &tab)| (tab, i)).collect();
         let mut prepared = Self::default();
         let mut defaults = None;
@@ -241,9 +242,14 @@ impl Shapes {
                         child: true,
                         order: member.order,
                     };
-                    if let Some(projected) =
-                        leaf.project(records, styles, defaults, source, &mut budget)?
-                    {
+                    if let Some(projected) = leaf.project(
+                        records,
+                        styles,
+                        defaults,
+                        source,
+                        &mut budget,
+                        &mut alternative_work,
+                    )? {
                         prepared
                             .images
                             .extend(projected.blip.as_ref().map(|blip| blip.store));
@@ -267,9 +273,14 @@ impl Shapes {
                     child: false,
                     order: anchor.order,
                 };
-                if let Some(projected) =
-                    leaf.project(records, styles, defaults, source, &mut budget)?
-                {
+                if let Some(projected) = leaf.project(
+                    records,
+                    styles,
+                    defaults,
+                    source,
+                    &mut budget,
+                    &mut alternative_work,
+                )? {
                     prepared
                         .images
                         .extend(projected.blip.as_ref().map(|blip| blip.store));
@@ -625,6 +636,7 @@ impl Leaf {
         defaults: &Table,
         source: &ShapeSource,
         budget: &mut usize,
+        alternative_work: &mut usize,
     ) -> Result<Option<Projected>, String> {
         // MS-ODRAW 2.2.40: groups, patriarchs, deleted, OLE, master-linked
         // and background shapes need facts this projection lacks. A
@@ -835,7 +847,7 @@ impl Leaf {
                 offset,
                 TextLayout {
                     anchor_text,
-                    stated_vert: alternative_vert(source)?,
+                    stated_vert: alternative_vert(source, alternative_work),
                     margins,
                     wrap,
                     direction,
@@ -1313,32 +1325,33 @@ fn single_ptg(rgce: &[u8]) -> bool {
     rgce.len() == 1 + operands
 }
 
+/// Work (compressed bytes consumed plus bytes inflated) the alternative
+/// DrawingML of one workbook's shapes may cost, together. Excel's packages
+/// are a few KiB each, so this reads thousands; past it, shapes keep their
+/// binary direction.
+pub(super) const MAX_ALTERNATIVE_WORK: usize = 8 * 1024 * 1024;
+
 /// The text direction the shape's alternative DrawingML states
-/// (`alternative`). Reading it is bounded by the retained package's own
-/// bytes. An alternative that cannot be read keeps the binary direction, as
-/// one over a resource limit does; encryption keeps its classification.
-fn alternative_vert(source: &ShapeSource) -> Result<Option<&'static str>, String> {
-    let Some((_, blob)) = source
+/// (`alternative`), charged to the workbook's `work`. The alternative is
+/// optional: one that cannot be read, is over a resource limit or holds an
+/// encrypted entry keeps the binary direction.
+fn alternative_vert(source: &ShapeSource, work: &mut usize) -> Option<&'static str> {
+    let (_, blob) = source
         .complex
         .iter()
-        .find(|(id, _)| *id == drawing_anchors::METRO_BLOB)
-    else {
-        return Ok(None);
-    };
-    let mut work = blob.len();
-    match alternative::text_vert(blob, &mut work) {
-        Ok(vert) => Ok(vert),
-        Err(error) if error.starts_with("LEGACY_UNSUPPORTED_ENCRYPTION:") => Err(error),
+        .find(|(id, _)| *id == drawing_anchors::METRO_BLOB)?;
+    if *work == 0 {
+        return None;
+    }
+    match alternative::text_vert(blob, work) {
+        Ok(vert) => vert,
         Err(error)
             if error.starts_with("LEGACY_RESOURCE_LIMIT:")
                 || error.starts_with("OOXML_RESOURCE_LIMIT:") =>
         {
-            Ok(None)
+            None
         }
-        Err(_) => Ok(crate::rejection::approximated(
-            "unreadable XLS shape XML alternative",
-            None,
-        )),
+        Err(_) => crate::rejection::approximated("unreadable XLS shape XML alternative", None),
     }
 }
 
@@ -1420,12 +1433,12 @@ fn text(
         "vert270" => 2,
         _ => 3,
     };
-    // An orientation outside rot is drawn unrotated, and placed so.
-    let rotation = saved_rotation(binary);
     let vert = match stated_vert {
         Some(vert) if saved_rotation(vert) == rotation => vert,
         _ => binary,
     };
+    // An orientation outside rot is drawn unrotated, and placed so.
+    let rotation = saved_rotation(binary);
     // TxO alignment of rot 0 text is its frame's: horizontal alignment is the
     // paragraph alignment and vertical alignment the anchor, also for a
     // mongolianVert body (Excel saves its anchors t, ctr and b as vertical
@@ -1449,12 +1462,13 @@ fn text(
         return Err(unsupported("invalid XLS text vertical alignment"));
     }
     let progression = |start: u16, end: u16| match horizontal {
-        h if h == start => Ok("t"),
-        2 => Ok("ctr"),
-        h if h == end => Ok("b"),
-        _ => Err(unsupported(
-            "justified XLS vertical text alignment is not projected",
-        )),
+        h if h == start => "t",
+        2 => "ctr",
+        h if h == end => "b",
+        // Justified and distributed across the lines: ST_TextAnchoringType
+        // just and dist.
+        4 => "just",
+        _ => "dist",
     };
     let along = |start: u16, end: u16| match vertical {
         v if v == start => "l",
@@ -1469,11 +1483,8 @@ fn text(
                 1 => "t",
                 2 => "ctr",
                 3 => "b",
-                _ => {
-                    return Err(unsupported(
-                        "justified XLS vertical text alignment is not projected",
-                    ))
-                }
+                4 => "just",
+                _ => "dist",
             };
             let align = match horizontal {
                 1 => "l",
@@ -1482,7 +1493,9 @@ fn text(
                 4 => "just",
                 _ => "dist",
             };
-            if anchor_text.is_some_and(|value| value != u32::from(vertical) - 1) {
+            if matches!(vertical, 1..=3)
+                && anchor_text.is_some_and(|value| value != u32::from(vertical) - 1)
+            {
                 return Err(unsupported(
                     "XLS text anchor disagrees with its TxO alignment",
                 ));
@@ -1493,11 +1506,11 @@ fn text(
         // Excel's controls of these directions write none, and Excel places
         // the text by the TxO alignment.
         // First line at the left, lines read downward.
-        "wordArtVert" => (progression(1, 3)?, along(1, 3)),
+        "wordArtVert" => (progression(1, 3), along(1, 3)),
         // First line at the left, lines read upward.
-        "vert270" => (progression(1, 3)?, along(3, 1)),
+        "vert270" => (progression(1, 3), along(3, 1)),
         // First line at the right, lines read downward.
-        _ => (progression(3, 1)?, along(1, 3)),
+        _ => (progression(3, 1), along(1, 3)),
     };
     if characters == 0 {
         if run_bytes != 0 {

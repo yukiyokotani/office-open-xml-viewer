@@ -30,35 +30,41 @@ fn xml_character(c: char) -> bool {
     matches!(c as u32, 9 | 10 | 13 | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff)
 }
 
-fn charge(remaining: &mut usize, size: usize) -> Result<(), String> {
+fn charge(remaining: &mut usize, size: usize, what: &str) -> Result<(), String> {
     *remaining = remaining.checked_sub(size).ok_or_else(|| {
-        crate::rejection::resource("BIFF theme XML retained string budget exceeded")
+        crate::rejection::resource(format!("{what} XML retained string budget exceeded"))
     })?;
     Ok(())
 }
 
-/// Element tree of a part whose elements carry no text (a theme).
+/// Element tree of a theme part, whose elements carry no text.
 pub(in crate::xls) fn parse(bytes: &[u8]) -> Result<Node, String> {
-    parse_with(bytes, false)
+    parse_with(bytes, false, "BIFF theme")
+}
+
+/// Element tree of a part whose elements carry no text, `what` naming it in
+/// diagnostics.
+pub(in crate::xls) fn parse_labelled(bytes: &[u8], what: &str) -> Result<Node, String> {
+    parse_with(bytes, false, what)
 }
 
 /// Element tree of a part whose element text is not read (a shape's
-/// alternative DrawingML): text, CDATA and the predefined or character
-/// references in it are skipped, not retained.
-pub(in crate::xls) fn parse_skipping_text(bytes: &[u8]) -> Result<Node, String> {
-    parse_with(bytes, true)
+/// alternative DrawingML): character data, CDATA and the predefined or
+/// character references in it are checked and skipped, not retained.
+pub(in crate::xls) fn parse_skipping_text(bytes: &[u8], what: &str) -> Result<Node, String> {
+    parse_with(bytes, true, what)
 }
 
-fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
+fn parse_with(bytes: &[u8], skip_text: bool, what: &str) -> Result<Node, String> {
     if bytes.len() > super::MAX_PART_BYTES {
-        return Err(crate::rejection::resource(
-            "BIFF theme XML byte budget exceeded",
-        ));
+        return Err(crate::rejection::resource(format!(
+            "{what} XML byte budget exceeded"
+        )));
     }
     let text =
-        std::str::from_utf8(bytes).map_err(|_| unsupported("BIFF theme XML must be UTF-8"))?;
+        std::str::from_utf8(bytes).map_err(|_| unsupported(format!("{what} XML must be UTF-8")))?;
     if !text.chars().all(xml_character) {
-        return Err(unsupported("invalid BIFF theme XML character"));
+        return Err(unsupported(format!("invalid {what} XML character")));
     }
     let mut reader = NsReader::from_reader(bytes);
     reader.config_mut().expand_empty_elements = true;
@@ -74,24 +80,24 @@ fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
     for _ in 0..20_000 {
         let (ns, event) = reader
             .read_resolved_event()
-            .map_err(|_| unsupported("invalid BIFF theme XML"))?;
+            .map_err(|_| unsupported(format!("invalid {what} XML")))?;
         if matches!(ns, ResolveResult::Unknown(_)) {
-            return Err(unsupported("unbound BIFF theme XML prefix"));
+            return Err(unsupported(format!("unbound {what} XML prefix")));
         }
         match event {
             Event::Start(element) => {
                 // Implementation tree ceiling, independent of XML well-formedness.
                 if stack.len() >= 32 {
-                    return Err(crate::rejection::resource(
-                        "BIFF theme XML depth budget exceeded",
-                    ));
+                    return Err(crate::rejection::resource(format!(
+                        "{what} XML depth budget exceeded"
+                    )));
                 }
                 if stack.is_empty() && root.is_some() {
-                    return Err(unsupported("BIFF theme XML root violation"));
+                    return Err(unsupported(format!("{what} XML root violation")));
                 }
                 let uri = match ns {
                     ResolveResult::Bound(n) => {
-                        charge(&mut string_budget, n.as_ref().len())?;
+                        charge(&mut string_budget, n.as_ref().len(), what)?;
                         String::from_utf8_lossy(n.as_ref()).into_owned()
                     }
                     _ => String::new(),
@@ -99,34 +105,40 @@ fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
                 let mut attrs = BTreeMap::new();
                 for (i, attribute) in element.attributes().enumerate() {
                     if i >= 64 {
-                        return Err(crate::rejection::resource(
-                            "BIFF theme XML attribute budget exceeded",
-                        ));
+                        return Err(crate::rejection::resource(format!(
+                            "{what} XML attribute budget exceeded"
+                        )));
                     }
-                    let attribute =
-                        attribute.map_err(|_| unsupported("invalid BIFF theme XML attribute"))?;
+                    let attribute = attribute
+                        .map_err(|_| unsupported(format!("invalid {what} XML attribute")))?;
                     // Only unqualified attributes are meaningful to this projection.
                     let (attribute_ns, local) = reader.resolver().resolve_attribute(attribute.key);
                     if matches!(attribute_ns, ResolveResult::Unknown(_)) {
-                        return Err(unsupported("unbound BIFF theme attribute prefix"));
+                        return Err(unsupported(format!("unbound {what} attribute prefix")));
                     }
                     let value = attribute
                         .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                        .map_err(|_| unsupported("invalid BIFF theme XML attribute value"))?;
+                        .map_err(|_| unsupported(format!("invalid {what} XML attribute value")))?;
                     if !value.chars().all(xml_character) {
-                        return Err(unsupported("invalid BIFF theme XML character reference"));
+                        return Err(unsupported(format!(
+                            "invalid {what} XML character reference"
+                        )));
                     }
                     if !matches!(attribute_ns, ResolveResult::Unbound) {
                         continue;
                     }
-                    charge(&mut string_budget, local.as_ref().len())?;
-                    charge(&mut string_budget, value.len())?;
+                    charge(&mut string_budget, local.as_ref().len(), what)?;
+                    charge(&mut string_budget, value.len(), what)?;
                     attrs.insert(
                         String::from_utf8_lossy(local.as_ref()).into_owned(),
                         value.into_owned(),
                     );
                 }
-                charge(&mut string_budget, element.local_name().as_ref().len())?;
+                charge(
+                    &mut string_budget,
+                    element.local_name().as_ref().len(),
+                    what,
+                )?;
                 stack.push(Node {
                     ns: uri,
                     name: String::from_utf8_lossy(element.local_name().as_ref()).into_owned(),
@@ -137,7 +149,7 @@ fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
             Event::End(_) => {
                 let node = stack
                     .pop()
-                    .ok_or_else(|| unsupported("unmatched BIFF theme XML end"))?;
+                    .ok_or_else(|| unsupported(format!("unmatched {what} XML end")))?;
                 if let Some(parent) = stack.last_mut() {
                     parent.children.push(node);
                 } else {
@@ -145,7 +157,10 @@ fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
                 }
             }
             Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {}
-            Event::Text(_) | Event::CData(_) if skip_text && !stack.is_empty() => {}
+            // XML 1.0 2.4: character data never contains "]]>".
+            Event::Text(t)
+                if skip_text && !stack.is_empty() && !t.windows(3).any(|w| w == b"]]>") => {}
+            Event::CData(_) if skip_text && !stack.is_empty() => {}
             Event::GeneralRef(r)
                 if skip_text
                     && !stack.is_empty()
@@ -156,30 +171,30 @@ fn parse_with(bytes: &[u8], skip_text: bool) -> Result<Node, String> {
             Event::Decl(d) if !declaration && stack.is_empty() && root.is_none() => {
                 declaration = true;
                 if d.version()
-                    .map_err(|_| unsupported("invalid BIFF theme XML declaration"))?
+                    .map_err(|_| unsupported(format!("invalid {what} XML declaration")))?
                     .as_ref()
                     != b"1.0"
                     || d.encoding()
                         .transpose()
-                        .map_err(|_| unsupported("invalid BIFF theme encoding"))?
+                        .map_err(|_| unsupported(format!("invalid {what} encoding")))?
                         .is_some_and(|e| !e.eq_ignore_ascii_case(b"UTF-8"))
                 {
-                    return Err(unsupported("unsupported BIFF theme XML declaration"));
+                    return Err(unsupported(format!("unsupported {what} XML declaration")));
                 }
             }
             Event::Eof if stack.is_empty() => {
-                return root.ok_or_else(|| unsupported("empty BIFF theme XML"))
+                return root.ok_or_else(|| unsupported(format!("empty {what} XML")))
             }
             _ => {
-                return Err(unsupported(
-                    "unsupported or incomplete BIFF theme XML content",
-                ))
+                return Err(unsupported(format!(
+                    "unsupported or incomplete {what} XML content"
+                )))
             }
         }
     }
-    Err(crate::rejection::resource(
-        "BIFF theme XML event budget exceeded",
-    ))
+    Err(crate::rejection::resource(format!(
+        "{what} XML event budget exceeded"
+    )))
 }
 
 #[cfg(test)]
@@ -210,7 +225,7 @@ mod tests {
     fn skips_element_text_only_where_asked() {
         let xml = "<x a='1'><y>t&amp;&#x41;<![CDATA[c]]></y> <z/></x>";
         assert!(parse(xml.as_bytes()).is_err());
-        let tree = parse_skipping_text(xml.as_bytes()).unwrap();
+        let tree = parse_skipping_text(xml.as_bytes(), "test").unwrap();
         assert_eq!(tree.children.len(), 2);
         assert!(tree.children[0].children.is_empty());
         // Skipping text admits nothing else.
@@ -222,8 +237,12 @@ mod tests {
             "text<x/>",
             "<x/>text",
             "<x>",
+            "<x>a]]>b</x>",
         ] {
-            assert!(parse_skipping_text(xml.as_bytes()).is_err(), "{xml}");
+            assert!(
+                parse_skipping_text(xml.as_bytes(), "test").is_err(),
+                "{xml}"
+            );
         }
     }
 

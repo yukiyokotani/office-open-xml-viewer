@@ -174,6 +174,7 @@ fn workbook_with_policy(
     let starts: Vec<_> = starts.into_iter().collect();
     let mut work = 2_000_000;
     let mut remaining = MAX_BYTES;
+    let mut alternatives = MAX_RETAINED_ALTERNATIVES;
     let mut output = Vec::new();
     // Disjoint physical ranges prevent overlapping BoundSheet pointers from
     // making us repeatedly scan the same worksheet or its embedded charts.
@@ -193,7 +194,9 @@ fn workbook_with_policy(
             &mut remaining,
         )?;
         if let Some(mut drawing) = data {
+            drawing.alternatives = alternatives;
             walk_with_policy(&mut drawing, tab, &mut work, &mut output, policy)?;
+            alternatives = drawing.alternatives;
         }
     }
     Ok(output)
@@ -418,6 +421,9 @@ pub(super) fn chart_sheet_charts(
 
 struct Drawing<'a> {
     bytes: Vec<u8>,
+    /// Alternative DrawingML bytes the walk may still retain
+    /// (`MAX_RETAINED_ALTERNATIVES`), carried from drawing to drawing.
+    alternatives: usize,
     /// Assembled byte boundary -> the immediately following native client.
     clients: BTreeMap<usize, Record<'a>>,
     /// Client boundary -> absolute chart substream record range.
@@ -575,6 +581,7 @@ fn assemble<'a>(
     }
     Ok(Some(Drawing {
         bytes,
+        alternatives: 0,
         clients,
         charts,
     }))
@@ -797,6 +804,9 @@ const MAX_SHAPE_COMPLEX_BYTES: usize = 4 * 1024 * 1024;
 /// metroBlob (MS-ODRAW 2.3.4.41): the alternative DrawingML of a text shape,
 /// whose text direction `shapes::alternative` reads.
 pub(super) const METRO_BLOB: u16 = 0x3a9;
+/// Alternative DrawingML bytes one walk retains, over every sheet: past
+/// them, text shapes keep their binary direction (`shapes::alternative`).
+const MAX_RETAINED_ALTERNATIVES: usize = 8 * 1024 * 1024;
 
 fn rectangle(payload: &[u8]) -> Result<[i32; 4], String> {
     if payload.len() != 16 {
@@ -833,7 +843,10 @@ fn read_shape<'a>(
         complex: Vec::new(),
     };
     let mut complex_bytes = 0usize;
+    // The alternative's span in `drawing.bytes`, copied below for a text
+    // shape only.
     let mut alternative = None;
+    let base = drawing.bytes.as_ptr() as usize;
     let mut textbox = false;
     while position < next {
         let (child, child_end) =
@@ -869,7 +882,9 @@ fn read_shape<'a>(
                             // not read, as one that cannot be read keeps the binary
                             // projection.
                             if data.len() <= super::embedded_opc::MAX_ZIP_BYTES {
-                                alternative = Some(data.to_vec());
+                                alternative = (data.as_ptr() as usize)
+                                    .checked_sub(base)
+                                    .map(|offset| (offset, data.len()));
                             }
                         } else if GEOMETRY_ARRAYS.contains(&(p.opid & 0x3fff)) {
                             complex_bytes += data.len();
@@ -964,8 +979,13 @@ fn read_shape<'a>(
     }
     let (shape_id, shape_flags, kind) =
         shape.ok_or_else(|| unsupported("missing BIFF shape identity"))?;
-    if let (Some(_), Some(blob)) = (facts.text, alternative) {
-        facts.complex.push((METRO_BLOB, blob));
+    if let (Some(_), Some((offset, length))) = (facts.text, alternative) {
+        if length <= drawing.alternatives {
+            if let Some(blob) = drawing.bytes.get(offset..offset.saturating_add(length)) {
+                drawing.alternatives -= length;
+                facts.complex.push((METRO_BLOB, blob.to_vec()));
+            }
+        }
     }
     facts.shape_id = shape_id;
     facts.shape_flags = shape_flags;

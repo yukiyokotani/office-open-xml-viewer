@@ -362,6 +362,7 @@ fn enforces_shape_identity_and_global_retained_anchor_limits() {
     }
     let mut drawing = Drawing {
         bytes: art(0xf002, 15, &body),
+        alternatives: 0,
         clients: BTreeMap::new(),
         charts: BTreeMap::new(),
     };
@@ -630,4 +631,49 @@ fn workbook_sheet_count_ceiling_is_resource_policy() {
         .err()
         .unwrap()
         .starts_with("LEGACY_RESOURCE_LIMIT:"));
+}
+
+#[test]
+fn retains_a_text_shapes_alternative_drawingml() {
+    let blob = b"PK\x05\x06 alternative".to_vec();
+    let prop = art(
+        0xf00b,
+        0x13,
+        &[
+            (0x8000u16 | METRO_BLOB).to_le_bytes().to_vec(),
+            (blob.len() as u32).to_le_bytes().to_vec(),
+            blob.clone(),
+        ]
+        .concat(),
+    );
+    let mut source = fixture();
+    for at in [4, 12] {
+        let n = u32::from_le_bytes(source[1].1[at..at + 4].try_into().unwrap()) + prop.len() as u32;
+        source[1].1[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    source[1].1.splice(32..32, prop);
+    source[2].1[4] = 2; // A rectangle, whose shape is projected.
+                        // Retained within what the walk may still retain, and only then.
+    let complex = |allowance: usize| {
+        let mut work = 1000;
+        let mut remaining = MAX_BYTES;
+        let mut drawing = assemble(&records(&source), 0, WORKSHEET, &mut work, &mut remaining)
+            .unwrap()
+            .unwrap();
+        drawing.alternatives = allowance;
+        let mut result = Vec::new();
+        walk(&mut drawing, 4, &mut work, &mut result).unwrap();
+        (
+            result[0].shape.as_ref().unwrap().complex.clone(),
+            drawing.alternatives,
+        )
+    };
+    assert_eq!(
+        complex(MAX_RETAINED_ALTERNATIVES),
+        (
+            vec![(METRO_BLOB, blob.clone())],
+            MAX_RETAINED_ALTERNATIVES - blob.len()
+        )
+    );
+    assert_eq!(complex(blob.len() - 1), (vec![], blob.len() - 1));
 }
