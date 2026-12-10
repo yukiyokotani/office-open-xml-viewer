@@ -94,11 +94,13 @@ it.each([
   expect((model as unknown as Model).footnotes).toHaveLength(1);
 });
 
-it('rejects a tracked insertion in a reserved separator story', async () => {
+it('shows a tracked insertion in a separator story as the separator stands', async () => {
+  // An inserted paragraph mark carries no displayed markup, so the formatted
+  // separator is shown like any other formatted separator story.
   const text = 'Body\u0002\r';
   const footnotes = [{ cp: 4, text: '\u0002Note\r' }];
   const start = text.length + footnotes[0].text.length + 1 + 6;
-  await expect(load(buildDocFixture({ text, footnotes, noteSeparators: shortFootnoteSeparators,
+  const model = await load(buildDocFixture({ text, footnotes, noteSeparators: shortFootnoteSeparators,
     fonts: [{ name: 'Arial', charset: 0 }],
     characterProperties: new Uint8Array([0x55, 0x08, 1]),
     formattingRuns: [
@@ -106,7 +108,9 @@ it('rejects a tracked insertion in a reserved separator story', async () => {
       { end: start + 1, properties: concat(little16(0x0801), new Uint8Array([1])) },
       { end: start + 3, properties: new Uint8Array() },
     ],
-  }))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'doc', reason: 'source-subset' } });
+  }));
+  expect(reservedSeparators(model).footnote).toBeUndefined();
+  expect((model as unknown as Model).footnotes).toHaveLength(1);
 });
 
 it.each([

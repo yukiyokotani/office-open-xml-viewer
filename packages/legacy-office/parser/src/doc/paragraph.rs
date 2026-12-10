@@ -209,10 +209,25 @@ impl Properties {
                 self.borders[side] = Some(Border::paragraph(&operand[1..], false, side)?);
             }
             0x2664 => {
-                // MS-DOC 2.6.2 sprmPFNumRMIns: the paragraph number was
-                // inserted while revisions were tracked. The model has no
-                // numbering revision markup: the paragraph shows its number,
-                // as Word's final view does (Word control).
+                // MS-DOC 2.6.2 sprmPWall (Bool8): the paragraph sprms before
+                // it state the properties before revision marking, those
+                // after it the current ones. Applied in order, the current
+                // ones win, as Word's final view shows them (Word control).
+                if operand.len() != 1 {
+                    return Err(crate::rejection::corrupt("invalid Word sprmPWall operand"));
+                }
+                if operand[0] != 0 {
+                    crate::rejection::skipped(
+                        "direct DOC model encountered a paragraph property revision",
+                    );
+                }
+                return Ok(true);
+            }
+            0x2443 => {
+                // MS-DOC 2.6.2 sprmPFNumRMIns (Bool8): the paragraph's
+                // numbering was applied while revisions were tracked. The
+                // model has no numbering revision markup: the paragraph shows
+                // its number, as Word's final view does.
                 if operand.len() != 1 {
                     return Err(crate::rejection::corrupt(
                         "invalid Word numbering insertion revision operand",
@@ -488,6 +503,8 @@ pub fn prm0(prm: u16) -> Option<[u8; 3]> {
         0x38 => 0x2436,
         0x39 => 0x2437,
         0x3a => 0x2438,
+        // sprmPFNumRMIns (MS-DOC 2.9.215).
+        0x7e => 0x2443,
         _ => return None,
     };
     let [a, b] = code.to_le_bytes();
@@ -586,10 +603,11 @@ mod tests {
         assert!(properties.apply(0xc645, &operand[..128]).is_err());
         crate::rejection::take_best_effort();
 
-        // sprmPFNumRMIns and sprmPPropRMark (and its Word 97 form): the
-        // paragraph shows its current number and properties.
+        // sprmPWall, sprmPFNumRMIns and sprmPPropRMark (and its Word 97
+        // form): the paragraph shows its current number and properties.
         for (code, set, clear) in [
             (0x2664u16, vec![1u8], vec![0u8]),
+            (0x2443u16, vec![1u8], vec![0u8]),
             (
                 0xc66f,
                 vec![7, 1, 1, 0, 0xf1, 0x85, 0xeb, 0x27],
@@ -609,7 +627,7 @@ mod tests {
                 crate::rejection::take_best_effort(),
                 [(
                     crate::rejection::BestEffort::Skipped,
-                    if code == 0x2664 {
+                    if code == 0x2443 {
                         "direct DOC model encountered a numbering revision"
                     } else {
                         "direct DOC model encountered a paragraph property revision"

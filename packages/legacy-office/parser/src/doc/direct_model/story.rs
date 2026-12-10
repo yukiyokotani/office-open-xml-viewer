@@ -1176,6 +1176,7 @@ fn evaluated_field_run(
             all_caps: run.all_caps,
             small_caps: run.small_caps,
             double_strikethrough: run.double_strikethrough,
+            effects: run.effects,
             highlight: run.highlight,
             emphasis_mark: run.emphasis_mark,
             typography_acquisition: run.typography_acquisition,

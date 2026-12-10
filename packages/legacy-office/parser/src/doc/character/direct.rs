@@ -123,6 +123,7 @@ impl Properties {
             all_caps: self.bool_value("caps").unwrap_or(false),
             small_caps: self.bool_value("smallCaps").unwrap_or(false),
             double_strikethrough: self.bool_value("dstrike").unwrap_or(false),
+            effects: self.direct_effects(),
             rtl: self.bool_value("rtl"),
             cs: self.bool_value("cs"),
             font_size_cs,
@@ -269,6 +270,21 @@ impl Properties {
             .is_some_and(|value| value & 3 != 0)
     }
 
+    /// MS-DOC 2.6.1 sprmCFOutline, sprmCFShadow, sprmCFEmboss and
+    /// sprmCFImprint as the DOCX model's run effects (ECMA-376 17.3.2.23,
+    /// 17.3.2.31, 17.3.2.13, 17.3.2.18), or `None` when none is on. Each
+    /// ToggleOperand is already resolved against the style.
+    pub(in crate::doc) fn direct_effects(&self) -> Option<docx_model::RunEffects> {
+        let on = |key| self.bool_value(key).unwrap_or(false);
+        let effects = docx_model::RunEffects {
+            outline: on("outline"),
+            shadow: on("shadow"),
+            emboss: on("emboss"),
+            imprint: on("imprint"),
+        };
+        (effects != docx_model::RunEffects::default()).then_some(effects)
+    }
+
     /// `Some((author index, raw DTTM))` when the text is an insertion
     /// revision (MS-DOC 2.6.1 sprmCFRMarkIns).
     pub(in crate::doc) fn direct_insertion(&self) -> Option<(Option<u16>, Option<u32>)> {
@@ -361,7 +377,6 @@ impl Properties {
     /// MS-DOC 2.6.1 sprmCBrc/sprmCBrc80 as an ECMA-376 17.3.2.4 run border.
     /// "Brc.dptSpace MUST be ignored when applied to character borders", so
     /// the projected spacing is zero and the raw spacing is not acquired.
-    /// Shadowed borders and asymmetric frame effects were rejected at apply.
     fn direct_border(&self) -> Result<(Option<RunBorder>, Option<CtBorderTypographyWire>), String> {
         let Some((old, raw)) = self.direct_only.border else {
             return Ok((None, None));
@@ -1386,6 +1401,26 @@ mod tests {
     }
 
     #[test]
+    fn legacy_text_effects_project_as_docx_run_effects() {
+        for (code, element) in [
+            (0x0838, "outline"),
+            (0x0839, "shadow"),
+            (0x0858, "emboss"),
+            (0x0854, "imprint"),
+        ] {
+            let properties = applied(&[(code, vec![1])]);
+            assert_eq!(
+                public_run(&properties),
+                parsed_rpr(&format!(r#"<w:sz w:val="20"/><w:{element}/>"#)),
+                "{element}"
+            );
+        }
+        assert!(public_run(&applied(&[(0x0858, vec![0])]))
+            .get("effects")
+            .is_none());
+    }
+
+    #[test]
     fn character_border_none_nil_and_resets_remove_the_border() {
         for operand in [vec![0, 0, 0, 0x40], vec![0xff; 4]] {
             let run = public_run(&applied(&[(0x6865, operand)]));
@@ -1396,17 +1431,34 @@ mod tests {
             vec![8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
         )]);
         assert!(public_run(&nil).get("border").is_none());
-        // The frame effect is invisible on a single stroke; shadows and
-        // asymmetric frame effects cannot be represented.
+        // Shadow and frame effects are kept as CT_Border facts, as the DOCX
+        // reader keeps w:shadow and w:frame on w:bdr.
         let framed = applied(&[(0x6865, vec![4, 1, 0, 0x40])]);
         assert!(public_run(&framed).get("border").is_some());
+        let shadowed = applied(&[(0x6865, vec![4, 1, 0, 0x20])]);
+        let wire = shadowed
+            .direct_text_run("x".into(), &[])
+            .unwrap()
+            .unwrap()
+            .typography_acquisition
+            .unwrap()
+            .border
+            .unwrap();
+        assert_eq!(wire.shadow.value, Some(true));
+        assert_eq!(
+            public_run(&shadowed),
+            parsed_rpr(
+                r#"<w:sz w:val="20"/><w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto" w:shadow="1"/>"#
+            )
+        );
         let base = Properties::default();
         for (code, operand) in [
-            (0x6865, vec![4, 1, 0, 0x20]),
             (0x6865, vec![4, 12, 0, 0x40]),
             (0xca72, vec![8, 0, 0, 0, 0, 4, 1, 0x20, 0]),
         ] {
-            assert!(!base.clone().apply(code, &operand, &base).unwrap());
+            let mut value = base.clone();
+            assert!(value.apply(code, &operand, &base).unwrap());
+            assert!(public_run(&value).get("border").is_some());
         }
         for (code, operand) in [
             (0xca72, vec![7, 0, 0, 0, 0, 4, 1, 0, 0]),
