@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderTextBody } from './renderer.js';
-import { drawEaVertRun, drawEaVertRunWithCapability } from './vertical-text.js';
+import { drawEaVertRun, drawEaVertRunWithCapability } from '@silurus/ooxml-core';
 import type { TextBody, Paragraph } from './types';
 import type { TextRunData } from '@silurus/ooxml-core';
 

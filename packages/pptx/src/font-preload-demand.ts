@@ -24,7 +24,7 @@ import type { Paragraph, Slide, SlideElement } from './types';
  *   horizontal, `vert`/`vert270` (the horizontal layout under a rotation) and
  *   `mongolianVert` (painted horizontally) bodies, plus the vertical
  *   presentation forms an `eaVert` or stacked (`wordArtVert*`) body
- *   substitutes for corner punctuation and brackets (vertical-text.ts, core
+ *   substitutes for corner punctuation and brackets (core ea-vert-run.ts and
  *   stacked-glyphs.ts), and text warps (the flat layout's glyphs mapped
  *   through the envelope);
  * - fields: their stored text, a slide number its actual number;
@@ -94,7 +94,7 @@ export function collectSlideFontDemand(
     if (textBody.vert && !TEXT_VERTS.has(textBody.vert)) return false;
     // eaVert and stacked (wordArtVert*) text stand corner punctuation and
     // brackets upright as their vertical presentation forms (UAX #50 Tu/Tr;
-    // vertical-text.ts, core stacked-glyphs.ts): the authored scalars
+    // core ea-vert-run.ts and stacked-glyphs.ts): the authored scalars
     // (measured) and every form core substitutes (painted). A text warp
     // (renderWarpedText) maps the flat layout's glyphs through its envelope,
     // painting the same texts.
@@ -177,7 +177,7 @@ const EQUATION_UNAVAILABLE = 'Equation unavailable';
  * {@link VERTICAL_FORM_VERTS} add vertical forms. */
 const TEXT_VERTS: ReadonlySet<string> = new Set(['horz', 'vert', 'vert270', 'mongolianVert', 'eaVert', 'wordArtVert', 'wordArtVertRtl']);
 /** Vertical-type values whose painter substitutes vertical presentation
- * forms: eaVert (vertical-text.ts) and stacked text (renderStackedTextBody). */
+ * forms: eaVert (core ea-vert-run.ts) and stacked text (renderStackedTextBody). */
 const VERTICAL_FORM_VERTS: ReadonlySet<string> = new Set(['eaVert', 'wordArtVert', 'wordArtVertRtl']);
 
 /** Every scalar `formatAutoNum` (autonum-label.ts) can write for any scheme
