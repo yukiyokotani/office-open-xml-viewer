@@ -17,7 +17,8 @@ const normalizedFontAltNames = new WeakMap<FontFamilyAltNames, Map<string, reado
 export function fontFamilyAlternates(altNames: FontFamilyAltNames, family: string): readonly string[] {
   // The three names the renderer routes as CSS generic keywords
   // (font-routes.ts normalizeFontFamilyStack) are not font-table fonts.
-  if (family === 'serif' || family === 'sans-serif' || family === 'monospace') return NO_ALTERNATES;
+  const key = normalizeFontMetricFamily(family);
+  if (key === 'serif' || key === 'sans-serif' || key === 'monospace') return NO_ALTERNATES;
   let normalized = normalizedFontAltNames.get(altNames);
   if (!normalized) {
     normalized = new Map();

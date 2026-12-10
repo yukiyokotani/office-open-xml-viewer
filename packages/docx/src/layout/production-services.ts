@@ -346,9 +346,13 @@ export function createProductionTextLayoutService(
   // normalizeFontFamilyStack) and CSS matching selects it. Any inventory face
   // of the authored name keeps its tuple, a declared substitute included:
   // that is the caller's routing for the name, and alternates then act only
-  // through the family list. Each family's own alternates are tried against
+  // through the family list. The same holds for a name with a script-scoped
+  // substitution, whether or not its substitute loaded. Each family's own alternates are tried against
   // the inventory as built above, never against a registration made here for
   // another family. Names are compared as the document wrote them.
+  const scriptScopedFamilies = options.fontSubstitutes?.length
+    ? docxScriptScopedFamilies(options.fontSubstitutes, options.installedSubstituteFamilies ?? [])
+    : undefined;
   if (source.fonts.familyAltNames) {
     const documentKey = (family: string): string => family.trim().toLowerCase();
     const tupleKey = (face: FontInventoryFace): string => `${face.weight ?? 400}:${face.style ?? 'normal'}`;
@@ -365,6 +369,10 @@ export function createProductionTextLayoutService(
       if (routed.has(primaryKey)) continue;
       routed.add(primaryKey);
       if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey)) continue;
+      // A script-scoped substitution for the authored name filters its
+      // routes by script (font-service.ts withoutScopedSubstitutes); such a
+      // name keeps the caller's routing and takes no registered alternate.
+      if (scriptScopedFamilies && Object.hasOwn(scriptScopedFamilies, fontFamilyKey(primary))) continue;
       const alternates = fontFamilyAlternates(source.fonts.familyAltNames, primary);
       if (alternates.length === 0) continue;
       const covered = new Set((facesByFamily.get(primaryKey) ?? []).map(tupleKey));
@@ -526,9 +534,7 @@ export function createProductionTextLayoutService(
             source.fontFamilyCharsets, source.fonts.familyPanoses, source.fonts.familyAltNames,
           )])),
       ])),
-      scriptScopedFamilies: options.fontSubstitutes?.length
-        ? docxScriptScopedFamilies(options.fontSubstitutes, options.installedSubstituteFamilies ?? [])
-        : undefined,
+      scriptScopedFamilies,
       nativeRouteMetrics: options.nativeRouteMetrics,
       ...(options.sourceFonts ? { servedFamilies: options.sourceFonts.loaded.families } : {}),
       nativeFamilyLists: Object.fromEntries(stackFamilies.map((family) => [

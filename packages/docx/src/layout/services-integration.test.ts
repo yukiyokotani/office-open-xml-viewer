@@ -1076,6 +1076,24 @@ describe('production layout service integration', () => {
         .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
     });
 
+    it('registers no alternate for a name with a script-scoped substitution', () => {
+      const scoped = createLayoutServices(doc, {
+        measureContext: measureContext(),
+        fontSubstitutes: [{ for: 'Review Primary', use: 'Review Served', script: 'arabic' }],
+        sourceFonts: {
+          names: ['Review Primary', 'Review Served'],
+          loaded: {
+            faces: [face('Review Served')],
+            substitutions: new Map(),
+            regularAliases: new Map(),
+            families: new Map([['review served', 'ooxml-font-source-test-0']]),
+          },
+          lineMetrics: servedFontLineMetrics,
+        },
+      });
+      expect(font(scoped).source).toBe('native');
+    });
+
     it('fills only the tuples the authored name lacks, each from the first alternate that has it', () => {
       const embedded = (requestedFamily: string, style: 'normal' | 'italic') => ({
         requestedFamily, resolvedFamily: `ooxml-embedded-${requestedFamily}-${style}`,
@@ -1096,10 +1114,15 @@ describe('production layout service integration', () => {
     });
 
     it('consults no alternates for a name routed as a CSS generic keyword', () => {
-      const generic = altDoc({ serif: ['Review Served'] });
-      const resolved = font(services(generic, ['Review Served']), 'serif');
-      expect(resolved.source).not.toBe('source');
-      expect(resolved.route.familyList).not.toContain('Review Served');
+      const generic = {
+        ...model({ fontFamilyClasses: { serif: 'roman', SERIF: 'roman' } }),
+        fontFamilyAltNames: { SERIF: ['Review Served'] },
+      } as DocxDocumentModel;
+      for (const name of ['serif', 'SERIF']) {
+        const resolved = font(services(generic, ['Review Served']), name);
+        expect(resolved.source).not.toBe('source');
+        expect(resolved.route.familyList).not.toContain('Review Served');
+      }
     });
 
     it('builds one family list per name, whatever spellings the document uses', () => {

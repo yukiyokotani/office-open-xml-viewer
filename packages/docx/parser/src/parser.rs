@@ -5306,6 +5306,12 @@ fn find_internal_rel_target_by_types(
 /// `ulCodePageRange1` (eight hex digits). It is kept as authored so the
 /// renderer can tell, from the document's own data, which code pages the
 /// authored face supports (the East Asian line rule keys on that).
+/// Resource bound on the §17.8.3.1 alternate names kept per font. The
+/// standard sets no limit; producers write one or two. Every family list
+/// built for the font repeats its alternates, so an unbounded list would let
+/// one font-table entry multiply the work of each list.
+const MAX_FONT_ALT_NAMES: usize = 8;
+
 #[allow(clippy::type_complexity)]
 fn parse_font_table(
     xml: &str,
@@ -5323,6 +5329,7 @@ fn parse_font_table(
     let mut panoses = BTreeMap::new();
     let mut code_pages = BTreeMap::new();
     let mut alternates: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut alternate_owners: HashSet<String> = HashSet::new();
     let Ok(doc) = parse_guarded(xml) else {
         return (classes, pitches, charsets, panoses, code_pages, alternates);
     };
@@ -5487,10 +5494,17 @@ fn parse_font_table(
         // its primary name is unavailable. The first declaration of a
         // primary name owns its list; a name repeated in the list, or equal
         // to the primary name, locates nothing new.
-        if !alternates.contains_key(name) {
+        // Font names match without regard to case, so ownership is by the
+        // lower-cased name in document order, also when the first
+        // declaration has no alternates. At most MAX_FONT_ALT_NAMES are
+        // kept: every family list of the font repeats them.
+        if alternate_owners.insert(name.to_lowercase()) {
             let mut seen: HashSet<&str> = HashSet::new();
             let mut names: Vec<String> = Vec::new();
             for alternate_name in alternate_names {
+                if names.len() == MAX_FONT_ALT_NAMES {
+                    break;
+                }
                 if alternate_name != name && seen.insert(alternate_name.as_str()) {
                     names.push(alternate_name.clone());
                 }
@@ -5602,8 +5616,14 @@ mod font_table_tests {
                    <w:altName w:val="Second A,, Primary A , Third A,Second A"/>
                  </w:font>
                  <w:font w:name="Primary B"/>
-                 <w:font w:name="Primary A">
+                 <w:font w:name="PRIMARY A">
                    <w:altName w:val="Ignored"/>
+                 </w:font>
+                 <w:font w:name="primary b">
+                   <w:altName w:val="Ignored"/>
+                 </w:font>
+                 <w:font w:name="Primary C">
+                   <w:altName w:val="1,2,3,4,5,6,7,8,9,10"/>
                  </w:font>
                </w:fonts>"#,
         );
@@ -5614,7 +5634,13 @@ mod font_table_tests {
             alternates.get("Primary A"),
             Some(&vec!["Second A".to_string(), "Third A".to_string()])
         );
-        assert_eq!(alternates.len(), 1);
+        // The first declaration of a case-insensitive name owns the list,
+        // also when it declares none; the list is bounded.
+        assert_eq!(
+            alternates.keys().collect::<Vec<_>>(),
+            ["Primary A", "Primary C"]
+        );
+        assert_eq!(alternates["Primary C"].len(), MAX_FONT_ALT_NAMES);
     }
 
     #[test]
