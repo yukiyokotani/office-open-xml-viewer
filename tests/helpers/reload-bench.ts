@@ -18,6 +18,7 @@
 // (see runReloadBench for every variable).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { Browser, Page } from '@playwright/test';
 // @ts-ignore - shared plain-JS CRC-32.
@@ -30,6 +31,8 @@ export interface BenchInput {
   readonly v1: Uint8Array;
   readonly v2: Uint8Array;
   readonly edit: string;
+  /** XLSX: the sheet both timed loads open (the edited one). */
+  readonly sheet: number;
 }
 
 /** Files to measure: RELOAD_BENCH_FILES (comma-separated paths) or the demo
@@ -46,7 +49,7 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       // The underlying error names the local path; report the position only.
       throw new Error(`RELOAD_BENCH_FILES entry ${label} is not a readable OOXML package`);
     }
-    const { parts: edited, edit } = editPackage(format, parts);
+    const { parts: edited, edit, sheet } = editPackage(format, parts);
     return {
       label,
       // Both revisions are re-deflated the same way, so the comparison is not
@@ -54,6 +57,7 @@ export function benchInputs(format: BenchFormat, packageRoot: string): BenchInpu
       v1: deflatedZip(parts),
       v2: deflatedZip(edited),
       edit,
+      sheet,
     };
   });
 }
@@ -75,9 +79,12 @@ function relationshipTargets(parts: Map<string, Buffer>, partName: string): Map<
 
 /** One small edit of the kind an agent makes: one run of text in the DOCX
  *  body, one run on the first slide in presentation order, or one literal
- *  number on the workbook's active sheet (later sheets only when that sheet
- *  has none). The returned description names the part actually changed. */
-export function editPackage(format: BenchFormat, parts: Map<string, Buffer>): { parts: Map<string, Buffer>; edit: string } {
+ *  number on the first worksheet (the one a viewer opens; a later sheet only
+ *  when the first has none, and then the timed loads open that sheet). The
+ *  description gives ordinals only, never part names, which may be private. */
+export function editPackage(
+  format: BenchFormat, parts: Map<string, Buffer>,
+): { parts: Map<string, Buffer>; edit: string; sheet: number } {
   const next = new Map(parts);
   const replaceIn = (name: string, pattern: RegExp, replace: (...m: string[]) => string): boolean => {
     const source = parts.get(name);
@@ -93,7 +100,7 @@ export function editPackage(format: BenchFormat, parts: Map<string, Buffer>): { 
   const appendText = (_m: string, open: string, text: string, close: string) => `${open}${text} edited${close}`;
   if (format === 'docx') {
     if (replaceIn('word/document.xml', /(<w:t(?:\s[^>]*)?>)([^<]+)(<\/w:t>)/, appendText)) {
-      return { parts: next, edit: 'word/document.xml: one run of text' };
+      return { parts: next, edit: 'body: one run of text', sheet: 0 };
     }
   } else if (format === 'pptx') {
     const presentation = parts.get('ppt/presentation.xml')?.toString('utf8') ?? '';
@@ -102,7 +109,7 @@ export function editPackage(format: BenchFormat, parts: Map<string, Buffer>): { 
       .map((m) => targets.get(m[1])).filter((t): t is string => !!t);
     for (const [index, slide] of slides.entries()) {
       if (replaceIn(slide, /(<a:t>)([^<]+)(<\/a:t>)/, appendText)) {
-        return { parts: next, edit: `slide ${index + 1} (${slide}): one run of text` };
+        return { parts: next, edit: `slide ${index + 1}: one run of text`, sheet: 0 };
       }
     }
   } else {
@@ -110,15 +117,16 @@ export function editPackage(format: BenchFormat, parts: Map<string, Buffer>): { 
     const targets = relationshipTargets(parts, 'xl/workbook.xml');
     const sheets = [...workbook.matchAll(/<sheet\b[^>]*\br:id="([^"]+)"/g)]
       .map((m) => targets.get(m[1])).filter((t): t is string => !!t);
-    const active = Number(/<workbookView\b[^>]*\bactiveTab="(\d+)"/.exec(workbook)?.[1] ?? 0);
-    const order = [active, ...sheets.keys()].filter((i, at, all) => i < sheets.length && all.indexOf(i) === at);
-    for (const index of order) {
-      // A literal number cell (no `t` attribute, no formula). The last digit
-      // is changed textually, so every value changes, however large.
-      if (replaceIn(sheets[index], /(<c\b(?![^>]*\bt=)[^>]*><v>-?\d*\.?\d*)(\d)(<\/v>)/,
-        (_m, head, digit, close) => `${head}${(Number(digit) + 1) % 10}${close}`)) {
-        const where = index === active ? 'active sheet' : `sheet ${index + 1}, the active sheet has no number`;
-        return { parts: next, edit: `${where} (${sheets[index]}): one number` };
+    for (const [index, sheet] of sheets.entries()) {
+      // A literal number cell: `t` absent or "n", a cached value, no formula.
+      // The new value must parse to a different number.
+      if (replaceIn(sheet, /(<c\b(?![^>]*\bt="(?!n")[^"]*")[^>]*><v>)([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(<\/v>)/,
+        (_m, open, value, close) => {
+          const before = Number(value);
+          const after = before + 1 !== before ? before + 1 : before * 2 || 1;
+          return `${open}${after}${close}`;
+        })) {
+        return { parts: next, edit: `sheet ${index + 1}: one number`, sheet: index };
       }
     }
   }
@@ -127,15 +135,21 @@ export function editPackage(format: BenchFormat, parts: Map<string, Buffer>): { 
 
 /** Every entry of a (non-ZIP64) package, names as written. */
 function readParts(bytes: Buffer): Map<string, Buffer> {
-  // The end record is the one whose comment ends exactly at the end of the
-  // file, so a signature inside the comment is not mistaken for it.
+  // The end record is the candidate whose comment ends exactly at the end of
+  // the file and whose central directory ends right before it and starts
+  // with a directory header, so a signature inside the comment is not
+  // mistaken for it.
+  const isEnd = (at: number): boolean => {
+    if (bytes.readUInt32LE(at) !== 0x06054b50 || at + 22 + bytes.readUInt16LE(at + 20) !== bytes.length) return false;
+    const directory = bytes.readUInt32LE(at + 16);
+    if (directory + bytes.readUInt32LE(at + 12) !== at) return false;
+    return bytes.readUInt16LE(at + 10) === 0 || bytes.readUInt32LE(directory) === 0x02014b50;
+  };
   let eocd = bytes.length - 22;
-  while (eocd >= 0 && !(bytes.readUInt32LE(eocd) === 0x06054b50
-    && eocd + 22 + bytes.readUInt16LE(eocd + 20) === bytes.length)) eocd--;
+  while (eocd >= 0 && !isEnd(eocd)) eocd--;
   if (eocd < 0) throw new Error('ZIP end-of-central-directory record is missing');
   const parts = new Map<string, Buffer>();
   let p = bytes.readUInt32LE(eocd + 16);
-  if (p + bytes.readUInt32LE(eocd + 12) > eocd) throw new Error('ZIP central directory is out of bounds');
   for (let i = bytes.readUInt16LE(eocd + 10); i > 0; i--) {
     if (bytes.readUInt32LE(p) !== 0x02014b50) throw new Error('invalid ZIP central directory');
     const method = bytes.readUInt16LE(p + 10);
@@ -269,7 +283,7 @@ export function stageOf(functionName: string, url: string): string | undefined {
 }
 
 function analyseTrace(
-  events: TraceEvent[], startTs: number, endTs: number, attributeStages: boolean,
+  events: TraceEvent[], startTs: number, endTs: number, pageThread: string, attributeStages: boolean,
 ): Omit<LoadTiming, 'wallMs'> {
   const threadNames = new Map<string, string>();
   for (const e of events) {
@@ -286,7 +300,7 @@ function analyseTrace(
     thread: string; time: number;
     nodes: Map<number, { parent?: number; functionName: string; url: string }>;
     open?: { time: number; node: number };
-    firstSample?: number;
+    opened: number;
   }
   const profiles = new Map<string, ProfileState>();
   const cpu = new Map<string, Map<string, number>>();
@@ -332,7 +346,7 @@ function analyseTrace(
   for (const e of ordered) {
     const key = `${e.pid}:${e.id}`;
     if (e.name === 'Profile') {
-      profiles.set(key, { thread: `${e.pid}:${e.tid}`, time: e.ts, nodes: new Map() });
+      profiles.set(key, { thread: `${e.pid}:${e.tid}`, time: e.ts, opened: e.ts, nodes: new Map() });
       continue;
     }
     const profile = profiles.get(key);
@@ -349,30 +363,32 @@ function analyseTrace(
     const deltas: number[] = e.args?.data?.timeDeltas ?? [];
     for (let i = 0; i < samples.length; i++) {
       profile.time += deltas[i] ?? 0;
-      profile.firstSample ??= profile.time;
       if (profile.open) attribute(profile, profile.open.time, profile.time, profile.open.node);
       profile.open = { time: profile.time, node: samples[i] };
     }
   }
-  // Thread labels after all samples are known: a worker that sampled before
-  // the start marker existed before this load.
+  // Thread labels. The page is the thread that emitted the markers; other
+  // renderers' main threads are left out. Tracing starts before the start
+  // marker, so a worker whose profile opened before the marker existed
+  // before this load (e.g. the previous revision's); one opened after it is
+  // new. Workers of other renderer processes are left out.
   const workerCounts = { existing: 0, new: 0 };
-  const label = new Map<string, string>();
+  const label = new Map<string, string>([[pageThread, 'page']]);
+  const pagePid = pageThread.split(':')[0];
   const workerKeys = [...new Set([...profiles.values()].map((p) => p.thread))]
-    .filter((key) => /DedicatedWorker/i.test(threadNames.get(key) ?? ''))
-    .map((key) => ({ key, first: Math.min(...[...profiles.values()].filter((p) => p.thread === key).map((p) => p.firstSample ?? Infinity)) }))
-    .sort((a, b) => a.first - b.first);
-  for (const { key, first } of workerKeys) {
-    const kind = first < startTs ? 'existing' : 'new';
+    .filter((key) => key.split(':')[0] === pagePid && /DedicatedWorker/i.test(threadNames.get(key) ?? ''))
+    .map((key) => ({ key, opened: Math.min(...[...profiles.values()].filter((p) => p.thread === key).map((p) => p.opened)) }))
+    .sort((a, b) => a.opened - b.opened);
+  for (const { key, opened } of workerKeys) {
+    const kind = opened < startTs ? 'existing' : 'new';
     label.set(key, `worker-${kind}-${++workerCounts[kind]}`);
   }
-  const threadLabel = (key: string) => {
-    const name = threadNames.get(key) ?? '';
-    return name === 'CrRendererMain' ? 'page' : label.get(key) ?? (name || 'other');
-  };
+  const threadLabel = (key: string) => label.get(key);
   const threads: Record<string, StageTimes> = {};
   for (const [key, stages] of cpu) {
-    const thread = (threads[threadLabel(key)] ??= {});
+    const name = threadLabel(key);
+    if (!name) continue;
+    const thread = (threads[name] ??= {});
     for (const [stage, ms] of stages) thread[stage] = Math.round(((thread[stage] ?? 0) + ms) * 10) / 10;
   }
   // Decode events nest (ImageFrameGenerator::decode wraps Decode Image), so
@@ -384,7 +400,9 @@ function analyseTrace(
     const to = Math.min(e.ts + (e.dur ?? 0), endTs);
     if (to <= from) continue;
     const key = `${e.pid}:${e.tid}`;
-    decodes.set(key, [...(decodes.get(key) ?? []), [from, to]]);
+    const intervals = decodes.get(key) ?? [];
+    intervals.push([from, to]);
+    decodes.set(key, intervals);
   }
   let imageDecodeUs = 0;
   for (const intervals of decodes.values()) {
@@ -399,15 +417,16 @@ function analyseTrace(
     threads,
     imageDecodeMs: Math.round(imageDecodeUs / 100) / 10,
     topFiles: [...files]
-      .map(([f, ms]): [string, number] => [f.replace(/^(\d+:\d+)/, (key) => threadLabel(key)), Math.round(ms)])
+      .filter(([f]) => threadLabel(f.split('/')[0]) !== undefined)
+      .map(([f, ms]): [string, number] => [f.replace(/^(\d+:\d+)/, (key) => threadLabel(key) ?? key), Math.round(ms)])
       .sort((a, b) => b[1] - a[1]).slice(0, 25),
   };
 }
 
-function markerTs(events: TraceEvent[], marker: string): number {
+function markerEvent(events: TraceEvent[], marker: string): TraceEvent {
   const event = events.find((e) => e.name === 'TimeStamp' && e.args?.data?.message === marker);
   if (!event) throw new Error(`trace marker ${marker} is missing`);
-  return event.ts;
+  return event;
 }
 
 /** Trace `action`, which must emit START_MARKER and END_MARKER through
@@ -427,9 +446,12 @@ export async function tracedStep(
   }
   const parsed = JSON.parse(buffer.toString('utf8'));
   const events: TraceEvent[] = Array.isArray(parsed) ? parsed : parsed.traceEvents;
-  const start = markerTs(events, START_MARKER);
-  const end = markerTs(events, END_MARKER);
-  return { wallMs: Math.round(wallMs * 10) / 10, ...analyseTrace(events, start, end, attributeStages) };
+  const start = markerEvent(events, START_MARKER);
+  const end = markerEvent(events, END_MARKER);
+  return {
+    wallMs: Math.round(wallMs * 10) / 10,
+    ...analyseTrace(events, start.ts, end.ts, `${start.pid}:${start.tid}`, attributeStages),
+  };
 }
 
 export function median(values: number[]): number {
@@ -512,13 +534,13 @@ export async function runReloadBench(
   // served as files rather than through the dev server's transform.
   const origin = process.env.RELOAD_BENCH_STATIC_ORIGIN ?? '';
   const entry = process.env.RELOAD_BENCH_DIST === '1'
-    ? (origin ? `${origin}/dist/${format}.mjs` : `/@fs${resolve(process.cwd(), '../../dist')}/${format}.mjs`)
+    ? (origin ? `${origin}/dist/${format}.mjs` : `/@fs${fileURLToPath(new URL('../../dist/', import.meta.url))}${format}.mjs`)
     : '/src/index.ts';
   const steps: Record<'cold' | 'reload', LoadTiming[]> = { cold: [], reload: [] };
   const checkpoints: Record<'cold' | 'reload', Array<Record<string, number>>> = { cold: [], reload: [] };
   for (let run = 0; run < runs; run++) {
     await page.goto(`${origin}/reload-bench-probe.html`);
-    await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers }) => {
+    await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, sheet }) => {
       if (entry.startsWith('/')) await import('/@vite/env');
       const lib = await import(entry);
       let metrics: Record<string, number> = {};
@@ -548,12 +570,16 @@ export async function runReloadBench(
         const start = performance.now();
         await viewer.load(url);
         metrics['viewer.load resolved'] = Math.round((performance.now() - start) * 10) / 10;
+        if (sheet > 0) {
+          await (viewer as any).goToSheet(sheet);
+          metrics['edited sheet shown'] = Math.round((performance.now() - start) * 10) / 10;
+        }
         await new Promise(requestAnimationFrame);
         const elapsed = performance.now() - start;
         console.timeStamp(markers[1]);
         return elapsed;
       };
-    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER] });
+    }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], sheet: input.sheet });
     for (const step of ['cold', 'reload'] as const) {
       if (step === 'reload' && settle) await page.evaluate(() => (window as any).benchSettled);
       const url = `/generated/reload-${step === 'cold' ? 'v1' : 'v2'}.${format}`;
