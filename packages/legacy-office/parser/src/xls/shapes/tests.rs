@@ -1799,8 +1799,8 @@ fn one_workbook_allowance_spans_every_shape() {
     let first = vec![heavy.clone(); 30];
     let second = vec![heavy; 15];
     let drawn = directions(&[&first, &second]);
+    assert_eq!((drawn[0].len(), drawn[1].len()), (30, 15));
     assert!(drawn[0].iter().all(|vert| vert == "eaVert"));
-    assert_eq!(drawn[1].len(), 15);
     let read = drawn[1].iter().take_while(|vert| *vert == "eaVert").count();
     assert!((1..15).contains(&read), "{read}");
     assert!(drawn[1][read..].iter().all(|vert| vert == "wordArtVertRtl"));
