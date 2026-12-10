@@ -118,23 +118,23 @@ impl Properties {
 /// drawn for an embedded or linked object, an object shown as an icon and an
 /// ActiveX control alike, without Office evidence for the last two.
 fn ole_object(data: &[u8]) -> Result<bool, String> {
-    if u16_at(data, 4)? != 8 {
-        return Ok(false);
-    }
-    if data.len() < 38
-        || u16_at(data, 22)? != 7
-        || u16_at(data, 24)? != 2
-        || u16_at(data, 28)? != 8
-        || u16_at(data, 30)? != 2
+    // Fields that do not have the ordinary picture form leave the object
+    // without a picture, as before, rather than rejecting: this scan also
+    // runs for sheets whose drawings are not projected.
+    let field = |at| u16_at(data, at).ok();
+    if field(4) != Some(8)
+        || data.len() < 38
+        || field(22) != Some(7)
+        || field(24) != Some(2)
+        || field(28) != Some(8)
+        || field(30) != Some(2)
+        || !matches!(field(26), Some(2 | 9 | 0xffff))
     {
-        return Err(unsupported("invalid BIFF picture object fields"));
-    }
-    if !matches!(u16_at(data, 26)?, 2 | 9 | 0xffff) {
-        return Err(unsupported("invalid BIFF picture clipboard format"));
+        return Ok(false);
     }
     let flags = u16_at(data, 32)?;
     if flags & 0x12 == 0x12 {
-        return Err(unsupported("invalid BIFF DDE/control picture flags"));
+        return Ok(false);
     }
     // FtPioGrbit fCtl (an ActiveX control) and fIcon.
     let site = if flags & 0x10 != 0 {

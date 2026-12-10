@@ -109,10 +109,10 @@ fn an_ole_shape_shows_its_stored_presentation_picture() {
         .is_none());
     let mut bad = object();
     bad[22] = 6;
-    assert!(props.reference(0x200 | 16, Some(&bad)).is_err());
+    assert!(props.reference(0x200 | 16, Some(&bad)).unwrap().is_none());
     let mut both = object();
     both[32..34].copy_from_slice(&0x12u16.to_le_bytes());
-    assert!(props.reference(0x200 | 16, Some(&both)).is_err());
+    assert!(props.reference(0x200 | 16, Some(&both)).unwrap().is_none());
 }
 
 #[test]
