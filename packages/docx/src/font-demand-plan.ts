@@ -218,7 +218,8 @@ export function docxFontDemandCandidates(
 export interface DocxFontFamilyPlan {
   /** Authored families not proven installed, in demand order. */
   readonly families: readonly string[];
-  /** Library script fallback families. */
+  /** Library script fallback families, then the §17.8.3.1 alternate names
+   * of the demanded authored families. */
   readonly fallbackFamilies: readonly string[];
   /** See {@link DocxFontDemandCandidates.substituteScripts}. */
   readonly substituteScripts: Readonly<Record<string, readonly FontSubstituteScript[]>>;
@@ -256,8 +257,11 @@ export function docxFontFamilyPlan(
     && (checked === undefined || checked.has(family.trim().toLowerCase()));
   const families = candidates.authored.filter(demandable);
   // §17.8.3.1 alternates are demanded only while the lookup is open: for a
-  // family that is not installed, up to its first installed alternate.
-  const demanded = new Set(families.map((family) => fontFamilyKey(family)));
+  // family that is not installed, up to its first installed alternate. They
+  // follow the script fallbacks, so under the session's family ceiling they
+  // never take a slot from an authored family or a script fallback.
+  const demanded = new Set([...families, ...candidates.fallback].map((family) => fontFamilyKey(family)));
+  const alternateFamilies: string[] = [];
   for (const { family, alternates } of candidates.alternates) {
     if (!demandable(family)) continue;
     for (const alternate of alternates) {
@@ -265,7 +269,7 @@ export function docxFontFamilyPlan(
       const key = fontFamilyKey(alternate);
       if (!key || demanded.has(key) || !demandable(alternate)) continue;
       demanded.add(key);
-      families.push(alternate);
+      alternateFamilies.push(alternate);
     }
   }
   // A family with an admissible substitute: unscoped, or scoped to a script
@@ -283,7 +287,7 @@ export function docxFontFamilyPlan(
     .map((family) => family.trim().toLowerCase()))].sort();
   return Object.freeze({
     families: Object.freeze(families),
-    fallbackFamilies: Object.freeze([...candidates.fallback]),
+    fallbackFamilies: Object.freeze([...candidates.fallback, ...alternateFamilies]),
     installedSubstituteFamilies: Object.freeze(installedSubstituteFamilies),
     substituteScripts: candidates.substituteScripts,
   });

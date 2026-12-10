@@ -336,25 +336,22 @@ export function createProductionTextLayoutService(
     }
   }
   // ECMA-376 §17.8.3.1: the `w:altName` names locate the same font when its
-  // primary name is unavailable, so a face found under one of them ranks
-  // right after a face of the authored name and before any substitute, which
-  // is a different font. For each routed family without a face of its own
-  // (installed, application-shadowed, embedded, local or served), its own
-  // alternates are tried in authored order against the inventory as built
-  // above, never against a registration made here for another family:
-  //  - an alternate with a face of its own (not a substitute) is registered
-  //    under the authored name, so the route carries that face's metrics;
-  //    this is the face a run naming the alternate itself resolves to;
-  //  - else an installed alternate ends the search: the native family list
-  //    names the alternates right after the authored family
-  //    (font-routes.ts normalizeFontFamilyStack) and CSS matching selects
-  //    it. A substitute declared for the authored name would paint ahead of
-  //    it, so that substitute is not registered;
-  //  - else a substitute declared for the authored name stays; without one,
-  //    the first alternate's unscoped substitute is used.
-  // Names are compared as the document wrote them (trimmed, lower-cased).
+  // primary name is unavailable. For each routed family that is neither
+  // installed nor application-shadowed, every regular/bold × upright/italic
+  // tuple the authored name has no inventory face for takes the face of the
+  // first alternate, in authored order, that has one for the tuple; the face
+  // is registered under the authored name, so the route carries its metrics.
+  // An installed alternate ends the search: the native family list names the
+  // alternates right after the authored family (font-routes.ts
+  // normalizeFontFamilyStack) and CSS matching selects it. Any inventory face
+  // of the authored name keeps its tuple, a declared substitute included:
+  // that is the caller's routing for the name, and alternates then act only
+  // through the family list. Each family's own alternates are tried against
+  // the inventory as built above, never against a registration made here for
+  // another family. Names are compared as the document wrote them.
   if (source.fonts.familyAltNames) {
     const documentKey = (family: string): string => family.trim().toLowerCase();
+    const tupleKey = (face: FontInventoryFace): string => `${face.weight ?? 400}:${face.style ?? 'normal'}`;
     const facesByFamily = new Map<string, FontInventoryFace[]>();
     for (const face of inventory) {
       const key = documentKey(face.requestedFamily);
@@ -362,47 +359,32 @@ export function createProductionTextLayoutService(
       if (faces) faces.push(face); else facesByFamily.set(key, [face]);
     }
     const installedNames = new Set((options.installedFamilies ?? []).map(documentKey));
-    const ownFace = (face: FontInventoryFace) => face.source !== 'substitute';
-    const withoutSubstitute = new Set<string>();
     const routed = new Set<string>();
     for (const primary of routedFontFamilies) {
       const primaryKey = documentKey(primary);
       if (routed.has(primaryKey)) continue;
       routed.add(primaryKey);
+      if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey)) continue;
       const alternates = fontFamilyAlternates(source.fonts.familyAltNames, primary);
       if (alternates.length === 0) continue;
-      const primaryFaces = facesByFamily.get(primaryKey) ?? [];
-      if (installedNames.has(primaryKey) || shadowedFamilies.has(primaryKey) || primaryFaces.some(ownFace)) continue;
-      let located = false;
+      const covered = new Set((facesByFamily.get(primaryKey) ?? []).map(tupleKey));
       for (const alternate of alternates) {
         const key = documentKey(alternate);
-        const faces = (facesByFamily.get(key) ?? []).filter(ownFace);
-        if (faces.length > 0) {
-          for (const face of faces) inventory.push({ ...face, requestedFamily: primary });
-          located = true;
-          break;
+        // A script-scoped substitute of the alternate stays with it: its
+        // scope is keyed by the alternate's name.
+        for (const face of facesByFamily.get(key) ?? []) {
+          if (face.script !== undefined || covered.has(tupleKey(face))) continue;
+          covered.add(tupleKey(face));
+          inventory.push({ ...face, requestedFamily: primary });
         }
-        if (installedNames.has(key) || shadowedFamilies.has(key)) {
-          if (primaryFaces.length > 0) withoutSubstitute.add(primaryKey);
-          located = true;
-          break;
-        }
-      }
-      if (located || primaryFaces.length > 0) continue;
-      for (const alternate of alternates) {
-        const faces = (facesByFamily.get(documentKey(alternate)) ?? []).filter((face) => face.script === undefined);
-        if (faces.length === 0) continue;
-        for (const face of faces) inventory.push({ ...face, requestedFamily: primary });
-        break;
-      }
-    }
-    if (withoutSubstitute.size > 0) {
-      for (let index = inventory.length - 1; index >= 0; index--) {
-        const face = inventory[index]!;
-        if (face.source === 'substitute' && withoutSubstitute.has(documentKey(face.requestedFamily))) inventory.splice(index, 1);
+        if (installedNames.has(key) || shadowedFamilies.has(key)) break;
       }
     }
   }
+  // The resolver keys family lists by the lower-cased name and keeps the last
+  // spelling's list, so one list per name is built (each copies the family's
+  // alternate names).
+  const stackFamilies = [...new Map(routedFontFamilies.map((family) => [family.trim().toLowerCase(), family])).values()];
   // An explicitly directed request uses the same metric implementation as
   // ordinary acquisition, but only a context exposing Canvas direction opts in.
   // Unknown structural/custom contexts retain their ordinary contract.
@@ -538,7 +520,7 @@ export function createProductionTextLayoutService(
       shadowedFamilies: [...shadowedFamilies],
       regionalFamilyLists: Object.fromEntries((['sc', 'tc', 'hk', 'jp', 'kr'] as const).map(region => [
         region,
-        Object.fromEntries([...new Set([...routedFontFamilies, 'sans-serif', 'serif', 'monospace'])]
+        Object.fromEntries([...stackFamilies, 'sans-serif', 'serif', 'monospace']
           .map(family => [family, normalizeFontFamilyStack(
             family, source.fonts.familyClasses, source.fonts.familyPitches, region,
             source.fontFamilyCharsets, source.fonts.familyPanoses, source.fonts.familyAltNames,
@@ -549,7 +531,7 @@ export function createProductionTextLayoutService(
         : undefined,
       nativeRouteMetrics: options.nativeRouteMetrics,
       ...(options.sourceFonts ? { servedFamilies: options.sourceFonts.loaded.families } : {}),
-      nativeFamilyLists: Object.fromEntries(routedFontFamilies.map((family) => [
+      nativeFamilyLists: Object.fromEntries(stackFamilies.map((family) => [
         family,
         normalizeFontFamilyStack(
           family,

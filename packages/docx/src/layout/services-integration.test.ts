@@ -1067,17 +1067,51 @@ describe('production layout service integration', () => {
       expect(font(both, 'Review Served')).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
     });
 
-    it('ranks an alternate face or installation ahead of a substitute for the authored name', () => {
+    it('keeps a declared substitute for the authored name: the caller routes that name', () => {
       const substitute: [string, string][] = [['Review Primary', 'Review Stand In']];
       expect(font(services(doc, ['Review Stand In', 'Review Served'], [], substitute)))
-        .toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
-      expect(font(services(doc, ['Review Stand In'], ['review absent'], substitute)).source).toBe('native');
-      // Without an available alternate the declared substitute paints.
-      expect(font(services(doc, ['Review Stand In'], [], substitute)))
         .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
       // A substitute declared for an alternate serves a family with nothing else.
       expect(font(services(doc, ['Review Stand In'], [], [['Review Later', 'Review Stand In']])))
         .toMatchObject({ source: 'substitute', resolvedFamily: 'Review Stand In' });
+    });
+
+    it('fills only the tuples the authored name lacks, each from the first alternate that has it', () => {
+      const embedded = (requestedFamily: string, style: 'normal' | 'italic') => ({
+        requestedFamily, resolvedFamily: `ooxml-embedded-${requestedFamily}-${style}`,
+        resourceIdentity: `embedded:${requestedFamily}:${style}`, weight: 400, style,
+      });
+      const service = createLayoutServices(doc, {
+        measureContext: measureContext(),
+        embeddedRoutes: [
+          embedded('Review Primary', 'normal'),
+          embedded('Review Served', 'normal'),
+          embedded('Review Later', 'italic'),
+        ],
+      });
+      const shaped = (style: 'normal' | 'italic') =>
+        service.text.shape({ text: 'x', fontSizePt: 10, fonts: { ascii: 'Review Primary' }, style }).spans[0]!.font;
+      expect(shaped('normal')).toMatchObject({ source: 'embedded', resolvedFamily: 'ooxml-embedded-Review Primary-normal' });
+      expect(shaped('italic')).toMatchObject({ source: 'embedded', resolvedFamily: 'ooxml-embedded-Review Later-italic' });
+    });
+
+    it('consults no alternates for a name routed as a CSS generic keyword', () => {
+      const generic = altDoc({ serif: ['Review Served'] });
+      const resolved = font(services(generic, ['Review Served']), 'serif');
+      expect(resolved.source).not.toBe('source');
+      expect(resolved.route.familyList).not.toContain('Review Served');
+    });
+
+    it('builds one family list per name, whatever spellings the document uses', () => {
+      const spellings = ['Review Primary', 'REVIEW PRIMARY', 'review primary'];
+      const cased = {
+        ...model({ fontFamilyClasses: Object.fromEntries(spellings.map((name) => [name, 'swiss'])) }),
+        fontFamilyAltNames: { 'Review Primary': ['Review Served'] },
+      } as DocxDocumentModel;
+      const service = services(cased, ['Review Served']);
+      for (const spelling of spellings) {
+        expect(font(service, spelling)).toMatchObject({ source: 'source', resolvedFamily: 'Review Served' });
+      }
     });
 
     it('tries each family\'s own alternates, never a registration made for another family', () => {
