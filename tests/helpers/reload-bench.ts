@@ -132,7 +132,8 @@ export function editPackage(
     for (const match of markupOnly(xml).matchAll(pattern)) {
       // A match that spans a blanked comment is not one element: skip it.
       if (xml.slice(match.index, match.index! + match[0].length) !== match[0]) continue;
-      const replacement = replace(...match);
+      // The match offset goes last, for selectors that look at the context.
+      const replacement = replace(...match, String(match.index));
       if (replacement === undefined || replacement === match[0]) continue;
       if (skipped-- > 0) continue;
       next.set(name, Buffer.from(xml.slice(0, match.index) + replacement + xml.slice(match.index! + match[0].length), 'utf8'));
@@ -153,21 +154,40 @@ export function editPackage(
     }
   } else if (format === 'pptx') {
     const slides = orderedTargets(parts, 'ppt/presentation.xml', /<(?:[\w.-]+:)?sldId\b[^>]*>/g);
+    const size = /<(?:[\w.-]+:)?sldSz\b[^>]*>/.exec(markupOnly(parts.get('ppt/presentation.xml')?.toString('utf8') ?? ''))?.[0] ?? '';
+    const [slideCx, slideCy] = [Number(attribute(size, 'cx') ?? Infinity), Number(attribute(size, 'cy') ?? Infinity)];
     for (const [index, slide] of slides.entries()) {
+      const xml = markupOnly(parts.get(slide ?? '')?.toString('utf8') ?? '');
+      // A top-level shape parked wholly off the slide never paints; a shape
+      // inside a group is kept (its group transform is not resolved here).
+      const offSlide = (at: number) => {
+        const before = xml.slice(0, at);
+        const groupDepth = (before.match(/<p:grpSp\b/g) ?? []).length - (before.match(/<\/p:grpSp>/g) ?? []).length;
+        const spAt = before.lastIndexOf('<p:sp>') >= 0 ? before.lastIndexOf('<p:sp>') : before.lastIndexOf('<p:sp ');
+        if (groupDepth > 0 || spAt < 0) return false;
+        const shape = xml.slice(spAt, at);
+        const off = /<a:off\b[^>]*>/.exec(shape)?.[0];
+        const ext = /<a:ext\b[^>]*>/.exec(shape)?.[0];
+        if (!off || !ext) return false;
+        const [x, y] = [Number(attribute(off, 'x')), Number(attribute(off, 'y'))];
+        const [cx, cy] = [Number(attribute(ext, 'cx')), Number(attribute(ext, 'cy'))];
+        return x >= slideCx || y >= slideCy || x + cx <= 0 || y + cy <= 0;
+      };
       // A literal run (`a:r`), not a field (`a:fld`), whose text the renderer
       // substitutes.
-      if (replaceIn(slide, /(<a:r(?:\s[^>]*)?>(?:(?!<\/a:r>)[\s\S])*?<a:t>)([^<]+)(<\/a:t>)/g, appendText)) {
+      if (replaceIn(slide, /(<a:r(?:\s[^>]*)?>(?:(?!<\/a:r>)[\s\S])*?<a:t>)([^<]+)(<\/a:t>)/g,
+        (m, open, text, close, at) => (offSlide(Number(at)) ? undefined : appendText(m, open, text, close)))) {
         return { parts: next, edit: `slide ${index + 1}: one run of text`, unit: index };
       }
     }
   } else {
     const sheets = orderedTargets(parts, 'xl/workbook.xml', /<(?:[\w.-]+:)?sheet\b[^>]*>/g);
-    // Plain shared strings (one `t`, no rich runs), by index, still escaped.
+    // Shared-string item contents (plain or rich), by index, still escaped.
     const sharedName = [...parts.keys()].find((n) => /^xl\/sharedStrings\.xml$/i.test(n));
     const shared: Array<string | undefined> = [];
     for (const m of markupOnly(parts.get(sharedName ?? '')?.toString('utf8') ?? '')
       .matchAll(/<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/g)) {
-      shared.push(/^\s*<((?:[\w.-]+:)?t)(?:\s[^>]*)?>([^<]*)<\/\1>\s*$/.exec(m[1])?.[2]);
+      shared.push(m[1]);
     }
     // A number first; a workbook without one gets one text cell edited.
     for (const kind of ['number', 'text'] as const) for (const [index, sheet] of sheets.entries()) {
@@ -194,19 +214,22 @@ export function editPackage(
       // A literal number cell with a visible address: type absent or "n", a
       // cached value, no formula. The new value must be finite and parse
       // differently. Rows hidden by an outline or filter are caught in the page.
-      // The text edit turns one plain shared-string cell into an inline
-      // string, so other cells sharing the entry keep their text.
+      // The fallback turns one shared-string cell (plain or rich) into an
+      // inline string with its first text extended, so other cells sharing
+      // the entry keep their text, or else toggles one Boolean literal.
       let cell: string | undefined;
       if (replaceIn(sheet, /(<(?:[\w.-]+:)?c\b[^>]*>)<((?:[\w.-]+:)?v)>([^<]*)<\/\2>/g, (_m, open, v, value) => {
         const type = attribute(open, 't');
         cell = attribute(open, 'r');
         if (!cell || hidden(cell)) return undefined;
         if (kind === 'text') {
-          const text = type === 's' && /^\d+$/.test(value) ? shared[Number(value)] : undefined;
-          if (text === undefined) return undefined;
+          if (type === 'b' && /^\s*[01]\s*$/.test(value)) return `${open}<${v}>${value.trim() === '1' ? 0 : 1}</${v}>`;
+          const item = type === 's' && /^\d+$/.test(value) ? shared[Number(value)] : undefined;
+          const edited = item?.replace(/(<((?:[\w.-]+:)?t)\b[^>]*>)([^<]*)(<\/\2>)/, '$1$3 edited$4');
+          if (!item || edited === item) return undefined;
           const prefix = /^([\w.-]+:)?/.exec(v)![0];
           const inline = open.replace(/(\st\s*=\s*)(["'])s\2/, '$1"inlineStr"');
-          return `${inline}<${prefix}is><${prefix}t xml:space="preserve">${text} edited</${prefix}t></${prefix}is>`;
+          return `${inline}<${prefix}is>${edited}</${prefix}is>`;
         }
         if ((type !== undefined && type !== 'n') || !/^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(value)) return undefined;
         const before = Number(value);
