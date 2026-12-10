@@ -463,4 +463,20 @@ describe('pptx mongolianVert — eaVert lines reflected across the inset rectang
       });
     }
   }
+
+  it('reflects across the authored inset edges when the insets cross', () => {
+    const crossed = (vert: string) => {
+      const runs: { y: number; h: number }[] = [];
+      // Turned frame 100 px across the lines, tIns and bIns 70 px each.
+      renderTextBody(mockCtx().ctx, { ...body(vert, 'b', false), tIns: 70 * 12700, bIns: 70 * 12700 }, 0, 0, 100, 400,
+        SCALE, null, 0, false, false, '#000000', undefined, undefined, (r) => runs.push({ y: r.inShapeY, h: r.h }));
+      return runs;
+    };
+    const ea = crossed('eaVert');
+    const mongolian = crossed('mongolianVert');
+    // Inset edges at 70 and 100 - 70 = 30 px; the text layer adds bh/2 - bw/2.
+    for (const [i, r] of mongolian.entries()) {
+      expect(r.y + ea[i].y + ea[i].h).toBeCloseTo(70 + 30 + 2 * (200 - 50), 6);
+    }
+  });
 });

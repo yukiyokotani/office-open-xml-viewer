@@ -6174,9 +6174,10 @@ export function renderTextBody(
     entriesInCol++;
     // The painted line box: in flow, or (mongolianVert) reflected across the
     // inset rectangle, which also reflects the anchored block and keeps the
-    // insets where eaVert has them.
+    // insets where eaVert has them. The axis is the midpoint of the two inset
+    // edges as authored, even when insets wider than the box cross.
     const lineTop = linesReflected
-      ? 2 * (effectiveBy + tPad) + contentH - cursorY - lineHeight
+      ? (effectiveBy + tPad) + (effectiveBy + effectiveBh - bPad) - cursorY - lineHeight
       : cursorY;
     // §21.1.2.1.1 bodyPr@rtlCol: columns fill right-to-left — mirror the
     // visual column index. LTR bodies (rtlCol false/absent) are unchanged.
