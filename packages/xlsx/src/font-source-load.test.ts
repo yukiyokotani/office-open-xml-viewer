@@ -193,7 +193,7 @@ describe('XLSX font-source demand', () => {
     // Vertical presentation forms: stacked cells and vertical shape text.
     const stacked = scalarsOf(() => undefined, workbook({ cellXfs: [{ numFmtId: 0, fontId: 0, textRotation: 255 }] }));
     expect(stacked.has(0xfe11)).toBe(true);
-    for (const vert of ['eaVert', 'wordArtVert', 'vert270']) {
+    for (const vert of ['eaVert', 'mongolianVert', 'wordArtVert', 'vert270']) {
       const shape = scalarsOf((d) => d.worksheetParts(sheet([], { shapeGroups: [{ shapes: [{ geom: { type: 'preset', name: 'rect' },
         text: { vert, paragraphs: [{ rtl: true, runs: [{ type: 'text', text: 'あ«', fontFace: 'Meiryo', bold: false, italic: false, size: 11 }] }] } }] }] } as never)));
       expect(shape.has(0xbb), vert).toBe(true);

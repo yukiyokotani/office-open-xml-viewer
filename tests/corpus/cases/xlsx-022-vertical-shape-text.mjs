@@ -20,7 +20,7 @@ const PARAGRAPHS = (algn) => {
 const INSETS = ['lIns', 'tIns', 'rIns', 'bIns'].map((k) => `${k}="${OUTLINED_INSET}"`).join(' ');
 const TOP = `${INSETS} anchor="t"`;
 const BOTTOM = `${INSETS} anchor="b"`;
-const VERTS = ['vert', 'vert270', 'eaVert'];
+const VERTS = ['vert', 'vert270', 'eaVert', 'mongolianVert'];
 const TOP_ROW = FIRST_ROW; // 0-based index of the row under the captions
 const SECOND_ROW = TOP_ROW + ROWS + 2;
 
@@ -34,8 +34,8 @@ const shape = (vert, col, row, body, algn) => {
     + `<xdr:txBody><a:bodyPr vert="${vert}" wrap="square" ${body}/><a:lstStyle/>${PARAGRAPHS(algn)}</xdr:txBody></xdr:sp>`
     + '<xdr:clientData/></xdr:twoCellAnchor>';
 };
-// Shapes in columns B, D and F; C and E are gutters.
-const COLS = [1, 3, 5];
+// Shapes in columns B, D, F and H; C, E and G are gutters.
+const COLS = [1, 3, 5, 7];
 const SHAPES = VERTS.map((vert, i) => shape(vert, COLS[i], TOP_ROW, TOP)).join('')
   + VERTS.map((vert, i) => shape(vert, COLS[i], SECOND_ROW, BOTTOM, 'r')).join('');
 const DRAWING = XML_DECL + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
@@ -49,6 +49,7 @@ export default {
   covers: [
     'xl/drawings/drawing1.xml|a:bodyPr@vert=vert',
     'xl/drawings/drawing1.xml|a:bodyPr@vert=eaVert',
+    'xl/drawings/drawing1.xml|a:bodyPr@vert=mongolianVert',
     'xl/drawings/drawing1.xml|a:bodyPr@anchor=b',
     'xl/drawings/drawing1.xml|a:pPr@algn=r',
   ],
@@ -56,14 +57,14 @@ export default {
     const s = sheet({
       id: 'xlsx-022',
       title: 'Vertical shape text',
-      verify: 'Verify: B, D, F hold vert, vert270 and eaVert bodies; row one anchor t, row two (b) anchor b, right aligned; insets 12 pt.',
-      cols: [['A', MARGIN_COL], ['B', MODULE], ['C', MARGIN_COL], ['D', MODULE], ['E', MARGIN_COL], ['F', MODULE]],
+      verify: 'Verify: captioned vert per shape; top row anchor t, bottom row anchor b, algn r; insets 12 pt.',
+      cols: [['A', MARGIN_COL], ['B', MODULE], ['C', MARGIN_COL], ['D', MODULE], ['E', MARGIN_COL], ['F', MODULE], ['G', MARGIN_COL], ['H', MODULE]],
       gridLines: true,
     });
     VERTS.forEach((vert, i) => {
-      const col = 'BDF'[i];
+      const col = 'BDFH'[i];
       s.set(`${col}${FIRST_ROW}`, vert, { font: 'captionBold' });
-      s.set(`${col}${SECOND_ROW}`, `${vert}, b`, { font: 'captionBold' });
+      s.set(`${col}${SECOND_ROW}`, vert, { font: 'captionBold' });
     });
     s.after('<drawing r:id="rId1"/>');
     s.attach({
