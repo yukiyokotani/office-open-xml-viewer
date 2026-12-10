@@ -180,6 +180,9 @@ export function enumerateDirectoryNames(
 /** End of a FAT chain ([MS-CFB] §2.3). */
 const ENDOFCHAIN = 0xfffffffe;
 
+/** Root streams named before a directory is declined as implausible. */
+const MAX_ROOT_STREAM_NAMES = 1 << 20;
+
 /** No sibling or child ([MS-CFB] §2.6.1 NOSTREAM). */
 const NOSTREAM = 0xffffffff;
 
@@ -209,7 +212,7 @@ export function enumerateRootChildNames(
   // Each sector is visited once and must lie inside the input, so the walk
   // is linear in the input's size (already bounded by the caller's input
   // limit) and needs no sector budget that would cut a valid directory.
-  const visitedSectors = new Set<number>();
+  const visitedSectors = new Set<number>(); // at most input / 512 sectors
   let sector = firstDirSector;
   while (sector !== ENDOFCHAIN) {
     if (!isRegularSector(sector) || visitedSectors.has(sector)) return null;
@@ -236,19 +239,25 @@ export function enumerateRootChildNames(
     || view.getUint32(root + 0x44, true) !== NOSTREAM
     || view.getUint32(root + 0x48, true) !== NOSTREAM) return null;
   const names = new Set<string>();
-  const seen = new Set<number>();
+  // One byte per entry: a Set of IDs would hit the engine's collection size
+  // limit on a directory of millions of entries.
+  const seen = new Uint8Array(entryCount);
   const pending = [view.getUint32(root + 0x4c, true)];
   while (pending.length > 0) {
     const id = pending.pop()!;
     if (id === NOSTREAM) continue;
-    if (id === 0 || id >= entryCount || seen.has(id)) return null;
-    seen.add(id);
+    if (id === 0 || id >= entryCount || seen[id]) return null;
+    seen[id] = 1;
     const entry = offsetOf(id);
     const type = view.getUint8(entry + 0x42);
     // A storage's children are its own and are not walked.
     if (type !== 1 && type !== 2) return null;
     const name = readEntryName(view, entry);
-    if (type === 2 && name) names.add(name);
+    if (type === 2 && name) {
+      // Far beyond any real file, and under the engine's Set size limit.
+      if (names.size >= MAX_ROOT_STREAM_NAMES) return null;
+      names.add(name);
+    }
     pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
   }
   return names;

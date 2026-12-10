@@ -377,36 +377,55 @@ describe('cfbDirectoryNames', () => {
     expect(cfbDirectoryNames(new Uint8Array(buffer))?.size).toBe(0);
   });
 
-  it('reads a directory longer than the old chain budget', () => {
-    // 8,193 directory sectors of four entries, mapped by 65 FAT sectors.
-    const sectors = 8193;
-    const fatCount = 65;
-    const size = (1 + fatCount + sectors) * 512;
-    const bytes = new Uint8Array(size);
+  /**
+   * A v3 file (512-byte sectors, four entries each) whose directory chain is
+   * `chain`, mapped by `fatCount` FAT sectors; `entry(id)` resolves an ID
+   * through the chain and `stream` writes an unlinked entry.
+   */
+  const manualCfb = (fatCount: number, chain: number[], totalSectors: number) => {
+    const bytes = new Uint8Array((1 + totalSectors) * 512);
     const view = new DataView(bytes.buffer);
     bytes.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     view.setUint16(0x1a, 3, true);
     view.setUint16(0x1c, 0xfffe, true);
     view.setUint16(0x1e, 9, true);
     view.setUint32(0x2c, fatCount, true);
-    view.setUint32(0x30, fatCount, true); // directory starts after the FAT
+    view.setUint32(0x30, chain[0]!, true);
     view.setUint32(0x3c, 0xfffffffe, true);
     view.setUint32(0x44, 0xfffffffe, true);
     for (let i = 0; i < 109; i++) view.setUint32(0x4c + i * 4, i < fatCount ? i : 0xffffffff, true);
     const fat = (n: number, value: number) => view.setUint32(512 + n * 4, value, true);
+    for (let n = 0; n < fatCount * 128; n++) fat(n, 0xffffffff);
     for (let n = 0; n < fatCount; n++) fat(n, 0xfffffffd);
-    for (let n = fatCount; n < fatCount + sectors; n++) fat(n, n + 1 < fatCount + sectors ? n + 1 : 0xfffffffe);
-    const entry = (id: number) => (fatCount + 1) * 512 + id * 128;
-    const name = (id: number, text: string, type: number) => {
+    chain.forEach((n, i) => fat(n, i + 1 < chain.length ? chain[i + 1]! : 0xfffffffe));
+    const entry = (id: number) => (chain[Math.floor(id / 4)]! + 1) * 512 + (id % 4) * 128;
+    const stream = (id: number, text: string, type = 2) => {
       [...text].forEach((c, i) => view.setUint16(entry(id) + i * 2, c.charCodeAt(0), true));
       view.setUint16(entry(id) + 0x40, (text.length + 1) * 2, true);
       view.setUint8(entry(id) + 0x42, type);
       for (const link of [0x44, 0x48, 0x4c]) view.setUint32(entry(id) + link, 0xffffffff, true);
     };
-    name(0, 'Root Entry', 5);
-    name(1, 'Workbook', 2);
+    stream(0, 'Root Entry', 5);
+    return { bytes, view, entry, stream };
+  };
+
+  it('reads a directory longer than the old chain budget', () => {
+    // 8,193 directory sectors after 65 FAT sectors.
+    const chain = Array.from({ length: 8193 }, (_, i) => 65 + i);
+    const { bytes, view, entry, stream } = manualCfb(65, chain, 65 + 8193);
+    stream(1, 'Workbook');
     view.setUint32(entry(0) + 0x4c, 1, true);
     expect([...(cfbDirectoryNames(bytes) ?? [])]).toEqual(['Workbook']);
+  });
+
+  it('resolves entry IDs through a fragmented directory chain', () => {
+    // Directory sectors 1 then 7: ID 4 lives in sector 7, not sector 2.
+    const { bytes, view, entry, stream } = manualCfb(1, [1, 7], 8);
+    stream(1, 'WordDocument');
+    stream(4, 'Workbook');
+    view.setUint32(entry(0) + 0x4c, 1, true);
+    view.setUint32(entry(1) + 0x48, 4, true);
+    expect([...(cfbDirectoryNames(bytes) ?? [])].sort()).toEqual(['WordDocument', 'Workbook']);
   });
 
   it('follows the directory chain to its end', () => {
