@@ -77,6 +77,11 @@ export interface ProductionLayoutServiceOptions {
   /** The canvas factory of the measuring/painting backend, for those
    * probes (a Node session's canvas factory). */
   readonly symbolProbeCanvas?: import('@silurus/ooxml-core').SymbolProbeCanvasFactory;
+  /** Native route enumeration only: build every family list as for a family
+   * that was located, without its §17.8.3.1 alternate names. Enumeration
+   * runs before the host's installed families are known, so it takes the
+   * lists of both outcomes (layout-runtime.ts nativeRouteLineRequests). */
+  readonly familiesLocated?: boolean;
   /** FontFaceSet of the measuring canvas, including foreign DOM realms. */
   readonly fontSet?: FontFaceSet | null;
   readonly verticalGlyphMeasurement: VerticalGlyphMeasurementService;
@@ -391,7 +396,7 @@ export function createProductionTextLayoutService(
       if (scriptScopedFamilies && Object.hasOwn(scriptScopedFamilies, fontFamilyKey(primary))) continue;
       const alternates = fontFamilyAlternates(source.fonts.familyAltNames, primary);
       if (alternates.length === 0) continue;
-      if (!facesByFamily.has(primaryKey)) openAltNames[primaryKey] = alternates;
+      if (!facesByFamily.has(primaryKey) && !options.familiesLocated) openAltNames[primaryKey] = alternates;
       const covered = new Set((facesByFamily.get(primaryKey) ?? []).map(tupleKey));
       for (const alternate of alternates) {
         const key = documentKey(alternate);
