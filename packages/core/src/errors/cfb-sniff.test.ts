@@ -161,10 +161,14 @@ function extendedDifatCfb(directoryName: string): Uint8Array {
   }
   const directoryFatOffset = HEADER + 109 * SECTOR;
   view.setUint32(directoryFatOffset, ENDOFCHAIN, true);
-  writeEntry(view, HEADER + directorySector * SECTOR, {
-    name: directoryName,
-    objType: 2,
-  });
+  // Root Entry (entry 0) whose child is the named stream (entry 1).
+  const directoryOffset = HEADER + directorySector * SECTOR;
+  writeEntry(view, directoryOffset, { name: 'Root Entry', objType: 5 });
+  writeEntry(view, directoryOffset + 128, { name: directoryName, objType: 2 });
+  view.setUint32(directoryOffset + 0x4c, 1, true);
+  for (const link of [0x44, 0x48, 0x4c]) view.setUint32(directoryOffset + 128 + link, 0xffffffff, true);
+  view.setUint32(directoryOffset + 0x44, 0xffffffff, true);
+  view.setUint32(directoryOffset + 0x48, 0xffffffff, true);
   return bytes;
 }
 
@@ -288,14 +292,38 @@ describe('sniffCfb — classification', () => {
 });
 
 describe('cfbDirectoryNames', () => {
-  it('returns the directory names of a compound file and null for other bytes', () => {
+  it('returns the root storage children of a compound file and null for other bytes', () => {
     const names = cfbDirectoryNames(new Uint8Array(buildCfbFixture([
       'Root Entry',
       'WordDocument',
       'Workbook',
     ])));
-    expect([...(names ?? [])].sort()).toEqual(['Root Entry', 'WordDocument', 'Workbook']);
+    expect([...(names ?? [])].sort()).toEqual(['WordDocument', 'Workbook']);
     expect(cfbDirectoryNames(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))).toBeNull();
+  });
+
+  // Root -> [WordDocument, ObjectPool -> [Workbook]] built from the flat fixture.
+  const nested = () => {
+    const buffer = buildCfbFixture(['Root Entry', 'WordDocument', 'ObjectPool', 'Workbook']);
+    const view = new DataView(buffer);
+    const entry = (id: number) => 1024 + id * 128; // directory sector 1 of a v3 file
+    view.setUint8(entry(2) + 0x42, 1);
+    view.setUint32(entry(2) + 0x48, 0xffffffff, true);
+    view.setUint32(entry(2) + 0x4c, 3, true);
+    return { buffer, view, entry };
+  };
+
+  it('leaves out the streams of an embedded storage ([MS-CFB] 2.6.4)', () => {
+    const names = cfbDirectoryNames(new Uint8Array(nested().buffer));
+    expect([...(names ?? [])].sort()).toEqual(['ObjectPool', 'WordDocument']);
+  });
+
+  it('ends a branch at a cyclic, root or out-of-range sibling ID', () => {
+    for (const id of [1, 0, 999]) {
+      const { buffer, view, entry } = nested();
+      view.setUint32(entry(2) + 0x44, id, true);
+      expect([...(cfbDirectoryNames(new Uint8Array(buffer)) ?? [])].sort()).toEqual(['ObjectPool', 'WordDocument']);
+    }
   });
 });
 

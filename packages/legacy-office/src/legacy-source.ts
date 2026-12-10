@@ -44,15 +44,24 @@ const TARGETS: Readonly<Record<LegacyFamily, ModelSourceTarget>> = {
 /**
  * [MS-CFB] stream names that identify each binary family: WordDocument
  * ([MS-DOC] 2.1.1), Workbook/Book ([MS-XLS] 2.1.2) and PowerPoint Document
- * ([MS-PPT] 2.1.1). A container carrying more than one family (for example
- * through embedded objects) is ambiguous and is not claimed.
+ * ([MS-PPT] 2.1.1), among the root storage's children only (a stream inside
+ * an embedded object's storage belongs to that object). [MS-CFB] 2.6.4
+ * compares names case-insensitively, and writers other than Office store
+ * them in other cases (`WORKBOOK`, `worddocument`); these names are ASCII,
+ * so ASCII case folding is exact. A root carrying more than one family is
+ * ambiguous and is not claimed.
  */
 function cfbFamily(names: ReadonlySet<string>): LegacyFamily | null {
   const families: LegacyFamily[] = [];
-  if (names.has('WordDocument')) families.push('doc');
-  if (names.has('Workbook') || names.has('Book')) families.push('xls');
-  if (names.has('PowerPoint Document')) families.push('ppt');
+  if (names.has('WORDDOCUMENT')) families.push('doc');
+  if (names.has('WORKBOOK') || names.has('BOOK')) families.push('xls');
+  if (names.has('POWERPOINT DOCUMENT')) families.push('ppt');
   return families.length === 1 ? families[0] as LegacyFamily : null;
+}
+
+/** Root stream names with ASCII letters upper-cased ([MS-CFB] 2.6.4). */
+function foldedNames(names: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set([...names].map((name) => name.replace(/[a-z]/gu, (c) => c.toUpperCase())));
 }
 
 export function createLegacySource<T extends ModelSourceTarget>(
@@ -80,9 +89,11 @@ export function createLegacySource<T extends ModelSourceTarget>(
   return Object.freeze({
     target,
     claim(bytes: Uint8Array): boolean {
-      const names = cfbDirectoryNames(bytes);
+      const stored = cfbDirectoryNames(bytes);
+      if (!stored) return false;
+      const names = foldedNames(stored);
       // Encrypted packages stay on the OOXML path, which reports them.
-      if (!names || names.has('EncryptionInfo') || cfbFamily(names) !== family) return false;
+      if (names.has('ENCRYPTIONINFO') || cfbFamily(names) !== family) return false;
       if (maxInputBytes !== undefined && bytes.byteLength > maxInputBytes) {
         throw new RangeError(`${label} input exceeds the configured size limit`);
       }

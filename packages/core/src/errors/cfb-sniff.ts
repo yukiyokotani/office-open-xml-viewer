@@ -177,6 +177,61 @@ export function enumerateDirectoryNames(
   return names;
 }
 
+/** No sibling or child ([MS-CFB] §2.6.1 NOSTREAM). */
+const NOSTREAM = 0xffffffff;
+
+/**
+ * Names of the root storage's direct children: the entries of the
+ * red-black tree under the root entry's child ID ([MS-CFB] §2.6.1, §2.6.4),
+ * so a stream inside an embedded object's storage is not among them. The
+ * same chain, sector and entry bounds as {@link enumerateDirectoryNames}
+ * apply; an ID past the entries read, or one already visited, ends that
+ * branch. Returns null when the directory cannot be read.
+ */
+export function enumerateRootChildNames(
+  view: DataView,
+  totalLen: number,
+  sectorSize: number,
+  firstDirSector: number,
+  fatSectors: number[],
+): Set<string> | null {
+  if (!isRegularSector(firstDirSector)) return null;
+  const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
+  if (entriesPerSector < 1) return null;
+  const offsets: number[] = [];
+  const visitedSectors = new Set<number>();
+  let sector = firstDirSector;
+  let steps = 0;
+  read: while (isRegularSector(sector)) {
+    if (steps++ > MAX_CHAIN_SECTORS || visitedSectors.has(sector)) break;
+    visitedSectors.add(sector);
+    const sectorOffset = fileOffsetOfSector(sector, sectorSize);
+    if (sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
+    for (let i = 0; i < entriesPerSector; i++) {
+      if (offsets.length >= MAX_DIR_ENTRIES) break read;
+      offsets.push(sectorOffset + i * DIR_ENTRY_SIZE);
+    }
+    const next = nextCfbFatSector(view, totalLen, sectorSize, fatSectors, sector);
+    if (next === null) break;
+    sector = next;
+  }
+  // The root entry is entry 0 (§2.6.2); its children hang off its child ID.
+  if (offsets.length === 0) return null;
+  const names = new Set<string>();
+  const seen = new Set<number>();
+  const pending = [view.getUint32(offsets[0] + 0x4c, true)];
+  while (pending.length > 0) {
+    const id = pending.pop()!;
+    if (id === NOSTREAM || id === 0 || id >= offsets.length || seen.has(id)) continue;
+    seen.add(id);
+    const entry = offsets[id];
+    const name = readEntryName(view, entry);
+    if (name) names.add(name);
+    pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
+  }
+  return names;
+}
+
 /** Read a directory entry's name (§2.6.1): UTF-16LE at +0x00, byte length at
  *  +0x40 (includes the terminating NUL). Returns '' for an empty / invalid
  *  entry. */

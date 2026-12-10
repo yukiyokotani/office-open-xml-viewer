@@ -88,6 +88,7 @@ export function buildCfbFixture(names: string[], opts: CfbFixtureOptions = {}): 
     for (let i = 0; i < units; i++) view.setUint16(off + i * 2, name.charCodeAt(i), true);
     view.setUint16(off + 0x40, (units + 1) * 2, true); // name byte length incl. NUL
     view.setUint8(off + 0x42, idx === 0 ? 5 : 2); // root storage (5) / stream (2)
+    writeTreeLinks(view, off, idx, names.length);
   });
 
   return buf;
@@ -203,11 +204,13 @@ export function buildCfbWithStreams(streams: CfbStream[]): ArrayBuffer {
   const dirOff = sectorOffset(1);
   const ordered = [...big, ...mini];
   writeDirEntry(view, dirOff, 'Root Entry', 5, miniStreamStart, miniStream.length);
+  writeTreeLinks(view, dirOff, 0, ordered.length + 1);
   ordered.forEach((s, i) => {
     const off = dirOff + (i + 1) * ENTRY;
     const layout = bigLayout.get(s.name) ?? miniLayout.get(s.name);
     if (!layout) return;
     writeDirEntry(view, off, s.name, 2, layout.start, layout.size);
+    writeTreeLinks(view, off, i + 1, ordered.length + 1);
   });
 
   // Big stream data.
@@ -219,6 +222,19 @@ export function buildCfbWithStreams(streams: CfbStream[]): ArrayBuffer {
   if (miniStreamSectors) bytes.set(miniStreamPadded, sectorOffset(miniStreamStart));
 
   return buf;
+}
+
+/**
+ * [MS-CFB] §2.6.1 tree links: every non-root entry is a child of the root,
+ * the root's child ID naming entry 1 and the others chained through their
+ * right-sibling IDs (a valid, if unbalanced, tree). Unused links are
+ * NOSTREAM.
+ */
+function writeTreeLinks(view: DataView, off: number, idx: number, count: number): void {
+  const NOSTREAM = 0xffffffff;
+  view.setUint32(off + 0x44, NOSTREAM, true); // left sibling
+  view.setUint32(off + 0x48, idx >= 1 && idx + 1 < count ? idx + 1 : NOSTREAM, true); // right sibling
+  view.setUint32(off + 0x4c, idx === 0 && count > 1 ? 1 : NOSTREAM, true); // child
 }
 
 function writeDirEntry(
