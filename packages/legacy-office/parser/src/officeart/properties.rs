@@ -131,8 +131,10 @@ fn decode_fopte(
         let value = u32::from_le_bytes(entry[2..].try_into().unwrap());
         let complex = if opid & 0x8000 != 0 {
             let start = end;
+            let size = headerless_array_size(opid, value, &record.payload[start..])
+                .unwrap_or(value as usize);
             end = end
-                .checked_add(value as usize)
+                .checked_add(size)
                 .filter(|n| *n <= record.payload.len())
                 .ok_or_else(|| unsupported("truncated OfficeArt complex shape property"))?;
             Some(start..end)
@@ -145,6 +147,36 @@ fn decode_fopte(
         return Err(unsupported("unexpected OfficeArt property data"));
     }
     Ok(())
+}
+
+/// IMsoArray-valued complex properties (MS-ODRAW 2.2.51 "Referenced by"),
+/// keyed by property number without the fBid/fComplex bits.
+const ARRAY_PROPERTIES: [u16; 17] = [
+    0x0145, 0x0146, 0x0151, 0x0152, 0x0155, 0x0156, 0x0157, 0x0197, 0x01cf, 0x0383, 0x03a0, 0x0504,
+    0x0508, 0x054f, 0x058f, 0x05cf, 0x060f,
+];
+
+/// MS-ODRAW 2.2.8 defines a complex `op` as the size of the complex data,
+/// which for an IMsoArray includes its 6-byte header. Some writers (LibreOffice's
+/// escher export among them) store only the element bytes, `nElems * cbElem`,
+/// while still writing the header into the complex data; Office reads those
+/// files. When an array property's `op` equals exactly the element bytes that
+/// the header at its data position declares, the data spans header plus
+/// elements. A header-inclusive `op` can never equal that product, so a
+/// conforming table is read unchanged; anything else falls through to the
+/// declared size and the usual consistency checks.
+fn headerless_array_size(opid: u16, value: u32, data: &[u8]) -> Option<usize> {
+    if value == 0 || !ARRAY_PROPERTIES.contains(&(opid & 0x3fff)) {
+        return None;
+    }
+    let header = data.get(..6)?;
+    let count = u32::from(u16::from_le_bytes([header[0], header[1]]));
+    let allocated = u32::from(u16::from_le_bytes([header[2], header[3]]));
+    let width = match u16::from_le_bytes([header[4], header[5]]) {
+        0xfff0 => 4,
+        width => u32::from(width),
+    };
+    (allocated >= count && count.checked_mul(width)? == value).then(|| value as usize + 6)
 }
 
 #[cfg(test)]
@@ -171,6 +203,82 @@ mod tests {
             payload,
         ]
         .concat()
+    }
+    fn array(count: u16, allocated: u16, width: u16, data: &[u8]) -> Vec<u8> {
+        [
+            count.to_le_bytes().as_slice(),
+            allocated.to_le_bytes().as_slice(),
+            width.to_le_bytes().as_slice(),
+            data,
+        ]
+        .concat()
+    }
+    fn complexes(payload: &[u8], count: u16) -> Result<Vec<(u16, Vec<u8>)>, String> {
+        let mut values = Vec::new();
+        let mut work = usize::from(count);
+        visit(record(payload, count), &mut work, |p| {
+            values.push((p.opid, p.complex.unwrap_or_default().to_vec()));
+            Ok(())
+        })?;
+        let mut spans = Vec::new();
+        let encoded = encoded_record(0xf00b, count, payload);
+        let (span, _) = record_span_with_end(&encoded, 0, &mut 1, "property").unwrap();
+        let mut work = usize::from(count);
+        visit_span(&span, &encoded, &mut work, |p| {
+            spans.push((
+                p.opid,
+                p.complex
+                    .map_or_else(Vec::new, |c| encoded[c.range()].to_vec()),
+            ));
+            Ok(())
+        })?;
+        assert_eq!(values, spans);
+        Ok(values)
+    }
+    #[test]
+    fn reads_array_sizes_declared_without_their_header() {
+        let vertices = array(2, 2, 8, &[1; 16]);
+        let segments = array(3, 3, 2, &[2; 6]);
+        let truncated = array(2, 4, 0xfff0, &[3; 8]);
+        // Headerless `op` for three arrays, header-inclusive for the last,
+        // with an ordinary scalar between them.
+        let payload = [
+            entry(0xc145, 16),
+            entry(0x4104, 7),
+            entry(0xc146, 6),
+            entry(0x81cf, 8),
+            entry(0xc155, 14),
+            vertices.clone(),
+            segments.clone(),
+            truncated.clone(),
+            array(1, 1, 8, &[4; 8]),
+        ]
+        .concat();
+        let values = complexes(&payload, 5).unwrap();
+        assert_eq!(values[0], (0xc145, vertices));
+        assert_eq!(values[2], (0xc146, segments));
+        assert_eq!(values[3], (0x81cf, truncated));
+        assert_eq!(values[4], (0xc155, array(1, 1, 8, &[4; 8])));
+    }
+    #[test]
+    fn header_correction_never_admits_malformed_tables() {
+        let cases = [
+            // Element bytes declared, but the header is missing from the data.
+            [entry(0xc145, 16), vec![2, 0, 2, 0, 8, 0], vec![1; 10]].concat(),
+            // nElemsAlloc below nElems keeps the declared size.
+            [entry(0xc145, 16), array(2, 1, 8, &[1; 16])].concat(),
+            // Element bytes disagree with the declared size.
+            [entry(0xc145, 12), array(2, 2, 8, &[1; 16])].concat(),
+            // A complex property that is not an IMsoArray is never widened.
+            [entry(0xc380, 16), array(2, 2, 8, &[1; 16])].concat(),
+            // A zero-length array property owns no data.
+            [entry(0xc145, 0), array(0, 0, 8, &[])].concat(),
+            // A header whose elements run past the table.
+            [entry(0xc145, 4), array(1, 1, 4, &[])].concat(),
+        ];
+        for payload in cases {
+            assert!(complexes(&payload, 1).unwrap_err().contains("OfficeArt"));
+        }
     }
     #[test]
     fn preserves_bid_complex_bits_and_borrowed_data_without_reinterpreting_it() {
