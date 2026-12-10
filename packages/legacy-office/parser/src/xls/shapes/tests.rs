@@ -1349,18 +1349,25 @@ fn alternative_drawingml_states_the_direction_excel_draws() {
     };
     let stating = |vert: &str| alternative(&format!("<a:bodyPr vert=\"{vert}\"/>"));
     take_best_effort();
-    // Excel saves eaVert and wordArtVertRtl as rot 1, mongolianVert as rot 0.
+    // The rot Excel saves for each direction (Excel 16.0 controls).
     for (rot, vert) in [
         (1, "eaVert"),
         (1, "wordArtVertRtl"),
+        (1, "wordArtVert"),
         (0, "mongolianVert"),
         (2, "vert270"),
         (3, "vert"),
     ] {
         assert_eq!(project_with(rot, stating(vert)), vert);
     }
-    // An omitted vert is the default horz, whatever rot says.
-    assert_eq!(project_with(3, alternative("<a:bodyPr/>")), "horz");
+    // An omitted vert is the default horz.
+    assert_eq!(project_with(0, alternative("<a:bodyPr/>")), "horz");
+    // An alternative that disagrees with rot is not drawn (Excel controls:
+    // eaVert over rot 3, mongolianVert over rot 2, vert270 over rot 0).
+    assert_eq!(project_with(3, stating("eaVert")), "vert");
+    assert_eq!(project_with(2, stating("mongolianVert")), "vert270");
+    assert_eq!(project_with(0, stating("vert270")), "horz");
+    assert_eq!(project_with(3, alternative("<a:bodyPr/>")), "vert");
     // An alternative without a text body states nothing.
     assert_eq!(project_with(2, alternative("")), "vert270");
     assert!(take_best_effort().is_empty());
@@ -1396,7 +1403,13 @@ fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
             &[(0, 0)],
         );
         owned[TXO].1[2] = rot;
-        let mut shape = source(&owned, 1, &RECTANGLE);
+        // Without anchorText, which Excel writes for none of these.
+        let properties: Vec<_> = RECTANGLE
+            .iter()
+            .copied()
+            .filter(|(id, _)| *id != 0x0087)
+            .collect();
+        let mut shape = source(&owned, 1, &properties);
         if let Some(vert) = stated {
             shape
                 .complex
@@ -1412,14 +1425,37 @@ fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
     };
     // Horizontal left 1, centre 2, right 3, justify 4, distributed 7;
     // vertical top 1, middle 2, bottom 3, justify 4, distributed 7.
-    // Excel's own saves: vert270 anchor t, algn l = left, bottom; vert and
-    // eaVert anchor t, algn l = right, top; mongolianVert = left, top.
+    // Excel's own saves (75 Excel 16.0 controls): vert270 anchor t, algn l =
+    // left, bottom; vert, eaVert and wordArtVertRtl anchor t, algn l =
+    // right, top; wordArtVert anchor t, algn l = left, top; a mongolianVert
+    // body (rot 0) keeps the frame's axes: algn on the horizontal, anchor on
+    // the vertical.
     assert_eq!(place(2, 1, 3, None), at("vert270", "t", "l"));
     assert_eq!(place(3, 3, 1, None), at("vert", "t", "l"));
     assert_eq!(place(1, 3, 1, Some("eaVert")), at("eaVert", "t", "l"));
     assert_eq!(
         place(0, 1, 1, Some("mongolianVert")),
         at("mongolianVert", "t", "l")
+    );
+    assert_eq!(
+        place(0, 1, 2, Some("mongolianVert")),
+        at("mongolianVert", "ctr", "l")
+    );
+    assert_eq!(
+        place(0, 2, 1, Some("mongolianVert")),
+        at("mongolianVert", "t", "ctr")
+    );
+    assert_eq!(
+        place(0, 4, 3, Some("mongolianVert")),
+        at("mongolianVert", "b", "just")
+    );
+    assert_eq!(
+        place(1, 1, 1, Some("wordArtVert")),
+        at("wordArtVert", "t", "l")
+    );
+    assert_eq!(
+        place(1, 3, 3, Some("wordArtVert")),
+        at("wordArtVert", "b", "r")
     );
     // The opposite page sides.
     assert_eq!(place(2, 3, 1, None), at("vert270", "b", "r"));
@@ -1433,9 +1469,10 @@ fn page_alignment_becomes_the_vertical_body_anchor_and_paragraph_alignment() {
     assert_eq!(place(3, 2, 2, None), at("vert", "ctr", "ctr"));
     assert_eq!(place(3, 3, 4, None), at("vert", "t", "just"));
     assert_eq!(place(2, 1, 7, None), at("vert270", "t", "dist"));
-    // Horizontal text keeps the page axes (the fixture's anchorText is
-    // middle, which the vertical alignment must match).
+    // Horizontal text keeps the page axes.
     assert_eq!(place(0, 3, 2, None), at("horz", "ctr", "r"));
+    // An orientation outside rot is placed as unrotated text.
+    assert_eq!(place(9, 3, 3, None), at("horz", "b", "r"));
     // Justification across the lines is not projected, in either direction.
     assert!(place(3, 4, 1, None).is_err());
     assert!(place(0, 1, 4, None).is_err());

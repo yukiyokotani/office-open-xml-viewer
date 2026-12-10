@@ -1391,31 +1391,55 @@ fn text(
     // counter-clockwise 2, 90 degrees clockwise 3. Excel 16.0 draws a shape
     // without alternative DrawingML by rot alone (txflTextFlow above): 0
     // horizontal, 1 stacked with columns right to left (wordArtVertRtl), 2
-    // upward (vert270) and 3 downward (vert). The alternative's direction,
-    // when it states one, is what Excel draws (`alternative`).
-    let vert = match stated_vert {
-        Some(vert) => vert,
-        None => match rotation {
-            0 => "horz",
-            1 => "wordArtVertRtl",
-            2 => "vert270",
-            3 => "vert",
-            // MS-XLS gives no default for another value; the reader draws the
-            // text unrotated.
-            _ => {
-                crate::rejection::ignored_value("XLS TxO orientation outside rot");
-                "horz"
-            }
-        },
+    // upward (vert270) and 3 downward (vert).
+    let binary = match rotation {
+        0 => "horz",
+        1 => "wordArtVertRtl",
+        2 => "vert270",
+        3 => "vert",
+        // MS-XLS gives no default for another value; the reader draws the
+        // text unrotated.
+        _ => {
+            crate::rejection::ignored_value("XLS TxO orientation outside rot");
+            "horz"
+        }
     };
-    // TxO alignment is on the page: Excel saves eaVert and vert bodies
-    // anchored at their first line (the right) as horizontal right, vert270
-    // and mongolianVert ones (first line at the left) as horizontal left,
-    // and a vert270 body aligned to its line start (the bottom) as vertical
-    // bottom. Without alternative DrawingML, Excel places rot 1, 2 and 3
-    // text by the same page alignment. The body's anchor is on its line
-    // progression and its paragraph alignment along the line, so a
-    // vertical body takes them from the other page axis.
+    // The alternative DrawingML (`alternative`) states the direction Excel
+    // draws when it agrees with rot: Excel saves horz and mongolianVert as
+    // rot 0, eaVert, wordArtVertRtl and wordArtVert as 1, vert270 as 2 and
+    // vert as 3, and draws eaVert, mongolianVert and wordArtVert from such an
+    // alternative. An alternative that disagrees with rot (the binary edited
+    // after it was written; MS-ODRAW 2.3.4.41: Office deletes it when the
+    // shape is modified) is not drawn: Excel draws an eaVert alternative over
+    // rot 3 downward, a mongolianVert one over rot 2 upward and a vert270 one
+    // over rot 0 horizontally, as the PPT reader treats a disagreeing
+    // alternative (`ppt::metro`).
+    let saved_rotation = |vert: &str| match vert {
+        "horz" | "mongolianVert" => 0,
+        "eaVert" | "wordArtVertRtl" | "wordArtVert" => 1,
+        "vert270" => 2,
+        _ => 3,
+    };
+    // An orientation outside rot is drawn unrotated, and placed so.
+    let rotation = saved_rotation(binary);
+    let vert = match stated_vert {
+        Some(vert) if saved_rotation(vert) == rotation => vert,
+        _ => binary,
+    };
+    // TxO alignment of rot 0 text is its frame's: horizontal alignment is the
+    // paragraph alignment and vertical alignment the anchor, also for a
+    // mongolianVert body (Excel saves its anchors t, ctr and b as vertical
+    // top, middle and bottom and its paragraph alignments as horizontal
+    // left, centre, right, justify and distributed). Rotated text's
+    // alignment is on the page, for the direction drawn: Excel saves vert,
+    // eaVert and wordArtVertRtl bodies anchored t, ctr and b (first line at
+    // the right) as horizontal right, centre and left and their paragraph
+    // alignments l, ctr and r as vertical top, middle and bottom; a
+    // wordArtVert body anchored t (first line at the left) as horizontal
+    // left; vert270 anchors t, ctr and b as horizontal left, centre and
+    // right and its paragraph alignments l, ctr and r (lines read upward) as
+    // vertical bottom, middle and top. Justify (4) and distributed (7) are
+    // saved on the paragraph axis alone.
     let horizontal = (grbit >> 1) & 7;
     let vertical = (grbit >> 4) & 7;
     if !matches!(horizontal, 1..=4 | 7) {
@@ -1440,7 +1464,7 @@ fn text(
         _ => "dist",
     };
     let (anchor, align) = match vert {
-        "horz" => {
+        _ if rotation == 0 => {
             let anchor = match vertical {
                 1 => "t",
                 2 => "ctr",
@@ -1465,15 +1489,15 @@ fn text(
             }
             (anchor, align)
         }
-        // anchorText (MS-ODRAW 2.3.21.8) is not compared for a vertical
-        // body: Excel's controls of these directions write none, and Excel
-        // places the text by the TxO alignment.
-        // First line at the right, lines read downward.
-        "vert" | "eaVert" | "wordArtVertRtl" => (progression(3, 1)?, along(1, 3)),
+        // anchorText (MS-ODRAW 2.3.21.8) is not compared for rotated text:
+        // Excel's controls of these directions write none, and Excel places
+        // the text by the TxO alignment.
         // First line at the left, lines read downward.
-        "mongolianVert" | "wordArtVert" => (progression(1, 3)?, along(1, 3)),
+        "wordArtVert" => (progression(1, 3)?, along(1, 3)),
         // First line at the left, lines read upward.
-        _ => (progression(1, 3)?, along(3, 1)),
+        "vert270" => (progression(1, 3)?, along(3, 1)),
+        // First line at the right, lines read downward.
+        _ => (progression(3, 1)?, along(1, 3)),
     };
     if characters == 0 {
         if run_bytes != 0 {
