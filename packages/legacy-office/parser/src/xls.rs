@@ -343,7 +343,6 @@ fn prepare_workbook(workbook: &[u8]) -> Result<PreparedXls, String> {
     let mut filter_databases = None;
     let mut defined_names = None;
     let mut name_retention_budget = rich::MAX_MODEL_BYTES;
-    let mut formula_retention_budget = rich::MAX_MODEL_BYTES;
     let has_names = records
         .iter()
         .take_while(|record| record.kind != EOF)
@@ -402,12 +401,8 @@ fn prepare_workbook(workbook: &[u8]) -> Result<PreparedXls, String> {
                 ));
             }
             let (_, externs) = conditional_theme.as_ref().expect("parsed theme");
-            data.formulas = cell_formulas::project(
-                data.formula_records.iter(),
-                externs,
-                &mut formula_retention_budget,
-                macro_sheet,
-            )?;
+            data.formulas =
+                cell_formulas::project(data.formula_records.iter(), externs, macro_sheet)?;
         }
         if macro_sheet {
             show_macro_formulas(&mut data);

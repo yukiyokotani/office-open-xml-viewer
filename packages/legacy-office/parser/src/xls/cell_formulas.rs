@@ -29,29 +29,19 @@ fn truncated() -> String {
 /// functions the decompiler has no text for. Such a formula has no text
 /// (its cell keeps the cached value); every other formula of the sheet is
 /// still read, and one that cannot be read still rejects.
-///
-/// `budget`: bytes of formula text the workbook may still keep.
 pub(super) fn project<'a>(
     records: impl Iterator<Item = (u16, &'a [u8])>,
     externs: &Externs,
-    budget: &mut usize,
     macro_sheet: bool,
 ) -> Result<BTreeMap<(u16, u16), String>, String> {
-    let mut text = |cell: (u16, u16),
-                    rgce: &[u8],
-                    extra: &[u8],
-                    formula: Result<String, String>,
-                    output: &mut BTreeMap<(u16, u16), String>|
+    let text = |cell: (u16, u16),
+                rgce: &[u8],
+                extra: &[u8],
+                formula: Result<String, String>,
+                output: &mut BTreeMap<(u16, u16), String>|
      -> Result<(), String> {
         match formula {
             Ok(formula) => {
-                // Formula text can be longer than its tokens (a 3-D reference
-                // writes its sheet names), so what is kept is charged to the
-                // workbook's budget as it is kept, not only when the model
-                // is built.
-                *budget = budget.checked_sub(formula.len() + 16).ok_or_else(|| {
-                    crate::rejection::resource("XLS formula text retention budget exceeded")
-                })?;
                 output.insert(cell, formula);
             }
             Err(error)
@@ -171,13 +161,7 @@ mod tests {
             (0x0006, table_anchor.as_slice()),
             (0x0236, table.as_slice()),
         ];
-        let output = project(
-            records.into_iter(),
-            &Externs::default(),
-            &mut { usize::MAX },
-            false,
-        )
-        .unwrap();
+        let output = project(records.into_iter(), &Externs::default(), false).unwrap();
         assert_eq!(output.get(&(0, 0)).map(String::as_str), Some("TODAY()"));
         assert_eq!(output.get(&(0, 1)).map(String::as_str), Some("A1+1"));
         assert!(!output.contains_key(&(0, 2)) && !output.contains_key(&(0, 3)));
@@ -186,13 +170,7 @@ mod tests {
         let unknown = formula(1, 0, &[0x42, 0x00, 0xff, 0x7f]);
         let mixed = [(0x0006u16, unknown.as_slice()), (0x0006, today.as_slice())];
         crate::rejection::take_best_effort();
-        let output = project(
-            mixed.into_iter(),
-            &Externs::default(),
-            &mut { usize::MAX },
-            true,
-        )
-        .unwrap();
+        let output = project(mixed.into_iter(), &Externs::default(), true).unwrap();
         assert_eq!(output.len(), 1);
         assert_eq!(output.get(&(0, 0)).map(String::as_str), Some("TODAY()"));
         assert_eq!(
@@ -202,19 +180,12 @@ mod tests {
                 "XLS macro sheets are not projected"
             )]
         );
-        assert!(project(
-            mixed.into_iter(),
-            &Externs::default(),
-            &mut { usize::MAX },
-            false
-        )
-        .is_err());
+        assert!(project(mixed.into_iter(), &Externs::default(), false).is_err());
         // A truncated token behind the unknown function still rejects.
         let broken = formula(1, 0, &[0x42, 0x00, 0xff, 0x7f, 0x1e]);
         assert!(project(
             [(0x0006u16, broken.as_slice())].into_iter(),
             &Externs::default(),
-            &mut { usize::MAX },
             true
         )
         .is_err());
@@ -224,7 +195,6 @@ mod tests {
         assert!(project(
             [(0x0006u16, dangling.as_slice())].into_iter(),
             &Externs::default(),
-            &mut { usize::MAX },
             true
         )
         .is_err());
@@ -237,7 +207,6 @@ mod tests {
         assert!(project(
             [(0x0006u16, array.as_slice())].into_iter(),
             &Externs::default(),
-            &mut { usize::MAX },
             true
         )
         .is_err());
@@ -246,7 +215,6 @@ mod tests {
         assert!(project(
             [(0x0006u16, extra.as_slice())].into_iter(),
             &Externs::default(),
-            &mut { usize::MAX },
             true
         )
         .is_err());
@@ -254,28 +222,8 @@ mod tests {
         assert!(project(
             [(0x0006u16, anchor.as_slice())].into_iter(),
             &Externs::default(),
-            &mut { usize::MAX },
             false
         )
         .is_err());
-    }
-
-    #[test]
-    fn kept_formula_text_is_charged_to_the_workbook_budget() {
-        let one = formula(1, 0, &[0x1e, 1, 0]);
-        let two = formula(2, 0, &[0x1e, 2, 0]);
-        let records = || [(0x0006u16, one.as_slice()), (0x0006u16, two.as_slice())].into_iter();
-        // "1" and "2", each with its 16-byte entry charge.
-        let mut budget = 34;
-        assert_eq!(
-            project(records(), &Externs::default(), &mut budget, false)
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(budget, 0);
-        let mut budget = 33;
-        let error = project(records(), &Externs::default(), &mut budget, false).unwrap_err();
-        assert!(error.contains("budget"), "{error}");
     }
 }

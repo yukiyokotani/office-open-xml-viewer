@@ -146,6 +146,8 @@ pub(in super::super) struct Externs {
     /// Each XTI (2.5.172): its SupBook index, itabFirst and itabLast. The
     /// prefix a 3-D reference writes is built when one reads it.
     xtis: Vec<(u16, u16, u16)>,
+    /// Bytes of formula text decompiled so far for this workbook.
+    text_spent: std::cell::Cell<usize>,
 }
 
 /// Sheet names held as one string and each name's end, so a list costs a
@@ -473,6 +475,7 @@ impl Externs {
                 .collect(),
             links,
             own_sheets: sheet_names,
+            text_spent: Default::default(),
         })
     }
 
@@ -902,7 +905,34 @@ fn array(extra: &[u8], used: &mut usize) -> Result<String, String> {
     Ok(text)
 }
 
+/// Decompile and charge the text to the workbook's budget: a formula's text
+/// can be far longer than its tokens (each 3-D reference writes its sheet
+/// names), and every caller (cell formulas, defined names, conditional
+/// formatting, data validation) keeps what it gets, so the text is charged
+/// here, before any caller retains it.
 fn decompile_inner(
+    rgce: &[u8],
+    extra: &[u8],
+    used: &mut usize,
+    anchor: (u16, u16),
+    externs: &Externs,
+    name: bool,
+) -> Result<String, String> {
+    let text = decompile_text(rgce, extra, used, anchor, externs, name)?;
+    let spent = externs
+        .text_spent
+        .get()
+        .checked_add(text.len())
+        .filter(|&spent| spent <= MAX_FORMULA_TEXT_BYTES)
+        .ok_or_else(|| crate::rejection::resource("XLS formula text budget exceeded"))?;
+    externs.text_spent.set(spent);
+    Ok(text)
+}
+
+/// Formula text one workbook may decompile, the model's own byte limit.
+const MAX_FORMULA_TEXT_BYTES: usize = super::super::rich::MAX_MODEL_BYTES;
+
+fn decompile_text(
     rgce: &[u8],
     extra: &[u8],
     used: &mut usize,
@@ -1405,6 +1435,19 @@ mod tests {
     }
 
     #[test]
+    fn charges_decompiled_text_to_one_workbook_budget() {
+        let externs = Externs::default();
+        // PtgInt 1 writes "1".
+        decompile(&[0x1e, 1, 0], (0, 0), &externs).unwrap();
+        decompile_cell(&[0x1e, 1, 0], &[], (0, 0), &externs).unwrap();
+        decompile_name(&[0x1e, 1, 0], &[], &externs).unwrap();
+        assert_eq!(externs.text_spent.get(), 3);
+        externs.text_spent.set(MAX_FORMULA_TEXT_BYTES);
+        let error = decompile(&[0x1e, 1, 0], (0, 0), &externs).unwrap_err();
+        assert!(error.contains("budget"), "{error}");
+    }
+
+    #[test]
     fn reads_external_sheet_names_across_continue_records() {
         // Names "Alpha" (split mid-array, resumed as UTF-16) and "Beta"
         // (starting in the second CONTINUE).
@@ -1524,6 +1567,7 @@ mod tests {
                 sheets
             },
             xtis: vec![(0, 0, 0)],
+            text_spent: Default::default(),
         };
         // 'Data'!$B$4:$I$49 through a name's PtgArea3d.
         let area = [0x3b, 0, 0, 3, 0, 48, 0, 1, 0xc0, 8, 0xc0];
