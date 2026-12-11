@@ -39,6 +39,23 @@ describe('buildSegments UAX #14 LB28 boundary glue', () => {
       .toEqual([undefined, true]);
   });
 
+  // UAX #14 LB19a and LB22: seams at a quotation mark or before an ellipsis.
+  it.each([
+    ['AL × QU', 'a', '\u201d'],
+    ['QU × AL', '\u201d', 'a'],
+    ['QU × OP', '\u201d', '['],
+    ['QU (apostrophe) × AL', '\u2019', 'a'],
+    ['AL × IN', 'a', '\u2026'],
+  ])('marks the following segment joinPrev for %s', (_label, prev, next) => {
+    expect(textSegments([textRun(prev), textRun(next, true)]).map((seg) => seg.joinPrev))
+      .toEqual([undefined, true]);
+  });
+
+  it('leaves a quotation mark beside CJK text to the kinsoku path', () => {
+    expect(textSegments([textRun('\u201d'), textRun('漢', true)]).every((seg) => seg.joinPrev === undefined))
+      .toBe(true);
+  });
+
   it.each([
     ['trailing whitespace', [textRun('< '), textRun('a')]],
     ['leading whitespace', [textRun('<'), textRun(' a')]],

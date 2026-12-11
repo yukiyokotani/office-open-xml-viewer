@@ -3,6 +3,7 @@ import {
   LINE_BREAK_UNICODE_VERSION,
   isEastAsianFWH,
   isUax14NoBreakPair,
+  isUax14QuotationOrInseparableNoBreakPair,
   lineBreakClass,
 } from './line-break.js';
 
@@ -208,5 +209,33 @@ describe('isUax14NoBreakPair', () => {
     ['QU × AL', 0x0022, AL],
   ])('returns false for deferred/excluded %s', (_label, prev, next) => {
     expect(isUax14NoBreakPair(prev as number, next as number)).toBe(false);
+  });
+});
+
+describe('isUax14QuotationOrInseparableNoBreakPair', () => {
+  it.each([
+    ['AL × QU (right double quote)', 0x0061, 0x201d],
+    ['QU × AL', 0x201d, 0x0061],
+    ['QU × OP', 0x201d, 0x005b],
+    ['QU (apostrophe) × AL', 0x2019, 0x0061],
+    ['QU × QU', 0x201c, 0x2019],
+    ['AL × IN', 0x0061, 0x2026],
+    ['IN × IN', 0x2026, 0x2026],
+    ['QU × IN', 0x201c, 0x2026],
+    ['HY × QU', 0x002d, 0x201d],
+  ])('joins %s', (_label, prev, next) => {
+    expect(isUax14QuotationOrInseparableNoBreakPair(prev, next)).toBe(true);
+  });
+
+  it.each([
+    ['IN × AL', 0x2026, 0x0061],
+    ['ID × QU', 0x4e00, 0x201d],
+    ['QU × ID', 0x201c, 0x4e00],
+    ['Hangul × QU', 0xac00, 0x201d],
+    ['SP × QU', 0x0020, 0x201c],
+    ['ZW × IN', 0x200b, 0x2026],
+    ['AL × AL', 0x0061, 0x0062],
+  ])('does not prove %s', (_label, prev, next) => {
+    expect(isUax14QuotationOrInseparableNoBreakPair(prev, next)).toBe(false);
   });
 });

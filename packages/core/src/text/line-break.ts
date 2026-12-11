@@ -99,3 +99,25 @@ export function isUax14NoBreakPair(prevCp: number, nextCp: number): boolean {
 
   return false;
 }
+
+/**
+ * UAX #14 LB19a and LB22 for one directly adjacent pair, outside East Asian
+ * context. One-way like {@link isUax14NoBreakPair}: `false` is "not proved".
+ *
+ * - LB19a `[^$EastAsian] × QU`, `QU × [^$EastAsian]` — no break before or
+ *   after a quotation mark whose other side is not East_Asian_Width F/W/H.
+ * - LB22  `× IN` — no break before an inseparable character such as U+2026.
+ *
+ * Mandatory breaks, spaces and ZWSP (LB4 to LB8, LB18) come earlier in the
+ * chain, so a pair whose left side is one of them proves nothing.
+ */
+export function isUax14QuotationOrInseparableNoBreakPair(prevCp: number, nextCp: number): boolean {
+  const prev = lineBreakClass(prevCp);
+  if (prev === 'BK' || prev === 'CR' || prev === 'LF' || prev === 'NL' || prev === 'ZW' || prev === 'SP') {
+    return false;
+  }
+  const next = lineBreakClass(nextCp);
+  if (next === 'IN') return true;
+  if (next === 'QU' && !isEastAsianFWH(prevCp)) return true;
+  return prev === 'QU' && !isEastAsianFWH(nextCp);
+}
