@@ -4577,6 +4577,7 @@ function* paginateBodyPassSteps(
               keepNext: block.keepNext,
               markReservePt,
               pageBottomIsUnreserved,
+              pageBottomIsFootnoteFree: state.footnoteReservePt === 0,
               physicalRegionBottomIsActive,
               hasFollowingInk: hasFollowingInkContent(input, entryIndex + 1),
               followsNextPageSectionBoundary,
