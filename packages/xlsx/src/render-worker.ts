@@ -650,6 +650,10 @@ self.onmessage = (event: MessageEvent): Promise<unknown> => {
         // Rejects SVG decodes the old document still awaits; a late reply
         // finds no waiter and its bitmap is closed (decode ids never repeat).
         svgDecodeClient.dispose();
+        // Rendering binds this document's font session to the module-level
+        // image getter; the next owner must not inherit it.
+        bindMetafileFontFamilies(getImage, undefined);
+        bindMetafileFontDemand(getImage, undefined);
         await worksheetPull.reset();
         try { fontSources?.release(); } catch {}
         await fontsLoaded.catch(() => undefined);

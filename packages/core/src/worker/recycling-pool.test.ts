@@ -204,6 +204,29 @@ describe('WorkerRecyclingPool', () => {
     expect(workerRecyclingPool('test:forget', make)).not.toBe(pool);
   });
 
+  it('forgets a registered pool whose worker failed to start', async () => {
+    const make = (): FakeWorker => { throw new Error('no worker'); };
+    const pool = workerRecyclingPool('test:throws', make);
+    await expect(pool.acquire()).rejects.toThrow('no worker');
+    expect(workerRecyclingPool('test:throws', make)).not.toBe(pool);
+  });
+
+  it('keeps a pool registered while an acquisition waits on a failing reset', async () => {
+    const make = () => new FakeWorker();
+    const pool = workerRecyclingPool('test:waiting', make);
+    const first = await pool.acquire();
+    first.markLoaded();
+    first.release(4);
+    const pending = pool.acquire();
+    first.worker.answerRecycle(false);
+    const second = await pending;
+    expect(workerRecyclingPool('test:waiting', make)).toBe(pool);
+    second.markLoaded();
+    second.release(2);
+    second.worker.answerRecycle(true);
+    expect((await workerRecyclingPool('test:waiting', make).acquire()).worker).toBe(second.worker);
+  });
+
   it('waits for a pending reset rather than start a worker', async () => {
     const { pool, created } = newPool();
     const first = await pool.acquire();

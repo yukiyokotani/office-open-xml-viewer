@@ -216,6 +216,8 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
   private readonly recycling = new Set<Promise<void>>();
   /** Leases not yet released. */
   private leased = 0;
+  /** Acquisitions not yet settled (waiting on a reset, or starting a worker). */
+  private acquiring = 0;
 
   constructor(
     private readonly create: () => W,
@@ -226,12 +228,25 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
 
   /** Forget this pool in the registry once nothing refers to its workers. */
   checkEmpty(): void {
-    if (this.leased > 0 || this.recycling.size > 0) return;
+    if (this.leased > 0 || this.acquiring > 0 || this.recycling.size > 0) return;
     if (idleWorkers.some((entry) => entry.pool === (this as WorkerRecyclingPool<WorkerLike>))) return;
     this.onEmpty();
   }
 
   async acquire(): Promise<WorkerLease<W>> {
+    // While an acquisition is pending the pool stays registered, so a reset
+    // finishing meanwhile cannot drop it and strand the worker it then keeps
+    // idle; a worker constructor that throws still lets the pool be forgotten.
+    this.acquiring += 1;
+    try {
+      return await this.acquireNow();
+    } finally {
+      this.acquiring -= 1;
+      this.checkEmpty();
+    }
+  }
+
+  private async acquireNow(): Promise<WorkerLease<W>> {
     let idle = this.takeIdle();
     if (!idle && this.recycling.size > 0) {
       // A reset takes milliseconds; starting a worker takes far longer.
