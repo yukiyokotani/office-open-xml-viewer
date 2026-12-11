@@ -300,6 +300,10 @@ pub(super) fn project(
                     let (_, fc, piece) = story
                         .position(cp)
                         .ok_or_else(|| unsupported("Word line break outside piece table"))?;
+                    // MS-DOC 2.6.1 sprmCLbcCRJ makes the break clear floating
+                    // objects (ECMA-376 17.3.3.1 br@clear). The DOCX model's
+                    // line break has no clear, as a DOCX one reads: the line
+                    // still breaks here, without moving below the objects.
                     if formatting.direct_line_break_clears(
                         style,
                         table_style,
@@ -307,7 +311,10 @@ pub(super) fn project(
                         piece.prm,
                         &story.prcs,
                     )? {
-                        formatting.unsupported_character_properties = true;
+                        crate::rejection::approximated(
+                            "Word line break that clears floating objects shown as a plain line break",
+                            (),
+                        );
                     }
                     budget.push(
                         &mut paragraph.runs,
