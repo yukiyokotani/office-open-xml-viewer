@@ -200,24 +200,35 @@ function fixedWidths(
     // autofit and absent tblLayout.
     // A zero track inside a span whose cell states a width is sized by that
     // cell (the span's width sits on its other tracks), not unsized.
-    const unsized = widths.map(() => false);
-    const sizedBySpan = widths.map(() => false);
+    // Spans are marked at their ends and summed once over the grid.
+    const unpreferred = new Int32Array(widths.length + 1);
+    const preferred = new Int32Array(widths.length + 1);
     if (widths.some((width) => width <= EPSILON_PT)) {
       for (const row of input.rows) {
         for (const cell of row.cells) {
+          const start = Math.max(0, cell.columnStart);
           const end = Math.min(widths.length, cell.columnStart + Math.max(1, cell.columnSpan));
-          for (let column = Math.max(0, cell.columnStart); column < end; column += 1) {
-            if (widths[column]! > EPSILON_PT) continue;
-            if (cell.preferredWidth) sizedBySpan[column] = true; else unsized[column] = true;
-          }
+          if (start >= end) continue;
+          const marks = cell.preferredWidth ? preferred : unpreferred;
+          marks[start]! += 1;
+          marks[end]! -= 1;
         }
       }
     }
-    const count = unsized.reduce((sum, open, column) => sum + (open && !sizedBySpan[column] ? 1 : 0), 0);
+    let open = 0;
+    let sized = 0;
+    let count = 0;
+    const unsized = widths.map((width, column) => {
+      open += unpreferred[column]!;
+      sized += preferred[column]!;
+      const track = width <= EPSILON_PT && open > 0 && sized === 0;
+      if (track) count += 1;
+      return track;
+    });
     if (count > 0) {
       if (outcome) outcome.remainderApplied = true;
       const share = (targetPt - totalPt) / count;
-      return widths.map((width, column) => (unsized[column] && !sizedBySpan[column] ? share : width));
+      return widths.map((width, column) => (unsized[column] ? share : width));
     }
   }
   if (targetPt !== null && targetPt >= 0 && totalPt > EPSILON_PT) {

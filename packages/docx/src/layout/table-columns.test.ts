@@ -155,6 +155,13 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
     // Several unsized tracks share the remainder equally.
     expect(solve([{ before: null, after: null, cells: [cell(0, 0.25), cell(1, null), cell(2, null)] }], [0, 0, 0]))
       .toEqual([117, 175.5, 175.5]);
+    // AutoFit and an omitted tblLayout (resolved as autofit) give the same split.
+    const content = { minContentWidthPt: 20, maxContentWidthPt: 400 };
+    const autoRow = (...cells: ReturnType<typeof cell>[]) => ({ before: null, after: null, cells: cells.map((c) => ({ ...c, ...content })) });
+    expect(resolveTableColumnWidths(input({
+      layout: 'autofit', availableWidthPt: 468, gridWidthsPt: [0, 0], tablePreferredWidthPt: 468,
+      rows: [autoRow(cell(0, null, 2)), autoRow(cell(0, 0.25), cell(1, null))],
+    }))).toEqual([117, 351]);
     // A zero track inside a span that states a width is not unsized.
     expect(solve([{ before: null, after: null, cells: [cell(0, 0.25, 2), cell(2, 0.25)] }], [0, 0, 0]))
       .toEqual([0, 234, 234]);
