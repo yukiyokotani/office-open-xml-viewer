@@ -677,12 +677,15 @@ impl Leaf {
                     }
                     margins[usize::from(id - 0x81)] = value;
                 }
-                // WrapText (2.3.21.6): square or none.
+                // WrapText (2.3.21.6, MSOWRAPMODE 2.4.3): msowrapByPoints is
+                // equivalent to msowrapSquare; msowrapTopBottom and
+                // msowrapThrough are undefined and MUST be ignored, which
+                // leaves the msowrapSquare default.
                 0x0085 => {
                     wrap = match value {
-                        0 => "square",
+                        0 | 1 | 3 | 4 => "square",
                         2 => "none",
-                        _ => return Err(unsupported("XLS text wrapping mode is not projected")),
+                        _ => return Err(unsupported("invalid XLS text wrapping mode")),
                     }
                 }
                 // anchorText (2.3.21.8, used by Excel <52>): top, middle or

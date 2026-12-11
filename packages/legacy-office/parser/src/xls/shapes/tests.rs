@@ -167,6 +167,26 @@ const RECTANGLE: [(u16, u32); 6] = [
 ];
 
 #[test]
+fn every_defined_wrap_mode_projects_square_or_none() {
+    let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
+    for (mode, expected) in [
+        (0, "square"),
+        (1, "square"),
+        (2, "none"),
+        (3, "square"),
+        (4, "square"),
+    ] {
+        let mut properties = RECTANGLE.to_vec();
+        properties.push((0x0085, mode));
+        let shape = source(&owned, 1, &properties);
+        let info = project(&owned, &excel_defaults(), &shape, 0xa40)
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.text.unwrap().wrap, expected, "mode {mode}");
+    }
+}
+
+#[test]
 fn rectangle_and_text_match_excels_xlsx_counterpart() {
     let owned = workbook(0x0224, &compressed("2018"), 4, &[(0, 0)]);
     let shape = source(&owned, 1, &RECTANGLE);
@@ -396,7 +416,7 @@ fn shape_facts_without_a_projection_still_reject() {
         0xa00,
         "non-solid XLS shape lines",
     );
-    reject(&[(0x0085, 1)], 1, 0xa00, "wrapping");
+    reject(&[(0x0085, 5)], 1, 0xa00, "invalid XLS text wrapping");
     // Rotated fonts.
     reject(&[(0x0089, 1)], 1, 0xa00, "property 0x0089");
     reject(&[(0x0087, 0)], 1, 0xa00, "disagrees");
