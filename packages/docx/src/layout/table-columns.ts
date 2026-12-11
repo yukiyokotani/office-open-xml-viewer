@@ -1154,22 +1154,24 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
 
   const contentResolved = contentResolutionWidthsPt(input, columnCount);
   if (contentResolved) return Object.freeze(contentResolved);
-  const fitted = autoFitFromGrid(input, columnCount, [...widths]);
+  // The remainder given to unsized tracks is only a starting grid here. It is
+  // measured for a grid without any width (the scaled grid stays otherwise),
+  // and it must not cost a cell its content minimum or a noWrap cell its dxa
+  // width (§17.4.29) where the scaled grid kept them.
+  const scaled = fixedWidths(input, columnCount, false);
+  const remainderApplied = scaled.some((width, column) => Math.abs(width - widths[column]!) > EPSILON_PT);
+  if (!remainderApplied) return Object.freeze(autoFitFromGrid(input, columnCount, widths));
+  const previous = autoFitFromGrid(input, columnCount, scaled);
+  if (input.gridWidthsPt.some((width) => finiteNonNegative(width) > EPSILON_PT)) return Object.freeze(previous);
+  const fitted = autoFitFromGrid(input, columnCount, widths);
   const cells = input.rows.flatMap((row) => row.cells);
-  const short = (resolved: readonly number[]): boolean => cells.some((cell) => (
-    spanSum(resolved, cell.columnStart, cell.columnSpan) < finiteNonNegative(cell.minContentWidthPt) - EPSILON_PT
-  ));
-  if (short(fitted)) {
-    // The remainder given to unsized tracks is a starting grid here, and a
-    // cell spanning them can end below its content minimum where the scaled
-    // grid did not. Keep the scaled grid's result in that case.
-    const scaled = fixedWidths(input, columnCount, false);
-    if (scaled.some((width, column) => Math.abs(width - widths[column]!) > EPSILON_PT)) {
-      const previous = autoFitFromGrid(input, columnCount, scaled);
-      if (!short(previous)) return Object.freeze(previous);
-    }
-  }
-  return Object.freeze(fitted);
+  const shortfalls = (resolved: readonly number[]): number => cells.reduce((count, cell) => {
+    const spanPt = spanSum(resolved, cell.columnStart, cell.columnSpan);
+    const protectedPt = cell.noWrap === true && cell.preferredWidth?.kind === 'dxa'
+      ? finiteNonNegative(cell.preferredWidth.value) : 0;
+    return count + (spanPt < Math.max(finiteNonNegative(cell.minContentWidthPt), protectedPt) - EPSILON_PT ? 1 : 0);
+  }, 0);
+  return Object.freeze(shortfalls(fitted) > shortfalls(previous) ? previous : fitted);
 }
 
 /** AutoFit from a starting grid: content bounds, then the available width. */

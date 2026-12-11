@@ -178,6 +178,24 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
     expect(widths[0]! + widths[1]! + widths[2]!).toBeGreaterThanOrEqual(170 - 1e-6);
   });
 
+  it('leaves AutoFit on the scaled grid when the grid carries a width', () => {
+    const cell = (columnStart: number, columnSpan: number, min: number, max: number, noWrapDxa?: number) => ({
+      columnStart, columnSpan, minContentWidthPt: min, maxContentWidthPt: max,
+      preferredWidth: noWrapDxa === undefined ? null : { kind: 'dxa' as const, value: noWrapDxa },
+      ...(noWrapDxa === undefined ? {} : { noWrap: true }),
+    });
+    const row = (...cells: ReturnType<typeof cell>[]) => ({ before: null, after: null, cells });
+    const widths = resolveTableColumnWidths(input({
+      layout: 'autofit', availableWidthPt: 200, tablePreferredWidthPt: 200, gridWidthsPt: [40, 0, 0],
+      rows: [
+        row(cell(0, 1, 1, 1), cell(1, 1, 10, 10), cell(2, 1, 40, 60)),
+        row(cell(0, 2, 40, 40), cell(2, 1, 40, 40, 60)),
+        row(cell(0, 1, 120, 120), cell(1, 2, 80, 80, 70)),
+      ],
+    }));
+    [120, 10, 70].forEach((expected, column) => expect(widths[column]).toBeCloseTo(expected, 8));
+  });
+
   it('uses tcW even when a preferred table width exists', () => {
     expect(resolveTableColumnWidths(input({
       gridWidthsPt: [70, 30],
