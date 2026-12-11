@@ -1,7 +1,7 @@
 //! Direct-model projection of already validated floating pictures and
 //! drawing shapes of the main and header documents.
 
-use super::{shape, unsupported, Content, Part, ResolvedDrawing, Store};
+use super::{shape, unsupported, Content, Part, ResolvedDrawing, Store, WrapPolygon};
 use crate::doc::pictures::DirectPictureResource;
 use docx_model::{
     AnchorAcquisitionWire, AnchorAxisChoiceWire, AnchorAxisWire, AnchorBehaviorWire,
@@ -83,6 +83,37 @@ fn implicit_wrap_polygon() -> AnchorPolygonWire {
             .map(|(x, y)| AnchorPointWire {
                 x: Some(x),
                 y: Some(y),
+                raw_x: None,
+                raw_y: None,
+            })
+            .collect(),
+        invalid_point_count: 0,
+    }
+}
+
+/// An authored contour (MS-ODRAW 2.3.4.8) rescaled from the shape's
+/// geoLeft..geoRight / geoTop..geoBottom space to the fixed 21600 by 21600
+/// space of wp:wrapPolygon (ECMA-376 20.4.2.16), whose points likewise span
+/// the drawing's extent. Vertices outside the space are kept as authored.
+fn authored_wrap_polygon(polygon: &WrapPolygon) -> AnchorPolygonWire {
+    let [left, top, right, bottom] = polygon.space.map(i64::from);
+    let scale = |value: i32, origin: i64, size: i64| {
+        let scaled = (i64::from(value) - origin) * 21600;
+        // Round half away from zero; size is positive.
+        (scaled + scaled.signum() * size / 2) / size
+    };
+    AnchorPolygonWire {
+        edited: true,
+        coordinate_space: AnchorPolygonSpaceWire {
+            width: 21600,
+            height: 21600,
+        },
+        points: polygon
+            .points
+            .iter()
+            .map(|&[x, y]| AnchorPointWire {
+                x: Some(scale(x, left, right - left)),
+                y: Some(scale(y, top, bottom - top)),
                 raw_x: None,
                 raw_y: None,
             })
@@ -590,7 +621,11 @@ fn acquisition(
             }
             .into()],
             side: has_wrap_side(f.wrapping).then(|| f.side.into()),
-            polygon: matches!(f.wrapping, 4 | 5).then(implicit_wrap_polygon),
+            polygon: matches!(f.wrapping, 4 | 5).then(|| {
+                f.wrap_polygon
+                    .as_ref()
+                    .map_or_else(implicit_wrap_polygon, authored_wrap_polygon)
+            }),
             ..AnchorWrapWire::default()
         },
         behavior: AnchorBehaviorWire {

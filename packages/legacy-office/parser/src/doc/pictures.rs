@@ -407,8 +407,14 @@ pub(super) struct Options {
     pub rotation: i64,
     pseudo_inline: bool,
     /// MS-ODRAW 2.3.4.7 pWrapPolygonVertices (0x0383) is present: the
-    /// authored tight/through contour, which the direct model does not read.
+    /// authored tight/through contour.
     pub authored_wrap_contour: bool,
+    /// Where the last applied record placed the contour's complex data
+    /// (2.3.4.8) in its payload: `Some(None)` for a property without one.
+    /// The caller borrows those bytes; nothing is copied.
+    pub last_wrap_vertices: Option<Option<std::ops::Range<usize>>>,
+    /// geoLeft, geoTop, geoRight and geoBottom (2.3.6.1-4), as authored.
+    pub geo: [Option<i32>; 4],
 }
 impl Options {
     fn apply(&mut self, record: Record<'_>, budget: &mut usize) -> Result<(), String> {
@@ -426,6 +432,7 @@ impl Options {
         if record.version != 3 {
             return Err(unsupported("invalid Word picture option version"));
         }
+        self.last_wrap_vertices = None;
         let count = usize::from(record.instance);
         *budget = budget
             .checked_sub(count)
@@ -458,13 +465,18 @@ impl Options {
             }
             if id == 0x383 {
                 self.authored_wrap_contour = true;
+                self.last_wrap_vertices = Some(None);
             }
             if key & 0x8000 != 0 {
+                let start = complex_end;
                 complex_end = complex_end
                     .checked_add(value as usize)
                     .ok_or_else(|| unsupported("Word picture complex option overflow"))?;
                 if complex_end > record.payload.len() {
                     return Err(unsupported("truncated Word picture complex option"));
+                }
+                if id == 0x383 {
+                    self.last_wrap_vertices = Some(Some(start..complex_end));
                 }
                 continue;
             }
@@ -477,6 +489,7 @@ impl Options {
                     self.crop[usize::from(id - 0x100)] = percent;
                 }
                 4 => self.rotation = i64::from(value as i32) * 60000 / 65536,
+                0x140..=0x143 => self.geo[usize::from(id - 0x140)] = Some(value as i32),
                 0x53f if value & 0x0001_0001 == 0x0001_0001 => self.pseudo_inline = true,
                 _ => {}
             }

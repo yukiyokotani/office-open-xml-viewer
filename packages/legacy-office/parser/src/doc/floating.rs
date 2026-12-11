@@ -373,6 +373,7 @@ impl<'a> Store<'a> {
             return self.resolve_group(part, anchor, order, shape);
         }
         let mut picture = PictureOptions::default();
+        let mut contour_vertices = None;
         let mut placement = Placement::default();
         let mut flags = None;
         let mut kind = None;
@@ -388,6 +389,9 @@ impl<'a> Store<'a> {
                 }
                 0xf00b | 0xf122 => {
                     picture.apply_indexed(property, &mut self.budget)?;
+                    if let Some(range) = picture.last_wrap_vertices.take() {
+                        contour_vertices = range.map(|range| &property.payload[range]);
+                    }
                     placement.apply(property, &mut self.budget)?;
                 }
                 0xf005 => nested_solver = true,
@@ -493,6 +497,18 @@ impl<'a> Store<'a> {
             return Ok(Some(drawing));
         }
         let align = direct_alignment(anchor, &placement);
+        // An authored tight/through contour is projected as the drawing's
+        // wrap polygon; one this reader does not decode keeps the gate. The
+        // implicit full-envelope contour stands only for an absent one.
+        let wrap_polygon = if matches!(anchor.wrapping, 4 | 5) && picture.authored_wrap_contour {
+            ContourOptions {
+                vertices: contour_vertices,
+                space: picture.geo,
+            }
+            .polygon(&mut self.budget)?
+        } else {
+            None
+        };
         if kind != Some(75)
             // MS-ODRAW 2.2.40 identifies fOleShape (0x10) as shape
             // metadata, not permission to execute or inspect an OLE payload.
@@ -501,9 +517,9 @@ impl<'a> Store<'a> {
             || flags & 0x10f != 0
             || placement.hidden
             || placement.script
-            // An authored tight/through contour is not read; the implicit
-            // full-envelope contour stands only for an absent one.
-            || (matches!(anchor.wrapping, 4 | 5) && picture.authored_wrap_contour)
+            || (matches!(anchor.wrapping, 4 | 5)
+                && picture.authored_wrap_contour
+                && wrap_polygon.is_none())
         {
             self.omitted = true;
             return Ok(None);
@@ -544,6 +560,7 @@ impl<'a> Store<'a> {
         );
         let extent = [frame[2].round() as i64, frame[3].round() as i64];
         let mut drawing = self.finish(anchor, &placement, order, extent, flags, align, content)?;
+        drawing.wrap_polygon = wrap_polygon;
         drawing.x_emu += frame[0].round() as i64;
         drawing.y_emu += frame[1].round() as i64;
         // A whole number of turns is +0.0, as before.
@@ -636,6 +653,7 @@ impl<'a> Store<'a> {
             overlap: placement.overlap,
             z_order: placement.z_order.unwrap_or(order),
             occurrence: self.occurrences,
+            wrap_polygon: None,
         })
     }
 }
@@ -676,6 +694,94 @@ struct ResolvedDrawing {
     overlap: bool,
     z_order: u32,
     occurrence: u32,
+    /// The authored tight/through contour of a picture (MS-ODRAW 2.3.4.7),
+    /// in its shape coordinate space; `None` keeps the implicit envelope.
+    wrap_polygon: Option<WrapPolygon>,
+}
+
+/// MS-ODRAW 2.3.4.8: the POINTs of pWrapPolygonVertices_complex, in the
+/// shape coordinate space of geoLeft/geoTop/geoRight/geoBottom (2.3.6.1-4).
+#[derive(Clone)]
+struct WrapPolygon {
+    space: [i32; 4],
+    points: Vec<[i32; 2]>,
+}
+
+/// Contour facts read from a picture's options (pictures::Options).
+struct ContourOptions<'a> {
+    /// The pWrapPolygonVertices_complex array, when one is present.
+    vertices: Option<&'a [u8]>,
+    /// geoLeft, geoTop, geoRight and geoBottom, as authored.
+    space: [Option<i32>; 4],
+}
+
+/// Wrap polygon vertex budget, the same library resource limit the DOCX
+/// parser applies to wp:wrapPolygon (MAX_WRAP_POLYGON_POINTS): the wrap
+/// compiler's work grows with the square of the vertex count. A longer
+/// contour wraps around its own bounding rectangle, as there.
+const MAX_WRAP_POLYGON_POINTS: usize = 256;
+
+impl ContourOptions<'_> {
+    /// The authored contour, or `None` for one this reader does not decode,
+    /// which keeps the picture omitted as before: MS-ODRAW 2.2.51's compact
+    /// 0xFFF0 POINTs, as in custom geometry, are not guessed, and an array
+    /// whose size disagrees with its header (including the header-exclusive
+    /// size some writers store) is not reinterpreted. An empty or inverted
+    /// coordinate space has no contour.
+    /// Decoding charges one unit of the OfficeArt work budget per vertex.
+    fn polygon(&self, budget: &mut usize) -> Result<Option<WrapPolygon>, String> {
+        let Some(header) = self.vertices.and_then(|bytes| bytes.get(..6)) else {
+            return Ok(None);
+        };
+        let bytes = self.vertices.unwrap_or_default();
+        let count = usize::from(u16::from_le_bytes([header[0], header[1]]));
+        let allocated = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        let size = u16::from_le_bytes([header[4], header[5]]);
+        if size != 8 || allocated < count || bytes.len() != 6 + count * 8 {
+            return Ok(None);
+        }
+        let [left, top, right, bottom] = [
+            self.space[0].unwrap_or(0),
+            self.space[1].unwrap_or(0),
+            self.space[2].unwrap_or(21600),
+            self.space[3].unwrap_or(21600),
+        ];
+        // A contour needs three vertices to enclose anything.
+        if right <= left || bottom <= top || count < 3 {
+            return Ok(None);
+        }
+        // A header shared by several sections decodes once per projection.
+        *budget = budget
+            .checked_sub(count)
+            .ok_or_else(|| crate::rejection::resource("Word wrap polygon budget exceeded"))?;
+        let vertices = bytes[6..].as_chunks::<8>().0.iter().map(|point| {
+            [
+                i32::from_le_bytes(point[..4].try_into().expect("four bytes")),
+                i32::from_le_bytes(point[4..].try_into().expect("four bytes")),
+            ]
+        });
+        let points = if count > MAX_WRAP_POLYGON_POINTS {
+            let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+            for point in vertices {
+                for axis in 0..2 {
+                    low[axis] = low[axis].min(point[axis]);
+                    high[axis] = high[axis].max(point[axis]);
+                }
+            }
+            vec![
+                [low[0], low[1]],
+                [low[0], high[1]],
+                [high[0], high[1]],
+                [high[0], low[1]],
+            ]
+        } else {
+            vertices.collect()
+        };
+        Ok(Some(WrapPolygon {
+            space: [left, top, right, bottom],
+            points,
+        }))
+    }
 }
 
 /// The unrotated frame and the DrawingML rotation (degrees, clockwise, in
@@ -1547,6 +1653,18 @@ mod tests {
         blip: Vec<u8>,
         kind: u8,
     ) -> (Vec<u8>, Vec<u8>) {
+        drawing_with_complex(shape_flags, group_flags, options, &[], blip, kind)
+    }
+    /// `complex` is the primary options' complex data, following the
+    /// fixed entries in property order.
+    fn drawing_with_complex(
+        shape_flags: u32,
+        group_flags: u32,
+        options: &[(u16, u32)],
+        complex: &[u8],
+        blip: Vec<u8>,
+        kind: u8,
+    ) -> (Vec<u8>, Vec<u8>) {
         let (mut word, mut table) = input((1 << 1) | (1 << 3) | (2 << 5));
         word.resize(1024, 0);
         word.extend(&blip);
@@ -1576,6 +1694,7 @@ mod tests {
             props.extend(key.to_le_bytes());
             props.extend(value.to_le_bytes());
         }
+        props.extend(complex);
         let shape = record(
             0xf004,
             15,
@@ -2052,9 +2171,127 @@ mod tests {
     }
 
     #[test]
-    fn authored_wrap_contour_keeps_tight_and_through_pictures_gated() {
-        // MS-ODRAW 2.3.4.7 pWrapPolygonVertices is not read: only an absent
-        // contour takes the implicit full envelope.
+    fn authored_wrap_contour_becomes_the_wrap_polygon() {
+        let png = || {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            png.extend(2u32.to_be_bytes());
+            png.extend(3u32.to_be_bytes());
+            png.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+            record(0xf01e, 0x6e0 << 4, &[vec![0; 17], png].concat())
+        };
+        let points = |size: u16, points: &[[i32; 2]]| {
+            let mut bytes = [
+                (points.len() as u16).to_le_bytes(),
+                (points.len() as u16).to_le_bytes(),
+                size.to_le_bytes(),
+            ]
+            .concat();
+            for [x, y] in points {
+                bytes.extend(x.to_le_bytes());
+                bytes.extend(y.to_le_bytes());
+            }
+            bytes
+        };
+        let project = |options: &[(u16, u32)], complex: &[u8]| {
+            let (word, mut table) = drawing_with_complex(0xa00, 0, options, complex, png(), 6);
+            let flags = (1u16 << 1) | (1 << 3) | (4 << 5);
+            table[28..30].copy_from_slice(&flags.to_le_bytes());
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            let picture = store.direct_picture(12, &mut usize::MAX.clone()).unwrap();
+            let polygon = picture.map(|picture| {
+                let wrap = picture.image.anchor_acquisition.unwrap().wrap;
+                let polygon = wrap.polygon.unwrap();
+                assert!(polygon.edited);
+                assert_eq!(
+                    (
+                        polygon.coordinate_space.width,
+                        polygon.coordinate_space.height
+                    ),
+                    (21600, 21600)
+                );
+                polygon
+                    .points
+                    .iter()
+                    .map(|point| (point.x.unwrap(), point.y.unwrap()))
+                    .collect::<Vec<_>>()
+            });
+            (polygon, store.omitted)
+        };
+        let contour = points(8, &[[-10, 0], [0, 200], [100, 200], [100, 0], [-10, 0]]);
+        // MS-ODRAW 2.3.4.8: the vertices are in the default 21600 space.
+        let (polygon, omitted) = project(&[(0xc383, contour.len() as u32)], &contour);
+        assert_eq!(
+            polygon.unwrap(),
+            [(-10, 0), (0, 200), (100, 200), (100, 0), (-10, 0)]
+        );
+        assert!(!omitted);
+        // An authored geoRight/geoBottom space (2.3.6.3-4) is rescaled.
+        let (polygon, _) = project(
+            &[(0x142, 200), (0x143, 400), (0xc383, contour.len() as u32)],
+            &contour,
+        );
+        assert_eq!(
+            polygon.unwrap(),
+            [
+                (-1080, 0),
+                (0, 10800),
+                (10800, 10800),
+                (10800, 0),
+                (-1080, 0)
+            ]
+        );
+        // A nonzero geoLeft/geoTop translates as well as scales.
+        let (polygon, _) = project(
+            &[
+                (0x140, (-100i32) as u32),
+                (0x141, 100),
+                (0x142, 100),
+                (0x143, 300),
+                (0xc383, contour.len() as u32),
+            ],
+            &contour,
+        );
+        assert_eq!(
+            polygon.unwrap(),
+            [
+                (9720, -10800),
+                (10800, 10800),
+                (21600, 10800),
+                (21600, -10800),
+                (9720, -10800)
+            ]
+        );
+        // Past the vertex budget the contour wraps around its bounds.
+        let many: Vec<[i32; 2]> = (0..300).map(|i| [i, (i * 7) % 50]).collect();
+        let long = points(8, &many);
+        let (polygon, omitted) = project(&[(0xc383, long.len() as u32)], &long);
+        assert_eq!(polygon.unwrap(), [(0, 0), (0, 49), (299, 49), (299, 0)]);
+        assert!(!omitted);
+        // Compact POINTs, fewer than three vertices, an empty array or one
+        // whose size disagrees with its header are not guessed: the picture
+        // stays omitted as before.
+        let mut short = points(8, &[[0, 0], [1, 1], [2, 0]]);
+        short[0] = 4;
+        let mut compact = points(0xfff0, &[]);
+        compact[..2].copy_from_slice(&3u16.to_le_bytes());
+        compact[2..4].copy_from_slice(&3u16.to_le_bytes());
+        compact.extend([0u8; 12]);
+        for contour in [
+            compact,
+            points(8, &[[0, 0], [1, 1]]),
+            points(8, &[]),
+            short,
+            Vec::new(),
+        ] {
+            let (polygon, omitted) = project(&[(0xc383, contour.len() as u32)], &contour);
+            assert!(polygon.is_none() && omitted, "{contour:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_authored_wrap_contour_keeps_tight_and_through_pictures_gated() {
+        // A pWrapPolygonVertices without data has no contour to project:
+        // only an absent property takes the implicit full envelope.
         for wrapping in [2u16, 4, 5] {
             let (word, mut table) = drawing_with_options(0xa00, 0, &[(0xc383, 0)]);
             let flags = (1 << 1) | (1 << 3) | (wrapping << 5);
