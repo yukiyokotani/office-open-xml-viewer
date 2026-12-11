@@ -134,6 +134,30 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
     }))).toEqual([40, 40]);
   });
 
+  it('gives unsized grid tracks what the preferred table width leaves', () => {
+    // Word for Windows controls: 100 % table of 468 pt, two gridCol without
+    // w:w, first cell 25 %; the second column starts 117 pt in.
+    const cell = (columnStart: number, preferred: number | null, columnSpan = 1) => ({
+      columnStart, columnSpan,
+      preferredWidth: preferred === null ? null : { kind: 'pct' as const, value: preferred },
+    });
+    const body = { before: null, after: null, cells: [cell(0, 0.25), cell(1, null)] };
+    const spanning = { before: null, after: null, cells: [cell(0, null, 2)] };
+    const solve = (rows: TableColumnLayoutInput['rows'], gridWidthsPt = [0, 0]) => resolveTableColumnWidths(input({
+      availableWidthPt: 468, gridWidthsPt, tablePreferredWidthPt: 468, rows,
+    }));
+    expect(solve([spanning, body, body])).toEqual([117, 351]);
+    expect(solve([body, body])).toEqual([117, 351]);
+    // Both cells sized, or none: as before.
+    expect(solve([{ before: null, after: null, cells: [cell(0, 0.25), cell(1, 0.75)] }])).toEqual([117, 351]);
+    expect(solve([{ before: null, after: null, cells: [cell(0, null), cell(1, null)] }])).toEqual([234, 234]);
+    // Several unsized tracks share the remainder equally.
+    expect(solve([{ before: null, after: null, cells: [cell(0, 0.25), cell(1, null), cell(2, null)] }], [0, 0, 0]))
+      .toEqual([117, 175.5, 175.5]);
+    // Sized tracks that fall short with no unsized track still scale.
+    expect(solve([body], [0, 117])).toEqual([234, 234]);
+  });
+
   it('uses tcW even when a preferred table width exists', () => {
     expect(resolveTableColumnWidths(input({
       gridWidthsPt: [70, 30],

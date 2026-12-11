@@ -184,6 +184,24 @@ function fixedWidths(input: TableColumnLayoutInput, columnCount: number): number
     // equal tracks are the only source-independent deterministic allocation.
     return widths.map(() => targetPt / widths.length);
   }
+  if (targetPt !== null && totalPt > EPSILON_PT && targetPt > totalPt + EPSILON_PT) {
+    // Tracks that hold a cell but that no tblGrid width and no cell
+    // preference sizes take what tblW leaves after the sized tracks, in equal
+    // shares as when every track is unsized. Scaling instead would hand the
+    // whole table to the sized tracks and leave these at zero. A track every
+    // row skips (gridBefore/gridAfter) holds no cell and stays as it is.
+    // Word for Windows 16.0.20625, 100 % table, two `<w:gridCol/>` without
+    // w:w, first cell 25 %: the columns are 25 % and 75 % under fixed,
+    // autofit and absent tblLayout.
+    const unsized = widths.map((width, column) => width <= EPSILON_PT && input.rows.some((row) => (
+      row.cells.some((cell) => cell.columnStart <= column && column < cell.columnStart + Math.max(1, cell.columnSpan))
+    )));
+    const count = unsized.reduce((sum, open) => sum + (open ? 1 : 0), 0);
+    if (count > 0) {
+      const share = (targetPt - totalPt) / count;
+      return widths.map((width, column) => (unsized[column] ? share : width));
+    }
+  }
   if (targetPt !== null && targetPt >= 0 && totalPt > EPSILON_PT) {
     if (input.layout === 'autofit' && targetPt < totalPt) {
       const cells = input.rows.flatMap((row) => row.cells);

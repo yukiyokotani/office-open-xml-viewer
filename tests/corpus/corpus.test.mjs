@@ -228,7 +228,7 @@ test('positions and lengths lie on the grid', async () => {
           }
           if ((el.name === 'w:cols' || el.name === 'w:col') && el.attrs.has('w:space') && !edgesW.has(a('w:space')) && !offGrid) bad('column space');
           if (el.name === 'w:col' && !edgesW.has(a('w:w'))) bad(`column width ${a('w:w')}`);
-          if (el.name === 'w:gridCol' && !edgesW.has(a('w:w'))) bad(`table column ${a('w:w')}`);
+          if (el.name === 'w:gridCol' && el.attrs.has('w:w') && !edgesW.has(a('w:w'))) bad(`table column ${a('w:w')}`);
         }
       }
       if (/slides\/slide|slidelayouts|slidemasters|drawings\/drawing/.test(name)) {
