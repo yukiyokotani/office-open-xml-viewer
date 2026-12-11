@@ -945,7 +945,10 @@ impl StyleMap {
                 {
                     normal_name_para_style_id = Some(style_id.clone());
                 }
+                // [MS-OI29500] §2.1.242: Word ignores the content of a style
+                // whose styleId is DefaultParagraphFont, its name included.
                 if normal_named_default_para_style_id.is_none()
+                    && style_id != "DefaultParagraphFont"
                     && primary_name
                         .as_deref()
                         .is_some_and(|name| name.eq_ignore_ascii_case("Normal"))
@@ -4197,6 +4200,8 @@ mod tests {
         };
         for (attrs, name, expected) in [
             (r#"w:styleId="Normal""#, "Normal", Some("Normal")),
+            (r#"w:default="1" w:styleId="Normal""#, "Normal", Some("Normal")),
+            (r#"w:styleId="DefaultParagraphFont""#, "Normal", None),
             (r#"w:styleId="Base""#, "Normal", Some("Base")),
             (r#"w:styleId="normal""#, "normal", Some("normal")),
             (r#"w:styleId="Normal""#, "Body", None),
