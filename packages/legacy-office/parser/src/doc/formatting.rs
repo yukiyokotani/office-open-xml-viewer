@@ -344,7 +344,19 @@ impl<'a> Formatting<'a> {
         if direct_properties.alignment.is_some() {
             table_alignment = false;
         }
-        if let Some(reference) = numbering::Reference::new(props.ilfo, props.ilvl)? {
+        // MS-DOC 2.4.6.3 part 1 step 3: when PlfLfo has no LFO for the iLfo,
+        // "the file is invalid and the algorithm ends", so the paragraph takes
+        // no list formatting.
+        let reference = numbering::Reference::new(props.ilfo, props.ilvl)?.filter(|reference| {
+            let listed = self.numbering.has_override(reference.index);
+            if !listed {
+                crate::rejection::ignored_value(
+                    "Word paragraph references a missing list override",
+                );
+            }
+            listed
+        });
+        if let Some(reference) = reference {
             let selected = self.numbering.resolve(reference)?;
             let level = *selected.level;
             let linked = selected.list.styles[usize::from(reference.level)];
@@ -3907,6 +3919,31 @@ mod tests {
 
     fn list_piece(ilfo: i16) -> Vec<u8> {
         [vec![0x0b, 0x46], ilfo.to_le_bytes().to_vec()].concat()
+    }
+
+    #[test]
+    fn a_list_reference_without_its_lfo_leaves_the_paragraph_unlisted() {
+        // MS-DOC 2.4.6.3 part 1 step 3: the algorithm ends with no list
+        // formatting. These tables hold no LFO at all.
+        let plain = empty().direct_paragraph(0, None, 0, 1, &[&[]]).unwrap();
+        for ilfo in [1, 5, -3] {
+            let mut formatting = empty();
+            crate::rejection::take_best_effort();
+            let listed = formatting
+                .direct_paragraph(0, None, 0, 1, &[&list_piece(ilfo)])
+                .unwrap();
+            assert!(listed.numbering.is_none(), "{ilfo}");
+            assert_eq!(
+                serde_json::to_value(listed.paragraph).unwrap(),
+                serde_json::to_value(&plain.paragraph).unwrap(),
+                "{ilfo}"
+            );
+            assert!(!formatting.unsupported_paragraph_properties);
+            assert!(crate::rejection::take_best_effort().contains(&(
+                crate::rejection::BestEffort::IgnoredValue,
+                "Word paragraph references a missing list override"
+            )));
+        }
     }
 
     #[test]
