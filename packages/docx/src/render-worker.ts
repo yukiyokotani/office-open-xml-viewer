@@ -246,593 +246,591 @@ async function dropDocument(generation: number): Promise<void> {
   dropSvgImageCache(getImage);
 }
 
-const handleMessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>) => {
-  const req = e.data;
-  if (isWorkerSvgDecodeResponse(req)) {
-    svgDecodeClient.accept(req);
-    return;
-  }
-  if (fontResolverClient.accept(req)) return;
-  if (isDocumentPullCommand(req)) {
-    try {
-      if (!fallbackPull) throw new Error('DOCX vertical fallback session is not open');
-      await fallbackPull.dispatch(req, post);
-    } catch (error) {
-      post({
-        protocol: PULL_SESSION_PROTOCOL,
-        kind: 'error',
-        sessionId: req.sessionId,
-        operationId: req.operationId,
-        generation: req.generation,
-        requestId: req.requestId,
-        error: serializeWorkerError(normalizeDocxParserError(error)),
-      });
+// A destroyed owner's worker is reset and offered to the next document of the
+// same kind (core recycling-pool.ts). The reset is the one a re-parse
+// performs, and it supersedes any parse still running for the old document.
+const activity = new WorkerActivity();
+const answerRecycle = (message: Parameters<typeof answerWorkerRecycle>[0]): Promise<void> => answerWorkerRecycle(message, {
+  hosts: [host],
+  activity,
+  reset: async () => {
+    // Rejects SVG decodes the old document still awaits; a late reply
+    // finds no waiter and its bitmap is closed (decode ids never repeat).
+    svgDecodeClient.dispose();
+    await dropDocument(++parseGeneration);
+  },
+  post: rawPost,
+});
+
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it. A recycle request is answered here; every other message runs
+// as tracked activity, which a recycle waits for.
+self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>): Promise<unknown> => {
+  if (isWorkerRecycleRequest(e.data)) return answerRecycle(e.data);
+  return activity.run(async () => {
+    const req = e.data;
+    if (isWorkerSvgDecodeResponse(req)) {
+      svgDecodeClient.accept(req);
+      return;
     }
-    return;
-  }
-  if (req.type === 'servedFaceLinesMeasured') {
-    servedFaceMeasurements.get(req.forId)?.(req.measurements);
-    servedFaceMeasurements.delete(req.forId);
-    return;
-  }
-  if (req.type === 'nativeRouteLinesMeasured') {
-    nativeRouteMeasurements.get(req.forId)?.(req.lines);
-    nativeRouteMeasurements.delete(req.forId);
-    return;
-  }
-  if (req.type === 'init') {
-    host.setWasmInput(decodeDataUrl(req.wasmUrl) ?? req.wasmUrl);
-    return;
-  }
-  const id = req.id;
-  let requestedGeneration: number | undefined;
-  let publishedPages = false;
-  try {
-    if (req.type === 'parse' ? !req.source : !sourceOwner) await host.ensureReady();
-    if (req.type !== 'parse' && (sourceOwner?.cursor() ?? host.archive)) {
-      executeArchive((retained) => retained.assert_healthy());
-    }
-    if (req.type === 'parse') {
-      requestedGeneration = ++parseGeneration;
-      await dropDocument(requestedGeneration);
-      rawParts = BoundedRawPartCache.forPackage(req.resourcePolicy.internalLimitScale);
-      const requestedRenderers = await loadWorkerRenderers(req.renderers);
-      if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-      renderers = requestedRenderers;
-      const bytes = new Uint8Array(req.data);
-      // Both sources drain the same pull/ACK state machine locally. OOXML
-      // construction/calls use host.run; a model source applies its own trap
-      // boundary. Neither route creates a monolithic model JSON value.
-      let viewDefaults: DocxModelSourceViewDefaults | undefined;
-      if (req.source) {
-        if (!req.sourceOwnerUrl) throw new TypeError('DOCX source owner URL is missing');
-        const { WorkerDocumentSourceOwner } = await import(/* @vite-ignore */ req.sourceOwnerUrl) as typeof import('./internal/worker-document-source.js');
-        sourceOwner = new WorkerDocumentSourceOwner(host);
-        viewDefaults = await sourceOwner.openModelSource(bytes, req.source, req.sourceTransfer, { resourcePolicy: req.resourcePolicy });
-        if (requestedGeneration !== parseGeneration) {
-          throw new Error('render-worker parse was superseded');
-        }
-      } else {
-        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
-        host.run(() => {
-          const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
-          host.setArchive(archive);
+    if (fontResolverClient.accept(req)) return;
+    if (isDocumentPullCommand(req)) {
+      try {
+        if (!fallbackPull) throw new Error('DOCX vertical fallback session is not open');
+        await fallbackPull.dispatch(req, post);
+      } catch (error) {
+        post({
+          protocol: PULL_SESSION_PROTOCOL,
+          kind: 'error',
+          sessionId: req.sessionId,
+          operationId: req.operationId,
+          generation: req.generation,
+          requestId: req.requestId,
+          error: serializeWorkerError(normalizeDocxParserError(error)),
         });
       }
-      documentGeneration += 1;
-      const identity = {
-        sessionId: documentGeneration,
-        operationId: documentGeneration,
-        generation: documentGeneration,
-      };
-      documentPull.open(identity, req.resourcePolicy.internalLimitScale);
-      let pulledModels: Awaited<ReturnType<typeof materializeDocumentPullOwnedModelsSession>>;
-      let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
-      try {
-        pulledModels = await materializeDocumentPullOwnedModelsSession(
-          createLocalDocumentPullTransport(documentPull),
-          identity,
-          { internalLimitScale: req.resourcePolicy.internalLimitScale, onUsage: (usage) => { resourceUsage = usage; } },
-        );
-      } finally {
-        if (requestedGeneration === parseGeneration) {
-          await documentPull.reset().catch(() => undefined);
-        }
+      return;
+    }
+    if (req.type === 'servedFaceLinesMeasured') {
+      servedFaceMeasurements.get(req.forId)?.(req.measurements);
+      servedFaceMeasurements.delete(req.forId);
+      return;
+    }
+    if (req.type === 'nativeRouteLinesMeasured') {
+      nativeRouteMeasurements.get(req.forId)?.(req.lines);
+      nativeRouteMeasurements.delete(req.forId);
+      return;
+    }
+    if (req.type === 'init') {
+      host.setWasmInput(decodeDataUrl(req.wasmUrl) ?? req.wasmUrl);
+      return;
+    }
+    const id = req.id;
+    let requestedGeneration: number | undefined;
+    let publishedPages = false;
+    try {
+      if (req.type === 'parse' ? !req.source : !sourceOwner) await host.ensureReady();
+      if (req.type !== 'parse' && (sourceOwner?.cursor() ?? host.archive)) {
+        executeArchive((retained) => retained.assert_healthy());
       }
-      if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-      // Absent authored faces (native-route-line-metrics.ts) are sized from
-      // measurements this realm must re-verify and complete with its own
-      // sentinel registrations. A realm that cannot register them would lay out
-      // differently from main mode, which can; such a document continues on
-      // the main thread instead, exactly like DOM-dependent vertical text.
-      // A realm without any FontFaceSet (a headless host) registers no font
-      // at all, embedded or local, and declines every measured line as main
-      // mode in that host does; it keeps laying out here.
-      const workerFontSet = activeFontSet();
-      let nativeSentinels = workerFontSet ? await loadNativeRouteSentinels(workerFontSet) : [];
-      if (requestedGeneration !== parseGeneration) {
-        if (nativeSentinels) releaseFontFaces(nativeSentinels);
-        throw new Error('render-worker parse was superseded');
-      }
-      // One model walk yields both capability facts; the layout source
-      // adapter below reuses them rather than walking the model again. The
-      // walk stops at the first DOM-only vertical section, which rules worker
-      // layout out whatever the languages are. A realm without sentinels
-      // falls back whatever the model says, so it walks nothing, as before
-      // languages.
-      const capabilities = nativeSentinels
-        ? documentRenderCapabilities(pulledModels.document, { stopOnVerticalLayout: true })
-        : undefined;
-      // A document naming a run language (run-language-capability.ts) is
-      // laid out here only where this realm judges its languages as the main
-      // realm would. The measuring context and oracle made here are the ones
-      // the text service uses below (one capability; its fingerprint records
-      // it). Canvas `lang` is an engine feature: where it is missing, no realm
-      // applies a tag and the document stays here. Where it exists, the
-      // sentinels must apply and graphemes segment (`available`), else the
-      // main realm may apply tags this one would withhold.
-      // Untagged documents keep the admission they had before languages.
-      let languageMeasuring: { context: OffscreenCanvasRenderingContext2D; oracle: NamedFamilyOracle } | undefined;
-      if (nativeSentinels && capabilities?.carriesRunLanguage) {
-        const context = typeof OffscreenCanvas !== 'undefined'
-          ? new OffscreenCanvas(1, 1).getContext('2d') : null;
-        const oracle = context ? createNamedFamilyOracle(context) : undefined;
-        if (!context || !oracle || ('lang' in context && !oracle.available)) {
-          releaseFontFaces(nativeSentinels);
-          nativeSentinels = null;
+      if (req.type === 'parse') {
+        requestedGeneration = ++parseGeneration;
+        await dropDocument(requestedGeneration);
+        rawParts = BoundedRawPartCache.forPackage(req.resourcePolicy.internalLimitScale);
+        const requestedRenderers = await loadWorkerRenderers(req.renderers);
+        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+        renderers = requestedRenderers;
+        const bytes = new Uint8Array(req.data);
+        // Both sources drain the same pull/ACK state machine locally. OOXML
+        // construction/calls use host.run; a model source applies its own trap
+        // boundary. Neither route creates a monolithic model JSON value.
+        let viewDefaults: DocxModelSourceViewDefaults | undefined;
+        if (req.source) {
+          if (!req.sourceOwnerUrl) throw new TypeError('DOCX source owner URL is missing');
+          const { WorkerDocumentSourceOwner } = await import(/* @vite-ignore */ req.sourceOwnerUrl) as typeof import('./internal/worker-document-source.js');
+          sourceOwner = new WorkerDocumentSourceOwner(host);
+          viewDefaults = await sourceOwner.openModelSource(bytes, req.source, req.sourceTransfer, { resourcePolicy: req.resourcePolicy });
+          if (requestedGeneration !== parseGeneration) {
+            throw new Error('render-worker parse was superseded');
+          }
         } else {
-          languageMeasuring = { context, oracle };
+          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
+          host.run(() => {
+            const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
+            host.setArchive(archive);
+          });
         }
-      }
-      if (!nativeSentinels || !capabilities || capabilities.requiresDomVerticalGlyphLayout) {
-        if (nativeSentinels) releaseFontFaces(nativeSentinels);
-        // The normalized public model deliberately omits parser-only sidecars
-        // such as unavailable-drawing geometry. Stream the untouched parser
-        // model to the main-thread normalization boundary one body block at a
-        // time, without exposing those facts through `DocxDocument.document`.
-        const fallbackArchive = new MaterializedDocumentCursorArchive(pulledModels.document);
-        fallbackPull = new DocumentPullWorker(() => fallbackArchive);
         documentGeneration += 1;
-        const fallbackIdentity = {
+        const identity = {
           sessionId: documentGeneration,
           operationId: documentGeneration,
           generation: documentGeneration,
         };
-        fallbackPull.open(fallbackIdentity, req.resourcePolicy.internalLimitScale);
-        post({
-          type: 'mainThreadVerticalFallback',
-          id,
-          ...(nativeSentinels ? {} : { reason: 'nativeRouteSentinels' as const }),
-          ...fallbackIdentity,
-          usage: resourceUsage,
-          ...(req.source ? { viewDefaults } : {}),
-        });
-        return;
-      }
-      let adapted: ReturnType<typeof layoutSourceModelAdapterFromOwnedModel>;
-      let nativeRouteRequests: ReturnType<typeof nativeRouteLineRequests>;
-      let fontSources: readonly FontSourceDescriptor[];
-      try {
-        // Descriptors crossed the realm boundary: validate them as strictly as
-        // the factories did (TypeError / font-source-limit reject the load).
-        fontSources = req.fonts === undefined ? [] : assertFontSourceDescriptors(req.fonts);
-        adapted = layoutSourceModelAdapterFromOwnedModel(
-          pulledModels.document,
-          pulledModels.ownedLayoutDocument,
-          capabilities,
-        );
-        nativeRouteRequests = nativeRouteLineRequests(adapted.source, adapted.document, {
-          fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,
-        });
-      } catch (error) {
-        releaseFontFaces(nativeSentinels);
-        throw error;
-      }
-      const source = adapted.source;
-      const model = adapted.document;
-      const requestedReviewIndexInput = {
-        comments: model.comments ?? [],
-        revisions: model.revisions ?? [],
-      };
-      let loadedSources: DocxLoadedFontSources | undefined;
-      let embeddedFonts: Awaited<ReturnType<typeof loadEmbeddedFonts>> = { faces: [], metrics: {}, routes: [] };
-      let measurementFaces: FontFace[] = [];
-      let fontsTransferred = false;
-      // Absent authored faces (native-route-line-metrics.ts): this realm has no
-      // DOM, so the owning document measures the native routes. Their lists do
-      // not depend on loaded resources, so the request leaves now and the
-      // document measures while this realm loads fonts; this realm loads its
-      // own sentinels to re-verify each measurement and to judge glyph
-      // ownership during layout.
-      const pendingNativeRouteLines = nativeRouteRequests.length > 0
-        ? new Promise<(NativeRouteNormalLine | null)[]>(resolve => {
-            nativeRouteMeasurements.set(id, resolve);
-            post({ type: 'measureNativeRouteLines', forId: id, requests: nativeRouteRequests });
-          })
-        : Promise.resolve([]);
-      try {
-        // ECMA-376 §17.8.1 / §17.8.3 — register embedded fonts into the worker's
-        // FontFaceSet (self.fonts) before pagination measures text. Bytes are read
-        // straight from the retained archive (extract_image reads any zip entry).
-        if (model.embeddedFonts?.length) {
-          embeddedFonts = await loadEmbeddedFonts(model, async (p) => {
-            if (requestedGeneration !== parseGeneration) {
-              throw new Error('render-worker parse was superseded');
-            }
-            return executeArchive((loaded) => loaded.extract_image(p));
-          }, req.resourcePolicy.internalLimitScale);
-          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+        documentPull.open(identity, req.resourcePolicy.internalLimitScale);
+        let pulledModels: Awaited<ReturnType<typeof materializeDocumentPullOwnedModelsSession>>;
+        let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
+        try {
+          pulledModels = await materializeDocumentPullOwnedModelsSession(
+            createLocalDocumentPullTransport(documentPull),
+            identity,
+            { internalLimitScale: req.resourcePolicy.internalLimitScale, onUsage: (usage) => { resourceUsage = usage; } },
+          );
+        } finally {
+          if (requestedGeneration === parseGeneration) {
+            await documentPull.reset().catch(() => undefined);
+          }
         }
-        // Which authored families the host has installed (they paint as
-        // themselves and are never demanded from a font source).
-        const hostPresence = docxFontPresence(await probeFontFamilyPresence(
-          docxFontPresenceFamilies(model, { fontDemand: fontSources.length > 0 })));
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        let installedSubstituteFamilies: readonly string[] = [];
-        if (fontSources.length > 0) {
-          // Pagination measures text, so each admitted face must be available
-          // before canonical layout in both worker and main mode. Same plan,
-          // demand and session as main mode, registered into self.fonts.
-          const presence = await completeDocxFontPresence(model, fontSources, req.cjkFallback, hostPresence);
-          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-          const plan = docxFontFamilyPlan(model, fontSources, req.cjkFallback, presence);
-          installedSubstituteFamilies = plan.installedSubstituteFamilies;
-          loadedSources = await loadDocxFontSources(model, plan, fontSources, fontResolverClient.sessionOptions);
-          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+        // Absent authored faces (native-route-line-metrics.ts) are sized from
+        // measurements this realm must re-verify and complete with its own
+        // sentinel registrations. A realm that cannot register them would lay out
+        // differently from main mode, which can; such a document continues on
+        // the main thread instead, exactly like DOM-dependent vertical text.
+        // A realm without any FontFaceSet (a headless host) registers no font
+        // at all, embedded or local, and declines every measured line as main
+        // mode in that host does; it keeps laying out here.
+        const workerFontSet = activeFontSet();
+        let nativeSentinels = workerFontSet ? await loadNativeRouteSentinels(workerFontSet) : [];
+        if (requestedGeneration !== parseGeneration) {
+          if (nativeSentinels) releaseFontFaces(nativeSentinels);
+          throw new Error('render-worker parse was superseded');
         }
-        const preparedMath = requestedRenderers.math && source.mathOccurrences.length > 0
-          ? await prepareMathRuns(model, requestedRenderers.math)
+        // One model walk yields both capability facts; the layout source
+        // adapter below reuses them rather than walking the model again. The
+        // walk stops at the first DOM-only vertical section, which rules worker
+        // layout out whatever the languages are. A realm without sentinels
+        // falls back whatever the model says, so it walks nothing, as before
+        // languages.
+        const capabilities = nativeSentinels
+          ? documentRenderCapabilities(pulledModels.document, { stopOnVerticalLayout: true })
           : undefined;
-        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        const serviceOptions = {
-          internalLimitScale: req.resourcePolicy.internalLimitScale,
-          ...(languageMeasuring
-            // The context measures for the one service set made below.
-            ? { measureContext: languageMeasuring.context, exclusiveMeasureContext: true,
-              namedFamilyOracle: languageMeasuring.oracle } : {}),
-          allowFootnoteContinuation: req.allowFootnoteContinuation === true,
-          fontMetrics: embeddedFonts.metrics,
-          fontSubstitutes: declaredFontSubstitutions(fontSources),
-          cjkFallback: req.cjkFallback,
-          embeddedRoutes: embeddedFonts.routes,
-          sourceFonts: loadedSources,
-          installedSubstituteFamilies,
-          installedFamilies: hostPresence.installed,
-          mathResources: preparedMath?.records,
-          mathDrawables: preparedMath?.drawables,
+        // A document naming a run language (run-language-capability.ts) is
+        // laid out here only where this realm judges its languages as the main
+        // realm would. The measuring context and oracle made here are the ones
+        // the text service uses below (one capability; its fingerprint records
+        // it). Canvas `lang` is an engine feature: where it is missing, no realm
+        // applies a tag and the document stays here. Where it exists, the
+        // sentinels must apply and graphemes segment (`available`), else the
+        // main realm may apply tags this one would withhold.
+        // Untagged documents keep the admission they had before languages.
+        let languageMeasuring: { context: OffscreenCanvasRenderingContext2D; oracle: NamedFamilyOracle } | undefined;
+        if (nativeSentinels && capabilities?.carriesRunLanguage) {
+          const context = typeof OffscreenCanvas !== 'undefined'
+            ? new OffscreenCanvas(1, 1).getContext('2d') : null;
+          const oracle = context ? createNamedFamilyOracle(context) : undefined;
+          if (!context || !oracle || ('lang' in context && !oracle.available)) {
+            releaseFontFaces(nativeSentinels);
+            nativeSentinels = null;
+          } else {
+            languageMeasuring = { context, oracle };
+          }
+        }
+        if (!nativeSentinels || !capabilities || capabilities.requiresDomVerticalGlyphLayout) {
+          if (nativeSentinels) releaseFontFaces(nativeSentinels);
+          // The normalized public model deliberately omits parser-only sidecars
+          // such as unavailable-drawing geometry. Stream the untouched parser
+          // model to the main-thread normalization boundary one body block at a
+          // time, without exposing those facts through `DocxDocument.document`.
+          const fallbackArchive = new MaterializedDocumentCursorArchive(pulledModels.document);
+          fallbackPull = new DocumentPullWorker(() => fallbackArchive);
+          documentGeneration += 1;
+          const fallbackIdentity = {
+            sessionId: documentGeneration,
+            operationId: documentGeneration,
+            generation: documentGeneration,
+          };
+          fallbackPull.open(fallbackIdentity, req.resourcePolicy.internalLimitScale);
+          post({
+            type: 'mainThreadVerticalFallback',
+            id,
+            ...(nativeSentinels ? {} : { reason: 'nativeRouteSentinels' as const }),
+            ...fallbackIdentity,
+            usage: resourceUsage,
+            ...(req.source ? { viewDefaults } : {}),
+          });
+          return;
+        }
+        let adapted: ReturnType<typeof layoutSourceModelAdapterFromOwnedModel>;
+        let nativeRouteRequests: ReturnType<typeof nativeRouteLineRequests>;
+        let fontSources: readonly FontSourceDescriptor[];
+        try {
+          // Descriptors crossed the realm boundary: validate them as strictly as
+          // the factories did (TypeError / font-source-limit reject the load).
+          fontSources = req.fonts === undefined ? [] : assertFontSourceDescriptors(req.fonts);
+          adapted = layoutSourceModelAdapterFromOwnedModel(
+            pulledModels.document,
+            pulledModels.ownedLayoutDocument,
+            capabilities,
+          );
+          nativeRouteRequests = nativeRouteLineRequests(adapted.source, adapted.document, {
+            fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,
+          });
+        } catch (error) {
+          releaseFontFaces(nativeSentinels);
+          throw error;
+        }
+        const source = adapted.source;
+        const model = adapted.document;
+        const requestedReviewIndexInput = {
+          comments: model.comments ?? [],
+          revisions: model.revisions ?? [],
         };
-        // Served faces without readable tables (served-face-lines.ts): the
-        // page measures them while this realm registers their private
-        // families.
-        const servedRequests = loadedSources ? servedFaceLineRequests(loadedSources.loaded) : [];
-        const servedMeasurements = servedRequests.length > 0
-          ? new Promise<ServedFaceLineMeasurement[]>(resolve => {
-              servedFaceMeasurements.set(id, resolve);
-              post({ type: 'measureServedFaceLines', forId: id, requests: servedRequests });
+        let loadedSources: DocxLoadedFontSources | undefined;
+        let embeddedFonts: Awaited<ReturnType<typeof loadEmbeddedFonts>> = { faces: [], metrics: {}, routes: [] };
+        let measurementFaces: FontFace[] = [];
+        let fontsTransferred = false;
+        // Absent authored faces (native-route-line-metrics.ts): this realm has no
+        // DOM, so the owning document measures the native routes. Their lists do
+        // not depend on loaded resources, so the request leaves now and the
+        // document measures while this realm loads fonts; this realm loads its
+        // own sentinels to re-verify each measurement and to judge glyph
+        // ownership during layout.
+        const pendingNativeRouteLines = nativeRouteRequests.length > 0
+          ? new Promise<(NativeRouteNormalLine | null)[]>(resolve => {
+              nativeRouteMeasurements.set(id, resolve);
+              post({ type: 'measureNativeRouteLines', forId: id, requests: nativeRouteRequests });
             })
-          : [];
-        const servedFaceLines = await prepareServedFaceLines(
-          loadedSources?.loaded, activeFontSet(), [], servedMeasurements, servedFaceProbe.signal,
-        );
-        measurementFaces = servedFaceLines.faces;
-        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        let nativeRouteMetrics: ReturnType<typeof admitDocxNativeRouteLines> | undefined;
-        const nativeRouteLines = await pendingNativeRouteLines;
-        if (nativeRouteLines.some(Boolean)) {
-          nativeRouteMetrics = admitDocxNativeRouteLines(nativeRouteLines, activeFontSet());
+          : Promise.resolve([]);
+        try {
+          // ECMA-376 §17.8.1 / §17.8.3 — register embedded fonts into the worker's
+          // FontFaceSet (self.fonts) before pagination measures text. Bytes are read
+          // straight from the retained archive (extract_image reads any zip entry).
+          if (model.embeddedFonts?.length) {
+            embeddedFonts = await loadEmbeddedFonts(model, async (p) => {
+              if (requestedGeneration !== parseGeneration) {
+                throw new Error('render-worker parse was superseded');
+              }
+              return executeArchive((loaded) => loaded.extract_image(p));
+            }, req.resourcePolicy.internalLimitScale);
+            if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          }
+          // Which authored families the host has installed (they paint as
+          // themselves and are never demanded from a font source).
+          const hostPresence = docxFontPresence(await probeFontFamilyPresence(
+            docxFontPresenceFamilies(model, { fontDemand: fontSources.length > 0 })));
+          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          let installedSubstituteFamilies: readonly string[] = [];
+          if (fontSources.length > 0) {
+            // Pagination measures text, so each admitted face must be available
+            // before canonical layout in both worker and main mode. Same plan,
+            // demand and session as main mode, registered into self.fonts.
+            const presence = await completeDocxFontPresence(model, fontSources, req.cjkFallback, hostPresence);
+            if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+            const plan = docxFontFamilyPlan(model, fontSources, req.cjkFallback, presence);
+            installedSubstituteFamilies = plan.installedSubstituteFamilies;
+            loadedSources = await loadDocxFontSources(model, plan, fontSources, fontResolverClient.sessionOptions);
+            if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          }
+          const preparedMath = requestedRenderers.math && source.mathOccurrences.length > 0
+            ? await prepareMathRuns(model, requestedRenderers.math)
+            : undefined;
+          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          const serviceOptions = {
+            internalLimitScale: req.resourcePolicy.internalLimitScale,
+            ...(languageMeasuring
+              // The context measures for the one service set made below.
+              ? { measureContext: languageMeasuring.context, exclusiveMeasureContext: true,
+                namedFamilyOracle: languageMeasuring.oracle } : {}),
+            allowFootnoteContinuation: req.allowFootnoteContinuation === true,
+            fontMetrics: embeddedFonts.metrics,
+            fontSubstitutes: declaredFontSubstitutions(fontSources),
+            cjkFallback: req.cjkFallback,
+            embeddedRoutes: embeddedFonts.routes,
+            sourceFonts: loadedSources,
+            installedSubstituteFamilies,
+            installedFamilies: hostPresence.installed,
+            mathResources: preparedMath?.records,
+            mathDrawables: preparedMath?.drawables,
+          };
+          // Served faces without readable tables (served-face-lines.ts): the
+          // page measures them while this realm registers their private
+          // families.
+          const servedRequests = loadedSources ? servedFaceLineRequests(loadedSources.loaded) : [];
+          const servedMeasurements = servedRequests.length > 0
+            ? new Promise<ServedFaceLineMeasurement[]>(resolve => {
+                servedFaceMeasurements.set(id, resolve);
+                post({ type: 'measureServedFaceLines', forId: id, requests: servedRequests });
+              })
+            : [];
+          const servedFaceLines = await prepareServedFaceLines(
+            loadedSources?.loaded, activeFontSet(), [], servedMeasurements, servedFaceProbe.signal,
+          );
+          measurementFaces = servedFaceLines.faces;
+          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          let nativeRouteMetrics: ReturnType<typeof admitDocxNativeRouteLines> | undefined;
+          const nativeRouteLines = await pendingNativeRouteLines;
+          if (nativeRouteLines.some(Boolean)) {
+            nativeRouteMetrics = admitDocxNativeRouteLines(nativeRouteLines, activeFontSet());
+          }
+          // A fatally unparseable document loads its error page here (#2248).
+          const errorPage = errorPageLayoutReady(source);
+          if (errorPage) await errorPage;
+          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          const layoutServices = createLayoutServices(source, { ...serviceOptions, servedFaceLines, nativeRouteMetrics });
+          const requestedDoc = retainRenderWorkerDocumentLayout(
+            source,
+            layoutServices,
+            req.defaultCurrentDateMs,
+          );
+          if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+          nativeSentinelFaces = nativeSentinels;
+          measurementFontFaces = measurementFaces;
+          fontSourceSession = loadedSources?.session ?? null;
+          regionalFormat = req.regionalFormat;
+          chartFontSubstitutionsOfDoc = chartFontSubstitutions(loadedSources?.loaded);
+          // Metafile pictures paint their text with the served faces too, and
+          // load the scalars it paints before they play.
+          bindMetafileFontFamilies(getImage, loadedSources?.loaded);
+          bindMetafileFontDemand(getImage, loadedSources ? metafileFontDemand(loadedSources.session) : undefined);
+          embeddedFontFaces = embeddedFonts.faces;
+          fontDiagnostics = embeddedFonts.diagnostics ?? [];
+          fontsTransferred = true;
+          reviewIndexInput = requestedReviewIndexInput;
+          doc = requestedDoc;
+        } finally {
+          if (!fontsTransferred) {
+            try { releaseFontFaces(nativeSentinels); } catch {}
+            try { releaseFontFaces(measurementFaces); } catch {}
+            try { loadedSources?.session.release(); } catch {}
+            try { unregisterEmbeddedFonts(embeddedFonts.faces); } catch {}
+          }
         }
-        // A fatally unparseable document loads its error page here (#2248).
-        const errorPage = errorPageLayoutReady(source);
-        if (errorPage) await errorPage;
-        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        const layoutServices = createLayoutServices(source, { ...serviceOptions, servedFaceLines, nativeRouteMetrics });
-        const requestedDoc = retainRenderWorkerDocumentLayout(
-          source,
-          layoutServices,
+        // The variant this load will actually be viewed as. Everything below —
+        // the progressive prefix, the authoritative layout, and the metadata the
+        // host's geometry accessors read — is built for THIS view, so a
+        // tracked-changes or explicit-date load no longer reports a page count
+        // belonging to a pagination nobody is going to paint.
+        // One precedence for every source: the caller's explicit choice, else the
+        // model source's own view default, else the renderer default (final
+        // view). The parse request is this worker's own structured clone, so the
+        // resolved view is recorded on it for every later use in this load.
+        if (viewDefaults) req.showTrackedChanges ??= viewDefaults.showTrackedChanges;
+        const layoutOptions = normalizeLayoutOptions(
+          req.currentDateMs,
           req.defaultCurrentDateMs,
+          req.showTrackedChanges,
         );
-        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-        nativeSentinelFaces = nativeSentinels;
-        measurementFontFaces = measurementFaces;
-        fontSourceSession = loadedSources?.session ?? null;
-        regionalFormat = req.regionalFormat;
-        chartFontSubstitutionsOfDoc = chartFontSubstitutions(loadedSources?.loaded);
-        // Metafile pictures paint their text with the served faces too, and
-        // load the scalars it paints before they play.
-        bindMetafileFontFamilies(getImage, loadedSources?.loaded);
-        bindMetafileFontDemand(getImage, loadedSources ? metafileFontDemand(loadedSources.session) : undefined);
-        embeddedFontFaces = embeddedFonts.faces;
-        fontDiagnostics = embeddedFonts.diagnostics ?? [];
-        fontsTransferred = true;
-        reviewIndexInput = requestedReviewIndexInput;
-        doc = requestedDoc;
-      } finally {
-        if (!fontsTransferred) {
-          try { releaseFontFaces(nativeSentinels); } catch {}
-          try { releaseFontFaces(measurementFaces); } catch {}
-          try { loadedSources?.session.release(); } catch {}
-          try { unregisterEmbeddedFonts(embeddedFonts.faces); } catch {}
+        const showTrackedChanges = layoutOptions.showTrackedChanges === true;
+        // Progressive layout: publish the opening pages long before the whole
+        // document is paginated, so the host can resolve load() and paint while
+        // the rest is still being laid out. Every publication primes the variant
+        // store first, so a `renderPage` for a just-announced page is served from
+        // the same store the authoritative layout will later replace.
+        //
+        // The guard mirrors main mode's `deferrable`: a fatally-unparseable
+        // document is served a synthetic error page by the variant store's
+        // builder, and neither previewing nor slicing may route around that.
+        let unchangedPages: number | undefined;
+        if (req.progressiveLayout && source.fatalParse === null) {
+          // The parsed model is the source of review data, so the first
+          // publication carries it: the host has nothing else to answer
+          // `comments` / `revisions` from until `parsedMeta` arrives, and load()
+          // is about to resolve on that first publication.
+          let review: DocumentLayoutPartial['review'] | undefined = {
+            resourceDiagnostics: fontDiagnostics,
+            revisions: model.revisions ?? [],
+            comments: model.comments ?? [],
+            footnotes: model.footnotes ?? [],
+            endnotes: model.endnotes ?? [],
+          };
+          let lastProgressMs = 0;
+          const abort = new AbortController();
+          layoutAbort = abort;
+          unchangedPages = await paginateRenderWorkerDocumentProgressively(doc, source, {
+            publish: (publication) => {
+              if (requestedGeneration !== parseGeneration) return;
+              post({
+                type: 'layoutPartial',
+                forId: id,
+                ...(req.source ? { showTrackedChanges } : {}),
+                partial: review ? { ...publication, review } : publication,
+              });
+              publishedPages ||= publication.pageCount > 0;
+              review = undefined;
+            },
+            progress: (committedPages) => {
+              if (requestedGeneration !== parseGeneration) return;
+              const now = Date.now();
+              if (now - lastProgressMs < LAYOUT_PROGRESS_POST_INTERVAL_MS) return;
+              lastProgressMs = now;
+              post({ type: 'layoutProgress', forId: id, committedPages });
+            },
+          }, layoutOptions, abort.signal, reviewIndexInput);
+          if (layoutAbort === abort) layoutAbort = null;
         }
-      }
-      // The variant this load will actually be viewed as. Everything below —
-      // the progressive prefix, the authoritative layout, and the metadata the
-      // host's geometry accessors read — is built for THIS view, so a
-      // tracked-changes or explicit-date load no longer reports a page count
-      // belonging to a pagination nobody is going to paint.
-      // One precedence for every source: the caller's explicit choice, else the
-      // model source's own view default, else the renderer default (final
-      // view). The parse request is this worker's own structured clone, so the
-      // resolved view is recorded on it for every later use in this load.
-      if (viewDefaults) req.showTrackedChanges ??= viewDefaults.showTrackedChanges;
-      const layoutOptions = normalizeLayoutOptions(
-        req.currentDateMs,
-        req.defaultCurrentDateMs,
-        req.showTrackedChanges,
-      );
-      const showTrackedChanges = layoutOptions.showTrackedChanges === true;
-      // Progressive layout: publish the opening pages long before the whole
-      // document is paginated, so the host can resolve load() and paint while
-      // the rest is still being laid out. Every publication primes the variant
-      // store first, so a `renderPage` for a just-announced page is served from
-      // the same store the authoritative layout will later replace.
-      //
-      // The guard mirrors main mode's `deferrable`: a fatally-unparseable
-      // document is served a synthetic error page by the variant store's
-      // builder, and neither previewing nor slicing may route around that.
-      let unchangedPages: number | undefined;
-      if (req.progressiveLayout && source.fatalParse === null) {
-        // The parsed model is the source of review data, so the first
-        // publication carries it: the host has nothing else to answer
-        // `comments` / `revisions` from until `parsedMeta` arrives, and load()
-        // is about to resolve on that first publication.
-        let review: DocumentLayoutPartial['review'] | undefined = {
+        if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+        // Usually a cache hit: the progressive drive above primed this exact
+        // variant, so this reads the authoritative layout back rather than
+        // paginating a second time. Without progressive layout it is the
+        // blocking build, as it always was.
+        const layout = doc.layoutVariants.layoutFor(layoutOptions);
+        const meta: DocumentMeta = {
           resourceDiagnostics: fontDiagnostics,
           revisions: model.revisions ?? [],
           comments: model.comments ?? [],
           footnotes: model.footnotes ?? [],
           endnotes: model.endnotes ?? [],
+          ...projectRenderWorkerLayoutMeta(layout, source, reviewIndexInput),
+          ...(source.fatalParse === null
+            ? {}
+            : { partFailure: { message: clampPartFailureMessage(source.fatalParse.message) } }),
         };
-        let lastProgressMs = 0;
-        const abort = new AbortController();
-        layoutAbort = abort;
-        unchangedPages = await paginateRenderWorkerDocumentProgressively(doc, source, {
-          publish: (publication) => {
-            if (requestedGeneration !== parseGeneration) return;
-            post({
-              type: 'layoutPartial',
-              forId: id,
-              ...(req.source ? { showTrackedChanges } : {}),
-              partial: review ? { ...publication, review } : publication,
-            });
-            publishedPages ||= publication.pageCount > 0;
-            review = undefined;
-          },
-          progress: (committedPages) => {
-            if (requestedGeneration !== parseGeneration) return;
-            const now = Date.now();
-            if (now - lastProgressMs < LAYOUT_PROGRESS_POST_INTERVAL_MS) return;
-            lastProgressMs = now;
-            post({ type: 'layoutProgress', forId: id, committedPages });
-          },
-        }, layoutOptions, abort.signal, reviewIndexInput);
-        if (layoutAbort === abort) layoutAbort = null;
+        const usageBytes = sourceUsage();
+        if (usageBytes) resourceUsage = decodeOoxmlResourceUsage(usageBytes);
+        post({
+          type: 'parsedMeta', id, meta, usage: resourceUsage,
+          ...(req.source ? { showTrackedChanges }
+            : unchangedPages === undefined ? {} : { unchangedPages }),
+        });
+        return;
       }
-      if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-      // Usually a cache hit: the progressive drive above primed this exact
-      // variant, so this reads the authoritative layout back rather than
-      // paginating a second time. Without progressive layout it is the
-      // blocking build, as it always was.
-      const layout = doc.layoutVariants.layoutFor(layoutOptions);
-      const meta: DocumentMeta = {
-        resourceDiagnostics: fontDiagnostics,
-        revisions: model.revisions ?? [],
-        comments: model.comments ?? [],
-        footnotes: model.footnotes ?? [],
-        endnotes: model.endnotes ?? [],
-        ...projectRenderWorkerLayoutMeta(layout, source, reviewIndexInput),
-        ...(source.fatalParse === null
-          ? {}
-          : { partFailure: { message: clampPartFailureMessage(source.fatalParse.message) } }),
+      if (req.type === 'selectLayoutView') {
+        if (!doc || !reviewIndexInput) throw new Error('Document not loaded');
+        post({
+          type: 'layoutViewSelected',
+          id,
+          meta: renderWorkerLayoutMeta(
+            doc,
+            reviewIndexInput,
+            req.currentDateMs,
+            req.showTrackedChanges,
+          ),
+        });
+        return;
+      }
+      if (req.type === 'renderPage') {
+        if (!doc) throw new Error('Document not loaded');
+        // The renderer resizes it. A caller-transferred surface keeps the caller's
+        // inherited canvas language; a request without one keeps a local surface.
+        const canvas = req.canvas ?? new OffscreenCanvas(1, 1);
+        const source = layoutSourceStoreOf(doc.layoutServices);
+        if (!source) throw new Error('Document layout source is not initialized');
+        const diagnostics: LayoutDiagnostic[] = [];
+        await renderLayoutSourceToCanvas(source, canvas, req.pageIndex, {
+          ...req.opts,
+          // Transferred bitmap surfaces and worker fallbacks are document-owned.
+          callerOwnedCanvasTarget: false,
+          onDiagnostic: diagnostic => diagnostics.push(diagnostic),
+          fetchImage: getImage,
+          svgDecoder: svgDecodeClient.decode,
+          layoutServices: doc.layoutServices,
+          defaultCurrentDateMs: doc.defaultCurrentDateMs,
+          threeD: renderers.threeD,
+          regionMap: renderers.regionMap,
+          chartEx: renderers.chartEx,
+          regionalFormat,
+          tiff: renderers.tiff,
+          chartFontSubstitutions: chartFontSubstitutionsOfDoc,
+        });
+        const runs = textRunsForSelectedPage(doc.layoutServices, req.pageIndex, {
+          ...req.opts,
+          defaultCurrentDateMs: doc.defaultCurrentDateMs,
+          textAdvances: textAdvanceLookupOf(doc.layoutServices),
+        });
+        const bitmap = canvas.transferToImageBitmap();
+        postOwnedImageBitmap(post, { type: 'pageRendered', id, bitmap, runs, diagnostics });
+        return;
+      }
+      if (req.type === 'collectRuns') {
+        if (!doc) throw new Error('Document not loaded');
+        const runs = textRunsForSelectedPage(doc.layoutServices, req.pageIndex, {
+          ...req.opts,
+          defaultCurrentDateMs: doc.defaultCurrentDateMs,
+          textAdvances: textAdvanceLookupOf(doc.layoutServices),
+        });
+        // Read in the same turn as the runs, from the same retained layout.
+        const anchors = req.commentAnchors && reviewIndexInput
+          ? renderWorkerCommentAnchors(doc, reviewIndexInput, req.opts.currentDate, req.opts.showTrackedChanges === true)
+          : undefined;
+        post({
+          type: 'runsCollected',
+          id,
+          runs,
+          ...(anchors ? {
+            commentAnchorRanges: anchors.commentAnchorRanges ?? [],
+            commentAnchorPlacements: anchors.commentAnchorPlacements,
+          } : {}),
+        });
+        return;
+      }
+      if (req.type === 'outline') {
+        if (!doc) throw new Error('Document not loaded');
+        const outline = documentOutlineForView(doc.layoutServices, {
+          currentDate: req.currentDateMs,
+          defaultCurrentDateMs: doc.defaultCurrentDateMs,
+          showTrackedChanges: req.showTrackedChanges,
+        });
+        post({ type: 'outlineCollected', id, outline });
+        return;
+      }
+      if (req.type === 'hitTestElement') {
+        if (!doc) throw new Error('Document not loaded');
+        const context = hitTestSelectedDocxElementContext(
+          doc.layoutServices,
+          req.pageIndex,
+          req.point,
+          { ...req.opts, defaultCurrentDateMs: doc.defaultCurrentDateMs },
+        );
+        post({ type: 'elementHit', id, context });
+        return;
+      }
+      if (req.type === 'collectElements') {
+        if (!doc) throw new Error('Document not loaded');
+        const contexts = collectSelectedDocxElementContexts(
+          doc.layoutServices,
+          req.pageIndex,
+          { ...req.opts, defaultCurrentDateMs: doc.defaultCurrentDateMs },
+        );
+        post({ type: 'elementsCollected', id, contexts });
+        return;
+      }
+      if (req.type === 'extractImage') {
+        // Worker render mode decodes images in-worker via the getImage closure;
+        // this arm exists only for protocol parity with worker.ts. Raw bytes are
+        // read straight from the retained archive (no mime needed for a byte
+        // transfer).
+        // wasm-bindgen returns an owned full-span Uint8Array; transfer its
+        // standalone buffer directly, matching the parse worker contract.
+        const bytes = executeArchive((archive) => sourceOwner
+          ? sourceOwner.copyBytes(archive.extract_image(req.path))
+          : archive.extract_image(req.path).buffer as ArrayBuffer);
+        post({ type: 'imageExtracted', id, bytes }, [bytes]);
+        return;
+      }
+      if (req.type === 'resourceUsage') {
+        const bytes = sourceUsage();
+        post({ type: 'resourceUsage', id, usage: bytes ? decodeOoxmlResourceUsage(bytes) : undefined });
+        return;
+      }
+      if (req.type === 'toMarkdown') {
+        // Project the retained archive to markdown, straight from the handle the
+        // worker already holds (same source as worker.ts's parse-mode arm).
+        const markdown = sourceOwner ? sourceOwner.toMarkdown() : executeArchive((archive) => (archive as DocxArchive).to_markdown());
+        post({ type: 'markdownRendered', id, markdown });
+        return;
+      }
+    } catch (err) {
+      // Ordinary progressive loads have always suppressed cancellation. Model
+      // sources still receive their terminal response to release source claims;
+      // generation checks prevent stale loads from closing the newer owner.
+      if (err instanceof PaginationAbortError && (req.type !== 'parse' || !req.source)) return;
+      if (requestedGeneration !== undefined && requestedGeneration === parseGeneration && !publishedPages) {
+        // A published prefix remains paintable after a late pagination failure:
+        // retain its layout, archive and registered fonts until replacement or
+        // worker disposal. Only an unpublished failure can release these here.
+        // Cleanup must not replace the parse failure or its terminal response.
+        try { sourceOwner?.closeModelSource(); } catch {}
+        releaseRetainedFonts();
+        try { host.run(() => host.disposeArchive()); } catch {}
+        rawParts.clear();
+        doc = null;
+        reviewIndexInput = null;
+      }
+      const error = err instanceof Error ? err : new Error(String(err));
+      const details = error as Error & {
+        code?: string;
+        reason?: string;
+        outgoingColumnIndex?: number;
+        outgoingColumnCount?: number;
+        incomingColumnCount?: number;
       };
-      const usageBytes = sourceUsage();
-      if (usageBytes) resourceUsage = decodeOoxmlResourceUsage(usageBytes);
       post({
-        type: 'parsedMeta', id, meta, usage: resourceUsage,
-        ...(req.source ? { showTrackedChanges }
-          : unchangedPages === undefined ? {} : { unchangedPages }),
-      });
-      return;
-    }
-    if (req.type === 'selectLayoutView') {
-      if (!doc || !reviewIndexInput) throw new Error('Document not loaded');
-      post({
-        type: 'layoutViewSelected',
+        type: 'error',
         id,
-        meta: renderWorkerLayoutMeta(
-          doc,
-          reviewIndexInput,
-          req.currentDateMs,
-          req.showTrackedChanges,
-        ),
+        ...serializeWorkerError(normalizeDocxParserError(error)),
+        ...(details.code !== undefined ? { code: details.code } : {}),
+        ...(details.reason !== undefined ? { reason: details.reason } : {}),
+        ...(details.outgoingColumnIndex !== undefined
+          ? { outgoingColumnIndex: details.outgoingColumnIndex }
+          : {}),
+        ...(details.outgoingColumnCount !== undefined
+          ? { outgoingColumnCount: details.outgoingColumnCount }
+          : {}),
+        ...(details.incomingColumnCount !== undefined
+          ? { incomingColumnCount: details.incomingColumnCount }
+          : {}),
       });
-      return;
     }
-    if (req.type === 'renderPage') {
-      if (!doc) throw new Error('Document not loaded');
-      // The renderer resizes it. A caller-transferred surface keeps the caller's
-      // inherited canvas language; a request without one keeps a local surface.
-      const canvas = req.canvas ?? new OffscreenCanvas(1, 1);
-      const source = layoutSourceStoreOf(doc.layoutServices);
-      if (!source) throw new Error('Document layout source is not initialized');
-      const diagnostics: LayoutDiagnostic[] = [];
-      await renderLayoutSourceToCanvas(source, canvas, req.pageIndex, {
-        ...req.opts,
-        // Transferred bitmap surfaces and worker fallbacks are document-owned.
-        callerOwnedCanvasTarget: false,
-        onDiagnostic: diagnostic => diagnostics.push(diagnostic),
-        fetchImage: getImage,
-        svgDecoder: svgDecodeClient.decode,
-        layoutServices: doc.layoutServices,
-        defaultCurrentDateMs: doc.defaultCurrentDateMs,
-        threeD: renderers.threeD,
-        regionMap: renderers.regionMap,
-        chartEx: renderers.chartEx,
-        regionalFormat,
-        tiff: renderers.tiff,
-        chartFontSubstitutions: chartFontSubstitutionsOfDoc,
-      });
-      const runs = textRunsForSelectedPage(doc.layoutServices, req.pageIndex, {
-        ...req.opts,
-        defaultCurrentDateMs: doc.defaultCurrentDateMs,
-        textAdvances: textAdvanceLookupOf(doc.layoutServices),
-      });
-      const bitmap = canvas.transferToImageBitmap();
-      postOwnedImageBitmap(post, { type: 'pageRendered', id, bitmap, runs, diagnostics });
-      return;
-    }
-    if (req.type === 'collectRuns') {
-      if (!doc) throw new Error('Document not loaded');
-      const runs = textRunsForSelectedPage(doc.layoutServices, req.pageIndex, {
-        ...req.opts,
-        defaultCurrentDateMs: doc.defaultCurrentDateMs,
-        textAdvances: textAdvanceLookupOf(doc.layoutServices),
-      });
-      // Read in the same turn as the runs, from the same retained layout.
-      const anchors = req.commentAnchors && reviewIndexInput
-        ? renderWorkerCommentAnchors(doc, reviewIndexInput, req.opts.currentDate, req.opts.showTrackedChanges === true)
-        : undefined;
-      post({
-        type: 'runsCollected',
-        id,
-        runs,
-        ...(anchors ? {
-          commentAnchorRanges: anchors.commentAnchorRanges ?? [],
-          commentAnchorPlacements: anchors.commentAnchorPlacements,
-        } : {}),
-      });
-      return;
-    }
-    if (req.type === 'outline') {
-      if (!doc) throw new Error('Document not loaded');
-      const outline = documentOutlineForView(doc.layoutServices, {
-        currentDate: req.currentDateMs,
-        defaultCurrentDateMs: doc.defaultCurrentDateMs,
-        showTrackedChanges: req.showTrackedChanges,
-      });
-      post({ type: 'outlineCollected', id, outline });
-      return;
-    }
-    if (req.type === 'hitTestElement') {
-      if (!doc) throw new Error('Document not loaded');
-      const context = hitTestSelectedDocxElementContext(
-        doc.layoutServices,
-        req.pageIndex,
-        req.point,
-        { ...req.opts, defaultCurrentDateMs: doc.defaultCurrentDateMs },
-      );
-      post({ type: 'elementHit', id, context });
-      return;
-    }
-    if (req.type === 'collectElements') {
-      if (!doc) throw new Error('Document not loaded');
-      const contexts = collectSelectedDocxElementContexts(
-        doc.layoutServices,
-        req.pageIndex,
-        { ...req.opts, defaultCurrentDateMs: doc.defaultCurrentDateMs },
-      );
-      post({ type: 'elementsCollected', id, contexts });
-      return;
-    }
-    if (req.type === 'extractImage') {
-      // Worker render mode decodes images in-worker via the getImage closure;
-      // this arm exists only for protocol parity with worker.ts. Raw bytes are
-      // read straight from the retained archive (no mime needed for a byte
-      // transfer).
-      // wasm-bindgen returns an owned full-span Uint8Array; transfer its
-      // standalone buffer directly, matching the parse worker contract.
-      const bytes = executeArchive((archive) => sourceOwner
-        ? sourceOwner.copyBytes(archive.extract_image(req.path))
-        : archive.extract_image(req.path).buffer as ArrayBuffer);
-      post({ type: 'imageExtracted', id, bytes }, [bytes]);
-      return;
-    }
-    if (req.type === 'resourceUsage') {
-      const bytes = sourceUsage();
-      post({ type: 'resourceUsage', id, usage: bytes ? decodeOoxmlResourceUsage(bytes) : undefined });
-      return;
-    }
-    if (req.type === 'toMarkdown') {
-      // Project the retained archive to markdown, straight from the handle the
-      // worker already holds (same source as worker.ts's parse-mode arm).
-      const markdown = sourceOwner ? sourceOwner.toMarkdown() : executeArchive((archive) => (archive as DocxArchive).to_markdown());
-      post({ type: 'markdownRendered', id, markdown });
-      return;
-    }
-  } catch (err) {
-    // Ordinary progressive loads have always suppressed cancellation. Model
-    // sources still receive their terminal response to release source claims;
-    // generation checks prevent stale loads from closing the newer owner.
-    if (err instanceof PaginationAbortError && (req.type !== 'parse' || !req.source)) return;
-    if (requestedGeneration !== undefined && requestedGeneration === parseGeneration && !publishedPages) {
-      // A published prefix remains paintable after a late pagination failure:
-      // retain its layout, archive and registered fonts until replacement or
-      // worker disposal. Only an unpublished failure can release these here.
-      // Cleanup must not replace the parse failure or its terminal response.
-      try { sourceOwner?.closeModelSource(); } catch {}
-      releaseRetainedFonts();
-      try { host.run(() => host.disposeArchive()); } catch {}
-      rawParts.clear();
-      doc = null;
-      reviewIndexInput = null;
-    }
-    const error = err instanceof Error ? err : new Error(String(err));
-    const details = error as Error & {
-      code?: string;
-      reason?: string;
-      outgoingColumnIndex?: number;
-      outgoingColumnCount?: number;
-      incomingColumnCount?: number;
-    };
-    post({
-      type: 'error',
-      id,
-      ...serializeWorkerError(normalizeDocxParserError(error)),
-      ...(details.code !== undefined ? { code: details.code } : {}),
-      ...(details.reason !== undefined ? { reason: details.reason } : {}),
-      ...(details.outgoingColumnIndex !== undefined
-        ? { outgoingColumnIndex: details.outgoingColumnIndex }
-        : {}),
-      ...(details.outgoingColumnCount !== undefined
-        ? { outgoingColumnCount: details.outgoingColumnCount }
-        : {}),
-      ...(details.incomingColumnCount !== undefined
-        ? { incomingColumnCount: details.incomingColumnCount }
-        : {}),
-    });
-  }
-};
-
-// A destroyed owner's worker is reset and offered to the next document of the
-// same kind (core recycling-pool.ts). The reset is the one a re-parse
-// performs, and it supersedes any parse still running for the old document.
-const activity = new WorkerActivity();
-// Returns the handler's promise for in-process callers (tests); a Worker
-// ignores it.
-self.onmessage = (event: MessageEvent): Promise<unknown> => {
-  const message: unknown = event.data;
-  if (isWorkerRecycleRequest(message)) {
-    return answerWorkerRecycle(message, {
-      hosts: [host],
-      activity,
-      reset: async () => {
-        // Rejects SVG decodes the old document still awaits; a late reply
-        // finds no waiter and its bitmap is closed (decode ids never repeat).
-        svgDecodeClient.dispose();
-        await dropDocument(++parseGeneration);
-      },
-      post: rawPost,
-    });
-  }
-  return activity.run(() => handleMessage(event));
+  });
 };

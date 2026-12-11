@@ -38,15 +38,6 @@ test('named source dispatch allowlist rejects imports outside the owner', () => 
   }]));
 });
 
-test('a recyclable render worker dispatches model sources from its named handleMessage', () => {
-  const path = 'packages/docx/src/render-worker.ts';
-  const handler = "const handleMessage = async (event) => { if (event.data.sourceOwnerUrl) await import(event.data.sourceOwnerUrl); };\nself.onmessage = (event) => handleMessage(event);";
-  assert.doesNotThrow(() => checkSourceDispatchImports([{ path, text: handler }]));
-  assert.throws(() => checkSourceDispatchImports([{
-    path, text: "const other = async (event) => { await import(event.data.sourceOwnerUrl); };",
-  }]), /outside an allowed dispatch function \(other\)/);
-});
-
 test('rejects an unconditional model-source import in a built entry', () => {
   assert.throws(() => assertNoTopLevelModelImport(
     "void import('./document-model-source-CYLDKzzV.js');", 'dist/docx.mjs',

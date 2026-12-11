@@ -32,10 +32,7 @@ export const SOURCE_DISPATCH = new Map([
   ...['docx', 'xlsx', 'pptx'].flatMap((format) => [
     [`packages/${format}/src/worker-source.ts`, ['self.onmessage']],
     [`packages/${format}/src/render-worker.ts`,
-      // A recyclable worker's `self.onmessage` answers recycle requests and
-      // hands every other message to its named `handleMessage` dispatch
-      // (core worker/recycling-pool.ts).
-      format === 'pptx' ? ['executeArchiveFromNew'] : ['self.onmessage', 'handleMessage']],
+      format === 'pptx' ? ['executeArchiveFromNew'] : ['self.onmessage']],
   ]),
 ]);
 
@@ -86,12 +83,6 @@ export function checkSourceDispatchImports(files) {
         if (sourceImport && !allowed.includes(current)) {
           throw new Error(`${path}:${node.loc?.start.line} model-source import outside an allowed dispatch function (${current ?? 'top level'})`);
         }
-      }
-      // A top-level `const name = (…) => …` is a named function too.
-      if (functionName === undefined && node.type === 'VariableDeclarator' && node.id?.type === 'Identifier'
-        && ['ArrowFunctionExpression', 'FunctionExpression'].includes(node.init?.type)) {
-        walk(node.init, node.id.name);
-        return;
       }
       // Assignment to self.onmessage is a named worker dispatch boundary.
       if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression'
