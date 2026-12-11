@@ -1806,7 +1806,7 @@ fn multiappend_reserves_for_len_plus_add_before_mutating() {
 }
 
 #[test]
-fn positioned_header_table_stays_outside_main_story_admission() {
+fn positioned_header_table_is_placed_as_a_floating_table() {
     let slots = [None, Some("a\u{7}\u{7}\r"), None, None, None, None];
     let bytes = source_with_typography(
         "b\r",
@@ -1834,14 +1834,17 @@ fn positioned_header_table_stays_outside_main_story_admission() {
             (6, 9, Vec::new()),
         ],
     );
-    let result = crate::doc::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024);
-    match result {
-        Ok(value) => panic!(
-            "positioned header table was admitted: {:?}",
-            value.document.headers.default
-        ),
-        Err(error) => assert!(error.contains("outside the main story"), "{error}"),
-    }
+    let result =
+        crate::doc::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024).unwrap();
+    let header = serde_json::to_value(&result.document.headers.default).unwrap();
+    let table = header["body"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["type"] == "table")
+        .unwrap_or_else(|| panic!("{header}"));
+    assert!(table["tblpPr"].is_object(), "{table}");
+    assert_eq!(table["__tableLayout"]["ordinaryFlow"], false, "{table}");
 }
 
 /// Main-story projection through the production story producer (context
