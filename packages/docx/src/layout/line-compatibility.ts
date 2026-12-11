@@ -912,7 +912,7 @@ export const WORD_LATIN_LINE_END_MARKS_MODE15 = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Where word-overflow-punctuation-latin-parent-run lets a Latin `.` or `,` extend past the text limit (ECMA-376 §17.3.1.21), Word for Windows does so only below compatibility mode 15. One-parameter controls (40 paragraphs per mark whose right indent grows by 0.25 pt, the mark starting 3 pt inside the limit): with compatibility mode 15 or 16 the marked word leaves the line as soon as the mark crosses the limit, for left, center and right alignment, for overflowPunct on, off or absent, for Calibri at 9, 11 and 14 pt, Arial and Times New Roman, and with an East Asian language or theme language on the run; with mode 11, 12, 14 or no mode it stays for one further mark advance, and with overflowPunct off it does not. Inside a table cell the word leaves at the limit in mode 14 and in mode 15 (left alignment measured; mode 16, which matched mode 15 in every paragraph control, is taken with it). Other cell alignments, cells below mode 14, modes outside 11 to 16, headers, footers, notes and text boxes are not measured and keep the extension. Justified paragraphs are outside this rule: mode 14 hangs the mark, and mode 15 keeps the word by compressing spaces well past one mark advance, which the mark extension currently stands in for.',
+  description: 'Where word-overflow-punctuation-latin-parent-run lets a Latin `.` or `,` extend past the text limit (ECMA-376 §17.3.1.21), Word for Windows does so only below compatibility mode 15. One-parameter controls (40 paragraphs per mark whose right indent grows by 0.25 pt, the mark starting 3 pt inside the limit): with compatibility mode 15 or 16 the marked word leaves the line as soon as the mark crosses the limit, for left, center and right alignment, for overflowPunct on, off or absent, for Calibri at 9, 11 and 14 pt, Arial and Times New Roman, and with an East Asian language or theme language on the run (each mark after a Latin letter; a mark after other text is not measured and keeps the extension); with mode 11, 12, 14 or no mode it stays for one further mark advance, and with overflowPunct off it does not. Inside a table cell the word leaves at the limit in mode 14 and in mode 15 (left alignment measured; mode 16, which matched mode 15 in every paragraph control, is taken with it). Other cell alignments, cells below mode 14, modes outside 11 to 16, headers, footers, notes and text boxes are not measured and keep the extension. Justified paragraphs are outside this rule: mode 14 hangs the mark, and mode 15 keeps the word by compressing spaces well past one mark advance, which the mark extension currently stands in for.',
 });
 
 export const WORD_JUSTIFICATION_PUNCTUATION_HANG = defineCompatibilityRule({
@@ -1345,17 +1345,33 @@ export function wordOverflowPunctuation(
   return inside ? 'latin-marks-inside' : true;
 }
 
-/** Whether `character`, the last of a Latin-script segment, is refused the
- * extension by {@link WORD_LATIN_LINE_END_MARKS_MODE15}. The segment's script
- * decides, not its language: the controls keep the mark inside with an East
- * Asian language on the run too. */
+const LATIN_LETTER_OR_DIGIT = /^[\p{Script=Latin}0-9]$/u;
+
+/** Whether `character` is refused the extension by
+ * {@link WORD_LATIN_LINE_END_MARKS_MODE15}: a `.` or `,` that ends Latin
+ * text. The text the mark ends decides, by the character before it (taken
+ * across runs), not the font slot or the language of the mark's run: a
+ * Hebrew word or East Asian text may set its `.` from the same slot, and the
+ * controls keep the mark inside for Latin text tagged with an East Asian
+ * language. A mark after anything but a Latin letter or digit is not
+ * measured and keeps the extension. */
 export function wordLatinLineEndMarkStaysInside(
   overflowPunct: OverflowPunctuation,
   character: string,
-  latinScriptSegment: boolean,
+  previousCharacter: string | undefined,
 ): boolean {
-  return overflowPunct === 'latin-marks-inside' && latinScriptSegment
-    && LATIN_WORD_OVERFLOW_PUNCTUATION.has(character);
+  return overflowPunct === 'latin-marks-inside'
+    && LATIN_WORD_OVERFLOW_PUNCTUATION.has(character)
+    && previousCharacter !== undefined && LATIN_LETTER_OR_DIGIT.test(previousCharacter);
+}
+
+/** The last character of `text`, as string iteration delimits it. */
+export function lastCharacterOf(text: string): string | undefined {
+  if (text.length === 0) return undefined;
+  const unit = text.charCodeAt(text.length - 1);
+  const paired = unit >= 0xdc00 && unit <= 0xdfff && text.length > 1
+    && text.charCodeAt(text.length - 2) >= 0xd800 && text.charCodeAt(text.length - 2) <= 0xdbff;
+  return text.slice(paired ? -2 : -1);
 }
 
 export const RTL_PRIMARY_SUBTAGS = new Set([

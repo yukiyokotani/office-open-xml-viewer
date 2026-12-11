@@ -23,6 +23,7 @@ import {
   wordJustifiedCompressionExceedsCap,
   wordIsOverflowPunctuation,
   wordLatinLineEndMarkStaysInside,
+  lastCharacterOf,
   WORD_RUBY_LINE_ASCENT,
   wordVerticalSingleLinePx,
   wordRunVerticalAlignRaisePt,
@@ -347,10 +348,13 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   let segment: LayoutTextSeg = item.value;
   let prefix = minimalLegalTextPrefix(operationState, segment);
   let before = 0;
+  // The character before this piece, across the joined pieces of the unit.
+  let previousText: string | undefined;
   let count = [...prefix].length;
   for (let next = items.next(); prefix === segment.text && !next.done
     && 'text' in next.value && next.value.joinPrev === true; next = items.next()) {
     before += operationState.strAdvance(segment, prefix);
+    previousText = lastCharacterOf(prefix) ?? previousText;
     segment = next.value;
     prefix = minimalLegalTextPrefix(operationState, segment);
     count += [...prefix].length;
@@ -367,8 +371,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   // text without ranges reads the segment's facts, as before languages.
   const markRange = segment.languageRanges === undefined
     ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
-  if (wordLatinLineEndMarkStaysInside(
-    overflowPunct, last, segment.script === 'ascii' || segment.script === 'highAnsi')) return head;
+  if (wordLatinLineEndMarkStaysInside(overflowPunct, last,
+    characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine))) return head;
   if (!wordIsOverflowPunctuation(
     last,
     markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,
@@ -1880,6 +1884,13 @@ function condensedNaturalClusters(
 /** The committed line's last item is text: a following segment's automatic
  * gap is then on the same line as its partner (assignment already requires
  * the partner to be the immediately preceding text). */
+/** The last character of the text item that ends `line`, if one does. */
+export function lineEndCharacter(line: readonly object[]): string | undefined {
+  const last = line.at(-1);
+  return last !== undefined && 'text' in last && typeof last.text === 'string'
+    ? lastCharacterOf(last.text) : undefined;
+}
+
 export function lineEndsWithText(line: readonly LayoutSeg[]): boolean {
   const last = line.at(-1);
   return last !== undefined && 'text' in last;

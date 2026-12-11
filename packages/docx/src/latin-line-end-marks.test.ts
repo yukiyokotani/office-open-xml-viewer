@@ -151,10 +151,27 @@ describe('word-latin-line-end-marks-mode15', () => {
     expect(wordOverflowPunctuation(true, 'left', true, false, 'cells')).toBe(true);
     expect(wordOverflowPunctuation(true, 'left', true, true, 'cells')).toBe('latin-marks-inside');
     expect(wordOverflowPunctuation(true, 'left', true, false, 'paragraphs')).toBe('latin-marks-inside');
-    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', true)).toBe(true);
-    // Another mark, another script, or the plain setting keep the extension.
-    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', true)).toBe(false);
-    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', false)).toBe(false);
-    expect(wordLatinLineEndMarkStaysInside(true, '.', true)).toBe(false);
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', 'H')).toBe(true);
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ',', '9')).toBe(true);
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', '\u00e9')).toBe(true);
+    // Another mark, other text before it, or the plain setting keep the extension.
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', 'H')).toBe(false);
+    for (const previous of ['\u05d6', '\u65e5', ')', undefined]) {
+      expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', previous), String(previous)).toBe(false);
+    }
+    expect(wordLatinLineEndMarkStaysInside(true, '.', 'H')).toBe(false);
+  });
+
+  it('decides by the text the mark ends, across runs', () => {
+    const settings = { compatibilityMode: 15 };
+    // Hebrew and East Asian text keep their mark on the line.
+    for (const word of ['\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6', '\u65e5'.repeat(7)]) {
+      const line = firstLine(para(`${LEAD}${word}. tttt tttt`, 'left'), settings);
+      expect(line.endsWith('.'), word).toBe(true);
+    }
+    // A mark in its own run after a Latin word leaves with the word.
+    const split = para(`${LEAD}HHHHHHH`, 'left') as unknown as DocParagraph;
+    const mark = { ...split.runs[0]!, text: '. tttt tttt', bold: true } as DocParagraph['runs'][number];
+    expect(firstLine({ ...split, runs: [split.runs[0]!, mark] } as unknown as BodyElement, settings)).toBe(PUSHED);
   });
 });
