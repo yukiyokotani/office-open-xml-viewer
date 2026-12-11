@@ -1180,7 +1180,10 @@ mod tests {
             .unwrap();
             assert_eq!(complex.preset, plain.preset, "{kind}");
             assert!(complex.preset.is_some(), "{kind}");
-            assert!(complex.subpaths.is_empty() && plain.subpaths.is_empty(), "{kind}");
+            assert!(
+                complex.subpaths.is_empty() && plain.subpaths.is_empty(),
+                "{kind}"
+            );
             assert_eq!(complex.adjustments, plain.adjustments, "{kind}");
         }
     }
