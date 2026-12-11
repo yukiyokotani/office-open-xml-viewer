@@ -1135,7 +1135,10 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
     }));
   }
 
-  const widths = fixedWidths(input, columnCount);
+  // AutoFit takes the remainder grid only as measured: a grid without any
+  // width. Any other AutoFit grid is scaled, as before.
+  const unsizedGrid = !input.gridWidthsPt.some((width) => finiteNonNegative(width) > EPSILON_PT);
+  const widths = fixedWidths(input, columnCount, input.layout === 'fixed' || unsizedGrid);
   if (input.layout === 'fixed') {
     if (input.availableWidthPt === null) {
       return Object.freeze(widths);
@@ -1154,24 +1157,26 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
 
   const contentResolved = contentResolutionWidthsPt(input, columnCount);
   if (contentResolved) return Object.freeze(contentResolved);
-  // The remainder given to unsized tracks is only a starting grid here. It is
-  // measured for a grid without any width (the scaled grid stays otherwise),
-  // and it must not cost a cell its content minimum or a noWrap cell its dxa
-  // width (§17.4.29) where the scaled grid kept them.
+  if (!unsizedGrid) return Object.freeze(autoFitFromGrid(input, columnCount, widths));
+  // The remainder grid is only a starting grid here. It must not cost any
+  // cell its content minimum, or a noWrap cell its dxa width (§17.4.29),
+  // where the scaled grid kept it; then the scaled grid's result stands.
   const scaled = fixedWidths(input, columnCount, false);
-  const remainderApplied = scaled.some((width, column) => Math.abs(width - widths[column]!) > EPSILON_PT);
-  if (!remainderApplied) return Object.freeze(autoFitFromGrid(input, columnCount, widths));
+  if (!scaled.some((width, column) => Math.abs(width - widths[column]!) > EPSILON_PT)) {
+    return Object.freeze(autoFitFromGrid(input, columnCount, widths));
+  }
   const previous = autoFitFromGrid(input, columnCount, scaled);
-  if (input.gridWidthsPt.some((width) => finiteNonNegative(width) > EPSILON_PT)) return Object.freeze(previous);
   const fitted = autoFitFromGrid(input, columnCount, widths);
-  const cells = input.rows.flatMap((row) => row.cells);
-  const shortfalls = (resolved: readonly number[]): number => cells.reduce((count, cell) => {
-    const spanPt = spanSum(resolved, cell.columnStart, cell.columnSpan);
+  const loses = input.rows.some((row) => row.cells.some((cell) => {
+    const before = spanSum(previous, cell.columnStart, cell.columnSpan);
+    const after = spanSum(fitted, cell.columnStart, cell.columnSpan);
+    const minimumPt = finiteNonNegative(cell.minContentWidthPt);
     const protectedPt = cell.noWrap === true && cell.preferredWidth?.kind === 'dxa'
       ? finiteNonNegative(cell.preferredWidth.value) : 0;
-    return count + (spanPt < Math.max(finiteNonNegative(cell.minContentWidthPt), protectedPt) - EPSILON_PT ? 1 : 0);
-  }, 0);
-  return Object.freeze(shortfalls(fitted) > shortfalls(previous) ? previous : fitted);
+    return (after < minimumPt - EPSILON_PT && before >= minimumPt - EPSILON_PT)
+      || (after < protectedPt - EPSILON_PT && before >= protectedPt - EPSILON_PT);
+  }));
+  return Object.freeze(loses ? previous : fitted);
 }
 
 /** AutoFit from a starting grid: content bounds, then the available width. */
