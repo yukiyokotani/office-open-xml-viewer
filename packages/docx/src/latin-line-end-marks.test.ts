@@ -155,7 +155,7 @@ describe('word-latin-line-end-marks-mode15', () => {
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', '\u00e9')).toBe(true);
     // Another mark, other text before it, or the plain setting keep the extension.
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', 'H')).toBe(false);
-    for (const previous of ['\u05d6', '\u65e5', '9', ')', undefined]) {
+    for (const previous of ['\u05d6', '\u65e5', '9', '\u2163', ')', undefined]) {
       expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', previous), String(previous)).toBe(false);
     }
     expect(wordLatinLineEndMarkStaysInside(true, '.', 'H')).toBe(false);
@@ -168,6 +168,10 @@ describe('word-latin-line-end-marks-mode15', () => {
       const line = firstLine(para(`${LEAD}${word}. tttt tttt`, 'left'), settings);
       expect(line.endsWith('.'), word).toBe(true);
     }
+    // A right-to-left run in a left-to-right paragraph is not measured.
+    const rtl = body('.', 'left') as unknown as DocParagraph;
+    const rtlRun = { ...rtl.runs[0]!, rtl: true } as DocParagraph['runs'][number];
+    expect(firstLine({ ...rtl, runs: [rtlRun] } as unknown as BodyElement, settings)).toContain('.');
     // A mark in its own run after a Latin word leaves with the word.
     const split = para(`${LEAD}HHHHHHH`, 'left') as unknown as DocParagraph;
     const mark = { ...split.runs[0]!, text: '. tttt tttt', bold: true } as DocParagraph['runs'][number];

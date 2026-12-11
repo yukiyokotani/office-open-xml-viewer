@@ -1345,7 +1345,7 @@ export function wordOverflowPunctuation(
   return inside ? 'latin-marks-inside' : true;
 }
 
-const LATIN_LETTER = /^\p{Script=Latin}$/u;
+const LATIN_LETTER = /^(?=\p{L})\p{Script=Latin}$/u;
 
 /** Whether `character` is refused the extension by
  * {@link WORD_LATIN_LINE_END_MARKS_MODE15}: a `.` or `,` that ends Latin
@@ -1353,8 +1353,9 @@ const LATIN_LETTER = /^\p{Script=Latin}$/u;
  * across runs), not the font slot or the language of the mark's run: a
  * Hebrew word or East Asian text may set its `.` from the same slot, and the
  * controls keep the mark inside for Latin text tagged with an East Asian
- * language. A mark after anything but a Latin letter (a digit included) is not
- * measured and keeps the extension. */
+ * language. A mark after anything but a Latin letter (a digit included), and
+ * a mark of a right-to-left run (§17.3.2.30, passed as no previous character),
+ * is not measured and keeps the extension. */
 export function wordLatinLineEndMarkStaysInside(
   overflowPunct: OverflowPunctuation,
   character: string,

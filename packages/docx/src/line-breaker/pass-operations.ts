@@ -372,7 +372,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   const markRange = segment.languageRanges === undefined
     ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
   if (wordLatinLineEndMarkStaysInside(overflowPunct, last,
-    characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine))) return head;
+    segment.rtl === true ? undefined
+      : characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine))) return head;
   if (!wordIsOverflowPunctuation(
     last,
     markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,

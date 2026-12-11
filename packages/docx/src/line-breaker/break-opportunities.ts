@@ -584,7 +584,8 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     trailingOverflowCharacter !== undefined &&
     (breakerState.currentLine.length > 0 || overflowOffset > 0) &&
     !wordLatinLineEndMarkStaysInside(overflowPunct, trailingOverflowCharacter,
-      overflowOffset > 0 ? lastCharacterOf(trimmed.slice(0, overflowOffset)) : lineEndCharacter(breakerState.currentLine)) &&
+      s.rtl === true ? undefined
+        : overflowOffset > 0 ? lastCharacterOf(trimmed.slice(0, overflowOffset)) : lineEndCharacter(breakerState.currentLine)) &&
     // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
     wordIsOverflowPunctuation(
       trailingOverflowCharacter,
@@ -2014,7 +2015,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const hangingSplit =
       hangingCandidate &&
       !wordLatinLineEndMarkStaysInside(overflowPunct, allChars[split]!,
-        split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine)) &&
+        s.rtl === true ? undefined
+          : split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine)) &&
       wordIsOverflowPunctuation(
         allChars[split],
         markRange ? markRange.langEastAsia : s.eastAsiaLanguage,
