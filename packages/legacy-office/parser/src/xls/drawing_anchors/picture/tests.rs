@@ -210,3 +210,35 @@ fn does_not_turn_complex_linked_hidden_or_script_properties_into_indices() {
         )
         .is_err());
 }
+
+#[test]
+fn a_picture_object_with_only_ftcmo_is_a_plain_picture() {
+    // FtCmo then FtEnd, with no FtCf/FtPioGrbit: Excel draws the picture.
+    let mut bare = object()[..26].to_vec();
+    bare[22..].fill(0);
+    let props = parse(&[(0x4104, 3)]).unwrap();
+    assert_eq!(
+        props.reference(0x200, Some(&bare)).unwrap(),
+        Some(PictureReference {
+            store_index: 3,
+            crop: [0; 4],
+            rotation: 0,
+            clipboard_format: 0xffff,
+            auto_picture: false,
+        })
+    );
+    // Anything else after FtCmo is still read as FtCf/FtPioGrbit.
+    let mut other = bare.clone();
+    other[22] = 1;
+    assert!(props.reference(0x200, Some(&other)).is_err());
+    let mut longer = bare.clone();
+    longer.extend([0; 4]);
+    assert!(props.reference(0x200, Some(&longer)).is_err());
+    // A default-size object goes through the full-form check, which rejects
+    // the missing fields.
+    let mut default_size = bare.clone();
+    default_size[8] |= 4;
+    assert!(props.reference(0x200, Some(&default_size)).is_err());
+    // An OLE shape keeps its own form check.
+    assert!(props.reference(0x210, Some(&bare)).unwrap().is_none());
+}
