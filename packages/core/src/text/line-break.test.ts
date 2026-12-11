@@ -234,6 +234,9 @@ describe('isUax14QuotationOrInseparableNoBreakPair', () => {
     ['Hangul × QU', 0xac00, 0x201d],
     ['SP × QU', 0x0020, 0x201c],
     ['ZW × IN', 0x200b, 0x2026],
+    ['CB × IN', 0xfffc, 0x2026],
+    ['CM × QU', 0x0308, 0x201c],
+    ['ZWJ × QU', 0x200d, 0x201c],
     ['AL × AL', 0x0061, 0x0062],
   ])('does not prove %s', (_label, prev, next) => {
     expect(isUax14QuotationOrInseparableNoBreakPair(prev, next)).toBe(false);

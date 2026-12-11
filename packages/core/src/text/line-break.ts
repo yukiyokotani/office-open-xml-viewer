@@ -109,13 +109,17 @@ export function isUax14NoBreakPair(prevCp: number, nextCp: number): boolean {
  * - LB22  `× IN` — no break before an inseparable character such as U+2026.
  *
  * Mandatory breaks, spaces and ZWSP (LB4 to LB8, LB18) come earlier in the
- * chain, so a pair whose left side is one of them proves nothing.
+ * chain, so a pair whose left side is one of them proves nothing; neither does
+ * a left side that is a contingent break (CB), a combining mark or ZWJ.
  */
 export function isUax14QuotationOrInseparableNoBreakPair(prevCp: number, nextCp: number): boolean {
   const prev = lineBreakClass(prevCp);
   if (prev === 'BK' || prev === 'CR' || prev === 'LF' || prev === 'NL' || prev === 'ZW' || prev === 'SP') {
     return false;
   }
+  // LB20 allows a break after an unresolved CB before LB22 applies, and a
+  // combining mark or ZWJ stands for a base this pair does not show (LB9).
+  if (prev === 'CB' || prev === 'CM' || prev === 'ZWJ') return false;
   const next = lineBreakClass(nextCp);
   if (next === 'IN') return true;
   if (next === 'QU' && !isEastAsianFWH(prevCp)) return true;

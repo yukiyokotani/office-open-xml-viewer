@@ -44,6 +44,7 @@ describe('buildSegments UAX #14 LB28 boundary glue', () => {
     ['AL × QU', 'a', '\u201d'],
     ['QU × AL', '\u201d', 'a'],
     ['QU × OP', '\u201d', '['],
+    ['QU × OP (parenthesis)', '\u201d', '('],
     ['QU (apostrophe) × AL', '\u2019', 'a'],
     ['AL × IN', 'a', '\u2026'],
   ])('marks the following segment joinPrev for %s', (_label, prev, next) => {
