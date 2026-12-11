@@ -152,7 +152,12 @@ pub(super) fn project(
                 .and_then(|frame| frame.table_paragraph_facts()),
         ) {
             (Some(context), Some(frame)) => {
-                if table_context
+                if direct.frame_gap.is_none() && paragraph.frame_pr.is_none() {
+                    // Frame facts resolved to no frame at all (anchor-less
+                    // offsets with no other geometry project nothing; see
+                    // Frame::direct), so the paragraph is ordinary flow and
+                    // the framed-table placement question does not arise.
+                } else if table_context
                     .outer_row_position(paragraph_index)?
                     .is_some_and(|position| position.matches_cell_frame(frame))
                 {
