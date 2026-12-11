@@ -4203,7 +4203,11 @@ mod tests {
         };
         for (attrs, name, expected) in [
             (r#"w:styleId="Normal""#, "Normal", Some("Normal")),
-            (r#"w:default="1" w:styleId="Normal""#, "Normal", Some("Normal")),
+            (
+                r#"w:default="1" w:styleId="Normal""#,
+                "Normal",
+                Some("Normal"),
+            ),
             (r#"w:styleId="DefaultParagraphFont""#, "Normal", None),
             (r#"w:styleId="TableNormal""#, "Normal", None),
             (r#"w:styleId="NoList""#, "Normal", None),
@@ -4215,7 +4219,11 @@ mod tests {
             let map = styles(attrs, name);
             assert_eq!(map.default_para_style_id(), expected, "{attrs} {name}");
             let (paragraph, _) = map.resolve_para(None, None);
-            assert_eq!(paragraph.space_before, expected.map(|_| 12.0), "{attrs} {name}");
+            assert_eq!(
+                paragraph.space_before,
+                expected.map(|_| 12.0),
+                "{attrs} {name}"
+            );
         }
         // An explicit default wins over the name.
         let map = StyleMap::parse(&format!(
