@@ -168,6 +168,9 @@ describe('word-latin-line-end-marks-mode15', () => {
       const line = firstLine(para(`${LEAD}${word}. tttt tttt`, 'left'), settings);
       expect(line.endsWith('.'), word).toBe(true);
     }
+    // Measured: a Latin word and its mark in a run that also holds East Asian
+    // text leave together, as in a run without it.
+    expect(firstLine(para(`${LEAD}HHHHHHH. tttt \u65e5\u672c\u8a9e`, 'left'), settings)).toBe(PUSHED);
     // A right-to-left run in a left-to-right paragraph is not measured.
     const rtl = body('.', 'left') as unknown as DocParagraph;
     const rtlRun = { ...rtl.runs[0]!, rtl: true } as DocParagraph['runs'][number];

@@ -294,7 +294,7 @@ describe('numbered first line across float gaps (#2055, word-numbered-first-line
     // leaves 15pt after its body and hangs it.
     const custom = { marker: '1', ind: '<w:tabs><w:tab w:val="left" w:pos="1700"/><w:tab w:val="left" w:pos="9780"/></w:tabs><w:ind w:left="0" w:hanging="0"/>' };
     expect(anchoredParagraphLines(squareShape(40, 100, 50, 60), '.', custom,
-      { compatibilityMode: 11, advancePt: 20 })[0]).toMatchObject({ topPt: 0, text: '.' });
+      { compatibilityMode: 15, advancePt: 20 })[0]).toMatchObject({ topPt: 0, text: '.' });
   });
 
   it('does not hang punctuation in a retried gap that ends at an exclusion', () => {
