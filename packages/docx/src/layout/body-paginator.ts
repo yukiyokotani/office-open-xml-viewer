@@ -813,7 +813,12 @@ function acceptNode(
   const admittedBlockStartPt = placement?.yPt ?? state.flow.cursorBlockPt;
   const contentOwned = ownershipRetained.kind === 'paragraph' && ownershipRetained.ordinaryFlow
     ? (() => {
-        const contentStartPt = admittedBlockStartPt + ownershipRetained.spacing.beforePt;
+        // The content lies inside its admitted allocation. An empty mark kept
+        // on a full page (wordTrailingEmptyMarkAdmissionAllowancePt) is
+        // charged less than its space before, so that space ends with the
+        // allocation instead of carrying the mark past the region's end.
+        const contentStartPt = admittedBlockStartPt
+          + Math.min(ownershipRetained.spacing.beforePt, Math.max(0, blockExtentPt));
         const contentEndPt = admittedBlockStartPt
           + blockExtentPt
           - (retainedSpaceAfterPt ?? ownershipRetained.spacing.afterPt);
