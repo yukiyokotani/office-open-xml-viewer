@@ -200,6 +200,70 @@ pub(crate) fn read_store_entry_span_as(
         .map(|image| StoreImageSpan { image, backing }))
 }
 
+/// The DIB of a BLIP store entry whose BLIP is an OfficeArtBlipDIB
+/// ([MS-ODRAW] 2.2.29: rgbUid, a second rgbUid for instance 0x7A9, a tag
+/// byte, then BLIPFileData, a DIB without its BITMAPFILEHEADER). `None`: not
+/// a DIB BLIP, omitted, or longer than `limit` bytes.
+#[cfg(feature = "direct-ppt")]
+pub(crate) fn read_store_entry_dib(
+    entry: &RecordSpan,
+    primary: &[u8],
+    delayed: Option<&[u8]>,
+    budget: &mut usize,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    let viewed = entry.view(primary)?;
+    let blip = match locate_store_entry(viewed)? {
+        StoreLocation::Direct => viewed,
+        StoreLocation::Omit => return Ok(None),
+        StoreLocation::Embedded(range) => {
+            let source = entry
+                .payload_span()
+                .checked_subrange(range, "OfficeArt embedded BLIP")?;
+            let (blip, end) = super::record_span_with_end_in(
+                primary,
+                &source,
+                source.range().start,
+                budget,
+                "OfficeArt",
+            )?;
+            if end != source.range().end {
+                return Err(unsupported("OfficeArt BLIP record size mismatch"));
+            }
+            blip.view(primary)?
+        }
+        StoreLocation::Delayed { offset, size } => {
+            let Some(delayed) = delayed else {
+                return Ok(None);
+            };
+            let end = offset
+                .checked_add(size)
+                .ok_or_else(|| unsupported("OfficeArt delayed BLIP range out of bounds"))?;
+            let source = ByteSpan::new(offset..end, delayed.len(), "OfficeArt delayed BLIP")?;
+            let (blip, end) =
+                super::record_span_with_end_in(delayed, &source, offset, budget, "OfficeArt")?;
+            if end != source.range().end {
+                return Err(unsupported("OfficeArt BLIP record size mismatch"));
+            }
+            blip.view(delayed)?
+        }
+    };
+    let prefix = match (blip.kind, blip.instance) {
+        (0xf01f, 0x7a8) => 17,
+        (0xf01f, 0x7a9) => 33,
+        (0xf01f, _) => return Err(unsupported("invalid OfficeArt DIB BLIP instance")),
+        _ => return Ok(None),
+    };
+    if blip.version != 0 {
+        return Err(unsupported("invalid OfficeArt DIB BLIP version"));
+    }
+    let dib = blip
+        .payload
+        .get(prefix..)
+        .ok_or_else(|| unsupported("truncated OfficeArt DIB BLIP"))?;
+    Ok((dib.len() <= limit).then(|| dib.to_vec()))
+}
+
 enum StoreLocation {
     Direct,
     Omit,

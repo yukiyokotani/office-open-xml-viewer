@@ -17,6 +17,10 @@ const MAX_COMPARISON_COPY_BYTES: usize = 256 * 1024 * 1024;
 /// codes, the PNG reader at most 110 bytes.
 const PATTERN_REWRITE_WORK: usize = 512;
 
+/// Longest stored DIB read as a pattern. An 8x8 one-bit pattern DIB is 80
+/// bytes.
+const MAX_PATTERN_DIB_BYTES: usize = 256;
+
 pub(super) fn catalog_spans(
     document: &[u8],
     children: &[RecordSpan],
@@ -329,6 +333,9 @@ pub(super) struct SpanStore {
     /// Pattern bitmaps written for flipped shapes, by their stored bitmap
     /// and the two reflections (`ppt::pattern`).
     reflected_patterns: BTreeMap<(u32, bool, bool), Option<u32>>,
+    /// Pattern bitmaps written for stored DIB patterns (`ppt::pattern`), by
+    /// their store entry.
+    dib_patterns: BTreeMap<u32, Option<u32>>,
 }
 
 impl SpanStore {
@@ -341,6 +348,7 @@ impl SpanStore {
             remaining: MAX_MEDIA_BYTES,
             comparison_remaining: MAX_COMPARISON_COPY_BYTES,
             reflected_patterns: BTreeMap::new(),
+            dib_patterns: BTreeMap::new(),
         }
     }
 
@@ -414,6 +422,42 @@ impl SpanStore {
             .transpose()?;
         self.reflected_patterns.insert(key, reflected);
         Ok(reflected)
+    }
+
+    /// The stored pattern `index` written as a PNG when it is a DIB, which
+    /// the image store does not admit: the session image key of that PNG.
+    /// `None`: not a pattern DIB this reader reads. It is read once per
+    /// entry in a session, charged to `budget`.
+    pub fn dib_pattern(
+        &mut self,
+        index: u32,
+        primary: &[u8],
+        pictures: Option<&[u8]>,
+        budget: &mut usize,
+    ) -> Result<Option<u32>, String> {
+        if let Some(written) = self.dib_patterns.get(&index) {
+            return Ok(*written);
+        }
+        let entry = index
+            .checked_sub(1)
+            .and_then(|at| self.entries.get(at as usize))
+            .ok_or_else(|| unsupported("PowerPoint picture index out of range"))?;
+        *budget = budget
+            .checked_sub(PATTERN_REWRITE_WORK)
+            .ok_or_else(|| crate::rejection::resource("PowerPoint pattern work budget exceeded"))?;
+        let cells = crate::officeart::raster::read_store_entry_dib(
+            entry,
+            primary,
+            pictures,
+            budget,
+            MAX_PATTERN_DIB_BYTES,
+        )?
+        .and_then(|dib| super::pattern::dib_cells(&dib));
+        let written = cells
+            .map(|cells| self.admit_blob_image("png", super::pattern::png(cells)))
+            .transpose()?;
+        self.dib_patterns.insert(index, written);
+        Ok(written)
     }
 
     /// A copy of an admitted image for comparison with the image part of an

@@ -26,6 +26,44 @@ pub(super) fn cells(extension: &str, bytes: &[u8]) -> Result<Option<Cells>, Stri
     }
 }
 
+/// The cells of a pattern stored as a DIB ([MS-WMF] 2.2.2.9 DeviceIndependentBitmap
+/// without its file header): a BITMAPINFOHEADER (2.2.2.3) of an uncompressed
+/// one-bit 8x8 bitmap, a colour table of black and white RGBQUADs, then rows
+/// padded to four bytes, bottom-up for a positive height. `None`: any other
+/// bitmap.
+///
+/// Evidence: PowerPoint's PDF export of decks with such a pattern BLIP tiles
+/// it like an 8x8 PNG pattern, one pattern pixel per 0.75 pt.
+pub(super) fn dib_cells(bytes: &[u8]) -> Option<Cells> {
+    let int = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let short = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    if int(0)? != 40 || int(4)? != 8 || !matches!(int(8)?, 8 | -8) {
+        return None;
+    }
+    if short(12)? != 1 || short(14)? != 1 || int(16)? != 0 || !matches!(int(32)?, 0 | 2) {
+        return None;
+    }
+    let mut white = [false; 2];
+    for (index, entry) in white.iter_mut().enumerate() {
+        *entry = match bytes.get(40 + index * 4..43 + index * 4)? {
+            [255, 255, 255] => true,
+            [0, 0, 0] => false,
+            _ => return None,
+        };
+    }
+    let rows = bytes.get(48..48 + 8 * 4)?;
+    let bottom_up = int(8)? > 0;
+    Some(std::array::from_fn(|row| {
+        let stored = rows[4 * if bottom_up { 7 - row } else { row }];
+        match white {
+            [false, true] => stored,
+            [true, false] => !stored,
+            [true, true] => 0xff,
+            [false, false] => 0,
+        }
+    }))
+}
+
 /// `cells` as seen through a horizontal and/or vertical reflection.
 pub(super) fn mirrored(cells: Cells, flip_h: bool, flip_v: bool) -> Cells {
     std::array::from_fn(|row| {
@@ -189,6 +227,61 @@ pub(super) fn png(cells: Cells) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-bit 8x8 DIB with the given height sign, colour table and
+    /// stored rows.
+    fn dib(height: i32, table: [[u8; 4]; 2], rows: [u8; 8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for value in [40, 8, height] {
+            bytes.extend(i32::to_le_bytes(value));
+        }
+        bytes.extend([1, 0, 1, 0]);
+        bytes.extend([0; 4]); // BI_RGB
+        bytes.extend(32u32.to_le_bytes());
+        bytes.extend(
+            [0x0b89u32, 0x0b89, 2, 2]
+                .into_iter()
+                .flat_map(u32::to_le_bytes),
+        );
+        bytes.extend(table.into_iter().flatten());
+        for row in rows {
+            bytes.extend([row, 0, 0, 0]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn reads_one_bit_dib_patterns_with_their_colour_table() {
+        const WHITE: [u8; 4] = [255, 255, 255, 0];
+        const BLACK: [u8; 4] = [0, 0, 0, 0];
+        let rows = [0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xf7];
+        // As PowerPoint stores one: white first, black set, bottom-up.
+        let stored = dib(8, [WHITE, BLACK], rows);
+        assert_eq!(dib_cells(&stored), Some([0x08, 0, 0, 0, 0x80, 0, 0, 0]));
+        assert_eq!(
+            dib_cells(&dib(-8, [WHITE, BLACK], rows)),
+            Some([0, 0, 0, 0x80, 0, 0, 0, 0x08])
+        );
+        assert_eq!(
+            dib_cells(&dib(8, [BLACK, WHITE], rows)),
+            Some([0xf7, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff])
+        );
+        // Written as a PNG, the cells read back.
+        let cells = dib_cells(&stored).unwrap();
+        assert_eq!(png_cells(&png(cells)), Some(cells));
+        // Other colours, depths, sizes and compressions are not read.
+        assert_eq!(dib_cells(&dib(8, [WHITE, [0, 0, 255, 0]], rows)), None);
+        let mut other = stored.clone();
+        other[14] = 4;
+        assert_eq!(dib_cells(&other), None);
+        let mut other = stored.clone();
+        other[4] = 10;
+        assert_eq!(dib_cells(&other), None);
+        let mut other = stored.clone();
+        other[16] = 1;
+        assert_eq!(dib_cells(&other), None);
+        assert_eq!(dib_cells(&stored[..79]), None);
+    }
 
     const DIAGONAL: Cells = [0xcc, 0x66, 0x33, 0x99, 0xcc, 0x66, 0x33, 0x99];
 

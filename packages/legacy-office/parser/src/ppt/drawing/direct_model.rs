@@ -1293,14 +1293,17 @@ impl Context<'_> {
         frame: Option<&pptx_model::Transform>,
     ) -> Result<Fill, String> {
         let (id, fore, fore_alpha, back, back_alpha) = pattern;
-        if !self
+        let id = if self
             .media
             .reference(id, self.backing, self.pictures, self.work_budget)?
         {
-            return Err(unsupported(
-                "PowerPoint pattern BLIP is not a supported image",
-            ));
-        }
+            id
+        } else {
+            // A one-bit 8x8 DIB pattern is drawn as the PNG of its cells.
+            self.media
+                .dib_pattern(id, self.backing, self.pictures, self.work_budget)?
+                .ok_or_else(|| unsupported("PowerPoint pattern BLIP is not a supported image"))?
+        };
         let (extension, bytes) = self
             .media
             .image(id, self.backing, self.pictures)?
