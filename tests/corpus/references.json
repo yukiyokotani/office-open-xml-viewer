@@ -767,6 +767,14 @@
     "source": "0e393b517ca530da5b567f4e4c4e47e0319519491951d6469b3971106e6fd2e0",
     "pdf": "cf7086048856b70fd15e5dd5acc9a9e6c288f215834115f7fd9e0c3a2e2c159c"
   },
+  "docx-099-latin-line-end-marks.mac.pdf": {
+    "source": "086516679255fceb5eacd4ac62f4244cf5bca6b56ae2a5c498e07f43db1e133b",
+    "pdf": "739a5e9a224c7f681c16238d4c9f02154f7a9ac05d639979559e9f2986233f81"
+  },
+  "docx-099-latin-line-end-marks.win.pdf": {
+    "source": "086516679255fceb5eacd4ac62f4244cf5bca6b56ae2a5c498e07f43db1e133b",
+    "pdf": "07104810b17d541b7efda133068cb8ce8a36c8644604e5ef97abfeaeb6fa60d7"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
