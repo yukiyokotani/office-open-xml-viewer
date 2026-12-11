@@ -158,7 +158,6 @@ fn validate_emf(bytes: &[u8], budget: &mut usize, gdiplus_end: bool) -> Result<(
         return Err(unsupported("invalid EMF header size"));
     }
     let (mut position, mut count, mut eof) = (0, 0, false);
-    let mut short_end = false;
     while position < bytes.len() {
         *budget = budget
             .checked_sub(1)
@@ -186,7 +185,6 @@ fn validate_emf(bytes: &[u8], budget: &mut usize, gdiplus_end: bool) -> Result<(
             if !gdiplus {
                 return Err(unsupported("truncated EMF end record"));
             }
-            short_end = true;
         }
         position += size;
         count += 1;
@@ -327,6 +325,11 @@ pub(super) mod tests {
             end.extend(u32b(14));
             end.extend(u32b(end_size));
             end.extend(vec![0u8; end_size as usize - 8]);
+            if end_size >= 20 {
+                // SizeLast repeats the record size (MS-EMF 2.3.4.1).
+                let at = end.len() - 4;
+                end[at..].copy_from_slice(&u32b(end_size));
+            }
             let mut bytes = [header, comment, end].concat();
             let len = bytes.len() as u32;
             bytes[48..52].copy_from_slice(&u32b(len));
