@@ -204,6 +204,10 @@ fn rules(kind: u16) -> Option<&'static [Option<Rule>]> {
         // Only square or wide shapes are evidenced (short side = height).
         7 | 9 => &[Some(Width(0))],
         16 => &[Some(Scale(0))],
+        // PowerPoint draws a bentConnector3 bend at a / 21600 of the width,
+        // also far outside the frame and when flipped (its PDFs of a deck
+        // with values from -68389 to 122382).
+        34 => &[Some(Scale(0))],
         38 => &[Some(Midpoint(0))],
         13 | 94 => &[None, Some(WidthComplement(0))],
         15 | 55 => &[Some(WidthComplement(0))],
@@ -511,6 +515,10 @@ mod tests {
         close(adj(58, &[(0, 2700)], 534, 476)[0], 37500.0);
         close(adj(16, &[(0, 5333)], 1276, 1221)[0], 24690.0);
         close(adj(38, &[(0, 10800)], 427, 242)[0], 50000.0);
+        // bentConnector3's bend, also past either edge.
+        close(adj(34, &[(0, 16201)], 1198562, 598487)[0], 75004.6);
+        close(adj(34, &[(0, 122382)], 1198562, 598487)[0], 566583.3);
+        close(adj(34, &[(0, -68389)], 1198562, 598487)[0], -316615.7);
         // PowerPoint's defaults round trip (bisect2/defaults-all).
         let callout3 = adj(
             43,
@@ -740,5 +748,12 @@ mod tests {
         let mut curve = [None; 10];
         curve[0] = Some(5400);
         assert!(adjustments(38, &curve, 100, 100).is_err());
+        // A second curved-connector value has no evidenced mapping.
+        curve[0] = Some(10800);
+        curve[1] = Some(-10800);
+        assert!(adjustments(38, &curve, 100, 100).is_err());
+        let mut bent = [None; 10];
+        bent[1] = Some(10800);
+        assert!(adjustments(34, &bent, 100, 100).is_err());
     }
 }
