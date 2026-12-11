@@ -255,6 +255,8 @@ impl Store<'_> {
                                 shape.anchor_y_relative_from = Some("paragraph".into());
                                 shape.group_width_pt = None;
                                 shape.group_height_pt = None;
+                                // Members paint in one layer, in source order.
+                                shape.behind_doc = false;
                             }
                             DirectRun::Image(image) => {
                                 image.anchor_acquisition = None;
