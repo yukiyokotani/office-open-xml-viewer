@@ -68,6 +68,40 @@ fn background_fill_rect(
     })
 }
 
+/// The paint a slide background gradient is shaded with. The background's
+/// shape is the slide at the view origin, so fillShape (MS-ODRAW 2.3.7.43:
+/// align with the shape or with the view) does not change it. With
+/// fillUseRect the shade spans the fill rectangle (2.3.7.20-23); PowerPoint
+/// writes the slide's own bounds rounded out by a few EMUs there, and its PDFs
+/// show the shade over the slide. A rectangle that covers the slide is drawn
+/// as a shade over the slide, recorded as an approximation of the slightly
+/// larger span; any other rectangle keeps the rejection.
+fn background_gradient_paint(
+    mut paint: crate::ppt::paint::Paint,
+    size: (u32, u32),
+) -> crate::ppt::paint::Paint {
+    if !matches!(paint.fill_type, Some(4..=8)) {
+        return paint;
+    }
+    paint.fill_shape = None;
+    if paint.fill_rect == Some(true) {
+        let [left, top, right, bottom] = paint
+            .fill_rect_bounds
+            .map(|value| i64::from(value.unwrap_or(0)));
+        let (width, height) = (i64::from(size.0), i64::from(size.1));
+        if left <= 0 && top <= 0 && right >= width && bottom >= height {
+            paint.fill_rect = None;
+            if (left, top, right, bottom) != (0, 0, width, height) {
+                crate::rejection::approximated(
+                    "PowerPoint background gradient over a fill rectangle past the slide is shaded over the slide",
+                    (),
+                );
+            }
+        }
+    }
+    paint
+}
+
 /// Ordinary shape texture fills need placement evidence beyond the measured
 /// slide-background projection. A picture fill with a separate fill rectangle
 /// or view-relative placement has no shape-local stretch. Reject these rather
@@ -431,8 +465,7 @@ impl Context<'_> {
                         None => None,
                     }
                 };
-                let gradient = background
-                    .paint
+                let gradient = background_gradient_paint(background.paint, self.presentation.size)
                     .project_gradient(
                         &background.gradient.view(self.backing)?,
                         true,
@@ -1843,6 +1876,41 @@ impl Context<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_gradient_ignores_shape_alignment_and_a_slide_covering_rectangle() {
+        let size = (9144000, 6858000);
+        let mut paint = crate::ppt::paint::Paint::default();
+        paint.property(0x180, 7).unwrap();
+        // fillShape off, fillUseRect on, rectangle = slide + 6350 EMU.
+        paint.property(0x1bf, 0x0006_0002).unwrap();
+        paint.property(0x193, 9150350).unwrap();
+        paint.property(0x194, 6864350).unwrap();
+        let resolved = super::background_gradient_paint(paint, size);
+        assert_eq!((resolved.fill_shape, resolved.fill_rect), (None, None));
+        // A rectangle inside the slide, or an empty one, keeps fillUseRect.
+        for bounds in [
+            [0, 0, 4572000, 6858000],
+            [0, 0, 0, 0],
+            [10, 0, 9144000, 6858000],
+        ] {
+            let mut inner = paint;
+            for (index, value) in bounds.into_iter().enumerate() {
+                inner.property(0x191 + index as u16, value as u32).unwrap();
+            }
+            assert_eq!(
+                super::background_gradient_paint(inner, size).fill_rect,
+                Some(true)
+            );
+        }
+        // Other fill types are left alone.
+        let mut solid = paint;
+        solid.property(0x180, 0).unwrap();
+        let solid = super::background_gradient_paint(solid, size);
+        assert_eq!(
+            (solid.fill_shape, solid.fill_rect),
+            (Some(false), Some(true))
+        );
+    }
     #[test]
     fn background_fill_rectangle_becomes_signed_stretch_insets() {
         let rect =
