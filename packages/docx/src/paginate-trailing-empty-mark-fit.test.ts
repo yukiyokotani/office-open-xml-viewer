@@ -217,7 +217,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[0].length).toBe(4);
   });
 
-  it('does not create an intermediate blank page solely for an inkless section mark', () => {
+  it.each([0, 20])('does not create an intermediate blank page solely for an inkless section mark (space before %d)', (spaceBefore) => {
     const sectionBreak = {
       type: 'sectionBreak',
       kind: 'nextPage',
@@ -233,7 +233,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
       },
     } as unknown as BodyElement;
     const pages = bodyPages(doc([
-      ...B(para('a'), para('b'), para('c'), para('d'), para('')),
+      ...B(para('a'), para('b'), para('c'), para('d'), para('', { spaceBefore })),
       sectionBreak,
       ...B(para('e')),
     ], PAGE_HEIGHT));
@@ -241,5 +241,9 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages.length).toBe(2);
     expect(pages[0].length).toBe(5);
     expect(pages[1].length).toBe(1);
+    // Issue #2566: the mark stays inside the body region; space before that
+    // the full page cannot hold does not carry it below the bottom margin.
+    const mark = pages[0][4]!;
+    expect(mark.flowBounds.yPt + mark.flowBounds.heightPt).toBeLessThanOrEqual(PAGE_HEIGHT - 10);
   });
 });
