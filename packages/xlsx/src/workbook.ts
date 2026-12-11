@@ -1905,7 +1905,11 @@ export class XlsxWorkbook {
     this.worksheetPullClient = null;
     // Rejects every pending request as terminate() does; the worker itself is
     // handed back (or terminated) at the end of the teardown.
-    const nextRequestId = this.workerLease ? this.bridge?.release() : (this.bridge?.terminate(), undefined);
+    // Released through a local: a destroyed handle the caller keeps must not
+    // keep the lease, and through it the worker, reachable.
+    const workerLease = this.workerLease;
+    this.workerLease = undefined;
+    const nextRequestId = workerLease ? this.bridge?.release() : (this.bridge?.terminate(), undefined);
     this.bridge = null;
     this.parsedWorkbook = null;
     this.sheetCache.clear();
@@ -1953,7 +1957,7 @@ export class XlsxWorkbook {
     dropSvgImageCache(this._fetchImage);
     this.rawParts.clear();
     this.queuedImageLoads?.clear();
-    this.workerLease?.release(nextRequestId);
+    workerLease?.release(nextRequestId);
   }
 
   private assertResourceHealthy(): void {

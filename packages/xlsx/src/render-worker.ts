@@ -1,8 +1,7 @@
 import {
   answerWorkerRecycle,
   isWorkerRecycleRequest,
-  WorkerActivity,
-} from '@silurus/ooxml-core/internal/worker-recycling';
+  WorkerActivity, markRealmNotRecyclable } from '@silurus/ooxml-core/internal/worker-recycling';
 import {
   DEFAULT_XLSX_WORKSHEET_POLICY,
   normalizeXlsxWorksheetPolicy,
@@ -175,6 +174,10 @@ let rawParts = BoundedRawPartCache.forPackage();
 const rendererModule = import('./renderer.js');
 const orchestratorModule = import('./render-orchestrator.js');
 const delimitedTextModule = import('./delimited-text.js');
+// These imports start once per worker realm and their settled promises are
+// reused by every later document, so a failed import would outlive its
+// document in a recycled worker: such a realm is not reused.
+for (const pending of [rendererModule, orchestratorModule, delimitedTextModule]) pending.catch(() => markRealmNotRecyclable());
 let worksheetLimitScale = 1;
 
 const worksheetPull = new WorksheetPullWorker(

@@ -154,6 +154,18 @@ describe('DocxDocument.destroy() — rejects in-flight worker requests', () => {
     expect(() => doc.destroy()).not.toThrow();
   });
 
+  it('hands a leased worker back once and never terminates it on a second destroy()', () => {
+    const { doc, worker } = makeDocument();
+    const release = vi.fn();
+    (doc as unknown as Record<string, unknown>)._workerLease = { worker, release };
+    doc.destroy();
+    doc.destroy();
+    // The pool may have leased the worker to another document by now.
+    expect(worker.terminated).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect((doc as unknown as Record<string, unknown>)._workerLease).toBeUndefined();
+  });
+
   it('terminates the owned worker when a partially initialized load rejects', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'http://localhost/' };

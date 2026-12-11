@@ -358,7 +358,9 @@ export class PptxPresentation {
   private _metrics: OoxmlResourceMetricsSession | null = null;
   private readonly _worker: Worker;
   /** Set when the worker came from a recycling pool; destroy() returns it. */
-  private readonly _workerLease: WorkerLease<Worker> | undefined;
+  private _workerLease: WorkerLease<Worker> | undefined;
+  /** Set by destroy(): the worker may already serve another document. */
+  private _workerReleased = false;
   private readonly _bridge: WorkerBridge<
     PptxWorkerResponse | RenderWorkerResponse | PullSessionResponse<ArrayBuffer, number>
   >;
@@ -960,7 +962,7 @@ export class PptxPresentation {
       (message, transfer) => {
         // A decode that finishes after destroy() must not reach the worker's
         // next owner; throwing makes the responder close the bitmap locally.
-        if (this._workerLease?.released) throw new Error('Worker released');
+        if (this._workerReleased) throw new Error('Worker released');
         (this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
       },
       response,
@@ -1989,7 +1991,17 @@ export class PptxPresentation {
     this._slidePullClient?.cancelAll();
     // Rejects every pending request as terminate() does; the worker itself is
     // handed back (or terminated) at the end of the teardown.
-    const nextRequestId = this._workerLease ? this._bridge.release() : (this._bridge.terminate(), undefined);
+    // Released through a local: a destroyed handle the caller keeps must not
+    // keep the lease, and through it the worker, reachable.
+    const workerLease = this._workerLease;
+    this._workerLease = undefined;
+    // A second destroy() finds no lease and must not terminate the worker,
+    // which the pool may have handed to another document meanwhile.
+    const workerAlreadyReleased = this._workerReleased;
+    this._workerReleased = true;
+    const nextRequestId = workerLease
+      ? this._bridge.release()
+      : (workerAlreadyReleased || this._bridge.terminate(), undefined);
     this._slides?.clear();
     this._slides = null;
     this._tableHitExtentsStore?.clear();
@@ -2042,7 +2054,7 @@ export class PptxPresentation {
     // `_fetchImage`.
     dropImageBitmapCache(this._fetchImage);
     dropSvgImageCache(this._fetchImage);
-    this._workerLease?.release(nextRequestId);
+    workerLease?.release(nextRequestId);
   }
 }
 declare const __OOXML_MODEL_SOURCES__: boolean;

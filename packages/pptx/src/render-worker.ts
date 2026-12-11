@@ -1,8 +1,7 @@
 import {
   answerWorkerRecycle,
   isWorkerRecycleRequest,
-  WorkerActivity,
-} from '@silurus/ooxml-core/internal/worker-recycling';
+  WorkerActivity, markRealmNotRecyclable } from '@silurus/ooxml-core/internal/worker-recycling';
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import { type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
@@ -142,6 +141,10 @@ let rawParts = BoundedRawPartCache.forPackage();
 // that are also reached by optional renderers. Awaiting the module preserves ESM
 // initialization order before any text metrics use those shared unit constants.
 const rendererModule = import('./renderer');
+// These imports start once per worker realm and their settled promises are
+// reused by every later document, so a failed import would outlive its
+// document in a recycled worker: such a realm is not reused.
+for (const pending of [rendererModule]) pending.catch(() => markRealmNotRecyclable());
 
 function reservePresentationParse(): void {
   if (presentationState !== 'empty') {
