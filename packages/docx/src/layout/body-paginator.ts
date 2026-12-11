@@ -4580,7 +4580,8 @@ function* paginateBodyPassSteps(
               // No footnote in any column of the page: the active reserve
               // alone misses a note held by another column's band.
               pageBottomIsFootnoteFree: state.footnoteReservePt === 0
-                && !pageHasColumnFootnoteBands(state.flow.pageIndex),
+                && ![...(columnBandReservesByPage.get(state.flow.pageIndex)?.values() ?? [])]
+                  .some((reservePt) => reservePt > 0),
               physicalRegionBottomIsActive,
               hasFollowingInk: hasFollowingInkContent(input, entryIndex + 1),
               followsNextPageSectionBoundary,

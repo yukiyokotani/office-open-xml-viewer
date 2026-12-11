@@ -115,12 +115,14 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
     && input.undecorated
     && !input.keepNext
     && input.markReservePt === 0
-    && input.pageBottomIsFootnoteFree
     && input.physicalRegionBottomIsActive;
   if (!eligible) return 0;
   // `word-section-mark-blank-page-suppression`: also where a tall header or
-  // footer moved the body edge.
-  if (input.followsNextPageSectionBoundary) return Math.max(0, input.markExtentPt);
+  // footer moved the body edge, on a page without a footnote in any column.
+  if (input.followsNextPageSectionBoundary
+    && (input.pageBottomIsUnreserved || input.pageBottomIsFootnoteFree)) {
+    return Math.max(0, input.markExtentPt);
+  }
   if (!input.pageBottomIsUnreserved) return 0;
   // Windows trr3 family D contradicts the earlier full-cell empty-mark
   // inference. Keep the centered natural/authored content box inside the body,
