@@ -184,6 +184,21 @@ fn every_defined_wrap_mode_projects_square_or_none() {
             .unwrap();
         assert_eq!(info.text.unwrap().wrap, expected, "mode {mode}");
     }
+    // An ignored mode is absent: the drawing-wide default still applies,
+    // and it agrees with any other table of the same shape.
+    let mut defaults = excel_defaults();
+    defaults.add(0x0085, 2).unwrap();
+    for mode in [3, 4] {
+        let mut properties = RECTANGLE.to_vec();
+        properties.push((0x0085, mode));
+        let shape = source(&owned, 1, &properties);
+        let info = project(&owned, &defaults, &shape, 0xa40).unwrap().unwrap();
+        assert_eq!(info.text.unwrap().wrap, "none", "mode {mode}");
+        let mut table = Table::default();
+        table.add(0x0085, mode).unwrap();
+        table.add(0x0085, 2).unwrap();
+        assert_eq!(table.values.get(&0x0085), Some(&2));
+    }
 }
 
 #[test]

@@ -521,6 +521,12 @@ impl Table {
             }
             return Ok(());
         }
+        // WrapText msowrapTopBottom and msowrapThrough are undefined and
+        // MUST be ignored ([MS-ODRAW] 2.4.3): the value is absent, so an
+        // inherited or default wrap mode applies.
+        if id == 0x0085 && matches!(value, 3 | 4) {
+            return Ok(());
+        }
         match self.values.get_mut(&id) {
             None => {
                 self.values.insert(id, value);
@@ -678,12 +684,11 @@ impl Leaf {
                     margins[usize::from(id - 0x81)] = value;
                 }
                 // WrapText (2.3.21.6, MSOWRAPMODE 2.4.3): msowrapByPoints is
-                // equivalent to msowrapSquare; msowrapTopBottom and
-                // msowrapThrough are undefined and MUST be ignored, which
-                // leaves the msowrapSquare default.
+                // equivalent to msowrapSquare. The ignored values never reach
+                // the table (`Table::add`).
                 0x0085 => {
                     wrap = match value {
-                        0 | 1 | 3 | 4 => "square",
+                        0 | 1 => "square",
                         2 => "none",
                         _ => return Err(unsupported("invalid XLS text wrapping mode")),
                     }
