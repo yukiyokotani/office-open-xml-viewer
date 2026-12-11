@@ -501,7 +501,7 @@ export function resolveParagraphLayoutContext(
         && section.sectionFlow === undefined
         && !isSectionLineGrid(section.grid.kind) && !characterGridActive,
       insideTableCell,
-      settings.compat.latinLineEndMarksStayInside,
+      settings.compat.latinLineEndMarksInside,
     ),
     // word-justification-punctuation-hang, admitted only for the measured
     // class: an ordinary (non-frame), left-to-right paragraph of an admitted

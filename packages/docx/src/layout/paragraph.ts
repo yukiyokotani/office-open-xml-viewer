@@ -6231,6 +6231,9 @@ function textBoxParagraphContext(
     // This compatibility shape is a separate paragraph; its host OFF toggle
     // and observed line-edge exception do not describe its own source.
     kinsoku: documentKinsoku ?? inherited.kinsoku,
+    // The host's Latin-mark restriction (word-latin-line-end-marks-mode15) is
+    // measured for the host's class, not for a text box: keep only on or off.
+    ...(host.overflowPunct === undefined ? {} : { overflowPunct: host.overflowPunct !== false }),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),
     // This compatibility model can include flattened WML text; its direction
     // provenance is not authoritative. Complete WML stories bypass this path.

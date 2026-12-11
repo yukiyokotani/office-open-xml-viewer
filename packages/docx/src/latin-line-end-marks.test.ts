@@ -126,24 +126,31 @@ describe('word-latin-line-end-marks-mode15', () => {
     for (const compatibilityMode of [14, 15]) {
       expect(firstLine(inCell(body('.', 'left')), { compatibilityMode }), String(compatibilityMode)).toBe(PUSHED);
     }
-    // Center in a cell is measured in neither mode below 15: unchanged.
-    expect(firstLine(inCell(body('.', 'center')), { compatibilityMode: 14 })).toBe(KEPT('.'));
-    expect(firstLine(inCell(body('.', 'center')), { compatibilityMode: 15 })).toBe(PUSHED);
+    // Unmeasured: another alignment in a cell, and a cell below mode 14.
+    for (const compatibilityMode of [14, 15]) {
+      expect(firstLine(inCell(body('.', 'center')), { compatibilityMode }), String(compatibilityMode)).toBe(KEPT('.'));
+    }
+    expect(firstLine(inCell(body('.', 'left')), { compatibilityMode: 12 })).toBe(KEPT('.'));
   });
 
   it('still fits a mark that ends at the limit', () => {
-    // HHHHHH. ends at 355 pt.
-    expect(firstLine(para(`${LEAD}HHHHHH. tttt`, 'left'), { compatibilityMode: 15 })).toBe(`${LEAD}HHHHHH.`);
+    // HHHHHH. ends at 355 pt, the limit of a 5 pt right indent.
+    expect(firstLine(para(`${LEAD}HHHHHH. tttt`, 'left', { indentRight: 5 }), { compatibilityMode: 15 }))
+      .toBe(`${LEAD}HHHHHH.`);
   });
 
   it('resolves the policy only inside the measured class', () => {
-    expect(buildDocxCompatProfile({ compatibilityMode: 15 }).latinLineEndMarksStayInside).toBe(true);
-    expect(buildDocxCompatProfile({ compatibilityMode: 14 }).latinLineEndMarksStayInside).toBe(false);
-    expect(buildDocxCompatProfile(undefined).latinLineEndMarksStayInside).toBe(false);
-    expect(wordOverflowPunctuation(false, 'left', true, false, true)).toBe(false);
-    expect(wordOverflowPunctuation(true, 'left', false, false, true)).toBe(true);
-    expect(wordOverflowPunctuation(true, 'both', true, true, true)).toBe(true);
-    expect(wordOverflowPunctuation(true, 'left', true, false, true)).toBe('latin-marks-inside');
+    const profile = (compatibilityMode?: number) =>
+      buildDocxCompatProfile(compatibilityMode === undefined ? undefined : { compatibilityMode }).latinLineEndMarksInside;
+    expect([15, 16].map(profile)).toEqual(['paragraphs', 'paragraphs']);
+    expect(profile(14)).toBe('cells');
+    expect([undefined, 11, 12, 13, 17].map(profile)).toEqual(['none', 'none', 'none', 'none', 'none']);
+    expect(wordOverflowPunctuation(false, 'left', true, false, 'paragraphs')).toBe(false);
+    expect(wordOverflowPunctuation(true, 'left', false, false, 'paragraphs')).toBe(true);
+    expect(wordOverflowPunctuation(true, 'both', true, true, 'paragraphs')).toBe(true);
+    expect(wordOverflowPunctuation(true, 'left', true, false, 'cells')).toBe(true);
+    expect(wordOverflowPunctuation(true, 'left', true, true, 'cells')).toBe('latin-marks-inside');
+    expect(wordOverflowPunctuation(true, 'left', true, false, 'paragraphs')).toBe('latin-marks-inside');
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', true)).toBe(true);
     // Another mark, another script, or the plain setting keep the extension.
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', true)).toBe(false);
