@@ -33,6 +33,9 @@ pub(in crate::doc) struct DirectFloatingShape {
 pub(in crate::doc) struct DirectFloating {
     /// An inline drawing has no anchor host.
     pub inline: bool,
+    /// The extent (pt) of an inline group: its members are placed inside
+    /// one inline container of that size, as a DOCX inline `wpg:wgp` is.
+    pub inline_group: Option<[f64; 2]>,
     pub occurrence_id: String,
     pub runs: Vec<DirectRun>,
 }
@@ -230,10 +233,55 @@ impl Store<'_> {
                     };
                     push(&mut runs, run, remaining_bytes)?;
                 }
+                if facts.inline {
+                    // Members of an inline group sit in its container at
+                    // their offsets within the group, from the container's
+                    // origin, in source order (as the DOCX reader places
+                    // the members of an inline `wpg:wgp`).
+                    for (index, run) in runs.iter_mut().enumerate() {
+                        let origin = [facts.x_emu as f64 / 12_700.0, facts.y_emu as f64 / 12_700.0];
+                        match run {
+                            DirectRun::Shape(shape) => {
+                                let shape = &mut shape.shape;
+                                shape.anchor_acquisition = None;
+                                shape.z_order = index as u32;
+                                shape.anchor_x_pt -= origin[0];
+                                shape.anchor_y_pt -= origin[1];
+                                shape.anchor_x_align = None;
+                                shape.anchor_y_align = None;
+                                shape.anchor_x_from_margin = true;
+                                shape.anchor_y_from_para = true;
+                                shape.anchor_x_relative_from = Some("column".into());
+                                shape.anchor_y_relative_from = Some("paragraph".into());
+                                shape.group_width_pt = None;
+                                shape.group_height_pt = None;
+                            }
+                            DirectRun::Image(image) => {
+                                image.anchor_acquisition = None;
+                                image.anchor_x_pt -= origin[0];
+                                image.anchor_y_pt -= origin[1];
+                                image.anchor_x_align = None;
+                                image.anchor_y_align = None;
+                                image.anchor_x_from_margin = true;
+                                image.anchor_y_from_para = true;
+                                image.anchor_x_relative_from = Some("column".into());
+                                image.anchor_y_relative_from = Some("paragraph".into());
+                            }
+                        }
+                    }
+                }
             }
         }
+        let inline_group =
+            (facts.inline && matches!(facts.content, Content::Group(_))).then(|| {
+                [
+                    facts.extent[0] as f64 / 12_700.0,
+                    facts.extent[1] as f64 / 12_700.0,
+                ]
+            });
         Ok(Some(DirectFloating {
             inline: facts.inline,
+            inline_group,
             occurrence_id,
             runs,
         }))
@@ -939,7 +987,7 @@ fn direct_shape(
     *remaining_bytes = remaining_bytes
         .checked_sub(total.0)
         .ok_or("OUTPUT_TOO_LARGE")?;
-    let run = if facts.inline {
+    let run = if facts.inline && placed.group.is_none() {
         // ECMA-376 20.4.2.8 wp:inline: the shape takes part in line flow at
         // its extent, with no anchor, wrap or stacking facts.
         ShapeRun {
