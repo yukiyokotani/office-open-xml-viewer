@@ -469,6 +469,29 @@ pub(super) fn project(
                             }
                         });
                     }
+                    if let Some([width_pt, height_pt]) = drawing.inline_group {
+                        budget.charge(
+                            std::mem::size_of::<docx_model::ShapeRun>()
+                                + std::mem::size_of::<docx_model::DocParagraph>(),
+                        )?;
+                        // One inline container of the group's extent holds
+                        // the members, as for a DOCX inline `wpg:wgp`.
+                        runs = vec![DocRun::Shape(Box::new(docx_model::ShapeRun {
+                            inline: true,
+                            width_pt,
+                            height_pt,
+                            text_box_content: vec![docx_model::TextBoxBlockWire::Body(
+                                docx_model::BodyElement::Paragraph(Box::new(
+                                    docx_model::DocParagraph {
+                                        alignment: "left".into(),
+                                        runs,
+                                        ..docx_model::DocParagraph::default()
+                                    },
+                                )),
+                            )],
+                            ..docx_model::ShapeRun::default()
+                        }))];
+                    }
                     let occurrence_id = drawing.occurrence_id;
                     let drawing_inline = drawing.inline;
                     host.anchor_occurrence_id = Some(occurrence_id);

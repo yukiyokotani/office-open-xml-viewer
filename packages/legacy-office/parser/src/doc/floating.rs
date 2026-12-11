@@ -448,36 +448,14 @@ impl<'a> Store<'a> {
                 return Ok(None);
             }
             if facts.pseudo_inline {
-                // A pseudo-inline shape is the drawing of a SHAPE field: an
-                // absolutely positioned shape at the anchor character's
-                // origin (posrelh/posrelv 3, character and line, with a zero
-                // SPA offset). Word's own DOCX of the corpus documents writes
-                // each as an ordinary `wp:inline` WPS shape of the SPA size
-                // in the field's place. Any offset, alignment or wrapping
-                // other than none has no such evidence.
-                let [left, top, _, _] = anchor.rect;
-                if placement.relative_horizontal != Some(3)
-                    || placement.relative_vertical != Some(3)
-                    || placement.horizontal != 0
-                    || placement.vertical != 0
-                    || left != 0
-                    || top != 0
-                    || anchor.wrapping != 3
-                {
-                    return Err(unsupported(
-                        "Word pseudo-inline drawing is not at its character origin",
-                    ));
-                }
+                let align = pseudo_inline_alignment(anchor, &placement)?;
                 let mut drawing = self.finish(
                     anchor,
                     &placement,
                     order,
                     extent,
                     flags,
-                    Alignment {
-                        values: [None; 2],
-                        frames: [anchor.horizontal, anchor.vertical],
-                    },
+                    align,
                     Content::Shape(Box::new(facts)),
                 )?;
                 // The inline shape keeps its unrotated extent and its turn.
@@ -1036,6 +1014,33 @@ impl Placement {
         }
         Ok(())
     }
+}
+
+/// The alignment of a pseudo-inline drawing, the drawing of a SHAPE field:
+/// an absolutely positioned shape or group at the anchor character's origin
+/// (posrelh/posrelv 3, character and line, with a zero SPA offset). Word's
+/// own DOCX of the corpus documents writes each pseudo-inline shape as an
+/// ordinary `wp:inline` WPS shape of the SPA size in the field's place, and
+/// Word's PDFs draw pseudo-inline groups at that place too. Any offset,
+/// alignment or wrapping other than none has no such evidence.
+fn pseudo_inline_alignment(anchor: &Anchor, placement: &Placement) -> Result<Alignment, String> {
+    let [left, top, _, _] = anchor.rect;
+    if placement.relative_horizontal != Some(3)
+        || placement.relative_vertical != Some(3)
+        || placement.horizontal != 0
+        || placement.vertical != 0
+        || left != 0
+        || top != 0
+        || anchor.wrapping != 3
+    {
+        return Err(unsupported(
+            "Word pseudo-inline drawing is not at its character origin",
+        ));
+    }
+    Ok(Alignment {
+        values: [None; 2],
+        frames: [anchor.horizontal, anchor.vertical],
+    })
 }
 
 /// MS-ODRAW posh/posv alignment (2.3.4.19/21) with its container.

@@ -266,14 +266,17 @@ fn header<'a>(shape: Record<'a>, budget: &mut usize) -> Result<Header<'a>, Strin
 /// (`top_level`) group, its authored wrap contour (MS-ODRAW 2.3.4.7
 /// pWrapPolygonVertices), which the caller projects for tight and through
 /// wrapping. A nested group does not wrap text, so its contour stays
-/// rejected.
+/// rejected. Also whether an anchored group is pseudo-inline (MS-ODRAW
+/// 2.3.17.11 fPseudoInline, with its fUsefPseudoInline): a nested group
+/// that claims it stays rejected.
 fn group_properties<'a>(
     shape: Record<'a>,
     top_level: bool,
     budget: &mut usize,
-) -> Result<(f64, Option<&'a [u8]>), String> {
+) -> Result<(f64, Option<&'a [u8]>, bool), String> {
     let mut rotation = 0.0;
     let mut contour = None;
+    let mut pseudo_inline = false;
     let mut visit = |property: properties::Property<'a>| -> Result<(), String> {
         let id = property.opid & 0x3fff;
         let value = property.value;
@@ -294,6 +297,10 @@ fn group_properties<'a>(
             // drawing canvas. The members carry their own geometry.
             0x500..=0x53e => Ok(()),
             0x53f if value & 0x0001_0001 != 0x0001_0001 => Ok(()),
+            0x53f if top_level => {
+                pseudo_inline = true;
+                Ok(())
+            }
             _ => Err(unsupported(format!(
                 "Word drawing group property {id:#06x}={value:#x} is not supported"
             ))),
@@ -306,7 +313,7 @@ fn group_properties<'a>(
             _ => {}
         }
     }
-    Ok((rotation, contour))
+    Ok((rotation, contour, pseudo_inline))
 }
 
 /// FSP flags of a group shape: fGroup, optionally fChild when nested, and
@@ -350,7 +357,8 @@ impl Store<'_> {
             // MS-ODRAW 2.3.4.44 fHidden, as for single drawings.
             return Ok(None);
         }
-        let (stored, contour) = group_properties(head.record, true, &mut self.budget)?;
+        let (stored, contour, pseudo_inline) =
+            group_properties(head.record, true, &mut self.budget)?;
         let [left, top, right, bottom] = anchor.rect.map(i64::from);
         let extent = [(right - left) * 635, (bottom - top) * 635];
         if extent.iter().any(|value| *value <= 0) {
@@ -368,7 +376,11 @@ impl Store<'_> {
         let turns: Vec<Turn> = Turn::new(frame, rotation, flip, [1.0; 2])
             .into_iter()
             .collect();
-        let align = direct_alignment(anchor, &head.placement);
+        let align = if pseudo_inline {
+            super::pseudo_inline_alignment(anchor, &head.placement)?
+        } else {
+            direct_alignment(anchor, &head.placement)
+        };
         let mut context = GroupRead {
             part,
             nested_solver: head.nested_solver,
@@ -438,6 +450,9 @@ impl Store<'_> {
             Content::Group(members),
         )?;
         drawing.wrap_polygon = wrap_polygon;
+        // A pseudo-inline group flows in the line at its SPA extent, with its
+        // turn, as a pseudo-inline shape does.
+        drawing.inline = pseudo_inline;
         Ok(Some(drawing))
     }
 
@@ -478,7 +493,7 @@ impl Store<'_> {
                     }
                     context.nested_solver |= head.nested_solver;
                     context.group_ids.push(head.spid);
-                    let (stored, _) = group_properties(head.record, false, &mut self.budget)?;
+                    let (stored, _, _) = group_properties(head.record, false, &mut self.budget)?;
                     let flip = [head.flags & 0x40 != 0, head.flags & 0x80 != 0];
                     // The group is a shape of its parent's coordinate system:
                     // its rotated bounds are exchanged there, before the
@@ -801,14 +816,26 @@ mod tests {
             let bytes = table(properties, &[]);
             let (record, _) =
                 crate::officeart::record_with_end(&bytes, 0, &mut 100, "test").unwrap();
-            group_properties(record, true, &mut 100).map(|(rotation, _)| rotation)
+            group_properties(record, true, &mut 100).map(|(rotation, _, _)| rotation)
         };
         assert!(check(&[(0x4, 0), (0x3bf, 0x220000), (0x390, 1), (0x7c4, 0)]).is_ok());
         assert_eq!(check(&[(0x4, 0x5a_0000)]), Ok(90.0));
         assert_eq!(check(&[(0x4, 0xffd3_0000)]), Ok(-45.0));
-        for property in [(0x181, 0), (0x145, 0), (0x7c1, 5), (0x53f, 0x10001)] {
+        for property in [(0x181, 0), (0x145, 0), (0x7c1, 5)] {
             assert!(check(&[property]).is_err(), "{property:x?}");
         }
+        // fPseudoInline with its fUsefPseudoInline marks an anchored group
+        // pseudo-inline; a nested group keeps rejecting it.
+        let pseudo = |value: u32, top_level: bool| {
+            let bytes = table(&[(0x53f, value)], &[]);
+            let (record, _) =
+                crate::officeart::record_with_end(&bytes, 0, &mut 100, "test").unwrap();
+            group_properties(record, top_level, &mut 100).map(|(_, _, inline)| inline)
+        };
+        assert_eq!(pseudo(0x10001, true), Ok(true));
+        assert_eq!(pseudo(0x10000, true), Ok(false));
+        assert_eq!(pseudo(0x1, true), Ok(false));
+        assert!(pseudo(0x10001, false).is_err());
         // An anchored group reports its authored wrap contour; a nested
         // group, which wraps no text, keeps rejecting it, as does a
         // contour without complex data.
