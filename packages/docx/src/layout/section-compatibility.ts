@@ -55,7 +55,7 @@ export const WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION = defineCompatibilityRule(
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'For the observed nextPage boundary, Word consumes an undecorated inkless paragraph that carries the section boundary on the outgoing page instead of creating an otherwise empty intermediate page solely for that non-painting mark. The following section still starts its requested page. Other section-start kinds remain outside this observation.',
+  description: 'For the observed nextPage boundary, Word consumes an undecorated inkless paragraph that carries the section boundary on the outgoing page instead of creating an otherwise empty intermediate page solely for that non-painting mark. The following section still starts its requested page. Other section-start kinds remain outside this observation. Word for Windows 16.0.20625 does the same where a three-line footer, or a three-line header, moves the body edge (controls sb-footer-nextpage, sb-footer-nextpage-auto, sb-header-nextpage: 25 exact 24pt lines leave 12pt, the mark needs 24pt or one automatic line, and the next section starts at the top of page 2); a plain empty paragraph in the same place moves to page 2 (sb-footer-empty). A page with a footnote area stays outside this observation.',
 });
 
 export const WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE = defineCompatibilityRule({
@@ -100,6 +100,8 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
   keepNext: boolean;
   markReservePt: number;
   pageBottomIsUnreserved: boolean;
+  /** No footnote area on the page; a header or footer may still reserve. */
+  pageBottomIsFootnoteFree: boolean;
   physicalRegionBottomIsActive: boolean;
   hasFollowingInk: boolean;
   followsNextPageSectionBoundary: boolean;
@@ -113,11 +115,15 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
     && input.undecorated
     && !input.keepNext
     && input.markReservePt === 0
-    && input.pageBottomIsUnreserved
     && input.physicalRegionBottomIsActive;
   if (!eligible) return 0;
-  // `word-section-mark-blank-page-suppression`
-  if (input.followsNextPageSectionBoundary) return Math.max(0, input.markExtentPt);
+  // `word-section-mark-blank-page-suppression`: also where a tall header or
+  // footer moved the body edge, on a page without a footnote in any column.
+  if (input.followsNextPageSectionBoundary
+    && (input.pageBottomIsUnreserved || input.pageBottomIsFootnoteFree)) {
+    return Math.max(0, input.markExtentPt);
+  }
+  if (!input.pageBottomIsUnreserved) return 0;
   // Windows trr3 family D contradicts the earlier full-cell empty-mark
   // inference. Keep the centered natural/authored content box inside the body,
   // just as WORD_GRID_LINE_CONTENT_FIT_ADMISSION does for plain text. The full
