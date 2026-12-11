@@ -156,6 +156,7 @@ function fixedWidths(
   input: TableColumnLayoutInput,
   columnCount: number,
   remainderToUnsized = true,
+  outcome?: { remainderApplied: boolean },
 ): number[] {
   const widths = Array.from({ length: columnCount }, (_unused, column) => (
     finiteNonNegative(input.gridWidthsPt[column] ?? 0)
@@ -197,21 +198,26 @@ function fixedWidths(
     // Word for Windows 16.0.20625, 100 % table, two `<w:gridCol/>` without
     // w:w, first cell 25 %: the columns are 25 % and 75 % under fixed,
     // autofit and absent tblLayout.
+    // A zero track inside a span whose cell states a width is sized by that
+    // cell (the span's width sits on its other tracks), not unsized.
     const unsized = widths.map(() => false);
+    const sizedBySpan = widths.map(() => false);
     if (widths.some((width) => width <= EPSILON_PT)) {
       for (const row of input.rows) {
         for (const cell of row.cells) {
           const end = Math.min(widths.length, cell.columnStart + Math.max(1, cell.columnSpan));
           for (let column = Math.max(0, cell.columnStart); column < end; column += 1) {
-            if (widths[column]! <= EPSILON_PT) unsized[column] = true;
+            if (widths[column]! > EPSILON_PT) continue;
+            if (cell.preferredWidth) sizedBySpan[column] = true; else unsized[column] = true;
           }
         }
       }
     }
-    const count = unsized.reduce((sum, open) => sum + (open ? 1 : 0), 0);
+    const count = unsized.reduce((sum, open, column) => sum + (open && !sizedBySpan[column] ? 1 : 0), 0);
     if (count > 0) {
+      if (outcome) outcome.remainderApplied = true;
       const share = (targetPt - totalPt) / count;
-      return widths.map((width, column) => (unsized[column] ? share : width));
+      return widths.map((width, column) => (unsized[column] && !sizedBySpan[column] ? share : width));
     }
   }
   if (targetPt !== null && targetPt >= 0 && totalPt > EPSILON_PT) {
@@ -1138,7 +1144,8 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
   // AutoFit takes the remainder grid only as measured: a grid without any
   // width. Any other AutoFit grid is scaled, as before.
   const unsizedGrid = !input.gridWidthsPt.some((width) => finiteNonNegative(width) > EPSILON_PT);
-  const widths = fixedWidths(input, columnCount, input.layout === 'fixed' || unsizedGrid);
+  const outcome = { remainderApplied: false };
+  const widths = fixedWidths(input, columnCount, input.layout === 'fixed' || unsizedGrid, outcome);
   if (input.layout === 'fixed') {
     if (input.availableWidthPt === null) {
       return Object.freeze(widths);
@@ -1157,14 +1164,11 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
 
   const contentResolved = contentResolutionWidthsPt(input, columnCount);
   if (contentResolved) return Object.freeze(contentResolved);
-  if (!unsizedGrid) return Object.freeze(autoFitFromGrid(input, columnCount, widths));
+  if (!outcome.remainderApplied) return Object.freeze(autoFitFromGrid(input, columnCount, widths));
   // The remainder grid is only a starting grid here. It must not cost any
   // cell its content minimum, or a noWrap cell its dxa width (§17.4.29),
   // where the scaled grid kept it; then the scaled grid's result stands.
   const scaled = fixedWidths(input, columnCount, false);
-  if (!scaled.some((width, column) => Math.abs(width - widths[column]!) > EPSILON_PT)) {
-    return Object.freeze(autoFitFromGrid(input, columnCount, widths));
-  }
   const previous = autoFitFromGrid(input, columnCount, scaled);
   const fitted = autoFitFromGrid(input, columnCount, widths);
   const loses = input.rows.some((row) => row.cells.some((cell) => {

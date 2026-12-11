@@ -155,6 +155,9 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
     // Several unsized tracks share the remainder equally.
     expect(solve([{ before: null, after: null, cells: [cell(0, 0.25), cell(1, null), cell(2, null)] }], [0, 0, 0]))
       .toEqual([117, 175.5, 175.5]);
+    // A zero track inside a span that states a width is not unsized.
+    expect(solve([{ before: null, after: null, cells: [cell(0, 0.25, 2), cell(2, 0.25)] }], [0, 0, 0]))
+      .toEqual([0, 234, 234]);
     // Sized tracks that fall short with no unsized track still scale.
     expect(solve([body], [0, 117])).toEqual([234, 234]);
   });
