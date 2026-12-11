@@ -681,6 +681,11 @@ self.onmessage = (event: MessageEvent): Promise<unknown> => {
       hosts: [host],
       activity,
       reset: async () => {
+        // The renderer imports started with the realm; a pending one could
+        // still fail after the next owner took the worker. Settle them first
+        // (the pool's deadline bounds a stalled import), so a failure has
+        // vetoed reuse before this answer.
+        await Promise.allSettled([rendererModule]);
         // Rejects SVG decodes the old document still awaits; a late reply
         // finds no waiter and its bitmap is closed (decode ids never repeat).
         svgDecodeClient.dispose();

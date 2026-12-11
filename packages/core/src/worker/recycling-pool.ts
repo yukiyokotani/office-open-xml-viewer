@@ -28,6 +28,14 @@
  * carries one of the previous owner's request ids or parse generation, which
  * the next owner's bridge (started at {@link WorkerLease.firstRequestId}) and
  * document never match.
+ *
+ * Realm state a reset cannot undo vetoes reuse ({@link markRealmNotRecyclable}):
+ * a failed math engine, a failed render-worker renderer import (settled
+ * before the worker answers), a failed worker sidecar. Beyond those, a lazy
+ * chunk import that failed stays failed in the realm's module map, as it
+ * already does in the window realm that every main-mode document shares: a
+ * transient chunk-load failure is not retried by a recycled worker, just as
+ * it is not retried by main mode.
  */
 import { closeImageBitmapIfSupported } from '../image/image-bitmap-lifecycle.js';
 import type { WorkerRendererDescriptors } from './renderer-module-contract.js';

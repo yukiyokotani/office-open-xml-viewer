@@ -11,6 +11,8 @@
  * be loaded through it. This is the module's one computed import
  * (scripts/check-core-legacy-boundary.mjs ALLOWED_COMPUTED_IMPORTS).
  */
+import { markRealmNotRecyclable } from '../worker/recycling-pool.js';
+
 const SIDECAR_URL_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:', 'file:', 'blob:']);
 
 /** Import the sidecar at `url` (absolute http(s), file or blob URL). Rejects
@@ -26,5 +28,12 @@ export async function importWorkerSidecar(url: string): Promise<unknown> {
     throw new TypeError('worker sidecar URL must be a nonempty absolute URL');
   }
   if (!SIDECAR_URL_PROTOCOLS.has(parsed.protocol)) throw new TypeError('worker sidecar URL protocol is unsupported');
-  return import(/* @vite-ignore */ url);
+  // The realm's module map keeps a failed import for its lifetime, while a
+  // caller may fall back and finish its load. A worker realm whose sidecar
+  // failed is therefore not recycled (core worker/recycling-pool.ts): a new
+  // worker for the next document tries the sidecar again.
+  return import(/* @vite-ignore */ url).catch((error: unknown) => {
+    markRealmNotRecyclable();
+    throw error;
+  });
 }
