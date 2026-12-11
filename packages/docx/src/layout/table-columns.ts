@@ -152,7 +152,12 @@ function rowConstraints(
   return constraints;
 }
 
-function fixedWidths(input: TableColumnLayoutInput, columnCount: number): number[] {
+function fixedWidths(
+  input: TableColumnLayoutInput,
+  columnCount: number,
+  remainderToUnsized = true,
+  outcome?: { remainderApplied: boolean },
+): number[] {
   const widths = Array.from({ length: columnCount }, (_unused, column) => (
     finiteNonNegative(input.gridWidthsPt[column] ?? 0)
   ));
@@ -183,6 +188,47 @@ function fixedWidths(input: TableColumnLayoutInput, columnCount: number): number
     // has zero width. The standard supplies no internal ratio in that case, so
     // equal tracks are the only source-independent deterministic allocation.
     return widths.map(() => targetPt / widths.length);
+  }
+  if (remainderToUnsized && targetPt !== null && totalPt > EPSILON_PT && targetPt > totalPt + EPSILON_PT
+    && widths.some((width) => width <= EPSILON_PT)) {
+    // Tracks that hold a cell but that no tblGrid width and no cell
+    // preference sizes take what tblW leaves after the sized tracks, in equal
+    // shares as when every track is unsized. Scaling instead would hand the
+    // whole table to the sized tracks and leave these at zero. A track every
+    // row skips (gridBefore/gridAfter) holds no cell and stays as it is.
+    // Word for Windows 16.0.20625, 100 % table, two `<w:gridCol/>` without
+    // w:w, first cell 25 %: the columns are 25 % and 75 % under fixed,
+    // autofit and absent tblLayout.
+    // A zero track inside a span whose cell states a width is sized by that
+    // cell (the span's width sits on its other tracks), not unsized.
+    // Spans are marked at their ends and summed once over the grid.
+    const unpreferred = new Int32Array(widths.length + 1);
+    const preferred = new Int32Array(widths.length + 1);
+    for (const row of input.rows) {
+      for (const cell of row.cells) {
+        const start = Math.max(0, cell.columnStart);
+        const end = Math.min(widths.length, cell.columnStart + Math.max(1, cell.columnSpan));
+        if (start >= end) continue;
+        const marks = cell.preferredWidth ? preferred : unpreferred;
+        marks[start]! += 1;
+        marks[end]! -= 1;
+      }
+    }
+    let open = 0;
+    let sized = 0;
+    let count = 0;
+    const unsized = widths.map((width, column) => {
+      open += unpreferred[column]!;
+      sized += preferred[column]!;
+      const track = width <= EPSILON_PT && open > 0 && sized === 0;
+      if (track) count += 1;
+      return track;
+    });
+    if (count > 0) {
+      if (outcome) outcome.remainderApplied = true;
+      const share = (targetPt - totalPt) / count;
+      return widths.map((width, column) => (unsized[column] ? share : width));
+    }
   }
   if (targetPt !== null && targetPt >= 0 && totalPt > EPSILON_PT) {
     if (input.layout === 'autofit' && targetPt < totalPt) {
@@ -1105,7 +1151,11 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
     }));
   }
 
-  const widths = fixedWidths(input, columnCount);
+  // AutoFit takes the remainder grid only as measured: a grid without any
+  // width. Any other AutoFit grid is scaled, as before.
+  const unsizedGrid = !input.gridWidthsPt.some((width) => finiteNonNegative(width) > EPSILON_PT);
+  const outcome = { remainderApplied: false };
+  const widths = fixedWidths(input, columnCount, input.layout === 'fixed' || unsizedGrid, outcome);
   if (input.layout === 'fixed') {
     if (input.availableWidthPt === null) {
       return Object.freeze(widths);
@@ -1124,6 +1174,35 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
 
   const contentResolved = contentResolutionWidthsPt(input, columnCount);
   if (contentResolved) return Object.freeze(contentResolved);
+  if (!outcome.remainderApplied) return Object.freeze(autoFitFromGrid(input, columnCount, widths));
+  // The remainder grid is only a starting grid here. It must not cost any
+  // cell its content minimum, or a noWrap cell its dxa width (§17.4.29),
+  // where the scaled grid kept it; then the scaled grid's result stands.
+  const scaled = fixedWidths(input, columnCount, false);
+  // A track the remainder grid starts below a content minimum the scaled
+  // grid starts above settles it without a second AutoFit.
+  const startsShort = input.rows.some((row) => row.cells.some((cell) => (
+    cell.columnSpan <= 1
+    && (widths[cell.columnStart] ?? 0) < finiteNonNegative(cell.minContentWidthPt) - EPSILON_PT
+    && (scaled[cell.columnStart] ?? 0) >= finiteNonNegative(cell.minContentWidthPt) - EPSILON_PT
+  )));
+  const previous = autoFitFromGrid(input, columnCount, scaled);
+  if (startsShort) return Object.freeze(previous);
+  const fitted = autoFitFromGrid(input, columnCount, widths);
+  const loses = input.rows.some((row) => row.cells.some((cell) => {
+    const before = spanSum(previous, cell.columnStart, cell.columnSpan);
+    const after = spanSum(fitted, cell.columnStart, cell.columnSpan);
+    const minimumPt = finiteNonNegative(cell.minContentWidthPt);
+    const protectedPt = cell.noWrap === true && cell.preferredWidth?.kind === 'dxa'
+      ? finiteNonNegative(cell.preferredWidth.value) : 0;
+    return (after < minimumPt - EPSILON_PT && before >= minimumPt - EPSILON_PT)
+      || (after < protectedPt - EPSILON_PT && before >= protectedPt - EPSILON_PT);
+  }));
+  return Object.freeze(loses ? previous : fitted);
+}
+
+/** AutoFit from a starting grid: content bounds, then the available width. */
+function autoFitFromGrid(input: TableColumnLayoutInput, columnCount: number, widths: number[]): number[] {
   const percentageBasePt = widths.reduce((sum, width) => sum + width, 0);
   const { minimums, maximums } = singleColumnBounds(
     input.rows,
@@ -1144,13 +1223,13 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
     && input.tablePreferredWidthPt === null) {
     growUnpreferredColumns(widths, minimums, maximums, cells, input.rows, finiteNonNegative(input.availableWidthPt));
   }
-  return Object.freeze(fitToAvailableWidth(
+  return fitToAvailableWidth(
     widths,
     minimums,
     cells,
     finiteNonNegative(input.availableWidthPt),
     finiteNonNegative(input.outerMarginAllowancePt),
-  ));
+  );
 }
 
 export interface ResolvedTableColumnLayout {
