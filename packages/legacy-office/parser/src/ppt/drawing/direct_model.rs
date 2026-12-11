@@ -44,6 +44,30 @@ fn document_text_axes(
         .flatten()
 }
 
+/// A background picture fill with fillUseRect (MS-ODRAW 2.3.7.43) fills
+/// the fill rectangle (2.3.7.20-23, signed EMUs on the slide) instead of the
+/// slide. It becomes the DrawingML stretch fillRect, whose insets are
+/// fractions of the slide; a rectangle past the slide gives negative insets
+/// and is clipped to the slide. PowerPoint for Windows stretches such a
+/// background picture over the slide when the rectangle is the slide's (its
+/// own saves store the slide size plus a few EMUs).
+fn background_fill_rect(
+    bounds: [i32; 4],
+    size: (u32, u32),
+) -> Result<pptx_model::FillRect, String> {
+    let [left, top, right, bottom] = bounds.map(f64::from);
+    let (width, height) = (f64::from(size.0), f64::from(size.1));
+    if right <= left || bottom <= top {
+        return Err(unsupported("empty PowerPoint background fill rectangle"));
+    }
+    Ok(pptx_model::FillRect {
+        l: left / width,
+        t: top / height,
+        r: (width - right) / width,
+        b: (height - bottom) / height,
+    })
+}
+
 /// Ordinary shape texture fills need placement evidence beyond the measured
 /// slide-background projection. A picture fill with a separate fill rectangle
 /// or view-relative placement has no shape-local stretch. Reject these rather
@@ -393,12 +417,19 @@ impl Context<'_> {
                 } else if let Some(pattern) = background.paint.pattern_image() {
                     Some(self.pattern_fill(pattern, None)?)
                 } else {
-                    background
-                        .paint
-                        .background_image()
-                        .map(|(id, alpha)| self.image_fill(id, alpha, false))
-                        .transpose()?
-                        .flatten()
+                    match background.paint.background_image() {
+                        Some((id, alpha, bounds)) => {
+                            let mut fill = self.image_fill(id, alpha, false)?;
+                            if let (Some(bounds), Some(Fill::Image { fill_rect, .. })) =
+                                (bounds, fill.as_mut())
+                            {
+                                *fill_rect =
+                                    Some(background_fill_rect(bounds, self.presentation.size)?);
+                            }
+                            fill
+                        }
+                        None => None,
+                    }
                 };
                 let gradient = background
                     .paint
@@ -1812,6 +1843,19 @@ impl Context<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_fill_rectangle_becomes_signed_stretch_insets() {
+        let rect =
+            super::background_fill_rect([0, 0, 9150350, 6864350], (9144000, 6858000)).unwrap();
+        assert_eq!((rect.l, rect.t), (0.0, 0.0));
+        assert!(rect.r < 0.0 && rect.r > -0.001 && rect.b < 0.0 && rect.b > -0.001);
+        let inner =
+            super::background_fill_rect([914400, 0, 4572000, 3429000], (9144000, 6858000)).unwrap();
+        assert_eq!((inner.l, inner.t, inner.r, inner.b), (0.1, 0.0, 0.5, 0.5));
+        for empty in [[0, 0, 0, 0], [10, 0, 10, 5], [0, 5, 10, 4]] {
+            assert!(super::background_fill_rect(empty, (9144000, 6858000)).is_err());
+        }
+    }
     use super::*;
 
     #[test]

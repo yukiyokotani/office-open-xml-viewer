@@ -36,6 +36,10 @@ pub(crate) struct Paint {
     pub(crate) fill_width: Option<i32>,
     pub(crate) fill_height: Option<i32>,
     pub(crate) fill_origins: [Option<u32>; 4],
+    /// MS-ODRAW 2.3.7.20-23 fillRectLeft/Top/Right/Bottom: signed EMUs of
+    /// the filled area, used instead of the shape bounds when fillUseRect
+    /// is set. Each defaults to zero.
+    pub(crate) fill_rect_bounds: [Option<i32>; 4],
     pub(crate) filled: Option<bool>,
     pub(crate) line_type: Option<u32>,
     pub(crate) line: Option<u32>,
@@ -150,6 +154,9 @@ impl Paint {
             fill_width: self.fill_width.or(parent.fill_width),
             fill_height: self.fill_height.or(parent.fill_height),
             fill_origins: std::array::from_fn(|i| self.fill_origins[i].or(parent.fill_origins[i])),
+            fill_rect_bounds: std::array::from_fn(|i| {
+                self.fill_rect_bounds[i].or(parent.fill_rect_bounds[i])
+            }),
             filled: self.filled.or(parent.filled),
             line_type: self.line_type.or(parent.line_type),
             line: self.line.or(parent.line),
@@ -199,6 +206,7 @@ impl Paint {
                     self.line_alpha = Some(value);
                 }
             }
+            0x191..=0x194 => self.fill_rect_bounds[usize::from(id - 0x191)] = Some(value as i32),
             0x195 => self.fill_dztype = Some(value),
             0x189 => self.fill_width = Some(value as i32),
             0x18a => self.fill_height = Some(value as i32),
@@ -255,15 +263,20 @@ impl Paint {
             .then_some(kind)
     }
     #[cfg(feature = "direct-ppt")]
-    pub fn background_image(&self) -> Option<(u32, u32)> {
+    /// The picture of a background picture fill, its opacity and, when
+    /// fillUseRect is set, the fill rectangle's signed EMU bounds (left,
+    /// top, right, bottom; absent sides are zero).
+    pub fn background_image(&self) -> Option<(u32, u32, Option<[i32; 4]>)> {
         (self.fill_type == Some(3)
             && self.fill_blip.unwrap_or(0) != 0
-            && !self.fill_rect.unwrap_or(false)
             && self.filled.unwrap_or(true)
             && self.fill_ok.unwrap_or(true))
         .then_some((
             self.fill_blip.unwrap_or(0),
             self.fill_alpha.unwrap_or(65536),
+            self.fill_rect
+                .unwrap_or(false)
+                .then(|| self.fill_rect_bounds.map(|value| value.unwrap_or(0))),
         ))
     }
     /// MS-ODRAW 2.4.11 msofillTexture: the fillBlip BLIP and its opacity.
