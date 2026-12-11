@@ -263,7 +263,8 @@ impl Properties {
 
     /// True when a U+000B line break with these properties must clear floating
     /// objects (LBCOperand lbrLeft/Right/Both). The DOCX model's line break
-    /// carries no `w:clear`, so such breaks stay unsupported.
+    /// carries no `w:clear`, so the story shows such a break as a plain line
+    /// break and records the approximation.
     pub(in crate::doc) fn direct_line_break_clears(&self) -> bool {
         self.direct_only
             .line_break

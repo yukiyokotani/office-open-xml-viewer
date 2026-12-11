@@ -799,6 +799,14 @@
     "source": "852ce09d95e8ac3d1139b10446fa9f3e0fabf936395c5b9c199b97ca5abaf35c",
     "pdf": "673d333cd65a0621c51a9b08aae1425e483c9e6080c3f73907b56cbbf73fe7b6"
   },
+  "docx-102-normal-named-default-style.mac.pdf": {
+    "source": "fc77fa7ea1c82f03137961400a4733145ded645154f92fb49bc9355cc9e504be",
+    "pdf": "976ce49608b5f404e9f59ee7b008304b07fe3fe30db00e883d50955bd43365c0"
+  },
+  "docx-102-normal-named-default-style.win.pdf": {
+    "source": "fc77fa7ea1c82f03137961400a4733145ded645154f92fb49bc9355cc9e504be",
+    "pdf": "2e926edfcc92aedb6ae6c990891c82e15b354a0dcd4513aa4cd14e80b7305651"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"

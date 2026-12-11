@@ -276,6 +276,14 @@ export interface RenderContext {
    *  the faces of the painting canvas's document at render time, so they are
    *  kept for one render only. Created by renderSlide, or on first use. */
   lineFaces?: RenderLineFaces;
+  /** Canvas fonts built for this render (buildFont), for the font sources and
+   *  embedded-font aliases they were built with. Created on first use. */
+  fontStrings?: {
+    readonly sources: RenderContext['fontSources'];
+    readonly aliases: RenderContext['embeddedFontAliases'];
+    readonly authored: RenderContext['embeddedFontAuthoredFamilies'];
+    readonly fonts: Map<string, string>;
+  };
   /** Theme hyperlink colour as a 6-char hex (no leading #), or null. */
   themeHlinkColor?: string | null;
   /**
@@ -1508,6 +1516,15 @@ function applyTextRunReflection(
   liveCtx.restore();
 }
 
+const FONT_STRING_LIMIT = 4096;
+
+/**
+ * The Canvas font of a run (composeFont), kept for one render. A run's text
+ * enters the font only through the scripts it holds and whether a
+ * script-scoped served substitute covers it, so runs that agree on those share
+ * one entry: a paragraph of many short runs builds each distinct stack once,
+ * not once per run (stacked-text.test.ts, 80,000 one-mark runs).
+ */
 export function buildFont(
   bold: boolean,
   italic: boolean,
@@ -1515,6 +1532,51 @@ export function buildFont(
   family: string,
   rc: RenderContext,
   text = '',
+  fontData?: PptxTextFontData,
+): string {
+  // The entries hold for one set of font sources and embedded-font aliases:
+  // a context that carries other ones (replaced, or a spread copy) starts
+  // over. A derived context (`{ ...rc, cjkFallback }`) shares the entries, so
+  // the scalar context fields composeFont reads join the key.
+  let store = rc.fontStrings;
+  if (!store || store.sources !== rc.fontSources || store.aliases !== rc.embeddedFontAliases
+    || store.authored !== rc.embeddedFontAuthoredFamilies) {
+    store = {
+      sources: rc.fontSources,
+      aliases: rc.embeddedFontAliases,
+      authored: rc.embeddedFontAuthoredFamilies,
+      fonts: new Map(),
+    };
+    rc.fontStrings = store;
+  }
+  const normalized = normalizeFontFamily(family, rc);
+  // A generic family's font is cheaper to compose than to look up.
+  if (CSS_GENERIC_FAMILIES.has(normalized)) return composeFont(bold, italic, sizePx, family, rc, text, fontData);
+  const substitute = rc.fontSources?.substitutions.get(fontFamilyKey(authoredFamilyOf(normalized, rc)));
+  // JSON keeps null apart from '' and every string whole; the size is keyed
+  // as the font prints it (JSON would turn every non-finite size into null).
+  const key = JSON.stringify([
+    rc.cjkFallback ?? null, rc.themeMajorFont ?? null, rc.themeMinorFont ?? null,
+    bold, italic, String(sizePx), family,
+    fontData?.charset ?? null, fontData?.pitchFamily ?? null, fontData?.panose ?? null,
+    containsCjkScript(text), containsArabicFallbackText(text), fallbackScriptsOf(text),
+    substitute && substituteEntryCoversText(substitute, text, 'any') ? substitute.family : null,
+  ]);
+  const cached = store.fonts.get(key);
+  if (cached !== undefined) return cached;
+  const font = composeFont(bold, italic, sizePx, family, rc, text, fontData);
+  if (store.fonts.size >= FONT_STRING_LIMIT) store.fonts.clear();
+  store.fonts.set(key, font);
+  return font;
+}
+
+function composeFont(
+  bold: boolean,
+  italic: boolean,
+  sizePx: number,
+  family: string,
+  rc: RenderContext,
+  text: string,
   fontData?: PptxTextFontData,
 ): string {
   const style  = italic ? 'italic ' : '';

@@ -637,16 +637,21 @@ impl Row {
             // retains post-TIstd modern arrays as a fallback for explicit Raw
             // ShdNil. Native controls cover replacement and all three segment
             // boundaries; keep this fallback separate from the Raw value.
+            // Without a table style the array is still read, but only as that
+            // fallback: the Raw arrays decide every other cell, and the
+            // controls establish no explicit-fill fallback without a style
+            // (see `no_style`, below).
             0xd612 | 0xd616 | 0xd60c => {
-                if self.table_style.is_none() {
-                    return Ok(StyleAwareShadingApply::HandledUnsupported);
-                }
+                let no_style = self.table_style.is_none();
                 let start = match code {
                     0xd616 => 22,
                     0xd60c => 44,
                     _ => 0,
                 };
                 let max = if code == 0xd60c { 19 } else { 22 };
+                if no_style && b.is_empty() {
+                    return Ok(StyleAwareShadingApply::HandledUnsupported);
+                }
                 let cb = usize::from(
                     *b.first()
                         .ok_or_else(|| unsupported("short Word compatibility shading array"))?,
@@ -656,6 +661,11 @@ impl Row {
                     || cb / 10 > max
                     || (cb > 0 && start + cb / 10 > self.cells.len())
                 {
+                    // A malformed styleless array keeps the formatting-gate
+                    // rejection it had before styleless arrays were read.
+                    if no_style {
+                        return Ok(StyleAwareShadingApply::HandledUnsupported);
+                    }
                     return Err(unsupported("invalid Word compatibility cell shading array"));
                 }
                 let end = (start + max).min(self.cells.len());
@@ -678,6 +688,13 @@ impl Row {
                                 // exception above: Raw ShdNil still delegates
                                 // to style (2.9.247), never to a guessed fill.
                                 None
+                            }
+                            // [MS-DOC] 2.6.3 has the reader ignore this array,
+                            // and the clear-RGB fallback is evidenced only
+                            // after TIstd. A styleless Raw ShdNil cell that
+                            // would fall back to an RGB fill stays gated.
+                            Some(value) if value.is_clear_rgb_background() && no_style => {
+                                Some(PreparedCellShading::Unsupported)
                             }
                             Some(value) if value.is_clear_rgb_background() => {
                                 Some(PreparedCellShading::Explicit(value))
@@ -1190,6 +1207,16 @@ impl Row {
                         }
                     }
                 }
+            }
+            // [MS-DOC] 2.6.3 sprmTCellSpacingDefault: the default is no cell
+            // spacing, so a well-formed whole-row CSSAOperand of width 0
+            // changes nothing. A nonzero spacing has no projection and stays
+            // behind the formatting gate, as any malformed operand does.
+            0xd633 => {
+                return Ok(b.len() == 7
+                    && b[..4] == [6, 0, 1, 0x0f]
+                    && [0x00, 0x03, 0x13].contains(&b[4])
+                    && b[5..7] == [0, 0]);
             }
             _ => return Ok(super::sprm_catalog::skip_undefined(code)),
         }
@@ -1889,16 +1916,72 @@ mod tests {
     }
 
     #[test]
-    fn modern_compatibility_shading_requires_a_style_and_supplies_raw_nil_fallback() {
-        let mut no_style = Row::default();
-        no_style.apply(0x7621, &[0, 1, 1, 0]).unwrap();
-        assert_eq!(no_style.table_style, None);
+    fn only_zero_default_cell_spacing_is_admitted() {
+        let mut row = Row::default();
+        row.apply(0x7621, &[0, 1, 100, 0]).unwrap();
+        for fts in [0x00, 0x03, 0x13] {
+            assert!(row.apply(0xd633, &[6, 0, 1, 0x0f, fts, 0, 0]).unwrap());
+        }
+        for operand in [
+            &[6, 0, 1, 0x0f, 0x03, 1, 0][..],
+            &[6, 0, 1, 0x0f, 0x01, 0, 0],
+            &[6, 0, 1, 0x01, 0x03, 0, 0],
+            &[6, 1, 2, 0x0f, 0x03, 0, 0],
+            &[5, 0, 1, 0x0f, 0x03, 0, 0],
+            &[6, 0, 1, 0x0f, 0x03, 0],
+        ] {
+            assert!(!row.apply(0xd633, operand).unwrap(), "{operand:02x?}");
+        }
+    }
+
+    #[test]
+    fn modern_compatibility_shading_supplies_raw_nil_fallback_only_under_a_style() {
+        let nil = [255, 255, 255, 255, 255, 255, 255, 255, 0, 0];
+        // Without a style the Raw array decides an explicit cell, and the
+        // modern array is ignored there in either order.
+        for modern_first in [true, false] {
+            let mut no_style = Row::default();
+            no_style.apply(0x7621, &[0, 2, 100, 0]).unwrap();
+            assert_eq!(no_style.table_style, None);
+            let mut raw = raw_array(raw_shade(1), 1);
+            raw[0] = 20;
+            raw.extend(nil);
+            let steps: [(u16, Vec<u8>); 2] = [(0xd612, raw_array(raw_shade(0), 2)), (0xd670, raw)];
+            let order: Vec<_> = if modern_first {
+                steps.iter().collect()
+            } else {
+                steps.iter().rev().collect()
+            };
+            for (code, operand) in order {
+                assert_eq!(
+                    no_style
+                        .apply_style_aware_shading(*code, operand, style_aware_policy())
+                        .unwrap(),
+                    StyleAwareShadingApply::Handled
+                );
+            }
+            assert!(matches!(
+                no_style.cells[0].prepared_shading,
+                Some(PreparedCellShading::Explicit(ref shading))
+                    if shading.direct_facts().pattern != "clear"
+            ));
+            // A styleless Raw ShdNil has no evidenced RGB fallback.
+            assert_eq!(
+                no_style.cells[1].prepared_shading,
+                Some(PreparedCellShading::Unsupported),
+                "modern first: {modern_first}"
+            );
+        }
+        // A styleless modern array alone leaves no prepared cell shading.
+        let mut alone = Row::default();
+        alone.apply(0x7621, &[0, 1, 1, 0]).unwrap();
         assert_eq!(
-            no_style
+            alone
                 .apply_style_aware_shading(0xd612, &shade(0), style_aware_policy())
                 .unwrap(),
-            StyleAwareShadingApply::HandledUnsupported
+            StyleAwareShadingApply::Handled
         );
+        assert_eq!(alone.cells[0].prepared_shading, None);
 
         let mut raw_nil = Row::default();
         raw_nil.apply(0x7621, &[0, 1, 1, 0]).unwrap();
@@ -1909,7 +1992,6 @@ mod tests {
                 .unwrap(),
             StyleAwareShadingApply::Handled
         );
-        let nil = [255, 255, 255, 255, 255, 255, 255, 255, 0, 0];
         assert_eq!(
             raw_nil
                 .apply_style_aware_shading(0xd670, &raw_array(nil, 1), style_aware_policy())

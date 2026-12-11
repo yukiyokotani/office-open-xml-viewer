@@ -372,3 +372,60 @@ it('keeps Arabic substitutes ahead of the configured CJK fallback', () => {
   expect(stack.indexOf('Noto Naskh Arabic')).toBeLessThan(stack.indexOf('Noto Sans SC'));
   expect(stack).toContain('"Noto Sans SC", "Noto Sans TC"');
 });
+
+describe('buildFont — fonts kept for one render', () => {
+  it('builds the same font as a fresh render for every text, script and derived context', () => {
+    const base = { themeMajorFont: 'Meiryo', themeMinorFont: 'Calibri', dpr: 1, cjkFallback: 'jp' as const,
+      fontSources: { substitutions: LOADED_OFFICE_SUBSTITUTIONS, families: new Map<string, string>() } };
+    const shared = { ...base };
+    const cases: [boolean, string, string, ({ charset?: string; pitchFamily?: string } | undefined)][] = [
+      [false, '+mn-lt', 'abc', undefined],
+      [false, '+mn-lt', '漢字', undefined],
+      [true, '+mn-lt', 'abc', undefined],
+      [false, 'Calibri', 'ال', ARABIC],
+      [false, 'Calibri', 'abc', ROMAN],
+      [false, 'Cambria Math', 'А', undefined],
+      [false, 'sans-serif', '漢', undefined],
+    ];
+    for (const [bold, family, text, data] of cases) {
+      const fresh = buildFont(bold, false, 20, family, { ...base }, text, data);
+      expect(buildFont(bold, false, 20, family, shared, text, data)).toBe(fresh);
+      expect(buildFont(bold, false, 20, family, shared, text, data)).toBe(fresh);
+    }
+    // A derived context shares the map of its parent (renderer `{ ...rc, cjkFallback }`).
+    const derived = { ...shared, cjkFallback: 'kr' as const };
+    expect(buildFont(false, false, 20, '+mn-lt', derived, '漢字'))
+      .toBe(buildFont(false, false, 20, '+mn-lt', { ...base, cjkFallback: 'kr' as const }, '漢字'));
+    expect(buildFont(false, false, 20, '+mn-lt', derived, '漢字'))
+      .not.toBe(buildFont(false, false, 20, '+mn-lt', shared, '漢字'));
+  });
+
+  it('starts over when the font sources or aliases change, and keeps distinct inputs apart', () => {
+    const fresh = () => ({ themeMajorFont: null, themeMinorFont: null as string | null, dpr: 1 });
+    const rc: Parameters<typeof buildFont>[4] = { ...fresh(),
+      fontSources: { substitutions: new Map([['calibri', { family: 'Carlito' }]]), families: new Map<string, string>() } };
+    expect(buildFont(false, false, 20, 'Calibri', rc, 'abc')).toContain('Carlito');
+    rc.fontSources = { substitutions: new Map([['calibri', { family: 'Other Sans' }]]), families: new Map<string, string>() };
+    expect(buildFont(false, false, 20, 'Calibri', rc, 'abc')).toContain('Other Sans');
+    rc.embeddedFontAliases = new Map([['calibri', '__deck_calibri']]);
+    expect(buildFont(false, false, 20, 'Calibri', rc, 'abc')).toContain('__deck_calibri');
+    const spread = { ...rc, fontSources: { substitutions: new Map(), families: new Map<string, string>() } };
+    expect(buildFont(false, false, 20, 'Calibri', spread, 'abc')).not.toContain('Other Sans');
+
+    const theme = fresh();
+    expect(buildFont(false, false, 20, '+mn-lt', theme, 'abc')).toBe(buildFont(false, false, 20, '+mn-lt', fresh(), 'abc'));
+    theme.themeMinorFont = '';
+    expect(buildFont(false, false, 20, '+mn-lt', theme, 'abc'))
+      .toBe(buildFont(false, false, 20, '+mn-lt', { ...fresh(), themeMinorFont: '' }, 'abc'));
+
+    const split = fresh();
+    expect(buildFont(false, false, 20, 'A\0-128', split, 'abc')).toBe(buildFont(false, false, 20, 'A\0-128', fresh(), 'abc'));
+    expect(buildFont(false, false, 20, 'A', split, 'abc', { charset: '-128\0' }))
+      .toBe(buildFont(false, false, 20, 'A', fresh(), 'abc', { charset: '-128\0' }));
+
+    const sizes = fresh();
+    for (const size of [Infinity, -Infinity, NaN, 0, -0]) {
+      expect(buildFont(false, false, size, 'Arial', sizes, 'abc')).toBe(buildFont(false, false, size, 'Arial', fresh(), 'abc'));
+    }
+  });
+});
