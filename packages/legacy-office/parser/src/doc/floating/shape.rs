@@ -138,6 +138,8 @@ pub(in crate::doc) struct Text {
     pub insets: [u32; 4],
     /// fFitShapeToText (MS-ODRAW 2.3.21.15), used by Word 2002 and later.
     pub fit_shape: bool,
+    /// WrapText msowrapNone (MS-ODRAW 2.3.21.6).
+    pub no_wrap: bool,
 }
 
 /// MS-ODRAW 2.4.24 shape types whose unadjusted outline is the named
@@ -379,6 +381,7 @@ impl<'a> Table<'a> {
         let mut legacy_adjust = [None; 10];
         let mut insets = [0x16530, 0xb298, 0x16530, 0xb298];
         let mut text_id = None;
+        let mut no_wrap = false;
         for (&id, &value) in &self.values {
             match id {
                 // Transform (MS-ODRAW 2.3.18.5): a FixedPoint angle. Callers
@@ -393,9 +396,12 @@ impl<'a> Table<'a> {
                     }
                     insets[usize::from(id - 0x81)] = value;
                 }
-                // WrapText: square and byPoints wrap; topBottom/through are
-                // undefined and MUST be ignored. No-wrap is not represented.
-                0x85 if matches!(value, 0 | 1 | 3 | 4) => {}
+                // WrapText (MS-ODRAW 2.4.3): square and byPoints wrap;
+                // topBottom/through are undefined and MUST be ignored. None
+                // lets a line run past the margins (DrawingML bodyPr
+                // wrap="none").
+                0x85 if matches!(value, 0 | 1 | 3 | 4) => no_wrap = false,
+                0x85 if value == 2 => no_wrap = true,
                 // unused134, unused140, unused141.
                 0x86 | 0x8c | 0x8d => {}
                 // anchorText (2.3.21.8 and <52>), cdirFont (<53>) and txdir
@@ -798,6 +804,7 @@ impl<'a> Table<'a> {
                     index: (id >> 16) as usize,
                     insets,
                     fit_shape: self.boolean(0xbf, 1) == Some(true),
+                    no_wrap,
                 })
             }
             _ => return Err(unsupported("inconsistent Word shape textbox reference")),
@@ -1178,6 +1185,35 @@ mod tests {
         assert_eq!(text.index, 1);
         assert_eq!(text.insets, [91_440, 45_720, 91_440, 45_720]);
         assert!(!text.fit_shape);
+    }
+
+    #[test]
+    fn only_wrap_none_marks_a_textbox_unwrapped() {
+        for (mode, no_wrap) in [(0, false), (1, false), (2, true), (3, false), (4, false)] {
+            let bytes = container(
+                &[
+                    (0x80, 0x10000),
+                    (0x85, mode),
+                    (0x1bf, 0x100010),
+                    (0x1ff, 0x80008),
+                ],
+                &[],
+                &record(0xf00d, 0, &0x10000u32.to_le_bytes()),
+            );
+            let facts = read(202, 0xa00, &bytes, [9000, 3000]).unwrap();
+            assert_eq!(facts.text.unwrap().no_wrap, no_wrap, "mode {mode}");
+        }
+        let bytes = container(
+            &[
+                (0x80, 0x10000),
+                (0x85, 5),
+                (0x1bf, 0x100010),
+                (0x1ff, 0x80008),
+            ],
+            &[],
+            &record(0xf00d, 0, &0x10000u32.to_le_bytes()),
+        );
+        assert!(read(202, 0xa00, &bytes, [9000, 3000]).is_err());
     }
 
     #[test]
@@ -1991,9 +2027,10 @@ mod tests {
             (1, &[(0x1c0, 0x1001_0011)], &[]),
             (1, &[(0x181, 0x0800_0001)], &[]),
             (1, &[(0x1c4, 1)], &[]),
-            // Shadows, auto margins, no-wrap text, flow and linked chains.
+            // Shadows, auto margins, an undefined wrap mode, flow and
+            // linked chains.
             (1, &[(0xbf, 0x80008)], &[]),
-            (1, &[(0x85, 2)], &[]),
+            (1, &[(0x85, 5)], &[]),
             (1, &[(0x88, 1)], &[]),
             // Relative sizing, pseudo-inline, horizontal rule, unknown ids.
             (1, &[], &[(0x7c3, 0xc8)]),
