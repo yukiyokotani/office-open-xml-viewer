@@ -192,9 +192,12 @@ fn validate_emf(bytes: &[u8], budget: &mut usize, gdiplus_end: bool) -> Result<(
         count += 1;
     }
     // nRecords is input; a GDI+ short end adds one record to it, which a
-    // maximal count cannot hold.
+    // maximal count cannot hold. LibreOffice (26.8) writes nRecords one short
+    // of the records it writes, with a complete EMR_EOF; the record walk above
+    // is what playback uses, so one uncounted record is admitted after either
+    // end. A larger difference stays rejected.
     let declared = number(bytes, 52);
-    if !eof || (count != declared && !(short_end && declared.checked_add(1) == Some(count))) {
+    if !eof || (count != declared && declared.checked_add(1) != Some(count)) {
         return Err(unsupported("EMF record count or end mismatch"));
     }
     Ok(())
@@ -337,11 +340,17 @@ pub(super) mod tests {
             .unwrap_err()
             .contains("truncated EMF end record"));
         // Without the EMF+ header signature, or with a wrong count, it stays
-        // malformed; an ordinary 20-byte end record still needs an exact count.
+        // malformed.
         assert!(validate_emf(&build(false, 16, 2), &mut 100, true).is_err());
         assert!(validate_emf(&build(true, 16, 1), &mut 100, true).is_err());
-        assert!(validate_emf(&build(true, 20, 3), &mut 100, true).is_ok());
-        assert!(validate_emf(&build(true, 20, 2), &mut 100, true).is_err());
+        // An ordinary 20-byte end record: the exact count, or LibreOffice's
+        // count of one less; nothing further off.
+        for plus in [false, true] {
+            assert!(validate_emf(&build(plus, 20, 3), &mut 100, false).is_ok());
+            assert!(validate_emf(&build(plus, 20, 2), &mut 100, false).is_ok());
+            assert!(validate_emf(&build(plus, 20, 1), &mut 100, false).is_err());
+            assert!(validate_emf(&build(plus, 20, 4), &mut 100, false).is_err());
+        }
         // A maximal record count is a mismatch, not an arithmetic overflow.
         assert!(validate_emf(&build(true, 16, u32::MAX), &mut 100, true)
             .unwrap_err()
