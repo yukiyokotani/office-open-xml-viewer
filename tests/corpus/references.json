@@ -807,6 +807,14 @@
     "source": "fc77fa7ea1c82f03137961400a4733145ded645154f92fb49bc9355cc9e504be",
     "pdf": "2e926edfcc92aedb6ae6c990891c82e15b354a0dcd4513aa4cd14e80b7305651"
   },
+  "docx-103-quotation-ellipsis-no-break.mac.pdf": {
+    "source": "3188305997b069960edba3c4c798244fb676732e53cdafb44550a2602a56cbaa",
+    "pdf": "cc042b5956b2f99c6c1d7988b28b68fa173b82ef2e3f28fa702efd2faf11c22d"
+  },
+  "docx-103-quotation-ellipsis-no-break.win.pdf": {
+    "source": "3188305997b069960edba3c4c798244fb676732e53cdafb44550a2602a56cbaa",
+    "pdf": "6f3a285d9ce75230169212f5a847513d1a4db6e1135208081a9f2a75caef2c41"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"

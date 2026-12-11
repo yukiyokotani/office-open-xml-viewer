@@ -12,6 +12,7 @@ import {
   canvasFontRouteFaces,
   DEFAULT_KINSOKU_RULES,
   isUax14NoBreakPair,
+  isUax14QuotationOrInseparableNoBreakPair,
   lineBreakClass,
   containsSeaScript,
   graphemeClusterOffsets,
@@ -602,7 +603,15 @@ export function uax14SeamJoins(previous: string, current: string, beforeCp: numb
   // per-character split / kinsoku path and sparse-line safeguards.
   if (containsSeaScript(previous) || containsSeaScript(current)) return false;
   if (hasCJKBreakOpportunity(previous) || hasCJKBreakOpportunity(current)) return false;
-  return isUax14NoBreakPair(beforeCp, afterCp);
+  if (isUax14NoBreakPair(beforeCp, afterCp)) return true;
+  // LB19a and LB22: a curly quote or an ellipsis takes the hAnsi slot
+  // (ECMA-376 §17.3.2.26), so it sits in its own segment beside ASCII letters.
+  // Word for Windows 16.0.20625 keeps `a”[b]`, `a”(b)`, `a”b`, `a’b`, `“’a`
+  // and `a……` whole and moves them to the next line.
+  // Judged on the scalar at the seam, not on a cluster base: the pair defers
+  // after a combining mark or ZWJ.
+  const seamCp = [...previous].at(-1)?.codePointAt(0);
+  return seamCp !== undefined && isUax14QuotationOrInseparableNoBreakPair(seamCp, afterCp);
 }
 
 /** A request of text crossing language ranges in the language state of its

@@ -738,6 +738,7 @@ export { isCjkBreakChar, isLatinWordCodePoint } from './text/cjk-ranges';
 export {
   lineBreakClass,
   isUax14NoBreakPair,
+  isUax14QuotationOrInseparableNoBreakPair,
   LINE_BREAK_UNICODE_VERSION,
   type LBClass,
 } from './text/line-break';
