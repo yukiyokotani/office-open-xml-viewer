@@ -255,7 +255,11 @@ impl<'a> CompoundFile<'a> {
         if num_difat_sectors == 0 && first_difat_sector != END_OF_CHAIN {
             return Err("inconsistent CFB DIFAT header".into());
         }
-        if num_difat_sectors > 0 && difat_sector != END_OF_CHAIN {
+        // MS-CFB 2.5: the last DIFAT sector's Next DIFAT Sector Location is
+        // ENDOFCHAIN. LibreOffice (26.8) writes FREESECT there instead; the
+        // header's DIFAT count already bounds the walk and every FAT sector
+        // must still be listed, so that end is read as the same terminator.
+        if num_difat_sectors > 0 && !matches!(difat_sector, END_OF_CHAIN | FREE_SECTOR) {
             return Err("unterminated CFB DIFAT chain".into());
         }
         if fat_sector_ids.len() != num_fat_sectors {
@@ -1087,7 +1091,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::{
         test_support::{build_cfb, build_mini_cfb, build_v4_cfb},
-        CompoundFile, END_OF_CHAIN,
+        CompoundFile, DIFAT_SECTOR, END_OF_CHAIN, FAT_SECTOR, FREE_SECTOR, HEADER_BYTES,
     };
 
     // Faults are thread-local and armed only after fixture/source acquisition.
@@ -1272,6 +1276,33 @@ mod tests {
             assert!(read(&fat, budget)
                 .unwrap_err()
                 .starts_with("LEGACY_RESOURCE_LIMIT:"));
+        }
+    }
+
+    #[test]
+    fn a_difat_chain_ends_with_endofchain_or_libreoffice_freesect() {
+        // build_mini_cfb with its one FAT sector (3) listed in a DIFAT sector
+        // (4) instead of the header.
+        let with_end = |end: u32| {
+            let mut bytes = build_mini_cfb("Workbook", b"small stream");
+            bytes.extend(vec![0xffu8; 512]);
+            bytes[68..72].copy_from_slice(&4u32.to_le_bytes());
+            bytes[72..76].copy_from_slice(&1u32.to_le_bytes());
+            bytes[76..80].copy_from_slice(&FREE_SECTOR.to_le_bytes());
+            let difat = HEADER_BYTES + 4 * 512;
+            bytes[difat..difat + 4].copy_from_slice(&3u32.to_le_bytes());
+            bytes[difat + 508..difat + 512].copy_from_slice(&end.to_le_bytes());
+            let fat = HEADER_BYTES + 3 * 512;
+            bytes[fat + 16..fat + 20].copy_from_slice(&DIFAT_SECTOR.to_le_bytes());
+            bytes
+        };
+        for end in [END_OF_CHAIN, FREE_SECTOR] {
+            let bytes = with_end(end);
+            let file = CompoundFile::open(&bytes).unwrap();
+            assert_eq!(file.stream("Workbook").unwrap(), b"small stream");
+        }
+        for end in [0, 4, 5, FAT_SECTOR] {
+            assert!(CompoundFile::open(&with_end(end)).is_err(), "{end:#x}");
         }
     }
 
