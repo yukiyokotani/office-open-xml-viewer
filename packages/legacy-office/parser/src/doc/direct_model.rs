@@ -2656,6 +2656,34 @@ mod tests {
     }
 
     #[test]
+    fn a_clearing_line_break_breaks_the_line_as_a_plain_one() {
+        let best_effort = || -> Vec<&'static str> {
+            crate::rejection::take_best_effort()
+                .into_iter()
+                .map(|(_, site)| site)
+                .collect()
+        };
+        let project = |chpx: &[u8]| {
+            let bytes = source_with_control_chpx("A\u{b}B\r", 1, chpx);
+            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                .map(|result| serde_json::to_value(result.document).unwrap())
+        };
+        let plain = project(&[]).unwrap();
+        for lbc in [1u8, 2, 3] {
+            best_effort();
+            assert_eq!(project(&[0x79, 0x28, lbc]).unwrap(), plain, "{lbc}");
+            assert_eq!(
+                best_effort(),
+                ["Word line break that clears floating objects shown as a plain line break"]
+            );
+        }
+        // lbrNone is an ordinary break.
+        best_effort();
+        assert_eq!(project(&[0x79, 0x28, 0]).unwrap(), plain);
+        assert!(best_effort().is_empty());
+    }
+
+    #[test]
     fn optional_hyphen_preserves_its_own_style_and_reads_its_hresi() {
         // The astral character places the isolated marker at UTF-16 CP 3,
         // rather than scalar index 2. Its formatting is absent from A/emoji/B
