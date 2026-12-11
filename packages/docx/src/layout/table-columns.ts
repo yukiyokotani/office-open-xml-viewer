@@ -189,7 +189,8 @@ function fixedWidths(
     // equal tracks are the only source-independent deterministic allocation.
     return widths.map(() => targetPt / widths.length);
   }
-  if (remainderToUnsized && targetPt !== null && totalPt > EPSILON_PT && targetPt > totalPt + EPSILON_PT) {
+  if (remainderToUnsized && targetPt !== null && totalPt > EPSILON_PT && targetPt > totalPt + EPSILON_PT
+    && widths.some((width) => width <= EPSILON_PT)) {
     // Tracks that hold a cell but that no tblGrid width and no cell
     // preference sizes take what tblW leaves after the sized tracks, in equal
     // shares as when every track is unsized. Scaling instead would hand the
@@ -203,16 +204,14 @@ function fixedWidths(
     // Spans are marked at their ends and summed once over the grid.
     const unpreferred = new Int32Array(widths.length + 1);
     const preferred = new Int32Array(widths.length + 1);
-    if (widths.some((width) => width <= EPSILON_PT)) {
-      for (const row of input.rows) {
-        for (const cell of row.cells) {
-          const start = Math.max(0, cell.columnStart);
-          const end = Math.min(widths.length, cell.columnStart + Math.max(1, cell.columnSpan));
-          if (start >= end) continue;
-          const marks = cell.preferredWidth ? preferred : unpreferred;
-          marks[start]! += 1;
-          marks[end]! -= 1;
-        }
+    for (const row of input.rows) {
+      for (const cell of row.cells) {
+        const start = Math.max(0, cell.columnStart);
+        const end = Math.min(widths.length, cell.columnStart + Math.max(1, cell.columnSpan));
+        if (start >= end) continue;
+        const marks = cell.preferredWidth ? preferred : unpreferred;
+        marks[start]! += 1;
+        marks[end]! -= 1;
       }
     }
     let open = 0;
@@ -1180,7 +1179,15 @@ function solveTableColumnWidths(input: TableColumnLayoutInput): readonly number[
   // cell its content minimum, or a noWrap cell its dxa width (§17.4.29),
   // where the scaled grid kept it; then the scaled grid's result stands.
   const scaled = fixedWidths(input, columnCount, false);
+  // A track the remainder grid starts below a content minimum the scaled
+  // grid starts above settles it without a second AutoFit.
+  const startsShort = input.rows.some((row) => row.cells.some((cell) => (
+    cell.columnSpan <= 1
+    && (widths[cell.columnStart] ?? 0) < finiteNonNegative(cell.minContentWidthPt) - EPSILON_PT
+    && (scaled[cell.columnStart] ?? 0) >= finiteNonNegative(cell.minContentWidthPt) - EPSILON_PT
+  )));
   const previous = autoFitFromGrid(input, columnCount, scaled);
+  if (startsShort) return Object.freeze(previous);
   const fitted = autoFitFromGrid(input, columnCount, widths);
   const loses = input.rows.some((row) => row.cells.some((cell) => {
     const before = spanSum(previous, cell.columnStart, cell.columnSpan);
