@@ -276,6 +276,13 @@ export interface PresentSlideOptions extends Omit<RenderSlideOptions, 'skipMedia
  *  emitted next to this bundle; `wasmUrl` overrides it (CDN / self-hosted
  *  copy). A relative URL resolves against the page's base URL, `<base href>`
  *  included, because the worker's own location is not that base. */
+/** Module-scope parse-worker factory. A recycling pool keeps its factory for
+ *  as long as the pool lives; a closure created inside load() would keep that
+ *  first load's scope (and the document it built) reachable. */
+function createParseWorker(): Worker {
+  return new InlineWorker();
+}
+
 function pptxWasmUrl(override: string | URL | undefined): string {
   return new URL(override ?? wasmAssetUrl, realmBaseUrl()).href;
 }
@@ -534,7 +541,7 @@ export class PptxPresentation {
         renderWorkerPoolKey('pptx', wasmUrl, rendererDescriptors),
         (await import('./render-worker-host')).createRenderWorker,
       )
-      : workerRecyclingPool(`pptx:parse:${wasmUrl}`, () => new InlineWorker());
+      : workerRecyclingPool(`pptx:parse:${wasmUrl}`, createParseWorker);
     const worker = await workerPool.acquire();
     let pres: PptxPresentation | undefined;
     try {
