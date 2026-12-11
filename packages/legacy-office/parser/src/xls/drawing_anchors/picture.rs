@@ -158,9 +158,13 @@ fn ole_object(data: &[u8]) -> Result<bool, String> {
 /// A picture Obj that ends right after FtCmo (MS-XLS 2.4.181 makes FtCf and
 /// FtPioGrbit mandatory for ot 8, but some producers write only FtCmo and
 /// FtEnd). Excel for Windows draws such a picture from its shape's BLIP at
-/// its anchor, as an ordinary picture.
+/// its anchor, as an ordinary picture. As for the full form, a default-size
+/// object (FtCmo fDefaultSize) is not one.
 fn bare_picture_object(data: &[u8]) -> Result<bool, String> {
-    Ok(u16_at(data, 4)? == 8 && data.len() == 26 && data[22..] == [0; 4])
+    Ok(u16_at(data, 4)? == 8
+        && data.len() == 26
+        && data[22..] == [0; 4]
+        && u16_at(data, 8)? & 4 == 0)
 }
 
 fn passive_object(data: &[u8]) -> Result<bool, String> {

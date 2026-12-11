@@ -234,6 +234,11 @@ fn a_picture_object_with_only_ftcmo_is_a_plain_picture() {
     let mut longer = bare.clone();
     longer.extend([0; 4]);
     assert!(props.reference(0x200, Some(&longer)).is_err());
+    // A default-size object goes through the full-form check, which rejects
+    // the missing fields.
+    let mut default_size = bare.clone();
+    default_size[8] |= 4;
+    assert!(props.reference(0x200, Some(&default_size)).is_err());
     // An OLE shape keeps its own form check.
     assert!(props.reference(0x210, Some(&bare)).unwrap().is_none());
 }
