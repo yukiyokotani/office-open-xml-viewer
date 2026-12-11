@@ -775,6 +775,14 @@
     "source": "c1d4de547288e6699ebf6608b3542ec80130b94eaa27d60e889935f792e06b50",
     "pdf": "aec24800935fab7cc69fd90b1f3820c239500787619824fa5a4ecbbfef7add45"
   },
+  "docx-099-latin-line-end-marks.mac.pdf": {
+    "source": "086516679255fceb5eacd4ac62f4244cf5bca6b56ae2a5c498e07f43db1e133b",
+    "pdf": "739a5e9a224c7f681c16238d4c9f02154f7a9ac05d639979559e9f2986233f81"
+  },
+  "docx-099-latin-line-end-marks.win.pdf": {
+    "source": "086516679255fceb5eacd4ac62f4244cf5bca6b56ae2a5c498e07f43db1e133b",
+    "pdf": "07104810b17d541b7efda133068cb8ce8a36c8644604e5ef97abfeaeb6fa60d7"
+  },
   "docx-100-table-unsized-grid-columns.mac.pdf": {
     "source": "39f02925007ba89c4513b2e79aab9be58acc87f4856e52e3c5e7210032bd2035",
     "pdf": "0a299b3e17024710ac9f9cab76ec929e6d8b93e76d284f65897ee1371adf27a0"

@@ -282,10 +282,11 @@ describe('numbered first line across float gaps (#2055, word-numbered-first-line
   it('hangs a mark that ends a head joined across formatted runs on retry', () => {
     // 'A' and a bold '.' form one head unit (20pt): the first gap leaves 15pt
     // and rejects it against the float; the later gap ends at the band edge,
-    // leaves 15pt after its body and hangs the period.
+    // leaves 15pt after its body and hangs the period (below compatibility
+    // mode 15, where a Latin mark extends: word-latin-line-end-marks-mode15).
     const custom = { marker: '1', ind: '<w:tabs><w:tab w:val="left" w:pos="1700"/><w:tab w:val="left" w:pos="9780"/></w:tabs><w:ind w:left="0" w:hanging="0"/>' };
     expect(anchoredParagraphLines(squareShape(39, 100, 50, 60), ['A', '.'], custom,
-      { compatibilityMode: 15, advancePt: 10 })[0]).toMatchObject({ topPt: 0, text: 'A.' });
+      { compatibilityMode: 11, advancePt: 10 })[0]).toMatchObject({ topPt: 0, text: 'A.' });
   });
 
   it('hangs a lone mark after its float anchor on retry, as break time does', () => {

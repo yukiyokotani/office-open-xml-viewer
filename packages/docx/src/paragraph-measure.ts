@@ -739,7 +739,7 @@ export function measureParagraph(
     continuation?.boundary,
     placement.noWrap ? 'unwrapped' : undefined,
     environment.verticalGlyphMeasurement,
-    context.overflowPunct !== false,
+    context.overflowPunct ?? true,
     (wordJustifiedInterwordCompressionApplies(
       paragraph.alignment, compat,
     ) || producerJustifiedCompression(paragraph)) && environment.verticalCJK !== true

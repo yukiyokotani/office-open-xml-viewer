@@ -20,6 +20,8 @@ import {
   wordCjkClosingMarkHangRefused,
   wordInlineObjectPositionedExtentPx,
   wordIsOverflowPunctuation,
+  wordLatinLineEndMarkStaysInside,
+  lastCharacterOf,
   wordIdeographicSpaceLineEndAllowanceCount,
   wordVisiblePrefixFitWidthPx,
 } from '../layout/line-compatibility.js';
@@ -56,7 +58,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -581,6 +583,9 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     breakerState.gapTransaction?.endsAtExclusion !== true &&
     trailingOverflowCharacter !== undefined &&
     (breakerState.currentLine.length > 0 || overflowOffset > 0) &&
+    !wordLatinLineEndMarkStaysInside(overflowPunct, trailingOverflowCharacter,
+      s.rtl === true ? undefined
+        : overflowOffset > 0 ? lastCharacterOf(trimmed.slice(0, overflowOffset)) : lineEndCharacter(breakerState.currentLine)) &&
     // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
     wordIsOverflowPunctuation(
       trailingOverflowCharacter,
@@ -2009,6 +2014,9 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       ? segmentPunctuationRange(s, allChars.slice(0, split).join('').length) : undefined;
     const hangingSplit =
       hangingCandidate &&
+      !wordLatinLineEndMarkStaysInside(overflowPunct, allChars[split]!,
+        s.rtl === true ? undefined
+          : split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine)) &&
       wordIsOverflowPunctuation(
         allChars[split],
         markRange ? markRange.langEastAsia : s.eastAsiaLanguage,
