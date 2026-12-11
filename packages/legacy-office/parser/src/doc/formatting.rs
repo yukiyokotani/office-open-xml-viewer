@@ -4616,18 +4616,16 @@ mod tests {
             table: None,
             language_compatibility: StyleLanguageCompatibility::default(),
         };
-        // sprmPDyaAbs without sprmPPc: MS-DOC gives no default anchor.
+        // sprmPDyaAbs without sprmPPc: MS-DOC gives no default anchor, and
+        // an anchor-less offset with no other frame geometry is unplaceable:
+        // Word writes such PAPX and renders ordinary flow, so no frame and
+        // no gap are projected.
         let piece = [0x19, 0x84, 2, 0];
         let mut f = empty();
         f.styles = vec![Some(style)];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(paragraph.paragraph.frame_pr.is_none());
-        // The gap is reported to the story, which gates it outside tables
-        // and compares it with the enclosing table's position inside them.
-        assert_eq!(
-            paragraph.frame_gap,
-            Some(paragraph::FrameGap::MissingAnchor)
-        );
+        assert!(paragraph.frame_gap.is_none());
         assert!(paragraph.native_frame.is_some());
         assert!(!f.unsupported_paragraph_properties);
         let piece = [0x1b, 0x26, 0x60, 0x19, 0x84, 2, 0];
