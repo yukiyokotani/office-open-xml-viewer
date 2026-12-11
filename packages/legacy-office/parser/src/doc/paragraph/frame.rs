@@ -505,9 +505,12 @@ mod tests {
             .is_none());
         // Anchor-less geometry that could not be placed stays refused.
         assert_eq!(
-            frame(&[(0x8418, &36i16.to_le_bytes()), (0x841a, &200i16.to_le_bytes())])
-                .direct()
-                .err(),
+            frame(&[
+                (0x8418, &36i16.to_le_bytes()),
+                (0x841a, &200i16.to_le_bytes())
+            ])
+            .direct()
+            .err(),
             Some(FrameGap::MissingAnchor)
         );
         for code in [0x30u8, 0xc0] {
