@@ -617,10 +617,10 @@ fn classify(field: &Open, flags: Option<u8>) -> Result<Display, String> {
         }
         return Ok(Display::Result);
     };
-    // MS-DOC 2.9.110: fHasSep and fNested MUST describe the actual structure.
-    if (flags & 0x80 != 0) != field.separator.is_some() || (flags & 0x40 != 0) != field.parent {
-        return Err(unsupported("Word field flags disagree with its structure"));
-    }
+    // MS-DOC 2.9.110: fHasSep and fNested MUST describe the actual structure,
+    // which the field characters in the text already give (MS-DOC 2.8.25).
+    // Files whose flags disagree with them are read by that structure: the
+    // flags select nothing the characters do not.
     if field.hidden {
         return Ok(Display::Result);
     }
@@ -1172,9 +1172,20 @@ mod tests {
         assert!(tokens(text, &header_fields::Table::for_test(&[], 9))
             .unwrap_err()
             .contains("disagree"));
-        // Listed type, but the flags claim no separator.
-        let table = with_types(text, &[0x21], &[0x00]);
-        assert!(tokens(text, &table).unwrap_err().contains("flags"));
+        // fHasSep and fNested that disagree with the field characters leave
+        // the field as its characters give it.
+        let expected = tokens(text, &with_types(text, &[0x21], &[0x80])).unwrap();
+        for flags in [0x00, 0x40, 0xc0] {
+            assert_eq!(
+                tokens(text, &with_types(text, &[0x21], &[flags])).unwrap(),
+                expected
+            );
+        }
+        let unseparated = "\u{13}PAGE\u{15}\r";
+        assert_eq!(
+            tokens(unseparated, &with_types(unseparated, &[0x21], &[0x80])).unwrap(),
+            tokens(unseparated, &with_types(unseparated, &[0x21], &[0x00])).unwrap()
+        );
         // Unbalanced characters.
         for text in ["\u{13}PAGE\r", "A\u{15}\r", "\u{14}\r"] {
             assert!(tokens(text, &header_fields::Table::for_test(&[], 9))
