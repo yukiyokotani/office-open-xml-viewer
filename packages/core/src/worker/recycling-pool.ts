@@ -78,6 +78,21 @@ function isWorkerRecycleResponse(message: unknown, recycleId: number): message i
     && (message as { recycleId?: unknown }).recycleId === recycleId;
 }
 
+/** Set on a worker realm that must not serve another document. A global,
+ *  not module state: optional renderers load as separate chunks with their
+ *  own module instances, yet share the worker's global realm. */
+const REALM_NOT_RECYCLABLE = Symbol.for('@silurus/ooxml-core/worker-realm-not-recyclable');
+
+/**
+ * Veto reuse of the current worker realm, for state a reset cannot undo (an
+ * optional engine whose failed initialization stays cached, for one). The
+ * next recycle answers not reusable, and the worker is terminated. In the
+ * main realm, which is never recycled, this has no effect.
+ */
+export function markRealmNotRecyclable(): void {
+  (globalThis as Record<symbol, unknown>)[REALM_NOT_RECYCLABLE] = true;
+}
+
 /** The facts a worker reports about its WASM host after a reset. */
 export interface RecyclableWasmHost {
   readonly everTrapped: boolean;
@@ -138,6 +153,7 @@ export async function answerWorkerRecycle(
   } catch {
     reusable = false;
   }
+  if ((globalThis as Record<symbol, unknown>)[REALM_NOT_RECYCLABLE] === true) reusable = false;
   for (const host of handling.hosts) {
     if (host.everTrapped || (host.wasmMemoryBytes ?? 0) > RECYCLED_WORKER_MAX_WASM_BYTES) reusable = false;
   }
@@ -159,6 +175,16 @@ export interface WorkerLease<W extends WorkerLike> {
    * re-offer a worker the pool has meanwhile leased to another document.
    */
   release(firstRequestId: number | undefined, reusable?: boolean): void;
+  /**
+   * Called by the owner when its load succeeded. A lease released before this
+   * (a load that failed, or was aborted or destroyed while loading) terminates
+   * its worker: a load cut short may leave state that no reset is known to
+   * cover, and only a completed load's teardown is exercised by the tests.
+   */
+  markLoaded(): void;
+  /** True once released: the worker may already belong to another document,
+   *  so an asynchronous reply of the old owner must not be posted to it. */
+  readonly released: boolean;
 }
 
 interface IdleWorker {
@@ -188,8 +214,22 @@ function terminateQuietly(worker: WorkerLike): void {
 export class WorkerRecyclingPool<W extends WorkerLike> {
   /** Resets in flight; an acquire waits for them rather than start a worker. */
   private readonly recycling = new Set<Promise<void>>();
+  /** Leases not yet released. */
+  private leased = 0;
 
-  constructor(private readonly create: () => W) {}
+  constructor(
+    private readonly create: () => W,
+    /** Called when the pool holds nothing (no lease, reset or idle worker),
+     *  so the registry can forget it. */
+    private readonly onEmpty: () => void = () => {},
+  ) {}
+
+  /** Forget this pool in the registry once nothing refers to its workers. */
+  checkEmpty(): void {
+    if (this.leased > 0 || this.recycling.size > 0) return;
+    if (idleWorkers.some((entry) => entry.pool === (this as WorkerRecyclingPool<WorkerLike>))) return;
+    this.onEmpty();
+  }
 
   async acquire(): Promise<WorkerLease<W>> {
     let idle = this.takeIdle();
@@ -210,14 +250,24 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
 
   private lease(worker: W, firstRequestId: number, fresh: boolean): WorkerLease<W> {
     let released = false;
+    let loaded = false;
+    this.leased += 1;
     return {
+      get released() {
+        return released;
+      },
+      markLoaded: () => {
+        loaded = true;
+      },
       worker,
       firstRequestId,
       fresh,
       release: (nextRequestId, reusable = true) => {
         if (released) return;
         released = true;
-        this.recycle(worker, nextRequestId, reusable);
+        this.leased -= 1;
+        this.recycle(worker, nextRequestId, reusable && loaded);
+        this.checkEmpty();
       },
     };
   }
@@ -240,6 +290,7 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
       else terminateQuietly(worker);
       this.recycling.delete(done);
       settle();
+      this.checkEmpty();
     };
     const onMessage = (event: MessageEvent): void => {
       if (isWorkerRecycleResponse(event.data, recycleId)) finish(event.data.reusable);
@@ -262,12 +313,14 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
     entry.timer = setTimeout(() => {
       removeIdle(entry);
       terminateQuietly(worker);
+      entry.pool.checkEmpty();
     }, IDLE_WORKER_TIMEOUT_MS);
     idleWorkers.push(entry);
     while (idleWorkers.length > MAX_IDLE_WORKERS) {
       const oldest = idleWorkers[0]!;
       removeIdle(oldest);
       terminateQuietly(oldest.worker);
+      oldest.pool.checkEmpty();
     }
   }
 
@@ -289,7 +342,10 @@ const pools = new Map<string, WorkerRecyclingPool<WorkerLike>>();
 export function workerRecyclingPool<W extends WorkerLike>(key: string, create: () => W): WorkerRecyclingPool<W> {
   let pool = pools.get(key);
   if (!pool) {
-    pool = new WorkerRecyclingPool<WorkerLike>(create);
+    const created: WorkerRecyclingPool<WorkerLike> = new WorkerRecyclingPool<WorkerLike>(create, () => {
+      if (pools.get(key) === created) pools.delete(key);
+    });
+    pool = created;
     pools.set(key, pool);
   }
   return pool as WorkerRecyclingPool<W>;

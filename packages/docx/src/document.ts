@@ -651,12 +651,16 @@ export class DocxDocument {
     // A destroyed document's worker of the same kind is reused when one waits
     // idle (core recycling-pool.ts); otherwise a worker is started. The pool
     // key carries the WASM URL the worker is initialized with.
+    // Resolved once: the pool key and the URL a fresh worker is initialized
+    // with must be the same string, even if the document base URL changes
+    // while the worker module loads.
+    const wasmUrl = docxWasmUrl(opts.wasmUrl);
     const workerPool = mode === 'worker'
       ? workerRecyclingPool(
-        `docx:render:${docxWasmUrl(opts.wasmUrl)}`,
+        `docx:render:${wasmUrl}`,
         (await import('./render-worker-host')).createRenderWorker,
       )
-      : workerRecyclingPool(`docx:parse:${docxWasmUrl(opts.wasmUrl)}`, () => new InlineWorker());
+      : workerRecyclingPool(`docx:parse:${wasmUrl}`, () => new InlineWorker());
     const worker = await workerPool.acquire();
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
@@ -668,7 +672,7 @@ export class DocxDocument {
       doc.destroy();
     };
     try {
-      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale);
+      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, wasmUrl, resourceOptions.policy.internalLimitScale);
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -1100,12 +1104,14 @@ export class DocxDocument {
       );
       metrics.checkpoint('model and layout ready');
       checkAbort();
+      // Only a completed load's worker may serve the next document.
+      worker.markLoaded();
       metrics.succeed({ pages: doc.pageCount });
       return doc;
     } catch (error) {
-      // A load that failed does not offer its worker for reuse: whatever state
-      // the failure left in it ends with it. (A load aborted by its caller was
-      // already destroyed above and released its worker for reuse.)
+      // A load that failed or was aborted does not offer its worker for reuse
+      // (the lease was never marked loaded): whatever state it left ends with
+      // the worker.
       worker.release(undefined);
       disposeRejectedLoad(worker.worker, doc ? abortDocument : undefined);
       throw error;
@@ -1276,9 +1282,12 @@ export class DocxDocument {
   private _onWorkerLayoutPush(res: WorkerResponse | RenderWorkerResponse): void {
     if (this._fontResolverBridge?.accept(res)) return;
     if (respondToWorkerSvgDecodeRequest(
-      (message, transfer) => (
-        this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void
-      )(message, transfer),
+      (message, transfer) => {
+        // A decode that finishes after destroy() must not reach the worker's
+        // next owner; throwing makes the responder close the bitmap locally.
+        if (this._workerLease?.released) throw new Error('Worker released');
+        (this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
+      },
       res,
     )) return;
     if (!('forId' in res) || res.forId !== this._parseRequestId) return;

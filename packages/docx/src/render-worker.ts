@@ -820,7 +820,12 @@ self.onmessage = (event: MessageEvent): Promise<unknown> => {
     return answerWorkerRecycle(message, {
       hosts: [host],
       activity,
-      reset: () => dropDocument(++parseGeneration),
+      reset: async () => {
+        // Rejects SVG decodes the old document still awaits; a late reply
+        // finds no waiter and its bitmap is closed (decode ids never repeat).
+        svgDecodeClient.dispose();
+        await dropDocument(++parseGeneration);
+      },
       post: rawPost,
     });
   }

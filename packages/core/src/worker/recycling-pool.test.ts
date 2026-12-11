@@ -12,6 +12,8 @@ import {
   WORKER_RECYCLE_PROTOCOL,
   WORKER_RECYCLE_TIMEOUT_MS,
   WorkerRecyclingPool,
+  workerRecyclingPool,
+  markRealmNotRecyclable,
   type WorkerRecycleRequest,
   type WorkerRecycleResponse,
 } from './recycling-pool.js';
@@ -64,6 +66,23 @@ class FakeWorker implements WorkerLike {
 }
 
 function newPool(): { pool: WorkerRecyclingPool<FakeWorker>; created: FakeWorker[] } {
+  const created: FakeWorker[] = [];
+  const pool = new WorkerRecyclingPool(() => {
+    const worker = new FakeWorker();
+    created.push(worker);
+    return worker;
+  });
+  // Every lease below stands for a completed load unless a test says otherwise.
+  const acquire = pool.acquire.bind(pool);
+  pool.acquire = async () => {
+    const lease = await acquire();
+    lease.markLoaded();
+    return lease;
+  };
+  return { pool, created };
+}
+
+function newRawPool(): { pool: WorkerRecyclingPool<FakeWorker>; created: FakeWorker[] } {
   const created: FakeWorker[] = [];
   const pool = new WorkerRecyclingPool(() => {
     const worker = new FakeWorker();
@@ -159,6 +178,30 @@ describe('WorkerRecyclingPool', () => {
     expect(lease.worker.terminated).toBe(false);
     lease.worker.answerRecycle(true);
     expect((await pool.acquire()).worker).toBe(lease.worker);
+  });
+
+  it('terminates the worker of a load that never completed', async () => {
+    const { pool, created } = newRawPool();
+    const aborted = await pool.acquire();
+    aborted.release(3);
+    expect(aborted.worker.terminated).toBe(true);
+    expect(aborted.worker.posted.some(isWorkerRecycleRequest)).toBe(false);
+    expect((await pool.acquire()).fresh).toBe(true);
+    expect(created).toHaveLength(2);
+  });
+
+  it('forgets a registered pool once it holds no worker', async () => {
+    const created: FakeWorker[] = [];
+    const make = () => {
+      const worker = new FakeWorker();
+      created.push(worker);
+      return worker;
+    };
+    const pool = workerRecyclingPool('test:forget', make);
+    const lease = await pool.acquire();
+    expect(workerRecyclingPool('test:forget', make)).toBe(pool);
+    lease.release(undefined);
+    expect(workerRecyclingPool('test:forget', make)).not.toBe(pool);
   });
 
   it('waits for a pending reset rather than start a worker', async () => {
@@ -298,6 +341,16 @@ describe('answerWorkerRecycle', () => {
     expect((await answer([{ ...healthy, wasmMemoryBytes: RECYCLED_WORKER_MAX_WASM_BYTES + 1 }])).reusable).toBe(false);
     expect((await answer([{ ...healthy, wasmMemoryBytes: RECYCLED_WORKER_MAX_WASM_BYTES }])).reusable).toBe(true);
     expect((await answer([healthy], () => { throw new Error('reset failed'); })).reusable).toBe(false);
+  });
+
+  it('answers not reusable once the realm vetoed reuse', async () => {
+    const key = Symbol.for('@silurus/ooxml-core/worker-realm-not-recyclable');
+    try {
+      markRealmNotRecyclable();
+      expect((await answer([healthy])).reusable).toBe(false);
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[key];
+    }
   });
 
   it('resets, waits for running handlers, then resets again', async () => {

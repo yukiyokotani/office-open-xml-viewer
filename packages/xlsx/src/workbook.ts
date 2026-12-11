@@ -338,9 +338,13 @@ export class XlsxWorkbook {
       onUnsolicited: (res) => {
         if (this.fontResolverBridge?.accept(res)) return;
         respondToWorkerSvgDecodeRequest(
-          (message, transfer) => (
-            worker.postMessage as (value: unknown, transfer?: Transferable[]) => void
-          )(message, transfer),
+          (message, transfer) => {
+            // A decode that finishes after destroy() must not reach the
+            // worker's next owner; throwing makes the responder close the
+            // bitmap locally.
+            if (lease?.released) throw new Error('Worker released');
+            (worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
+          },
           res,
         );
       },
@@ -508,16 +512,20 @@ export class XlsxWorkbook {
     // key carries the WASM URL the worker is initialized with. Delimited text
     // above starts its own worker: a render worker that parsed it was never
     // initialized with the WASM URL, so it never joins this pool.
+    // Resolved once: the pool key and the URL a fresh worker is initialized
+    // with must be the same string, even if the document base URL changes
+    // while the worker module loads.
+    const wasmUrl = xlsxWasmUrl(opts.wasmUrl);
     const workerPool = mode === 'worker'
       ? workerRecyclingPool(
-        `xlsx:render:${xlsxWasmUrl(opts.wasmUrl)}`,
+        `xlsx:render:${wasmUrl}`,
         (await import('./render-worker-host')).createRenderWorker,
       )
-      : workerRecyclingPool(`xlsx:parse:${xlsxWasmUrl(opts.wasmUrl)}`, () => new InlineWorker());
+      : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, () => new InlineWorker());
     const worker = await workerPool.acquire();
     let wb: XlsxWorkbook | undefined;
     try {
-      wb = new XlsxWorkbook(worker, mode, opts.wasmUrl, true, resourceOptions.policy.internalLimitScale);
+      wb = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);
       wb.metrics = metrics;
       await wb._load(
         buffer,
@@ -527,6 +535,8 @@ export class XlsxWorkbook {
         preserveCallerBuffer,
       );
       metrics.checkpoint('workbook index ready');
+      // Only a completed load's worker may serve the next document.
+      worker.markLoaded();
       metrics.succeed({ sheets: wb.sheetCount });
       return wb;
     } catch (error) {

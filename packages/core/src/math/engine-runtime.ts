@@ -1,3 +1,4 @@
+import { markRealmNotRecyclable } from '../worker/recycling-pool.js';
 import { type MathSvg, svgExtents } from './mathjax.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -43,6 +44,10 @@ function ensureEngine(assetUrl: string): Promise<Stix2Engine> {
     if (!engine) throw new Error('Math engine failed to initialize');
     return engine;
   })();
+  // The failure stays cached for this realm's lifetime, which a recycled
+  // worker would carry into the next document: a worker whose engine failed
+  // to load is not reused (core worker/recycling-pool.ts).
+  enginePromise.catch(() => markRealmNotRecyclable());
   return enginePromise;
 }
 

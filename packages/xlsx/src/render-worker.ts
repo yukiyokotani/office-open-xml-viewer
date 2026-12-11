@@ -647,11 +647,15 @@ self.onmessage = (event: MessageEvent): Promise<unknown> => {
       hosts: [host],
       activity,
       reset: async () => {
+        // Rejects SVG decodes the old document still awaits; a late reply
+        // finds no waiter and its bitmap is closed (decode ids never repeat).
+        svgDecodeClient.dispose();
         await worksheetPull.reset();
         try { fontSources?.release(); } catch {}
         await fontsLoaded.catch(() => undefined);
         await shapeFontLoadQueue.catch(() => undefined);
         dropWorkbook();
+        (await orchestratorModule.catch(() => undefined))?.clearPatternCache();
         worksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
         worksheetLimitScale = 1;
       },

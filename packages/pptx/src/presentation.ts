@@ -524,17 +524,21 @@ export class PptxPresentation {
     // A destroyed presentation's worker of the same kind is reused when one
     // waits idle (core recycling-pool.ts); otherwise a worker is started. The
     // pool key carries the WASM URL the worker is initialized with.
+    // Resolved once: the pool key and the URL a fresh worker is initialized
+    // with must be the same string, even if the document base URL changes
+    // while the worker module loads.
+    const wasmUrl = pptxWasmUrl(opts.wasmUrl);
     const workerPool = mode === 'worker'
       ? workerRecyclingPool(
-        `pptx:render:${pptxWasmUrl(opts.wasmUrl)}`,
+        `pptx:render:${wasmUrl}`,
         (await import('./render-worker-host')).createRenderWorker,
       )
-      : workerRecyclingPool(`pptx:parse:${pptxWasmUrl(opts.wasmUrl)}`, () => new InlineWorker());
+      : workerRecyclingPool(`pptx:parse:${wasmUrl}`, () => new InlineWorker());
     const worker = await workerPool.acquire();
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     let pres: PptxPresentation | undefined;
     try {
-      pres = new PptxPresentation(worker, mode, opts.wasmUrl, resourceOptions.policy.internalLimitScale);
+      pres = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
       pres._metrics = metrics;
       if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
         console.warn(
@@ -597,6 +601,8 @@ export class PptxPresentation {
           pres._preflight.fontPreloadDemand,
         );
       }
+      // Only a completed load's worker may serve the next document.
+      worker.markLoaded();
       metrics.succeed({ slides: pres.slideCount });
       return pres;
     } catch (error) {
@@ -944,9 +950,12 @@ export class PptxPresentation {
   ): void {
     if (this._fontResolverBridge?.accept(response)) return;
     if (respondToWorkerSvgDecodeRequest(
-      (message, transfer) => (
-        this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void
-      )(message, transfer),
+      (message, transfer) => {
+        // A decode that finishes after destroy() must not reach the worker's
+        // next owner; throwing makes the responder close the bitmap locally.
+        if (this._workerLease?.released) throw new Error('Worker released');
+        (this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
+      },
       response,
     )) return;
     if (

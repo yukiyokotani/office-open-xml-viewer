@@ -72,6 +72,7 @@ import {
   HEADER_W,
   HEADER_H,
 } from './renderer.js';
+export { clearPatternCache } from './renderer.js';
 import { GridGeometry } from './internal/grid-geometry.js';
 import { inheritWorksheetSizeContext } from './internal/worksheet-size-context.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';

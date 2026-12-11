@@ -745,6 +745,13 @@ function patternCoverage(pt: string): number {
  */
 const PATTERN_CACHE = new Map<string, CanvasPattern | null>();
 
+/** Forget every cached pattern. The cache is keyed by document colours, so a
+ *  recycled render worker clears it before serving the next workbook (core
+ *  worker/recycling-pool.ts); otherwise it would grow across workbooks. */
+export function clearPatternCache(): void {
+  PATTERN_CACHE.clear();
+}
+
 /**
  * Bitmaps for ECMA-376 ST_PatternType (§18.8.22). Each entry is a square tile
  * — the row count (rows.length) is the tile size in pixels, and bit

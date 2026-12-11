@@ -642,6 +642,9 @@ self.onmessage = (event: MessageEvent): Promise<unknown> => {
       hosts: [host],
       activity,
       reset: async () => {
+        // Rejects SVG decodes the old document still awaits; a late reply
+        // finds no waiter and its bitmap is closed (decode ids never repeat).
+        svgDecodeClient.dispose();
         presentationState = 'failed';
         await dropPresentation();
         host.run(() => host.disposeArchive());
