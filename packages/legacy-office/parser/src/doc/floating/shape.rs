@@ -438,6 +438,10 @@ impl<'a> Table<'a> {
                 // formulas and editing; a path that references a guide or an
                 // escape is not decoded and is rejected below.
                 0x140..=0x144 if freeform => geometry.scalar(id, value)?,
+                // shapePath (2.3.6.5) only says how the pVertices of a custom
+                // path connect. A preset shape without pVertices has none to
+                // connect, so its outline is the preset's.
+                0x144 if !self.values.contains_key(&0x145) => {}
                 0x145 | 0x146 if freeform => match self.complex.get(&id) {
                     Some(data) => geometry.complex(id, data),
                     None => geometry.scalar(id, value)?,
@@ -1159,6 +1163,26 @@ mod tests {
     fn read(kind: u16, flags: u32, bytes: &[u8], extent: [i64; 2]) -> Result<Facts, String> {
         let (shape, _) = crate::officeart::record_with_end(bytes, 0, &mut 1000, "test").unwrap();
         Facts::read(kind, flags, false, shape, extent, &mut 1000)
+    }
+
+    #[test]
+    fn shape_path_without_vertices_leaves_the_preset_outline() {
+        // MS-ODRAW 2.3.6.5: shapePath connects pVertices; a line or
+        // rectangle without them keeps its preset outline.
+        for kind in [1u16, 20] {
+            let plain = read(kind, 0xa00, &container(&[], &[], &[]), [9000, 3000]).unwrap();
+            let complex = read(
+                kind,
+                0xa00,
+                &container(&[(0x144, 4)], &[], &[]),
+                [9000, 3000],
+            )
+            .unwrap();
+            assert_eq!(complex.preset, plain.preset, "{kind}");
+            assert!(complex.preset.is_some(), "{kind}");
+            assert!(complex.subpaths.is_empty() && plain.subpaths.is_empty(), "{kind}");
+            assert_eq!(complex.adjustments, plain.adjustments, "{kind}");
+        }
     }
 
     #[test]
