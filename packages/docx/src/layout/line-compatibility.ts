@@ -903,6 +903,18 @@ export const WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS = defineCompatibilityRule({
   description: 'Apply the language-specific punctuation sets documented for Word in [MS-OE376] §2.1.56 to Chinese, Japanese, and Korean language runs, and let overflowPunct override kinsoku when both rules affect the same character. When an effective East Asian language is absent, content that actually selects the East Asian script path retains the union as a bounded fallback.',
 });
 
+export const WORD_LATIN_LINE_END_MARKS_MODE15 = defineCompatibilityRule({
+  id: 'word-latin-line-end-marks-mode15',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'controls-2545-hang',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Where word-overflow-punctuation-latin-parent-run lets a Latin `.` or `,` extend past the text limit (ECMA-376 §17.3.1.21), Word for Windows does so only below compatibility mode 15. One-parameter controls (40 paragraphs per mark whose right indent grows by 0.25 pt, the mark starting 3 pt inside the limit): with compatibility mode 15 or 16 the marked word leaves the line as soon as the mark crosses the limit, for left, center and right alignment, for overflowPunct on, off or absent, for Calibri at 9, 11 and 14 pt, Arial and Times New Roman, and with an East Asian language or theme language on the run, and with East Asian text later in the same run (each mark after a Latin letter; a mark after other text is not measured and keeps the extension); with mode 11, 12, 14 or no mode it stays for one further mark advance, and with overflowPunct off it does not. Inside a table cell the word leaves at the limit in mode 14 and in mode 15 (left alignment measured; mode 16, which matched mode 15 in every paragraph control, is taken with it). Other cell alignments, cells below mode 14, modes outside 11 to 16, headers, footers, notes and text boxes are not measured and keep the extension. Justified paragraphs are outside this rule: mode 14 hangs the mark, and mode 15 keeps the word by compressing spaces well past one mark advance, which the mark extension currently stands in for.',
+});
+
 export const WORD_JUSTIFICATION_PUNCTUATION_HANG = defineCompatibilityRule({
   id: 'word-justification-punctuation-hang',
   evidence: {
@@ -1303,6 +1315,64 @@ export function wordCjkClosingMarkHangRefused(
   if (!kinsoku.enabled) return false;
   const following = next();
   return following !== undefined && kinsoku.lineStartForbidden.has(following.codePointAt(0)!);
+}
+
+/** ECMA-376 §17.3.1.21 as the line breaker receives it: off, on, or on with
+ * a Latin `.` / `,` kept inside the text limit
+ * ({@link WORD_LATIN_LINE_END_MARKS_MODE15}). */
+export type OverflowPunctuation = boolean | 'latin-marks-inside';
+
+/** The paragraph's {@link OverflowPunctuation}. `measuredScope` is the class
+ * the controls of {@link WORD_LATIN_LINE_END_MARKS_MODE15} cover: an ordinary
+ * left-to-right paragraph of an admitted story position in a horizontal,
+ * grid-free section. Outside it, and for every alignment the controls did
+ * not measure, the earlier behaviour stays. */
+export function wordOverflowPunctuation(
+  enabled: boolean,
+  alignment: string | null | undefined,
+  measuredScope: boolean,
+  insideTableCell: boolean,
+  latinLineEndMarksInside: 'paragraphs' | 'cells' | 'none',
+): OverflowPunctuation {
+  if (!enabled || !measuredScope || latinLineEndMarksInside === 'none') return enabled;
+  const leftAligned = alignment == null || alignment === 'left' || alignment === 'start';
+  // A table cell: left only, in modes 14 to 16. Outside a cell: left, center
+  // and right, in modes 15 and 16.
+  const inside = insideTableCell
+    ? leftAligned
+    : latinLineEndMarksInside === 'paragraphs'
+      && (leftAligned || alignment === 'center' || alignment === 'right' || alignment === 'end');
+  return inside ? 'latin-marks-inside' : true;
+}
+
+const LATIN_LETTER = /^(?=\p{L})\p{Script=Latin}$/u;
+
+/** Whether `character` is refused the extension by
+ * {@link WORD_LATIN_LINE_END_MARKS_MODE15}: a `.` or `,` that ends Latin
+ * text. The text the mark ends decides, by the character before it (taken
+ * across runs), not the font slot or the language of the mark's run: a
+ * Hebrew word or East Asian text may set its `.` from the same slot, and the
+ * controls keep the mark inside for Latin text tagged with an East Asian
+ * language. A mark after anything but a Latin letter (a digit included), and
+ * a mark of a right-to-left run (§17.3.2.30, passed as no previous character),
+ * is not measured and keeps the extension. */
+export function wordLatinLineEndMarkStaysInside(
+  overflowPunct: OverflowPunctuation,
+  character: string,
+  previousCharacter: string | undefined,
+): boolean {
+  return overflowPunct === 'latin-marks-inside'
+    && LATIN_WORD_OVERFLOW_PUNCTUATION.has(character)
+    && previousCharacter !== undefined && LATIN_LETTER.test(previousCharacter);
+}
+
+/** The last character of `text`, as string iteration delimits it. */
+export function lastCharacterOf(text: string): string | undefined {
+  if (text.length === 0) return undefined;
+  const unit = text.charCodeAt(text.length - 1);
+  const paired = unit >= 0xdc00 && unit <= 0xdfff && text.length > 1
+    && text.charCodeAt(text.length - 2) >= 0xd800 && text.charCodeAt(text.length - 2) <= 0xdbff;
+  return text.slice(paired ? -2 : -1);
 }
 
 export const RTL_PRIMARY_SUBTAGS = new Set([

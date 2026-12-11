@@ -767,6 +767,38 @@
     "source": "0e393b517ca530da5b567f4e4c4e47e0319519491951d6469b3971106e6fd2e0",
     "pdf": "cf7086048856b70fd15e5dd5acc9a9e6c288f215834115f7fd9e0c3a2e2c159c"
   },
+  "docx-098-font-alt-names.mac.pdf": {
+    "source": "c1d4de547288e6699ebf6608b3542ec80130b94eaa27d60e889935f792e06b50",
+    "pdf": "2674b40cd6788119e36e121991a4d08b047d423574efd039aa28219e3e4ac20d"
+  },
+  "docx-098-font-alt-names.win.pdf": {
+    "source": "c1d4de547288e6699ebf6608b3542ec80130b94eaa27d60e889935f792e06b50",
+    "pdf": "aec24800935fab7cc69fd90b1f3820c239500787619824fa5a4ecbbfef7add45"
+  },
+  "docx-099-latin-line-end-marks.mac.pdf": {
+    "source": "086516679255fceb5eacd4ac62f4244cf5bca6b56ae2a5c498e07f43db1e133b",
+    "pdf": "739a5e9a224c7f681c16238d4c9f02154f7a9ac05d639979559e9f2986233f81"
+  },
+  "docx-099-latin-line-end-marks.win.pdf": {
+    "source": "086516679255fceb5eacd4ac62f4244cf5bca6b56ae2a5c498e07f43db1e133b",
+    "pdf": "07104810b17d541b7efda133068cb8ce8a36c8644604e5ef97abfeaeb6fa60d7"
+  },
+  "docx-100-table-unsized-grid-columns.mac.pdf": {
+    "source": "39f02925007ba89c4513b2e79aab9be58acc87f4856e52e3c5e7210032bd2035",
+    "pdf": "0a299b3e17024710ac9f9cab76ec929e6d8b93e76d284f65897ee1371adf27a0"
+  },
+  "docx-100-table-unsized-grid-columns.win.pdf": {
+    "source": "39f02925007ba89c4513b2e79aab9be58acc87f4856e52e3c5e7210032bd2035",
+    "pdf": "7e437bb12fa7e03c911eaca34ef79aad5c197a947314c2522cd6ffaeb46a5a87"
+  },
+  "docx-101-section-mark-after-full-page.mac.pdf": {
+    "source": "852ce09d95e8ac3d1139b10446fa9f3e0fabf936395c5b9c199b97ca5abaf35c",
+    "pdf": "8c3c0d367ae73f48ab2fd537b3c8c12978bc35ed73d5b3eccacfabf8e91d0680"
+  },
+  "docx-101-section-mark-after-full-page.win.pdf": {
+    "source": "852ce09d95e8ac3d1139b10446fa9f3e0fabf936395c5b9c199b97ca5abaf35c",
+    "pdf": "673d333cd65a0621c51a9b08aae1425e483c9e6080c3f73907b56cbbf73fe7b6"
+  },
   "docx-102-normal-named-default-style.mac.pdf": {
     "source": "fc77fa7ea1c82f03137961400a4733145ded645154f92fb49bc9355cc9e504be",
     "pdf": "976ce49608b5f404e9f59ee7b008304b07fe3fe30db00e883d50955bd43365c0"

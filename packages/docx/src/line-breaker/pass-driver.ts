@@ -11,7 +11,7 @@ import type {
   MeasurementTextContext,
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
-import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang } from '../layout/line-compatibility.js';
+import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -105,7 +105,7 @@ export interface LineBreakerPassInput {
   readonly startBoundary?: LineBoundary;
   readonly widthPolicy: 'bounded' | 'intrinsic' | 'unwrapped';
   readonly verticalGlyphMeasurement?: VerticalGlyphMeasurementService;
-  readonly overflowPunct: boolean;
+  readonly overflowPunct: OverflowPunctuation;
   /** WORD_JUSTIFICATION_PUNCTUATION_HANG; absent outside its measured scope. */
   readonly cjkClosingMarkHang?: CjkClosingMarkHang;
   readonly justifiedCompression?: boolean;

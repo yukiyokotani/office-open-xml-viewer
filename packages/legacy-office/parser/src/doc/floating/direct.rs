@@ -798,6 +798,9 @@ fn direct_shape(
         // overflowing text, as DrawingML noAutofit does: the Word PDF of a DOC
         // banner textbox omits the paragraph that overflows the shape.
         text_autofit: text.map(|text| if text.fit_shape { "sp" } else { "none" }.to_owned()),
+        // WrapText msowrapNone is DrawingML bodyPr wrap="none" (ECMA-376
+        // 21.1.2.1.1); square wrapping is that attribute's default.
+        text_wrap: text.filter(|text| text.no_wrap).map(|_| "none".to_owned()),
         text_inset_l: text.map_or(0.0, |text| pt(text.insets[0])),
         text_inset_t: text.map_or(0.0, |text| pt(text.insets[1])),
         text_inset_r: text.map_or(0.0, |text| pt(text.insets[2])),
