@@ -276,8 +276,14 @@ export interface RenderContext {
    *  the faces of the painting canvas's document at render time, so they are
    *  kept for one render only. Created by renderSlide, or on first use. */
   lineFaces?: RenderLineFaces;
-  /** Canvas fonts built for this render (buildFont). Created on first use. */
-  fontStrings?: Map<string, string>;
+  /** Canvas fonts built for this render (buildFont), for the font sources and
+   *  embedded-font aliases they were built with. Created on first use. */
+  fontStrings?: {
+    readonly sources: RenderContext['fontSources'];
+    readonly aliases: RenderContext['embeddedFontAliases'];
+    readonly authored: RenderContext['embeddedFontAuthoredFamilies'];
+    readonly fonts: Map<string, string>;
+  };
   /** Theme hyperlink colour as a 6-char hex (no leading #), or null. */
   themeHlinkColor?: string | null;
   /**
@@ -1528,25 +1534,37 @@ export function buildFont(
   text = '',
   fontData?: PptxTextFontData,
 ): string {
+  // The entries hold for one set of font sources and embedded-font aliases:
+  // a context that carries other ones (replaced, or a spread copy) starts
+  // over. A derived context (`{ ...rc, cjkFallback }`) shares the entries, so
+  // the scalar context fields composeFont reads join the key.
+  let store = rc.fontStrings;
+  if (!store || store.sources !== rc.fontSources || store.aliases !== rc.embeddedFontAliases
+    || store.authored !== rc.embeddedFontAuthoredFamilies) {
+    store = {
+      sources: rc.fontSources,
+      aliases: rc.embeddedFontAliases,
+      authored: rc.embeddedFontAuthoredFamilies,
+      fonts: new Map(),
+    };
+    rc.fontStrings = store;
+  }
   const substitute = rc.fontSources?.substitutions.get(
     fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)),
   );
-  // A derived context (`{ ...rc, cjkFallback }`) shares this map, so the
-  // scalar context fields composeFont reads join the key.
-  const key = [
-    rc.cjkFallback ?? '', rc.themeMajorFont ?? '', rc.themeMinorFont ?? '',
-    bold ? 1 : 0, italic ? 1 : 0, sizePx, family,
-    fontData?.charset ?? '', fontData?.pitchFamily ?? '', fontData?.panose ?? '',
-    containsCjkScript(text) ? 1 : 0, containsArabicFallbackText(text) ? 1 : 0,
-    fallbackScriptsOf(text).join(','),
-    substitute && substituteEntryCoversText(substitute, text, 'any') ? 1 : 0,
-  ].join('\0');
-  rc.fontStrings ??= new Map();
-  const cached = rc.fontStrings.get(key);
+  // JSON keeps null apart from '' and every string whole.
+  const key = JSON.stringify([
+    rc.cjkFallback ?? null, rc.themeMajorFont ?? null, rc.themeMinorFont ?? null,
+    bold, italic, sizePx, family,
+    fontData?.charset ?? null, fontData?.pitchFamily ?? null, fontData?.panose ?? null,
+    containsCjkScript(text), containsArabicFallbackText(text), fallbackScriptsOf(text),
+    substitute && substituteEntryCoversText(substitute, text, 'any') ? substitute.family : null,
+  ]);
+  const cached = store.fonts.get(key);
   if (cached !== undefined) return cached;
   const font = composeFont(bold, italic, sizePx, family, rc, text, fontData);
-  if (rc.fontStrings.size >= FONT_STRING_LIMIT) rc.fontStrings.clear();
-  rc.fontStrings.set(key, font);
+  if (store.fonts.size >= FONT_STRING_LIMIT) store.fonts.clear();
+  store.fonts.set(key, font);
   return font;
 }
 
