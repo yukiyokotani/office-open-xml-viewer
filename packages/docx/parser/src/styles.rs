@@ -1037,7 +1037,7 @@ impl StyleMap {
             table_styles,
             defaults_para,
             defaults_run,
-            // ECMA-376 §17.7.4.9 names the default paragraph style by
+            // ECMA-376 §17.7.4.17 names the default paragraph style by
             // w:default. Without one, Word applies the paragraph style whose
             // primary name is Normal (any letter case) to paragraphs that
             // have no pStyle; a style that only has the styleId Normal is
