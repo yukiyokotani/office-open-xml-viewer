@@ -240,6 +240,23 @@ impl Frame {
         if self.no_allow_overlap || self.text_flow.is_some() {
             return Err(FrameGap::UnrepresentableProperty);
         }
+        if self.position_code.is_none()
+            && self.width == 0
+            && self.height == 0
+            && self.dxa_from_text == 0
+            && self.dya_from_text == 0
+            && !self.locked
+            && self.drop_cap == 0
+        {
+            // Anchor-less offsets carry no placeable geometry: MS-DOC 2.6.2
+            // gives sprmPPc no default, so sprmPDxaAbs/sprmPDyaAbs alone
+            // cannot position anything. Office controls: Word 365 itself
+            // writes such PAPX (nested-table cell paragraphs carrying only
+            // sprmPDxaAbs) and renders them as ordinary flow, so project no
+            // frame instead of refusing the whole document. Frames that do
+            // carry other geometry without an anchor stay fail-closed.
+            return Ok(None);
+        }
         let code = self.position_code.ok_or(FrameGap::MissingAnchor)?;
         // MS-DOC 2.9.208: bits 4-5 pcVert, bits 6-7 pcHorz.
         let vertical = (code >> 4) & 3;
@@ -476,8 +493,21 @@ mod tests {
     #[test]
     fn implicit_or_unrepresentable_frames_stay_fail_closed() {
         assert!(Frame::default().direct().unwrap().is_none());
+        // Anchor-less offsets alone project no frame (Word control); anchors
+        // that do exist but are unusable stay fail-closed below.
+        assert!(frame(&[(0x8419, &2i16.to_le_bytes())])
+            .direct()
+            .unwrap()
+            .is_none());
+        assert!(frame(&[(0x8418, &36i16.to_le_bytes())])
+            .direct()
+            .unwrap()
+            .is_none());
+        // Anchor-less geometry that could not be placed stays refused.
         assert_eq!(
-            frame(&[(0x8419, &2i16.to_le_bytes())]).direct().err(),
+            frame(&[(0x8418, &36i16.to_le_bytes()), (0x841a, &200i16.to_le_bytes())])
+                .direct()
+                .err(),
             Some(FrameGap::MissingAnchor)
         );
         for code in [0x30u8, 0xc0] {
