@@ -24,6 +24,7 @@ export default {
   title: 'Section mark after a full page',
   covers: [
     'word/document.xml|w:pPr>w:sectPr',
+    'word/document.xml|w:type@w:val=nextPage',
     'word/document.xml|w:sectPr>w:footerReference',
     'word/footer1.xml|w:ftr>w:p',
   ],
