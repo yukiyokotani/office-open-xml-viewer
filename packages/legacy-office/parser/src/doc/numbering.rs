@@ -316,6 +316,11 @@ impl<'a> Tables<'a> {
         Ok(Self { lists, overrides })
     }
 
+    /// Whether PlfLfo holds the LFO at this zero-based index.
+    pub fn has_override(&self, index: usize) -> bool {
+        index < self.overrides.len()
+    }
+
     pub fn resolve(&self, reference: Reference) -> Result<Selection<'_, 'a>, String> {
         if reference.level > 8 {
             return Err(unsupported("invalid Word list level reference"));
