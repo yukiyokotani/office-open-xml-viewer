@@ -9,7 +9,7 @@ import { xlsxCjkFallback } from './font-requests.js';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/xlsx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
+import { renderWorkerPoolKey, workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
 import {
   FontResolverBridge,
   normalizeFontOptions,
@@ -516,9 +516,10 @@ export class XlsxWorkbook {
     // with must be the same string, even if the document base URL changes
     // while the worker module loads.
     const wasmUrl = xlsxWasmUrl(opts.wasmUrl);
+    const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerPool = mode === 'worker'
       ? workerRecyclingPool(
-        `xlsx:render:${wasmUrl}`,
+        renderWorkerPoolKey('xlsx', wasmUrl, rendererDescriptors),
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, () => new InlineWorker());
@@ -533,6 +534,7 @@ export class XlsxWorkbook {
         resourceOptions.policy,
         (usage) => metrics.observeUsage(usage),
         preserveCallerBuffer,
+        rendererDescriptors ?? null,
       );
       metrics.checkpoint('workbook index ready');
       // Only a completed load's worker may serve the next document.
@@ -563,6 +565,7 @@ export class XlsxWorkbook {
     resourcePolicy: NormalizedOoxmlResourcePolicy = normalizeResourcePolicy(opts),
     onUsage?: (usage: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot) => void,
     preserveCallerBuffer = false,
+    rendererDescriptors = this._mode === 'worker' ? workerRendererDescriptors(opts) ?? null : null,
   ): Promise<void> {
     // The font-source module loads once the workbook is parsed: import it
     // now, while the worker parses.
@@ -588,9 +591,6 @@ export class XlsxWorkbook {
     this.regionMap = this._mode === 'worker' ? undefined : opts.regionMap;
     this.chartEx = this._mode === 'worker' ? undefined : opts.chartEx;
     this.tiff = this._mode === 'worker' ? undefined : opts.tiff;
-    const rendererDescriptors = this._mode === 'worker'
-      ? workerRendererDescriptors(opts)
-      : undefined;
     if (opts.math && this._mode === 'worker' && !rendererDescriptors?.math) {
       console.warn(
         "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
@@ -636,7 +636,7 @@ export class XlsxWorkbook {
               ...(opts.fonts ? { fonts: optionFontSources(opts.fonts) } : {}),
               cjkFallback: this.cjkFallback,
               regionalFormat: this.regionalFormat,
-              renderers: rendererDescriptors,
+              renderers: rendererDescriptors ?? undefined,
               japaneseCellFonts: this.japaneseCellFonts,
             } satisfies RenderWorkerRequest)
           : ({

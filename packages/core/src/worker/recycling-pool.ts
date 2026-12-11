@@ -29,6 +29,8 @@
  * the next owner's bridge (started at {@link WorkerLease.firstRequestId}) and
  * document never match.
  */
+import { closeImageBitmapIfSupported } from '../image/image-bitmap-lifecycle.js';
+import type { WorkerRendererDescriptors } from './renderer-module-contract.js';
 import type { WorkerLike } from './bridge.js';
 
 export const WORKER_RECYCLE_PROTOCOL = 'ooxml-worker-recycle';
@@ -191,7 +193,8 @@ interface IdleWorker {
   readonly pool: WorkerRecyclingPool<WorkerLike>;
   readonly worker: WorkerLike;
   readonly firstRequestId: number;
-  timer: ReturnType<typeof setTimeout> | undefined;
+  readonly evict: () => void;
+  readonly timer: ReturnType<typeof setTimeout>;
 }
 
 /** Idle workers of every pool, oldest first. */
@@ -201,8 +204,9 @@ let nextRecycleId = 1;
 function removeIdle(entry: IdleWorker): void {
   const index = idleWorkers.indexOf(entry);
   if (index >= 0) idleWorkers.splice(index, 1);
-  if (entry.timer !== undefined) clearTimeout(entry.timer);
-  entry.timer = undefined;
+  clearTimeout(entry.timer);
+  entry.worker.removeEventListener('error', entry.evict);
+  entry.worker.removeEventListener('messageerror', entry.evict);
 }
 
 function terminateQuietly(worker: WorkerLike): void {
@@ -210,7 +214,7 @@ function terminateQuietly(worker: WorkerLike): void {
 }
 
 /** One kind of worker (a format's parse worker or render worker, for one
- *  WASM input). Workers of different kinds never substitute for each other. */
+ *  WASM input and math engine). Workers of different kinds never substitute for each other. */
 export class WorkerRecyclingPool<W extends WorkerLike> {
   /** Resets in flight; an acquire waits for them rather than start a worker. */
   private readonly recycling = new Set<Promise<void>>();
@@ -309,7 +313,8 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
     };
     const onMessage = (event: MessageEvent): void => {
       if (isWorkerRecycleResponse(event.data, recycleId)) finish(event.data.reusable);
-      // Anything else is a late reply to the released owner: dropped.
+      // All render formats transfer ownership in the top-level bitmap field.
+      else if (event.data?.bitmap) closeImageBitmapIfSupported(event.data.bitmap);
     };
     const onError = (): void => finish(false);
     const timer = setTimeout(() => finish(false), WORKER_RECYCLE_TIMEOUT_MS);
@@ -324,19 +329,19 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
   }
 
   private keepIdle(worker: WorkerLike, firstRequestId: number): void {
-    const entry: IdleWorker = { pool: this as WorkerRecyclingPool<WorkerLike>, worker, firstRequestId, timer: undefined };
-    entry.timer = setTimeout(() => {
+    const evict = (): void => {
       removeIdle(entry);
       terminateQuietly(worker);
-      entry.pool.checkEmpty();
-    }, IDLE_WORKER_TIMEOUT_MS);
+      this.checkEmpty();
+    };
+    const entry: IdleWorker = {
+      pool: this as WorkerRecyclingPool<WorkerLike>, worker, firstRequestId, evict,
+      timer: setTimeout(evict, IDLE_WORKER_TIMEOUT_MS),
+    };
+    worker.addEventListener('error', evict);
+    worker.addEventListener('messageerror', evict);
     idleWorkers.push(entry);
-    while (idleWorkers.length > MAX_IDLE_WORKERS) {
-      const oldest = idleWorkers[0]!;
-      removeIdle(oldest);
-      terminateQuietly(oldest.worker);
-      oldest.pool.checkEmpty();
-    }
+    while (idleWorkers.length > MAX_IDLE_WORKERS) idleWorkers[0]!.evict();
   }
 
   private takeIdle(): IdleWorker | undefined {
@@ -350,10 +355,16 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
   }
 }
 
+// MathJax installs its first engine in the worker realm for its lifetime.
+export function renderWorkerPoolKey(format: string, wasmUrl: string, renderers: WorkerRendererDescriptors | undefined): string {
+  const math = renderers?.math;
+  return JSON.stringify([format, 'render', wasmUrl, math?.builtin === 'math' ? math.engineAssetUrl : null]);
+}
+
 const pools = new Map<string, WorkerRecyclingPool<WorkerLike>>();
 
 /** The pool for one worker kind, created on first use. `key` names the kind
- *  and everything its workers were initialized with (the WASM input). */
+ *  and the assets its workers retain across resets. */
 export function workerRecyclingPool<W extends WorkerLike>(key: string, create: () => W): WorkerRecyclingPool<W> {
   let pool = pools.get(key);
   if (!pool) {
@@ -373,9 +384,6 @@ export function workerRecyclingPool<W extends WorkerLike>(key: string, create: (
  * flight completes into a forgotten pool and ends with its idle timeout.
  */
 export function resetWorkerRecycling(): void {
-  for (const entry of idleWorkers.splice(0)) {
-    if (entry.timer !== undefined) clearTimeout(entry.timer);
-    terminateQuietly(entry.worker);
-  }
+  for (const entry of [...idleWorkers]) entry.evict();
   pools.clear();
 }

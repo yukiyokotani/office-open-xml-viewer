@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DOCX_COMPAT_PROFILE,
   buildDocxCompatProfile,
-  docxCompatProfileKey,
+  createDocxCompatProfileKey,
   type DocxCompatSettingsInput,
 } from './compat-profile.js';
 import { wordContinuousSectionMayShareFootnotePage } from './body-pagination-compatibility.js';
@@ -182,10 +182,13 @@ describe('DocxCompatProfile', () => {
   });
 
   it('keys equal profiles equally and distinct profiles distinctly', () => {
+    const docxCompatProfileKey = createDocxCompatProfileKey();
     expect(docxCompatProfileKey(buildDocxCompatProfile({ compatibilityMode: 15 })))
       .toBe(docxCompatProfileKey(buildDocxCompatProfile({ compatibilityMode: 15 })));
     expect(docxCompatProfileKey(buildDocxCompatProfile({ compatibilityMode: 15 })))
       .not.toBe(docxCompatProfileKey(buildDocxCompatProfile({ compatibilityMode: 14 })));
+    const nextKey = createDocxCompatProfileKey();
+    expect(nextKey(DEFAULT_DOCX_COMPAT_PROFILE)).toBe(0);
     expect(docxCompatProfileKey(buildDocxCompatProfile({ ulTrailSpace: true })))
       .not.toBe(docxCompatProfileKey(DEFAULT_DOCX_COMPAT_PROFILE));
   });

@@ -99,7 +99,7 @@ import type {
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/pptx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
+import { renderWorkerPoolKey, workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
 import {
   collectPptxSlideElementContexts,
   findPptxElementBoundsByIds,
@@ -528,14 +528,14 @@ export class PptxPresentation {
     // with must be the same string, even if the document base URL changes
     // while the worker module loads.
     const wasmUrl = pptxWasmUrl(opts.wasmUrl);
+    const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerPool = mode === 'worker'
       ? workerRecyclingPool(
-        `pptx:render:${wasmUrl}`,
+        renderWorkerPoolKey('pptx', wasmUrl, rendererDescriptors),
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`pptx:parse:${wasmUrl}`, () => new InlineWorker());
     const worker = await workerPool.acquire();
-    const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     let pres: PptxPresentation | undefined;
     try {
       pres = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);

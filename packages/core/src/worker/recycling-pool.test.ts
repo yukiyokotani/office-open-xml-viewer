@@ -8,6 +8,7 @@ import {
   MAX_IDLE_WORKERS,
   RECYCLED_WORKER_MAX_WASM_BYTES,
   resetWorkerRecycling,
+  renderWorkerPoolKey,
   WorkerActivity,
   WORKER_RECYCLE_PROTOCOL,
   WORKER_RECYCLE_TIMEOUT_MS,
@@ -42,9 +43,9 @@ class FakeWorker implements WorkerLike {
       (listener as (e: MessageEvent) => void)({ data } as MessageEvent);
     }
   }
-  emitError(): void {
-    for (const listener of [...(this.listeners.get('error') ?? [])]) {
-      (listener as (e: ErrorEvent) => void)({ type: 'error' } as ErrorEvent);
+  emitError(type: 'error' | 'messageerror' = 'error'): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) {
+      (listener as (e: ErrorEvent) => void)({ type } as ErrorEvent);
     }
   }
   listenerCount(type: string): number {
@@ -111,14 +112,39 @@ describe('WorkerRecyclingPool', () => {
     expect(isWorkerRecycleRequest(first.worker.lastRecycleRequest())).toBe(true);
     first.worker.answerRecycle(true);
 
+    expect(first.worker.listenerCount('error')).toBe(1);
     const second = await pool.acquire();
     expect(second.worker).toBe(first.worker);
     expect(second.fresh).toBe(false);
     expect(second.firstRequestId).toBe(7);
     expect(created).toHaveLength(1);
-    // The pool's own listeners are gone once the reset is confirmed.
+    // The pool's own listeners are gone once the idle worker is leased.
     expect(first.worker.listenerCount('message')).toBe(0);
     expect(first.worker.listenerCount('error')).toBe(0);
+  });
+
+  it.each(['error', 'messageerror'] as const)('evicts an idle worker on %s', async (event) => {
+    const { pool } = newPool();
+    const lease = await pool.acquire();
+    lease.release(2);
+    lease.worker.answerRecycle(true);
+    lease.worker.emitError(event);
+    expect(lease.worker.terminated).toBe(true);
+    expect(lease.worker.listenerCount(event)).toBe(0);
+    expect((await pool.acquire()).fresh).toBe(true);
+  });
+
+  it('leases a warm math renderer only for the same engine asset', async () => {
+    const poolFor = (url?: string) => workerRecyclingPool(renderWorkerPoolKey('pptx', 'parser.wasm', url ? {
+      math: { builtin: 'math', protocol: 'ooxml-worker-renderer-module/v1', engineAssetUrl: url },
+    } : undefined), () => new FakeWorker());
+    const first = await poolFor('https://host/a.js').acquire();
+    first.markLoaded();
+    first.release(2);
+    first.worker.answerRecycle(true);
+    expect((await poolFor('https://host/b.js').acquire()).fresh).toBe(true);
+    expect((await poolFor().acquire()).fresh).toBe(true);
+    expect((await poolFor('https://host/a.js').acquire()).worker).toBe(first.worker);
   });
 
   it('terminates a worker that answers not reusable, fails, or does not answer', async () => {
@@ -171,6 +197,9 @@ describe('WorkerRecyclingPool', () => {
     const { pool } = newPool();
     const lease = await pool.acquire();
     lease.release(5);
+    const close = vi.fn();
+    lease.worker.respond({ id: 4, bitmap: { close } });
+    expect(close).toHaveBeenCalledOnce();
     lease.worker.respond({ id: 4, type: 'imageExtracted' });
     lease.worker.respond({
       protocol: WORKER_RECYCLE_PROTOCOL, kind: 'recycled', recycleId: -1, reusable: true,

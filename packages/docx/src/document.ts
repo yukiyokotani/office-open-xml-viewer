@@ -6,7 +6,7 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
-import { workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
+import { renderWorkerPoolKey, workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
 import { documentVertAliasOpener } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
@@ -655,14 +655,14 @@ export class DocxDocument {
     // with must be the same string, even if the document base URL changes
     // while the worker module loads.
     const wasmUrl = docxWasmUrl(opts.wasmUrl);
+    const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerPool = mode === 'worker'
       ? workerRecyclingPool(
-        `docx:render:${wasmUrl}`,
+        renderWorkerPoolKey('docx', wasmUrl, rendererDescriptors),
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`docx:parse:${wasmUrl}`, () => new InlineWorker());
     const worker = await workerPool.acquire();
-    const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     let doc: DocxDocument | undefined;
     let disposed = false;

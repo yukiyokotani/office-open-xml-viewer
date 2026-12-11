@@ -152,8 +152,12 @@ let regionalFormat = 'en-US';
 let chartFontSubstitutionsOfDoc: Readonly<Record<string, string>> | undefined;
 let embeddedFontFaces: FontFace[] = [];
 let fontDiagnostics: readonly LayoutDiagnostic[] = [];
+// Each registration owns a retain, even when both groups contain the same sentinel.
 let measurementFontFaces: FontFace[] = [];
+let nativeSentinelFaces: FontFace[] = [];
 function releaseRetainedFonts(): void {
+  const sentinels = nativeSentinelFaces;
+  nativeSentinelFaces = [];
   const measurement = measurementFontFaces;
   const sources = fontSourceSession;
   const embedded = embeddedFontFaces;
@@ -163,6 +167,7 @@ function releaseRetainedFonts(): void {
   bindMetafileFontFamilies(getImage, undefined);
   bindMetafileFontDemand(getImage, undefined);
   embeddedFontFaces = [];
+  try { releaseFontFaces(sentinels); } catch {}
   try { releaseFontFaces(measurement); } catch {}
   try { sources?.release(); } catch {}
   try { unregisterEmbeddedFonts(embedded); } catch {}
@@ -510,11 +515,10 @@ const handleMessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvg
         const servedFaceLines = await prepareServedFaceLines(
           loadedSources?.loaded, activeFontSet(), [], servedMeasurements, servedFaceProbe.signal,
         );
-        measurementFaces = [...measurementFaces, ...servedFaceLines.faces];
+        measurementFaces = servedFaceLines.faces;
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
         let nativeRouteMetrics: ReturnType<typeof admitDocxNativeRouteLines> | undefined;
         const nativeRouteLines = await pendingNativeRouteLines;
-        measurementFaces = [...measurementFaces, ...nativeSentinels];
         if (nativeRouteLines.some(Boolean)) {
           nativeRouteMetrics = admitDocxNativeRouteLines(nativeRouteLines, activeFontSet());
         }
@@ -529,6 +533,7 @@ const handleMessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvg
           req.defaultCurrentDateMs,
         );
         if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
+        nativeSentinelFaces = nativeSentinels;
         measurementFontFaces = measurementFaces;
         fontSourceSession = loadedSources?.session ?? null;
         regionalFormat = req.regionalFormat;
@@ -544,7 +549,7 @@ const handleMessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvg
         doc = requestedDoc;
       } finally {
         if (!fontsTransferred) {
-          if (!measurementFaces.includes(nativeSentinels[0]!)) releaseFontFaces(nativeSentinels);
+          try { releaseFontFaces(nativeSentinels); } catch {}
           try { releaseFontFaces(measurementFaces); } catch {}
           try { loadedSources?.session.release(); } catch {}
           try { unregisterEmbeddedFonts(embeddedFonts.faces); } catch {}
