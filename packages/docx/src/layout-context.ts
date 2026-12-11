@@ -490,11 +490,13 @@ export function resolveParagraphLayoutContext(
     ...withParagraphOffLineEdges(paragraphOffLineEdges(settings, paragraph, paragraphOffAdmitted)),
     defaultTabPt: settings.defaultTabPt,
     // word-latin-line-end-marks-mode15, in the class its controls cover: the
-    // one below without the paragraph-OFF extension.
+    // one below without the paragraph-OFF extension, in the main body only
+    // (headers and footnotes are not measured for the Latin marks).
     overflowPunct: wordOverflowPunctuation(
       paragraph.overflowPunct !== false,
       paragraph.alignment,
       story.closingMarkHangAdmitted === true
+        && story.story === 'body'
         && paragraph.framePr == null
         && !baseRtl
         && section.textDirection === 'lrTb'
