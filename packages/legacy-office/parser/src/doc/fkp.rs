@@ -102,9 +102,12 @@ impl<'a> Index<'a> {
                         return Err(unsupported("missing Word paragraph style index"));
                     }
                     if matches!(kind, Kind::Paragraph) {
-                        validate_paragraph_owner(bytes, &mut paragraph_sprm_budget)?;
+                        let length =
+                            validate_paragraph_owner(bytes, cb == 0, &mut paragraph_sprm_budget)?;
+                        &bytes[..length]
+                    } else {
+                        bytes
                     }
-                    bytes
                 };
                 runs.push(Run {
                     start,
@@ -138,19 +141,32 @@ impl<'a> Index<'a> {
 /// [MS-DOC] 2.6.2: an FKP GrpPrlAndIstd containing sprmPHugePapx
 /// owns no other Prl and uses istd zero. Data-stream PrcData arrays are not
 /// GrpPrlAndIstd and retain their separate first-only processing rules.
-fn validate_paragraph_owner(bytes: &[u8], budget: &mut Budget) -> Result<(), String> {
+///
+/// Returns the length of the istd and its whole Prls. [MS-DOC] 2.9.175 sizes
+/// the extended form (`cb` 0) in words, 2×cb' bytes, so a grpprl of odd
+/// length ends in one byte that Word writes as padding. One byte cannot be a
+/// Prl (its Sprm alone takes two), so it is dropped there. The short form
+/// (2×cb−1 bytes) has no such byte, and anything else left is truncation.
+fn validate_paragraph_owner(
+    bytes: &[u8],
+    word_sized: bool,
+    budget: &mut Budget,
+) -> Result<usize, String> {
     let istd = u16_at(bytes, 0)?;
     let mut sprms = Sprms::new(&bytes[2..]);
     let mut count = 0usize;
     let mut has_huge_papx = false;
-    while let Some((code, _)) = sprms.next(budget)? {
+    while !(word_sized && sprms.remaining() == 1) {
+        let Some((code, _)) = sprms.next(budget)? else {
+            break;
+        };
         count += 1;
         has_huge_papx |= code == 0x6646;
     }
     if has_huge_papx && (istd != 0 || count != 1) {
         return Err(unsupported("invalid Word FKP huge paragraph ownership"));
     }
-    Ok(())
+    Ok(bytes.len() - sprms.remaining())
 }
 
 pub fn table_part<'a>(word: &[u8], table: &'a [u8], field: usize) -> Result<&'a [u8], String> {
@@ -281,6 +297,31 @@ pub(in crate::doc) mod tests {
 
         let index = Index::read(&word, &table, Kind::Paragraph).unwrap();
         assert_eq!(index.at(109).unwrap().1.properties, properties);
+    }
+
+    #[test]
+    fn an_extended_payload_drops_the_padding_byte_after_its_last_prl() {
+        // istd 3, then sprmPFKeep (two-byte Sprm, one-byte operand): five
+        // bytes in a payload of three words leave one padding byte, whatever
+        // its value.
+        for pad in [0, 0x46] {
+            let (mut word, table) = fixture(Kind::Paragraph);
+            extended_paragraph_payload(&mut word, &[3, 0, 0x05, 0x24, 1, pad]);
+            let index = Index::read(&word, &table, Kind::Paragraph).unwrap();
+            assert_eq!(index.at(109).unwrap().1.properties, [3, 0, 0x05, 0x24, 1]);
+            assert_eq!(paragraph_style(&index, 109).unwrap(), 3);
+        }
+        // A grpprl that fills the payload keeps every byte.
+        let (mut word, table) = fixture(Kind::Paragraph);
+        let whole = [3, 0, 0x05, 0x24, 1, 0x05, 0x24, 0];
+        extended_paragraph_payload(&mut word, &whole);
+        let index = Index::read(&word, &table, Kind::Paragraph).unwrap();
+        assert_eq!(index.at(109).unwrap().1.properties, whole);
+        // The short form is 2×cb−1 bytes: a lone byte left there is not
+        // padding.
+        let (mut word, table) = fixture(Kind::Paragraph);
+        word[552..560].copy_from_slice(&[4, 7, 0, 0x00, 0x46, 1, 0, 0]);
+        assert!(Index::read(&word, &table, Kind::Paragraph).is_err());
     }
 
     #[test]

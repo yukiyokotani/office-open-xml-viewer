@@ -170,6 +170,10 @@ impl<'a> Sprms<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
         Self { bytes }
     }
+    /// Bytes not yet read as a Prl.
+    pub fn remaining(&self) -> usize {
+        self.bytes.len()
+    }
     pub fn next(&mut self, budget: &mut Budget) -> Result<Option<(u16, &'a [u8])>, String> {
         if self.bytes.is_empty() {
             return Ok(None);
