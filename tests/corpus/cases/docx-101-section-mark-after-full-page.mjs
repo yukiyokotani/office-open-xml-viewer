@@ -30,7 +30,7 @@ export default {
   parts: () => docxPackage([
     ...header({
       id: 'docx-101',
-      title: 'Section mark after a full page',
+      title: 'Full-page section mark',
       verify: [
         'Verify: the document has three pages. Page 2',
         `ends with line ${BODY_LINES} above a five-line footer;`,

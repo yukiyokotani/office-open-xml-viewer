@@ -11,6 +11,10 @@ import { XML_DECL, esc } from '../lib/xml.mjs';
 //   B. An unavailable name whose only alternate is the corpus face.
 //   C. An unavailable name with two alternates: the first is unavailable too,
 //      the second is the corpus face.
+// Word (16.0.20625 for Windows, 16.111 for Mac; the reference PDFs) sets line
+// B in the corpus face and line C in its serif fallback: it uses w:altName
+// only when the value is a single name. The renderer reads the value as the
+// list §17.8.3.1 describes, so its line C matches lines A and B.
 const ONE = 'Specimen Alias One';
 const TWO = 'Specimen Alias Two';
 const entry = (name, alt) => `<w:font w:name="${name}"><w:altName w:val="${alt}"/><w:charset w:val="00"/><w:family w:val="roman"/><w:pitch w:val="variable"/></w:font>`;
