@@ -1,3 +1,8 @@
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+} from '@silurus/ooxml-core/internal/worker-recycling';
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import { type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
@@ -208,7 +213,13 @@ function getFontBytes(path: string): Promise<Uint8Array> {
   });
 }
 
-async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'parse' }>) {
+/**
+ * Drop the current presentation: what a parse does before it opens its file,
+ * and what a recycle does (core recycling-pool.ts) before the worker waits
+ * for its next owner. It leaves the archive to the next open, and the
+ * lifecycle state to its caller.
+ */
+async function dropPresentation(): Promise<void> {
   releaseOfficeFonts();
   unregisterEmbeddedFonts(embeddedFontFaces);
   embeddedFontFaces = [];
@@ -217,7 +228,6 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   fontResolverClient.reset();
   progressivePreflightGate.reset();
   await slidePull.reset();
-  slideLimitScale = request.resourcePolicy.internalLimitScale;
   slides?.clear();
   slides = null;
   preflight = null;
@@ -228,13 +238,18 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   generation += 1;
   nextOperationId = 1;
   rawParts.clear();
-  rawParts = BoundedRawPartCache.forPackage(request.resourcePolicy.internalLimitScale);
   dropDecodedBitmapCache(getImage);
   dropSvgImageCache(getImage);
   fontsLoaded = Promise.resolve();
   embeddedFontAliases = new Map();
   embeddedFontAuthoredFamilies = new Map();
   resourceUsage = undefined;
+}
+
+async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'parse' }>) {
+  await dropPresentation();
+  slideLimitScale = request.resourcePolicy.internalLimitScale;
+  rawParts = BoundedRawPartCache.forPackage(request.resourcePolicy.internalLimitScale);
   // Descriptors crossed the realm boundary: validate them as strictly as the
   // factories did (TypeError / font-source-limit reject the parse).
   const sources: readonly FontSourceDescriptor[] = request.fonts === undefined ? [] : assertFontSourceDescriptors(request.fonts);
@@ -374,7 +389,7 @@ function executeArchiveFromNew(
   });
 }
 
-self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
+const handleMessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
   const request = event.data;
   if (isWorkerSvgDecodeResponse(request)) {
     svgDecodeClient.accept(request);
@@ -611,4 +626,30 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       // The worker response channel is unavailable; local cleanup already ran.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next presentation
+// (core recycling-pool.ts). The worker owns one presentation parse at a time:
+// the reset fails what still runs for the old one ('failed' ends availability
+// waits), drops it, and leaves the worker 'empty' for the next parse.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        presentationState = 'failed';
+        await dropPresentation();
+        host.run(() => host.disposeArchive());
+        slideLimitScale = 1;
+        presentationState = 'empty';
+      },
+      post: rawPost,
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

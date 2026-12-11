@@ -1,4 +1,9 @@
 import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+} from '@silurus/ooxml-core/internal/worker-recycling';
+import {
   bindMetafileFontDemand,
   bindMetafileFontFamilies,
   activeFontSet,
@@ -193,7 +198,50 @@ const servedFaceMeasurements = new Map<number, (measurements: ServedFaceLineMeas
 let servedFaceProbe = new AbortController();
 const nativeRouteMeasurements = new Map<number, (lines: (NativeRouteNormalLine | null)[]) => void>();
 
-self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>) => {
+/**
+ * Drop the current document: what a re-parse does before it opens the next
+ * file, and all a recycle does (core recycling-pool.ts) before the worker
+ * waits for its next owner. Throws when a later parse or recycle superseded
+ * `generation` meanwhile.
+ */
+async function dropDocument(generation: number): Promise<void> {
+  fontResolverClient.reset();
+  for (const resolve of servedFaceMeasurements.values()) resolve([]);
+  servedFaceMeasurements.clear();
+  // A superseded parse's probe waits end and release their registrations.
+  servedFaceProbe.abort();
+  servedFaceProbe = new AbortController();
+  // A superseded parse's measurement reply is discarded by the host.
+  for (const resolve of nativeRouteMeasurements.values()) resolve([]);
+  nativeRouteMeasurements.clear();
+  layoutAbort?.abort();
+  layoutAbort = null;
+  await documentPull.reset();
+  if (generation !== parseGeneration) throw new Error('render-worker parse was superseded');
+  const previousFallback = fallbackPull;
+  await previousFallback?.reset();
+  if (generation !== parseGeneration) throw new Error('render-worker parse was superseded');
+  if (fallbackPull === previousFallback) fallbackPull = null;
+  sourceOwner?.closeModelSource();
+  sourceOwner = undefined;
+  host.run(() => host.disposeArchive());
+  doc = null;
+  reviewIndexInput = null;
+  releaseRetainedFonts();
+  // Cached blobs belong to the previous document; serving them after a
+  // re-parse would silently return the wrong file's image.
+  rawParts.clear();
+  // A new document also drops the shared decoded owner (base raster + derived
+  // colour surfaces) and SVG lookup owner, symmetric with
+  // DocxDocument.destroy(). The worker's `getImage` closure is a stable
+  // module-level identity, so without this a new document sharing a zip path
+  // (e.g. word/media/image1.png) would be served the previous file's decoded
+  // surface. Symmetric across docx/pptx/xlsx render workers (issue #781).
+  dropDecodedBitmapCache(getImage);
+  dropSvgImageCache(getImage);
+}
+
+const handleMessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeResponse>) => {
   const req = e.data;
   if (isWorkerSvgDecodeResponse(req)) {
     svgDecodeClient.accept(req);
@@ -241,45 +289,11 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
     }
     if (req.type === 'parse') {
       requestedGeneration = ++parseGeneration;
-      fontResolverClient.reset();
-      for (const resolve of servedFaceMeasurements.values()) resolve([]);
-      servedFaceMeasurements.clear();
-      // A superseded parse's probe waits end and release their registrations.
-      servedFaceProbe.abort();
-      servedFaceProbe = new AbortController();
-      // A superseded parse's measurement reply is discarded by the host.
-      for (const resolve of nativeRouteMeasurements.values()) resolve([]);
-      nativeRouteMeasurements.clear();
-      layoutAbort?.abort();
-      layoutAbort = null;
-      await documentPull.reset();
-      if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-      const previousFallback = fallbackPull;
-      await previousFallback?.reset();
-      if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-      if (fallbackPull === previousFallback) fallbackPull = null;
-      sourceOwner?.closeModelSource();
-      sourceOwner = undefined;
-      host.run(() => host.disposeArchive());
-      doc = null;
-      reviewIndexInput = null;
-      releaseRetainedFonts();
-      // Cached blobs belong to the previous document; serving them after a
-      // re-parse would silently return the wrong file's image.
-      rawParts.clear();
+      await dropDocument(requestedGeneration);
       rawParts = BoundedRawPartCache.forPackage(req.resourcePolicy.internalLimitScale);
       const requestedRenderers = await loadWorkerRenderers(req.renderers);
       if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
       renderers = requestedRenderers;
-      // A re-parse starts a fresh document: also drop the shared decoded owner
-      // (base raster + derived colour surfaces) and SVG lookup owner, symmetric
-      // with DocxDocument.destroy(). The worker's `getImage`
-      // closure is a stable module-level identity, so without this a new document
-      // sharing a zip path (e.g. word/media/image1.png) would be served the
-      // previous file's decoded surface. Symmetric across docx/pptx/xlsx render
-      // workers (issue #781).
-      dropDecodedBitmapCache(getImage);
-      dropSvgImageCache(getImage);
       const bytes = new Uint8Array(req.data);
       // Both sources drain the same pull/ACK state machine locally. OOXML
       // construction/calls use host.run; a model source applies its own trap
@@ -792,4 +806,23 @@ self.onmessage = async (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecod
         : {}),
     });
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next document of the
+// same kind (core recycling-pool.ts). The reset is the one a re-parse
+// performs, and it supersedes any parse still running for the old document.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: () => dropDocument(++parseGeneration),
+      post: rawPost,
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

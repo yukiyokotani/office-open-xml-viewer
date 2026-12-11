@@ -1,4 +1,9 @@
 import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+} from '@silurus/ooxml-core/internal/worker-recycling';
+import {
   DEFAULT_XLSX_WORKSHEET_POLICY,
   normalizeXlsxWorksheetPolicy,
   xlsxWorksheetPolicyForWasm,
@@ -247,7 +252,44 @@ function getImage(path: string, mimeType: string): Promise<Blob> {
   });
 }
 
-self.onmessage = async (e: MessageEvent<
+/**
+ * Drop the current workbook's state: what a failed parse leaves behind it, and
+ * what a recycle (core recycling-pool.ts) drops before the worker waits for
+ * its next owner. Font loads must have settled: they write the state dropped
+ * here.
+ */
+function dropWorkbook(): void {
+  try { source?.closeModelSource(); } catch {}
+  source = undefined;
+  try { host.run(() => host.disposeArchive()); } catch {}
+  try { releaseFontFaces(sentinelFaces); } catch {}
+  symbolFaces.dispose();
+  symbolFaces = createSymbolFaceOracleCache();
+  try { fontSources?.release(); } catch {}
+  fontSources = null;
+  fontResolverClient.reset();
+  fontDemand = null;
+  installedFamilies = null;
+  fontSourceTail = Promise.resolve();
+  sentinelFaces = [];
+  installedShapeFamilies = new Set();
+  checkedShapeFamilies = new Set();
+  shapeFontLoads = new WeakMap();
+  shapeFontLoadQueue = Promise.resolve();
+  fontsLoaded = Promise.resolve();
+  workbook = null;
+  archiveBacked = false;
+  sheetCache.clear();
+  provisionalSheets.clear();
+  viewProjectionCache.clear();
+  sheetCacheUsage.clear();
+  retainedSheetUsage = { rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0 };
+  dropDecodedBitmapCache(getImage);
+  dropSvgImageCache(getImage);
+  rawParts.clear();
+}
+
+const handleMessage = async (e: MessageEvent<
   RenderWorkerRequest | PullSessionCommand<number> | WorkerSvgDecodeResponse
 >) => {
   const req = e.data;
@@ -581,30 +623,7 @@ self.onmessage = async (e: MessageEvent<
     }
   } catch (err) {
     if (req.type === 'openSheetSession') worksheetPull.abandonOpen(req.sessionId);
-    if (ownsParseResources) {
-      try { source?.closeModelSource(); } catch {}
-      try { host.run(() => host.disposeArchive()); } catch {}
-      try { releaseFontFaces(sentinelFaces); } catch {}
-      symbolFaces.dispose();
-      symbolFaces = createSymbolFaceOracleCache();
-      try { fontSources?.release(); } catch {}
-      fontSources = null;
-      fontResolverClient.reset();
-      fontDemand = null;
-      installedFamilies = null;
-      fontSourceTail = Promise.resolve();
-      sentinelFaces = [];
-      installedShapeFamilies = new Set();
-      checkedShapeFamilies = new Set();
-      fontsLoaded = Promise.resolve();
-      workbook = null;
-      archiveBacked = false;
-      sheetCache.clear();
-      viewProjectionCache.clear();
-      sheetCacheUsage.clear();
-      retainedSheetUsage = { rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0 };
-      rawParts.clear();
-    }
+    if (ownsParseResources) dropWorkbook();
     try {
       post({ type: 'error', id, ...serializeWorkerError(err) });
     } catch {
@@ -612,4 +631,32 @@ self.onmessage = async (e: MessageEvent<
       // even the plain fallback response cannot be delivered.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next workbook (core
+// recycling-pool.ts). Font loads run outside any handler, so the reset
+// releases their session, waits for them, and only then drops the state they
+// write.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        await worksheetPull.reset();
+        try { fontSources?.release(); } catch {}
+        await fontsLoaded.catch(() => undefined);
+        await shapeFontLoadQueue.catch(() => undefined);
+        dropWorkbook();
+        worksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
+        worksheetLimitScale = 1;
+      },
+      post: rawPost,
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

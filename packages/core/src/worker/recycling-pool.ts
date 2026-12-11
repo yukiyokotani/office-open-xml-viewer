@@ -1,0 +1,310 @@
+/**
+ * Reuse of a destroyed document's parser/render worker by the next document
+ * (#2529). Starting a worker and instantiating its WASM module is the largest
+ * fixed cost of a load, and a reload (`viewer.load(revision2)`) pays it again
+ * although the previous revision's worker is about to be thrown away.
+ *
+ * Ownership stays exclusive: a live document owns its worker outright, as
+ * before. Only a destroyed document's worker is offered back:
+ *
+ * 1. The owner's bridge releases the worker ({@link WorkerBridge.release}) and
+ *    the pool posts a {@link WorkerRecycleRequest}. The worker drops every
+ *    trace of the document (the same reset a re-parse performs) and answers
+ *    with a {@link WorkerRecycleResponse} saying whether it is fit for reuse.
+ * 2. Only a worker that answered `reusable` before the deadline waits idle.
+ *    A worker whose WASM instance ever trapped, whose linear memory grew past
+ *    {@link RECYCLED_WORKER_MAX_WASM_BYTES} (WASM memory never shrinks), that
+ *    failed, or that did not answer, is terminated.
+ * 3. The next load of the same worker kind takes an idle worker instead of
+ *    starting one. A reload, which loads the new revision before destroying
+ *    the old one, therefore alternates between two workers.
+ *
+ * At most {@link MAX_IDLE_WORKERS} workers wait idle in all, and each for at
+ * most {@link IDLE_WORKER_TIMEOUT_MS}.
+ *
+ * Messages are ordered, so nothing the previous document sent reaches the
+ * worker after the reset. A reply the worker was still producing for the
+ * previous owner may arrive after the next owner attached; such a reply
+ * carries one of the previous owner's request ids or parse generation, which
+ * the next owner's bridge (started at {@link WorkerLease.firstRequestId}) and
+ * document never match.
+ */
+import type { WorkerLike } from './bridge.js';
+
+export const WORKER_RECYCLE_PROTOCOL = 'ooxml-worker-recycle';
+
+export interface WorkerRecycleRequest {
+  readonly protocol: typeof WORKER_RECYCLE_PROTOCOL;
+  readonly kind: 'recycle';
+  readonly recycleId: number;
+}
+
+export interface WorkerRecycleResponse {
+  readonly protocol: typeof WORKER_RECYCLE_PROTOCOL;
+  readonly kind: 'recycled';
+  readonly recycleId: number;
+  readonly reusable: boolean;
+}
+
+/** A worker whose WASM linear memory is larger than this after a document is
+ *  not kept: the memory a large file grew stays allocated for the worker's
+ *  life, and an idle worker should not hold it. 64 MiB keeps the workers of
+ *  ordinary documents and drops those of the files that grow memory most. */
+export const RECYCLED_WORKER_MAX_WASM_BYTES = 64 * 1024 * 1024;
+/** Workers waiting idle across every pool. A reload needs one per format and
+ *  mode in use; more would hold memory for loads that may never come. */
+export const MAX_IDLE_WORKERS = 2;
+/** An idle worker not taken within this time is terminated. */
+export const IDLE_WORKER_TIMEOUT_MS = 30_000;
+/** A released worker that has not confirmed its reset within this time is
+ *  presumed wedged and terminated. */
+export const WORKER_RECYCLE_TIMEOUT_MS = 2_000;
+/** How long a load waits for a reset in flight before it starts a worker
+ *  instead. A reset normally takes milliseconds; one still waiting for the
+ *  released document's work to end must not hold up the next load. */
+export const ACQUIRE_RECYCLE_WAIT_MS = 100;
+
+export function isWorkerRecycleRequest(message: unknown): message is WorkerRecycleRequest {
+  return typeof message === 'object' && message !== null
+    && (message as { protocol?: unknown }).protocol === WORKER_RECYCLE_PROTOCOL
+    && (message as { kind?: unknown }).kind === 'recycle'
+    && typeof (message as { recycleId?: unknown }).recycleId === 'number';
+}
+
+function isWorkerRecycleResponse(message: unknown, recycleId: number): message is WorkerRecycleResponse {
+  return typeof message === 'object' && message !== null
+    && (message as { protocol?: unknown }).protocol === WORKER_RECYCLE_PROTOCOL
+    && (message as { kind?: unknown }).kind === 'recycled'
+    && (message as { recycleId?: unknown }).recycleId === recycleId;
+}
+
+/** The facts a worker reports about its WASM host after a reset. */
+export interface RecyclableWasmHost {
+  readonly everTrapped: boolean;
+  readonly wasmMemoryBytes: number | undefined;
+}
+
+/**
+ * Worker side: the message handlers still running. A recycle waits for them,
+ * because a handler of the destroyed document that resumes after the reset
+ * could otherwise leave its state (an archive, fonts, a lifecycle flag) in
+ * the next owner's worker.
+ */
+export class WorkerActivity {
+  private active = 0;
+  private readonly drained: Array<() => void> = [];
+
+  async run<T>(handler: () => Promise<T> | T): Promise<T> {
+    this.active += 1;
+    try {
+      return await handler();
+    } finally {
+      this.active -= 1;
+      if (this.active === 0) for (const resolve of this.drained.splice(0)) resolve();
+    }
+  }
+
+  idle(): Promise<void> {
+    return this.active === 0 ? Promise.resolve() : new Promise((resolve) => { this.drained.push(resolve); });
+  }
+}
+
+export interface WorkerRecycleHandling {
+  readonly hosts: readonly RecyclableWasmHost[];
+  readonly activity: WorkerActivity;
+  /** Drop every trace of the released document. Runs twice: first to end
+   *  what is still running for it (aborts, superseded generations, waiters
+   *  released), then, once {@link activity} is idle, to drop whatever those
+   *  handlers left as they finished. */
+  readonly reset: () => Promise<void> | void;
+  readonly post: (response: WorkerRecycleResponse) => void;
+}
+
+/**
+ * Worker side: reset, wait for the released document's handlers, reset
+ * again, then answer the pool. A reset that throws, a host that ever trapped,
+ * and a host whose memory grew past the limit answer not reusable. A handler
+ * that never ends leaves the pool's deadline to terminate the worker.
+ */
+export async function answerWorkerRecycle(
+  request: WorkerRecycleRequest,
+  handling: WorkerRecycleHandling,
+): Promise<void> {
+  let reusable = true;
+  try {
+    await handling.reset();
+    await handling.activity.idle();
+    await handling.reset();
+  } catch {
+    reusable = false;
+  }
+  for (const host of handling.hosts) {
+    if (host.everTrapped || (host.wasmMemoryBytes ?? 0) > RECYCLED_WORKER_MAX_WASM_BYTES) reusable = false;
+  }
+  handling.post({ protocol: WORKER_RECYCLE_PROTOCOL, kind: 'recycled', recycleId: request.recycleId, reusable });
+}
+
+/** A worker handed to one document. */
+export interface WorkerLease<W extends WorkerLike> {
+  readonly worker: W;
+  /** First request id the owner's bridge allocates (`WorkerBridgeOptions.firstRequestId`). */
+  readonly firstRequestId: number;
+  /** True for a worker started for this lease, which still needs its `init`. */
+  readonly fresh: boolean;
+  /**
+   * Give the worker back when its document is destroyed. Pass what the
+   * owner's `WorkerBridge.release()` returned: `undefined` (the bridge found
+   * the worker unusable) or `reusable: false` terminates the worker instead.
+   * Only the first call acts, so a second `destroy()` can never terminate or
+   * re-offer a worker the pool has meanwhile leased to another document.
+   */
+  release(firstRequestId: number | undefined, reusable?: boolean): void;
+}
+
+interface IdleWorker {
+  readonly pool: WorkerRecyclingPool<WorkerLike>;
+  readonly worker: WorkerLike;
+  readonly firstRequestId: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** Idle workers of every pool, oldest first. */
+const idleWorkers: IdleWorker[] = [];
+let nextRecycleId = 1;
+
+function removeIdle(entry: IdleWorker): void {
+  const index = idleWorkers.indexOf(entry);
+  if (index >= 0) idleWorkers.splice(index, 1);
+  if (entry.timer !== undefined) clearTimeout(entry.timer);
+  entry.timer = undefined;
+}
+
+function terminateQuietly(worker: WorkerLike): void {
+  try { worker.terminate(); } catch { /* already gone */ }
+}
+
+/** One kind of worker (a format's parse worker or render worker, for one
+ *  WASM input). Workers of different kinds never substitute for each other. */
+export class WorkerRecyclingPool<W extends WorkerLike> {
+  /** Resets in flight; an acquire waits for them rather than start a worker. */
+  private readonly recycling = new Set<Promise<void>>();
+
+  constructor(private readonly create: () => W) {}
+
+  async acquire(): Promise<WorkerLease<W>> {
+    let idle = this.takeIdle();
+    if (!idle && this.recycling.size > 0) {
+      // A reset takes milliseconds; starting a worker takes far longer.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        ...this.recycling,
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, ACQUIRE_RECYCLE_WAIT_MS); }),
+      ]);
+      clearTimeout(timer);
+      idle = this.takeIdle();
+    }
+    return idle
+      ? this.lease(idle.worker as W, idle.firstRequestId, false)
+      : this.lease(this.create(), 1, true);
+  }
+
+  private lease(worker: W, firstRequestId: number, fresh: boolean): WorkerLease<W> {
+    let released = false;
+    return {
+      worker,
+      firstRequestId,
+      fresh,
+      release: (nextRequestId, reusable = true) => {
+        if (released) return;
+        released = true;
+        this.recycle(worker, nextRequestId, reusable);
+      },
+    };
+  }
+
+  private recycle(worker: W, firstRequestId: number | undefined, reusable: boolean): void {
+    if (firstRequestId === undefined || !reusable) {
+      terminateQuietly(worker);
+      return;
+    }
+    const recycleId = nextRecycleId++;
+    let settle!: () => void;
+    const done = new Promise<void>((resolve) => { settle = resolve; });
+    this.recycling.add(done);
+    const finish = (keep: boolean): void => {
+      clearTimeout(timer);
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('messageerror', onError);
+      worker.removeEventListener('error', onError);
+      if (keep) this.keepIdle(worker, firstRequestId);
+      else terminateQuietly(worker);
+      this.recycling.delete(done);
+      settle();
+    };
+    const onMessage = (event: MessageEvent): void => {
+      if (isWorkerRecycleResponse(event.data, recycleId)) finish(event.data.reusable);
+      // Anything else is a late reply to the released owner: dropped.
+    };
+    const onError = (): void => finish(false);
+    const timer = setTimeout(() => finish(false), WORKER_RECYCLE_TIMEOUT_MS);
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('messageerror', onError);
+    worker.addEventListener('error', onError);
+    try {
+      worker.postMessage({ protocol: WORKER_RECYCLE_PROTOCOL, kind: 'recycle', recycleId } satisfies WorkerRecycleRequest);
+    } catch {
+      finish(false);
+    }
+  }
+
+  private keepIdle(worker: WorkerLike, firstRequestId: number): void {
+    const entry: IdleWorker = { pool: this as WorkerRecyclingPool<WorkerLike>, worker, firstRequestId, timer: undefined };
+    entry.timer = setTimeout(() => {
+      removeIdle(entry);
+      terminateQuietly(worker);
+    }, IDLE_WORKER_TIMEOUT_MS);
+    idleWorkers.push(entry);
+    while (idleWorkers.length > MAX_IDLE_WORKERS) {
+      const oldest = idleWorkers[0]!;
+      removeIdle(oldest);
+      terminateQuietly(oldest.worker);
+    }
+  }
+
+  private takeIdle(): IdleWorker | undefined {
+    for (let i = idleWorkers.length - 1; i >= 0; i--) {
+      const entry = idleWorkers[i]!;
+      if (entry.pool !== (this as WorkerRecyclingPool<WorkerLike>)) continue;
+      removeIdle(entry);
+      return entry;
+    }
+    return undefined;
+  }
+}
+
+const pools = new Map<string, WorkerRecyclingPool<WorkerLike>>();
+
+/** The pool for one worker kind, created on first use. `key` names the kind
+ *  and everything its workers were initialized with (the WASM input). */
+export function workerRecyclingPool<W extends WorkerLike>(key: string, create: () => W): WorkerRecyclingPool<W> {
+  let pool = pools.get(key);
+  if (!pool) {
+    pool = new WorkerRecyclingPool<WorkerLike>(create);
+    pools.set(key, pool);
+  }
+  return pool as WorkerRecyclingPool<W>;
+}
+
+/**
+ * Terminate every idle worker and forget every pool, so the next load starts
+ * a worker and waits for no reset in flight. For tests, whose fake workers
+ * outlive one case, and for hosts that want the memory back. A reset still in
+ * flight completes into a forgotten pool and ends with its idle timeout.
+ */
+export function resetWorkerRecycling(): void {
+  for (const entry of idleWorkers.splice(0)) {
+    if (entry.timer !== undefined) clearTimeout(entry.timer);
+    terminateQuietly(entry.worker);
+  }
+  pools.clear();
+}

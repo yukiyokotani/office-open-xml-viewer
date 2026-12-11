@@ -68,6 +68,13 @@ export interface WorkerBridgeOptions<TRes> {
    * the historical behaviour. A per-request `timeoutMs` takes precedence.
    */
   readonly timeoutMs?: number;
+  /**
+   * First correlation id this bridge allocates. A recycled worker
+   * (recycling-pool.ts) can still post replies to its previous owner's
+   * requests; starting above that owner's ids keeps such a reply from
+   * resolving a new request that happens to reuse the id.
+   */
+  readonly firstRequestId?: number;
 }
 
 /** Per-request escape-hatch options for {@link WorkerBridge.request}. */
@@ -132,6 +139,7 @@ export class WorkerBridge<TRes = unknown> {
   constructor(worker: WorkerLike, opts: WorkerBridgeOptions<TRes>) {
     this._worker = worker;
     this._opts = opts;
+    this._nextId = opts.firstRequestId ?? 1;
     this._worker.addEventListener('message', this._handle);
     this._worker.addEventListener('messageerror', this._handleWorkerError);
     this._worker.addEventListener('error', this._handleWorkerError);
@@ -346,11 +354,32 @@ export class WorkerBridge<TRes = unknown> {
   /** Terminate once and reject every still-pending request. Repeated calls are no-ops. */
   terminate(): void {
     if (this._terminated) return;
+    this._detach();
+    this._worker.terminate();
+  }
+
+  /**
+   * End this bridge's ownership without terminating the worker, so a
+   * recycling pool can hand the worker to its next owner. Pending requests
+   * reject exactly as {@link terminate} rejects them. Returns the first id the
+   * next owner's bridge may allocate, or `undefined` when the worker is
+   * unusable (already terminated, or failed), in which case it is terminated.
+   */
+  release(): number | undefined {
+    if (this._terminated) return undefined;
+    if (this._failure) {
+      this.terminate();
+      return undefined;
+    }
+    this._detach();
+    return this._nextId;
+  }
+
+  private _detach(): void {
     this._terminated = true;
     this._worker.removeEventListener('message', this._handle);
     this._worker.removeEventListener('messageerror', this._handleWorkerError);
     this._worker.removeEventListener('error', this._handleWorkerError);
-    this._worker.terminate();
     this._rejectAll(new Error('Worker terminated'));
     this._orphaned.clear();
   }

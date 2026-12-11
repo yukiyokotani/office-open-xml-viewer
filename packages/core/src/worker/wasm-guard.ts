@@ -98,6 +98,8 @@ export class WasmParserHost<TArchive = unknown> {
   private readonly runtime: RuntimeGeneration<WasmTrapError>;
   private wasmInput: WasmInitInput | null = null;
   private currentArchive: TArchive | null = null;
+  private memory: { readonly buffer: ArrayBufferLike } | undefined;
+  private trapped = false;
 
   constructor(
     private readonly init: WasmInit,
@@ -108,7 +110,10 @@ export class WasmParserHost<TArchive = unknown> {
       () => this.invokeConfigured(this.options.reinit ?? this.init),
       normalizeTrap,
     );
-    this.runtime.onPoison(() => this.dropPoisonedArchive());
+    this.runtime.onPoison(() => {
+      this.trapped = true;
+      this.dropPoisonedArchive();
+    });
   }
 
   setWasmInput(input: WasmInitInput): void {
@@ -140,6 +145,19 @@ export class WasmParserHost<TArchive = unknown> {
     return this.runtime.poisoned;
   }
 
+  /** Whether a trap (or {@link poison}) ever discarded a runtime of this host.
+   *  A recycling pool (recycling-pool.ts) does not reuse such a worker. */
+  get everTrapped(): boolean {
+    return this.trapped;
+  }
+
+  /** Byte size of the current instance's linear memory, once initialized.
+   *  WASM memory never shrinks, so this is the high-water mark of every file
+   *  this instance has parsed. */
+  get wasmMemoryBytes(): number | undefined {
+    return this.memory?.buffer.byteLength;
+  }
+
   async ensureReady(): Promise<void> {
     await this.runtime.ensureReady();
   }
@@ -156,7 +174,14 @@ export class WasmParserHost<TArchive = unknown> {
     if (this.wasmInput === null) {
       return Promise.reject(new Error('WasmParserHost: setWasmInput was never called'));
     }
-    return invokeWasmInitializer(initializer, this.wasmInput);
+    return invokeWasmInitializer(initializer, this.wasmInput).then((exports) => {
+      // wasm-bindgen's init resolves to the instance exports.
+      const memory = (exports as { memory?: unknown } | null | undefined)?.memory;
+      this.memory = memory && typeof memory === 'object' && 'buffer' in memory
+        ? memory as { readonly buffer: ArrayBufferLike }
+        : undefined;
+      return exports;
+    });
   }
 
   private freeArchive(): void {

@@ -146,6 +146,12 @@ function ooxmlAwaits(node, code, pptxFontOwnerRefactor = false) {
 
 const NATIVE_ROUTE_BARRIER = 'nativeRoutesPending';
 const SERVED_FACE_BARRIER = 'prepareServedFaceLines';
+const WORKER_POOL_BARRIER = 'workerPool.acquire';
+const BROWSER_LOADS = new Set([
+  'packages/docx/src/document.ts',
+  'packages/xlsx/src/workbook.ts',
+  'packages/pptx/src/presentation.ts',
+]);
 
 export function auditAwaitCase(file, name, previous, current) {
   const pptxFontOwnerRefactor = file === 'packages/pptx/src/presentation.ts' && name === 'load';
@@ -174,6 +180,18 @@ export function auditAwaitCase(file, name, previous, current) {
     const index = candidate.indexOf(SERVED_FACE_BARRIER);
     if (index > 0 && candidate[index - 1] === NATIVE_ROUTE_BARRIER
       && candidate.lastIndexOf(SERVED_FACE_BARRIER) === index) {
+      candidate = [...candidate.slice(0, index), ...candidate.slice(index + 1)];
+    }
+  }
+  // #2529: each browser load takes its worker from a recycling pool (core
+  // recycling-pool.ts), which may wait briefly for a released worker's reset.
+  // Accept exactly one such barrier, directly after the render-worker host
+  // import that names its factory, while the merge base predates it; any other
+  // addition, removal or reordering still fails.
+  if (BROWSER_LOADS.has(file) && name === 'load' && !baseline.includes(WORKER_POOL_BARRIER)) {
+    const index = candidate.indexOf(WORKER_POOL_BARRIER);
+    if (index > 0 && candidate[index - 1] === 'import'
+      && candidate.lastIndexOf(WORKER_POOL_BARRIER) === index) {
       candidate = [...candidate.slice(0, index), ...candidate.slice(index + 1)];
     }
   }

@@ -20,7 +20,9 @@ describe('pptx public API export completeness', () => {
       // plumbing that `PptxPresentation` injects; the public-facing option type
       // is the exported `RenderSlideOptions`, which deliberately omits `math`.
       // It is therefore intentionally not re-exported.
-      allowlist: ['SlideRenderOptions'],
+      // `WorkerLease` is reached only through the private constructor, which
+      // takes a worker from core's internal recycling pool.
+      allowlist: ['SlideRenderOptions', 'WorkerLease'],
     });
     expect(missing, formatMissing(missing)).toEqual([]);
   });

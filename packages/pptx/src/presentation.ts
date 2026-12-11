@@ -99,6 +99,7 @@ import type {
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/pptx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
 import {
   collectPptxSlideElementContexts,
   findPptxElementBoundsByIds,
@@ -270,6 +271,14 @@ export interface PresentSlideOptions extends Omit<RenderSlideOptions, 'skipMedia
  * const pres = await PptxPresentation.load(buffer);
  * await pres.renderSlide(canvas, 0, { width: 960 });
  */
+
+/** The parser WASM URL a PPTX worker is initialized with. Default: the asset
+ *  emitted next to this bundle; `wasmUrl` overrides it (CDN / self-hosted
+ *  copy). A relative URL resolves against the page's base URL, `<base href>`
+ *  included, because the worker's own location is not that base. */
+function pptxWasmUrl(override: string | URL | undefined): string {
+  return new URL(override ?? wasmAssetUrl, realmBaseUrl()).href;
+}
 /** The class's non-publishing render and hit-test paths, registered by the
  * class itself (its static block) for the viewer functions below. */
 interface PresentationViewerBridge {
@@ -341,6 +350,8 @@ export class PptxPresentation {
   }
   private _metrics: OoxmlResourceMetricsSession | null = null;
   private readonly _worker: Worker;
+  /** Set when the worker came from a recycling pool; destroy() returns it. */
+  private readonly _workerLease: WorkerLease<Worker> | undefined;
   private readonly _bridge: WorkerBridge<
     PptxWorkerResponse | RenderWorkerResponse | PullSessionResponse<ArrayBuffer, number>
   >;
@@ -414,13 +425,16 @@ export class PptxPresentation {
   private _chartEx: ChartExRenderer | undefined;
   private _tiff: TiffRenderer | undefined;
 
-  private constructor(worker: Worker, mode: 'main' | 'worker', wasmUrlOverride?: string | URL, internalLimitScale = 1) {
+  private constructor(worker: Worker | WorkerLease<Worker>, mode: 'main' | 'worker', wasmUrlOverride?: string | URL, internalLimitScale = 1) {
     this._rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
-    this._worker = worker;
+    const lease = 'release' in worker ? worker : undefined;
+    this._workerLease = lease;
+    this._worker = lease ? lease.worker : worker as Worker;
     this._mode = mode;
     this._bridge = new WorkerBridge<
       PptxWorkerResponse | RenderWorkerResponse | PullSessionResponse<ArrayBuffer, number>
     >(this._worker, {
+      ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       // Every response carries an id (no `ready` handshake — the worker `await`s
       // its own init promise before each request, docx/xlsx pattern).
       correlate: (msg) =>
@@ -437,12 +451,10 @@ export class PptxPresentation {
           : undefined,
       onUnsolicited: (msg) => this._onWorkerLayoutPush(msg),
     });
-    // Default: the parser WASM emitted next to this bundle. `wasmUrl` overrides
-    // it (CDN / self-hosted copy). A relative URL (a re-bundled asset or an
-    // override) resolves against the page's base URL, `<base href>` included,
-    // before it is posted to the worker, whose own location is not that base.
-    const wasmUrl = new URL(wasmUrlOverride ?? wasmAssetUrl, realmBaseUrl()).href;
-    this._bridge.post({ kind: 'init', wasmUrl } satisfies PptxWorkerRequest);
+    // A recycled worker was initialized with this same URL (it is part of the
+    // pool key) and keeps its instantiated module.
+    if (lease && !lease.fresh) return;
+    this._bridge.post({ kind: 'init', wasmUrl: pptxWasmUrl(wasmUrlOverride) } satisfies PptxWorkerRequest);
   }
 
   private _assertResourceHealthy(): void {
@@ -509,10 +521,16 @@ export class PptxPresentation {
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
     // main-mode bundles never pull in its (renderer-bearing) chunk.
-    const worker =
-      mode === 'worker'
-        ? (await import('./render-worker-host')).createRenderWorker()
-        : new InlineWorker();
+    // A destroyed presentation's worker of the same kind is reused when one
+    // waits idle (core recycling-pool.ts); otherwise a worker is started. The
+    // pool key carries the WASM URL the worker is initialized with.
+    const workerPool = mode === 'worker'
+      ? workerRecyclingPool(
+        `pptx:render:${pptxWasmUrl(opts.wasmUrl)}`,
+        (await import('./render-worker-host')).createRenderWorker,
+      )
+      : workerRecyclingPool(`pptx:parse:${pptxWasmUrl(opts.wasmUrl)}`, () => new InlineWorker());
+    const worker = await workerPool.acquire();
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     let pres: PptxPresentation | undefined;
     try {
@@ -583,7 +601,10 @@ export class PptxPresentation {
       return pres;
     } catch (error) {
       const rejectedPresentation = pres;
-      disposeRejectedLoad(worker, rejectedPresentation ? () => rejectedPresentation.destroy() : undefined);
+      // A load that failed does not offer its worker for reuse: whatever state
+      // the failure left in it ends with it.
+      worker.release(undefined);
+      disposeRejectedLoad(worker.worker, rejectedPresentation ? () => rejectedPresentation.destroy() : undefined);
       throw error;
     }
     } catch (error) {
@@ -1943,13 +1964,16 @@ export class PptxPresentation {
     }
   }
 
-  /** Terminate the worker and release all resources. */
+  /** Release all resources; the worker is reset for reuse by a later load
+   *  or terminated (core recycling-pool.ts). */
   destroy(): void {
     this._destroyed = true;
     this._partFailureLog.close();
     this._clearProgressiveWatchdog();
     this._slidePullClient?.cancelAll();
-    this._bridge.terminate();
+    // Rejects every pending request as terminate() does; the worker itself is
+    // handed back (or terminated) at the end of the teardown.
+    const nextRequestId = this._workerLease ? this._bridge.release() : (this._bridge.terminate(), undefined);
     this._slides?.clear();
     this._slides = null;
     this._tableHitExtentsStore?.clear();
@@ -2002,6 +2026,7 @@ export class PptxPresentation {
     // `_fetchImage`.
     dropImageBitmapCache(this._fetchImage);
     dropSvgImageCache(this._fetchImage);
+    this._workerLease?.release(nextRequestId);
   }
 }
 declare const __OOXML_MODEL_SOURCES__: boolean;
