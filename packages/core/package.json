@@ -45,6 +45,7 @@
     "./internal/text-breaks": "./src/internal/text-breaks.ts",
     "./internal/in-process-pull-transport": "./src/internal/in-process-pull-transport.ts",
     "./internal/owned-session": "./src/internal/owned-session.ts",
+    "./internal/worker-recycling": "./src/worker/recycling-pool.ts",
     "./internal/office-auto-line": "./src/fonts/office-auto-line.ts",
     "./internal/joining-type": "./src/text/joining-type.ts",
     "./internal/progressive-layout-lifecycle": "./src/internal/progressive-layout-lifecycle.ts",

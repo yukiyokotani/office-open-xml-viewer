@@ -302,6 +302,39 @@ describe('pptx render-worker.ts — init failure never hangs a request (AR4)', S
     });
   });
 
+  it('drains progressive preflight when recycled during a slide pull, without a host acknowledgement', async () => {
+    initMock.mockResolvedValue(undefined);
+    const fake = await loadRenderWorker();
+    const recycle = { protocol: 'ooxml-worker-recycle', kind: 'recycle', recycleId: 1 };
+    const allowClose = deferred<void>();
+    const close = vi.spyOn(FakePptxArchive.prototype, 'close_presentation_session')
+      .mockImplementationOnce(() => allowClose.promise);
+    const original = FakePptxArchive.prototype.pull_slide;
+    const pull = vi.spyOn(FakePptxArchive.prototype, 'pull_slide').mockImplementationOnce(function (
+      this: FakePptxArchive, ...args: Parameters<typeof original>
+    ) {
+      queueMicrotask(() => fake.onmessage?.({ data: recycle } as MessageEvent));
+      return original.apply(this, args);
+    });
+    try {
+      fake.onmessage?.({ data: { kind: 'init', wasmUrl: 'x' } } as MessageEvent);
+      const parse = { kind: 'parse', id: 70, buffer: new ArrayBuffer(4), resourcePolicy };
+      fake.onmessage?.({ data: { ...parse, progressiveLayout: true } } as MessageEvent);
+      await settle(() => expect(close).toHaveBeenCalledOnce());
+      // Let the slide continuation run while teardown is still awaiting the cursor.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      allowClose.resolve();
+      await settle(() => expect(fake.posted).toContainEqual({ ...recycle, kind: 'recycled', reusable: true }));
+      expect(fake.posted).not.toContainEqual(expect.objectContaining({ kind: 'presentationLayoutPartial' }));
+      await fake.onmessage?.({ data: { ...parse, id: 71 } } as MessageEvent);
+      expect(fake.posted).toContainEqual(expect.objectContaining({ kind: 'presentationReady', id: 71 }));
+    } finally {
+      allowClose.resolve();
+      close.mockRestore();
+      pull.mockRestore();
+    }
+  });
+
   it('rejects a second parse reserved while the first render-worker parse is opening', async () => {
     const init = deferred<void>();
     initMock.mockReturnValue(init.promise);

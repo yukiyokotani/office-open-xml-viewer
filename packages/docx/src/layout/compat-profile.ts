@@ -420,24 +420,25 @@ export function buildDocxCompatProfile(
  * inputs. */
 export const DEFAULT_DOCX_COMPAT_PROFILE: DocxCompatProfile = buildDocxCompatProfile(undefined);
 
-const profileKeys = new WeakMap<DocxCompatProfile, number>();
-const profileOrdinals = new Map<string, number>();
+/** Equal profiles share a compact ordinal within one paragraph acquisition cache.
+ * Keeping the interner with its consumer also bounds its lifetime to pagination. */
+export function createDocxCompatProfileKey() {
+  const profileKeys = new WeakMap<DocxCompatProfile, number>();
+  const profileOrdinals = new Map<string, number>();
 
-/** Small stable value key of a profile for acquisition cache keys: equal
- * profiles share one ordinal, so the serialized cache keys stay short. The
- * ordinal table grows by one entry per distinct settings combination seen. */
-export function docxCompatProfileKey(profile: DocxCompatProfile): number {
-  let key = profileKeys.get(profile);
-  if (key === undefined) {
-    const value = JSON.stringify(Object.values(profile));
-    key = profileOrdinals.get(value);
+  return (profile: DocxCompatProfile): number => {
+    let key = profileKeys.get(profile);
     if (key === undefined) {
-      key = profileOrdinals.size;
-      profileOrdinals.set(value, key);
+      const value = JSON.stringify(Object.values(profile));
+      key = profileOrdinals.get(value);
+      if (key === undefined) {
+        key = profileOrdinals.size;
+        profileOrdinals.set(value, key);
+      }
+      profileKeys.set(profile, key);
     }
-    profileKeys.set(profile, key);
-  }
-  return key;
+    return key;
+  };
 }
 
 /** The profile carried by a measurement environment, or the default. */

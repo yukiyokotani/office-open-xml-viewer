@@ -945,6 +945,13 @@ impl<'a> Formatting<'a> {
         let direct = match self.characters.at(fc) {
             Some((_, run)) => run.properties,
             None if self.characters.is_empty() => &[],
+            // MS-DOC 2.4.6.2 calls a character past the last ChpxFkp range
+            // invalid. Some writers end the ranges just before the final
+            // paragraph mark; that one character has no direct formatting.
+            None if self.characters.end() == Some(fc) => {
+                crate::rejection::approximated("Word final character without formatting range", ());
+                &[]
+            }
             None => return Err(unsupported("Word character outside formatting ranges")),
         };
         self.apply_direct(
@@ -4739,7 +4746,7 @@ mod tests {
                 .bold
         );
         assert!(f
-            .direct_text_run(0, None, 110, 0, &[], "outside".into())
+            .direct_text_run(0, None, 111, 0, &[], "outside".into())
             .is_err());
         let hidden = [0x3c, 0x08, 1];
         assert!(f
@@ -5867,6 +5874,20 @@ mod tests {
             )
             .unwrap();
             assert!(f.unsupported_character_properties);
+        }
+    }
+    #[test]
+    fn only_the_character_just_past_the_last_range_lacks_formatting() {
+        let (word, table) = super::super::fkp::tests::fixture(Kind::Character);
+        let mut f = empty();
+        f.characters = Index::read(&word, &table, Kind::Character).unwrap();
+        crate::rejection::take_best_effort();
+        assert!(f.direct_text_run(0, None, 110, 0, &[], "\r".into()).is_ok());
+        assert!(crate::rejection::take_best_effort()
+            .iter()
+            .any(|(_, site)| *site == "Word final character without formatting range"));
+        for fc in [99, 111] {
+            assert!(f.direct_text_run(0, None, fc, 0, &[], "x".into()).is_err());
         }
     }
 }

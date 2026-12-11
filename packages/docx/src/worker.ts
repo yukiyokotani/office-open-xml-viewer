@@ -1,3 +1,9 @@
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+  type WorkerRecycleRequest,
+} from '@silurus/ooxml-core/internal/worker-recycling';
 import { normalizeDocxParserError } from './internal/parser-errors.js';
 import init, { DocxArchive, reinit } from './wasm/docx_parser.js';
 import {
@@ -50,7 +56,7 @@ const post = (
   transfer?: Transferable[],
 ) => (self.postMessage as (message: unknown, transfer?: Transferable[]) => void)(message, transfer);
 
-self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
+const handleMessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
   const req = e.data;
 
   if (isDocumentPullCommand(req)) {
@@ -141,4 +147,26 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
     const res: WorkerResponse = { type: 'error', id, ...serializeWorkerError(normalizeDocxParserError(err)) };
     post(res);
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next document of
+// the same kind (core recycling-pool.ts). The reset drops the document as a
+// new worker would have none, keeping only the instantiated module.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        await documentPull.reset();
+        host.disposeArchive();
+      },
+      post: (response) => (self.postMessage as (message: unknown) => void)(response),
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

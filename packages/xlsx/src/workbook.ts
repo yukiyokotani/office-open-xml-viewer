@@ -9,6 +9,7 @@ import { xlsxCjkFallback } from './font-requests.js';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/xlsx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { renderWorkerPoolKey, workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
 import {
   FontResolverBridge,
   normalizeFontOptions,
@@ -166,6 +167,21 @@ interface RetainedFontSet {
   fontQueue: Promise<unknown>;
 }
 
+
+/** The parser WASM URL an XLSX worker is initialized with. Default: the asset
+ *  emitted next to this bundle; `wasmUrl` overrides it (CDN / self-hosted
+ *  copy). A relative URL resolves against the page's base URL, `<base href>`
+ *  included, because the worker's own location is not that base. */
+/** Module-scope parse-worker factory. A recycling pool keeps its factory for
+ *  as long as the pool lives; a closure created inside load() would keep that
+ *  first load's scope (and the document it built) reachable. */
+function createParseWorker(): Worker {
+  return new InlineWorker();
+}
+
+function xlsxWasmUrl(override: string | URL | undefined): string {
+  return new URL(override ?? wasmAssetUrl, realmBaseUrl()).href;
+}
 /** Options for {@link XlsxWorkbook.load}. Extends the shared load-options type
  *  from `@silurus/ooxml-core` (`fonts`, `resourceLimits`, the
  *  deprecated `maxZipEntryBytes` alias, and `math`) with worker rendering. */
@@ -295,9 +311,11 @@ export class XlsxWorkbook {
    * on main, so this latch is the document-level poison boundary for every
    * later public operation on the same workbook instance. */
   private resourceFailure: OoxmlResourceLimitError | null = null;
+  /** Set when the worker came from a recycling pool; destroy() returns it. */
+  private workerLease: WorkerLease<Worker> | undefined;
 
   private constructor(
-    worker: Worker | null,
+    workerOrLease: Worker | WorkerLease<Worker> | null,
     mode: 'main' | 'worker',
     wasmUrlOverride?: string | URL,
     initializeWasm = true,
@@ -305,10 +323,14 @@ export class XlsxWorkbook {
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this._mode = mode;
-    if (!worker) return;
+    if (!workerOrLease) return;
+    const lease = 'release' in workerOrLease ? workerOrLease : undefined;
+    this.workerLease = lease;
+    const worker = lease ? lease.worker : workerOrLease as Worker;
     this.bridge = new WorkerBridge<
       WorkerResponse | RenderWorkerResponse | PullSessionResponse<ArrayBuffer, number>
     >(worker, {
+      ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       correlate: (res) =>
         'protocol' in res && res.protocol === PULL_SESSION_PROTOCOL
           ? res.requestId
@@ -323,20 +345,21 @@ export class XlsxWorkbook {
       onUnsolicited: (res) => {
         if (this.fontResolverBridge?.accept(res)) return;
         respondToWorkerSvgDecodeRequest(
-          (message, transfer) => (
-            worker.postMessage as (value: unknown, transfer?: Transferable[]) => void
-          )(message, transfer),
+          (message, transfer) => {
+            // A decode that finishes after destroy() must not reach the
+            // worker's next owner; throwing makes the responder close the
+            // bitmap locally.
+            if (lease?.released) throw new Error('Worker released');
+            (worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
+          },
           res,
         );
       },
     });
-    // Default: the parser WASM emitted next to this bundle. `wasmUrl` overrides
-    // it (CDN / self-hosted copy). A relative URL (a re-bundled asset or an
-    // override) resolves against the page's base URL, `<base href>` included,
-    // before it is posted to the worker, whose own location is not that base.
-    if (initializeWasm) {
-      const wasmUrl = new URL(wasmUrlOverride ?? wasmAssetUrl, realmBaseUrl()).href;
-      this.bridge.post({ type: 'init', wasmUrl } satisfies WorkerRequest);
+    // A recycled worker was initialized with this same URL (it is part of the
+    // pool key) and keeps its instantiated module.
+    if (initializeWasm && !(lease && !lease.fresh)) {
+      this.bridge.post({ type: 'init', wasmUrl: xlsxWasmUrl(wasmUrlOverride) } satisfies WorkerRequest);
     }
   }
 
@@ -491,13 +514,26 @@ export class XlsxWorkbook {
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
     // main-mode bundles never pull in its (renderer-bearing) chunk.
-    const worker =
-      mode === 'worker'
-        ? (await import('./render-worker-host')).createRenderWorker()
-        : new InlineWorker();
+    // A destroyed workbook's worker of the same kind is reused when one waits
+    // idle (core recycling-pool.ts); otherwise a worker is started. The pool
+    // key carries the WASM URL the worker is initialized with. Delimited text
+    // above starts its own worker: a render worker that parsed it was never
+    // initialized with the WASM URL, so it never joins this pool.
+    // Resolved once: the pool key and the URL a fresh worker is initialized
+    // with must be the same string, even if the document base URL changes
+    // while the worker module loads.
+    const wasmUrl = xlsxWasmUrl(opts.wasmUrl);
+    const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
+    const workerPool = mode === 'worker'
+      ? workerRecyclingPool(
+        renderWorkerPoolKey('xlsx', wasmUrl, rendererDescriptors),
+        (await import('./render-worker-host')).createRenderWorker,
+      )
+      : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, createParseWorker);
+    const worker = await workerPool.acquire();
     let wb: XlsxWorkbook | undefined;
     try {
-      wb = new XlsxWorkbook(worker, mode, opts.wasmUrl, true, resourceOptions.policy.internalLimitScale);
+      wb = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);
       wb.metrics = metrics;
       await wb._load(
         buffer,
@@ -505,13 +541,19 @@ export class XlsxWorkbook {
         resourceOptions.policy,
         (usage) => metrics.observeUsage(usage),
         preserveCallerBuffer,
+        rendererDescriptors ?? null,
       );
       metrics.checkpoint('workbook index ready');
+      // Only a completed load's worker may serve the next document.
+      worker.markLoaded();
       metrics.succeed({ sheets: wb.sheetCount });
       return wb;
     } catch (error) {
       const rejectedWorkbook = wb;
-      disposeRejectedLoad(worker, rejectedWorkbook ? () => rejectedWorkbook.destroy() : undefined);
+      // A load that failed does not offer its worker for reuse: whatever state
+      // the failure left in it ends with it.
+      worker.release(undefined);
+      disposeRejectedLoad(worker.worker, rejectedWorkbook ? () => rejectedWorkbook.destroy() : undefined);
       throw error;
     }
     } catch (error) {
@@ -530,6 +572,7 @@ export class XlsxWorkbook {
     resourcePolicy: NormalizedOoxmlResourcePolicy = normalizeResourcePolicy(opts),
     onUsage?: (usage: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot) => void,
     preserveCallerBuffer = false,
+    rendererDescriptors = this._mode === 'worker' ? workerRendererDescriptors(opts) ?? null : null,
   ): Promise<void> {
     // The font-source module loads once the workbook is parsed: import it
     // now, while the worker parses.
@@ -555,9 +598,6 @@ export class XlsxWorkbook {
     this.regionMap = this._mode === 'worker' ? undefined : opts.regionMap;
     this.chartEx = this._mode === 'worker' ? undefined : opts.chartEx;
     this.tiff = this._mode === 'worker' ? undefined : opts.tiff;
-    const rendererDescriptors = this._mode === 'worker'
-      ? workerRendererDescriptors(opts)
-      : undefined;
     if (opts.math && this._mode === 'worker' && !rendererDescriptors?.math) {
       console.warn(
         "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
@@ -603,7 +643,7 @@ export class XlsxWorkbook {
               ...(opts.fonts ? { fonts: optionFontSources(opts.fonts) } : {}),
               cjkFallback: this.cjkFallback,
               regionalFormat: this.regionalFormat,
-              renderers: rendererDescriptors,
+              renderers: rendererDescriptors ?? undefined,
               japaneseCellFonts: this.japaneseCellFonts,
             } satisfies RenderWorkerRequest)
           : ({
@@ -1863,7 +1903,13 @@ export class XlsxWorkbook {
     this._partFailureLog.close();
     void this.worksheetPullClient?.cancelAll('closed').catch(() => undefined);
     this.worksheetPullClient = null;
-    this.bridge?.terminate();
+    // Rejects every pending request as terminate() does; the worker itself is
+    // handed back (or terminated) at the end of the teardown.
+    // Released through a local: a destroyed handle the caller keeps must not
+    // keep the lease, and through it the worker, reachable.
+    const workerLease = this.workerLease;
+    this.workerLease = undefined;
+    const nextRequestId = workerLease ? this.bridge?.release() : (this.bridge?.terminate(), undefined);
     this.bridge = null;
     this.parsedWorkbook = null;
     this.sheetCache.clear();
@@ -1911,6 +1957,7 @@ export class XlsxWorkbook {
     dropSvgImageCache(this._fetchImage);
     this.rawParts.clear();
     this.queuedImageLoads?.clear();
+    workerLease?.release(nextRequestId);
   }
 
   private assertResourceHealthy(): void {

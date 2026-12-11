@@ -134,6 +134,96 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
     }))).toEqual([40, 40]);
   });
 
+  it('gives unsized grid tracks what the preferred table width leaves', () => {
+    // Word for Windows controls: 100 % table of 468 pt, two gridCol without
+    // w:w, first cell 25 %; the second column starts 117 pt in.
+    const cell = (columnStart: number, preferred: number | null, columnSpan = 1) => ({
+      columnStart, columnSpan,
+      preferredWidth: preferred === null ? null : { kind: 'pct' as const, value: preferred },
+      minContentWidthPt: 0, maxContentWidthPt: 0,
+    });
+    const body = { before: null, after: null, cells: [cell(0, 0.25), cell(1, null)] };
+    const spanning = { before: null, after: null, cells: [cell(0, null, 2)] };
+    const solve = (rows: TableColumnLayoutInput['rows'], gridWidthsPt = [0, 0]) => resolveTableColumnWidths(input({
+      availableWidthPt: 468, gridWidthsPt, tablePreferredWidthPt: 468, rows,
+    }));
+    expect(solve([spanning, body, body])).toEqual([117, 351]);
+    expect(solve([body, body])).toEqual([117, 351]);
+    // Both cells sized, or none: as before.
+    expect(solve([{ before: null, after: null, cells: [cell(0, 0.25), cell(1, 0.75)] }])).toEqual([117, 351]);
+    expect(solve([{ before: null, after: null, cells: [cell(0, null), cell(1, null)] }])).toEqual([234, 234]);
+    // Several unsized tracks share the remainder equally.
+    expect(solve([{ before: null, after: null, cells: [cell(0, 0.25), cell(1, null), cell(2, null)] }], [0, 0, 0]))
+      .toEqual([117, 175.5, 175.5]);
+    // AutoFit and an omitted tblLayout (resolved as autofit) give the same split.
+    const content = { minContentWidthPt: 20, maxContentWidthPt: 400 };
+    const autoRow = (...cells: ReturnType<typeof cell>[]) => ({ before: null, after: null, cells: cells.map((c) => ({ ...c, ...content })) });
+    expect(resolveTableColumnWidths(input({
+      layout: 'autofit', availableWidthPt: 468, gridWidthsPt: [0, 0], tablePreferredWidthPt: 468,
+      rows: [autoRow(cell(0, null, 2)), autoRow(cell(0, 0.25), cell(1, null))],
+    }))).toEqual([117, 351]);
+    // A zero track inside a span that states a width is not unsized.
+    expect(solve([{ before: null, after: null, cells: [cell(0, 0.25, 2), cell(2, 0.25)] }], [0, 0, 0]))
+      .toEqual([0, 234, 234]);
+    // Sized tracks that fall short with no unsized track still scale.
+    expect(solve([body], [0, 117])).toEqual([234, 234]);
+  });
+
+  it('keeps AutoFit span minima that the scaled grid satisfied', () => {
+    const cell = (columnStart: number, columnSpan: number, contentPt: number, preferred = false) => ({
+      columnStart, columnSpan, minContentWidthPt: contentPt, maxContentWidthPt: contentPt,
+      preferredWidth: preferred ? { kind: 'pct' as const, value: 0.25 } : null,
+    });
+    const row = (...cells: ReturnType<typeof cell>[]) => ({ before: null, after: null, cells });
+    const widths = resolveTableColumnWidths(input({
+      layout: 'autofit', availableWidthPt: 200, tablePreferredWidthPt: 200, gridWidthsPt: [0, 0, 0, 0],
+      rows: [
+        row(cell(0, 1, 5, true), cell(1, 1, 5), cell(2, 1, 5), cell(3, 1, 5)),
+        row(cell(0, 3, 170), cell(3, 1, 5)),
+        row(cell(0, 1, 5), cell(1, 2, 130), cell(3, 1, 5)),
+        row(cell(0, 2, 40), cell(2, 2, 160)),
+      ],
+    }));
+    expect(widths[2]! + widths[3]!).toBeGreaterThanOrEqual(160 - 1e-6);
+    expect(widths[0]! + widths[1]! + widths[2]!).toBeGreaterThanOrEqual(170 - 1e-6);
+  });
+
+  it('leaves AutoFit on the scaled grid when the grid carries a width', () => {
+    const cell = (columnStart: number, columnSpan: number, min: number, max: number, noWrapDxa?: number) => ({
+      columnStart, columnSpan, minContentWidthPt: min, maxContentWidthPt: max,
+      preferredWidth: noWrapDxa === undefined ? null : { kind: 'dxa' as const, value: noWrapDxa },
+      ...(noWrapDxa === undefined ? {} : { noWrap: true }),
+    });
+    const row = (...cells: ReturnType<typeof cell>[]) => ({ before: null, after: null, cells });
+    const widths = resolveTableColumnWidths(input({
+      layout: 'autofit', availableWidthPt: 200, tablePreferredWidthPt: 200, gridWidthsPt: [40, 0, 0],
+      rows: [
+        row(cell(0, 1, 1, 1), cell(1, 1, 10, 10), cell(2, 1, 40, 60)),
+        row(cell(0, 2, 40, 40), cell(2, 1, 40, 40, 60)),
+        row(cell(0, 1, 120, 120), cell(1, 2, 80, 80, 70)),
+      ],
+    }));
+    [120, 10, 70].forEach((expected, column) => expect(widths[column]).toBeCloseTo(expected, 8));
+  });
+
+  it('does not trade a content minimum for a noWrap width in AutoFit', () => {
+    const cell = (columnStart: number, columnSpan: number, min: number, max: number, extra: object = {}) => ({
+      columnStart, columnSpan, minContentWidthPt: min, maxContentWidthPt: max, preferredWidth: null, ...extra,
+    });
+    const row = (...cells: ReturnType<typeof cell>[]) => ({ before: null, after: null, cells });
+    const widths = resolveTableColumnWidths(input({
+      layout: 'autofit', availableWidthPt: 200, tablePreferredWidthPt: 200, gridWidthsPt: [0, 0, 0],
+      rows: [
+        row(cell(0, 1, 5, 5, { preferredWidth: { kind: 'pct', value: 0.25 } }), cell(1, 1, 5, 70),
+          cell(2, 1, 5, 5, { preferredWidth: { kind: 'dxa', value: 100 }, noWrap: true })),
+        row(cell(0, 2, 110, 110), cell(2, 1, 5, 5)),
+        row(cell(0, 1, 5, 5), cell(1, 2, 170, 170)),
+      ],
+    }));
+    expect(widths[0]! + widths[1]!).toBeGreaterThanOrEqual(110 - 1e-6);
+    expect(widths[1]! + widths[2]!).toBeGreaterThanOrEqual(170 - 1e-6);
+  });
+
   it('uses tcW even when a preferred table width exists', () => {
     expect(resolveTableColumnWidths(input({
       gridWidthsPt: [70, 30],

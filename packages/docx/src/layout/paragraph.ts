@@ -5,7 +5,7 @@ import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-c
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
 import { LIBREOFFICE_FONT_LINE_BOX, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
-import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, docxCompatProfileKey, type DocxCompatProfile } from './compat-profile.js';
+import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
   countSpacingCharacters,
@@ -7482,7 +7482,7 @@ function paragraphAcquisitionKey(
       environment.verticalFrameLines ?? null,
       // The profile owns acquired kerning, justified-compression, manual-break
       // expansion (decimal order model) and numbering-indent decisions.
-      docxCompatProfileKey(compatOf(environment)),
+      cache.compatProfileKey(compatOf(environment)),
       environment.documentHasEastAsianText,
       environment.characterSpacingControl ?? null,
       environment.resolvedLocalFonts

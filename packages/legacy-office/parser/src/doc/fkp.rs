@@ -125,6 +125,11 @@ impl<'a> Index<'a> {
         (fc < run.end).then_some((i, run))
     }
 
+    /// The FC just past the last range.
+    pub fn end(&self) -> Option<usize> {
+        self.0.last().map(|run| run.end)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -196,10 +201,11 @@ pub fn paragraph_styles(index: &Index<'_>, fc: usize) -> Result<(usize, Option<u
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::doc) mod tests {
     use super::*;
 
-    fn fixture(kind: Kind) -> (Vec<u8>, Vec<u8>) {
+    /// One run of FCs 100..110 (a character or paragraph FKP).
+    pub(in crate::doc) fn fixture(kind: Kind) -> (Vec<u8>, Vec<u8>) {
         let mut word = vec![0; 1024];
         let field = if matches!(kind, Kind::Character) {
             0xfa
@@ -227,6 +233,7 @@ mod tests {
         assert_eq!(index.at(100).unwrap().1.properties, [0x35, 8, 1]);
         assert!(index.at(109).is_some());
         assert!(index.at(110).is_none());
+        assert_eq!(index.end(), Some(110));
     }
 
     #[test]

@@ -13,6 +13,17 @@ const usageBytes = new TextEncoder().encode(JSON.stringify({
   operationInflatedBytes: 4,
 }));
 
+function resourceLimitError() {
+  return new OoxmlResourceLimitError('renderer index limit', {
+    stage: 'layout',
+    violation: {
+      format: 'xlsx', operation: 'render-viewport', resource: 'renderer-index', metric: 'entries',
+      limit: 250_000, observed: 250_001, configurable: false, scalable: true,
+      usage: { archiveEntryCount: 1, declaredInflatedBytes: 2, distinctInflatedBytes: 3, operationInflatedBytes: 4 },
+    },
+  });
+}
+
 async function openWorker(
   worker: Pick<WorksheetPullWorker, 'reserveOpen' | 'open'>,
   value: { sessionId: number; operationId: number; generation: number } = identity,
@@ -55,15 +66,29 @@ describe('WorksheetPullWorker', () => {
     expect(archive.cancel_sheet_cursor).toHaveBeenCalledOnce();
   });
 
+  it.each([WorksheetPullWorker, SourceWorksheetPullWorker])('serves a new workbook after a poisoned pull', async (Worker) => {
+    const archive = {
+      open_sheet_cursor: vi.fn(),
+      pull_sheet_cursor: vi.fn(() => new Uint8Array([1])).mockImplementationOnce(() => { throw resourceLimitError(); }),
+      sheet_cursor_pull_finished: () => false, sheet_cursor_resource_usage: () => usageBytes,
+      acknowledge_sheet_cursor_terminal: vi.fn(), cancel_sheet_cursor: vi.fn(), close_sheet_cursor: vi.fn(),
+    };
+    const worker = new Worker(() => archive);
+    const post = vi.fn();
+    const pull = command(1, { kind: 'pull', sequence: 0, byteCredit: 1024 });
+    await openWorker(worker);
+    await worker.dispatch(pull, post);
+    expect(post.mock.lastCall?.[0]).toMatchObject({ kind: 'error', error: { code: 'ooxml-resource-limit' } });
+    await worker.reset();
+    const next = { sessionId: 5, operationId: 10, generation: 3 };
+    await openWorker(worker, next);
+    await worker.dispatch({ ...pull, ...next }, post);
+    expect(post.mock.lastCall?.[0]).toMatchObject({ kind: 'chunk', ...next });
+    await worker.reset();
+  });
+
   it('latches an ordinary worker-side renderer violation for sibling operations', async () => {
-    const fatal = new OoxmlResourceLimitError('renderer index limit', {
-      stage: 'layout',
-      violation: {
-        format: 'xlsx', operation: 'render-viewport', resource: 'renderer-index', metric: 'entries',
-        limit: 250_000, observed: 250_001, configurable: false, scalable: true,
-        usage: { archiveEntryCount: 1, declaredInflatedBytes: 2, distinctInflatedBytes: 3, operationInflatedBytes: 4 },
-      },
-    });
+    const fatal = resourceLimitError();
     const worker = new WorksheetPullWorker(() => null);
     await expect(worker.run(() => { throw fatal; })).rejects.toBe(fatal);
     const sibling = vi.fn();
