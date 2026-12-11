@@ -45,10 +45,25 @@ impl Payload for Blocks {
     }
 }
 
+/// Which [MS-DOC] 2.6.3 table positioning a story's writer admits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TablePositioning {
+    /// Positioned tables stay gated.
+    Gated,
+    /// A header or footer story: a positioned table is placed as a floating
+    /// table. ECMA-376 17.4.57 tblpPr applies in headers, where Word does
+    /// not ignore it as it does in notes, comments and text boxes
+    /// ([MS-OI29500] 2.1.162), and the shared renderer places it there. The
+    /// main story's other acquired geometry is not applied.
+    Header,
+    /// The main document story.
+    Main,
+}
+
 pub(super) struct Writer<'a> {
     structure: Assembler<Blocks>,
     sequence: &'a mut usize,
-    positioned_tables: bool,
+    positioning: TablePositioning,
 }
 
 impl<'a> Writer<'a> {
@@ -59,15 +74,24 @@ impl<'a> Writer<'a> {
     }
 
     /// `positioned_tables` admits [MS-DOC] 2.6.3 table positioning as a
-    /// floating table. Only the main document story enables it: Word ignores
-    /// OOXML table positioning in notes, comments and text boxes
-    /// ([MS-OI29500] 2.1.162), and DOC header/footer or note positioning has
-    /// not been observed, so those stories keep positioned tables gated.
+    /// floating table with the main story's geometry. Word ignores OOXML
+    /// table positioning in notes, comments and text boxes ([MS-OI29500]
+    /// 2.1.162), so those stories keep positioned tables gated.
+    #[cfg(test)]
     pub(super) fn with_positioned_tables(sequence: &'a mut usize, positioned_tables: bool) -> Self {
+        let positioning = if positioned_tables {
+            TablePositioning::Main
+        } else {
+            TablePositioning::Gated
+        };
+        Self::with_positioning(sequence, positioning)
+    }
+
+    pub(super) fn with_positioning(sequence: &'a mut usize, positioning: TablePositioning) -> Self {
         Self {
             structure: Assembler::new(),
             sequence,
-            positioned_tables,
+            positioning,
         }
     }
 
@@ -90,14 +114,14 @@ impl<'a> Writer<'a> {
     ) -> Result<(), String> {
         let remaining = std::cell::Cell::new(budget.remaining_bytes);
         let sequence = &mut *self.sequence;
-        let positioned_tables = self.positioned_tables;
+        let positioning = self.positioning;
         self.structure.push_raw(
             props,
             mark,
             paragraph,
             None,
             first_frame,
-            |raw, admit| project_tables(raw, sequence, positioned_tables, &remaining, admit),
+            |raw, admit| project_tables(raw, sequence, positioning, &remaining, admit),
             &mut |bytes| charge_cell(&remaining, bytes),
         )?;
         budget.remaining_bytes = remaining.get();
@@ -106,9 +130,9 @@ impl<'a> Writer<'a> {
 
     pub(super) fn finish(self, budget: &mut ModelBudget) -> Result<Blocks, String> {
         let remaining = std::cell::Cell::new(budget.remaining_bytes);
-        let positioned_tables = self.positioned_tables;
+        let positioning = self.positioning;
         let blocks = self.structure.finish_raw(
-            |raw, admit| project_tables(raw, self.sequence, positioned_tables, &remaining, admit),
+            |raw, admit| project_tables(raw, self.sequence, positioning, &remaining, admit),
             &mut |bytes| charge_cell(&remaining, bytes),
         )?;
         budget.remaining_bytes = remaining.get();
@@ -119,19 +143,19 @@ impl<'a> Writer<'a> {
 fn project_tables<A: FnMut(usize) -> Result<(), String>>(
     RawEvent(raw_tables): RawEvent<Blocks>,
     sequence: &mut usize,
-    positioned_tables: bool,
+    positioning: TablePositioning,
     remaining: &std::cell::Cell<usize>,
     admit: &mut A,
 ) -> Result<Blocks, String> {
     let mut output = Blocks::default();
     for raw in raw_tables {
-        let cell_frame = if positioned_tables {
+        let cell_frame = if positioning == TablePositioning::Main {
             homogeneous_cell_frame(&raw)
         } else {
             None
         };
         let plan = table_structure::plan(raw, admit)?;
-        let table = project_table(plan, cell_frame, *sequence, positioned_tables, remaining)?;
+        let table = project_table(plan, cell_frame, *sequence, positioning, remaining)?;
         *sequence = sequence.checked_add(1).ok_or("OUTPUT_TOO_LARGE")?;
         reserve(&mut output.0, 1, &mut |n| charge_cell(remaining, n))?;
         output.0.push(Block::Table(Box::new(table)));
@@ -143,9 +167,10 @@ fn project_table(
     plan: LogicalTable<Blocks>,
     cell_frame: Option<Box<docx_model::FramePr>>,
     sequence: usize,
-    positioned_tables: bool,
+    positioning: TablePositioning,
     remaining: &std::cell::Cell<usize>,
 ) -> Result<DocTable, String> {
+    let positioned_tables = positioning == TablePositioning::Main;
     let first = &plan.rows[0].source;
     if plan.rows.iter().any(|row| row.source.shading.is_some()) {
         // sprmTSetShdTable shades the table itself, which Word paints only
@@ -158,7 +183,7 @@ fn project_table(
     // out of the ordinary flow (ECMA-376 Part 1 17.4.57).
     let tap_positioned = tblp_pr.is_some();
     if tap_positioned {
-        if !positioned_tables {
+        if positioning == TablePositioning::Gated {
             return Err(unsupported(
                 "direct DOC model cannot position a table outside the main story",
             ));

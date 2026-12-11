@@ -4,7 +4,7 @@
 //! callers; PAP/CHPX resolution and hard-break normalization live here once.
 
 use super::{
-    tables::{Block, Blocks, Writer},
+    tables::{Block, Blocks, TablePositioning, Writer},
     ModelBudget, ParaPiece,
 };
 use crate::doc::{
@@ -84,10 +84,16 @@ pub(super) fn project(
     // MS-DOC 2.4.3: grammar ancestry identifies the enclosing depth-1 TTP.
     // Keep row placement there instead of cloning a guessed following-row
     // position for every paragraph, including paragraphs without frame facts.
-    // Positioned-table admission is deliberately main-story-only (tables::Writer).
-    // Headers share a drawing store but do not acquire that layout contract.
+    // The main story's acquired table geometry is main-story-only
+    // (tables::Writer). Headers share a drawing store and place positioned
+    // tables, but do not acquire that layout contract.
     let main_story = matches!(floating, Some((_, floating::Part::Main)));
-    let mut tables = Writer::with_positioned_tables(table_sequence, main_story);
+    let positioning = match floating {
+        Some((_, floating::Part::Main)) => TablePositioning::Main,
+        Some((_, floating::Part::Header)) => TablePositioning::Header,
+        None => TablePositioning::Gated,
+    };
+    let mut tables = Writer::with_positioning(table_sequence, positioning);
     for (paragraph_index, prepared) in prepared.into_iter().enumerate() {
         let PreparedParagraph {
             source,
