@@ -112,6 +112,10 @@ export class WasmParserHost<TArchive = unknown> {
     );
     this.runtime.onPoison(() => {
       this.trapped = true;
+      // The trapped instance's memory is discarded by recovery; holding it
+      // here would keep it alive if the re-instantiation fails. The trap
+      // already rules the worker out of recycling, so its size is moot.
+      this.memory = undefined;
       this.dropPoisonedArchive();
     });
   }
