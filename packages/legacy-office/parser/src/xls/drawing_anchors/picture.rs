@@ -95,20 +95,27 @@ impl Properties {
         // An OLE shape (fOleShape, MS-ODRAW 2.2.40) shows the presentation
         // picture the file stores in its pib, as the PowerPoint reader draws
         // one; the object itself is never read or activated.
-        let shown = if shape_flags & 16 != 0 {
-            ole_object(object)?
+        // A picture Obj with no FtCf/FtPioGrbit (see `bare_picture_object`)
+        // is a plain picture: unspecified clipboard format, no flags.
+        let (clipboard_format, flags) = if shape_flags & 16 == 0 && bare_picture_object(object)? {
+            (0xffff, 0)
         } else {
-            passive_object(object)?
+            let shown = if shape_flags & 16 != 0 {
+                ole_object(object)?
+            } else {
+                passive_object(object)?
+            };
+            if !shown {
+                return Ok(None);
+            }
+            (u16_at(object, 26)?, u16_at(object, 32)?)
         };
-        if !shown {
-            return Ok(None);
-        }
         Ok(Some(PictureReference {
             store_index: index,
             crop: self.crop,
             rotation: self.rotation,
-            clipboard_format: u16_at(object, 26)?,
-            auto_picture: u16_at(object, 32)? & 1 != 0,
+            clipboard_format,
+            auto_picture: flags & 1 != 0,
         }))
     }
 }
@@ -146,6 +153,14 @@ fn ole_object(data: &[u8]) -> Result<bool, String> {
     };
     crate::rejection::approximated(site, ());
     Ok(true)
+}
+
+/// A picture Obj that ends right after FtCmo (MS-XLS 2.4.181 makes FtCf and
+/// FtPioGrbit mandatory for ot 8, but some producers write only FtCmo and
+/// FtEnd). Excel for Windows draws such a picture from its shape's BLIP at
+/// its anchor, as an ordinary picture.
+fn bare_picture_object(data: &[u8]) -> Result<bool, String> {
+    Ok(u16_at(data, 4)? == 8 && data.len() == 26 && data[22..] == [0; 4])
 }
 
 fn passive_object(data: &[u8]) -> Result<bool, String> {
