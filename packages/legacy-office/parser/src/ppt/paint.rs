@@ -108,7 +108,10 @@ impl Paint {
         if !self.filled.unwrap_or(true) || !self.fill_ok.unwrap_or(true) {
             return Some(Fill::None);
         }
-        if self.fill_rect.unwrap_or(false) {
+        // fillUseRect places only a picture fill here (its fill rectangle is
+        // carried by `image_fill`); other fills with a rectangle are not
+        // projected.
+        if self.fill_rect.unwrap_or(false) && !(self.fill_type == Some(3) && image_fill.is_some()) {
             return None;
         }
         if matches!(self.fill_type.unwrap_or(0), 2 | 3) {
@@ -538,11 +541,45 @@ mod tests {
         ));
         p.property(0x180, 3).unwrap();
         p.property(0x4186, 9).unwrap();
-        assert_eq!(p.background_image(), Some((9, 32768)));
+        assert_eq!(p.background_image(), Some((9, 32768, None)));
         assert!(p.background_model(None, None).is_none());
         p.property(0x1bf, 0x00100000).unwrap();
         assert!(p.background_image().is_none());
         assert!(matches!(p.background_model(None, None), Some(Fill::None)));
+    }
+    #[test]
+    fn background_picture_fill_reports_its_fill_rectangle_with_use_rect() {
+        let mut p = Paint::default();
+        p.property(0x180, 3).unwrap();
+        p.property(0x4186, 2).unwrap();
+        p.property(0x193, 9150350).unwrap();
+        p.property(0x194, -5i32 as u32).unwrap();
+        // The rectangle is ignored until fillUseRect is set (2.3.7.20).
+        assert_eq!(p.background_image(), Some((2, 65536, None)));
+        p.property(0x1bf, 0x00020002).unwrap();
+        assert_eq!(
+            p.background_image(),
+            Some((2, 65536, Some([0, 0, 9150350, -5])))
+        );
+        // Only a picture fill is projected with a rectangle.
+        let image = Fill::Image {
+            image_path: String::new(),
+            mime_type: String::new(),
+            svg_image_path: None,
+            dpi: None,
+            rot_with_shape: None,
+            src_rect: None,
+            fill_rect: None,
+            stretch: true,
+            tile: None,
+            alpha: None,
+            duotone: None,
+            blip_effects: Vec::new(),
+        };
+        assert!(p.background_model(None, Some(image.clone())).is_some());
+        assert!(p.background_model(None, None).is_none());
+        p.property(0x180, 0).unwrap();
+        assert!(p.background_model(None, Some(image)).is_none());
     }
     #[test]
     fn foreground_picture_fill_preserves_use_bits_opacity_and_master_values() {
