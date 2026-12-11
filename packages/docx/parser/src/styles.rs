@@ -917,6 +917,7 @@ impl StyleMap {
         let mut default_para_style_id: Option<String> = None;
         let mut normal_name_para_style_id: Option<String> = None;
         let mut normal_id_para_style_id: Option<String> = None;
+        let mut normal_named_default_para_style_id: Option<String> = None;
         let mut default_table_style_id: Option<String> = None;
         let mut table_styles: HashMap<String, TableStyleDef> = HashMap::new();
         for style_node in children_w(root, "style") {
@@ -943,6 +944,13 @@ impl StyleMap {
                 if primary_name.as_deref() == Some("Normal") && normal_name_para_style_id.is_none()
                 {
                     normal_name_para_style_id = Some(style_id.clone());
+                }
+                if normal_named_default_para_style_id.is_none()
+                    && primary_name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("Normal"))
+                {
+                    normal_named_default_para_style_id = Some(style_id.clone());
                 }
                 if style_id == "Normal" && normal_id_para_style_id.is_none() {
                     normal_id_para_style_id = Some(style_id.clone());
@@ -1023,7 +1031,14 @@ impl StyleMap {
             table_styles,
             defaults_para,
             defaults_run,
-            default_para_style_id,
+            // ECMA-376 §17.7.4.9 names the default paragraph style by
+            // w:default. Without one, Word applies the paragraph style whose
+            // primary name is Normal (any letter case) to paragraphs that
+            // have no pStyle; a style that only has the styleId Normal is
+            // not applied. Word for Windows 16.0.20625, six controls: name
+            // and id Normal, name only, lower-case name -> applied; id only,
+            // neither -> document defaults alone.
+            default_para_style_id: default_para_style_id.or(normal_named_default_para_style_id),
             default_table_style_id,
         }
     }
@@ -4165,6 +4180,42 @@ mod tests {
             );
             assert_eq!(StyleMap::parse(&xml).default_para_style_id(), None);
         }
+    }
+
+    #[test]
+    fn paragraph_style_named_normal_is_the_default_without_w_default() {
+        let styles = |attrs: &str, name: &str| {
+            StyleMap::parse(&format!(
+                r#"<w:styles xmlns:w="{ns}">
+                  <w:style w:type="paragraph" {attrs}><w:name w:val="{name}"/>
+                    <w:pPr><w:spacing w:before="240"/></w:pPr>
+                  </w:style>
+                  <w:style w:type="paragraph" w:styleId="Other"><w:name w:val="Other"/></w:style>
+                </w:styles>"#,
+                ns = W_NS,
+            ))
+        };
+        for (attrs, name, expected) in [
+            (r#"w:styleId="Normal""#, "Normal", Some("Normal")),
+            (r#"w:styleId="Base""#, "Normal", Some("Base")),
+            (r#"w:styleId="normal""#, "normal", Some("normal")),
+            (r#"w:styleId="Normal""#, "Body", None),
+            (r#"w:styleId="Base""#, "Body", None),
+        ] {
+            let map = styles(attrs, name);
+            assert_eq!(map.default_para_style_id(), expected, "{attrs} {name}");
+            let (paragraph, _) = map.resolve_para(None, None);
+            assert_eq!(paragraph.space_before, expected.map(|_| 12.0), "{attrs} {name}");
+        }
+        // An explicit default wins over the name.
+        let map = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:styleId="A"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:default="1" w:styleId="B"><w:name w:val="Body"/></w:style>
+            </w:styles>"#,
+            ns = W_NS,
+        ));
+        assert_eq!(map.default_para_style_id(), Some("B"));
     }
 
     #[test]
