@@ -84,15 +84,23 @@ impl Properties {
         shape_flags: u32,
         object: Option<&[u8]>,
     ) -> Result<Option<PictureReference>, String> {
-        // Group, patriarch, deleted, OLE and background shapes are not ordinary
+        // Group, patriarch, deleted and background shapes are not ordinary
         // local picture frames. Ancestor visibility/layout is a later stage.
-        if self.excluded || shape_flags & (1 | 4 | 8 | 16 | 1024) != 0 {
+        if self.excluded || shape_flags & (1 | 4 | 8 | 1024) != 0 {
             return Ok(None);
         }
         let (Some(index), Some(object)) = (self.index, object) else {
             return Ok(None);
         };
-        if !passive_object(object)? {
+        // An OLE shape (fOleShape, MS-ODRAW 2.2.40) shows the presentation
+        // picture the file stores in its pib, as the PowerPoint reader draws
+        // one; the object itself is never read or activated.
+        let shown = if shape_flags & 16 != 0 {
+            ole_object(object)?
+        } else {
+            passive_object(object)?
+        };
+        if !shown {
             return Ok(None);
         }
         Ok(Some(PictureReference {
@@ -103,6 +111,41 @@ impl Properties {
             auto_picture: u16_at(object, 32)? & 1 != 0,
         }))
     }
+}
+
+/// An OLE object's picture Obj (MS-XLS 2.4.181: FtCmo ot 8, FtCf, FtPioGrbit,
+/// then FtPictFmla and the rest, which are not read). Its stored picture is
+/// drawn for an embedded or linked object, an object shown as an icon and an
+/// ActiveX control alike, without Office evidence for the last two.
+fn ole_object(data: &[u8]) -> Result<bool, String> {
+    // Fields that do not have the ordinary picture form leave the object
+    // without a picture, as before, rather than rejecting: this scan also
+    // runs for sheets whose drawings are not projected.
+    let field = |at| u16_at(data, at).ok();
+    if field(4) != Some(8)
+        || data.len() < 38
+        || field(22) != Some(7)
+        || field(24) != Some(2)
+        || field(28) != Some(8)
+        || field(30) != Some(2)
+        || !matches!(field(26), Some(2 | 9 | 0xffff))
+    {
+        return Ok(false);
+    }
+    let flags = u16_at(data, 32)?;
+    if flags & 0x12 == 0x12 {
+        return Ok(false);
+    }
+    // FtPioGrbit fCtl (an ActiveX control) and fIcon.
+    let site = if flags & 0x10 != 0 {
+        "XLS ActiveX control drawn from its stored picture"
+    } else if flags & 0x08 != 0 {
+        "XLS OLE object drawn as its stored icon"
+    } else {
+        "XLS OLE object drawn from its stored picture"
+    };
+    crate::rejection::approximated(site, ());
+    Ok(true)
 }
 
 fn passive_object(data: &[u8]) -> Result<bool, String> {
