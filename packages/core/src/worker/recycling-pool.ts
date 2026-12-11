@@ -36,6 +36,12 @@
  * already does in the window realm that every main-mode document shares: a
  * transient chunk-load failure is not retried by a recycled worker, just as
  * it is not retried by main mode.
+ *
+ * Realm-wide serials that keep generated names unique in the realm (embedded
+ * and served font family aliases, for one) also continue across documents, so
+ * a recycled worker's second document gets the next serial, exactly as the
+ * second main-mode document in a window does. Those names are unique within a
+ * realm, not stable per document; what they paint is identical.
  */
 import { closeImageBitmapIfSupported } from '../image/image-bitmap-lifecycle.js';
 import type { WorkerRendererDescriptors } from './renderer-module-contract.js';
