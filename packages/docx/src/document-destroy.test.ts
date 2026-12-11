@@ -154,6 +154,18 @@ describe('DocxDocument.destroy() — rejects in-flight worker requests', () => {
     expect(() => doc.destroy()).not.toThrow();
   });
 
+  it('hands a leased worker back once and never terminates it on a second destroy()', () => {
+    const { doc, worker } = makeDocument();
+    const release = vi.fn();
+    (doc as unknown as Record<string, unknown>)._workerLease = { worker, release };
+    doc.destroy();
+    doc.destroy();
+    // The pool may have leased the worker to another document by now.
+    expect(worker.terminated).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect((doc as unknown as Record<string, unknown>)._workerLease).toBeUndefined();
+  });
+
   it('terminates the owned worker when a partially initialized load rejects', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'http://localhost/' };
@@ -199,15 +211,17 @@ describe('DocxDocument.destroy() — rejects in-flight worker requests', () => {
     expect(SilentWorker.instances[0].terminated).toBe(true);
   });
 
-  it('terminates directly when construction fails before the factory owns an instance', async () => {
+  it('starts no worker when the WASM URL cannot be resolved', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'not a valid base URL' };
 
     await expect(
       DocxDocument.load(new ArrayBuffer(0), { wasmUrl: 'relative.wasm' }),
     ).rejects.toThrow();
-    expect(SilentWorker.instances).toHaveLength(1);
-    expect(SilentWorker.instances[0].terminated).toBe(true);
+    // The WASM URL names the worker's recycling pool (core
+    // recycling-pool.ts), so an unresolvable one fails before any worker
+    // starts: nothing is left to terminate.
+    expect(SilentWorker.instances).toHaveLength(0);
   });
 
   it('rejects invalid resource options before fetch or worker creation', async () => {

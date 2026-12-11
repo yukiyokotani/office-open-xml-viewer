@@ -1,4 +1,9 @@
 import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+} from '@silurus/ooxml-core/internal/worker-recycling';
+import {
   normalizeXlsxWorksheetPolicy,
   xlsxWorksheetPolicyForWasm,
   DEFAULT_XLSX_WORKSHEET_POLICY,
@@ -58,7 +63,7 @@ const worksheetPull = new WorksheetPullWorker(
   () => worksheetPolicy,
 );
 
-self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
+const handleMessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
   const req = e.data;
 
   if (isWorksheetPullCommand(req)) {
@@ -185,4 +190,28 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       // channel itself is unavailable. Never reject the async event handler.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next workbook of the
+// same kind (core recycling-pool.ts). The reset drops the workbook as a new
+// worker would have none, keeping only the instantiated module.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        await worksheetPull.reset();
+        worksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
+        worksheetLimitScale = 1;
+        host.disposeArchive();
+      },
+      post: (response) => (self.postMessage as (message: unknown) => void)(response),
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

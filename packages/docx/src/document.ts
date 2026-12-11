@@ -6,6 +6,7 @@ import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@siluru
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
 import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { renderWorkerPoolKey, workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
 import { documentVertAliasOpener } from './vert-feature-alias-load.js';
 import {
   bindMetafileFontDemand,
@@ -372,6 +373,22 @@ function sameLayoutView(
  * active view's (DocxDocument._commentAnchorRangesForView). */
 const COMMENT_ANCHOR_RANGES_BY_LAYOUT = new WeakMap<object, readonly CommentAnchorRange[]>();
 
+
+/** The parser WASM URL a DOCX worker is initialized with. Default: the asset
+ *  emitted next to this bundle; `wasmUrl` overrides it (CDN / self-hosted
+ *  copy). A relative URL resolves against the page's base URL, `<base href>`
+ *  included, because the worker's own location is not that base. */
+/** Module-scope parse-worker factory. A recycling pool keeps its factory for
+ *  as long as the pool lives; a closure created inside load() would keep that
+ *  first load's scope (and the document it built) reachable. */
+function createParseWorker(): Worker {
+  return new InlineWorker();
+}
+
+function docxWasmUrl(override: string | URL | undefined): string {
+  return new URL(override ?? wasmAssetUrl, realmBaseUrl()).href;
+}
+
 /** Identity-stable empties for the two anchor projections.
  *  `commentAnchorRanges()` is polled per draw and consumers cache on identity
  *  (`DocxScrollViewer._hasDisplayableComments`), so returning a fresh `[]` each
@@ -486,6 +503,10 @@ export class DocxDocument {
   private _chartEx: ChartExRenderer | undefined;
   private _tiff: import('@silurus/ooxml-core').TiffRenderer | undefined;
   private _worker: Worker;
+  /** Set when the worker came from a recycling pool; destroy() returns it. */
+  private _workerLease: WorkerLease<Worker> | undefined;
+  /** Set by destroy(): the worker may already serve another document. */
+  private _workerReleased = false;
   private _bridge: WorkerBridge<WorkerResponse | RenderWorkerResponse>;
   private readonly _rawParts: BoundedRawPartCache;
   /** Embedded `FontFace` objects this document registered into `document.fonts`
@@ -528,17 +549,20 @@ export class DocxDocument {
     this.getImage(path, mime);
 
   private constructor(
-    worker: Worker,
+    worker: Worker | WorkerLease<Worker>,
     mode: 'main' | 'worker',
     defaultCurrentDateMs: number,
     wasmUrlOverride?: string | URL,
     internalLimitScale = 1,
   ) {
     this._rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
-    this._worker = worker;
+    const lease = 'release' in worker ? worker : undefined;
+    this._workerLease = lease;
+    this._worker = lease ? lease.worker : worker as Worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
     this._bridge = new WorkerBridge<WorkerResponse | RenderWorkerResponse>(this._worker, {
+      ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       correlate: (res) =>
         'protocol' in res && res.protocol === PULL_SESSION_PROTOCOL
           ? res.requestId
@@ -568,12 +592,10 @@ export class DocxDocument {
         });
       },
     });
-    // Default: the parser WASM emitted next to this bundle. `wasmUrl` overrides
-    // it (CDN / self-hosted copy). A relative URL (a re-bundled asset or an
-    // override) resolves against the page's base URL, `<base href>` included,
-    // before it is posted to the worker, whose own location is not that base.
-    const wasmUrl = new URL(wasmUrlOverride ?? wasmAssetUrl, realmBaseUrl()).href;
-    this._bridge.post({ type: 'init', wasmUrl } satisfies WorkerRequest);
+    // A recycled worker was initialized with this same URL (it is part of the
+    // pool key) and keeps its instantiated module.
+    if (lease && !lease.fresh) return;
+    this._bridge.post({ type: 'init', wasmUrl: docxWasmUrl(wasmUrlOverride) } satisfies WorkerRequest);
   }
 
   static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<DocxDocument> {
@@ -635,11 +657,21 @@ export class DocxDocument {
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
     // main-mode bundles never pull in its (renderer-bearing) chunk.
-    const worker =
-      mode === 'worker'
-        ? (await import('./render-worker-host')).createRenderWorker()
-        : new InlineWorker();
+    // A destroyed document's worker of the same kind is reused when one waits
+    // idle (core recycling-pool.ts); otherwise a worker is started. The pool
+    // key carries the WASM URL the worker is initialized with.
+    // Resolved once: the pool key and the URL a fresh worker is initialized
+    // with must be the same string, even if the document base URL changes
+    // while the worker module loads.
+    const wasmUrl = docxWasmUrl(opts.wasmUrl);
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
+    const workerPool = mode === 'worker'
+      ? workerRecyclingPool(
+        renderWorkerPoolKey('docx', wasmUrl, rendererDescriptors),
+        (await import('./render-worker-host')).createRenderWorker,
+      )
+      : workerRecyclingPool(`docx:parse:${wasmUrl}`, createParseWorker);
+    const worker = await workerPool.acquire();
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     let doc: DocxDocument | undefined;
     let disposed = false;
@@ -649,7 +681,7 @@ export class DocxDocument {
       doc.destroy();
     };
     try {
-      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale);
+      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, wasmUrl, resourceOptions.policy.internalLimitScale);
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -1081,10 +1113,16 @@ export class DocxDocument {
       );
       metrics.checkpoint('model and layout ready');
       checkAbort();
+      // Only a completed load's worker may serve the next document.
+      worker.markLoaded();
       metrics.succeed({ pages: doc.pageCount });
       return doc;
     } catch (error) {
-      disposeRejectedLoad(worker, doc ? abortDocument : undefined);
+      // A load that failed or was aborted does not offer its worker for reuse
+      // (the lease was never marked loaded): whatever state it left ends with
+      // the worker.
+      worker.release(undefined);
+      disposeRejectedLoad(worker.worker, doc ? abortDocument : undefined);
       throw error;
     } finally {
       signal?.removeEventListener('abort', abortDocument);
@@ -1253,9 +1291,12 @@ export class DocxDocument {
   private _onWorkerLayoutPush(res: WorkerResponse | RenderWorkerResponse): void {
     if (this._fontResolverBridge?.accept(res)) return;
     if (respondToWorkerSvgDecodeRequest(
-      (message, transfer) => (
-        this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void
-      )(message, transfer),
+      (message, transfer) => {
+        // A decode that finishes after destroy() must not reach the worker's
+        // next owner; throwing makes the responder close the bitmap locally.
+        if (this._workerReleased) throw new Error('Worker released');
+        (this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
+      },
       res,
     )) return;
     if (!('forId' in res) || res.forId !== this._parseRequestId) return;
@@ -1625,7 +1666,20 @@ export class DocxDocument {
     this._parseRequestId = null;
     this._progressive = null;
     this._layoutViewGeneration++;
-    this._bridge.terminate();
+    // Rejects every pending request as terminate() does; the worker itself is
+    // handed back (or terminated) once the rest of the teardown has posted
+    // what it posts to it.
+    // Released through a local: a destroyed handle the caller keeps must not
+    // keep the lease, and through it the worker, reachable.
+    const workerLease = this._workerLease;
+    this._workerLease = undefined;
+    // A second destroy() finds no lease and must not terminate the worker,
+    // which the pool may have handed to another document meanwhile.
+    const workerAlreadyReleased = this._workerReleased;
+    this._workerReleased = true;
+    const nextRequestId = workerLease
+      ? this._bridge.release()
+      : (workerAlreadyReleased || this._bridge.terminate(), undefined);
     this._document = null;
     this._source = null;
     this._meta = null;
@@ -1677,6 +1731,7 @@ export class DocxDocument {
     bindMetafileFontFamilies(this._fetchImage, undefined);
     bindMetafileFontDemand(this._fetchImage, undefined);
     dropSvgImageCache(this._fetchImage);
+    workerLease?.release(nextRequestId);
   }
 
   /**

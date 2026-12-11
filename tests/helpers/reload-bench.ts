@@ -2,7 +2,10 @@
 //
 // A reload is `viewer.load(revision2)` on a viewer that already shows
 // revision 1 of the same document: the case of an agent that edits a file and
-// shows each revision. The benchmark changes nothing in the library. It
+// shows each revision. Each run times three loads on one viewer: revision 1
+// (cold), revision 2 (reload), then revision 1 again (reload-again, the first
+// reload that can reuse a worker a destroyed revision released). The
+// benchmark changes nothing in the library. It
 // records a Chrome trace of each load and attributes the V8 CPU samples of the
 // page thread and of the render worker to stages by the source file (or WASM
 // function) of the innermost classifiable frame. Image decoding that Chrome
@@ -32,9 +35,9 @@ export interface BenchInput {
   readonly v1: Uint8Array;
   readonly v2: Uint8Array;
   readonly edit: string;
-  /** The slide or sheet (0-based) both timed loads show: the edited one. */
+  /** The slide or sheet (0-based) every timed load shows: the edited one. */
   readonly unit: number;
-  /** XLSX: the edited cell, scrolled into view in both timed loads. */
+  /** XLSX: the edited cell, scrolled into view in every timed load. */
   readonly cell?: string;
   /** DOCX: revision 2 with the `skip`-th later candidate run edited instead,
    *  or undefined when there is none (a run may never render: a field
@@ -123,7 +126,7 @@ function orderedTargets(parts: Map<string, Buffer>, partName: string, element: R
 /** One small edit of the kind an agent makes: one run of text in the DOCX
  *  body, one run of text on a slide, or one literal number on a worksheet.
  *  The first slide or sheet with such content is edited; `unit` is its
- *  0-based index, which both timed loads then show (a viewer opens unit 0).
+ *  0-based index, which every timed load then shows (a viewer opens unit 0).
  *  The description gives ordinals only, never part names, which may be
  *  private. */
 export function editPackage(
@@ -643,7 +646,7 @@ function runCount(): number {
 }
 
 /** The page of revision 2 that shows the DOCX edit, found untimed with the
- *  viewer's search after a full layout, so both timed loads show it. */
+ *  viewer's search after a full layout, so every timed load shows it. */
 async function editedPage(
   page: Page, origin: string, entry: string, mode: 'main' | 'worker', fonts: boolean,
 ): Promise<number | undefined> {
@@ -729,8 +732,13 @@ export async function runReloadBench(
     unit = found;
   }
   const cell = input.cell;
-  const steps: Record<'cold' | 'reload', LoadTiming[]> = { cold: [], reload: [] };
-  const checkpoints: Record<'cold' | 'reload', Array<Record<string, number>>> = { cold: [], reload: [] };
+  // `reload-again` loads revision 1 over revision 2: the second reload is the
+  // first that can take a worker a destroyed revision released (core
+  // recycling-pool.ts), since a reload loads before it destroys.
+  const stepNames = ['cold', 'reload', 'reload-again'] as const;
+  type Step = typeof stepNames[number];
+  const steps: Record<Step, LoadTiming[]> = { cold: [], reload: [], 'reload-again': [] };
+  const checkpoints: Record<Step, Array<Record<string, number>>> = { cold: [], reload: [], 'reload-again': [] };
   for (let run = 0; run < runs; run++) {
     await page.goto(`${origin}/reload-bench-probe.html`);
     await page.evaluate(async ({ format, mode, fonts, entry, progressive, markers, unit, cell }) => {
@@ -795,16 +803,21 @@ export async function runReloadBench(
         return elapsed;
       };
     }, { format, mode, fonts, entry, progressive, markers: [START_MARKER, END_MARKER], unit, cell });
-    for (const step of ['cold', 'reload'] as const) {
-      if (step === 'reload' && settle) await page.evaluate(() => (window as any).benchSettled);
-      const url = `/generated/reload-${step === 'cold' ? 'v1' : 'v2'}.${format}`;
+    for (const step of stepNames) {
+      if (step !== 'cold' && settle) {
+        await page.evaluate(() => (window as any).benchSettled);
+        await page.evaluate(() => {
+          (window as any).benchSettled = new Promise<void>((done) => { (window as any).benchLayoutComplete = done; });
+        });
+      }
+      const url = `/generated/reload-${step === 'reload' ? 'v2' : 'v1'}.${format}`;
       steps[step].push(await tracedStep(browser, page, () =>
         page.evaluate((u) => (window as any).benchLoad(u), url), entry === '/src/index.ts'));
       checkpoints[step].push(await page.evaluate(() => (window as any).benchCheckpoints()));
     }
     await page.evaluate(() => (window as any).benchViewer.destroy());
   }
-  for (const step of ['cold', 'reload'] as const) {
+  for (const step of stepNames) {
     const timings = steps[step];
     const names = [...new Set(checkpoints[step].flatMap((c) => Object.keys(c)))];
     const phases = Object.fromEntries(names.map((n) => [n, median(checkpoints[step].map((c) => c[n] ?? 0))]));

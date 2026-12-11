@@ -353,6 +353,25 @@ describe('DOCX render worker with a model source', () => {
     expect(workerMocks.releaseFaces).toHaveBeenCalledWith([staleFace]);
   });
 
+  it.each(['recycle', 'layout failure'])('releases both registrations of a shared sentinel on %s', async (ending) => {
+    const { dispatch, posts } = await loadWorker();
+    const face = {} as FontFace;
+    workerMocks.sentinels.mockReturnValue([face]);
+    const served = vi.spyOn(await import('./served-face-lines.js'), 'prepareServedFaceLines')
+      .mockResolvedValueOnce({ faces: [face], faceLines: new Map(), familyLines: new Map() });
+    try {
+      if (ending === 'layout failure') workerMocks.createServices.mockImplementationOnce(() => { throw new Error('layout failed'); });
+      workerMocks.opens.push(async () => modelSource().opened);
+      await dispatch({ data: parseRequest(30) } as MessageEvent);
+      expect(posted(posts, ending === 'recycle' ? 'parsedMeta' : 'error', 30)).toHaveLength(1);
+      await dispatch({ data: { protocol: 'ooxml-worker-recycle', kind: 'recycle', recycleId: 1 } } as MessageEvent);
+      const releases = workerMocks.releaseFaces.mock.calls.filter(([faces]) => faces.includes(face));
+      expect(releases).toHaveLength(2);
+    } finally {
+      served.mockRestore();
+    }
+  });
+
   it('releases request fonts and closes the source when pagination fails', async () => {
     const { dispatch, posts } = await loadWorker();
     const face = {} as FontFace;

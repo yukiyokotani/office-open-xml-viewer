@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OoxmlResourceUsageSnapshot, WorkerLike } from '@silurus/ooxml-core';
+import { resetWorkerRecycling } from '@silurus/ooxml-core/internal/worker-recycling';
 import { DocxDocument } from './document';
 
 class SilentWorker implements WorkerLike {
@@ -23,6 +24,9 @@ const originals = {
 };
 
 afterEach(() => {
+  // A destroyed document offers its silent worker for reuse; the next case
+  // must start its own (core recycling-pool.ts).
+  resetWorkerRecycling();
   vi.useRealTimers();
   vi.restoreAllMocks();
   globals.Worker = originals.Worker;

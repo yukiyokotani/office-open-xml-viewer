@@ -1,3 +1,4 @@
+import { createDocxCompatProfileKey, type DocxCompatProfile } from './compat-profile.js';
 import type { FootnoteNumberingFeedback } from './note-reference-ownership.js';
 import { attachNoteOverflowPolicy, noteOverflowPolicyOf, attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import type { LayoutServices } from './types.js';
@@ -94,6 +95,7 @@ const vertAliasSessions = new WeakMap<LayoutServicesRuntimeOwner, VertAliasSessi
  * DocumentLayout; field-acquisition service views inherit the same private
  * handle through createLayoutServicesRuntimeView. */
 export interface ParagraphAcquisitionRuntimeCache {
+  compatProfileKey(profile: DocxCompatProfile): number;
   objectIdentity(value: object): number;
   /** Session-scoped ordinal that stands for one exact service fingerprint
    * string inside acquisition keys (equal ordinals iff equal strings). */
@@ -151,6 +153,7 @@ function createParagraphAcquisitionRuntimeCache(workBudget: PaginationWorkBudget
   let nextIdentity = 1;
 
   return Object.freeze({
+    compatProfileKey: createDocxCompatProfileKey(),
     objectIdentity(value: object): number {
       let retained = identities.get(value);
       if (retained === undefined) {

@@ -245,15 +245,17 @@ describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
     expect(SilentWorker.instances[0].terminated).toBe(true);
   });
 
-  it('terminates directly when construction fails before the factory owns an instance', async () => {
+  it('starts no worker when the WASM URL cannot be resolved', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'not a valid base URL' };
 
     await expect(
       XlsxWorkbook.load(new ArrayBuffer(0), { wasmUrl: 'relative.wasm' }),
     ).rejects.toThrow();
-    expect(SilentWorker.instances).toHaveLength(1);
-    expect(SilentWorker.instances[0].terminated).toBe(true);
+    // The WASM URL names the worker's recycling pool (core
+    // recycling-pool.ts), so an unresolvable one fails before any worker
+    // starts: nothing is left to terminate.
+    expect(SilentWorker.instances).toHaveLength(0);
   });
 
   it('rejects invalid resource options before fetch or worker creation', async () => {

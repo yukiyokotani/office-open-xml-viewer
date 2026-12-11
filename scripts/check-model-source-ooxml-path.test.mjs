@@ -84,3 +84,15 @@ test('DOCX admits only the presence probe in place of the office-face barrier', 
   assert.throws(() => auditAwaitCase(file, 'load', previous, twice), /OOXML awaits changed/);
   assert.throws(() => auditAwaitCase('sample.ts', 'load', previous, changed), /OOXML awaits changed/);
 });
+
+test('browser loads admit one worker-pool barrier after the worker host import', () => {
+  const file = 'packages/xlsx/src/workbook.ts';
+  const previous = 'async function load() { await resolve(); const w = mode ? (await import("./h")).create() : make(); await parse(); }';
+  const changed = 'async function load() { await resolve(); const p = mode ? pool((await import("./h")).create) : pool(make); const w = await workerPool.acquire(); await parse(); }';
+  assert.equal(auditAwaitCase(file, 'load', previous, changed), 3);
+  const moved = 'async function load() { const w = await workerPool.acquire(); await resolve(); const p = mode ? pool((await import("./h")).create) : pool(make); await parse(); }';
+  assert.throws(() => auditAwaitCase(file, 'load', previous, moved), /OOXML awaits changed/);
+  const twice = 'async function load() { await resolve(); const p = mode ? pool((await import("./h")).create) : pool(make); const w = await workerPool.acquire(); await workerPool.acquire(); await parse(); }';
+  assert.throws(() => auditAwaitCase(file, 'load', previous, twice), /OOXML awaits changed/);
+  assert.throws(() => auditAwaitCase('packages/node/src/xlsx.ts', 'load', previous, changed), /OOXML awaits changed/);
+});

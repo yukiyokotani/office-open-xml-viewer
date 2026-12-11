@@ -1,3 +1,7 @@
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity, markRealmNotRecyclable } from '@silurus/ooxml-core/internal/worker-recycling';
 import { loadFontDemandCollector } from './font-demand-collector.js';
 import { type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
@@ -137,6 +141,10 @@ let rawParts = BoundedRawPartCache.forPackage();
 // that are also reached by optional renderers. Awaiting the module preserves ESM
 // initialization order before any text metrics use those shared unit constants.
 const rendererModule = import('./renderer');
+// These imports start once per worker realm and their settled promises are
+// reused by every later document, so a failed import would outlive its
+// document in a recycled worker: such a realm is not reused.
+for (const pending of [rendererModule]) pending.catch(() => markRealmNotRecyclable());
 
 function reservePresentationParse(): void {
   if (presentationState !== 'empty') {
@@ -208,7 +216,15 @@ function getFontBytes(path: string): Promise<Uint8Array> {
   });
 }
 
-async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'parse' }>) {
+/**
+ * Drop the current presentation: what a parse does before it opens its file,
+ * and what a recycle does (core recycling-pool.ts) before the worker waits
+ * for its next owner. It leaves the archive to the next open, and the
+ * lifecycle state to its caller.
+ */
+async function dropPresentation(): Promise<void> {
+  // Invalidate suspended preflight before teardown itself can yield.
+  generation += 1;
   releaseOfficeFonts();
   unregisterEmbeddedFonts(embeddedFontFaces);
   embeddedFontFaces = [];
@@ -217,7 +233,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   fontResolverClient.reset();
   progressivePreflightGate.reset();
   await slidePull.reset();
-  slideLimitScale = request.resourcePolicy.internalLimitScale;
+  progressivePreflightGate.reset();
   slides?.clear();
   slides = null;
   preflight = null;
@@ -225,24 +241,37 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   presentationPartFailures = [];
   availableSlideCount = 0;
   wakeSlideAvailabilityWaiters();
-  generation += 1;
   nextOperationId = 1;
   rawParts.clear();
-  rawParts = BoundedRawPartCache.forPackage(request.resourcePolicy.internalLimitScale);
   dropDecodedBitmapCache(getImage);
   dropSvgImageCache(getImage);
   fontsLoaded = Promise.resolve();
   embeddedFontAliases = new Map();
   embeddedFontAuthoredFamilies = new Map();
   resourceUsage = undefined;
+}
+
+async function openPresentation(
+  request: Extract<RenderWorkerRequest, { kind: 'parse' }>,
+  assertCurrent: () => void,
+) {
+  if (!request.source) {
+    await host.ensureReady();
+    assertCurrent();
+  }
+  slideLimitScale = request.resourcePolicy.internalLimitScale;
+  rawParts = BoundedRawPartCache.forPackage(request.resourcePolicy.internalLimitScale);
   // Descriptors crossed the realm boundary: validate them as strictly as the
   // factories did (TypeError / font-source-limit reject the parse).
   const sources: readonly FontSourceDescriptor[] = request.fonts === undefined ? [] : assertFontSourceDescriptors(request.fonts);
-  renderers = await loadWorkerRenderers(request.renderers);
+  const loadedRenderers = await loadWorkerRenderers(request.renderers);
+  assertCurrent();
+  renderers = loadedRenderers;
 
   const bootstrap = await slidePull.run(() => executeArchiveFromNew(
-    request,
+    request, assertCurrent,
   ));
+  assertCurrent();
   // Load-time resources belong to the parse failure channel. Complete embedded
   // extraction before preflight/publication, including a zero-slide deck, so a
   // rejected font read cannot outlive parse cleanup or publish a ready result.
@@ -250,6 +279,12 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   const collectorLoad = loadFontDemandCollector(sources.length > 0, request.regionalFormat);
   void collectorLoad.catch(() => undefined);
   const embedded = await loadEmbeddedFonts(bootstrap.embeddedFonts, getFontBytes, slideLimitScale);
+  try {
+    assertCurrent();
+  } catch (error) {
+    unregisterEmbeddedFonts(embedded.faces);
+    throw error;
+  }
   embeddedFontFaces = embedded.faces;
   embeddedFontAliases = embedded.aliases;
   embeddedFontAuthoredFamilies = embedded.authoredFamilies;
@@ -259,7 +294,9 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   // alone, as in main mode. Registering an optional renderer does not widen it:
   // math runs and region maps yield 'all', chart labels are collected from the
   // chart model (core chart-paint-texts.ts), and TIFF decoding draws no text.
-  preflightBuilder = new PresentationPreflightBuilder(bootstrap, { internalLimitScale: slideLimitScale, cjkFallback, collectFontDemand: await collectorLoad });
+  const collectFontDemand = await collectorLoad;
+  assertCurrent();
+  preflightBuilder = new PresentationPreflightBuilder(bootstrap, { internalLimitScale: slideLimitScale, cjkFallback, collectFontDemand });
   slides = new PptxSlideRepository({
     slideCount: bootstrap.slideCount,
     maxCachedSlides: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDES, slideLimitScale),
@@ -275,16 +312,21 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   if (request.progressiveLayout) {
     const ensureFonts = async (): Promise<void> => {
       if (!session) return;
-      await session.ensure(await installed.exclude(pptxFontDemand(
+      const demand = await installed.exclude(pptxFontDemand(
         preflightBuilder!.currentFontPreloadNames,
         preflightBuilder!.currentFontPreloadFacts,
         preflightBuilder!.currentFontPreloadDemandDelta,
         embedded.aliases,
-      )));
+      ));
+      assertCurrent();
+      await session.ensure(demand);
+      assertCurrent();
     };
     for (let index = 0; index < bootstrap.slideCount; index += 1) {
       await slides.withSlide(index, () => undefined);
+      assertCurrent();
       await ensureFonts();
+      assertCurrent();
       availableSlideCount = index + 1;
       const slide = preflightBuilder.latestSlide;
       if (!slide) throw new Error(`PPTX progressive preflight lost slide ${index}`);
@@ -303,6 +345,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
         usage: resourceUsage,
       });
       await hostAcknowledgement;
+      assertCurrent();
     }
     preflight = preflightBuilder.finish();
     presentationPartFailures = preflightBuilder.partFailures;
@@ -311,6 +354,7 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   } else {
     for (let index = 0; index < bootstrap.slideCount; index += 1) {
       await slides.withSlide(index, () => undefined);
+      assertCurrent();
     }
     preflight = preflightBuilder.finish();
     presentationPartFailures = preflightBuilder.partFailures;
@@ -319,14 +363,18 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
     wakeSlideAvailabilityWaiters();
     fontsLoaded = (async () => {
       if (!session) return embedded.faces;
-      await session.ensure(await installed.exclude(pptxFontDemand(
+      const demand = await installed.exclude(pptxFontDemand(
         preflight.fontPreloadNames, preflight.fontPreloadFacts, preflight.fontPreloadDemand, embedded.aliases,
-      )));
+      ));
+      assertCurrent();
+      await session.ensure(demand);
+      assertCurrent();
       return embedded.faces;
     })();
   }
   // Font-source subsets started by ordinary preflight must also settle before ready.
   await fontsLoaded;
+  assertCurrent();
   return preflight;
 }
 
@@ -348,17 +396,20 @@ async function waitForSlideAvailability(slideIndex: number): Promise<void> {
 
 function executeArchiveFromNew(
   request: Extract<RenderWorkerRequest, { kind: 'parse' }>,
+  assertCurrent: () => void,
 ): PresentationBootstrap | Promise<PresentationBootstrap> {
   if (request.source) {
     const descriptor = request.source;
     return (async () => {
       if (!request.sourceOwnerUrl) throw new TypeError('PPTX source owner URL is missing');
       const { WorkerPresentationSourceOwner } = await import(/* @vite-ignore */ request.sourceOwnerUrl) as typeof import('./internal/worker-presentation-source.js');
+      assertCurrent();
       source = new WorkerPresentationSourceOwner(host);
       sourceTableRowHeightRule = request.tableRowHeightRule;
       await source.openModelSource(new Uint8Array(request.buffer), descriptor, request.sourceTransfer, {
         resourcePolicy: request.resourcePolicy,
       });
+      assertCurrent();
       return JSON.parse(new TextDecoder().decode(
         source.execute((archive) => archive.presentation_bootstrap()),
       )) as PresentationBootstrap;
@@ -374,7 +425,7 @@ function executeArchiveFromNew(
   });
 }
 
-self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
+const handleMessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
   const request = event.data;
   if (isWorkerSvgDecodeResponse(request)) {
     svgDecodeClient.accept(request);
@@ -390,15 +441,19 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     return;
   }
 
-  let ownsParseReservation = false;
+  let parseGeneration: number | undefined;
   try {
     if (request.kind === 'parse') {
       reservePresentationParse();
-      ownsParseReservation = true;
-    }
-    if (request.kind === 'parse' ? !request.source : !source) await host.ensureReady();
-    if (request.kind === 'parse') {
-      const compact = await openPresentation(request);
+      const dropping = dropPresentation();
+      parseGeneration = generation;
+      const assertCurrent = (): void => {
+        if (generation !== parseGeneration) throw new Error('PPTX presentation was dropped');
+      };
+      await dropping;
+      assertCurrent();
+      const compact = await openPresentation(request, assertCurrent);
+      assertCurrent();
       post({
         kind: 'presentationReady',
         id: request.id,
@@ -410,6 +465,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       return;
     }
 
+    if (!source) await host.ensureReady();
     if ('slideIndex' in request) await waitForSlideAvailability(request.slideIndex);
 
     const compact = requirePreflight();
@@ -584,12 +640,10 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       post({ kind: 'markdownRendered', id: request.id, markdown });
     }
   } catch (error) {
-    if (ownsParseReservation) {
+    if (parseGeneration === generation) {
       presentationState = 'failed';
       wakeSlideAvailabilityWaiters();
       try { source?.closeModelSource(); } catch {}
-    }
-    if (ownsParseReservation) {
       releaseOfficeFonts();
       unregisterEmbeddedFonts(embeddedFontFaces);
       embeddedFontFaces = [];
@@ -611,4 +665,44 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       // The worker response channel is unavailable; local cleanup already ran.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next presentation
+// (core recycling-pool.ts). The worker owns one presentation parse at a time:
+// the reset fails what still runs for the old one ('failed' ends availability
+// waits), drops it, and leaves the worker 'empty' for the next parse.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        // The renderer imports started with the realm; a pending one could
+        // still fail after the next owner took the worker. Settle them first
+        // (the pool's deadline bounds a stalled import), so a failure has
+        // vetoed reuse before this answer.
+        await Promise.allSettled([rendererModule]);
+        // Rejects SVG decodes the old document still awaits; a late reply
+        // finds no waiter and its bitmap is closed (decode ids never repeat).
+        svgDecodeClient.dispose();
+        // Rendering binds this document's font session to the module-level
+        // image getter; the next owner must not inherit it.
+        bindMetafileFontFamilies(getImage, undefined);
+        bindMetafileFontDemand(getImage, undefined);
+        presentationState = 'failed';
+        await dropPresentation();
+        source?.closeModelSource();
+        source = undefined;
+        host.run(() => host.disposeArchive());
+        slideLimitScale = 1;
+        presentationState = 'empty';
+      },
+      post: rawPost,
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

@@ -47,7 +47,7 @@ export type { WorksheetWireChunk } from './worksheet-pull-codec.js';
 
 /** Format-owned XLSX driver composed with core's shared pull state machine. */
 export class WorksheetPullWorker {
-  readonly coordinator = new PullSessionHostCoordinator();
+  private coordinatorGeneration = new PullSessionHostCoordinator();
   private readonly sessions = new Map<number, {
     host: PullSessionHost<ArrayBuffer, number>;
     identity: PullSessionIdentity<number>;
@@ -77,6 +77,10 @@ export class WorksheetPullWorker {
     private readonly worksheetPolicy: () => NormalizedXlsxWorksheetPolicy =
       () => DEFAULT_XLSX_WORKSHEET_POLICY,
   ) {}
+
+  get coordinator(): PullSessionHostCoordinator {
+    return this.coordinatorGeneration;
+  }
 
   /** Register synchronously before a worker handler's first await. */
   reserveOpen(identity: PullSessionIdentity<number>): void {
@@ -409,6 +413,8 @@ export class WorksheetPullWorker {
     await this.operationTail;
     this.pendingOpens.clear();
     this.resourceFailure = undefined;
+    // A fatal pull poisons its coordinator for the lifetime of one workbook.
+    this.coordinatorGeneration = new PullSessionHostCoordinator();
   }
 
   private requireArchive(): WorksheetCursorArchive {
