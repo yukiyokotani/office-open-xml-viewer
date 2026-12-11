@@ -276,6 +276,8 @@ export interface RenderContext {
    *  the faces of the painting canvas's document at render time, so they are
    *  kept for one render only. Created by renderSlide, or on first use. */
   lineFaces?: RenderLineFaces;
+  /** Canvas fonts built for this render (buildFont). Created on first use. */
+  fontStrings?: Map<string, string>;
   /** Theme hyperlink colour as a 6-char hex (no leading #), or null. */
   themeHlinkColor?: string | null;
   /**
@@ -1508,6 +1510,15 @@ function applyTextRunReflection(
   liveCtx.restore();
 }
 
+const FONT_STRING_LIMIT = 4096;
+
+/**
+ * The Canvas font of a run (composeFont), kept for one render. A run's text
+ * enters the font only through the scripts it holds and whether a
+ * script-scoped served substitute covers it, so runs that agree on those share
+ * one entry: a paragraph of many short runs builds each distinct stack once,
+ * not once per run (stacked-text.test.ts, 80,000 one-mark runs).
+ */
 export function buildFont(
   bold: boolean,
   italic: boolean,
@@ -1515,6 +1526,37 @@ export function buildFont(
   family: string,
   rc: RenderContext,
   text = '',
+  fontData?: PptxTextFontData,
+): string {
+  const substitute = rc.fontSources?.substitutions.get(
+    fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)),
+  );
+  // A derived context (`{ ...rc, cjkFallback }`) shares this map, so the
+  // scalar context fields composeFont reads join the key.
+  const key = [
+    rc.cjkFallback ?? '', rc.themeMajorFont ?? '', rc.themeMinorFont ?? '',
+    bold ? 1 : 0, italic ? 1 : 0, sizePx, family,
+    fontData?.charset ?? '', fontData?.pitchFamily ?? '', fontData?.panose ?? '',
+    containsCjkScript(text) ? 1 : 0, containsArabicFallbackText(text) ? 1 : 0,
+    fallbackScriptsOf(text).join(','),
+    substitute && substituteEntryCoversText(substitute, text, 'any') ? 1 : 0,
+  ].join('\0');
+  rc.fontStrings ??= new Map();
+  const cached = rc.fontStrings.get(key);
+  if (cached !== undefined) return cached;
+  const font = composeFont(bold, italic, sizePx, family, rc, text, fontData);
+  if (rc.fontStrings.size >= FONT_STRING_LIMIT) rc.fontStrings.clear();
+  rc.fontStrings.set(key, font);
+  return font;
+}
+
+function composeFont(
+  bold: boolean,
+  italic: boolean,
+  sizePx: number,
+  family: string,
+  rc: RenderContext,
+  text: string,
   fontData?: PptxTextFontData,
 ): string {
   const style  = italic ? 'italic ' : '';

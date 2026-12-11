@@ -372,3 +372,31 @@ it('keeps Arabic substitutes ahead of the configured CJK fallback', () => {
   expect(stack.indexOf('Noto Naskh Arabic')).toBeLessThan(stack.indexOf('Noto Sans SC'));
   expect(stack).toContain('"Noto Sans SC", "Noto Sans TC"');
 });
+
+describe('buildFont — fonts kept for one render', () => {
+  it('builds the same font as a fresh render for every text, script and derived context', () => {
+    const base = { themeMajorFont: 'Meiryo', themeMinorFont: 'Calibri', dpr: 1, cjkFallback: 'jp' as const,
+      fontSources: { substitutions: LOADED_OFFICE_SUBSTITUTIONS, families: new Map<string, string>() } };
+    const shared = { ...base };
+    const cases: [boolean, string, string, ({ charset?: string; pitchFamily?: string } | undefined)][] = [
+      [false, '+mn-lt', 'abc', undefined],
+      [false, '+mn-lt', '漢字', undefined],
+      [true, '+mn-lt', 'abc', undefined],
+      [false, 'Calibri', 'ال', ARABIC],
+      [false, 'Calibri', 'abc', ROMAN],
+      [false, 'Cambria Math', 'А', undefined],
+      [false, 'sans-serif', '漢', undefined],
+    ];
+    for (const [bold, family, text, data] of cases) {
+      const fresh = buildFont(bold, false, 20, family, { ...base }, text, data);
+      expect(buildFont(bold, false, 20, family, shared, text, data)).toBe(fresh);
+      expect(buildFont(bold, false, 20, family, shared, text, data)).toBe(fresh);
+    }
+    // A derived context shares the map of its parent (renderer `{ ...rc, cjkFallback }`).
+    const derived = { ...shared, cjkFallback: 'kr' as const };
+    expect(buildFont(false, false, 20, '+mn-lt', derived, '漢字'))
+      .toBe(buildFont(false, false, 20, '+mn-lt', { ...base, cjkFallback: 'kr' as const }, '漢字'));
+    expect(buildFont(false, false, 20, '+mn-lt', derived, '漢字'))
+      .not.toBe(buildFont(false, false, 20, '+mn-lt', shared, '漢字'));
+  });
+});
