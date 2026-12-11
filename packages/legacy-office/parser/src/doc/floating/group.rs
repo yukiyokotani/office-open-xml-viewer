@@ -262,14 +262,27 @@ fn header<'a>(shape: Record<'a>, budget: &mut usize) -> Result<Header<'a>, Strin
 /// Classify a group shape's own properties. Groups have no geometry or
 /// paint; only identification, editing, placement and zero relative-size
 /// properties are accepted.
-/// Returns the group's own stored rotation in degrees.
-fn group_properties(shape: Record<'_>, budget: &mut usize) -> Result<f64, String> {
+/// Returns the group's own stored rotation in degrees and, for an anchored
+/// (`top_level`) group, its authored wrap contour (MS-ODRAW 2.3.4.7
+/// pWrapPolygonVertices), which the caller projects for tight and through
+/// wrapping. A nested group does not wrap text, so its contour stays
+/// rejected.
+fn group_properties<'a>(
+    shape: Record<'a>,
+    top_level: bool,
+    budget: &mut usize,
+) -> Result<(f64, Option<&'a [u8]>), String> {
     let mut rotation = 0.0;
-    let mut visit = |property: properties::Property<'_>| -> Result<(), String> {
+    let mut contour = None;
+    let mut visit = |property: properties::Property<'a>| -> Result<(), String> {
         let id = property.opid & 0x3fff;
         let value = property.value;
         match id {
             0x380 | 0x381 | 0x3a9 if property.complex.is_some() => Ok(()),
+            0x383 if top_level && property.complex.is_some() => {
+                contour = property.complex;
+                Ok(())
+            }
             0x4 => {
                 rotation = f64::from(value as i32) / 65536.0;
                 Ok(())
@@ -293,7 +306,7 @@ fn group_properties(shape: Record<'_>, budget: &mut usize) -> Result<f64, String
             _ => {}
         }
     }
-    Ok(rotation)
+    Ok((rotation, contour))
 }
 
 /// FSP flags of a group shape: fGroup, optionally fChild when nested, and
@@ -337,7 +350,7 @@ impl Store<'_> {
             // MS-ODRAW 2.3.4.44 fHidden, as for single drawings.
             return Ok(None);
         }
-        let stored = group_properties(head.record, &mut self.budget)?;
+        let (stored, contour) = group_properties(head.record, true, &mut self.budget)?;
         let [left, top, right, bottom] = anchor.rect.map(i64::from);
         let extent = [(right - left) * 635, (bottom - top) * 635];
         if extent.iter().any(|value| *value <= 0) {
@@ -390,10 +403,32 @@ impl Store<'_> {
                 .chain(members.iter().map(|member| member.spid)),
             context.line_connector,
         )?;
+        // An authored contour shapes tight and through wrapping as for a
+        // picture (MS-ODRAW 2.3.4.8). A group has no geoLeft..geoBottom, so
+        // the default 0..21600 space spans its frame. A turned group or a
+        // contour this reader does not decode stays rejected, as before.
+        let wrap_polygon = match contour {
+            Some(contour) if matches!(anchor.wrapping, 4 | 5) => {
+                let polygon = (rotation == 0.0)
+                    .then(|| {
+                        super::ContourOptions {
+                            vertices: Some(contour),
+                            space: [None; 4],
+                        }
+                        .polygon(&mut self.budget)
+                    })
+                    .transpose()?
+                    .flatten();
+                Some(polygon.ok_or_else(|| {
+                    unsupported("Word drawing group wrap contour is not supported")
+                })?)
+            }
+            _ => None,
+        };
         if members.is_empty() {
             return Ok(None);
         }
-        self.finish(
+        let mut drawing = self.finish(
             anchor,
             &head.placement,
             order,
@@ -401,8 +436,9 @@ impl Store<'_> {
             0,
             align,
             Content::Group(members),
-        )
-        .map(Some)
+        )?;
+        drawing.wrap_polygon = wrap_polygon;
+        Ok(Some(drawing))
     }
 
     fn group_members(
@@ -442,7 +478,7 @@ impl Store<'_> {
                     }
                     context.nested_solver |= head.nested_solver;
                     context.group_ids.push(head.spid);
-                    let stored = group_properties(head.record, &mut self.budget)?;
+                    let (stored, _) = group_properties(head.record, false, &mut self.budget)?;
                     let flip = [head.flags & 0x40 != 0, head.flags & 0x80 != 0];
                     // The group is a shape of its parent's coordinate system:
                     // its rotated bounds are exchanged there, before the
@@ -737,12 +773,13 @@ mod tests {
 
     #[test]
     fn group_properties_report_rotation_and_reject_geometry_and_paint() {
-        let table = |properties: &[(u16, u32)]| {
+        let table = |properties: &[(u16, u32)], complex: &[u8]| {
             let mut body = Vec::new();
             for (key, value) in properties {
                 body.extend(key.to_le_bytes());
                 body.extend(value.to_le_bytes());
             }
+            body.extend(complex);
             let fopt = [
                 ((properties.len() as u16) << 4 | 3)
                     .to_le_bytes()
@@ -761,10 +798,10 @@ mod tests {
             .concat()
         };
         let check = |properties: &[(u16, u32)]| {
-            let bytes = table(properties);
+            let bytes = table(properties, &[]);
             let (record, _) =
                 crate::officeart::record_with_end(&bytes, 0, &mut 100, "test").unwrap();
-            group_properties(record, &mut 100)
+            group_properties(record, true, &mut 100).map(|(rotation, _)| rotation)
         };
         assert!(check(&[(0x4, 0), (0x3bf, 0x220000), (0x390, 1), (0x7c4, 0)]).is_ok());
         assert_eq!(check(&[(0x4, 0x5a_0000)]), Ok(90.0));
@@ -772,6 +809,22 @@ mod tests {
         for property in [(0x181, 0), (0x145, 0), (0x7c1, 5), (0x53f, 0x10001)] {
             assert!(check(&[property]).is_err(), "{property:x?}");
         }
+        // An anchored group reports its authored wrap contour; a nested
+        // group, which wraps no text, keeps rejecting it, as does a
+        // contour without complex data.
+        let contour = [3u16, 3, 8]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .chain([0u8; 24])
+            .collect::<Vec<_>>();
+        let bytes = table(&[(0xc383, contour.len() as u32)], &contour);
+        let (record, _) = crate::officeart::record_with_end(&bytes, 0, &mut 100, "test").unwrap();
+        assert_eq!(
+            group_properties(record, true, &mut 100).unwrap().1,
+            Some(&contour[..])
+        );
+        assert!(group_properties(record, false, &mut 100).is_err());
+        assert!(check(&[(0x383, 0)]).is_err());
     }
 
     #[test]
