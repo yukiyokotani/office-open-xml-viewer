@@ -131,8 +131,10 @@ impl<'a> Store<'a> {
         self.parts[1].anchors = anchors;
         self.read_group()?;
         if let Some(container) = self.header_container {
+            let referenced = referenced_ids(&self.parts[1].anchors);
             self.parts[1].shapes = container_shapes(
                 container,
+                &referenced,
                 &mut self.budget,
                 &mut self.parts[1].nested_solver,
             )?;
@@ -209,8 +211,13 @@ impl<'a> Store<'a> {
             }
             seen[usize::from(label)] = true;
             if label == Part::Main.label() {
-                self.parts[0].shapes =
-                    container_shapes(drawing, &mut self.budget, &mut self.parts[0].nested_solver)?;
+                let referenced = referenced_ids(&self.parts[0].anchors);
+                self.parts[0].shapes = container_shapes(
+                    drawing,
+                    &referenced,
+                    &mut self.budget,
+                    &mut self.parts[0].nested_solver,
+                )?;
                 self.parts[0].container = Some(drawing);
             } else {
                 // Never leak header drawings into the body; they are
@@ -239,7 +246,11 @@ impl<'a> Store<'a> {
             let binding = drawing.acquired_ids.entry(id).or_insert(Some(owner));
             if !local_ids.insert(id)
                 || *binding != Some(owner)
-                || (id != owner && drawing.shapes.contains_key(&id))
+                || (id != owner
+                    && drawing
+                        .shapes
+                        .get(&id)
+                        .is_some_and(|shape| shape.0.is_some()))
             {
                 *binding = None;
                 drawing.ambiguous_ids = true;
@@ -354,7 +365,7 @@ impl<'a> Store<'a> {
             self.omitted = true;
             return Ok(None);
         };
-        if anchor_index != index {
+        if anchor_index.is_some_and(|anchor_index| anchor_index != index) {
             return Err(unsupported("Word shape/anchor index mismatch"));
         }
         if shape.kind == 0xf003 {
@@ -742,20 +753,30 @@ fn records<'a>(bytes: &'a [u8], budget: &mut usize) -> Result<Vec<Record<'a>>, S
     Ok(result)
 }
 
-/// A registered shape: (anchor index, [package order, document order],
-/// shape or group container).
-/// Anchor index, document order among top-level shapes and groups, and the
-/// shape container.
-type ContainerShape<'a> = (usize, u32, Record<'a>);
+/// A registered shape: its OfficeArtClientAnchor index, if it has one
+/// ([MS-ODRAW] 2.2.14 makes the record optional), document order among
+/// top-level shapes and groups, and the shape container.
+type ContainerShape<'a> = (Option<usize>, u32, Record<'a>);
+
+/// The shape identifiers a part's Spas name (MS-DOC 2.9.253 lid).
+fn referenced_ids(anchors: &[Anchor]) -> std::collections::BTreeSet<u32> {
+    anchors.iter().map(|anchor| anchor.shape_id).collect()
+}
 
 /// The anchored shapes and groups of one OfficeArtDgContainer's patriarch.
 /// Groups are kept whole: their members use the group coordinate space.
 fn container_shapes<'a>(
     drawing: Record<'a>,
+    referenced: &std::collections::BTreeSet<u32>,
     budget: &mut usize,
     nested_solver: &mut bool,
 ) -> Result<BTreeMap<u32, ContainerShape<'a>>, String> {
-    let mut shapes = BTreeMap::new();
+    let mut shapes: BTreeMap<u32, ContainerShape<'a>> = BTreeMap::new();
+    // Document order among anchored shapes, as before anchorless shapes were
+    // registered: a shape without a client anchor takes the order of the
+    // anchored shape before it, so an existing drawing's fallback z-order is
+    // unchanged.
+    let mut anchored = 0u32;
     for child in records(drawing.payload, budget)? {
         if child.kind != 0xf003 {
             continue;
@@ -789,10 +810,14 @@ fn container_shapes<'a>(
             let shape = entry;
             let mut id = None;
             let mut anchor_index = None;
+            let mut patriarch = false;
             for property in records(header.payload, budget)? {
                 match property.kind {
                     0xf00a if property.payload.len() == 8 => {
                         id = Some(u32_at(property.payload, 0)?);
+                        // MS-ODRAW 2.2.40 fPatriarch: the drawing's root group,
+                        // which no FSPA anchors.
+                        patriarch = u32_at(property.payload, 4)? & 0x4 != 0;
                     }
                     0xf010 if property.payload.len() == 4 => {
                         anchor_index = usize::try_from(u32_at(property.payload, 0)? as i32).ok();
@@ -800,15 +825,34 @@ fn container_shapes<'a>(
                     _ => {}
                 }
             }
-            if let (Some(id), Some(anchor_index)) = (id, anchor_index) {
-                if shapes.len() >= 100_000 {
+            // The Spa's lid binds an anchor to its shape (MS-DOC 2.9.253);
+            // the optional client anchor only restates the binding.
+            // A shape without one is registered only when a Spa names it, so
+            // unreferenced shapes never count toward the shape limit.
+            if let Some(id) =
+                id.filter(|id| anchor_index.is_some() || (!patriarch && referenced.contains(id)))
+            {
+                // The limit counts anchored shapes, as before; anchorless
+                // entries are bounded by the part's Spas.
+                if anchor_index.is_some() && anchored >= 100_000 {
                     return Err(crate::rejection::resource(
                         "Word floating shape budget exceeded",
                     ));
                 }
-                let order = shapes.len() as u32 + 1;
-                if shapes.insert(id, (anchor_index, order, shape)).is_some() {
-                    return Err(unsupported("duplicate Word floating shape identifier"));
+                match (anchor_index, shapes.get(&id)) {
+                    // An anchored shape keeps main's duplicate rejection and
+                    // displaces an anchorless shape with its identifier.
+                    (Some(_), Some((Some(_), _, _))) => {
+                        return Err(unsupported("duplicate Word floating shape identifier"));
+                    }
+                    (Some(_), _) => {
+                        anchored += 1;
+                        shapes.insert(id, (anchor_index, anchored, shape));
+                    }
+                    (None, Some(_)) => {}
+                    (None, None) => {
+                        shapes.insert(id, (None, anchored, shape));
+                    }
                 }
             }
         }
@@ -1098,6 +1142,72 @@ mod tests {
         ]
         .concat()
     }
+    #[test]
+    fn shapes_register_without_their_optional_client_anchor() {
+        let shape = |id: u32, flags: u32, anchor: Option<u32>| {
+            let mut body = record(0xf00a, 2, &[id.to_le_bytes(), flags.to_le_bytes()].concat());
+            if let Some(anchor) = anchor {
+                body.extend(record(0xf010, 0, &anchor.to_le_bytes()));
+            }
+            record(0xf004, 15, &body)
+        };
+        let drawing = record(
+            0xf002,
+            15,
+            &record(
+                0xf003,
+                15,
+                &[
+                    // The patriarch (fGroup | fPatriarch) is no anchored shape.
+                    shape(1024, 0x5, None),
+                    shape(1025, 0xa00, Some(0)),
+                    shape(1026, 0xa00, None),
+                    // An invalid client anchor (-1) is read as none.
+                    shape(1027, 0xa00, Some(u32::MAX)),
+                ]
+                .concat(),
+            ),
+        );
+        let (drawing, _) = record_with_end(&drawing, 0, &mut 1000, "test").unwrap();
+        let shapes =
+            container_shapes(drawing, &[1025, 1026, 1027].into(), &mut 1000, &mut false).unwrap();
+        let registered: Vec<_> = shapes
+            .iter()
+            .map(|(id, (anchor, order, _))| (*id, *anchor, *order))
+            .collect();
+        // Anchorless shapes take the order of the anchored shape before
+        // them, leaving the anchored shapes' document order as before.
+        assert_eq!(
+            registered,
+            [(1025, Some(0), 1), (1026, None, 1), (1027, None, 1)]
+        );
+        // A shape without a client anchor that no Spa names stays out of
+        // the registry and the shape limit.
+        let shapes = container_shapes(drawing, &[1025].into(), &mut 1000, &mut false).unwrap();
+        assert_eq!(shapes.keys().copied().collect::<Vec<_>>(), [1025]);
+        // An anchorless shape never makes an identifier a duplicate: the
+        // anchored shape with it is registered as before.
+        let drawing = record(
+            0xf002,
+            15,
+            &record(
+                0xf003,
+                15,
+                &[
+                    shape(1026, 0xa00, None),
+                    shape(1026, 0xa00, Some(0)),
+                    shape(1026, 0xa00, None),
+                ]
+                .concat(),
+            ),
+        );
+        let (drawing, _) = record_with_end(&drawing, 0, &mut 1000, "test").unwrap();
+        let shapes =
+            container_shapes(drawing, &[1025, 1026, 1027].into(), &mut 1000, &mut false).unwrap();
+        assert_eq!(shapes[&1026].0, Some(0));
+        assert_eq!(shapes[&1026].1, 1);
+    }
+
     #[test]
     fn line_connectors_require_unbound_unique_solver_rules() {
         fn drawing(
