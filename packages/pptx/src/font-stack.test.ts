@@ -422,5 +422,10 @@ describe('buildFont — fonts kept for one render', () => {
     expect(buildFont(false, false, 20, 'A\0-128', split, 'abc')).toBe(buildFont(false, false, 20, 'A\0-128', fresh(), 'abc'));
     expect(buildFont(false, false, 20, 'A', split, 'abc', { charset: '-128\0' }))
       .toBe(buildFont(false, false, 20, 'A', fresh(), 'abc', { charset: '-128\0' }));
+
+    const sizes = fresh();
+    for (const size of [Infinity, -Infinity, NaN, 0, -0]) {
+      expect(buildFont(false, false, size, 'Arial', sizes, 'abc')).toBe(buildFont(false, false, size, 'Arial', fresh(), 'abc'));
+    }
   });
 });

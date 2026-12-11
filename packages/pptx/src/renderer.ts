@@ -1549,13 +1549,15 @@ export function buildFont(
     };
     rc.fontStrings = store;
   }
-  const substitute = rc.fontSources?.substitutions.get(
-    fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)),
-  );
-  // JSON keeps null apart from '' and every string whole.
+  const normalized = normalizeFontFamily(family, rc);
+  // A generic family's font is cheaper to compose than to look up.
+  if (CSS_GENERIC_FAMILIES.has(normalized)) return composeFont(bold, italic, sizePx, family, rc, text, fontData);
+  const substitute = rc.fontSources?.substitutions.get(fontFamilyKey(authoredFamilyOf(normalized, rc)));
+  // JSON keeps null apart from '' and every string whole; the size is keyed
+  // as the font prints it (JSON would turn every non-finite size into null).
   const key = JSON.stringify([
     rc.cjkFallback ?? null, rc.themeMajorFont ?? null, rc.themeMinorFont ?? null,
-    bold, italic, sizePx, family,
+    bold, italic, String(sizePx), family,
     fontData?.charset ?? null, fontData?.pitchFamily ?? null, fontData?.panose ?? null,
     containsCjkScript(text), containsArabicFallbackText(text), fallbackScriptsOf(text),
     substitute && substituteEntryCoversText(substitute, text, 'any') ? substitute.family : null,
