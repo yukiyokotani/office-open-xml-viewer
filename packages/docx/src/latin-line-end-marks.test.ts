@@ -1,0 +1,153 @@
+import { describe, it, expect } from 'vitest';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import { buildDocxCompatProfile } from './layout/compat-profile.js';
+import { wordLatinLineEndMarkStaysInside, wordOverflowPunctuation } from './layout/line-compatibility.js';
+import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.js';
+import type {
+  BodyElement, CellElement, DocParagraph, DocSettings, DocTableCell, DocTableRow, DocxTextRun, SectionProps,
+} from './types';
+
+// word-latin-line-end-marks-mode15 (#2545): one-parameter Word for Windows
+// controls in compatibility modes unset, 11, 12, 14, 15 and 16.
+
+/** Stub advances in em: the space 0.25, everything else 0.5. */
+function makeCtx(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+  const ctx = {
+    get font() { return font; },
+    set font(v: string) { font = v; },
+    letterSpacing: '0px',
+    measureText: (s: string) => {
+      const p = px();
+      return {
+        width: [...s].reduce((sum, character) => sum + (character === ' ' ? 0.25 : 0.5) * p, 0),
+        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
+        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
+      } as TextMetrics;
+    },
+  };
+  return ctx as unknown as CanvasRenderingContext2D;
+}
+
+// A 360 pt band; a glyph of the 20 pt runs advances 10 pt and a space 5 pt.
+const section: SectionProps = {
+  pageWidth: 400, pageHeight: 400,
+  marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+};
+
+function para(text: string, alignment: DocParagraph['alignment'], extra: Partial<DocParagraph> = {}): BodyElement {
+  const run: DocxTextRun = {
+    text, bold: false, italic: false, underline: false, strikethrough: false,
+    fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+    vertAlign: null, hyperlink: null,
+  };
+  const p: DocParagraph = {
+    alignment, indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+    runs: [{ type: 'text', ...run } as DocParagraph['runs'][number]],
+    defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', ...extra,
+  };
+  return { type: 'paragraph', ...p } as BodyElement;
+}
+
+const lineText = (line: LineLayout): string => line.placements
+  .filter((p): p is TextPlacement => p.kind === 'text')
+  .sort((a, b) => a.origin.xPt - b.origin.xPt)
+  .map((p) => p.text).join('').trim();
+
+function paragraphs(value: unknown, found: ParagraphLayout[] = [], seen = new Set<unknown>()): ParagraphLayout[] {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return found;
+  seen.add(value);
+  const candidate = value as Partial<ParagraphLayout>;
+  if (candidate.kind === 'paragraph' && Array.isArray(candidate.lines)) found.push(candidate as ParagraphLayout);
+  for (const child of Object.values(value)) paragraphs(child, found, seen);
+  return found;
+}
+
+/** First line of the one paragraph laid out for `body`. */
+function firstLine(body: BodyElement, settings?: DocSettings): string {
+  const found = paragraphs(layoutBodyModel([body], section, makeCtx(), {}, settings).pages[0]);
+  expect(found).toHaveLength(1);
+  return lineText(found[0]!.lines[0]!);
+}
+
+// Three 95 pt words reach 285 pt; HHHHHHH ends at 355 pt and its mark at
+// 365 pt, 5 pt past the 360 pt limit.
+const LEAD = 'aaaaaaaaa '.repeat(3);
+const body = (mark: string, alignment: DocParagraph['alignment'], extra?: Partial<DocParagraph>) =>
+  para(`${LEAD}HHHHHHH${mark} tttt tttt`, alignment, extra);
+const KEPT = (mark: string) => `${LEAD}HHHHHHH${mark}`.trim();
+const PUSHED = LEAD.trim();
+
+const cellOf = (content: CellElement[]): DocTableCell => ({
+  content, colSpan: 1, vMerge: null,
+  borders: { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null },
+  background: null, vAlign: 'top', widthPt: 360,
+} as DocTableCell);
+const inCell = (paragraph: BodyElement): BodyElement => ({
+  type: 'table',
+  colWidths: [360],
+  rows: [{ cells: [cellOf([paragraph as unknown as CellElement])], rowHeight: null, rowHeightRule: 'auto', isHeader: false } as DocTableRow],
+  borders: { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null },
+  cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+  jc: 'left', layout: 'fixed',
+} as unknown as BodyElement);
+
+describe('word-latin-line-end-marks-mode15', () => {
+  it('keeps a Latin . or , inside the limit in compatibility mode 15 and 16', () => {
+    for (const compatibilityMode of [15, 16]) {
+      for (const mark of ['.', ',']) {
+        for (const alignment of ['left', 'start', 'center', 'right', 'end'] as const) {
+          expect(firstLine(body(mark, alignment), { compatibilityMode }), `${compatibilityMode} ${mark} ${alignment}`)
+            .toBe(PUSHED);
+        }
+      }
+    }
+  });
+
+  it('lets the mark extend past the limit below mode 15', () => {
+    for (const settings of [undefined, { compatibilityMode: 11 }, { compatibilityMode: 12 }, { compatibilityMode: 14 }] as Array<DocSettings | undefined>) {
+      for (const alignment of ['left', 'center', 'right'] as const) {
+        expect(firstLine(body('.', alignment), settings), `${settings?.compatibilityMode} ${alignment}`).toBe(KEPT('.'));
+      }
+    }
+    expect(firstLine(body('.', 'left', { overflowPunct: false }), { compatibilityMode: 14 })).toBe(PUSHED);
+  });
+
+  it('leaves justified paragraphs with the mark extension in mode 15', () => {
+    for (const alignment of ['both', 'distribute'] as const) {
+      expect(firstLine(body('.', alignment), { compatibilityMode: 15 }).startsWith(KEPT('.')), alignment).toBe(true);
+    }
+  });
+
+  it('keeps the mark inside a left-aligned table cell in either mode', () => {
+    for (const compatibilityMode of [14, 15]) {
+      expect(firstLine(inCell(body('.', 'left')), { compatibilityMode }), String(compatibilityMode)).toBe(PUSHED);
+    }
+    // Center in a cell is measured in neither mode below 15: unchanged.
+    expect(firstLine(inCell(body('.', 'center')), { compatibilityMode: 14 })).toBe(KEPT('.'));
+    expect(firstLine(inCell(body('.', 'center')), { compatibilityMode: 15 })).toBe(PUSHED);
+  });
+
+  it('still fits a mark that ends at the limit', () => {
+    // HHHHHH. ends at 355 pt.
+    expect(firstLine(para(`${LEAD}HHHHHH. tttt`, 'left'), { compatibilityMode: 15 })).toBe(`${LEAD}HHHHHH.`);
+  });
+
+  it('resolves the policy only inside the measured class', () => {
+    expect(buildDocxCompatProfile({ compatibilityMode: 15 }).latinLineEndMarksStayInside).toBe(true);
+    expect(buildDocxCompatProfile({ compatibilityMode: 14 }).latinLineEndMarksStayInside).toBe(false);
+    expect(buildDocxCompatProfile(undefined).latinLineEndMarksStayInside).toBe(false);
+    expect(wordOverflowPunctuation(false, 'left', true, false, true)).toBe(false);
+    expect(wordOverflowPunctuation(true, 'left', false, false, true)).toBe(true);
+    expect(wordOverflowPunctuation(true, 'both', true, true, true)).toBe(true);
+    expect(wordOverflowPunctuation(true, 'left', true, false, true)).toBe('latin-marks-inside');
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', true)).toBe(true);
+    // Another mark, another script, or the plain setting keep the extension.
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', true)).toBe(false);
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', false)).toBe(false);
+    expect(wordLatinLineEndMarkStaysInside(true, '.', true)).toBe(false);
+  });
+});

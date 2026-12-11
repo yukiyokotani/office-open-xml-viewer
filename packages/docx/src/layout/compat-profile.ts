@@ -277,6 +277,12 @@ export interface DocxCompatProfile {
    */
   readonly cjkClosingMarkHangProfile: 'mode15' | 'earlier' | 'unmeasured';
   /**
+   * Compatibility mode 15 or later: a Latin `.` or `,` at the line end takes
+   * no extension past the text limit.
+   * @compatRule word-latin-line-end-marks-mode15
+   */
+  readonly latinLineEndMarksStayInside: boolean;
+  /**
    * Compatibility mode omitted or 11, 12, 14 or 15.
    * @compatRule word-paragraph-off-japanese-line-edges
    */
@@ -391,6 +397,7 @@ export function buildDocxCompatProfile(
     characterSpacingKeepsPunctuationCells: mode15,
     gridRightIndentPitchAlignment: preMode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
+    latinLineEndMarksStayInside: !omitted && mode >= 15,
     paragraphOffJapaneseLineEdges: omitted || measuredMode,
     paragraphOffThaiLineEdges: earlierMeasured,
     adjustLineHeightInTable: flag(settings?.adjustLineHeightInTable),

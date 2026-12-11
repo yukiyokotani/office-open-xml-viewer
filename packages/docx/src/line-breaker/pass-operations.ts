@@ -22,6 +22,7 @@ import {
   wordJustifiedInterwordCompressionFactor,
   wordJustifiedCompressionExceedsCap,
   wordIsOverflowPunctuation,
+  wordLatinLineEndMarkStaysInside,
   WORD_RUBY_LINE_ASCENT,
   wordVerticalSingleLinePx,
   wordRunVerticalAlignRaisePt,
@@ -366,6 +367,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   // text without ranges reads the segment's facts, as before languages.
   const markRange = segment.languageRanges === undefined
     ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
+  if (wordLatinLineEndMarkStaysInside(
+    overflowPunct, last, segment.script === 'ascii' || segment.script === 'highAnsi')) return head;
   if (!wordIsOverflowPunctuation(
     last,
     markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,

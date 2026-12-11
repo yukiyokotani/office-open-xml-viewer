@@ -16,7 +16,9 @@ import {
   wordContainerAllowsGridRightIndentAdjustment,
   wordGridRightIndentAdjustmentPt,
   wordCjkClosingMarkHang,
+  wordOverflowPunctuation,
   type CjkClosingMarkHang,
+  type OverflowPunctuation,
 } from './layout/line-compatibility.js';
 import type { NumberingMarkerGeometry } from './layout/numbering-marker.js';
 import type { SectionFlow } from './layout/types.js';
@@ -220,7 +222,7 @@ export interface ParagraphLayoutContext {
   readonly documentKinsoku?: KinsokuRules;
   readonly defaultTabPt: number;
   /** ECMA-376 §17.3.1.21 — omission on the source paragraph resolves true. */
-  readonly overflowPunct?: boolean;
+  readonly overflowPunct?: OverflowPunctuation;
   /** WORD_JUSTIFICATION_PUNCTUATION_HANG; absent outside its measured scope. */
   readonly cjkClosingMarkHang?: CjkClosingMarkHang;
   /** ECMA-376 §17.3.1.45 wordWrap; present only when disabled. */
@@ -487,7 +489,20 @@ export function resolveParagraphLayoutContext(
     ...(paragraphOffAdmitted ? { documentKinsoku: settings.kinsoku } : {}),
     ...withParagraphOffLineEdges(paragraphOffLineEdges(settings, paragraph, paragraphOffAdmitted)),
     defaultTabPt: settings.defaultTabPt,
-    overflowPunct: paragraph.overflowPunct !== false,
+    // word-latin-line-end-marks-mode15, in the class its controls cover: the
+    // one below without the paragraph-OFF extension.
+    overflowPunct: wordOverflowPunctuation(
+      paragraph.overflowPunct !== false,
+      paragraph.alignment,
+      story.closingMarkHangAdmitted === true
+        && paragraph.framePr == null
+        && !baseRtl
+        && section.textDirection === 'lrTb'
+        && section.sectionFlow === undefined
+        && !isSectionLineGrid(section.grid.kind) && !characterGridActive,
+      insideTableCell,
+      settings.compat.latinLineEndMarksStayInside,
+    ),
     // word-justification-punctuation-hang, admitted only for the measured
     // class: an ordinary (non-frame), left-to-right paragraph of an admitted
     // story position (StoryContext.closingMarkHangAdmitted) in a horizontal,

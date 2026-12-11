@@ -7437,7 +7437,7 @@ function paragraphAcquisitionKey(
       ...(context.lineEdgeRules ? [['line-edge-rules', cache.kinsokuKey(context.lineEdgeRules)]] : []),
       ...(context.documentKinsoku ? [['textbox-document-rules', cache.kinsokuKey(context.documentKinsoku)]] : []),
       context.defaultTabPt,
-      context.overflowPunct !== false,
+      context.overflowPunct ?? true,
       context.cjkClosingMarkHang ?? null,
       context.numberingMarkerGeometry
         ? JSON.stringify(context.numberingMarkerGeometry)

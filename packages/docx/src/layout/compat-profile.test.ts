@@ -139,8 +139,11 @@ describe('DocxCompatProfile', () => {
       const profile = buildDocxCompatProfile(settings);
       const {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
-        verticalExactLineAxisMode15: _verticalExactLineAxis, ...booleans
+        verticalExactLineAxisMode15: _verticalExactLineAxis,
+        latinLineEndMarksStayInside, ...booleans
       } = profile;
+      expect(latinLineEndMarksStayInside, JSON.stringify(settings))
+        .toBe(settings.compatibilityMode !== undefined && settings.compatibilityMode >= 15);
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);
       for (const explicit of [false, true]) {

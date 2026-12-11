@@ -8,7 +8,7 @@ import type { MeasurementTextContext, VerticalGlyphMeasurementService } from './
 import { type DocGridCtx, type LayoutLine, type LayoutSeg, type LineBoundary, type WrapLayoutCtx } from './line-breaker/model.js';
 import { DEFAULT_TAB_PT, hasRtlDecimalTabCapability, type BidiTabOrderPolicy } from './line-breaker/tabs.js';
 import { runLineBreakerPass, type LineFitWidth } from './line-breaker/pass-driver.js';
-import type { CjkClosingMarkHang } from './layout/line-compatibility.js';
+import type { CjkClosingMarkHang, OverflowPunctuation } from './layout/line-compatibility.js';
 export { type LineBoundary, type LayoutTextSeg, type LayoutTabSeg, type LayoutImageSeg, type LayoutMathSeg, type LayoutLineBreak, type LayoutSeg, type LayoutLine, type WrapLayoutCtx, type DocGridCtx, type LineLayoutEnvironment } from './line-breaker/model.js';
 export { gridCharDeltaPx, eaGlyphCount, gridSegDeltaPx, segmentCharacterGridDeltaPx, charSpacingDeltaPx, condensedSpacingMayFloor, condensedClusterFloorPx, type NaturalClusterAdvance, type CondensedAdvanceUnits, effectiveCharacterSpacingPt, punctuationCompressionTotalPt, widthBalanceSpaceAdjustmentTotalPt, widthBalanceSpaceAdjustmentForTextPt, slicedPunctuationCompressions, charScaleFactor, segLetterSpacingPx, segAdvanceWidth, type SnapToCharsClass, snapToCharsClass, snapToCharsAllocatedWidthPx, isGridLineRule } from './line-breaker/advance.js';
 export { rubyAscentReservePx } from './line-breaker/ruby-metrics.js';
@@ -48,7 +48,7 @@ export function layoutLines(
   startBoundary?: LineBoundary,
   widthPolicy?: 'bounded' | 'intrinsic' | 'unwrapped',
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
-  overflowPunct?: boolean,
+  overflowPunct?: OverflowPunctuation,
   justifiedCompression?: JustifiedCompressionOption,
   lineFit?: LineFitWidth,
   cjkClosingMarkHang?: CjkClosingMarkHang,
@@ -103,7 +103,7 @@ export function layoutLines(
   startBoundary?: LineBoundary,
   widthPolicy: 'bounded' | 'intrinsic' | 'unwrapped' = 'bounded',
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
-  overflowPunct = false,
+  overflowPunct: OverflowPunctuation = false,
   justifiedCompression: JustifiedCompressionOption = false,
   // WORD_KASHIDA_LINE_FIT: the part of each bounded line's width its text may
   // fill; retained paint still justifies to the full width.

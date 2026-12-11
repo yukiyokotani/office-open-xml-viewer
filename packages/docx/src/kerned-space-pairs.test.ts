@@ -257,8 +257,9 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
   });
 
   it('hangs trailing punctuation after a visible prefix measured with its seam pair', () => {
-    // 'x AB' is 26 natural and 25.25 with its space+A pair; the comma hangs.
-    const text = (width: number) => lines(layout([run('x AB,', { kerning: 2 })], width, 15))
+    // 'x AB' is 26 natural and 25.25 with its space+A pair; the comma hangs
+    // (mode 14: word-latin-line-end-marks-mode15 keeps it inside from 15).
+    const text = (width: number) => lines(layout([run('x AB,', { kerning: 2 })], width, 14))
       .map(line => line.map(p => p.text).join(''));
     expect(text(25.25)).toEqual(['x AB,']);
     expect(text(25.2)).toEqual(['x ', 'AB,']);

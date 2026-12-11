@@ -20,6 +20,7 @@ import {
   wordCjkClosingMarkHangRefused,
   wordInlineObjectPositionedExtentPx,
   wordIsOverflowPunctuation,
+  wordLatinLineEndMarkStaysInside,
   wordIdeographicSpaceLineEndAllowanceCount,
   wordVisiblePrefixFitWidthPx,
 } from '../layout/line-compatibility.js';
@@ -581,6 +582,8 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     breakerState.gapTransaction?.endsAtExclusion !== true &&
     trailingOverflowCharacter !== undefined &&
     (breakerState.currentLine.length > 0 || overflowOffset > 0) &&
+    !wordLatinLineEndMarkStaysInside(
+      overflowPunct, trailingOverflowCharacter, s.script === 'ascii' || s.script === 'highAnsi') &&
     // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
     wordIsOverflowPunctuation(
       trailingOverflowCharacter,
@@ -2009,6 +2012,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       ? segmentPunctuationRange(s, allChars.slice(0, split).join('').length) : undefined;
     const hangingSplit =
       hangingCandidate &&
+      !wordLatinLineEndMarkStaysInside(
+        overflowPunct, allChars[split]!, s.script === 'ascii' || s.script === 'highAnsi') &&
       wordIsOverflowPunctuation(
         allChars[split],
         markRange ? markRange.langEastAsia : s.eastAsiaLanguage,

@@ -883,7 +883,7 @@ export function measureParagraphIntrinsicWidths(
     undefined,
     'intrinsic',
     environment.verticalGlyphMeasurement,
-    context.overflowPunct !== false,
+    context.overflowPunct ?? true,
     false,
     undefined,
     context.cjkClosingMarkHang,
