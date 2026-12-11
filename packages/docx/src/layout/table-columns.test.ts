@@ -140,6 +140,7 @@ describe('ECMA-376 §17.18.87 table column solver', () => {
     const cell = (columnStart: number, preferred: number | null, columnSpan = 1) => ({
       columnStart, columnSpan,
       preferredWidth: preferred === null ? null : { kind: 'pct' as const, value: preferred },
+      minContentWidthPt: 0, maxContentWidthPt: 0,
     });
     const body = { before: null, after: null, cells: [cell(0, 0.25), cell(1, null)] };
     const spanning = { before: null, after: null, cells: [cell(0, null, 2)] };
