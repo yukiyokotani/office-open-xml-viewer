@@ -1060,11 +1060,85 @@ function requiredSpanBlockedBottom(
   return lowest;
 }
 
-/** Whether a contour of `prepared` takes line steps (tight, and through
- * under WORD_THROUGH_WRAP_LINE_STEP_ADVANCE). */
-function hasLineSteppingContour(prepared: PreparedFloatWrap, reference: LineFloatReference): boolean {
-  return prepared.floats.some(({ polygon }) =>
-    polygon !== null && (polygon.kind === 'tight' || reference.stepThroughPolygons === true));
+/** The contours of a preparation in top order; null when a block extent is
+ * unordered (NaN), which takes every contour as possibly stepping. */
+const contourOrders = new WeakMap<PreparedFloatWrap, readonly PreparedFloatRect[] | null>();
+
+/** Whether a contour of `prepared` can take a line step of a band on
+ * [paraXLeft, paraXRight] whose top lies in [fromY, toY]: the admission of
+ * `lowestMetTightBottom` (a square-mode tight contour, or a through one
+ * under WORD_THROUGH_WRAP_LINE_STEP_ADVANCE, overlapping the band), with
+ * its vertical test widened to the whole range by ACTIVE_FLOAT_MARGIN_PT.
+ * Reads the preparation's contours in top order, apart from the search's
+ * active view, so it adds nothing to the objects later candidates read. */
+function hasLineSteppingContour(
+  prepared: PreparedFloatWrap,
+  reference: LineFloatReference,
+  paraXLeft: number,
+  paraXRight: number,
+  fromY: number,
+  toY: number,
+  probeH: number,
+): boolean {
+  let contours = contourOrders.get(prepared);
+  if (contours === undefined) {
+    const all = prepared.floats.filter(({ polygon }) => polygon !== null);
+    contours = all.some(({ rect }) => Number.isNaN(rect.yTop) || Number.isNaN(rect.yBottom))
+      ? null
+      : Object.freeze(all.sort((left, right) => left.rect.yTop - right.rect.yTop));
+    contourOrders.set(prepared, contours);
+  }
+  if (contours === null || Number.isNaN(probeH)) return true;
+  const reach = toY + Math.max(probeH, 0) + ACTIVE_FLOAT_MARGIN_PT;
+  const floor = fromY + Math.min(probeH, 0) - ACTIVE_FLOAT_MARGIN_PT;
+  for (const { rect, polygon } of contours) {
+    if (rect.yTop > reach) break;
+    if (rect.yBottom >= floor && rect.mode === 'square'
+      && (polygon!.kind === 'tight' || reference.stepThroughPolygons === true)
+      && floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) return true;
+  }
+  return false;
+}
+
+/** The lowest bottom of the contours of `prepared` that take line steps of
+ * a band on [paraXLeft, paraXRight] (the admission of
+ * `lowestMetTightBottom`) and start at or above `y`: each meets every band
+ * from `y` (a positive probe) down to its bottom. -Infinity when none. */
+function steppingContourBottom(
+  prepared: PreparedFloatWrap,
+  reference: LineFloatReference,
+  paraXLeft: number,
+  paraXRight: number,
+  y: number,
+): number {
+  let lowest = Number.NEGATIVE_INFINITY;
+  for (const { rect, polygon } of prepared.floats) {
+    if (polygon === null || rect.mode !== 'square' || !(rect.yTop <= y) || !(rect.yBottom > lowest)) continue;
+    if ((polygon.kind === 'tight' || reference.stepThroughPolygons === true)
+      && floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) lowest = rect.yBottom;
+  }
+  return lowest;
+}
+
+/** The first line-grid position (`lineGridAfter` from `originY`) at or
+ * after `y`, reached from the grid position `from` in `steps` line steps,
+ * or null when `from` is not on the grid or more than `budget` steps
+ * separate them. The positions are the same sums `lineGridAfter` forms. */
+function gridAtOrAfter(
+  originY: number,
+  pitchPt: number,
+  from: number,
+  y: number,
+  budget: number,
+): { y: number; steps: number } | null {
+  const at = (k: number): number => originY + k * pitchPt;
+  const start = Math.round((from - originY) / pitchPt);
+  if (at(start) !== from) return null;
+  let k = Math.max(start + 1, Math.ceil((y - originY) / pitchPt));
+  while (at(k) < y) k += 1;
+  while (k > start + 1 && at(k - 1) >= y) k -= 1;
+  const steps = k - start;
+  return steps <= budget ? { y: at(k), steps } : null;
 }
 
 /** How far inside the required span an object's blocked span must reach
@@ -1926,11 +2000,25 @@ function computePreparedLineFloatWindowCore(
         columnXLeftPt, columnXRightPt, reference, polygonRequiredWidth, squareRequiredWidth, hints!)
       : null;
     if (jump !== null && jump > cursor
-      && !(pitch !== null && hasLineSteppingContour(active!(floor, jump), reference))) {
+      && !(pitch !== null && hasLineSteppingContour(prepared, reference, paraXLeft, paraXRight, cursor, jump, probeH))) {
       next = jump;
       nextOnGrid = false;
     } else if (cursorOnGrid && tightAt(cursor)) {
-      next = lineStepAfter(cursor);
+      // Line steps through a blocked span: when one stepping contour meets
+      // every band from here past that span's end, each grid position
+      // before the end is a failed line step, so the walk takes them at
+      // once (within the step budget), landing where stepping would.
+      const stepped = jump !== null && jump > cursor && pitch !== null && probeH > 0
+        && Math.abs(jump) <= LINE_SEARCH_Y_LIMIT_PT
+        && steppingContourBottom(prepared, reference, paraXLeft, paraXRight, cursor) >= jump
+        ? gridAtOrAfter(topY, pitch, cursor, jump, stepBudget)
+        : null;
+      if (stepped !== null) {
+        stepBudget -= stepped.steps;
+        next = stepped.y;
+      } else {
+        next = lineStepAfter(cursor);
+      }
       nextOnGrid = true;
     } else if (structuralIndex < structuralEvents.length) {
       const upper = structuralEvents[structuralIndex]!;

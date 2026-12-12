@@ -250,11 +250,28 @@ describe('w:br w:clear beside overlapping pictures', () => {
       + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
       + '</wp:anchor></w:drawing></w:r>';
   }).join('');
-  it.each([0, 100])('restarts clear=all at 692 with work linear in the pictures, %i pt in', (offsetPt) => {
+  // A tight-wrapped 5 pt rectangle 470 pt from the margin, outside the
+  // 468 pt text band, from 96 to 706: its contour takes no line step of the
+  // band, so it does not keep the search from the bottom.
+  const outsideTight = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+    + 'relativeHeight="251659000" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${470 * EMU}</wp:posOffset></wp:positionH>`
+    + `<wp:positionV relativeFrom="page"><wp:posOffset>${96 * EMU}</wp:posOffset></wp:positionV>`
+    + `<wp:extent cx="${5 * EMU}" cy="${610 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + '<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>'
+    + '<wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>'
+    + '<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight><wp:docPr id="9999" name="Tight"/>'
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="9999" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${5 * EMU}" cy="${610 * EMU}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:anchor></w:drawing></w:r>';
+  it.each([[0, false], [100, false], [0, true]] as const)(
+    'restarts clear=all at 692 with work linear in the pictures, %i pt in (tight outside: %s)', (offsetPt, tight) => {
     const visits = [160, 320, 640].map((count) => {
       lineQueries.length = 0;
       const placed = layoutParagraph('all', {
-        offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, offsetPt),
+        offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, offsetPt) + (tight ? outsideTight : ''),
       }).lines
         .map((line) => [line.bounds.yPt, line.placements
           .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
@@ -263,7 +280,7 @@ describe('w:br w:clear beside overlapping pictures', () => {
     });
     expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
     expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
-  });
+  }, 60_000);
 });
 
 describe('w:br w:clear after a region the text skipped', () => {

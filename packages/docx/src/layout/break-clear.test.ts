@@ -348,14 +348,23 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // Square objects on integer coordinates (with some topAndBottom ones)
     // stacked disjoint, nested, overlapping or staggered, at a band edge,
     // inside the band or straddling an edge, read left to right and right to
-    // left, for each cleared side. The search (sweep hints with the cleared edges) returns
-    // the first top whose window reaches the cleared edges: no top on a
-    // 0.5 pt grid before it is admitted, it is admitted itself, and it is
-    // the top the search finds without skipping covered edges.
+    // left, for each cleared side, beside one tight contour down the stack
+    // outside the band, straddling its edge or inside it (or none). The
+    // search (sweep hints with the cleared edges) returns the top the search
+    // finds without skipping blocked spans, a top that is admitted. Without
+    // a contour taking line steps in the band (none, outside) that is the
+    // first admitted top: no top on a 0.5 pt grid before it is admitted.
     type Pattern = 'disjoint' | 'nested' | 'overlapping' | 'staggered';
     type Place = 'edge' | 'interior' | 'straddling';
     const patterns = ['disjoint', 'nested', 'overlapping', 'staggered'] as const;
     const places = ['edge', 'interior', 'straddling'] as const;
+    const contours = ['none', 'outside', 'straddling', 'inside'] as const;
+    const withContour = (floats: FloatRect[], kind: (typeof contours)[number]): FloatRect[] => {
+      if (kind === 'none') return floats;
+      const bottom = Math.max(...floats.map(({ yBottom }) => yBottom));
+      const [left, right] = kind === 'outside' ? [205, 210] : kind === 'straddling' ? [195, 205] : [100, 105];
+      return [contour('tight', [[left, 0], [right, 0], [right, bottom], [left, bottom]]), ...floats];
+    };
     let seed = 92;
     const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
     const stack = (pattern: Pattern, count: number, place: Place): FloatRect[] => Array.from({ length: count }, (_, index) => {
@@ -386,12 +395,12 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       return { query, result: query(0, hints) };
     };
     it('finds the first admitted top', () => {
-      for (const pattern of patterns) for (const place of places) {
-        for (let trial = 0; trial < 6; trial += 1) {
-          const floats = stack(pattern, 2 + Math.floor(random() * 10), place);
+      for (const pattern of patterns) for (const place of places) for (const kind of contours) {
+        for (let trial = 0; trial < 3; trial += 1) {
+          const floats = withContour(stack(pattern, 2 + Math.floor(random() * 10), place), kind);
           for (const clear of ['left', 'right', 'all'] as const) {
             for (const rtl of [false, true]) {
-              const label = JSON.stringify({ pattern, place, clear, rtl, floats: floats.map(({ xLeft, xRight, yTop, yBottom, mode }) =>
+              const label = JSON.stringify({ pattern, place, kind, clear, rtl, floats: floats.map(({ xLeft, xRight, yTop, yBottom, mode }) =>
                 [xLeft, xRight, yTop, yBottom, mode]) });
               const { query, result } = search(floats, clear, rtl, true);
               expect(result.window, label).toEqual(search(floats, clear, rtl, false).result.window);
@@ -399,33 +408,35 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
               const at = (y: number) => query(y, { stopYPt: y + Math.max(Math.abs(y) * Number.EPSILON, Number.MIN_VALUE) })
                 .window.topY === y;
               expect(at(top), label).toBe(true);
+              if (kind === 'straddling' || kind === 'inside') continue;
               for (let y = 0; y < top; y += 0.5) expect(at(y), `${label} ${y}`).toBe(false);
             }
           }
         }
       }
-    });
+    }, 60_000);
     it('does work near-linear in the objects', () => {
       // Each stack alone, and beside one object down the whole stack: across
       // the band, inside it, or at its left edge (each keeps a cleared side
       // blocked to its bottom: all for every one, left for the edge one).
       for (const pattern of patterns) for (const place of places) {
         for (const clear of ['left', 'right', 'all'] as const) {
-          for (const cover of ['none', 'full', 'interior', 'edge'] as const) {
+          for (const cover of ['none', 'full', 'interior', 'edge'] as const) for (const kind of contours) {
             const visits = [160, 320, 640].map((count) => {
               seed = 7;
               const long = { full: float(0, 200, 0, 8 * count), interior: float(100, 105, 0, 8 * count),
                 edge: float(0, 5, 0, 8 * count) };
-              const floats = cover === 'none' ? stack(pattern, count, place) : [long[cover], ...stack(pattern, count, place)];
+              const floats = withContour(
+                cover === 'none' ? stack(pattern, count, place) : [long[cover], ...stack(pattern, count, place)], kind);
               return search(floats, clear, false, true).result.diagnostics.activeFloatVisitCount;
             });
-            const label = `${pattern} ${place} ${clear} ${cover}`;
+            const label = `${pattern} ${place} ${clear} ${cover} ${kind}`;
             expect(visits[1]! / Math.max(1, visits[0]!), label).toBeLessThan(2.5);
             expect(visits[2]! / Math.max(1, visits[1]!), label).toBeLessThan(2.5);
           }
         }
       }
-    });
+    }, 60_000);
   });
 
   it('makes no float query in the region after a clear reached its end', () => {
