@@ -104,6 +104,12 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect(hashes(paint({ ...opts, charWidth: 23 / 8 }))).toEqual(['##']);
   });
 
+  it.each(['yyyy-mm-dd', 'General,'])('fills the cell when indent leaves no room for %s', formatCode => {
+    const texts = paint({ value: 12345678901, single: true, anchorOffscreen: false,
+      charWidth: 3, alignH: 'left', indent: 1, formatCode });
+    expect(hashes(texts)).toEqual(['##']);
+  });
+
   it('paints no digits or hashes over an icon consuming the entire cell', () => {
     const runs: XlsxTextRunInfo[] = [];
     const texts = paint({ value: 789, single: true, icon: true, anchorOffscreen: false, charWidth: 1,
@@ -121,6 +127,16 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     let icons = 0;
     expect(hashes(paint({ ...opts, icon: true, onIcon: () => icons++ }))).toEqual(['#']);
     expect(icons).toBe(1);
+  });
+
+  it.each([
+    ['@', '12346'],
+    ['General,', '12.346'],
+    ['General," k"', '12.3 k'],
+  ])('fits a numeric cell with %s to the 42px before its anchor', (formatCode, expected) => {
+    const opts = { value: 12345.678, formatCode, anchorOffscreen: false, single: true };
+    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain(expected);
+    expect(hashes(paint({ ...opts, charWidth: 1 }))).toEqual(['#']);
   });
 
   it('keeps the most precise complete General suffix that fits before the right anchor', () => {

@@ -167,6 +167,8 @@ export interface GeneralSectionAffixes {
   suffix: string;
   /** An unquoted `%` scales the value by 100 (§18.8.30). */
   percent: boolean;
+  /** Count of scaling commas immediately after the cell's General token. */
+  scalingCommas?: number;
 }
 
 /**
@@ -178,10 +180,11 @@ export interface GeneralSectionAffixes {
  * fill (`*x`, nothing) pairs, a currency bracket's symbol and plain
  * punctuation are literal; other brackets are metadata.
  */
-export function generalSectionAffixes(body: string): GeneralSectionAffixes | null {
+export function generalSectionAffixes(body: string, context?: 'cell'): GeneralSectionAffixes | null {
   let prefix = '';
   let suffix = '';
   let seen = false;
+  let scalingCommas = 0;
   let percent = false;
   const add = (text: string): void => {
     if (seen) suffix += text; else prefix += text;
@@ -211,6 +214,16 @@ export function generalSectionAffixes(body: string): GeneralSectionAffixes | nul
       if (seen) return null;
       seen = true;
       i += 7;
+      // ECMA-376 §18.8.30 scales digit placeholders. MS-OI29500 §2.1.712
+      // distinguishes NFGeneral from NFNumber. Pending Excel verification,
+      // assume the same scaling for commas directly after General in cells
+      // only. Chart labels retain the original grammar.
+      if (context === 'cell') {
+        while (body[i] === ',') {
+          scalingCommas++;
+          i++;
+        }
+      }
     } else if (ch === '%') {
       percent = true;
       add(ch);
@@ -222,7 +235,8 @@ export function generalSectionAffixes(body: string): GeneralSectionAffixes | nul
       return null;
     }
   }
-  return seen ? { prefix, suffix, percent } : null;
+  if (!seen) return null;
+  return scalingCommas ? { prefix, suffix, percent, scalingCommas } : { prefix, suffix, percent };
 }
 
 /** Index of the text section (§18.8.30), or -1: the fourth section when

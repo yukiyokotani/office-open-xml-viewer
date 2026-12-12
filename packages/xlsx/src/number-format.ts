@@ -431,8 +431,9 @@ function generalNumberWithDecimal(
     return !fits || fits(zero) ? zero : null;
   }
   const value = decimalDigits(Math.abs(num));
-  // Shift decimal digits so percent scaling cannot overflow a finite value.
+  // Shift decimal digits to avoid overflow or underflow from scaling.
   if (affixes?.percent) value.exp += 2;
+  if (affixes?.scalingCommas) value.exp -= 3 * affixes.scalingCommas;
   let previous: string | null = null;
   for (let budget = GENERAL_MAX_CHARS; budget >= 1; budget--) {
     const body = generalForBudget(value, budget);
@@ -521,7 +522,9 @@ function applyFormat(
   // §18.8.30 implies a built-in code when no numFmt is authored. An explicit
   // code (including a differential format layered by §18.8.15) takes precedence
   // over that fallback, even when its numFmtId also names a built-in format.
-  if (formatCode?.trim() === '@' || (!formatCode && numFmtId === 49)) {
+  // An authored @ has no numeric section. Let selectFormatSection return
+  // null so numbers use the same width-dependent General fallback as usual.
+  if (!formatCode && numFmtId === 49) {
     return { textOnly: true, text: String(num).replace('.', numberFormatSymbols(undefined, regionalFormat).decimal) };
   }
   if (formatCode) return applyFormatCode(num, formatCode, date1904, divisors, locales, regionalFormat);
@@ -1112,7 +1115,7 @@ function applyFormatCode(
   // A section whose number token is the General keyword (`[Red]General`,
   // `General;General`, `"$"General`) formats its (magnitude) value as
   // General between the section's literals (§18.8.30).
-  const general = generalSectionAffixes(chosen.body);
+  const general = generalSectionAffixes(chosen.body, 'cell');
   if (general) {
     // Select the section and scale once. Every width candidate must carry
     // the same literals, sign and decimal symbol (§18.8.30).

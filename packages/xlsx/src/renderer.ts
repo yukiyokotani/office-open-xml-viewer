@@ -1820,11 +1820,13 @@ function numberArea(x: number, width: number, align: string, padding: number, le
   if (centered && iconPad && iconX >= x + width / 2) {
     return { x, width: iconX - x, clipWidth: 2 * (iconX - x) - width };
   }
-  const reserved = centered && iconPad ? iconX - x + iconPad
-    : align === 'right' ? iconPad : leftPad - padding;
+  // Indent moves the digit anchor. Hashes fill the cell up to the icon
+  // even when that indent leaves no space for the number itself.
+  const reserved = centered && iconPad ? iconX - x + iconPad : iconPad;
+  const inset = align === 'right' ? iconPad + padding : leftPad;
   return {
     x: x + reserved, width: width - reserved,
-    clipWidth: width - reserved - (centered ? reserved : padding),
+    clipWidth: centered ? width - 2 * reserved : width - inset,
   };
 }
 
