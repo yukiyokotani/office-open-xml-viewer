@@ -5444,6 +5444,1010 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 82pt, indent -4pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 82,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 82,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 82,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 122,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 82pt, indent -4pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 82,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 82,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 122,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 82pt, indent 0pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 82,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 82,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 82,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 122,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 82pt, indent 0pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 82,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 82,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 82,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 122,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 90pt, indent -4pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 90,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 90,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 90,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 130,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 90pt, indent -4pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 90,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 90,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 130,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 90pt, indent 0pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 90,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 90,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 90,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 130,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 90pt, indent 0pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 90,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 90,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 90,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 130,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (btLr, 0pt indent, 2pt glyph, cantSplit false) 1`] = `
 [
   [

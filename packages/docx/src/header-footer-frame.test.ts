@@ -1748,8 +1748,8 @@ describe('headers and footers taller than the body area before compatibility mod
   // offset by 100pt past the clip of the 80pt exact-height cell around it;
   // retaking the fragment would show nothing, so it is left as it was. An
   // indent of 30pt keeps the glyph inside the clip, and it is recovered.
-  const offsetInk = (indentLeft: number, tblInd: number, cantSplit: boolean) => {
-    const inked = { ...paragraph(''), indentLeft, runs: [textRun('x', 2)] };
+  const offsetInk = (indentLeft: number, tblInd: number, cantSplit: boolean, fontSize = 2) => {
+    const inked = { ...paragraph(''), indentLeft, runs: [textRun('x', fontSize)] };
     const inner = { ...(tableOf([exactRow([{ ...cell(''), widthPt: 40, content: [inked] }])]) as object), colWidths: [40], tblInd };
     const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
       cells: [{ ...cell(''), marginTop: 4, marginBottom: 4, content: [inner, paragraph('')] }] };
@@ -1763,6 +1763,29 @@ describe('headers and footers taller than the body area before compatibility mod
   it.each([[true, ['x', '', '', '', 'p']], [false, ['x', 'p']]])(
     'recovers ink that an indent keeps inside the clip (cantSplit %s)', (cantSplit, texts) => {
       expect(paintedTexts(offsetInk(30, 0, cantSplit))).toEqual(texts);
+    });
+
+  // Clips are intersected, not read one by one: an 8pt "x" in the 40pt
+  // nested table offset towards the right edge of the 80pt exact-height
+  // cell, with or without a negative indent that pulls it back.
+  const straddling = [70, 76, 82, 90].flatMap((tblInd) => [-4, 0].flatMap((indentLeft) => (
+    [true, false].map((cantSplit) => [tblInd, indentLeft, cantSplit] as const))));
+  // Offset 82pt with a -4pt indent, the glyph spans x=78..86 of the cell:
+  // it overlaps the cell clip (to 80) and the nested content clip (from
+  // 82), which do not meet, so nothing of it is painted and the fragment
+  // is left as it was. So is one wholly past the cell clip (82pt without
+  // indent, 90pt). Offset 70pt or 76pt, part of the glyph is inside both
+  // clips and it is recovered.
+  it.each(straddling.filter(([tblInd]) => tblInd >= 80))(
+    'leaves ink between clips that do not meet (table offset %spt, indent %spt, cantSplit %s)', (tblInd, indentLeft, cantSplit) => {
+      const pages = offsetInk(indentLeft, tblInd, cantSplit, 8);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(straddling.filter(([tblInd]) => tblInd < 80))(
+    'recovers ink inside every clip at once (table offset %spt, indent %spt, cantSplit %s)', (tblInd, indentLeft, cantSplit) => {
+      const pages = offsetInk(indentLeft, tblInd, cantSplit, 8);
+      expect(paintedTexts(pages)[0]).toBe('x');
+      expect(pages).toHaveLength(cantSplit ? 5 : 2);
     });
 
   // Leading is not ink: a glyph on a line taller than its font box, in a

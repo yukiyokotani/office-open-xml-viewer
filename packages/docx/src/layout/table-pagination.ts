@@ -2747,9 +2747,11 @@ function cellPaintVisibility(
   pageClips: boolean,
 ): PaintVisibility {
   if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return 'none';
-  // A box that a clip has cut to nothing shows nothing.
-  const shows = (box: ClipEdges) => box.bottomPt > box.topPt + EPSILON_PT
-    && dyPt + box.topPt + EPSILON_PT < clipEndPt && dyPt + box.bottomPt > clipStartPt + EPSILON_PT;
+  // What the box and every clip have in common, not each clip by itself:
+  // clips that do not meet show nothing, and neither does a box that a
+  // clip has cut to nothing.
+  const shows = (box: ClipEdges) => (
+    Math.max(dyPt + box.topPt, clipStartPt) + EPSILON_PT < Math.min(dyPt + box.bottomPt, clipEndPt));
   const inked = cell.blocks.some(({ layout }) => (
     layout.kind === 'table' ? tableHasInk(layout) : layout.lines.some(lineHasInk)));
   // An exact-height cell clips its own content, and a rotated cell always
@@ -2846,7 +2848,9 @@ function cellBlockFrame(cell: FragmentCell, block: FragmentCell['blocks'][number
  * paragraph's own. The stricter reading of cellPaintVisibility, for what
  * a recovery must achieve: a block reaching into the clip without ink in
  * it shows no content, and neither does ink that an indent, an offset or
- * a rotation leaves beside the clip. `frame` places the table's
+ * a rotation leaves beside the clip. The clips are intersected on the way
+ * down and the box is cut by the result, so two clips that each overlap
+ * the box and do not meet show nothing. `frame` places the table's
  * coordinates in those of `clip`. */
 function tableShowsInk(table: TableLayout, frame: Matrix2DData, clip: ClipEdges): boolean {
   const inside = cutClip(clip, table.clipBounds && mapClip(frame, table.clipBounds));
@@ -2871,8 +2875,10 @@ function cellShowsInk(cell: FragmentCell, frame: Matrix2DData, clip: ClipEdges):
       const box = mapClip(
         local, (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds ?? line.bounds,
       );
-      return box.leftPt + EPSILON_PT < paragraph.rightPt && box.rightPt > paragraph.leftPt + EPSILON_PT
-        && box.topPt + EPSILON_PT < paragraph.bottomPt && box.bottomPt > paragraph.topPt + EPSILON_PT;
+      // The box cut by the intersection of every clip on the way down,
+      // which is empty where two of them do not meet.
+      const shown = cutClip(box, paragraph);
+      return shown.leftPt + EPSILON_PT < shown.rightPt && shown.topPt + EPSILON_PT < shown.bottomPt;
     }));
   });
 }
