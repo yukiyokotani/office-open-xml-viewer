@@ -981,6 +981,8 @@ export interface LineLayoutEnvironment {
   /** §17.6.5 effective line-grid gate after section type, paragraph opt-out,
    *  and §17.15.3.1 table-cell compatibility have been resolved. */
   readonly lineGridActive?: boolean;
+  /** Effective §17.6.5 pitch for placement inside a snapped line. */
+  readonly lineGridPitchPt?: number | null;
   /** Explicit paragraph character-allocation fact; omission is unknown. */
   readonly characterGridActive?: boolean;
   /** Paragraph base direction after inherited bidi resolution. */

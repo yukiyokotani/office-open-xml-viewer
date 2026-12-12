@@ -177,6 +177,27 @@ export function measuredGridBox(
     other ?? floor?.eastAsianLineHeightRatio ?? floor?.lineHeightRatio ?? 0);
 }
 
+/** On a snapped horizontal line, a native CSS gap that alone overflows
+ * one pitch must not push the baseline below the centred font box either.
+ * admitDocxNativeRouteLines puts that gap above the ascent. Use the same
+ * measured sides as grid allocation in this case, retaining the natural
+ * line height for spacing. A parsed or Far East projected box owns its
+ * leading, as does a line which fits without discarding anything. */
+export function gridDesignAscentRatio(
+  metric: ResolvedFontMetric,
+  emPt: number,
+  pitchPt: number,
+): number | undefined {
+  if (metric.nativeRoutePrimaryFamily !== undefined && metric.farEastCodePage === false
+    && (metric.normalLineGapRatio ?? 0) > 0 && metric.normalAscentRatio !== undefined
+    && metric.normalDescentRatio !== undefined && metric.lineHeightRatio !== undefined
+    && metric.lineHeightRatio * emPt > pitchPt
+    && (metric.normalAscentRatio + metric.normalDescentRatio) * emPt <= pitchPt) {
+    return metric.normalAscentRatio;
+  }
+  return metric.designAscentRatio;
+}
+
 const authoredClassMetrics = [new WeakMap<object, object>(), new WeakMap<object, object>()];
 
 /**
