@@ -238,3 +238,103 @@ describe('segment sources', () => {
     ]);
   });
 });
+
+describe('grapheme clusters across input-run seams (UAX #29)', () => {
+  const broken = (runs: DrawingMlInputRun<string>[], width: number) => breakDrawingMlText(runs, {
+    maxWidth: width, measureText: measure, sameStyle: (a, b) => a === b,
+  });
+  const text = (result: ReturnType<typeof broken>) => result.map((line) => line.segments
+    .map((segment) => segment.type === 'text' ? segment.text : '').join(''));
+
+  it('keeps a cluster split over same-style runs whole, as in one run, with each run as a source', () => {
+    // GB9: U+0301 extends the e of the previous run. An overwide word falls
+    // back to grapheme breaks; the seam inside the cluster is not one.
+    expect(lines(['abce', '\u0301f'], 45)).toEqual(lines(['abce\u0301f'], 45));
+    expect(lines(['abce', '\u0301f'], 45)).toEqual(['abc', 'e\u0301f']);
+    // A kana and U+3099 at an ideographic opportunity, and a ZWJ sequence (GB11).
+    expect(lines(['かか', '\u3099か'], 25)).toEqual(lines(['かか\u3099か'], 25));
+    expect(lines(['ab\u{1F469}\u200d', '\u{1F469}cd'], 35)).toEqual(lines(['ab\u{1F469}\u200d\u{1F469}cd'], 35));
+    const result = broken([
+      { type: 'text', text: 'abce', style: 's' }, { type: 'text', text: '', style: 's' },
+      { type: 'text', text: '\u0301', style: 's' }, { type: 'text', text: 'f', style: 's' },
+    ], 45);
+    expect(result.map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.sources : undefined)))
+      .toEqual([
+        [[{ run: 0, start: 0, end: 3 }]],
+        [[{ run: 0, start: 0, end: 1 }, { run: 2, start: 1, end: 2 }, { run: 3, start: 2, end: 3 }]],
+      ]);
+    // An empty run inside the cluster paints nothing and sits with the
+    // cluster's line.
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, [1]]);
+  });
+
+  it('never breaks inside a cluster that crosses a style seam', () => {
+    const runs: DrawingMlInputRun<string>[] = [
+      { type: 'text', text: 'abce', style: 's' }, { type: 'text', text: '\u0301f', style: 't' },
+    ];
+    expect(text(broken(runs, 45))).toEqual(['abc', 'e\u0301f']);
+    // A cluster wider than the box stays whole when it opens the line.
+    expect(text(broken(runs, 5))).toEqual(['a', 'b', 'c', 'e\u0301', 'f']);
+    // A space that a mark of another style extends is no break opportunity.
+    expect(text(broken([
+      { type: 'text', text: 'ab ', style: 's' }, { type: 'text', text: '\u0301cd', style: 't' },
+    ], 35))).toEqual(lines(['ab \u0301cd'], 35));
+    expect(lines(['ab \u0301cd'], 35)).toEqual(['ab', ' \u0301c', 'd']);
+  });
+
+  it('keeps CR LF split over runs as two line-ending characters', () => {
+    expect(text(broken([
+      { type: 'text', text: 'ab\r', style: 's' }, { type: 'text', text: '\ncd', style: 's' },
+    ], Infinity))).toEqual(['ab', 'cd']);
+  });
+});
+
+describe('kinsoku over clusters that span same-style runs', () => {
+  it('retracts over whole clusters and judges kinsoku at the boundary it lands on', () => {
+    // 「 may not end a line and 、 may not start one; 「 and U+3099 form one
+    // cluster over the seam. The only legal boundary is after 日.
+    const ten = (value: string): number => [...value].length * 10;
+    const result = breakDrawingMlText<string>([
+      { type: 'text', text: '日「', style: 's' }, { type: 'text', text: '\u3099、', style: 's' },
+    ], { maxWidth: 30, measureText: ten, sameStyle: (a, b) => a === b });
+    expect(result.map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text : '').join('')))
+      .toEqual(['日', '「\u3099、']);
+  });
+
+  it('keeps the break before a tab or an object when kinsoku retracts', () => {
+    // The tab and the object carry no character: the boundary before them
+    // is legal, so the comma that may not start a line moves nowhere.
+    const ten = (value: string): number => [...value].length * 10;
+    const text = (runs: DrawingMlInputRun<string>[], options: Partial<DrawingMlBreakOptions<string>> = {}) =>
+      breakDrawingMlText(runs, { maxWidth: 40, measureText: ten, ...options })
+        .map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text
+          : segment.type === 'tab' ? '\t' : '[object]').join(''));
+    expect(text([{ type: 'text', text: '日本\t、、、', style: 's' }], { defaultTabSize: 10 }))
+      .toEqual(['日本', '\t、、、']);
+    expect(text([
+      { type: 'text', text: '日本', style: 's' }, { type: 'object', width: 0, style: 's' },
+      { type: 'text', text: '、、、', style: 's' },
+    ])).toEqual(['日本', '[object]、、、']);
+  });
+
+  it('leaves a leading tab with the text after it when no retraction is legal', () => {
+    const ten = (value: string): number => [...value].length * 10;
+    expect(breakDrawingMlText<string>([{ type: 'text', text: '\t日、、', style: 's' }], {
+      maxWidth: 30, defaultTabSize: 10, measureText: ten,
+    }).map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text : '\t').join('')))
+      .toEqual(['\t日、', '、']);
+  });
+});
+
+describe('empty runs across the cluster pass', () => {
+  it('keeps an empty run on its own line before a display object', () => {
+    // The empty run holds its line open, so the display object starts the
+    // next line (the host reserves a blank line for it).
+    const result = breakDrawingMlText<string>([
+      { type: 'text', text: '', style: 's' },
+      { type: 'object', width: 10, style: 's', display: true },
+    ], { maxWidth: 100, measureText: measure });
+    expect(result.map((line) => line.segments.map((segment) => segment.type))).toEqual([['text'], ['object'], []]);
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, undefined, undefined]);
+  });
+});
