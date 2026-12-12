@@ -1,0 +1,119 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
+import { beforeAll, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { TableLayout } from './layout/types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
+
+// WORD_REPEATED_HEADER_ROW_FIELD_COPY: a header row (§17.4.49) repeated on a
+// later page shows the PAGE field (§17.16.5.44) result of the page the table
+// started on, so its height is the same on every page.
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+// 200 x 140 pt page with 20 pt margins: a 100 pt body band of 10 pt lines.
+// The measurer below gives every character 4 pt, so "Pg 9" (16 pt) fits the
+// 18 pt first column and "Pg 10" (20 pt) would wrap to a second line.
+const para = (content: string) => `<w:p>${content}</w:p>`;
+const text = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+const PAGE = '<w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple>';
+const cell = (widthTwips: number, content: string) => `<w:tc><w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/></w:tcPr>${content}</w:tc>`;
+const row = (first: string, second: string, header = false) => `<w:tr>${header ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${
+  cell(360, first)}${cell(2840, second)}</w:tr>`;
+const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="360"/><w:gridCol w:w="2840"/></w:tblGrid>${rows}</w:tbl>`;
+const bodyRows = (count: number) => Array.from({ length: count }, (_, i) => row(para(''), para(text(`R${i + 1}`)))).join('');
+
+function layout(body: string, compatibilityMode?: 15) {
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+    </Relationships>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}<w:sectPr>
+      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+      <w:pgNumType w:start="9"/>
+    </w:sectPr></w:body></w:document>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
+      <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
+      <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
+    </w:docDefaults></w:styles>`],
+    ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
+    </w:compat></w:settings>`] as [string, string]] : []),
+  ]);
+  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const measureContext = {
+    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+    measureText(this: { font: string }, value: string) {
+      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+      return {
+        width: [...value].length * em / 2,
+        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+      };
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
+  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+}
+
+type Pages = ReturnType<typeof layout>;
+const tableOf = (page: Pages[number]) => page.layers.body.find((node): node is TableLayout => node.kind === 'table');
+/** The text and height of the first row of the page's table fragment. */
+const firstRowOf = (page: Pages[number]) => {
+  const first = tableOf(page)?.rows[0];
+  if (!first) return null;
+  const texts: string[] = [];
+  JSON.stringify(first, (_key, value) => {
+    if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
+    return value;
+  });
+  return { text: texts.join(''), heightPt: first.heightPt };
+};
+
+it.each([
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('repeats a header row with the PAGE result of its first page (%s)', (_name, mode) => {
+  // Constant 10 pt header: nine rows a page, so 20 rows take three pages.
+  // Re-evaluated, pages 10 and 11 would give a 20 pt header.
+  const pages = layout(`${table(row(para(`${text('Pg ')}${PAGE}`), para(text('Header')), true) + bodyRows(20))}`, mode);
+  expect(pages.map((page) => page.pageNumber.displayNumber)).toEqual([9, 10, 11]);
+  expect(pages.map(firstRowOf)).toEqual([
+    { text: 'Pg 9Header', heightPt: 10 },
+    { text: 'Pg 9Header', heightPt: 10 },
+    { text: 'Pg 9Header', heightPt: 10 },
+  ]);
+});
+
+it('still evaluates PAGE in an ordinary row on the page that holds it', () => {
+  const pages = layout(table(
+    row(para(''), para(text('Header')), true)
+    + bodyRows(9)
+    + row(para(PAGE), para(text('Body row with PAGE'))),
+  ));
+  expect(pages).toHaveLength(2);
+  const rows = tableOf(pages[1]!)!.rows;
+  expect(JSON.stringify(rows[0])).toContain('"text":"Header"');
+  expect(JSON.stringify(rows[1])).toContain('"text":"10"');
+});
+
+it('takes the first page of the table, not of the document', () => {
+  // The table starts on the second page (number 10) and continues on the third.
+  const filler = Array.from({ length: 10 }, (_, i) => para(text(`P${i + 1}`))).join('');
+  const pages = layout(`${filler}${table(row(para(PAGE), para(text('Header')), true) + bodyRows(12))}`);
+  expect(pages).toHaveLength(3);
+  expect(firstRowOf(pages[1]!)).toEqual({ text: '10Header', heightPt: 10 });
+  expect(firstRowOf(pages[2]!)).toEqual({ text: '10Header', heightPt: 10 });
+});

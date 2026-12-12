@@ -117,6 +117,13 @@ export interface TableFragmentCursor {
   readonly rowIndex: number;
   readonly rowFragmentIndex: number;
   readonly cells: readonly TableCellFragmentCursor[];
+  /** The physical page of the table's first fragment, where its header rows
+   * (§17.4.49) are placed as source rows. Their repeated occurrences on
+   * later pages show the page fields of that page
+   * (WORD_REPEATED_HEADER_ROW_FIELD_COPY). Stamped by takeTableFragment on
+   * the continuation cursor of a table with header rows; absent on the start
+   * cursor. */
+  readonly headerPageIndex?: number;
 }
 
 export interface TableFragmentPageContext {
@@ -131,6 +138,10 @@ export interface PageDependentTableBlockRequest {
   readonly sourceBlockIndex: number;
   readonly ownership: TableFragmentOwnership;
   readonly page: TableFragmentPageContext;
+  /** Set for a paragraph of a repeated header row whose first occurrence is
+   * on another physical page: its PAGE fields take that page's number
+   * (WORD_REPEATED_HEADER_ROW_FIELD_COPY). */
+  readonly fieldPageIndex?: number;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
   /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
@@ -168,6 +179,11 @@ export interface TableFragmentContext {
   /** Note admission may measure/retain the first indivisible cell unit even
    * beyond a fresh band. Following cell content still gets a continuation. */
   readonly oversizedCellPolicy?: 'overflow-first-unit';
+  /** Set by takeTableFragment only, from the cursor
+   * (TableFragmentCursor.headerPageIndex) when that page is not this one:
+   * the page whose fields this fragment's repeated header rows show. Never
+   * inherited: a nested table reads its own cursor. */
+  readonly repeatedHeaderFieldPageIndex?: number;
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
   /** Recovery-only debit before immutable source scans, including cache misses.
@@ -663,6 +679,16 @@ function rowRanges(row: TableRowLayoutInput): readonly (readonly BlockContinuati
   })));
 }
 
+/** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the request field that makes a
+ * repeated header row's paragraph show the fields of its first occurrence. */
+function repeatedHeaderFieldPage(
+  ownership: TableFragmentOwnership,
+  context: TableFragmentContext,
+): Pick<PageDependentTableBlockRequest, 'fieldPageIndex'> | undefined {
+  return ownership === 'repeated-header' && context.repeatedHeaderFieldPageIndex !== undefined
+    ? { fieldPageIndex: context.repeatedHeaderFieldPageIndex } : undefined;
+}
+
 function rowForOccurrence(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
@@ -686,6 +712,7 @@ function rowForOccurrence(
               sourceBlockIndex: block.sourceBlockIndex,
               ownership,
               page: context.page,
+              ...repeatedHeaderFieldPage(ownership, context),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
@@ -1230,6 +1257,7 @@ function rowPagePlacement(
               sourceBlockIndex: block.sourceBlockIndex,
               ownership,
               page: context.page,
+              ...repeatedHeaderFieldPage(ownership, context),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
@@ -1650,6 +1678,7 @@ function finalFrameRow(
             sourceBlockIndex: block.sourceBlockIndex,
             ownership,
             page: context.page,
+            ...repeatedHeaderFieldPage(ownership, context),
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
@@ -2594,6 +2623,33 @@ const TABLE_CONVERGENCE_PASS_LIMIT = 16;
  * inside its parent's passes.
  */
 export function takeTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: header rows repeated on this page
+  // show the fields of the page the table started on, and the continuation
+  // of a placed fragment remembers that page. Only a table with header rows
+  // carries it.
+  const firstPageIndex = cursor.headerPageIndex;
+  const fieldPageIndex = context.compatibility === 'word'
+    && firstPageIndex !== undefined && firstPageIndex !== context.page.physicalPageIndex
+    ? firstPageIndex : undefined;
+  const result = takeTableFragmentOnPage(source, cursor, context.repeatedHeaderFieldPageIndex === fieldPageIndex
+    ? context : Object.freeze({ ...context, repeatedHeaderFieldPageIndex: fieldPageIndex }));
+  const next = result.nextCursor;
+  if (result.fragment === null || next === null || next.headerPageIndex !== undefined
+    || leadingHeaderCountOf(source.input) === 0) return result;
+  return Object.freeze({
+    ...result,
+    nextCursor: Object.freeze({
+      ...next,
+      headerPageIndex: firstPageIndex ?? context.page.physicalPageIndex,
+    }),
+  });
+}
+
+function takeTableFragmentOnPage(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
