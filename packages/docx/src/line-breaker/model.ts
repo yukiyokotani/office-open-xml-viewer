@@ -873,7 +873,7 @@ export interface WrapLayoutCtx {
     maximumWidthPt: number;
   };
   /** Placement-aware restart of a clearing text-wrapping break (§17.3.3.1
-   *  `w:clear`); see `resolvePreparedClearBreak`. Paired with `lineWindow`. */
+   *  `w:clear`); see `findClearBreakRestart`. Paired with `lineWindow`. */
   clearBreak?: (query: ClearBreakQuery) => ClearBreakRestart;
   /** Page/reference band used by ST_WrapText `largest` (§20.4.3.7). */
   referenceXPt?: number;

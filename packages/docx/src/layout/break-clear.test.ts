@@ -22,6 +22,15 @@ function float(left: number, right: number, top = 0, bottom = 60): FloatRect {
     xLeft: left, xRight: right, yTop: top, yBottom: bottom, side: 'bothSides',
     distLeft: 0, distRight: 0, distTop: 0, distBottom: 0, paraId: 0 };
 }
+function contour(
+  wrap: 'tight' | 'through', points: ReadonlyArray<readonly [number, number]>,
+): FloatRect {
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { ...float(left, right, top, bottom), authoredWrap: wrap,
+    wrapPolygon: points.map(([xPt, yPt]) => ({ xPt, yPt })) };
+}
 function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false) {
   const wrap: WrapLayoutCtx = { floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 200,
     readingDirection: rtl ? 'rtl' : 'ltr', pageH: 800, lineBoxH: () => 10 };
@@ -96,4 +105,19 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(40, 160)], true)))
       .toEqual([[0, 160], [0, 0]]);
   });
+
+  it('reads contours with the line-window rules: a touched tight edge, a contour leaving the band', () => {
+    // A tight rectangle's bottom edge still holds a line starting on it, so
+    // the full line comes one line step later.
+    const tight = contour('tight', [[0, 0], [40, 0], [40, 60], [0, 60]]);
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')], [tight]))).toEqual([[0, 40], [70, 0]]);
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [tight]))).toEqual([[0, 40], [70, 0]]);
+    // A through contour that leaves the paragraph band (into the margin)
+    // from 20 to 60 frees the line at 20, before the object's bottom.
+    const through = contour('through', [[-60, 0], [40, 0], [40, 20], [-20, 20], [-20, 60],
+      [40, 60], [40, 80], [-60, 80]]);
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')], [through]))).toEqual([[0, 40], [20, 0]]);
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [through]))).toEqual([[0, 40], [20, 0]]);
+  });
 });
+

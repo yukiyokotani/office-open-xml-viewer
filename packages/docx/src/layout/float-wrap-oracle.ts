@@ -1,7 +1,7 @@
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
-  resolvePreparedClearBreak,
+  findClearBreakRestart,
   skipPastTopAndBottom,
   type ClearBreakQuery,
   type ClearBreakRestart,
@@ -41,7 +41,7 @@ export interface WrapOracle {
     readonly columnWidthPt: number;
   }): number;
   /** Where text restarts after a clearing text-wrapping break
-   *  (`resolvePreparedClearBreak`). Absent: the boundary has no objects. */
+   *  (`findClearBreakRestart`). Absent: the boundary has no objects. */
   clearBreak?(query: ClearBreakQuery): ClearBreakRestart;
 }
 
@@ -91,7 +91,7 @@ export function createFloatWrapOracle(
     },
     skipTopAndBottomBands: ({ yPt, columnXPt, columnWidthPt }) =>
       skipPastTopAndBottom(yPt, activeFloats, columnXPt, columnXPt + columnWidthPt),
-    clearBreak: (query) => resolvePreparedClearBreak(prepared, query, reference ?? {
+    clearBreak: (query) => findClearBreakRestart(prepared, query, reference ?? {
       xLeftPt: query.paragraphXPt,
       xRightPt: query.paragraphXPt + query.maximumWidthPt,
       readingDirection: 'ltr',

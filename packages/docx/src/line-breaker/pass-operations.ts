@@ -13,7 +13,7 @@ import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedS
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
-  resolvePreparedClearBreak,
+  findClearBreakRestart,
   type ClearBreakRestart,
   type PreparedFloatWrap,
 } from '../float-layout.js';
@@ -1399,7 +1399,7 @@ export function performFlush(
 /** ECMA-376 §17.3.3.1 `w:clear`: once the line a clearing text-wrapping
  * break ends is closed, move the next line's top below the floating objects
  * the break clears, or continue in the next text region of the same line
- * (`resolvePreparedClearBreak` holds the rule). Like line windows, it needs
+ * (`findClearBreakRestart` holds the rule). Like line windows, it needs
  * the observed probe bands: the first, unconstrained pass leaves it out. */
 function applyClearBreak(operationState: PassOperationState, clear: BreakClear): void {
   const { breakerState, wrapCtx, maxWidth, baseRtl, preparedFloatWrap } = operationState;
@@ -1421,13 +1421,14 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
     nextProbeHeightPt: nextProbe,
     paragraphXPt: wrapCtx.paraX,
     maximumWidthPt: maxWidth,
+    ...(Number.isFinite(wrapCtx.pageH) ? { limitYPt: wrapCtx.pageH } : {}),
   } as const;
   let restart: ClearBreakRestart;
   if (wrapCtx.lineWindow) {
     if (!wrapCtx.clearBreak) return;
     restart = wrapCtx.clearBreak(query);
   } else {
-    restart = resolvePreparedClearBreak(preparedFloatWrap ?? prepareFloatWrap(wrapCtx.floats), query, {
+    restart = findClearBreakRestart(preparedFloatWrap ?? prepareFloatWrap(wrapCtx.floats), query, {
       xLeftPt: wrapCtx.referenceXPt ?? wrapCtx.paraX,
       xRightPt: (wrapCtx.referenceXPt ?? wrapCtx.paraX) + (wrapCtx.referenceWidthPt ?? maxWidth),
       readingDirection: wrapCtx.readingDirection ?? (baseRtl ? 'rtl' : 'ltr'),
