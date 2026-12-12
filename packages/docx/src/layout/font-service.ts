@@ -51,9 +51,8 @@ export interface FontResolution {
    * proven to draw. */
   readonly routeLineMetric?: NativeRouteLineMetric;
   /** The document's own record of the authored face (§17.8.3.20 code pages,
-   * else §17.8.3.2 charset) puts it in Office's Far East class. The class is
-   * the authored face's: it decides a measured line box whichever face
-   * draws (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). */
+   * else §17.8.3.2 charset) puts it in Office's Far East class. For native
+   * routes the record must describe the first available family. */
   readonly authoredFarEast?: true;
 }
 
@@ -362,11 +361,14 @@ export function createFontResolver(
       // The route's first available face paints (the installed authored face
       // itself, or a fallback); its measured normal line, when one was
       // admitted for this exact list, describes it.
+      // w:sig and w:charset describe one face. A native fallback may
+      // have its own record or none. Applying the missing face's 1.3
+      // multiplier to its replacement can cost an entire grid cell.
       const routeLineMetric = nativeMetricFor(nativeList.trim(), route.familyList, weight, style);
       return freezeResolution({
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
-        ...(farEastFamilySet.has(normalizeFamily(authored)) ? { authoredFarEast: true as const } : {}),
+        ...(farEastFamilySet.has(normalizeFamily(routeLineMetric?.family ?? authored)) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,
         route,

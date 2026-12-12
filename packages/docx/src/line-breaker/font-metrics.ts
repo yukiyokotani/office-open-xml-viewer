@@ -154,15 +154,38 @@ export function cssMatchedFace<T extends FaceTuple>(faces: readonly T[], weight:
   return undefined;
 }
 
+/** Library fallback for §17.6.5. A CSS normal line includes external
+ * leading, but the grid supplies the spacing. Count the measured font box
+ * without that gap. A separate useFELayout eastAsia face that paints no
+ * glyphs contributes its box too, without the automatic leading for drawn
+ * Far East text. Retain the projected line of a painting Far East face and
+ * any parsed design heights. This changes only the cell count, never the
+ * natural line used for atLeast, baseline placement or unsnapped text. */
+export function measuredGridBox(
+  face: ResolvedFontMetric | undefined,
+  floor?: ResolvedFontMetric,
+): number | undefined {
+  const measured = (metric: ResolvedFontMetric | undefined) =>
+    metric?.nativeRoutePrimaryFamily !== undefined && metric.normalAscentRatio !== undefined
+      && metric.normalDescentRatio !== undefined ? metric.normalAscentRatio + metric.normalDescentRatio : undefined;
+  const box = face?.farEastCodePage === false && (face.normalLineGapRatio ?? 0) > 0 ? measured(face) : undefined;
+  // Both slots can select the same family through distinct CSS lists.
+  // Do not put its discarded line gap back through the second slot.
+  const other = floor?.family === face?.family ? box : measured(floor);
+  if (box === undefined && other === undefined) return undefined;
+  return Math.max(box ?? face?.eastAsianLineHeightRatio ?? face?.lineHeightRatio ?? 0,
+    other ?? floor?.eastAsianLineHeightRatio ?? floor?.lineHeightRatio ?? 0);
+}
+
 const authoredClassMetrics = [new WeakMap<object, object>(), new WeakMap<object, object>()];
 
 /**
  * A measured normal line (a native route's first available face, or a served
  * or application face without readable tables: `nativeRoutePrimaryFamily`
- * marks both) in the authored face's Office line class. A CSS normal line
+ * marks both) in its document line class. A CSS normal line
  * shows neither OS/2 code pages nor usWin, so the class comes from the
- * document's own record of the authored face (FontResolution.authoredFarEast,
- * core far-east-class.ts), whichever face draws: Word gives a Far East face
+ * document's record of the selected family (FontResolution.authoredFarEast,
+ * core far-east-class.ts) for a located face. Word gives a Far East face
  * 1.3 × its box with the added leading split evenly (core
  * officeFarEastMeasuredBox, over the measured Canvas font box), any other
  * face its normal line. A metric that carries its own class (parsed tables)

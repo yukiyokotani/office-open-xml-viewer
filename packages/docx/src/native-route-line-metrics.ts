@@ -39,7 +39,7 @@ import type { DocxDocumentModel } from './types.js';
  *
  * Every identified named face is measured alike, whatever its name. A CSS
  * normal line shows no OS/2 code pages, so the Office line class comes from
- * the document's record of the authored face at selection
+ * the document's record of the measured family at selection
  * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). A generic
  * keyword (an unnamed face) cannot be identified and keeps its Canvas box.
  */

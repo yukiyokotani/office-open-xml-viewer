@@ -8,7 +8,7 @@ import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarE
 import { type DocGridCtx, type LayoutLine } from './model.js';
 import { isGridLineRule } from './advance.js';
 import { buildFont, getDefaultFontFamily, getDefaultFontSize } from './font-routes.js';
-import { fontLineBoxProjection, indexedFontMetrics, projectedResourceMetric, selectResourceMetric, wordLineBoxes as producesWordLineBoxes } from './font-metrics.js';
+import { measuredGridBox, fontLineBoxProjection, indexedFontMetrics, projectedResourceMetric, selectResourceMetric, wordLineBoxes as producesWordLineBoxes } from './font-metrics.js';
 
 /**
  * ECMA-376 §17.6.5 docGrid line grid — number of whole grid CELLS a
@@ -512,9 +512,11 @@ export function paragraphMarkLineMetrics(
     asc = half;
     desc = half;
   }
+  const gridBox = eastAsian && !verticalLine && producesWordLineBoxes(textLayoutService)
+    ? measuredGridBox(resolvedLocalFont) : undefined;
   const gridCountSingle = eastAsian
     ? Math.max(
-        eastAsianGridCountSinglePx(designIntendedSingle, fs * scale),
+        eastAsianGridCountSinglePx(gridBox === undefined ? designIntendedSingle : gridBox * fs * scale, fs * scale),
         minimumAscentPx > 0 ? asc + desc : 0,
       )
     : undefined;

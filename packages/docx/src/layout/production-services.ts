@@ -150,8 +150,8 @@ function fontFaceWeightCovers(descriptor: string, weight: number): boolean {
 
 /** Normalized authored families whose document data (§17.8.3.20 `w:sig@csb0`
  * code pages, else §17.8.3.2 `w:charset`) classes the authored face as Far
- * East (core far-east-class.ts). The class is the authored face's, so it
- * holds whichever face draws (font-metrics.ts measuredMetricForAuthoredClass). */
+ * East (core far-east-class.ts). Native routes look up the record of
+ * the measured family (font-service.ts). */
 export function documentFarEastFamilies(source: LayoutSourceStore): string[] {
   const codePages = source.fonts.familyCodePages ?? {};
   const charsets = source.fontFamilyCharsets;
