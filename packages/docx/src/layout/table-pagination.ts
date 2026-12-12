@@ -219,6 +219,9 @@ export interface TableFragmentContext {
    * row its trailing edge when the two edges alone do and no other cell
    * showed content ({@link partialRow}). Never inherited by nested tables. */
   readonly recoversExhaustedBand?: ExhaustedBandRecovery;
+  /** Set for a nested table: the content width of the cell that holds it,
+   * from the content origin its coordinates start at. */
+  readonly cellContentWidthPt?: number;
   /** An ordinary in-flow body table fragment: a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
    * ({@link partialRow}). Set by body-table-measurement.ts, and by
@@ -535,6 +538,7 @@ function nestedTableFragmentContext(
     ...inherited,
     ...(context.clipsNestedOverBandTrack ? { clipsOverBandTrack: true as const } : {}),
     availableHeightPt: bounds.heightPt,
+    cellContentWidthPt: bounds.widthPt,
     freshPageHeightPt: Math.max(0, freshHeightPt),
     placement: Object.freeze({
       ...context.placement,
@@ -848,6 +852,7 @@ function nestedWholeContext(
     clipsOverBandTrack: undefined,
     clipsNestedOverBandTrack: undefined,
     pageBandBoundPt: undefined,
+    cellContentWidthPt: widthPt,
     placement: Object.freeze({
       container: Object.freeze({ id: nested.input.flowDomainId, kind: 'tableCell' as const, bounds }),
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
@@ -2712,7 +2717,7 @@ export function takeTableFragment(
   const recovered = takeSettledTableFragment(source, cursor, Object.freeze({
     ...context, recoversExhaustedBand: recovery,
   }));
-  if (recovered.fragment === null || !showsRecoveredCells(recovered.fragment, recovery)) return result;
+  if (recovered.fragment === null || !showsRecoveredCells(recovered.fragment, recovery, context)) return result;
   const shown = shownOwnPaint(result.fragment, context.availableHeightPt);
   const kept = new Set(shownOwnPaint(recovered.fragment, context.availableHeightPt).paint);
   return shown.paint.every((paint) => kept.has(paint))
@@ -2888,10 +2893,10 @@ function cellBlockFrame(cell: FragmentCell, block: FragmentCell['blocks'][number
 }
 
 /** Whether some inked placement (lineHasInk) of a table, at any nesting
- * depth, lies inside every clip around it on both axes: the font box of a
- * text placement, so that the leading of a taller line is not read as ink
- * (the box of the placement where no font box is retained), and the own
- * box of an inline object, each mapped through the frames of the cells
+ * depth, lies inside every clip around it on both axes: the retained ink
+ * of each placement (placementInkBoxes), so that neither the leading of a
+ * taller line nor the empty part of a font box is read as ink, by at
+ * least MIN_SHOWN_INK_PT on each axis and whole on one of them, each mapped through the frames of the cells
  * around it (cellBlockFrame), a rotated cell's transform included. The
  * clips are those canvas-table.ts paints under: each table fragment, each
  * exact-height cell (§17.4.80) and each rotated cell, the content clip of
@@ -2919,30 +2924,89 @@ function cellShowsInk(cell: FragmentCell, frame: Matrix2DData, clip: ClipEdges):
     const local = composeAffine(frame, cellBlockFrame(cell, block));
     if (layout.kind === 'table') return tableShowsInk(layout, local, inside);
     const paragraph = cutClip(content, layout.clipBounds && mapClip(local, layout.clipBounds));
-    return layout.lines.some((line) => line.placements.some((placement) => {
-      if (placement.kind === 'text' ? placement.text.trim().length === 0 : placement.kind === 'tab') return false;
-      // The font box of a text placement, which leaves out the leading of
-      // its line; the own box of every other placement.
-      const box = mapClip(
-        local, (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds ?? line.bounds,
-      );
-      // The box cut by the intersection of every clip on the way down,
-      // which is empty where two of them do not meet.
-      const shown = cutClip(box, paragraph);
-      return shown.leftPt + EPSILON_PT < shown.rightPt && shown.topPt + EPSILON_PT < shown.bottomPt;
-    }));
+    const turned = local.b !== 0;
+    return layout.lines.some((line) => line.placements.some((placement) => (
+      placementInkBoxes(placement).some((ink) => {
+        const box = mapClip(local, ink.box);
+        // The box cut by the intersection of every clip on the way down,
+        // which is empty where two of them do not meet.
+        const shown = cutClip(box, paragraph);
+        const across = shown.rightPt - shown.leftPt;
+        const down = shown.bottomPt - shown.topPt;
+        if (across < MIN_SHOWN_INK_PT || down < MIN_SHOWN_INK_PT) return false;
+        const wholeAcross = across + EPSILON_PT >= box.rightPt - box.leftPt;
+        const wholeDown = down + EPSILON_PT >= box.bottomPt - box.topPt;
+        // A font box is shown only whole, since the glyph may lie anywhere
+        // in it; and ink cut on both axes may be cut to an empty corner.
+        return ((turned ? ink.tightDown : ink.tightAcross) || wholeAcross)
+          && ((turned ? ink.tightAcross : ink.tightDown) || wholeDown)
+          && (wholeAcross || wholeDown);
+      }))));
+  });
+}
+
+/** The least extent of ink, on each axis, that counts as shown: half a
+ * device pixel at one pixel per point, below which it covers no pixel
+ * centre. */
+const MIN_SHOWN_INK_PT = 0.5;
+
+/** A box of what a line placement paints, in the coordinates of its
+ * paragraph, and on which axes it is the retained ink of the paint and
+ * not a looser box around it. */
+type InkBox = Readonly<{ box: LayoutRect; tightAcross: boolean; tightDown: boolean }>;
+
+/** The ink of a line placement, from what layout retains for the painter:
+ * for text, each paint operation that draws something, by its glyph ink
+ * (GlyphInkBounds across, the block-axis ink or the glyph ink down), and
+ * by the font box of the placement on an axis without retained ink; for an
+ * inline object its own box, which a line clip or a rotation makes a
+ * looser one. A tab, blank text and an anchor host paint nothing here.
+ * Marks drawn around the text (emphasis, ruby, effects) are left out: ink
+ * that is not read can only keep a fragment as it was. */
+function placementInkBoxes(placement: ParagraphLayout['lines'][number]['placements'][number]): readonly InkBox[] {
+  if (placement.kind === 'tab' || placement.kind === 'anchor-host') return [];
+  if (placement.kind !== 'text') {
+    const tight = placement.lineClip === undefined && !(placement.kind === 'resource' && placement.rotationDeg);
+    return [{ box: placement.bounds, tightAcross: tight, tightDown: tight }];
+  }
+  const font = placement.highlightBounds ?? placement.bounds;
+  return placement.paintOps.filter((op) => /[^\s\u00ad]/u.test(op.text)).map((op) => {
+    const ink = op.glyphOrientation ? undefined : op.inkBounds;
+    const baseXPt = placement.origin.xPt + op.offset.xPt;
+    const baseYPt = placement.origin.yPt + op.offset.yPt;
+    const penXPt = baseXPt + (op.glyphOffsetPt?.xPt ?? 0);
+    const penYPt = baseYPt + (op.glyphOffsetPt?.yPt ?? 0);
+    const leftPt = ink ? penXPt + ink.xMinPt * op.scaleX : font.xPt;
+    const rightPt = ink ? penXPt + ink.xMaxPt * op.scaleX : font.xPt + font.widthPt;
+    const block = op.blockAxisInkBounds;
+    const topPt = block ? baseYPt + block.startPt : ink ? penYPt - ink.ascentPt : font.yPt;
+    const bottomPt = block ? baseYPt + block.endPt : ink ? penYPt + ink.descentPt : font.yPt + font.heightPt;
+    return {
+      box: { xPt: leftPt, yPt: topPt, widthPt: rightPt - leftPt, heightPt: bottomPt - topPt },
+      tightAcross: ink !== undefined,
+      tightDown: block !== undefined || ink !== undefined,
+    };
   });
 }
 
 /** Whether a recovered fragment shows ink of every cell it was taken to
  * recover. */
-function showsRecoveredCells(fragment: TableFragmentLayout, recovery: ExhaustedBandRecovery): boolean {
+function showsRecoveredCells(
+  fragment: TableFragmentLayout,
+  recovery: ExhaustedBandRecovery,
+  context: TableFragmentContext,
+): boolean {
   const row = fragment.rows.find((candidate) => candidate.ownership === 'source');
   if (!row || row.logicalRowIndex !== recovery.logicalRowIndex) return false;
-  const clip = fragment.clipBounds ? edgesOf(fragment.clipBounds) : {
-    leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
-    rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
-  };
+  // Inside the band, and for a nested table inside the content width of
+  // its cell: the clips around a nested table are not known here, and
+  // those bounds lie inside every one of them.
+  const clip = cutClip({
+    leftPt: context.cellContentWidthPt === undefined ? Number.NEGATIVE_INFINITY : 0,
+    topPt: Number.NEGATIVE_INFINITY,
+    rightPt: context.cellContentWidthPt ?? Number.POSITIVE_INFINITY,
+    bottomPt: fragment.flowBounds.yPt + context.availableHeightPt,
+  }, fragment.clipBounds && edgesOf(fragment.clipBounds));
   const frame = translationAffine(0, 0);
   return [...recovery.cells].every((index) => {
     const cell = row.cells[index];

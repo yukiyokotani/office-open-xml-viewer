@@ -978,12 +978,12 @@ describe('headers and footers taller than the body area before compatibility mod
     const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
     return { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
   };
-  const narrowPages = (over: object, settings?: DocxDocumentModel['settings']) => {
+  const narrowPages = (over: object, settings?: DocxDocumentModel['settings'], measureContext = makeCtx()) => {
     const model = {
       section: { ...section, headerDistance: 26 }, ...narrowStories(),
       footnotes: [], endnotes: [], fontFamilyClasses: {}, ...(settings ? { settings } : {}), ...over,
     } as unknown as DocxDocumentModel;
-    return layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    return layoutDocument(model, createLayoutServices(model, { measureContext }), { currentDateMs: 0 }).pages;
   };
   const placements = (pages: ReturnType<typeof pagesOf>) => [bodyTops(pages), pages.map((page) => page.layers.body.map((node) =>
     [node.clipBounds?.heightPt, node.flowBounds.xPt, node.flowBounds.yPt, node.flowBounds.heightPt, node.inkBounds.heightPt]))];
@@ -1776,14 +1776,18 @@ describe('headers and footers taller than the body area before compatibility mod
   // it overlaps the cell clip (to 80) and the nested content clip (from
   // 82), which do not meet, so nothing of it is painted and the fragment
   // is left as it was. So is one wholly past the cell clip (82pt without
-  // indent, 90pt). Offset 70pt or 76pt, part of the glyph is inside both
-  // clips and it is recovered.
-  it.each(straddling.filter(([tblInd]) => tblInd >= 80))(
+  // indent, 90pt), and one that the clips cut on both axes (76pt, or a
+  // -4pt indent past the nested content clip; the band cuts every one of
+  // them down the page): what is left of its ink box may be an empty
+  // corner. Offset 70pt without indent, the glyph is whole across and it
+  // is recovered.
+  const straddlingShown = (tblInd: number, indentLeft: number) => tblInd === 70 && indentLeft === 0;
+  it.each(straddling.filter(([tblInd, indentLeft]) => !straddlingShown(tblInd, indentLeft)))(
     'leaves ink between clips that do not meet (table offset %spt, indent %spt, cantSplit %s)', (tblInd, indentLeft, cantSplit) => {
       const pages = offsetInk(indentLeft, tblInd, cantSplit, 8);
       expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
     });
-  it.each(straddling.filter(([tblInd]) => tblInd < 80))(
+  it.each(straddling.filter(([tblInd, indentLeft]) => straddlingShown(tblInd, indentLeft)))(
     'recovers ink inside every clip at once (table offset %spt, indent %spt, cantSplit %s)', (tblInd, indentLeft, cantSplit) => {
       const pages = offsetInk(indentLeft, tblInd, cantSplit, 8);
       expect(paintedTexts(pages)[0]).toBe('x');
@@ -1889,6 +1893,71 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(rows[0]).toEqual([[79], []]);
   });
 
+  // Ink is what the painter draws, not the font box: glyphs whose ink is
+  // small or far from the top of their box, measured and painted by a real
+  // canvas with whatever face the host gives an unknown family. A glyph sits in a
+  // nested 20pt exact row below a 4pt outer margin, pushed down by a space
+  // before. Where the retry is taken (the nested table starts above the
+  // margin it gave up), the production painter must draw text pixels in
+  // the band at one and at two device pixels per point; where it is not,
+  // the fragment is the one taken before the retry.
+  const inkGlyphs = ['.', ',', "'", '_', '-', '˙', 'é', 'X'];
+  const inkCases = inkGlyphs.flatMap((glyph) => [6, 10, 14].flatMap((fontSize) => (
+    [0, 1, 2].flatMap((spaceBefore) => [true, false].map((cantSplit) => [glyph, fontSize, spaceBefore, cantSplit] as const)))));
+  const realInk = (glyph: string, fontSize: number, spaceBefore: number, cantSplit: boolean) => {
+    const inked = { ...paragraph(''), spaceBefore, runs: [{ ...textRun(glyph, fontSize), fontFamily: 'RealInk' }] };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: 4, marginBottom: 4,
+      content: [tableOf([exactRow([{ ...cell(''), content: [inked] }])]), paragraph('')],
+    }] };
+    // The stub metrics keep the stories and the band; only this run is
+    // measured by the canvas that paints it.
+    const stub = makeCtx();
+    const real = new Canvas(10, 10).getContext('2d');
+    const measure = new Proxy(stub, {
+      get: (target, key) => (key !== 'measureText' ? Reflect.get(target, key) : (text: string) => {
+        if (!target.font.includes('RealInk')) return target.measureText(text);
+        real.font = target.font;
+        return real.measureText(text);
+      }),
+      set: (target, key, value) => Reflect.set(target, key, value),
+    });
+    const pages = narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 }, measure);
+    const table = bodyTables(pages)[0]![0]! as Extract<PaintNode, { kind: 'table' }>;
+    const retaken = table.rows[0]!.cells[0]!.blocks[0]!.offsetPt < 4;
+    const inkPixels = [1, 2].map((dpr) => {
+      const canvas = new Canvas(200 * dpr, 140 * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      paintTableLayout(table, { ctx: ctx as unknown as CanvasRenderingContext2D, scale: 1, dpr, resources: { paint() {} } } as never);
+      const data = ctx.getImageData(0, 76 * dpr, 200 * dpr, 4 * dpr).data;
+      let painted = 0;
+      for (let index = 3; index < data.length; index += 4) if (data[index]! > 0) painted += 1;
+      return painted;
+    });
+    return { retaken, inkPixels, pages: pages.length };
+  };
+  it.each(inkCases)('paints the ink it recovers, or leaves the fragment (%s at %spt, %spt before, cantSplit %s)',
+    (glyph, fontSize, spaceBefore, cantSplit) => {
+      const { retaken, inkPixels, pages } = realInk(glyph, fontSize, spaceBefore, cantSplit);
+      if (retaken) {
+        expect(inkPixels[0]).toBeGreaterThan(0);
+        expect(inkPixels[1]).toBeGreaterThan(0);
+        expect(pages).toBe(cantSplit ? 5 : 2);
+      } else {
+        // As before #2505: nothing of the cell in the band, and a cantSplit
+        // row counted out over six pages.
+        expect(inkPixels).toEqual([0, 0]);
+        expect(pages).toBe(cantSplit ? 6 : 2);
+      }
+    });
+  // The review case and its control: the ink of a 10pt period lies at the
+  // baseline, far below the band; that of a 6pt capital starts inside it.
+  it('reads the ink of a glyph, not its font box', () => {
+    expect(realInk('.', 10, 0, true).retaken).toBe(false);
+    expect(realInk('X', 6, 0, true).retaken).toBe(true);
+  });
+
   // Leading is not ink: a glyph on a line taller than its font box, in a
   // nested table below an outer margin that exhausts the band. Retaking
   // the fragment brings the line box into the clip; it stands only where
@@ -1944,14 +2013,17 @@ describe('headers and footers taller than the body area before compatibility mod
   // a line that starts at the cell bottom. Every other case keeps the
   // glyph 10pt or more below the band and is left as the renderer before
   // #2505 placed it (snapshots written on its sources).
-  const turnedShown = (textDirection: string, indentLeft: number) => indentLeft === (textDirection === 'btLr' ? 17 : 0);
-  it.each(turnedCases.filter(([textDirection, indentLeft]) => !turnedShown(textDirection, indentLeft)))(
+  // An upright tbRlV glyph retains no ink along its line, so its font box
+  // must be whole inside the band: the 6pt one is not.
+  const turnedShown = (textDirection: string, indentLeft: number, fontSize: number) => (
+    indentLeft === (textDirection === 'btLr' ? 17 : 0) && !(textDirection === 'tbRlV' && fontSize === 6));
+  it.each(turnedCases.filter(([textDirection, indentLeft, fontSize]) => !turnedShown(textDirection, indentLeft, fontSize)))(
     'leaves rotated text that stays outside the clip (%s, %spt indent, %spt glyph, cantSplit %s)',
     (textDirection, indentLeft, fontSize, cantSplit) => {
       const pages = turnedPages(textDirection, indentLeft, fontSize, cantSplit);
       expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
     });
-  it.each(turnedCases.filter(([textDirection, indentLeft]) => turnedShown(textDirection, indentLeft)))(
+  it.each(turnedCases.filter(([textDirection, indentLeft, fontSize]) => turnedShown(textDirection, indentLeft, fontSize)))(
     'recovers rotated text that lands in the clip (%s, %spt indent, %spt glyph, cantSplit %s)',
     (textDirection, indentLeft, fontSize, cantSplit) => {
       const pages = turnedPages(textDirection, indentLeft, fontSize, cantSplit);
