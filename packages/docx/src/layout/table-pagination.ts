@@ -335,9 +335,10 @@ interface SelectedRow {
   readonly ownership: TableFragmentOwnership;
   readonly ranges: readonly (readonly BlockContinuationRange[])[];
   readonly clipAtPageEnd?: boolean;
-  /** Clipped at the band end because the row's own box (cell margins,
-   * spacing, rules) exceeds a band no fresh page enlarges ({@link partialRow}):
-   * its overflow takes no further page. */
+  /** The row's own box (cell margins, spacing, rules) exceeds a band no fresh
+   * page enlarges ({@link partialRow}). Every fragment of the row repeats
+   * that box, so what {@link materializeFragment} clips of it takes no
+   * further page. */
   readonly clipsOverBandBox?: true;
   /** Clipped because its authored track exceeds every band (partialRow). */
   readonly clipsAuthoredTrack?: true;
@@ -2204,8 +2205,8 @@ function partialRow(
   // cell that still progresses there (a nested table takes a unit in its own
   // empty band) is not turned away or recovered above. The row asks for a
   // fresh band while one can give it more room, as a row with no progress
-  // does; in a band no fresh page enlarges the fragment is clipped at the
-  // band end as a recovered one is.
+  // does; in a band no fresh page enlarges it is placed, and the one clip of
+  // materializeFragment keeps it inside the band.
   const boxOverBand = context.oversizedCellPolicy !== 'overflow-first-unit'
     && contentBandPt < -EPSILON_PT;
   if (boxOverBand && canGainPageSpace) return { selected: null, next: cursor, complete: false };
@@ -2261,7 +2262,7 @@ function partialRow(
           wholeSource ? row : { ...row, cells: selectedCells.map((cell) => recovered(cell.input)) },
           'source',
           0,
-          recoversBlockedUnits || overBandTrack || boxExceedsBand,
+          recoversBlockedUnits || overBandTrack,
         ),
         wholeSource,
         ...(boxExceedsBand ? { clipsOverBandBox: true as const } : {}),
@@ -2312,7 +2313,7 @@ function partialRow(
       ownership: 'source',
       ranges: selectedCells.map((cell) => cell.range),
       // A recovered unit can still exceed the band; keep it inside the band.
-      ...(recoversBlockedUnits || boxExceedsBand ? { clipAtPageEnd: true } : {}),
+      ...(recoversBlockedUnits ? { clipAtPageEnd: true } : {}),
       ...(boxExceedsBand ? { clipsOverBandBox: true as const } : {}),
       ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
         ? { clipsAuthoredTrack: true as const } : {}),
@@ -2340,7 +2341,7 @@ function materializeFragment(
   source: RetainedTableAcquisition,
   selected: readonly SelectedRow[],
   context: TableFragmentContext,
-): TableFragmentLayout {
+): { readonly fragment: TableFragmentLayout; readonly pastBandPt: number } {
   const openers = mergeOpeners(source);
   const fragmentInput: TableLayoutInput = {
     ...source.input,
@@ -2458,7 +2459,24 @@ function materializeFragment(
   // TableFragmentContext.wholeRowChargePt).
   const emptyBand = context.emptyBodyBand === true;
   const wholeRowChargePt = Math.max(0, context.wholeRowChargePt ?? 0);
-  const clipAtPageEnd = !emptyBand && selected.some((row) => row.clipAtPageEnd === true);
+  // The one place a fragment's page-local extent is decided, for every way
+  // its rows were selected (a cut, a recovered unit, a row admitted whole on
+  // its retained track, a cantSplit row, a merge continuation whose track is
+  // resolved only here). Selection decides which rows a page takes and may
+  // ask for the clip (`clipAtPageEnd`); it cannot leave an ordinary in-flow
+  // body fragment (TableFragmentContext.clipsOverBandTrack) past a band no
+  // fresh page enlarges, which body admission could never place
+  // (body-paginator.ts asks for the same fragment again and does not
+  // converge). Such a fragment is clipped at the band end: library policy,
+  // as LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. `pastBandPt` reports the extent this clip hides so the
+  // caller can still give trailing whole rows back before accepting it.
+  const requestedClip = selected.some((row) => row.clipAtPageEnd === true);
+  const pastBandPt = !emptyBand && !requestedClip
+    && context.clipsOverBandTrack === true
+    && context.oversizedCellPolicy !== 'overflow-first-unit'
+    && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
+    ? Math.max(0, laidOut.advancePt - context.availableHeightPt) : 0;
+  const clipAtPageEnd = !emptyBand && (requestedClip || pastBandPt > EPSILON_PT);
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)
     : laidOut.advancePt;
@@ -2470,7 +2488,20 @@ function materializeFragment(
   // own border pass gets the laid-out ink horizontally and above the
   // fragment, because materializeBorders (layout/table.ts) retains side
   // strokes centred on the table edge and the flow-box clip would halve them.
-  return Object.freeze({
+  // Hidden overflow takes further pages only for a recovered unit taller
+  // than the band (the rows that asked for the clip), and not when:
+  // - the clip is of an authored track past every band, as at a
+  //   story-narrowed page start (takeTableFragment; #2495);
+  // - the row's own box exceeds the band: each fragment of the row repeats
+  //   that box and would count the same hidden extent out again on every
+  //   page;
+  // - no row asked: nothing of the selection continues from the hidden part.
+  // Library policy (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
+  const chargesHiddenOverflow = requestedClip && !selected.some((row) => (
+    row.clipsAuthoredTrack === true || row.clipsOverBandBox === true
+      || (row.clipAtPageEnd === true && rowMarginsPt(row.input) > context.availableHeightPt + EPSILON_PT)
+  ));
+  const fragment: TableFragmentLayout = Object.freeze({
     ...laidOut,
     flowBounds,
     ...(emptyBand ? {
@@ -2481,18 +2512,7 @@ function materializeFragment(
       advancePt: wholeRowChargePt,
     } : {}),
     ...(clipAtPageEnd ? {
-      // The overflow of an authored track past every band takes no further
-      // page, as at a story-narrowed page start (takeTableFragment): on an
-      // ordinary page it would otherwise be counted out in pages of hidden
-      // track (#2495; library policy, Word unmeasured).
-      // Neither does the part of a row's own box (its cell margins) that
-      // exceeds every band: each fragment of the row repeats that box, and
-      // would count the same hidden extent out again on every page.
-      // The test is the box against the band alone, whatever selected the
-      // row (a cut, a recovered unit, a cantSplit row kept whole).
-      unpaintedOverflowPt: selected.some((row) => row.clipsAuthoredTrack === true || row.clipsOverBandBox === true
-        || (row.clipAtPageEnd === true && rowMarginsPt(row.input) > context.availableHeightPt + EPSILON_PT))
-        ? 0 : Math.max(0, laidOut.advancePt - clippedHeightPt),
+      unpaintedOverflowPt: chargesHiddenOverflow ? Math.max(0, laidOut.advancePt - clippedHeightPt) : 0,
       inkBounds: flowBounds,
       clipBounds: flowBounds,
       borderClipBounds: pageEndClipBounds(laidOut.inkBounds, flowBounds),
@@ -2508,6 +2528,7 @@ function materializeFragment(
       resolvedFloatingTableCoordinateSpace: context.floatingTableRegistry.coordinateSpace,
     } : {}),
   });
+  return { fragment, pastBandPt };
 }
 
 /** Border ink bounds cut at the bottom of the page-end-clipped flow box only. */
@@ -3443,12 +3464,16 @@ function takeTableFragmentPass(
       requiresFreshPage: true,
     });
   }
-  let fragment = materializeFragment(source, selected, context);
+  let { fragment, pastBandPt } = materializeFragment(source, selected, context);
   // §20.4.2.3 identifies the drawing as cell-owned; it does not specify this
   // page-cut choice. An overlapping drawing need not enlarge row flow height,
   // so a legal text cut can leave its image outside the body band. The bounded
   // Word choice and counterexamples are owned by WORD_CELL_OWNED_ANCHOR_PAGE_CUT.
   const pageBottomPt = context.placement.cursor.yPt + context.availableHeightPt;
+  // Before the clip of materializeFragment: rows are given back by the
+  // extent the fragment needs, not by the extent the clip leaves it.
+  const overBand = (): boolean => pastBandPt > EPSILON_PT
+    || fragment.advancePt > context.availableHeightPt + EPSILON_PT;
   while (wordDefersCellOwnedAnchorPastPageBand({
     compatibility: context.compatibility,
     availableHeightPt: context.availableHeightPt,
@@ -3470,7 +3495,7 @@ function takeTableFragmentPass(
       rowFragmentIndex: 0,
       cells: Object.freeze([]),
     });
-    fragment = materializeFragment(source, selected, context);
+    ({ fragment, pastBandPt } = materializeFragment(source, selected, context));
   }
   {
     // A producer row that cuts in place (TableRowFormatInput.cutsInPlace),
@@ -3480,7 +3505,7 @@ function takeTableFragmentPass(
     // row is not cut (LibreOffice moves it whole too).
     const last = selected.at(-1);
     const row = last && sourceRowFor(source, last.logicalRowIndex);
-    if (fragment.advancePt > context.availableHeightPt + EPSILON_PT
+    if (overBand()
       && context.cutRowIndex === undefined
       && last?.ownership === 'source'
       && last.fragmentIndex === 0
@@ -3492,7 +3517,7 @@ function takeTableFragmentPass(
       }, hints);
     }
   }
-  while (fragment.advancePt > context.availableHeightPt + EPSILON_PT) {
+  while (overBand()) {
     const last = selected.at(-1);
     const sourceCount = selected.filter((row) => row.ownership === 'source').length;
     // Only a first-fragment source row is a legal trim boundary. Materializing
@@ -3510,7 +3535,7 @@ function takeTableFragmentPass(
       rowFragmentIndex: 0,
       cells: Object.freeze([]),
     });
-    fragment = materializeFragment(source, selected, context);
+    ({ fragment, pastBandPt } = materializeFragment(source, selected, context));
   }
   if (fragment.advancePt > context.availableHeightPt + EPSILON_PT
     && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt

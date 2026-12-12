@@ -217,3 +217,105 @@ it('keeps the page count within the units of the table for any mix of cells and 
     }
   }
 });
+
+// A grid of three 1.6 cm columns whose rows state their own properties.
+interface GridCell {
+  readonly content: string;
+  readonly span?: number;
+  readonly merge?: 'restart' | 'continue';
+  readonly margins?: string;
+}
+const gridRow = (rowCells: readonly GridCell[], properties = '') => `<w:tr>${
+  properties ? `<w:trPr>${properties}</w:trPr>` : ''}${rowCells.map((cell) => `<w:tc><w:tcPr>
+    <w:tcW w:w="${1000 * (cell.span ?? 1)}" w:type="dxa"/>${cell.span ? `<w:gridSpan w:val="${cell.span}"/>` : ''}${
+  cell.merge ? `<w:vMerge w:val="${cell.merge}"/>` : ''}${
+  cell.margins ? `<w:tcMar>${cell.margins}</w:tcMar>` : ''}</w:tcPr>${cell.content}</w:tc>`).join('')}</w:tr>`;
+const gridTable = (columns: number, rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="${1000 * columns}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid>${'<w:gridCol w:w="1000"/>'.repeat(columns)}</w:tblGrid>${rows}</w:tbl>`;
+const height = (pt: number, rule: 'exact' | 'atLeast') => `<w:trHeight w:val="${pt * 20}" w:hRule="${rule}"/>`;
+
+it.each([
+  ['before mode 15', undefined, height(40, 'exact'), ''],
+  ['mode 15', 15 as const, height(40, 'exact'), ''],
+  ['before mode 15, cantSplit atLeast rows', undefined, `<w:cantSplit/>${height(40, 'atLeast')}`, '<w:cantSplit/>'],
+  ['mode 15, cantSplit atLeast rows', 15 as const, `<w:cantSplit/>${height(40, 'atLeast')}`, '<w:cantSplit/>'],
+])('bounds a vertically merged cell whose margins exceed the band (%s)', (_name, mode, first, second) => {
+  // The continuation row is admitted whole on its retained track, and its
+  // merged cell's margins give it more than the band only once the fragment
+  // that opens with it is laid out.
+  const pages = layout(`${gridTable(2, [
+    gridRow([{ content: nested(1), merge: 'restart', margins: top(101) }, { content: para('A') }], first),
+    gridRow([{ content: '<w:p/>', merge: 'continue', margins: top(101) }, { content: para('B') }], second),
+  ].join(''))}${para('AFTER')}`, mode);
+  for (const fragment of tablesOf(pages).flat()) expect(fragment.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
+  expect(pages.length).toBeLessThanOrEqual(4);
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
+});
+
+it('keeps a vertically merged cell whose margins exactly fill the band unclipped', () => {
+  const pages = layout(`${gridTable(2, [
+    gridRow([{ content: nested(1), merge: 'restart', margins: top(100) }, { content: para('A') }], height(40, 'exact')),
+    gridRow([{ content: '<w:p/>', merge: 'continue', margins: top(100) }, { content: para('B') }]),
+  ].join(''))}${para('AFTER')}`, 15);
+  expect(pages).toHaveLength(3);
+  for (const fragment of tablesOf(pages).flat()) expect(fragment.clipBounds).toBeUndefined();
+});
+
+it('keeps the page count within the units of the table for any row and cell geometry', () => {
+  // Deterministic pseudo-random three-column tables (mulberry32): one to four
+  // rows of auto, atLeast or exact height, splittable or cantSplit, with
+  // horizontally spanned cells and vertical merge chains in the first
+  // column, cells empty, of paragraphs or of a nested table under top and
+  // bottom margins from 0 to 10000 pt, alone or below a paragraph, in both
+  // modes. Whatever the selection path, no fragment leaves the band.
+  let seed = 0x2605;
+  const random = () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const MARGINS_PT = [0, 0, 0, 5, 45, 95, 99, 100, 101, 150, 1500, 10000];
+  const HEIGHTS_PT = [10, 40, 71, 100, 101, 150];
+  for (let sample = 0; sample < 120; sample += 1) {
+    let units = 0;
+    const content = (): string => {
+      const count = 1 + Math.floor(random() * 3);
+      const kind = pick(['empty', 'paragraphs', 'nested'] as const);
+      if (kind === 'empty') { units += 1; return '<w:p/>'; }
+      units += kind === 'nested' ? count + 1 : count;
+      return kind === 'nested' ? nested(count) : paragraphs(count);
+    };
+    const margins = () => top(pick(MARGINS_PT)) + bottom(pick(MARGINS_PT));
+    const rowCount = 1 + Math.floor(random() * 4);
+    // A merge chain in the first column keeps the margins of its first cell.
+    let chain: string | null = null;
+    const rows = Array.from({ length: rowCount }, (_, index) => {
+      const rowCells: GridCell[] = [];
+      if (chain !== null && random() < 0.7) {
+        units += 1;
+        rowCells.push({ content: '<w:p/>', merge: 'continue', margins: chain });
+      } else if (index + 1 < rowCount && random() < 0.5) {
+        chain = margins();
+        rowCells.push({ content: content(), merge: 'restart', margins: chain });
+      } else {
+        chain = null;
+        rowCells.push({ content: content(), margins: margins() });
+      }
+      if (random() < 0.4) rowCells.push({ content: content(), span: 2, margins: margins() });
+      else rowCells.push({ content: content(), margins: margins() }, { content: content(), margins: margins() });
+      const rule = pick(['auto', 'auto', 'atLeast', 'exact'] as const);
+      return gridRow(rowCells, `${random() < 0.3 ? '<w:cantSplit/>' : ''}${
+        rule === 'auto' ? '' : height(pick(HEIGHTS_PT), rule)}`);
+    });
+    const body = `${random() < 0.5 ? para('BEFORE') : ''}${gridTable(3, rows.join(''))}${para('AFTER')}`;
+    for (const mode of [undefined, 15 as const]) {
+      const label = `sample ${sample}, mode ${mode ?? 'pre-15'}`;
+      const pages = layout(body, mode);
+      expect(pages.length, label).toBeLessThanOrEqual(units + rowCount + 3);
+      expect(textOf(pages.at(-1)!), label).toContain('AFTER');
+    }
+  }
+});
