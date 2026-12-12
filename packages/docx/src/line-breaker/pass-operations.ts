@@ -597,6 +597,26 @@ function windowEndsAtExclusion(
   return baseRtl ? window.xOffset > 1e-9 : window.xOffset + window.maxWidth < bandWidth - 1e-9;
 }
 
+/** The horizontal band the current physical line is placed on: the
+ * paragraph band, widened on a first line by its hanging indent. */
+function lineBand(operationState: PassOperationState): {
+  hangingOffset: number;
+  lineBandX: number;
+  lineBandWidth: number;
+} {
+  const { breakerState, maxWidth, wrapCtx, baseRtl, firstIndent } = operationState;
+  const numbering = breakerState.isFirst ? wrapCtx!.numberingFirstLine : undefined;
+  const hangingOffset = breakerState.isFirst
+    ? (numbering?.columnOriginInsetPx === undefined
+      ? Math.min(0, numbering ? numbering.authoredFirstIndentPx : firstIndent)
+      : -numbering.columnOriginInsetPx) : 0;
+  return {
+    hangingOffset,
+    lineBandX: wrapCtx!.paraX + (baseRtl ? 0 : hangingOffset),
+    lineBandWidth: maxWidth - hangingOffset,
+  };
+}
+
 /** Search the first admissible window for the transaction's requirement:
  * a later gap on the continuation baseline, else a new physical line. */
 function placeLineWindow(
@@ -616,12 +636,7 @@ function placeLineWindow(
   // it in the returned width so fit/tab arithmetic and planLine consume the
   // same safe window, including the mirrored logical start of RTL paragraphs.
   const numbering = breakerState.isFirst ? wrapCtx.numberingFirstLine : undefined;
-  const hangingOffset = breakerState.isFirst
-    ? (numbering?.columnOriginInsetPx === undefined
-      ? Math.min(0, numbering ? numbering.authoredFirstIndentPx : firstIndent)
-      : -numbering.columnOriginInsetPx) : 0;
-  const lineBandX = wrapCtx.paraX + (baseRtl ? 0 : hangingOffset);
-  const lineBandWidth = maxWidth - hangingOffset;
+  const { hangingOffset, lineBandX, lineBandWidth } = lineBand(operationState);
   const reference = {
     xLeftPt: wrapCtx.referenceXPt ?? wrapCtx.paraX,
     xRightPt: (wrapCtx.referenceXPt ?? wrapCtx.paraX) + (wrapCtx.referenceWidthPt ?? maxWidth),
@@ -1410,10 +1425,14 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
   if (breakProbe === undefined || nextProbe === undefined) return;
   const line = breakerState.lines.at(-1)!;
   const regionLeft = wrapCtx.paraX + breakerState.lineXOffset;
+  const breakBand = lineBand(operationState);
   const query = {
     clear,
     breakLineTopYPt: line.topY ?? breakerState.currentLineTopY,
     breakLineProbeHeightPt: breakProbe,
+    // Read before performFlush clears isFirst: the band the line was placed on.
+    breakLineXPt: breakBand.lineBandX,
+    breakLineWidthPt: breakBand.lineBandWidth,
     breakRegionLeftPt: regionLeft,
     breakRegionRightPt: regionLeft + breakerState.lineMaxWidth,
     firstRegion: breakerState.lines.at(-2)?.physicalLineIndex !== lineIndex,
@@ -1421,6 +1440,8 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
     nextProbeHeightPt: nextProbe,
     paragraphXPt: wrapCtx.paraX,
     maximumWidthPt: maxWidth,
+    columnXPt: wrapCtx.columnXPt,
+    columnWidthPt: wrapCtx.columnWidthPt,
     ...(Number.isFinite(wrapCtx.pageH) ? { limitYPt: wrapCtx.pageH } : {}),
   } as const;
   let restart: ClearBreakRestart;

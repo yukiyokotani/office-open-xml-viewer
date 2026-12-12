@@ -1847,9 +1847,13 @@ export type BreakClearSide = 'left' | 'right' | 'all';
  * text would take next, in the wrap context's linear unit. */
 export interface ClearBreakQuery {
   readonly clear: BreakClearSide;
-  /** Band of the physical line the break ends. */
+  /** Band of the physical line the break ends: its top, probe height and
+   *  the horizontal band it was placed on (a hanging first line's band
+   *  reaches past the paragraph's start indent). */
   readonly breakLineTopYPt: number;
   readonly breakLineProbeHeightPt: number;
+  readonly breakLineXPt: number;
+  readonly breakLineWidthPt: number;
   /** Absolute edges of the text region (line window) holding the break. */
   readonly breakRegionLeftPt: number;
   readonly breakRegionRightPt: number;
@@ -1861,9 +1865,12 @@ export interface ClearBreakQuery {
    *  ordinary break. */
   readonly nextTopYPt: number;
   readonly nextProbeHeightPt: number;
-  /** The paragraph's indented text band. */
+  /** The band of that next line (the paragraph's indented text band). */
   readonly paragraphXPt: number;
   readonly maximumWidthPt: number;
+  /** The column band the line-window search measures objects against. */
+  readonly columnXPt: number;
+  readonly columnWidthPt: number;
   /** Lowest line top the placement can use (its usable block end). A
    *  restart past it is reported there: the line does not fit. */
   readonly limitYPt?: number;
@@ -1891,18 +1898,16 @@ export type ClearBreakRestart =
  *   side the text restarts on the next line without an object on that side
  *   when one stands there beside the break. Every other case is `none`.
  *
- * "Interrupted on a side" is read on the part of the paragraph band that
- * side covers: left of the break's region, right of it, or the whole band
- * for `all`. That part is free exactly when the line-window search finds it
- * whole, so the restart is the earliest top at which the window search
- * (`computePreparedLineFloatWindow`) returns the part at its full width. It
- * therefore shares every wrap rule of line placement: square, tight and
- * through exclusions with their contours, the touched tight edges, the
- * topAndBottom gate, and the event sweep that finds where a contour leaves
- * or re-enters a band. A part narrower than the least line gap
- * (`MIN_LINE_GAP`) is read at that width. The objects are those of the
- * break's own page and column: a line that pagination moves on to the next
- * one starts at its top.
+ * A side is "interrupted" on a line when the free gap holding that side of
+ * the line's band does not span it. The gaps are those of the line-window
+ * search (`computePreparedLineFloatWindow`) on the line's whole band, so the
+ * clear shares every wrap rule of line placement: square, tight and through
+ * exclusions with their contours and wrapText sides, the touched tight
+ * edges, the topAndBottom gate, and the event sweep that finds where a
+ * contour leaves or re-enters a band. The break's line is read on its own
+ * band (a hanging first line included), the restart on the next line's.
+ * The objects are those of the break's own page and column: a line that
+ * pagination moves on to the next one starts at its top.
  */
 export function findClearBreakRestart(
   prepared: PreparedFloatWrap,
@@ -1910,32 +1915,44 @@ export function findClearBreakRestart(
   reference: LineFloatReference,
 ): ClearBreakRestart {
   const ordinary = { kind: 'nextLine', topYPt: query.nextTopYPt } as const;
-  const paraXLeft = query.paragraphXPt;
-  const paraXRight = query.paragraphXPt + query.maximumWidthPt;
-  // The first top at or below `topY` where [left, right] is free of every
-  // object, by the line-window search over that part alone. The required
-  // width is the part's exact width rounded down, so a free part always
-  // holds it.
-  const freeFrom = (topY: number, probeH: number, left: number, right: number): number => {
+  const columnLeft = query.columnXPt;
+  const columnRight = query.columnXPt + query.columnWidthPt;
+  // The first top at or below `topY` where the band [bandX, bandX + width]
+  // has one free gap spanning [left, right] (a point when they are equal).
+  // The window is the gap rounded inwards to binary64 (`gapLineWindow`), so
+  // its edges are compared to within that rounding.
+  const freeFrom = (
+    topY: number, probeH: number, bandX: number, bandWidth: number, left: number, right: number,
+  ): number => {
+    const slack = 4 * Number.EPSILON * Math.max(1, Math.abs(bandX), Math.abs(bandX + bandWidth));
+    const spans = (window: Readonly<{ xOffset: number; maxWidth: number }>): boolean =>
+      bandX + window.xOffset <= left + slack
+      && bandX + window.xOffset + window.maxWidth >= right - slack;
     const width = exactRationalToNumberDown(subtractUnreducedExact(
       unreducedExactFromNumber(right), unreducedExactFromNumber(left)));
     return computePreparedLineFloatWindow(
-      topY, width, probeH, left, right - left, prepared, left, right, reference, width,
+      topY, width, probeH, bandX, bandWidth, prepared, columnLeft, columnRight, reference, width, spans,
     ).topY;
   };
   const breakTop = query.breakLineTopYPt;
   const breakProbe = query.breakLineProbeHeightPt;
-  if (freeFrom(breakTop, breakProbe, paraXLeft, paraXRight) === breakTop) return ordinary;
-  // The part of the band the clear reads, widened towards the break's region
-  // to the least line gap.
+  const breakLeft = query.breakLineXPt;
+  const breakRight = query.breakLineXPt + query.breakLineWidthPt;
+  const freeOnBreakLine = (left: number, right: number): boolean =>
+    freeFrom(breakTop, breakProbe, breakLeft, query.breakLineWidthPt, left, right) === breakTop;
+  if (freeOnBreakLine(breakLeft, breakRight)) return ordinary;
+  const paraXLeft = query.paragraphXPt;
+  const paraXRight = query.paragraphXPt + query.maximumWidthPt;
+  // The cleared part of the next line's band: the whole band for `all`,
+  // otherwise its part on the cleared side of the break's region.
   let left = paraXLeft;
   let right = paraXRight;
-  if (query.clear === 'left') right = Math.max(query.breakRegionLeftPt, left + MIN_LINE_GAP);
-  if (query.clear === 'right') left = Math.min(query.breakRegionRightPt, right - MIN_LINE_GAP);
+  if (query.clear === 'left') right = Math.min(paraXRight, Math.max(paraXLeft, query.breakRegionLeftPt));
+  if (query.clear === 'right') left = Math.max(paraXLeft, Math.min(paraXRight, query.breakRegionRightPt));
   if (query.clear !== 'all') {
-    const hasPart = query.clear === 'left'
-      ? query.breakRegionLeftPt > paraXLeft : query.breakRegionRightPt < paraXRight;
-    const besideBreak = hasPart && freeFrom(breakTop, breakProbe, left, right) !== breakTop;
+    const besideBreak = query.clear === 'left'
+      ? query.breakRegionLeftPt > breakLeft && !freeOnBreakLine(breakLeft, query.breakRegionLeftPt)
+      : query.breakRegionRightPt < breakRight && !freeOnBreakLine(query.breakRegionRightPt, breakRight);
     const startSide = reference.readingDirection === 'rtl' ? 'right' : 'left';
     if (query.clear === startSide) {
       if (!query.firstRegion) return ordinary;
@@ -1944,7 +1961,9 @@ export function findClearBreakRestart(
       return ordinary;
     }
   }
-  const topYPt = freeFrom(query.nextTopYPt, query.nextProbeHeightPt, left, right);
+  const topYPt = freeFrom(
+    query.nextTopYPt, query.nextProbeHeightPt, paraXLeft, query.maximumWidthPt, left, right,
+  );
   return {
     kind: 'nextLine',
     topYPt: query.limitYPt !== undefined && topYPt > query.limitYPt

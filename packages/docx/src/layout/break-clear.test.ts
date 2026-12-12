@@ -31,10 +31,12 @@ function contour(
   return { ...float(left, right, top, bottom), authoredWrap: wrap,
     wrapPolygon: points.map(([xPt, yPt]) => ({ xPt, yPt })) };
 }
-function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false) {
-  const wrap: WrapLayoutCtx = { floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 200,
+function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false, firstIndent = 0) {
+  // A hanging first line reaches into the column outside the start indent.
+  const wrap: WrapLayoutCtx = { floats, paraX: 0, startPageY: 0,
+    columnXPt: Math.min(0, firstIndent), columnWidthPt: 200 - Math.min(0, firstIndent),
     readingDirection: rtl ? 'rtl' : 'ltr', pageH: 800, lineBoxH: () => 10 };
-  return layoutLines(context(), segs, 200, 0, 1, [], wrap, {}, 0,
+  return layoutLines(context(), segs, 200, firstIndent, 1, [], wrap, {}, 0,
     undefined, undefined, undefined, undefined, rtl);
 }
 const placed = (lines: ReturnType<typeof lay>) => lines.map((line) => [line.topY, line.xOffset]);
@@ -119,5 +121,19 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     expect(placed(lay([token('AAAA'), br('all'), token('BBBB')], [through]))).toEqual([[0, 40], [20, 0]]);
     expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [through]))).toEqual([[0, 40], [20, 0]]);
   });
-});
 
+  it('reads a side on the whole band, so an object wrapping on one side still blocks the other', () => {
+    // The second object wraps text on its right only (wrapText="right"), so
+    // it excludes everything left of it: the left side is not clear at 20.
+    const rightOnly = { ...float(40, 50, 20, 60), side: 'right' };
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40, 0, 20), rightOnly])))
+      .toEqual([[0, 40], [60, 0]]);
+  });
+
+  it('reads the break line on its own band, a hanging first line included', () => {
+    // The first object narrows only the hanging part of the first line,
+    // which starts at x=-20 (offset 20 from its hanging start).
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')],
+      [float(-40, -20, 0, 20), float(0, 40, 10, 60)], false, -40))).toEqual([[0, 20], [60, 0]]);
+  });
+});
