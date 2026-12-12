@@ -23,7 +23,10 @@ beforeAll(() => {
 // 200 x 140 pt page with 20 pt margins: a 100 pt body band of 10 pt lines.
 const BAND_PT = 100;
 const para = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
-const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+// `styled` names the table style of the fixture: adjacent tables of one
+// style, with no paragraph between them, are laid out as one group.
+const STYLE = '<w:tblStyle w:val="Grouped"/>';
+const table = (rows: string, styled = false) => `<w:tbl><w:tblPr>${styled ? STYLE : ''}<w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
   <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
   </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
 const row = (content: string, margins = '') => `<w:tr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/>${
@@ -45,7 +48,7 @@ function layout(body: string, compatibilityMode?: 15) {
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
-    </w:docDefaults></w:styles>`],
+    </w:docDefaults><w:style w:type="table" w:styleId="Grouped"><w:name w:val="Grouped"/></w:style></w:styles>`],
     ['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">
       <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
       <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
@@ -216,7 +219,7 @@ it('keeps the page count within the units of the table for any mix of cells and 
       expect(textOf(pages.at(-1)!), `sample ${sample}`).toContain('AFTER');
     }
   }
-});
+}, 60_000);
 
 // A grid of three 1.6 cm columns whose rows state their own properties.
 interface GridCell {
@@ -230,7 +233,7 @@ const gridRow = (rowCells: readonly GridCell[], properties = '') => `<w:tr>${
     <w:tcW w:w="${1000 * (cell.span ?? 1)}" w:type="dxa"/>${cell.span ? `<w:gridSpan w:val="${cell.span}"/>` : ''}${
   cell.merge ? `<w:vMerge w:val="${cell.merge}"/>` : ''}${
   cell.margins ? `<w:tcMar>${cell.margins}</w:tcMar>` : ''}</w:tcPr>${cell.content}</w:tc>`).join('')}</w:tr>`;
-const gridTable = (columns: number, rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="${1000 * columns}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+const gridTable = (columns: number, rows: string, styled = false) => `<w:tbl><w:tblPr>${styled ? STYLE : ''}<w:tblW w:w="${1000 * columns}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
   <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
   </w:tblPr><w:tblGrid>${'<w:gridCol w:w="1000"/>'.repeat(columns)}</w:tblGrid>${rows}</w:tbl>`;
 const height = (pt: number, rule: 'exact' | 'atLeast') => `<w:trHeight w:val="${pt * 20}" w:hRule="${rule}"/>`;
@@ -310,7 +313,19 @@ it('keeps the page count within the units of the table for any row and cell geom
       return gridRow(rowCells, `${random() < 0.3 ? '<w:cantSplit/>' : ''}${
         rule === 'auto' ? '' : height(pick(HEIGHTS_PT), rule)}`);
     });
-    const body = `${random() < 0.5 ? para('BEFORE') : ''}${gridTable(3, rows.join(''))}${para('AFTER')}`;
+    // The rows form one table, or adjacent tables (of one table style, laid
+    // out as one group, or of none) with or without a paragraph between them.
+    const styled = random() < 0.6;
+    const parts: string[] = [];
+    let open = '';
+    rows.forEach((xml, index) => {
+      if (index > 0 && random() < 0.4) {
+        parts.push(gridTable(3, open, styled), pick(['', para('BETWEEN')]));
+        open = '';
+      }
+      open += xml;
+    });
+    const body = `${random() < 0.5 ? para('BEFORE') : ''}${parts.join('')}${gridTable(3, open, styled)}${para('AFTER')}`;
     for (const mode of [undefined, 15 as const]) {
       const label = `sample ${sample}, mode ${mode ?? 'pre-15'}`;
       const pages = layout(body, mode);
@@ -318,4 +333,16 @@ it('keeps the page count within the units of the table for any row and cell geom
       expect(textOf(pages.at(-1)!), label).toContain('AFTER');
     }
   }
+}, 60_000);
+
+it.each([
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('bounds such a row in the second of two adjacent tables (%s)', (_name, mode) => {
+  // Tables of the same properties with no paragraph between them are laid
+  // out as one group, through an acquisition of their own.
+  const pages = layout(`${table(row(para('FIRST')), true)}${table(row(nested(1), top(101)), true)}${para('AFTER')}`, mode);
+  for (const fragment of tablesOf(pages).flat()) expect(fragment.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
+  expect(pages.length).toBeLessThanOrEqual(3);
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });

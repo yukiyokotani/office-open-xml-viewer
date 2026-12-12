@@ -207,6 +207,27 @@ export interface TableFragmentContext {
    * taller than every band of the section or than a band no fresh page
    * enlarges). */
   readonly omitsRepeatedHeaders?: true;
+  /** Why a fragment of this context may be returned past a band no fresh
+   * page enlarges. Absent, the default for every context, the fragment is
+   * clipped at the band end where its geometry is materialized
+   * (materializeFragment): a flow that places fragments in page bands can
+   * never admit a taller one. Only the contexts below state a reason, each
+   * at the call site that builds it; tables nested in a fragment inherit
+   * the answer of their host. Every caller that builds a context:
+   * - body-table-measurement.ts in-flow body table (two calls): clipped;
+   * - body-table-measurement.ts adjacent table group: clipped;
+   * - body-table-measurement.ts floating table, its probe and the table
+   *   owned by a cell (`oversizedRowPolicy: 'atomic'`): `floating-table`,
+   *   an over-band row is emitted once, intact;
+   * - footnote-table-fragmentation.ts: `note`, note admission retains the
+   *   first unit beyond the band (`oversizedCellPolicy`);
+   * - emptyBodyBandRowContext: `empty-body-band`, one whole row a page in
+   *   an interval of no extent, and the whole row placed past a
+   *   story-narrowed band;
+   * - takeStoryNarrowedPageStartFragment: `story-narrowed-whole-row`, the
+   *   trial that decides whether that whole row is needed.
+   * A new caller that states nothing gets the clip. */
+  readonly keepsOverBandFragment?: 'floating-table' | 'note' | 'empty-body-band' | 'story-narrowed-whole-row';
   /** An ordinary in-flow body table fragment: a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
    * ({@link partialRow}). Set by body-table-measurement.ts, and by
@@ -2463,17 +2484,18 @@ function materializeFragment(
   // its rows were selected (a cut, a recovered unit, a row admitted whole on
   // its retained track, a cantSplit row, a merge continuation whose track is
   // resolved only here). Selection decides which rows a page takes and may
-  // ask for the clip (`clipAtPageEnd`); it cannot leave an ordinary in-flow
-  // body fragment (TableFragmentContext.clipsOverBandTrack) past a band no
-  // fresh page enlarges, which body admission could never place
+  // ask for the clip (`clipAtPageEnd`); it cannot leave a fragment past a
+  // band no fresh page enlarges, which body admission could never place
   // (body-paginator.ts asks for the same fragment again and does not
-  // converge). Such a fragment is clipped at the band end: library policy,
-  // as LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. `pastBandPt` reports the extent this clip hides so the
-  // caller can still give trailing whole rows back before accepting it.
+  // converge). Such a fragment is clipped at the band end in every context
+  // that does not state why it keeps one
+  // (TableFragmentContext.keepsOverBandFragment, which lists the callers):
+  // library policy, as LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP. `pastBandPt`
+  // reports the extent this clip hides so the caller can still give
+  // trailing whole rows back before accepting it.
   const requestedClip = selected.some((row) => row.clipAtPageEnd === true);
   const pastBandPt = !emptyBand && !requestedClip
-    && context.clipsOverBandTrack === true
-    && context.oversizedCellPolicy !== 'overflow-first-unit'
+    && context.keepsOverBandFragment === undefined
     && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
     ? Math.max(0, laidOut.advancePt - context.availableHeightPt) : 0;
   const clipAtPageEnd = !emptyBand && (requestedClip || pastBandPt > EPSILON_PT);
@@ -2698,8 +2720,12 @@ function takeStoryNarrowedPageStartFragment(
   // Rows the band does not hold are decided by the whole-row rule below,
   // nested tables included: they keep their whole tracks here.
   const { narrowedBodyBand: pageStart, clipsNestedOverBandTrack: _ordinaryPagesOnly, ...plainContext } = context;
+  // Without the page-end clip, the trial is read as it is selected: whether
+  // the band holds it decides the whole-row answer below
+  // (TableFragmentContext.keepsOverBandFragment).
   const ordinaryContext: TableFragmentContext = pageStart === 'clipped'
-    ? Object.freeze({ ...plainContext, clipsOverBandTrack: true as const }) : plainContext;
+    ? Object.freeze({ ...plainContext, clipsOverBandTrack: true as const })
+    : Object.freeze({ ...plainContext, keepsOverBandFragment: 'story-narrowed-whole-row' as const });
   const ordinary = takeTableFragmentPasses(source, cursor, ordinaryContext);
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT, the whole rule. The ordinary
   // pagination stands wherever it places something the band holds: rows
@@ -2881,6 +2907,8 @@ function emptyBodyBandRowContext(
   const bounds = Object.freeze({ ...context.placement.availableBounds, heightPt: bandPt });
   return Object.freeze({
     ...context,
+    // The row is placed whole, at any height (TableFragmentContext.keepsOverBandFragment).
+    keepsOverBandFragment: 'empty-body-band' as const,
     availableHeightPt: bandPt,
     freshPageHeightPt: bandPt,
     placement: Object.freeze({
