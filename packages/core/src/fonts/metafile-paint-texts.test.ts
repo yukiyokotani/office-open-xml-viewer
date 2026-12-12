@@ -87,6 +87,23 @@ describe('metafile text demand covers what the players measure and paint', () =>
     expect(missing(symbol)).toEqual([]);
   });
 
+  it.each([
+    ['Arial', 0, '\uf04c', ''],
+    ['Arial', 2, '\uf04c', ''],
+    ['MT Extra', 0, '\uf04c', ''],
+    ['MT Extra', 2, '\uf04c\uf001', ''],
+    ['MT Extra', 2, '\uf04c\uf04d', '⋯⋮'],
+  ] as const)('limits EMF demand to whole-record conversions for %s charset %i (%s)', (face, charset, text, converted) => {
+    const emf = emfTextFixture(face, [text], { charset });
+    // Keep the authored codes for hosts that draw them, plus only the
+    // selected repertoire's fallback and the standard measurement probes.
+    const expected = scalarsOf(new Uint8Array());
+    if (expected === 'all') throw new Error('unexpected all demand');
+    for (const ch of text + converted) expected.add(ch.codePointAt(0)!);
+    expect(scalarsOf(emf)).toEqual(expected);
+    expect(metafilePaintedTexts(emf)).toContain(converted || text);
+  });
+
   it('excludes sentinel-only text from ANSI EMF font demand', () => {
     const demand = scalarsOf(emfTextFixture('Arial', ['\uf001'], { charset: 0 }));
     expect(demand).toContain(0xf001);

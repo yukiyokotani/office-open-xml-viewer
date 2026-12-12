@@ -8,7 +8,7 @@
 // Keep installed symbol glyphs when the face draws the record. Otherwise
 // use the shared text-presentation tables or a published metafile encoding.
 
-import { SYMBOL_FONT_KEY_LIST, symbolFontKey, symbolFontTextTable } from './symbol-font.js';
+import { symbolFontKey, symbolFontTextTable } from './symbol-font.js';
 
 // Space and ellipses from the published encoding of reduced MT Extra.
 // https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra
@@ -29,29 +29,18 @@ export function metafileSymbolCodeToUnicode(code: number, face: string): string 
   return symbolTable(face)?.[code];
 }
 
-/** Every face with a repertoire here (its table key), for a caller that must
- *  enumerate each conversion a string may take (font demand). */
-export const METAFILE_SYMBOL_FACES: readonly string[] = [...SYMBOL_FONT_KEY_LIST, ...METAFILE_ENCODINGS.keys()];
-
-/** `text` with every code `face`'s repertoire maps converted, the others
- *  kept, or null when the face has no repertoire: the most a player converts
- *  (when the host face draws none of the codes), for font demand. EMF UTF-16
- *  only remaps private F000..F0FF entries (`privateUseOnly`); WMF remaps its
- *  byte codes. */
-export function decodeMetafileSymbolText(
-  text: string,
-  face: string,
-  privateUseOnly = false,
-): string | null {
+// EMR_EXTTEXTOUTW paints a single record in one face. Keep ordinary
+// Unicode and preserve one piece per authored character for Dx fitting.
+// A single missing symbol rules out this fallback for the entire record.
+export function convertEmfSymbolPieces(pieces: readonly string[], face: string): string[] | null {
   const table = symbolTable(face);
   if (!table) return null;
-  let result = '';
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    const target = privateUseOnly && (code < 0xf000 || code > 0xf0ff)
-      ? undefined
-      : table[privateUseOnly ? code - 0xf000 : code];
-    result += target ?? char;
+  const converted: string[] = [];
+  for (const char of pieces) {
+    const code = char.charCodeAt(0) - 0xf000;
+    const mapped = code >= 0 && code <= 0xff ? table[code] : char;
+    if (mapped === undefined) return null;
+    converted.push(mapped);
   }
-  return result;
+  return converted;
 }

@@ -133,6 +133,13 @@ function* plusRecords(
   }
 }
 
+// For text demand after a successful dry run. Each EMF+ record ends
+// the previous GetDC scope, while ordinary comments leave it untouched.
+export function gdiAllowedAfterComment(dv: DataView, pos: number, end: number, allowed: boolean): boolean {
+  for (const record of plusRecords(dv, pos, end, () => {})) allowed = record.type === PLUS.GET_DC;
+  return allowed;
+}
+
 export interface EmfPlusScan {
   /** The file carries an EmfPlusHeader. */
   present: boolean;
