@@ -82,7 +82,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration, wordUnwrappedTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -6215,7 +6215,9 @@ export interface ShapeTextBoxAcquisitionOptions {
    * The extent of the parent container of the shape's anchor (its page
    * column) in the physical axes of `rect`; only the extent is read. An
    * unwrapped body (bodyPr wrap="none") flows up to it
-   * (WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER); absent, its lines never break.
+   * (WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER,
+   * LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT); absent, its lines
+   * never break.
    */
   readonly parentContainer?: Readonly<{ widthPt: number; heightPt: number }>;
 }
@@ -6553,16 +6555,18 @@ const OVERFLOW_ELLIPSIS = '\u2026';
  * `clip` (story coordinates) cuts text along the axes flagged here; a line it
  * cuts carries a U+2026 mark at the cut edge, drawn in that line's font,
  * and the line's text behind the mark is clipped out so the mark stays
- * legible.
+ * legible. Only a line the clip leaves visible takes a mark, and the mark is
+ * held inside the clip (the painter also clips marks to `clip`).
  * - Block axis (`blockAxis`, physical vertical in a horizontal body): when a
  *   line lies past the block end, the last line wholly inside takes the mark
  *   at its inline end (its text end, held inside the clip).
  * - Inline axis (`inlineAxis`, physical vertical of a vertical body, whose
- *   lines run along it): every line that runs past an inline edge of the
- *   clip takes the mark at that edge.
+ *   lines run along it): every line inside the block range of the clip that
+ *   runs past an inline edge of the clip takes the mark at that edge.
  * Only paragraph lines of the story are read; a text-box table clips without
- * a mark. */
-function textBoxOverflowEllipsis(
+ * a mark. Linear in the lines, plus a sort of the cut lines. Exported for
+ * the scaling test only. */
+export function textBoxOverflowEllipsis(
   story: StoryLayout,
   clip: LayoutRect,
   inlineAxis: boolean,
@@ -6572,54 +6576,66 @@ function textBoxOverflowEllipsis(
   const EPS = 1e-6;
   const clipEnd = clip.xPt + clip.widthPt;
   const clipBottom = clip.yPt + clip.heightPt;
-  const lines = story.blocks.flatMap((block) => block.kind === 'paragraph' ? block.lines : []);
-  type Cut = { line: LineLayout; side: 'start' | 'end' };
-  const cuts: Cut[] = [];
-  const textOf = (line: LineLayout) => line.placements.filter(
-    (placement): placement is import('./types.js').TextPlacement => placement.kind === 'text' && placement.text.trim() !== '');
-  const extentOf = (line: LineLayout) => {
-    const texts = textOf(line);
+  type Extent = { startPt: number; endPt: number; texts: import('./types.js').TextPlacement[] };
+  const extentOf = (line: LineLayout): Extent | undefined => {
+    const texts = line.placements.filter(
+      (placement): placement is import('./types.js').TextPlacement => placement.kind === 'text' && placement.text.trim() !== '');
     if (texts.length === 0) return undefined;
-    return {
-      startPt: Math.min(...texts.map((t) => t.bounds.xPt)),
-      endPt: Math.max(...texts.map((t) => t.bounds.xPt + t.bounds.widthPt)),
-      rtl: texts[0]!.direction === 'rtl',
-    };
-  };
-  if (blockAxis && lines.some((line) => line.bounds.yPt + line.bounds.heightPt > clipBottom + EPS)) {
-    const visible = lines.filter((line) => line.bounds.yPt >= clip.yPt - EPS
-      && line.bounds.yPt + line.bounds.heightPt <= clipBottom + EPS && extentOf(line));
-    const last = visible[visible.length - 1];
-    if (last) cuts.push({ line: last, side: extentOf(last)!.rtl ? 'start' : 'end' });
-  }
-  if (inlineAxis) {
-    for (const line of lines) {
-      if (cuts.some((cut) => cut.line === line)) continue;
-      const extent = extentOf(line);
-      if (!extent) continue;
-      if (extent.endPt > clipEnd + EPS) cuts.push({ line, side: 'end' });
-      else if (extent.startPt < clip.xPt - EPS) cuts.push({ line, side: 'start' });
+    let startPt = Number.POSITIVE_INFINITY;
+    let endPt = Number.NEGATIVE_INFINITY;
+    for (const text of texts) {
+      startPt = Math.min(startPt, text.bounds.xPt);
+      endPt = Math.max(endPt, text.bounds.xPt + text.bounds.widthPt);
     }
+    return { startPt, endPt, texts };
+  };
+  const insideBlock = (line: LineLayout) => line.bounds.yPt >= clip.yPt - EPS
+    && line.bounds.yPt + line.bounds.heightPt <= clipBottom + EPS;
+  // A line shares the clip's block range at all.
+  const meetsBlock = (line: LineLayout) => line.bounds.yPt < clipBottom - EPS
+    && line.bounds.yPt + line.bounds.heightPt > clip.yPt + EPS;
+  // An extent shares the clip's inline range at all.
+  const meetsInline = (extent: Extent) => extent.startPt < clipEnd - EPS && extent.endPt > clip.xPt + EPS;
+  type Cut = { line: LineLayout; extent: Extent; side: 'start' | 'end' };
+  const cuts: Cut[] = [];
+  let lastVisible: Readonly<{ line: LineLayout; extent: Extent }> | undefined;
+  let blockCut = false;
+  for (const block of story.blocks) {
+    if (block.kind !== 'paragraph') continue;
+    for (const line of block.lines) {
+      if (line.bounds.yPt + line.bounds.heightPt > clipBottom + EPS) blockCut = true;
+      if (!meetsBlock(line)) continue;
+      const extent = extentOf(line);
+      if (!extent || !meetsInline(extent)) continue;
+      if (blockAxis && insideBlock(line)) lastVisible = { line, extent };
+      if (!inlineAxis) continue;
+      if (extent.endPt > clipEnd + EPS) cuts.push({ line, extent, side: 'end' });
+      else if (extent.startPt < clip.xPt - EPS) cuts.push({ line, extent, side: 'start' });
+    }
+  }
+  if (blockAxis && blockCut && lastVisible && !cuts.some((cut) => cut.line === lastVisible!.line)) {
+    cuts.push({
+      ...lastVisible,
+      side: lastVisible.extent.texts[0]!.direction === 'rtl' ? 'start' : 'end',
+    });
   }
   if (cuts.length === 0) return undefined;
   const marks: import('./types.js').RetainedGlyphPaintOperation[] = [];
   // Excluded strips (story coordinates) behind each mark.
   const holes: LayoutRect[] = [];
-  for (const { line, side } of cuts) {
-    const extent = extentOf(line)!;
-    const texts = textOf(line);
-    const font = side === 'end'
-      ? texts.reduce((a, b) => (b.bounds.xPt + b.bounds.widthPt > a.bounds.xPt + a.bounds.widthPt ? b : a))
-      : texts.reduce((a, b) => (b.bounds.xPt < a.bounds.xPt ? b : a));
+  for (const { line, extent, side } of cuts) {
+    let font = extent.texts[0]!;
+    for (const text of extent.texts) {
+      if (side === 'end' ? text.bounds.xPt + text.bounds.widthPt > font.bounds.xPt + font.bounds.widthPt
+        : text.bounds.xPt < font.bounds.xPt) font = text;
+    }
     measurer.context.font = canvasFontString(font.fontRoute, font.fontSizePt, font.fontWeight, font.fontStyle);
     const widthPt = measurer.context.measureText(OVERFLOW_ELLIPSIS).width;
-    const markXPt = side === 'end'
-      ? Math.max(clip.xPt, Math.min(extent.endPt, clipEnd) - widthPt)
-      : Math.min(clipEnd - widthPt, Math.max(extent.startPt, clip.xPt));
-    // A block-axis cut keeps the line's own text end when it fits.
-    const atXPt = side === 'end' && extent.endPt + widthPt <= clipEnd + EPS ? extent.endPt
-      : side === 'start' && extent.startPt - widthPt >= clip.xPt - EPS ? extent.startPt - widthPt
-        : markXPt;
+    // After (before) the text when it fits inside the clip; else at the edge.
+    const atXPt = side === 'end'
+      ? Math.max(clip.xPt, extent.endPt + widthPt <= clipEnd + EPS ? extent.endPt : Math.min(extent.endPt, clipEnd) - widthPt)
+      : Math.min(clipEnd - widthPt, extent.startPt - widthPt >= clip.xPt - EPS
+        ? extent.startPt - widthPt : Math.max(extent.startPt, clip.xPt));
     marks.push({
       text: OVERFLOW_ELLIPSIS,
       origin: { xPt: atXPt, yPt: line.baselinePt },
@@ -6633,28 +6649,45 @@ function textBoxOverflowEllipsis(
       ? { xPt: atXPt, yPt: line.bounds.yPt, widthPt: clipEnd - atXPt, heightPt: line.bounds.heightPt }
       : { xPt: clip.xPt, yPt: line.bounds.yPt, widthPt: atXPt + widthPt - clip.xPt, heightPt: line.bounds.heightPt });
   }
-  // The clip minus the holes, as disjoint rectangles: horizontal bands
-  // between hole edges, each split around the holes crossing it.
-  const edges = [...new Set([clip.yPt, clipBottom, ...holes.flatMap((hole) => [
-    Math.min(clipBottom, Math.max(clip.yPt, hole.yPt)),
-    Math.min(clipBottom, Math.max(clip.yPt, hole.yPt + hole.heightPt)),
-  ])])].sort((a, b) => a - b);
-  const clipRects: LayoutRect[] = [];
-  for (let index = 0; index + 1 < edges.length; index += 1) {
-    const top = edges[index]!;
-    const bottom = edges[index + 1]!;
-    if (bottom - top <= EPS) continue;
-    const middle = (top + bottom) / 2;
-    const crossing = holes.filter((hole) => hole.yPt <= middle && middle <= hole.yPt + hole.heightPt)
-      .sort((a, b) => a.xPt - b.xPt);
+  return { clipRects: clipMinusHoles(clip, holes), marks };
+}
+
+/** `clip` less the `holes` (each a full-height strip of one line), as
+ * disjoint rectangles, by one sweep over the sorted hole edges: each band
+ * between consecutive edges is split around the holes open across it. */
+function clipMinusHoles(clip: LayoutRect, holes: readonly LayoutRect[]): LayoutRect[] {
+  const EPS = 1e-6;
+  const clipEnd = clip.xPt + clip.widthPt;
+  const clipBottom = clip.yPt + clip.heightPt;
+  const clampY = (yPt: number) => Math.min(clipBottom, Math.max(clip.yPt, yPt));
+  const events = holes.flatMap((hole) => [
+    { yPt: clampY(hole.yPt), hole, open: true },
+    { yPt: clampY(hole.yPt + hole.heightPt), hole, open: false },
+  ]).sort((a, b) => a.yPt - b.yPt || Number(a.open) - Number(b.open));
+  const open = new Set<LayoutRect>();
+  const rects: LayoutRect[] = [];
+  const band = (topPt: number, bottomPt: number) => {
+    if (bottomPt - topPt <= EPS) return;
     let fromPt = clip.xPt;
-    for (const hole of [...crossing, { xPt: clipEnd, widthPt: 0 }]) {
+    const crossing = open.size < 2 ? [...open] : [...open].sort((a, b) => a.xPt - b.xPt);
+    for (const hole of crossing) {
       const toPt = Math.min(clipEnd, hole.xPt);
-      if (toPt - fromPt > EPS) clipRects.push({ xPt: fromPt, yPt: top, widthPt: toPt - fromPt, heightPt: bottom - top });
+      if (toPt - fromPt > EPS) rects.push({ xPt: fromPt, yPt: topPt, widthPt: toPt - fromPt, heightPt: bottomPt - topPt });
       fromPt = Math.max(fromPt, hole.xPt + hole.widthPt);
     }
+    if (clipEnd - fromPt > EPS) rects.push({ xPt: fromPt, yPt: topPt, widthPt: clipEnd - fromPt, heightPt: bottomPt - topPt });
+  };
+  let topPt = clip.yPt;
+  for (const event of events) {
+    if (event.yPt > topPt) {
+      band(topPt, event.yPt);
+      topPt = event.yPt;
+    }
+    if (event.open) open.add(event.hole);
+    else open.delete(event.hole);
   }
-  return { clipRects, marks };
+  band(topPt, clipBottom);
+  return rects;
 }
 
 /** Acquires a DrawingML/WPS text body through the same paragraph measurement
@@ -6672,20 +6705,24 @@ export function acquireShapeTextBoxLayout(
   if (shape.textWrap !== 'none' || stackedWordArt) {
     return acquireShapeTextBoxLayoutIn(shape, rect, options, null);
   }
-  // WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER: a line breaks only past the
-  // anchor's parent-container extent less the box's inline insets, and
-  // spAutoFit (§21.1.2.1.4) grows the box's inline extent to the widest line
-  // plus both insets as well as its block extent; the box keeps its start
+  // WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER (horizontal) and
+  // LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT (vertical): a line
+  // breaks only past the anchor's column extent along the line less the
+  // box's inline insets. §21.1.2.1.4 spAutoFit (the shape is resized to
+  // contain its text) grows the box's inline extent to the widest line plus
+  // both inline insets as well as its block extent; the box keeps its start
   // edge and only grows, and an aligned anchor re-aligns it
-  // (alignedAutofitTranslation).
+  // (alignedAutofitTranslation). Library policy, unmeasured (public specimen
+  // docx-106): the inset band stays the alignment band of a fixed box, and a
+  // fixed box whose lines must break sets them from its start edge.
   const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
   const probe: UnwrappedTextBoxPass = { noWrap: true, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0 };
   const unbroken = acquireShapeTextBoxLayoutIn(shape, rect, options, probe);
   if (!unbroken) return unbroken;
-  const containerExtentPt = options.parentContainer
-    ? vertical ? options.parentContainer.heightPt : options.parentContainer.widthPt
-    : Number.POSITIVE_INFINITY;
-  const maxBandPt = wordUnwrappedTextBoxMaximumBandPt(probe.inlineBandPt, containerExtentPt, probe.inlineInsetsPt);
+  const maxBandPt = !options.parentContainer ? Number.POSITIVE_INFINITY
+    : vertical
+      ? libraryUnwrappedVerticalTextBoxMaximumBandPt(options.parentContainer.heightPt, probe.inlineInsetsPt)
+      : wordUnwrappedTextBoxMaximumBandPt(options.parentContainer.widthPt, probe.inlineInsetsPt);
   // The text band the widest line needs (the inset band clamps at zero when
   // the insets exceed the box, so this is measured from the lines).
   const neededBandPt = probe.inlineBandPt + probe.inlineOverflowPt;
@@ -6704,8 +6741,10 @@ export function acquireShapeTextBoxLayout(
   const grown: LayoutRect = vertical
     ? { ...rect, heightPt: fittedExtentPt }
     : { ...rect, widthPt: fittedExtentPt };
+  // A box wider than the container still breaks its lines at the container.
   return acquireShapeTextBoxLayoutIn(shape, grown, options, {
-    noWrap: fitsContainer, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
+    noWrap: fitsContainer, ...(fitsContainer ? {} : { bandWidthPt: bandPt }),
+    inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
   });
 }
 
@@ -6719,53 +6758,81 @@ function unwrappedAutofitTextBox(run: ParagraphAcquisitionInput['runs'][number])
       : (run.textBoxInput?.paragraphs.length ?? run.textBlocks?.length ?? 0) > 0);
 }
 
-const fittedInlineTextBoxParagraphs = new WeakMap<ParagraphAcquisitionInput,
-  WeakMap<object, WeakMap<object, Map<string, ParagraphAcquisitionInput>>>>();
+type FittedInlineExtent = Readonly<{ widthPt: number; heightPt: number }> | null;
+/** Fitted extents per source paragraph, by the acquisition key of the inputs
+ * that reach the text-box measurement; bounded per paragraph. */
+const fittedInlineTextBoxExtents = new WeakMap<ParagraphAcquisitionInput, Map<string, readonly FittedInlineExtent[]>>();
+/** One projected paragraph per source paragraph and fitted extents, so equal
+ * fits keep one identity for the paragraph acquisition cache. */
+const fittedInlineTextBoxProjections = new WeakMap<ParagraphAcquisitionInput, Map<string, ParagraphAcquisitionInput>>();
+const FITTED_INLINE_EXTENT_KEYS_PER_PARAGRAPH = 64;
 
 /** ECMA-376 §21.1.2.1.4: an inline drawing (wp:inline) whose text box is
  * unwrapped and spAutoFit is resized to contain its text before the line
  * that holds it is laid out, so the line reserves, and the drawing paints,
  * the fitted extent (a wrapped spAutoFit inline box keeps its authored
- * extent as before). The fit reads only the box's own content and the
- * anchor column's extent, so it is memoized per paragraph, environment,
- * measurer and column extent (the paragraph acquisition cache keys on the
- * fitted paragraph's identity). */
+ * extent as before). The fit is keyed by the paragraph acquisition key with
+ * the paragraph's own position left out (paragraphAcquisitionKey: the
+ * context, measurer, environment facts, anchor frames and complete-story
+ * acquirer a nested text box reads), so equivalent acquisitions, which
+ * allocate fresh environments, fit once; and the projected paragraph is
+ * shared by every acquisition with the same fitted extents. */
 function fitInlineUnwrappedTextBoxes(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
 ): ParagraphAcquisitionInput {
   if (!paragraph.runs.some(unwrappedAutofitTextBox)) return paragraph;
   const column = options.anchorFrames?.column;
-  const key = column ? `${column.widthPt}:${column.heightPt}` : '';
-  let byEnvironment = fittedInlineTextBoxParagraphs.get(paragraph);
-  if (!byEnvironment) fittedInlineTextBoxParagraphs.set(paragraph, byEnvironment = new WeakMap());
-  let byMeasurer = byEnvironment.get(options.environment);
-  if (!byMeasurer) byEnvironment.set(options.environment, byMeasurer = new WeakMap());
-  let byColumn = byMeasurer.get(options.measurer.context);
-  if (!byColumn) byMeasurer.set(options.measurer.context, byColumn = new Map());
-  const memo = byColumn.get(key);
-  if (memo) return memo;
-  let changed = false;
-  const runs = paragraph.runs.map((run, runIndex) => {
-    if (!unwrappedAutofitTextBox(run) || run.type !== 'shape') return run;
-    const box = acquireShapeTextBoxLayout(run, { xPt: 0, yPt: 0, widthPt: run.widthPt, heightPt: run.heightPt }, {
-      id: `${options.id}:textbox-fit:${runIndex}`,
-      source: runSource(options.source, runIndex),
-      flowDomainId: options.flowDomainId,
-      context: options.context,
-      measurer: options.measurer,
-      environment: options.environment,
-      input: run.textBoxInput,
-      acquireCompleteStory: options.acquireCompleteStory,
-      ...(column ? { parentContainer: column } : {}),
+  const cache = options.environment.layoutServices
+    ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
+    : undefined;
+  const fitKey = cache ? paragraphAcquisitionKey(cache, paragraph, {
+    ...options,
+    placement: {
+      ...options.placement, startYPt: 0, maximumYPt: 0, suppressSpaceBefore: false, wrap: undefined,
+    },
+  }) : undefined;
+  let byKey = fittedInlineTextBoxExtents.get(paragraph);
+  let extents = fitKey === undefined ? undefined : byKey?.get(fitKey);
+  if (!extents) {
+    extents = paragraph.runs.map((run, runIndex): FittedInlineExtent => {
+      if (!unwrappedAutofitTextBox(run) || run.type !== 'shape') return null;
+      const box = acquireShapeTextBoxLayout(run, { xPt: 0, yPt: 0, widthPt: run.widthPt, heightPt: run.heightPt }, {
+        id: `${options.id}:textbox-fit:${runIndex}`,
+        source: runSource(options.source, runIndex),
+        flowDomainId: options.flowDomainId,
+        context: options.context,
+        measurer: options.measurer,
+        environment: options.environment,
+        input: run.textBoxInput,
+        acquireCompleteStory: options.acquireCompleteStory,
+        ...(column ? { parentContainer: column } : {}),
+      });
+      if (!box || (Math.abs(box.flowBounds.widthPt - run.widthPt) < 1e-6
+        && Math.abs(box.flowBounds.heightPt - run.heightPt) < 1e-6)) return null;
+      return { widthPt: box.flowBounds.widthPt, heightPt: box.flowBounds.heightPt };
     });
-    if (!box || (Math.abs(box.flowBounds.widthPt - run.widthPt) < 1e-6
-      && Math.abs(box.flowBounds.heightPt - run.heightPt) < 1e-6)) return run;
-    changed = true;
-    return Object.freeze({ ...run, widthPt: box.flowBounds.widthPt, heightPt: box.flowBounds.heightPt });
-  });
-  const fitted = changed ? Object.freeze({ ...paragraph, runs: Object.freeze(runs) }) as ParagraphAcquisitionInput : paragraph;
-  byColumn.set(key, fitted);
+    if (fitKey !== undefined) {
+      if (!byKey) fittedInlineTextBoxExtents.set(paragraph, byKey = new Map());
+      if (byKey.size >= FITTED_INLINE_EXTENT_KEYS_PER_PARAGRAPH) byKey.clear();
+      byKey.set(fitKey, extents);
+    }
+  }
+  if (extents.every((extent) => extent === null)) return paragraph;
+  const projectionKey = JSON.stringify(extents);
+  let projections = fittedInlineTextBoxProjections.get(paragraph);
+  if (!projections) fittedInlineTextBoxProjections.set(paragraph, projections = new Map());
+  const projected = projections.get(projectionKey);
+  if (projected) return projected;
+  const fitted = Object.freeze({
+    ...paragraph,
+    runs: Object.freeze(paragraph.runs.map((run, runIndex) => {
+      const extent = extents[runIndex];
+      return extent ? Object.freeze({ ...run, ...extent }) : run;
+    })),
+  }) as ParagraphAcquisitionInput;
+  if (projections.size >= FITTED_INLINE_EXTENT_KEYS_PER_PARAGRAPH) projections.clear();
+  projections.set(projectionKey, fitted);
   return fitted;
 }
 

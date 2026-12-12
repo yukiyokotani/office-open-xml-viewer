@@ -21,6 +21,7 @@ import {
   shapeAcquisitionState,
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
+import { textBoxOverflowEllipsis } from './layout/paragraph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
 import type { DocumentLayout, ShapeTextBodyAcquisitionFacts, TextBoxLayout } from './layout/types.js';
 import type { ShapeRun, ShapeText, ShapeTextRun } from './types';
@@ -543,6 +544,66 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(fitting.some((g) => g.text === '\u2026')).toBe(false);
     });
 
+    // A horizontal clip on a vertical body hides whole columns; those take no
+    // mark, and every mark stays inside the clip.
+    it('marks only the columns a horizontal clip leaves visible', () => {
+      const { ctx } = makeMatrixCtx();
+      const shape = Object.assign(richTextbox([run(TEXT)], 'vert'), {
+        textWrap: 'none', textAutofit: 'none', textHorzOverflow: 'clip', textVertOverflow: 'ellipsis',
+      });
+      shape.textBlocks = Array.from({ length: 6 }, () => ({
+        text: TEXT, fontSizePt: 10, alignment: 'left', runs: [run(TEXT)],
+      }));
+      const box = acquireShapeTextBoxForTest(shape, 0, 0, 25, 100, ctx, 1)!;
+      const clip = box.clipBounds!;
+      const visible = lines(box).filter((line) => line.bounds.yPt < clip.yPt + clip.heightPt
+        && line.bounds.yPt + line.bounds.heightPt > clip.yPt);
+      expect(visible.length).toBeGreaterThan(0);
+      expect(visible.length).toBeLessThan(6);
+      expect(box.overflowMarks).toHaveLength(visible.length);
+      for (const mark of box.overflowMarks!) {
+        expect(mark.origin.xPt).toBeGreaterThanOrEqual(clip.xPt - 1e-6);
+        expect(mark.origin.xPt).toBeLessThanOrEqual(clip.xPt + clip.widthPt);
+        expect(mark.origin.yPt).toBeGreaterThan(clip.yPt);
+        expect(mark.origin.yPt).toBeLessThan(clip.yPt + clip.heightPt + 10.35);
+      }
+    });
+
+    // The clip is built by one sweep: four times the cut lines cost about
+    // four times as much, not sixteen.
+    it('builds the ellipsis clip in time linear in the cut lines', () => {
+      const { ctx } = makeMatrixCtx();
+      const story = (count: number) => ({
+        story: 'textbox', flowBounds: { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count },
+        inkBounds: { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count }, advancePt: 10 * count, diagnostics: [],
+        blocks: [{ kind: 'paragraph', lines: Array.from({ length: count }, (_, index) => ({
+          bounds: { xPt: 0, yPt: 10 * index, widthPt: 200, heightPt: 10 }, baselinePt: 10 * index + 8,
+          placements: [{ kind: 'text', text: 'ABCDEFGHIJKLMNOPQRST', direction: 'ltr',
+            bounds: { xPt: 0, yPt: 10 * index, widthPt: 200, heightPt: 10 },
+            fontRoute: { familyList: 'serif' }, fontSizePt: 10, fontWeight: 400, fontStyle: 'normal',
+            color: { kind: 'explicit', value: '#000000' } }],
+        })) }],
+      }) as unknown as import('./layout/types.js').StoryLayout;
+      const time = (count: number) => {
+        const input = story(count);
+        const clip = { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count };
+        let best = Number.POSITIVE_INFINITY;
+        for (let round = 0; round < 7; round += 1) {
+          const start = performance.now();
+          const result = textBoxOverflowEllipsis(input, clip, true, false, { context: ctx, fontFamilyClasses: {} })!;
+          best = Math.min(best, performance.now() - start);
+          expect(result.marks).toHaveLength(count);
+        }
+        return best;
+      };
+      // Best of seven rounds each keeps scheduler noise out of the ratio; a
+      // quadratic build would be about 16 times slower.
+      time(2000);
+      const small = time(4000);
+      const large = time(16000);
+      expect(large / Math.max(small, 2)).toBeLessThan(10);
+    });
+
     // vert: the physical vertical axis is the inline axis, so a line running
     // past the bottom edge takes the mark at that edge.
     it('marks a vertical line cut at the bottom edge', () => {
@@ -570,9 +631,35 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       const fixed = acquire({}, null, container);
       expect(lines(fixed)).toHaveLength(2);
       expect(fixed.flowBounds.widthPt).toBeCloseTo(60);
-      // A container the line fits leaves it unbroken; a vertical body reads its height.
+      // A container the line fits leaves it unbroken.
       expect(lines(acquire({}, null, { widthPt: 400, heightPt: 10 }))).toHaveLength(1);
+    });
+
+    // The container width is a maximum: a box wider than its column still
+    // breaks its lines at the column less the insets.
+    it('never sets lines wider than the parent container in a wider box', () => {
+      const { ctx } = makeMatrixCtx();
+      for (const textAutofit of ['none', 'sp']) {
+        const shape = Object.assign(richTextbox([run(TEXT)], null), {
+          textWrap: 'none', textAutofit, textInsetL: 5, textInsetR: 5,
+        });
+        const state = { ...shapeAcquisitionState(ctx, {}), parentContainer: { widthPt: 120, heightPt: 400 } };
+        const box = acquireShapeTextBoxForTest(shape, 0, 0, 300, 100, ctx, 1, {}, state)!;
+        expect(lines(box)).toHaveLength(2);
+        for (const line of lines(box)) {
+          const texts = line.placements.flatMap((p) => p.kind === 'text' && p.text.trim() !== '' ? [p] : []);
+          // Ink end: the recording font advances every code point by 10pt;
+          // a line-end space hangs.
+          const end = Math.max(...texts.map((p) => p.bounds.xPt + 10 * [...p.text.trimEnd()].length));
+          expect(end - 5).toBeLessThanOrEqual(110 + 1e-6);
+        }
+        expect(box.flowBounds.widthPt).toBeCloseTo(300);
+      }
+    });
+
+    it('breaks a vertical unwrapped body at its column height (library policy)', () => {
       expect(lines(acquire({}, 'vert', { widthPt: 400, heightPt: 120 })).length).toBeGreaterThan(1);
+      expect(lines(acquire({}, 'vert', { widthPt: 400, heightPt: 400 }))).toHaveLength(1);
     });
   });
 

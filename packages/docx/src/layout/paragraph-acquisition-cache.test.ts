@@ -151,6 +151,39 @@ function options(
 }
 
 describe('paragraph acquisition cache', () => {
+  // Issue #2563: the inline spAutoFit fit of an unwrapped text box is keyed
+  // by what reaches measurement, not by the fresh environment each
+  // acquisition allocates, so an equivalent acquisition fits nothing again
+  // and reuses the cached paragraph.
+  it('fits an inline unwrapped spAutoFit text box once across fresh environments', () => {
+    const services = scopedServices();
+    let measured = 0;
+    const base = measureContext();
+    const counting = new Proxy(base, {
+      get(target, property) {
+        if (property === 'measureText') return (text: string) => { measured += 1; return target.measureText(text); };
+        return Reflect.get(target, property, target);
+      },
+      set(target, property, value) { return Reflect.set(target, property, value, target); },
+    });
+    const measurer = { context: counting, fontFamilyClasses: acquisitionFontFamilyClasses };
+    const paragraph = { ...textParagraph(), runs: [{
+      type: 'shape', inline: true, widthPt: 20, heightPt: 30, zOrder: 0,
+      anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false,
+      subpaths: [], presetGeometry: 'rect', fill: null, stroke: null, textWrap: 'none', textAutofit: 'sp',
+      textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      textBlocks: [{ text: 'ABCDEFGH', fontSizePt: 10, alignment: 'left',
+        runs: [{ text: 'ABCDEFGH', fontSizePt: 10, fontFamily: 'Test Sans' }] }],
+    } as DocRun] };
+    const input = paragraphAcquisitionInput(paragraph, source);
+    const first = acquireParagraphResult(input, options(services, { measurer }));
+    const afterFirst = measured;
+    expect(first.layout.textBoxes[0]!.flowBounds.widthPt).toBeCloseTo(40);
+    const second = acquireParagraphResult(input, options(services, { measurer }));
+    expect(measured).toBe(afterFirst);
+    expect(second).toBe(first);
+  });
+
   it('invalidates a warmed host when document rules change its compatibility textbox child', () => {
     const services = scopedServices();
     const paragraph = { ...textParagraph(), runs: [{

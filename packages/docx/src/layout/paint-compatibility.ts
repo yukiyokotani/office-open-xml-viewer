@@ -176,20 +176,37 @@ export const WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER = defineCompatibilityRule(
     kind: 'microsoft-note',
     reference: '[MS-OI29500] §2.1.1347',
   },
-  description: 'ECMA-376 §20.1.10.85 ST_TextWrappingType none lets words spill out of the bounding rectangle. [MS-OI29500] §2.1.1347: Word lets the text flow to the maximum width of the shape\'s anchor\'s parent container (for example a page column or a page) and then draws the bounding box around the text. A line of an unwrapped text body (bodyPr wrap="none", not stacked WordArt, whose unwrapped columns issue #1668 measured) therefore breaks only past the inline extent of its anchor\'s column less the box\'s inline insets, never before the box\'s own inset band; the inline axis of a vertical body is the column\'s height. §21.1.2.1.4 spAutoFit grows such a box to the widest line plus both inline insets (an inline drawing takes that extent before its line is laid out), keeping its start edge, and an aligned anchor re-aligns it. Library policy, not measured against Office (public specimen docx-106): a fixed box keeps its inset band as the alignment band, and a fixed box whose lines must break sets them in a band of the column\'s extent from its start edge.',
+  description: 'ECMA-376 §20.1.10.85 ST_TextWrappingType none lets words spill out of the bounding rectangle. [MS-OI29500] §2.1.1347: Word lets the text flow to the maximum width of the shape\'s anchor\'s parent container (for example a page column or a page) and then draws the bounding box around the text. A line of a horizontal unwrapped text body (bodyPr wrap="none", not stacked WordArt) therefore breaks only where it would otherwise be wider than its anchor\'s column less the box\'s left and right insets, whatever the box\'s own width.',
 });
 
-/** WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER: the widest text band an
- * unwrapped body sets its lines in, from its own inset band, its anchor's
- * parent-container extent along the inline axis (+Infinity when unknown)
- * and its two inline insets. */
+/** WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER: the widest text band a
+ * horizontal unwrapped body sets its lines in, from its anchor's parent
+ * container width and its left and right insets. */
 export function wordUnwrappedTextBoxMaximumBandPt(
-  insetBandPt: number,
-  containerExtentPt: number,
+  containerWidthPt: number,
   inlineInsetsPt: number,
 ): number {
   void WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER;
-  return Math.max(insetBandPt, containerExtentPt - inlineInsetsPt);
+  return Math.max(0, containerWidthPt - inlineInsetsPt);
+}
+
+export const LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT = defineCompatibilityRule({
+  id: 'library-unwrapped-vertical-text-box-column-height',
+  evidence: {
+    kind: 'library-policy',
+    reference: 'packages/docx/src/textbox-vertical-render.test.ts#breaks a vertical unwrapped body at its column height (library policy)',
+  },
+  description: 'Library policy, no Office measurement: [MS-OI29500] §2.1.1347 gives a width limit only. A vertical unwrapped text body (bodyPr wrap="none" with vert, vert270, eaVert or mongolianVert), whose lines run down the page, takes the same bound along its own line axis: a line breaks only where it would otherwise be longer than its anchor\'s column height less the box\'s top and bottom insets.',
+});
+
+/** LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT: the longest text band a
+ * vertical unwrapped body sets its lines in. */
+export function libraryUnwrappedVerticalTextBoxMaximumBandPt(
+  containerHeightPt: number,
+  inlineInsetsPt: number,
+): number {
+  void LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT;
+  return Math.max(0, containerHeightPt - inlineInsetsPt);
 }
 
 export const WORD_RUN_TEXT_EFFECTS = defineCompatibilityRule({

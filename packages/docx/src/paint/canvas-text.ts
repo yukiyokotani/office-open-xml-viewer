@@ -742,8 +742,20 @@ function paintTextBoxStory(node: TextBoxLayout, context: CanvasPaintContext, has
     const blocksContext = hasPageAnchors ? { ...storyContext, omitPageOwnedAnchoredDrawings: true } : storyContext;
     if (clipFrame) clipFrame(() => paintStory(blocksContext))();
     else paintStory(blocksContext);
-    // §20.1.10.84 vertOverflow `ellipsis`: the marks sit outside the clip.
-    for (const mark of node.overflowMarks ?? []) paintRetainedGlyph(mark, storyContext);
+    // §20.1.10.84 vertOverflow `ellipsis`: the marks sit in the holes of the
+    // story clip, inside the box's clip bounds.
+    const marks = node.overflowMarks;
+    if (marks?.length) {
+      const paintMarks = () => { for (const mark of marks) paintRetainedGlyph(mark, storyContext); };
+      if (node.clipBounds) {
+        const bounds = node.clipBounds;
+        canvasPaintFrame(context.ctx, () => {
+          context.ctx.beginPath();
+          context.ctx.rect(bounds.xPt, bounds.yPt, bounds.widthPt, bounds.heightPt);
+          context.ctx.clip();
+        })(paintMarks)();
+      } else paintMarks();
+    }
   })();
 }
 
