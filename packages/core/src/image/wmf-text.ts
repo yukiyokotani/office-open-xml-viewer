@@ -38,6 +38,7 @@
 // code page is the playback system's locale), JOHAB (no decoder available),
 // bytes undefined in the selected code page, and malformed records.
 
+import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
 import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
@@ -440,32 +441,32 @@ export function symbolCodeCoverage(
   families?: ReadonlyMap<string, string>,
 ): (code: number) => boolean {
   const known = new Map<number, boolean>();
+  let probe: ((text: string) => boolean) | undefined;
+  function createProbe() {
+    const family = scopeServedFontFamilies(quoteCssFontFamily(face), families);
+    const draws = createFontDrawsTextProbe(ctx, `${styleWeight}${PROBE_EM}px ${family}`);
+    return (text: string) => draws(text) ?? compareMissingFace(ctx, family, styleWeight, text);
+  }
   return (code) => {
     let covered = known.get(code);
     if (covered === undefined) {
-      covered = hostFaceCovers(ctx, face, styleWeight, String.fromCharCode(0xf000 + code), families);
+      probe ??= createProbe();
+      covered = probe(String.fromCharCode(0xf000 + code));
       known.set(code, covered);
     }
     return covered;
   };
 }
 
-/** Whether Canvas draws `text` from `face` itself on this host: compare its
- *  glyph geometry against a deliberately absent control family (CSS silently
- *  substitutes a missing family, so equal geometry means fallback). */
-function hostFaceCovers(
-  ctx: AnyCtx,
-  face: string,
-  styleWeight: string,
-  text: string,
-  families?: ReadonlyMap<string, string>,
-): boolean {
-  const geometry = (family: string) => {
-    ctx.font = `${styleWeight}${PROBE_EM}px ${family}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
+function compareMissingFace(ctx: AnyCtx, family: string, styleWeight: string, text: string): boolean {
+  // Without a conclusive route, retain the original same-code comparison
+  // against a deliberately absent family.
+  const geometry = (prefix: string) => {
+    ctx.font = `${styleWeight}${PROBE_EM}px ${prefix}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
     const m = ctx.measureText(text);
     return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
   };
-  const selected = geometry(`${scopeServedFontFamilies(quoteCssFontFamily(face), families)}, `);
+  const selected = geometry(`${family}, `);
   const missing = geometry('');
   return !selected.every((value, index) => Object.is(value, missing[index]));
 }

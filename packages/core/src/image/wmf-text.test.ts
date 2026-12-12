@@ -585,6 +585,13 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.texts()[0].font).toBe('italic 400 20px serif');
   });
 
+  it('distinguishes the MT Extra baseline, math-axis, vertical and diagonal ellipses', () => {
+    const run = play(picture(font({ charset: 2, face: 'MT Extra' }),
+      extText(0, 50, [0x4b, 0x4c, 0x4d, 0x4e, 0x4f])));
+    expect(run.painted()).toEqual(['…⋯⋮⋰⋱']);
+    expect(run.unsupported).toEqual([]);
+  });
+
   it('decodes every symbol-font table family by its table', () => {
     const run = play(picture(font({ charset: 2, face: 'Wingdings' }), extText(0, 50, [0x4a, 0xe8])));
     expect(run.texts()[0].args[0]).toBe('\u263a\ufe0e\u{1f87a}');

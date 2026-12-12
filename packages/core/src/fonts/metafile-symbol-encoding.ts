@@ -5,18 +5,16 @@
 // A code is converted to Unicode only from the selected family's published
 // repertoire. Unknown glyphs/fonts are never guessed or decoded as ANSI.
 //
-// The repertoires are exactly the tables symbol-font.ts keeps for the
-// symbol-encoded families (Symbol, Wingdings, Wingdings 2, Wingdings 3,
-// Webdings), the one set of symbol encodings every format's text uses, in
-// their text-presentation form (no monochrome proof exists for a metafile).
-// As for every other symbol text, a code converts only when the authored face
-// does not draw it on this host (the players decide per code): an installed
-// symbol face keeps its own glyph and metrics. Any other symbol-charset face
-// keeps its codes font-coded: its glyphs belong to the face, so only the face
-// itself can draw them. No face is substituted for a symbol face the host
-// lacks.
+// Keep installed symbol glyphs when the face draws the record. Otherwise
+// use the shared text-presentation tables or a published metafile encoding.
 
 import { SYMBOL_FONT_KEY_LIST, symbolFontKey, symbolFontTextTable } from './symbol-font.js';
+
+// Space and ellipses from the published encoding of reduced MT Extra.
+// https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra
+const PLAYBACK_ENCODINGS = new Map<string, Readonly<Record<number, string>>>([
+  ['mt extra', { 0x20: ' ', 0x4b: '…', 0x4c: '⋯', 0x4d: '⋮', 0x4e: '⋰', 0x4f: '⋱' }],
+]);
 
 function symbolTable(face: string): Readonly<Record<number, string>> | null {
   const key = symbolFontKey(face);
@@ -28,11 +26,12 @@ function symbolTable(face: string): Readonly<Record<number, string>> | null {
  *  standard Unicode target. Callers keep such codes font-coded (U+F000+code)
  *  in the authored face, as Windows does for a symbol cmap. */
 export function metafileSymbolCodeToUnicode(code: number, face: string): string | undefined {
-  return symbolTable(face)?.[code];
+  const table = symbolTable(face) ?? PLAYBACK_ENCODINGS.get(face.trim().toLowerCase());
+  return table?.[code];
 }
 
-/** Every face with a repertoire here (its table key), for a caller that must
- *  enumerate each conversion a string may take (font demand). */
+/** Only shared symbol tables contribute to font demand. MT Extra
+ *  conversions paint with a generic family during playback. */
 export const METAFILE_SYMBOL_FACES: readonly string[] = SYMBOL_FONT_KEY_LIST;
 
 /** `text` with every code `face`'s repertoire maps converted, the others
