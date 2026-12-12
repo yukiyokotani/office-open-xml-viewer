@@ -535,6 +535,19 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       }
     };
 
+    // What the search reads beyond its own tests, it reads for its refusal
+    // cover (`clearRefusalCover`), built only within what those tests have
+    // read, and the tests are among those of the search that tests every
+    // candidate. So on any input, with n objects and E contour vertices:
+    //   reads(with cover) <= 2 reads(every candidate) + one contour slab,
+    //   reads(with cover) <= reads(every candidate) + c (n + E) log (n + E).
+    const expectCoverPaysForItself = (floats: readonly FloatRect[], covered: number, every: number, label: string) => {
+      const vertices = floats.reduce((sum, { wrapPolygon }) => sum + (wrapPolygon?.length ?? 0), 0);
+      const size = floats.length + vertices;
+      expect(covered, label).toBeLessThanOrEqual(2 * every + 16);
+      expect(covered, label).toBeLessThanOrEqual(every + 4 * size * Math.log2(size + 2));
+    };
+
     // `degenerate`: also objects without width (a zero-width rectangle, a
     // contour without area, which a line window does not count), contours
     // with a least width, and more rectangles with one, so that most
@@ -568,6 +581,8 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
           }
           expect(skipping.window, label).toEqual(every.window);
           expect(skipping.diagnostics.evaluatedYCount, label).toBeLessThanOrEqual(every.diagnostics.evaluatedYCount);
+          expectCoverPaysForItself(floats, skipping.diagnostics.activeFloatVisitCount,
+            every.diagnostics.activeFloatVisitCount, label);
         }
       }
     }, 120_000);
@@ -615,8 +630,10 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
               if (typeof result === 'string') throw new Error(result);
               if (count === 160) {
                 const every = search(floats, clear, false, step, 10, 10, false);
-                expect(typeof every === 'string' ? every : every.window, `${pattern} ${kind} ${clear} ${step}`)
-                  .toEqual(result.window);
+                if (typeof every === 'string') throw new Error(every);
+                expect(every.window, `${pattern} ${kind} ${clear} ${step}`).toEqual(result.window);
+                expectCoverPaysForItself(floats, result.diagnostics.activeFloatVisitCount,
+                  every.diagnostics.activeFloatVisitCount, `${pattern} ${kind} ${clear} ${step}`);
               }
               return { visits: result.diagnostics.activeFloatVisitCount, objects: floats.length };
             });
@@ -662,9 +679,9 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // its other side, 2 past the band: 18 between them, less than the least
     // width, until the last of the stack ends. No single object refuses the
     // line; the search measures that gap between the objects that bound it
-    // once (`clearRefusalCover`), so it tests the first top and the answer,
-    // reading each object a constant number of times, where the ordinary
-    // search of the same band takes its first top.
+    // (`clearRefusalCover`), so it tests a few tops and the answer, reading
+    // each object a constant number of times, where the ordinary search of
+    // the same band takes its first top.
     const kinds = ['square', 'square stairs', 'square hidden', 'tight', 'through slope', 'zero width'] as const;
     const stack = (kind: (typeof kinds)[number], clear: 'left' | 'right', count: number): FloatRect[] => {
       // Mirrored for clear=left: x -> 200 - x.
@@ -709,10 +726,12 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
             expect(window).toEqual({ topY: count, xOffset: clear === 'right' ? 184 : 0, maxWidth: 16 });
           }
           if (kind === 'square hidden') expect(window.topY).toBeLessThan(40);
-          expect(diagnostics.evaluatedYCount, `${count}`).toBeLessThanOrEqual(8);
+          // The cover is built within what the tests have read, so it
+          // follows them in rounds that double: O(log n) tests.
+          expect(diagnostics.evaluatedYCount, `${count}`).toBeLessThanOrEqual(12);
           return { visits: diagnostics.activeFloatVisitCount, objects: floats.length };
         });
-        for (const { visits, objects } of runs) expect(visits, `${objects}`).toBeLessThanOrEqual(16 * objects + 64);
+        for (const { visits, objects } of runs) expect(visits, `${objects}`).toBeLessThanOrEqual(24 * objects + 64);
       }, 60_000);
   });
 
