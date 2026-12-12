@@ -2692,7 +2692,13 @@ export function takeTableFragment(
   // row, the extent of the fragment and where the table continues are the
   // same. Every other fragment is left as it was; so is a cell that shows
   // anything a block of it paints: a fill or a border without text, a
-  // nested header row or one nested cell included.
+  // nested header row or one nested cell included. Nor may the answer
+  // change what the fragment itself shows inside the band, the fills of
+  // its cells and its borders (shownOwnPaint); and where a fill or an
+  // upright rule is shown there, which paints the extent of its row on
+  // this page and the next ones, the rows keep their geometry as well: a
+  // row is recovered inside the geometry its shown paint has, or not at
+  // all.
   // A band without height shows nothing however it is retaken, and a
   // nested table on one is retaken whenever the table around it is: it is
   // left before its fragment is read, so that nesting does not multiply
@@ -2705,7 +2711,10 @@ export function takeTableFragment(
     ...context, recoversExhaustedBand: recovery,
   }));
   return recovered.fragment !== null && showsRecoveredCells(recovered.fragment, recovery)
-    && (recovery.wholeRow || recoversOnlyCells(result.fragment, result, recovered.fragment, recovered, recovery))
+    && shownOwnPaint(result.fragment, context.availableHeightPt).paint
+      === shownOwnPaint(recovered.fragment, context.availableHeightPt).paint
+    && ((recovery.wholeRow && !shownOwnPaint(result.fragment, context.availableHeightPt).spansRows)
+      || recoversOnlyCells(result.fragment, result, recovered.fragment, recovered, recovery))
     ? recovered : result;
 }
 
@@ -2921,6 +2930,51 @@ function hiddenCellsOfFirstSourceRow(fragment: TableFragmentLayout): ExhaustedBa
   if (cells.size === 0) return undefined;
   const wholeRow = !fragment.rows.some((row) => row.cells.some((cell) => shown(cell) === 'visible'));
   return { logicalRowIndex: first.logicalRowIndex, cells, wholeRow };
+}
+
+/** What a fragment itself paints inside its clips and its band, as
+ * canvas-table.ts paints it: the fill of each cell under the content
+ * clip, and each border segment and compound border frame under the
+ * border clip, cut to what the clip and the band of `bandPt` from the
+ * fragment start show. Paint they hide whole is left out, so two
+ * fragments that differ only there read the same; so is paint past the
+ * band end, which the recovery clips with the trailing edge of its row.
+ * `spansRows`: some shown paint follows the extent of its row, a cell fill
+ * or a rule that is not horizontal, so that the height of the row is part
+ * of what is painted, here and where the row continues. */
+function shownOwnPaint(fragment: TableFragmentLayout, bandPt: number): Readonly<{ paint: string; spansRows: boolean }> {
+  const everything: ClipEdges = {
+    leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
+    rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
+  };
+  const band = { ...everything, bottomPt: fragment.flowBounds.yPt + bandPt };
+  const content = cutClip(band, fragment.clipBounds && edgesOf(fragment.clipBounds));
+  const borderClip = fragment.borderClipBounds ?? fragment.clipBounds;
+  const border = cutClip(band, borderClip && edgesOf(borderClip));
+  const shown: unknown[] = [];
+  let spansRows = false;
+  const add = (paint: unknown, box: ClipEdges, clip: ClipEdges, spans: boolean) => {
+    const cut = cutClip(box, clip);
+    if (cut.leftPt + EPSILON_PT < cut.rightPt && cut.topPt + EPSILON_PT < cut.bottomPt) {
+      spansRows ||= spans;
+      shown.push([paint, ...[cut.leftPt, cut.topPt, cut.rightPt, cut.bottomPt].map((edge) => Math.round(edge * 1e6))]);
+    }
+  };
+  for (const row of fragment.rows) {
+    for (const cell of row.cells) {
+      if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
+      if (cell.background) add(cell.background, edgesOf(cell.flowBounds), content, true);
+    }
+  }
+  for (const segment of fragment.borders) {
+    const half = segment.widthPt / 2;
+    add([segment.color, segment.widthPt, segment.style, segment.authoredStyle], {
+      leftPt: Math.min(segment.from.xPt, segment.to.xPt) - half, topPt: Math.min(segment.from.yPt, segment.to.yPt) - half,
+      rightPt: Math.max(segment.from.xPt, segment.to.xPt) + half, bottomPt: Math.max(segment.from.yPt, segment.to.yPt) + half,
+    }, border, Math.abs(segment.from.yPt - segment.to.yPt) > EPSILON_PT);
+  }
+  for (const frame of fragment.compoundBorderFrames ?? []) add(frame.border, edgesOf(frame.bounds), border, true);
+  return { paint: JSON.stringify(shown), spansRows };
 }
 
 /** Whether a recovered fragment differs from the one it replaces in the

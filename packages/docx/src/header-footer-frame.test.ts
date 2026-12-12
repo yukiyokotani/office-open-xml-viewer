@@ -1788,6 +1788,49 @@ describe('headers and footers taller than the body area before compatibility mod
       expect(pages).toHaveLength(cantSplit ? 5 : 2);
     });
 
+  // A sibling cell that paints only itself: a cell without content, with a fill, with
+  // borders or with both, beside a cell whose 4pt margins hide a nested 2pt
+  // row of "x". Where that paint is shown in the band, the row is recovered
+  // inside the geometry the paint has, or not at all: the fragments, their
+  // clips and borders, the rows, and the box and fill of every cell are
+  // pinned to the renderer before #2505 (snapshots written on its sources).
+  const ownPaints = {
+    'a fill': { background: 'FFFF00' },
+    borders: { borders: { ...noBorders, top: rule, bottom: rule, left: rule, right: rule } },
+    'a fill and borders': { background: 'FFFF00', borders: { ...noBorders, top: rule, bottom: rule, left: rule, right: rule } },
+  } as const;
+  const besideOwnPaint = (name: keyof typeof ownPaints, cantSplit: boolean, heightRule: string) => {
+    const hidden = { ...cell(''), widthPt: 40, marginTop: 4, marginBottom: 4,
+      content: [{ ...(tableOf([exactRow([tiny('x')], 2)]) as object), colWidths: [40] }, paragraph('')] };
+    const outer = { ...row('', cantSplit), cells: [hidden, { ...cell(''), widthPt: 40, content: [], ...ownPaints[name] }],
+      ...(heightRule === 'auto' ? {} : { rowHeight: 20, rowHeightRule: heightRule }) };
+    return narrowPages({
+      body: [{ ...(tableOf([outer]) as object), colWidths: [40, 40] } as unknown as BodyElement, paragraph('p')],
+    }, { compatibilityMode: 15 });
+  };
+  const ownPaintCases = (Object.keys(ownPaints) as (keyof typeof ownPaints)[]).flatMap((name) => (
+    [true, false].flatMap((cantSplit) => ['auto', 'atLeast', 'exact'].map((heightRule) => [name, cantSplit, heightRule] as const))));
+  const ownPaintOf = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.map((node) => (
+    node.kind !== 'table' ? [node.kind, node.flowBounds.yPt] : [
+      node.flowBounds, node.clipBounds ?? null, node.borderClipBounds ?? null, node.borders,
+      node.rows.map((placed) => [placed.flowBounds, placed.cells.map((placedCell) => [placedCell.flowBounds, placedCell.background ?? null])]),
+    ])));
+  // A split auto row of this shape does not paginate, as before #2505.
+  const ownPaintThrows = (cantSplit: boolean, heightRule: string) => !cantSplit && heightRule === 'auto';
+  it.each(ownPaintCases.filter(([, cantSplit, heightRule]) => !ownPaintThrows(cantSplit, heightRule)))(
+    'keeps a sibling cell of %s as it was (cantSplit %s, %s row)', (name, cantSplit, heightRule) => {
+      const pages = besideOwnPaint(name, cantSplit, heightRule);
+      expect(ownPaintOf(pages)).toMatchSnapshot();
+      // Inside that geometry "x" is shown in the atLeast row. The auto row
+      // would shrink from 10pt to 2pt and the exact row lose 4pt, under the
+      // shown fill or rules, so they are left as they were.
+      expect(paintedTexts(pages)[0]).toBe(heightRule === 'atLeast' ? 'x' : '');
+    });
+  it.each(ownPaintCases.filter(([, cantSplit, heightRule]) => ownPaintThrows(cantSplit, heightRule)))(
+    'still fails to paginate a split auto row beside a cell of %s', (name, cantSplit, heightRule) => {
+      expect(() => besideOwnPaint(name, cantSplit, heightRule)).toThrow('did not converge');
+    });
+
   // Leading is not ink: a glyph on a line taller than its font box, in a
   // nested table below an outer margin that exhausts the band. Retaking
   // the fragment brings the line box into the clip; it stands only where
