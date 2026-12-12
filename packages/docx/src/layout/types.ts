@@ -1195,9 +1195,6 @@ export interface TextBoxLayout extends LayoutNodeBase {
   readonly verticalMode?: 'vert' | 'vert270' | 'eaVert' | 'mongolianVert';
   readonly contentBounds?: LayoutRect;
   readonly insets: Readonly<{ topPt: number; rightPt: number; bottomPt: number; leftPt: number }>;
-  /** §20.1.10.84 vertOverflow `ellipsis` marks, in story coordinates, painted
-   * after the clipped story outside its clip. */
-  readonly overflowMarks?: readonly RetainedGlyphPaintOperation[];
 }
 
 /** Parser-owned placeholder for schema-permitted CT_TxbxContent members that

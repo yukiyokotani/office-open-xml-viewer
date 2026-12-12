@@ -21,7 +21,6 @@ import {
   shapeAcquisitionState,
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
-import { textBoxOverflowEllipsis } from './layout/paragraph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
 import type { DocumentLayout, ShapeTextBodyAcquisitionFacts, TextBoxLayout } from './layout/types.js';
 import type { ShapeRun, ShapeText, ShapeTextRun } from './types';
@@ -510,143 +509,29 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(lines(box)[0]!.bounds.xPt).toBeCloseTo(20);
     });
 
-    // §20.1.10.84 vertOverflow="ellipsis": the cut is marked with U+2026.
-    it('paints an ellipsis on the last visible line of a cut body', () => {
-      const paint = (vertOverflow: string) => {
+    // §20.1.10.84 vertOverflow="ellipsis" cuts the text like `clip`; the
+    // U+2026 mark is not painted.
+    it('clips an ellipsis body like clip, without a mark', () => {
+      const paint = (vertOverflow: string, textVert: string | null = null) => {
         const { ctx, glyphs } = makeMatrixCtx();
-        const shape = Object.assign(richTextbox([run('AB')], null), {
+        const shape = Object.assign(richTextbox([run('AB')], textVert), {
           textWrap: 'none', textAutofit: 'none', textVertOverflow: vertOverflow,
         });
         shape.textBlocks = ['CD', 'EF', 'GH'].map((text) => ({
           text, fontSizePt: 10, alignment: 'left', runs: [run(text)],
         }));
-        const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, 25, ctx, 1, {});
+        const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, 25, ctx, 1, {})!;
         return { box, glyphs };
       };
-      const { box, glyphs } = paint('ellipsis');
-      const visible = lines(box!).filter((line) => line.bounds.yPt + line.bounds.heightPt <= 25 + 1e-6);
-      const last = visible.at(-1)!;
-      const mark = glyphs.find((g) => g.text === '\u2026')!;
-      expect(mark).toBeDefined();
-      // After the last wholly visible line's text, on its baseline.
-      expect(mark.devX).toBeCloseTo(20);
-      expect(mark.devY).toBeCloseTo(last.baselinePt);
-      expect(box!.overflowMarks).toHaveLength(1);
-      // The clip leaves the rest of the box open except behind the mark.
-      expect(box!.clipRects!.some((rect) => rect.xPt <= 20 && rect.xPt + rect.widthPt >= 20
-        && rect.yPt <= last.bounds.yPt && rect.yPt + rect.heightPt >= last.bounds.yPt + last.bounds.heightPt)).toBe(true);
-      // `clip` cuts silently; a body that fits takes no mark.
-      expect(paint('clip').glyphs.some((g) => g.text === '\u2026')).toBe(false);
-      const { ctx, glyphs: fitting } = makeMatrixCtx();
-      acquireAndPaintShapeTextBox(Object.assign(richTextbox([run('AB')], null), {
-        textWrap: 'none', textAutofit: 'none', textVertOverflow: 'ellipsis',
-      }), 0, 0, 60, 25, ctx, 1, {});
-      expect(fitting.some((g) => g.text === '\u2026')).toBe(false);
-    });
-
-    // A horizontal clip on a vertical body hides whole columns; those take no
-    // mark, and every mark stays inside the clip.
-    it('marks only the columns a horizontal clip leaves visible', () => {
-      const { ctx } = makeMatrixCtx();
-      const shape = Object.assign(richTextbox([run(TEXT)], 'vert'), {
-        textWrap: 'none', textAutofit: 'none', textHorzOverflow: 'clip', textVertOverflow: 'ellipsis',
-      });
-      shape.textBlocks = Array.from({ length: 6 }, () => ({
-        text: TEXT, fontSizePt: 10, alignment: 'left', runs: [run(TEXT)],
-      }));
-      const box = acquireShapeTextBoxForTest(shape, 0, 0, 25, 100, ctx, 1)!;
-      const clip = box.clipBounds!;
-      const visible = lines(box).filter((line) => line.bounds.yPt < clip.yPt + clip.heightPt
-        && line.bounds.yPt + line.bounds.heightPt > clip.yPt);
-      expect(visible.length).toBeGreaterThan(0);
-      expect(visible.length).toBeLessThan(6);
-      expect(box.overflowMarks).toHaveLength(visible.length);
-      for (const mark of box.overflowMarks!) {
-        expect(mark.origin.xPt).toBeGreaterThanOrEqual(clip.xPt - 1e-6);
-        expect(mark.origin.xPt).toBeLessThanOrEqual(clip.xPt + clip.widthPt);
-        expect(mark.origin.yPt).toBeGreaterThan(clip.yPt);
-        expect(mark.origin.yPt).toBeLessThan(clip.yPt + clip.heightPt + 10.35);
+      for (const textVert of [null, 'vert']) {
+        const ellipsis = paint('ellipsis', textVert);
+        const clip = paint('clip', textVert);
+        expect(ellipsis.box.clipBounds).toBeDefined();
+        expect(ellipsis.box.clipBounds).toEqual(clip.box.clipBounds);
+        expect(ellipsis.box.clipRects).toBeUndefined();
+        expect(ellipsis.glyphs.map((g) => g.text)).toEqual(clip.glyphs.map((g) => g.text));
+        expect(ellipsis.glyphs.some((g) => g.text.includes('\u2026'))).toBe(false);
       }
-    });
-
-    const textLine = (text: string, xPt: number, yPt: number) => ({
-      bounds: { xPt, yPt, widthPt: 10 * text.length, heightPt: 10 }, baselinePt: yPt + 8,
-      placements: [{ kind: 'text', text, direction: 'ltr',
-        bounds: { xPt, yPt, widthPt: 10 * text.length, heightPt: 10 },
-        fontRoute: { familyList: 'serif' }, fontSizePt: 10, fontWeight: 400, fontStyle: 'normal',
-        color: { kind: 'explicit', value: '#000000' } }],
-    });
-    const paragraphOf = (lines: ReturnType<typeof textLine>[], flowBounds: object) => ({
-      kind: 'paragraph', flowBounds, lines,
-    });
-    const measurer = () => ({ context: makeMatrixCtx().ctx, fontFamilyClasses: {} });
-
-    // The clip is built by one sweep: the bands and the open holes visited
-    // grow linearly with the cut lines.
-    it('builds the ellipsis clip with work linear in the cut lines', () => {
-      for (const count of [1000, 16000]) {
-        const story = {
-          story: 'textbox', advancePt: 10 * count, diagnostics: [],
-          blocks: [paragraphOf(Array.from({ length: count }, (_, index) => textLine('ABCDEFGHIJKLMNOPQRST', 0, 10 * index)),
-            { xPt: 0, yPt: 0, widthPt: 200, heightPt: 10 * count })],
-        } as unknown as import('./layout/types.js').StoryLayout;
-        const work = { bands: 0, holeVisits: 0 };
-        const result = textBoxOverflowEllipsis(
-          story, { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count }, true, false, measurer(), work,
-        )!;
-        expect(result.marks).toHaveLength(count);
-        expect(work.bands).toBeLessThanOrEqual(2 * count + 1);
-        expect(work.holeVisits).toBeLessThanOrEqual(count);
-      }
-    });
-
-    // Text in a table of the body counts too: a hidden table row cuts the
-    // body, and the last visible line (here a table cell line) takes the mark,
-    // held inside its cell.
-    it('marks the last visible line when the cut text is in a table', () => {
-      const cellParagraph = paragraphOf(
-        [textLine('CD', 0, 0), textLine('EF', 0, 10), textLine('GH', 0, 20)],
-        { xPt: 0, yPt: 0, widthPt: 30, heightPt: 30 },
-      );
-      const story = {
-        story: 'textbox', advancePt: 40, diagnostics: [],
-        blocks: [
-          paragraphOf([textLine('AB', 0, 0)], { xPt: 0, yPt: 0, widthPt: 60, heightPt: 10 }),
-          { kind: 'table', flowBounds: { xPt: 0, yPt: 10, widthPt: 60, heightPt: 30 }, rows: [{ cells: [{
-            verticalMerge: 'none', contentBounds: { xPt: 0, yPt: 10, widthPt: 30, heightPt: 30 },
-            flowBounds: { xPt: 0, yPt: 10, widthPt: 30, heightPt: 30 },
-            blocks: [{ offsetPt: 0, advancePt: 30, layout: cellParagraph }],
-          }, {
-            verticalMerge: 'none', contentBounds: { xPt: 30, yPt: 10, widthPt: 30, heightPt: 30 },
-            flowBounds: { xPt: 30, yPt: 10, widthPt: 30, heightPt: 30 }, blocks: [],
-          }] }] },
-        ],
-      } as unknown as import('./layout/types.js').StoryLayout;
-      const clip = { xPt: 0, yPt: 0, widthPt: 60, heightPt: 25 };
-      const result = textBoxOverflowEllipsis(story, clip, false, true, measurer())!;
-      expect(result.marks).toHaveLength(1);
-      // 'CD' sits at 10-20pt in the story, its text ends at 20pt.
-      expect(result.marks[0]!.origin).toEqual({ xPt: 20, yPt: 18 });
-      // Only text hidden in the table: the paragraph line alone is no cut.
-      const fitting = { ...clip, heightPt: 45 };
-      expect(textBoxOverflowEllipsis(story, fitting, false, true, measurer())).toBeUndefined();
-      // The hole behind the mark stays in the first cell.
-      expect(result.clipRects.some((rect) => rect.xPt >= 30 - 1e-6 && rect.yPt <= 10 && rect.yPt + rect.heightPt >= 20)).toBe(true);
-    });
-
-    // vert: the physical vertical axis is the inline axis, so a line running
-    // past the bottom edge takes the mark at that edge.
-    it('marks a vertical line cut at the bottom edge', () => {
-      const { ctx, glyphs } = makeMatrixCtx();
-      const shape = Object.assign(richTextbox([run(TEXT)], 'vert'), {
-        textWrap: 'none', textAutofit: 'none', textVertOverflow: 'ellipsis',
-      });
-      const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, 100, ctx, 1, {})!;
-      expect(box.overflowMarks).toHaveLength(1);
-      const mark = glyphs.find((g) => g.text === '\u2026')!;
-      // Ends at the bottom edge, turned with the column.
-      expect(mark.devY).toBeCloseTo(90);
-      expect(norm(mark.angleDeg)).toBeCloseTo(90);
     });
 
     // [MS-OI29500] §2.1.1347: Word lets an unwrapped body flow to the width of

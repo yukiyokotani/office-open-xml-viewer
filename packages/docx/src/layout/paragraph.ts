@@ -204,7 +204,6 @@ import {
   uprightResourceOrientation,
 } from './coordinate-space.js';
 import { composeAffine, inverseMapAffinePoint, translationAffine } from './affine.js';
-import { tableCellBlockPlacement } from './table-cell-placement.js';
 import {
   solveStoryPageFrames,
   storyPageFramesThrough,
@@ -239,7 +238,6 @@ import type {
   RetainedGlyphPaintOperation,
   SourceRef,
   StoryLayout,
-  TableLayout,
   FlowContainer,
   TextBoxLayout,
   TextClusterLayout,
@@ -6534,272 +6532,20 @@ type UnwrappedTextBoxPass = {
  * [bandStart, bandEnd]: the line's extent beyond the band, whichever way its
  * alignment set it. Paragraph blocks only; a table keeps its own width. */
 function textBoxInlineOverflowPt(
-  blocks: StoryLayout['blocks'],
+  blocks: readonly import('./types.js').DeepReadonly<StoryLayout['blocks'][number]>[],
   bandStartPt: number,
   bandEndPt: number,
 ): number {
-  // Every line box of the body, table cells at any depth included.
   let overflowPt = 0;
-  storyTextLines({ blocks } as StoryLayout, (line) => {
-    overflowPt = Math.max(overflowPt,
-      Math.max(0, bandStartPt - line.lineStartPt) + Math.max(0, line.lineEndPt - bandEndPt));
-  });
+  for (const block of blocks) {
+    if (block.kind !== 'paragraph') continue;
+    for (const line of block.lines) {
+      const start = line.bounds.xPt;
+      const end = line.bounds.xPt + line.bounds.widthPt;
+      overflowPt = Math.max(overflowPt, Math.max(0, bandStartPt - start) + Math.max(0, end - bandEndPt));
+    }
+  }
   return overflowPt;
-}
-
-const OVERFLOW_ELLIPSIS = '\u2026';
-
-/** One text line of a text-box story in story coordinates (storyTextLines). */
-type StoryTextLine = Readonly<{
-  /** The line box's inline extent (LineLayout.bounds), in story coordinates. */
-  lineStartPt: number;
-  lineEndPt: number;
-  /** The line's text extent and font owners, in story coordinates (the
-   * line box's when it holds no text). */
-  startPt: number;
-  endPt: number;
-  topPt: number;
-  bottomPt: number;
-  baselinePt: number;
-  texts: readonly import('./types.js').TextPlacement[];
-  /** Story offset of `texts` (the line's own frame is a translation of the
-   * story's), or undefined for a turned table cell, whose lines are read for
-   * their extent only. */
-  offset?: Readonly<{ xPt: number; yPt: number }>;
-  /** The inline range a mark on this line must stay in: the cell content
-   * box of a table line, else unbounded. */
-  boundStartPt: number;
-  boundEndPt: number;
-}>;
-
-/** Every line of a text-box story in story coordinates, in block order: its paragraphs and the paragraphs of its tables at any depth,
- * including floating tables (placed as canvas-table.ts paints them, through
- * tableCellBlockPlacement) and turned cells (through their transform).
- * A nested text box of a line is its own box with its own overflow and is
- * not read. */
-function storyTextLines(story: StoryLayout, visit: (line: StoryTextLine) => void): void {
-  const textsOf = (line: LineLayout) => line.placements.filter(
-    (placement): placement is import('./types.js').TextPlacement => placement.kind === 'text' && placement.text.trim() !== '');
-  const visitParagraph = (
-    paragraph: ParagraphLayout,
-    toStory: Matrix2DData,
-    bound: Readonly<{ startPt: number; endPt: number }> | undefined,
-  ) => {
-    const translated = toStory.a === 1 && toStory.b === 0 && toStory.c === 0 && toStory.d === 1;
-    for (const line of paragraph.lines) {
-      const texts = textsOf(line);
-      let startPt = texts.length ? Number.POSITIVE_INFINITY : line.bounds.xPt;
-      let endPt = texts.length ? Number.NEGATIVE_INFINITY : line.bounds.xPt + line.bounds.widthPt;
-      for (const text of texts) {
-        startPt = Math.min(startPt, text.bounds.xPt);
-        endPt = Math.max(endPt, text.bounds.xPt + text.bounds.widthPt);
-      }
-      if (translated) {
-        visit({
-          lineStartPt: line.bounds.xPt + toStory.e, lineEndPt: line.bounds.xPt + line.bounds.widthPt + toStory.e,
-          startPt: startPt + toStory.e, endPt: endPt + toStory.e,
-          topPt: line.bounds.yPt + toStory.f, bottomPt: line.bounds.yPt + line.bounds.heightPt + toStory.f,
-          baselinePt: line.baselinePt + toStory.f, texts, offset: { xPt: toStory.e, yPt: toStory.f },
-          boundStartPt: bound?.startPt ?? Number.NEGATIVE_INFINITY,
-          boundEndPt: bound?.endPt ?? Number.POSITIVE_INFINITY,
-        });
-        continue;
-      }
-      // A turned cell: the bounding boxes of the line and its text in the story.
-      const box = (fromPt: number, toPt: number) => {
-        const xs: number[] = [];
-        const ys: number[] = [];
-        for (const [x, y] of [[fromPt, line.bounds.yPt], [toPt, line.bounds.yPt],
-          [fromPt, line.bounds.yPt + line.bounds.heightPt], [toPt, line.bounds.yPt + line.bounds.heightPt]] as const) {
-          xs.push(toStory.a * x + toStory.c * y + toStory.e);
-          ys.push(toStory.b * x + toStory.d * y + toStory.f);
-        }
-        return { xs, ys };
-      };
-      const lineBox = box(line.bounds.xPt, line.bounds.xPt + line.bounds.widthPt);
-      const { xs, ys } = box(startPt, endPt);
-      visit({
-        lineStartPt: Math.min(...lineBox.xs), lineEndPt: Math.max(...lineBox.xs),
-        startPt: Math.min(...xs), endPt: Math.max(...xs), topPt: Math.min(...ys), bottomPt: Math.max(...ys),
-        baselinePt: Number.NaN, texts, boundStartPt: Number.NEGATIVE_INFINITY, boundEndPt: Number.POSITIVE_INFINITY,
-      });
-    }
-  };
-  const placed = (child: ParagraphLayout | TableLayout, placement: Readonly<{ xPt: number; yPt: number }>, toStory: Matrix2DData) =>
-    composeAffine(toStory, translationAffine(placement.xPt - child.flowBounds.xPt, placement.yPt - child.flowBounds.yPt));
-  const visitTable = (table: TableLayout, toStory: Matrix2DData) => {
-    for (const row of table.rows) {
-      for (const cell of row.cells) {
-        if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
-        if (cell.verticalText) {
-          const turned = composeAffine(toStory, cell.verticalText.transform);
-          for (const block of cell.blocks) {
-            const blockToStory = placed(block.layout, { xPt: cell.contentBounds.xPt, yPt: block.offsetPt }, turned);
-            if (block.layout.kind === 'paragraph') visitParagraph(block.layout, blockToStory, undefined);
-            else visitTable(block.layout, blockToStory);
-          }
-          continue;
-        }
-        const content = cell.contentBounds;
-        const bound = { startPt: content.xPt + toStory.e, endPt: content.xPt + content.widthPt + toStory.e };
-        for (const block of cell.blocks) {
-          const blockToStory = placed(block.layout, tableCellBlockPlacement(cell, block), toStory);
-          if (block.layout.kind === 'paragraph') visitParagraph(block.layout, blockToStory, bound);
-          else visitTable(block.layout, blockToStory);
-        }
-      }
-    }
-    for (const placement of table.resolvedFloatingTables ?? []) {
-      // A resolved placement is in story points already (canvas-table.ts and
-      // text-index.ts undo the parent translation before placing it).
-      visitTable(placement.child, translationAffine(
-        placement.xPt - placement.child.flowBounds.xPt, placement.yPt - placement.child.flowBounds.yPt,
-      ));
-    }
-  };
-  const identity: Matrix2DData = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-  for (const block of story.blocks) {
-    if (block.kind === 'paragraph') visitParagraph(block, identity, undefined);
-    else if (block.kind === 'table') visitTable(block, identity);
-  }
-}
-
-/** Work counters of textBoxOverflowEllipsis, for its scaling test. */
-export interface TextBoxOverflowEllipsisWork {
-  /** Clip bands emitted by the sweep. */
-  bands: number;
-  /** Open holes visited while splitting those bands. */
-  holeVisits: number;
-}
-
-/** ECMA-376 §20.1.10.84 ST_TextVertOverflowType `ellipsis`: "Use an ellipsis
- * to denote that there is text which is not visible." The clip rectangle
- * `clip` (story coordinates) cuts text along the axes flagged here; a line it
- * cuts carries a U+2026 mark at the cut edge, drawn in that line's font,
- * and the line's text behind the mark is clipped out so the mark stays
- * legible. Every text-bearing line of the story is read (storyTextLines:
- * table cells at any depth too). Only a line the clip leaves visible takes
- * a mark, a table line's mark stays in its cell, and the mark is held
- * inside the clip (the painter also clips marks to `clip`).
- * - Block axis (`blockAxis`, physical vertical in a horizontal body): when
- *   any line lies past the block end, the visible line ending lowest takes
- *   the mark at its inline end (its text end, held inside the clip).
- * - Inline axis (`inlineAxis`, physical vertical of a vertical body, whose
- *   lines run along it): every line inside the block range of the clip that
- *   runs past an inline edge of the clip takes the mark at that edge.
- * A line of a turned table cell counts for overflow but takes no mark.
- * Linear in the lines, plus a sort of the cut lines. Exported for the
- * scaling test only. */
-export function textBoxOverflowEllipsis(
-  story: StoryLayout,
-  clip: LayoutRect,
-  inlineAxis: boolean,
-  blockAxis: boolean,
-  measurer: TextMeasurer,
-  work?: TextBoxOverflowEllipsisWork,
-): Readonly<{ clipRects: LayoutRect[]; marks: import('./types.js').RetainedGlyphPaintOperation[] }> | undefined {
-  const EPS = 1e-6;
-  const clipEnd = clip.xPt + clip.widthPt;
-  const clipBottom = clip.yPt + clip.heightPt;
-  type Cut = { line: StoryTextLine; side: 'start' | 'end'; startPt: number; endPt: number };
-  const cuts: Cut[] = [];
-  let lastVisible: StoryTextLine | undefined;
-  let blockCut = false;
-  storyTextLines(story, (line) => {
-    if (line.texts.length === 0) return;
-    if (line.bottomPt > clipBottom + EPS) blockCut = true;
-    // Only a line sharing the clip's block and inline ranges can be seen.
-    if (line.topPt >= clipBottom - EPS || line.bottomPt <= clip.yPt + EPS) return;
-    if (line.startPt >= clipEnd - EPS || line.endPt <= clip.xPt + EPS) return;
-    if (!line.offset) return;
-    if (blockAxis && line.topPt >= clip.yPt - EPS && line.bottomPt <= clipBottom + EPS
-      && (!lastVisible || line.bottomPt >= lastVisible.bottomPt)) lastVisible = line;
-    if (!inlineAxis) return;
-    const startPt = Math.max(clip.xPt, line.boundStartPt);
-    const endPt = Math.min(clipEnd, line.boundEndPt);
-    if (line.endPt > clipEnd + EPS) cuts.push({ line, side: 'end', startPt, endPt });
-    else if (line.startPt < clip.xPt - EPS) cuts.push({ line, side: 'start', startPt, endPt });
-  });
-  if (blockAxis && blockCut && lastVisible && !cuts.some((cut) => cut.line === lastVisible)) {
-    cuts.push({
-      line: lastVisible,
-      side: lastVisible.texts[0]!.direction === 'rtl' ? 'start' : 'end',
-      startPt: Math.max(clip.xPt, lastVisible.boundStartPt),
-      endPt: Math.min(clipEnd, lastVisible.boundEndPt),
-    });
-  }
-  if (cuts.length === 0) return undefined;
-  const marks: import('./types.js').RetainedGlyphPaintOperation[] = [];
-  // Excluded strips (story coordinates) behind each mark.
-  const holes: LayoutRect[] = [];
-  for (const { line, side, startPt, endPt } of cuts) {
-    let font = line.texts[0]!;
-    for (const text of line.texts) {
-      if (side === 'end' ? text.bounds.xPt + text.bounds.widthPt > font.bounds.xPt + font.bounds.widthPt
-        : text.bounds.xPt < font.bounds.xPt) font = text;
-    }
-    measurer.context.font = canvasFontString(font.fontRoute, font.fontSizePt, font.fontWeight, font.fontStyle);
-    const widthPt = measurer.context.measureText(OVERFLOW_ELLIPSIS).width;
-    // After (before) the text when it fits inside its range; else at the edge.
-    const atXPt = side === 'end'
-      ? Math.max(startPt, line.endPt + widthPt <= endPt + EPS ? line.endPt : Math.min(line.endPt, endPt) - widthPt)
-      : Math.min(endPt - widthPt, line.startPt - widthPt >= startPt - EPS
-        ? line.startPt - widthPt : Math.max(line.startPt, startPt));
-    marks.push({
-      text: OVERFLOW_ELLIPSIS,
-      origin: { xPt: atXPt, yPt: line.baselinePt },
-      fontRoute: font.fontRoute,
-      fontSizePt: font.fontSizePt,
-      fontWeight: font.fontWeight,
-      fontStyle: font.fontStyle,
-      color: font.color,
-    });
-    const heightPt = line.bottomPt - line.topPt;
-    holes.push(side === 'end'
-      ? { xPt: atXPt, yPt: line.topPt, widthPt: Math.max(0, endPt - atXPt), heightPt }
-      : { xPt: startPt, yPt: line.topPt, widthPt: Math.max(0, atXPt + widthPt - startPt), heightPt });
-  }
-  return { clipRects: clipMinusHoles(clip, holes, work), marks };
-}
-
-/** `clip` less the `holes` (each a full-height strip of one line), as
- * disjoint rectangles, by one sweep over the sorted hole edges: each band
- * between consecutive edges is split around the holes open across it. */
-function clipMinusHoles(clip: LayoutRect, holes: readonly LayoutRect[], work?: TextBoxOverflowEllipsisWork): LayoutRect[] {
-  const EPS = 1e-6;
-  const clipEnd = clip.xPt + clip.widthPt;
-  const clipBottom = clip.yPt + clip.heightPt;
-  const clampY = (yPt: number) => Math.min(clipBottom, Math.max(clip.yPt, yPt));
-  const events = holes.flatMap((hole) => [
-    { yPt: clampY(hole.yPt), hole, open: true },
-    { yPt: clampY(hole.yPt + hole.heightPt), hole, open: false },
-  ]).sort((a, b) => a.yPt - b.yPt || Number(a.open) - Number(b.open));
-  const open = new Set<LayoutRect>();
-  const rects: LayoutRect[] = [];
-  const band = (topPt: number, bottomPt: number) => {
-    if (bottomPt - topPt <= EPS) return;
-    if (work) work.bands += 1;
-    let fromPt = clip.xPt;
-    const crossing = open.size < 2 ? [...open] : [...open].sort((a, b) => a.xPt - b.xPt);
-    for (const hole of crossing) {
-      if (work) work.holeVisits += 1;
-      const toPt = Math.min(clipEnd, hole.xPt);
-      if (toPt - fromPt > EPS) rects.push({ xPt: fromPt, yPt: topPt, widthPt: toPt - fromPt, heightPt: bottomPt - topPt });
-      fromPt = Math.max(fromPt, hole.xPt + hole.widthPt);
-    }
-    if (clipEnd - fromPt > EPS) rects.push({ xPt: fromPt, yPt: topPt, widthPt: clipEnd - fromPt, heightPt: bottomPt - topPt });
-  };
-  let topPt = clip.yPt;
-  for (const event of events) {
-    if (event.yPt > topPt) {
-      band(topPt, event.yPt);
-      topPt = event.yPt;
-    }
-    if (event.open) open.add(event.hole);
-    else open.delete(event.hole);
-  }
-  band(topPt, clipBottom);
-  return rects;
 }
 
 /** Acquires a DrawingML/WPS text body through the same paragraph measurement
@@ -7178,13 +6924,10 @@ function acquireShapeTextBoxLayoutIn(
   // it is not applied here. horzOverflow `clip` (§20.1.10.69) and
   // vertOverflow `clip`/`ellipsis` (§20.1.10.84) stop the text at the inset
   // rectangle along their physical axis, which a vertical body's logical
-  // frame swaps; `ellipsis` also marks the cut (textBoxOverflowEllipsis).
+  // frame swaps. `ellipsis` clips like `clip`: the U+2026 mark §20.1.10.84
+  // asks for at the cut is not painted.
   // ST_TextHorzOverflowType has no `ellipsis`.
-  const unwrappedClip = (inner: LayoutRect, clippedStory: StoryLayout): {
-    clipBounds?: LayoutRect;
-    clipRects?: readonly LayoutRect[];
-    overflowMarks?: readonly import('./types.js').RetainedGlyphPaintOperation[];
-  } => {
+  const unwrappedClip = (inner: LayoutRect): { clipBounds?: LayoutRect } => {
     const horizontal = shape.textHorzOverflow === 'clip';
     const vertical = shape.textVertOverflow === 'clip' || shape.textVertOverflow === 'ellipsis';
     const clipX = verticalMode ? vertical : horizontal;
@@ -7192,18 +6935,13 @@ function acquireShapeTextBoxLayoutIn(
     if (!clipX && !clipY) return {};
     // An unclipped axis keeps a span no text box reaches.
     const OPEN_PT = 1e6;
-    const clipBounds = {
-      xPt: clipX ? inner.xPt : inner.xPt - OPEN_PT,
-      yPt: clipY ? inner.yPt : inner.yPt - OPEN_PT,
-      widthPt: clipX ? inner.widthPt : inner.widthPt + 2 * OPEN_PT,
-      heightPt: clipY ? inner.heightPt : inner.heightPt + 2 * OPEN_PT,
-    };
-    const ellipsis = shape.textVertOverflow === 'ellipsis'
-      ? textBoxOverflowEllipsis(clippedStory, clipBounds, !!verticalMode, !verticalMode, options.measurer)
-      : undefined;
     return {
-      clipBounds,
-      ...(ellipsis ? { clipRects: ellipsis.clipRects, overflowMarks: ellipsis.marks } : {}),
+      clipBounds: {
+        xPt: clipX ? inner.xPt : inner.xPt - OPEN_PT,
+        yPt: clipY ? inner.yPt : inner.yPt - OPEN_PT,
+        widthPt: clipX ? inner.widthPt : inner.widthPt + 2 * OPEN_PT,
+        heightPt: clipY ? inner.heightPt : inner.heightPt + 2 * OPEN_PT,
+      },
     };
   };
   // The box composed around its story: autofit extent, anchor offset and
@@ -7333,7 +7071,7 @@ function acquireShapeTextBoxLayoutIn(
       } : {}),
       // Word issue #1668 controls retain overflow in fixed stacked WordArt
       // boxes (wrap square/none and multi-paragraph cases); do not add a body clip.
-      ...(unwrapped ? unwrappedClip(effectiveInnerBounds, story) : {
+      ...(unwrapped ? unwrappedClip(effectiveInnerBounds) : {
         ...((shape.vmlTextRects?.length || shape.textAutofit === 'none') && !stackedWordArt ? {
           clipBounds: !verticalMode && !shape.vmlTextRects?.length
             ? wordTextBoxContentClipBounds(effectiveContentBounds, effectiveInnerBounds)
