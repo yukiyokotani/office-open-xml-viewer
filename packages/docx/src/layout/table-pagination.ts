@@ -2805,12 +2805,17 @@ export function takeTableFragment(
   // WORD_REPEATED_HEADER_ROW_ADMISSION decides those rows first. A fragment
   // in which two or more tables repeat header rows, nested in one another
   // or in cells side by side, is unmeasured: every cantSplit row of it keeps
-  // the band-end clip. The tables are counted in the fragment as taken, so
-  // after the header admission, which leaves either every header row out or
-  // all of them in; which tables repeat follows from the cursor and the
-  // band, not from how the row is fragmented. Decided by the outermost
-  // table alone (a nested context reports no progress), with at most one
-  // further take, whose nested tables inherit the clip and decide nothing.
+  // the band-end clip. Decided once, on the fragment taken with `continue`
+  // (after its header admission, which leaves either every header row out
+  // or all of them in). The fragment then taken with the clip is final and
+  // is not counted again, though its own header recovery
+  // (headersCrowdOutSource) may leave it fewer repeating tables: it is the
+  // answer every such fragment had before the rule, so the two policies
+  // cannot alternate. Decided by the outermost table alone (a nested
+  // context reports no progress), and the nested tables of the second take
+  // inherit the clip and decide nothing. Cost: at most one extra take for
+  // each table take, a constant factor; a table taken once for each column
+  // or for each footnote remeasure of a page is charged for each of them.
   if (context.overBandCantSplitRow !== 'continue' || context.reportsNoProgress === true
     || result.fragment === null || !twoTablesRepeatHeaderRows(result.fragment)) return result;
   return takeTableFragmentInBand(source, cursor, Object.freeze({ ...context, overBandCantSplitRow: undefined }));

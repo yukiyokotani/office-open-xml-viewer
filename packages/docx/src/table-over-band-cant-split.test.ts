@@ -17,6 +17,19 @@ import { initSync, parse_docx } from './wasm/docx_parser.js';
 // that reaches such a row. `clips`: every such row keeps the band-end clip
 // it had before word-over-page-cant-split-clip decided by mode.
 const admissions = vi.hoisted(() => ({ count: 0, clips: false }));
+// Counts the table fragments laid out: one for each take that places rows,
+// at every nesting depth, and for each probe of a selection.
+const fragments = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./layout/table-acquisition.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table-acquisition.js')>();
+  return {
+    ...actual,
+    layoutTableFragment: (...args: Parameters<typeof actual.layoutTableFragment>) => {
+      fragments.count += 1;
+      return actual.layoutTableFragment(...args);
+    },
+  };
+});
 vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./layout/table-compatibility.js')>();
   return {
@@ -56,23 +69,33 @@ const sideBySide = (left: string, right: string, trPr = '') => `<w:tbl><w:tblPr>
   )).join('')}</w:tr></w:tbl>`;
 
 /** `narrowed`: a five-line header from 26pt and a five-line footer ending
- * 10pt above the page edge leave the body 4pt (76pt to 80pt) of its band. */
-function layout(body: string, compatibilityMode?: 15, narrowed = false) {
+ * 10pt above the page edge leave the body 4pt (76pt to 80pt) of its band.
+ * `columns`: two columns of 80pt. `footnote`: the text of footnote 1.
+ * `plain`: the row pagination of a producer that states no Word mode rules
+ * (ProducerDocumentSettings.__plainTableRowPagination), the one every table
+ * had before the mode rules. */
+function layout(
+  body: string, compatibilityMode?: 15, narrowed = false,
+  { columns = false, footnote, plain = false }: { columns?: boolean; footnote?: string; plain?: boolean } = {},
+) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${footnote ? `<Relationship Id="footnotes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
       ${narrowed ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/><Relationship Id="footer" Type="${rel}/footer" Target="footer1.xml"/>` : ''}
     </Relationships>`],
     ...(narrowed ? [
       ['word/header1.xml', `<w:hdr xmlns:w="${w}">${lines('HD', 5)}</w:hdr>`] as [string, string],
       ['word/footer1.xml', `<w:ftr xmlns:w="${w}">${lines('FT', 5)}</w:ftr>`] as [string, string],
     ] : []),
+    ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}"><w:footnote w:id="1">${para(footnote)}</w:footnote></w:footnotes>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       ${narrowed ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>' : ''}
       <w:pgSz w:w="4000" w:h="2800"/>
       <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="${narrowed ? 520 : 0}" w:footer="${narrowed ? 200 : 0}" w:gutter="0"/>
+      ${columns ? '<w:cols w:num="2" w:space="0"/>' : ''}
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
@@ -82,7 +105,10 @@ function layout(body: string, compatibilityMode?: 15, narrowed = false) {
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
     </w:compat></w:settings>`] as [string, string]] : []),
   ]);
-  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+  const document = plain
+    ? { ...parsed, settings: { ...parsed.settings, __plainTableRowPagination: true } }
+    : parsed;
   const measureContext = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
     measureText(this: { font: string }, text: string) {
@@ -536,6 +562,50 @@ describe('header rows of nested tables', () => {
   // Control r3-HHside-m15 (staged 033): which header rows Word keeps, and
   // where the cantSplit row goes, with header rows repeated side by side.
   it.todo('keeps the header rows Word keeps when tables side by side repeat them (r3-HHside-m15)');
+
+  it('mode 15: the fragment taken with the clip below two repeating tables is final, whatever it repeats', () => {
+    // Page 2: both header rows repeat above a cantSplit row of seven lines
+    // beside one bottom-aligned line. Taken with the clip, that line lies at
+    // the clip end and the nested header rows are left out to show it, so
+    // one table repeats: the fragment stands and is not decided again.
+    const cell = (content: string, tcPr = '') => `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/>${tcPr}</w:tcPr>${content}</w:tc>`;
+    const wide = (content: string, trPr: string) => row(content, trPr).replace('</w:tcPr>', '<w:gridSpan w:val="2"/></w:tcPr>');
+    const nested = table(wide(para('NH'), HEADER + exact(20)) + wide(lines('A', 6), exact(60))
+      + `<w:tr><w:trPr>${CANT_SPLIT}</w:trPr>${cell(lines('N', 7))}${cell(para('B'), '<w:vAlign w:val="bottom"/>')}</w:tr>`)
+      .replace('<w:gridCol w:w="3200"/>', '<w:gridCol w:w="1600"/><w:gridCol w:w="1600"/>');
+    const body = `${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`))}${para('AFTER')}`;
+    const pages = layout(body, 15);
+    expect(textsOf(pages).at(-1)).toContain('AFTER');
+    admissions.clips = true;
+    try {
+      expect(JSON.stringify(pages)).toBe(JSON.stringify(layout(body, 15)));
+    } finally {
+      admissions.clips = false;
+    }
+    expect(JSON.stringify(pages)).toBe(JSON.stringify(layout(body, 15, false, { plain: true })));
+  });
+
+  it.each([
+    ['two columns', { columns: true }, ''],
+    ['a footnote', { footnote: 'NOTE' }, '<w:p><w:r><w:t>F</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'],
+  ] as const)('mode 15: two repeating tables cost at most one extra take for each take, with %s', (_name, options, reference) => {
+    // Tables of a column's width; each column, and each footnote remeasure
+    // of a page, takes the table again, with or without the rule.
+    const nested = half(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6))
+      + row(`${reference}${lines('N', 9)}`, CANT_SPLIT) + row(lines('M', 12), CANT_SPLIT) + row(para('N2')));
+    const body = `${half(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`;
+    const taken = (plain: boolean) => {
+      fragments.count = 0;
+      const pages = layout(body, 15, false, { ...options, plain });
+      expect(textsOf(pages).at(-1)).toContain('AFTER');
+      return { pages: JSON.stringify(pages), count: fragments.count };
+    };
+    const before = taken(true);
+    const now = taken(false);
+    expect(now.pages).toBe(before.pages);
+    expect(now.count).toBeGreaterThan(before.count);
+    expect(now.count).toBeLessThanOrEqual(2 * before.count);
+  });
 
   it.each(['outer', 'inner'] as const)('mode 15: a cantSplit row keeps the clip below two repeating tables when the %s one is spaced and bordered', (placement) => {
     // An AutoFit table with 2pt cell spacing and 0.5pt borders: leaving its
