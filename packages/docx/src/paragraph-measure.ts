@@ -407,6 +407,17 @@ export function measureParagraph(
     autoSpaceDN: paragraph.autoSpaceDN,
   });
   if (segments.length === 0) return measureMarkOnly(true);
+  for (const segment of segments) {
+    if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
+    const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
+    if (!rule) continue;
+    const box = horizontalRuleBox(rule, segment.widthPt, segment.heightPt, placement.availableWidthPt, paragraphWidthPt);
+    segment.widthPt = box.widthPt;
+    segment.objectSizePt = box.objectSizePt;
+    // A position:relative offset still moves the painted rule (§19.1.2.19).
+    const offsetPt = (segment.inlineOffsetXPt ?? 0) + box.alignOffsetPt;
+    if (offsetPt) segment.inlineOffsetXPt = offsetPt;
+  }
   const pictureMarkerHeightPt = firstLinePictureMarkerHeightPt;
   if (pictureMarkerSegmentHeightPt !== undefined) {
     // WORD_PICTURE_BULLET_LINE_PARTICIPATION: a picture bullet takes part in
@@ -885,6 +896,37 @@ export function measureParagraph(
 /** A model source's paragraph that compresses justified spaces as Word's
  * mode 15 does (`__justifiedCompression`, set by a model source for
  * LibreOffice's JustifyLinesWithShrinking); DOCX never sets it. */
+/** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`).
+ *
+ * Length: `o:hrpct` is a share of "the page width without the margins"
+ * ([MS-OI29500] notes on Part 4 §19.1.2.1), i.e. the text column or table
+ * cell the paragraph is laid out in (`columnWidthPt`); with `o:hrpct="0"` the
+ * shape's own `width` applies.
+ *
+ * Placement is library policy, after the HTML `<hr>` that Word maps the rule
+ * to: the rule takes the whole line between the paragraph indents
+ * (`lineWidthPt`), so text before or after it wraps to its own line, and
+ * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places it inside that
+ * line. A rule longer than the line keeps its length and overflows it like
+ * any oversized inline object. Word's own placement beside text, in cells
+ * and under indents has not been measured against Word controls yet. */
+export function horizontalRuleBox(
+  rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
+  authoredWidthPt: number,
+  heightPt: number,
+  columnWidthPt: number,
+  lineWidthPt: number,
+): { widthPt: number; objectSizePt: readonly [number, number]; alignOffsetPt: number } {
+  const ruleWidthPt = Math.max(0, rule.widthFraction === null ? authoredWidthPt : columnWidthPt * rule.widthFraction);
+  const boxWidthPt = Math.max(ruleWidthPt, lineWidthPt);
+  const freePt = boxWidthPt - ruleWidthPt;
+  return {
+    widthPt: boxWidthPt,
+    objectSizePt: [ruleWidthPt, heightPt],
+    alignOffsetPt: rule.align === 'center' ? freePt / 2 : rule.align === 'right' ? freePt : 0,
+  };
+}
+
 function producerJustifiedCompression(paragraph: Readonly<{ alignment?: string | null }>): boolean {
   const alignment = paragraph.alignment;
   return (paragraph as { readonly __justifiedCompression?: boolean }).__justifiedCompression === true

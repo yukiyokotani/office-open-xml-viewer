@@ -2353,6 +2353,24 @@ pub struct VmlSkew {
     pub absolute_perspective: bool,
 }
 
+/// A VML horizontal rule (ECMA-376 Part 4 §19.1.2, `o:hr` on every shape element). The rule is an
+/// inline object whose length depends on the width it is laid out in, so
+/// layout, not the parser, resolves its box.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct VmlHorizontalRule {
+    /// `o:hrpct` as a fraction of the text width ([MS-OI29500] notes on
+    /// Part 4 §19.1.2.1 ss/tt/uu: tenths of a percent of the page width
+    /// without margins, 0..=1000, default 1000).
+    /// `None` for `o:hrpct="0"` (note fff): the length is the shape's own
+    /// `width`.
+    pub width_fraction: Option<f64>,
+    /// `o:hralign` (Part 4 §19.2.3.16 ST_HrAlign): "left" (default),
+    /// "center" or "right".
+    pub align: String,
+}
+
 /// Part 4 §§19.2.2.1/.6/.17/.29/.32: an independent edge pen.
 /// Defaults belong to this pen, never to its parent v:stroke.
 #[derive(Serialize, Debug, Clone)]
@@ -2415,6 +2433,13 @@ pub struct ShapeRun {
         skip_serializing_if = "Option::is_none"
     )]
     pub inline_group_rotation: Option<f64>,
+    /// Part 4 §19.1.2 `o:hr`: this inline VML shape is a horizontal rule.
+    /// Parser-private; layout sizes and aligns the rule in its line.
+    #[serde(
+        rename = "__vmlHorizontalRule",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub vml_horizontal_rule: Option<VmlHorizontalRule>,
     /// ECMA-376 §20.4.2.6 `wp:effectExtent` of an inline (`wp:inline`) shape,
     /// [left, top, right, bottom] in points; `None` for anchors and zero.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,122 @@
+/// <reference types="node" />
+import { readFile } from 'node:fs/promises';
+import { beforeAll, describe, expect, it } from 'vitest';
+import init, { DocxArchive } from './wasm/docx_parser.js';
+import { storeZip } from './conformance/generate.js';
+import { measureContext } from './test-support/tab-fitting.test-support.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { ParagraphLayout } from './layout/types.js';
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+  + 'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"';
+const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const encode = (text: string) => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${text}`);
+// A4 with 72pt side margins: the text column is 595.3 - 144 = 451.3pt.
+const LEFT_PT = 72;
+const COLUMN_PT = 11906 / 20 - 144;
+
+const rule = (attributes: string, style = 'width:0;height:3pt') =>
+  `<w:r><w:pict><v:rect style="${style}" ${attributes} o:hr="t" fillcolor="#12bfd8" stroked="f"/></w:pict></w:r>`;
+const text = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+const paragraph = (content: string, pPr = '') =>
+  `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>${pPr}</w:pPr>${content}</w:p>`;
+
+function layout(body: string) {
+  const document = `<w:document ${NS}><w:body>${body}`
+    + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>';
+  const archive = new DocxArchive(storeZip(new Map([
+    ['[Content_Types].xml', encode('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')],
+    ['_rels/.rels', encode(`<Relationships xmlns="${PKG}"><Relationship Id="rId1" `
+      + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')],
+    ['word/document.xml', encode(document)],
+  ])));
+  let parsed;
+  try {
+    parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse())));
+  } finally { archive.free(); }
+  const model = parsed.document;
+  return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(5) }), { currentDateMs: 0 }).pages[0]!;
+}
+
+/** The painted rectangle of every drawing and the line each sits on. */
+function rules(paragraph: ParagraphLayout) {
+  return paragraph.drawings.map((drawing) => {
+    const command = drawing.commands.find((entry) => entry.kind === 'drawingml-shape');
+    if (command?.kind !== 'drawingml-shape') throw new Error('expected a shape command');
+    const lineIndex = paragraph.lines.findIndex((line) => line.placements.some((placement) =>
+      placement.kind === 'drawing' && placement.drawingId === drawing.id));
+    const { x, y, w, h } = command.plan.rect;
+    return { xPt: x, yPt: y, widthPt: w, heightPt: h, lineIndex };
+  });
+}
+
+function bodyParagraphs(page: ReturnType<typeof layout>): ParagraphLayout[] {
+  return page.layers.body.filter((block): block is ParagraphLayout => block.kind === 'paragraph');
+}
+
+describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
+  it('takes o:hrpct of the text column and places it by o:hralign', () => {
+    const page = layout([
+      // Word's Insert > Horizontal Line: hrpct absent (1000), centred.
+      paragraph(rule('o:hralign="center" o:hrstd="t"')),
+      paragraph(rule('o:hrpct="500" o:hrstd="t" o:hrnoshade="t"')),
+      paragraph(rule('o:hrpct="500" o:hralign="center" o:hrstd="t" o:hrnoshade="t"')),
+      paragraph(rule('o:hrpct="500" o:hralign="right" o:hrstd="t" o:hrnoshade="t"')),
+      // hrpct 0: the shape's own width, still aligned in the line.
+      paragraph(rule('o:hrpct="0" o:hralign="right"', 'width:100pt;height:3pt')),
+    ].join(''));
+    const placed = bodyParagraphs(page).map((block) => rules(block)[0]!);
+    const half = COLUMN_PT / 2;
+    expect(placed.map(({ xPt, widthPt, heightPt }) => [xPt, widthPt, heightPt])).toEqual([
+      [LEFT_PT, COLUMN_PT, 3],
+      [LEFT_PT, half, 3],
+      [LEFT_PT + half / 2, half, 3],
+      [LEFT_PT + half, half, 3],
+      [LEFT_PT + COLUMN_PT - 100, 100, 3],
+    ].map(([x, w, h]) => [expect.closeTo(x!, 6), expect.closeTo(w!, 6), h]));
+  });
+
+  it('owns its line between the indents, so text beside it wraps', () => {
+    const page = layout(paragraph(
+      text('Before') + rule('o:hrpct="500" o:hralign="center"') + text('After'),
+      '<w:ind w:left="1440" w:right="1440"/>',
+    ));
+    const [block] = bodyParagraphs(page);
+    const [placed] = rules(block!);
+    // The rule is half the column, centred in the 451.3 - 144pt indented line.
+    const lineWidthPt = COLUMN_PT - 144;
+    expect(placed!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
+    expect(placed!.xPt).toBeCloseTo(LEFT_PT + 72 + (lineWidthPt - COLUMN_PT / 2) / 2, 6);
+    expect(placed!.lineIndex).toBe(1);
+    expect(block!.lines).toHaveLength(3);
+  });
+
+  it('sizes a rule in a table cell from the cell', () => {
+    const cellPt = 200;
+    const page = layout(
+      `<w:tbl><w:tblPr><w:tblW w:w="${cellPt * 20}" w:type="dxa"/><w:tblLayout w:type="fixed"/>`
+      + '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>'
+      + `<w:tblGrid><w:gridCol w:w="${cellPt * 20}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${cellPt * 20}" w:type="dxa"/></w:tcPr>`
+      + `${paragraph(rule('o:hrpct="500" o:hralign="right"'))}</w:tc></w:tr></w:tbl>${paragraph('')}`,
+    );
+    const table = page.layers.body.find((block) => block.kind === 'table');
+    if (table?.kind !== 'table') throw new Error('expected a table');
+    const cell = table.rows[0]!.cells[0]!;
+    const cellParagraph = cell.blocks.map((block) => block.layout)
+      .find((block): block is ParagraphLayout => block.kind === 'paragraph');
+    const [placed] = rules(cellParagraph!);
+    // Cell paragraphs are laid out in the cell's own frame.
+    expect(cell.contentBounds.widthPt).toBe(cellPt);
+    expect(placed!.widthPt).toBeCloseTo(cellPt / 2, 6);
+    expect(placed!.xPt).toBeCloseTo(cellPt / 2, 6);
+  });
+});

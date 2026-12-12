@@ -205,7 +205,11 @@ mod tests {
         assert!(incomplete(nodes[2], Some(nodes[0])));
         let reset = acquire(nodes[3], Some(nodes[0]), &media).unwrap();
         assert!(reset.duotone.is_none());
-        assert!(!vml_geometry::incomplete_leaf(nodes[3], Some(nodes[0])));
+        assert!(!vml_geometry::incomplete_leaf(
+            nodes[3],
+            Some(nodes[0]),
+            false
+        ));
     }
 
     #[test]
