@@ -438,6 +438,80 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       const wrapped = draw('square', 'left', 'vert');
       expect(new Set(wrapped.map((g) => g.devX.toFixed(3))).size).toBeGreaterThan(1);
     });
+
+    const acquire = (
+      extra: Partial<ShapeRun>, textVert: string | null = null,
+      parentContainer?: { widthPt: number; heightPt: number }, alignment = 'left',
+    ) => {
+      const { ctx } = makeMatrixCtx();
+      const shape = Object.assign(richTextbox([run(TEXT)], textVert, alignment), {
+        textWrap: 'none', textAutofit: 'none', textInsetL: 5, textInsetR: 5,
+      }, extra);
+      const state = { ...shapeAcquisitionState(ctx, {}), ...(parentContainer ? { parentContainer } : {}) };
+      return acquireShapeTextBoxForTest(shape, 0, 0, 60, 100, ctx, 1, {}, state)!;
+    };
+    const lines = (box: TextBoxLayout) => box.story.blocks
+      .flatMap((block) => block.kind === 'paragraph' ? block.lines : []);
+
+    // §21.1.2.1.1 horzOverflow/vertOverflow default `overflow`; §21.1.2.1.2
+    // shows wrap="none" with noAutofit extending outside the box.
+    it('does not clip an unwrapped fixed box unless bodyPr asks for it', () => {
+      expect(acquire({}).clipBounds).toBeUndefined();
+      expect(acquire({ textHorzOverflow: 'overflow', textVertOverflow: 'overflow' }).clipBounds).toBeUndefined();
+      const horizontal = acquire({ textHorzOverflow: 'clip' }).clipBounds!;
+      expect(horizontal.xPt).toBeCloseTo(5);
+      expect(horizontal.widthPt).toBeCloseTo(50);
+      expect(horizontal.heightPt).toBeGreaterThan(1e5);
+      const vertical = acquire({ textVertOverflow: 'ellipsis' }).clipBounds!;
+      expect(vertical.widthPt).toBeGreaterThan(1e5);
+      expect(vertical.heightPt).toBeCloseTo(100);
+      // A vertical body's logical frame turns the physical axes.
+      const turned = acquire({ textHorzOverflow: 'clip' }, 'vert').clipBounds!;
+      expect(turned.widthPt).toBeGreaterThan(1e5);
+      expect(turned.heightPt).toBeCloseTo(50);
+      // A wrapped fixed box keeps the measured Word clip.
+      expect(acquire({ textWrap: 'square' }).clipBounds).toBeDefined();
+    });
+
+    // §21.1.2.1.4 spAutoFit: the box contains the unwrapped text in both axes.
+    it('grows a spAutoFit box along the line as well as across it', () => {
+      const box = acquire({ textAutofit: 'sp' });
+      expect(lines(box)).toHaveLength(1);
+      expect(box.flowBounds.widthPt).toBeCloseTo(10 * TEXT.length + 10);
+      expect(box.flowBounds.heightPt).toBeCloseTo(10);
+      expect(box.flowBounds.xPt).toBeCloseTo(0);
+      // Centred text is centred in the grown band, inside the box.
+      const centred = lines(acquire({ textAutofit: 'sp' }, null, undefined, 'center'))[0]!;
+      expect(centred.bounds.xPt).toBeCloseTo(5);
+      // vert: the inline axis is physical top to bottom (insets tIns/bIns, 0
+      // here); the block axis takes lIns/rIns.
+      const turned = acquire({ textAutofit: 'sp' }, 'vert');
+      expect(turned.flowBounds.heightPt).toBeCloseTo(10 * TEXT.length);
+      expect(turned.flowBounds.widthPt).toBeCloseTo(10.35 + 10); // the vert line box (above)
+      // A box already wide enough keeps its extent.
+      const short = Object.assign(richTextbox([run('AB')], null), {
+        textWrap: 'none', textAutofit: 'sp', textInsetL: 5, textInsetR: 5,
+      });
+      const { ctx } = makeMatrixCtx();
+      expect(acquireShapeTextBoxForTest(short, 0, 0, 60, 100, ctx, 1)!.flowBounds.widthPt).toBeCloseTo(60);
+    });
+
+    // [MS-OI29500] §2.1.1347: Word lets an unwrapped body flow to the width of
+    // the anchor's parent container.
+    it('breaks unwrapped lines at the parent container extent', () => {
+      const container = { widthPt: 120, heightPt: 130 };
+      const fitted = acquire({ textAutofit: 'sp' }, null, container);
+      // The 110pt band (120pt less the 5pt insets) breaks after FGHIJ; the
+      // line-end space hangs.
+      expect(lines(fitted)).toHaveLength(2);
+      expect(fitted.flowBounds.widthPt).toBeCloseTo(120);
+      const fixed = acquire({}, null, container);
+      expect(lines(fixed)).toHaveLength(2);
+      expect(fixed.flowBounds.widthPt).toBeCloseTo(60);
+      // A container the line fits leaves it unbroken; a vertical body reads its height.
+      expect(lines(acquire({}, null, { widthPt: 400, heightPt: 10 }))).toHaveLength(1);
+      expect(lines(acquire({}, 'vert', { widthPt: 400, heightPt: 120 })).length).toBeGreaterThan(1);
+    });
   });
 
   it('WordArt keeps physical inset axes and moves anchors along LTR columns', () => {
@@ -1073,10 +1147,10 @@ it.each([null, 'vert'] as const)('keeps a %s complete text-box story unwrapped u
     type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs,
   });
-  const lineCount = (textWrap: string | null) => {
+  const acquireBox = (textWrap: string | null, textAutofit = 'none') => {
     const shape = {
       ...richTextbox([{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], mode),
-      widthPt: 60, heightPt: 60, textWrap, textAutofit: 'none',
+      widthPt: 60, heightPt: 60, textWrap, textAutofit,
       textBoxContent: [para([{
         type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
         bold: false, italic: false, underline: false, strikethrough: false,
@@ -1092,9 +1166,13 @@ it.each([null, 'vert'] as const)('keeps a %s complete text-box story unwrapped u
     } as unknown as import('./types.js').DocxDocumentModel);
     const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
     const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
-    return host.textBoxes[0]!.story.blocks
-      .flatMap((block) => block.kind === 'paragraph' ? block.lines : []).length;
+    return host.textBoxes[0]!;
   };
+  const lineCount = (textWrap: string | null) => acquireBox(textWrap).story.blocks
+    .flatMap((block) => block.kind === 'paragraph' ? block.lines : []).length;
   expect(lineCount('square')).toBeGreaterThan(1);
   expect(lineCount('none')).toBe(1);
+  // spAutoFit (§21.1.2.1.4) grows the complete story's box along its line too.
+  const fitted = acquireBox('none', 'sp').flowBounds;
+  expect(mode ? fitted.heightPt : fitted.widthPt).toBeGreaterThan(10 * text.length - 1);
 });

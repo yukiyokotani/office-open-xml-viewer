@@ -5599,6 +5599,13 @@ function acquireAnchorOccurrence(
         options.environment.pageWritingMode,
         physicalPage,
       );
+  // The anchor's parent container for an unwrapped text body (its page
+  // column), in the physical axes of the upright drawing frame when there is one.
+  const parentContainer = anchorFrames?.column
+    ? physicalPage !== undefined
+      ? uprightPhysicalExtent(anchorFrames.column, options.environment.pageWritingMode!)
+      : anchorFrames.column
+    : undefined;
   // WORD_STORY_VML_PAGE_POSITION: a page-positioned note shape aligns in the
   // margin frame above the page's notes.
   const storyMarginBottomPt = storyPagePosition
@@ -5827,6 +5834,7 @@ function acquireAnchorOccurrence(
         acquireCompleteStory: options.acquireCompleteStory,
         ...(placedUpright ? { coordinateSpace: 'upright-physical' as const } : {}),
         ...(storyPageFrames ? { pageFrames: storyPageFrames } : {}),
+        ...(parentContainer ? { parentContainer } : {}),
       });
       // The fitted text box keeps its anchor alignment. The acquired layout is
       // immutable retained geometry in textBoxRect's space (logical page, or the
@@ -6053,6 +6061,7 @@ function acquireAnchorOccurrence(
         input: run.textBoxInput,
         acquireCompleteStory: options.acquireCompleteStory,
         ...(uprightTransform ? { coordinateSpace: 'upright-physical' as const } : {}),
+        ...(parentContainer ? { parentContainer } : {}),
       });
       if (textBox) {
         textBoxes.push(textBox);
@@ -6202,6 +6211,13 @@ export interface ShapeTextBoxAcquisitionOptions {
    * (acquireShapeTextBoxLayout).
    */
   readonly pageFrames?: StoryPageFrames;
+  /**
+   * The extent of the parent container of the shape's anchor (its page
+   * column) in the physical axes of `rect`; only the extent is read. An
+   * unwrapped body (bodyPr wrap="none") flows up to it ([MS-OI29500]
+   * §2.1.1347); absent, its lines never break.
+   */
+  readonly parentContainer?: Readonly<{ widthPt: number; heightPt: number }>;
 }
 
 function textBoxParagraphContext(
@@ -6493,12 +6509,103 @@ export function alignedAutofitTranslation(
   };
 }
 
+type TextBoxShape = import('./types.js').DeepReadonly<ShapeRun & import('./types.js').VmlShapeAcquisitionFacts>;
+
+/** How an unwrapped body (bodyPr wrap="none") is laid out in one pass of
+ * acquireShapeTextBoxLayout: lines unbroken, or broken at `bandWidthPt`
+ * (the inline extent its parent container allows), and what the pass found. */
+type UnwrappedTextBoxPass = {
+  readonly noWrap: boolean;
+  /** The inline band of the lines; absent: the box's inset band. */
+  readonly bandWidthPt?: number;
+  /** Written by the pass: the inset band width, the inline insets, and how
+   * far the widest line runs past that band (0 when every line fits). */
+  inlineBandPt: number;
+  inlineInsetsPt: number;
+  inlineOverflowPt: number;
+};
+
+/** The longest run of a paragraph line past either edge of its inline band
+ * [bandStart, bandEnd]: the line's extent beyond the band, whichever way its
+ * alignment set it. Paragraph blocks only; a table keeps its own width. */
+function textBoxInlineOverflowPt(
+  blocks: readonly import('./types.js').DeepReadonly<StoryLayout['blocks'][number]>[],
+  bandStartPt: number,
+  bandEndPt: number,
+): number {
+  let overflowPt = 0;
+  for (const block of blocks) {
+    if (block.kind !== 'paragraph') continue;
+    for (const line of block.lines) {
+      const start = line.bounds.xPt;
+      const end = line.bounds.xPt + line.bounds.widthPt;
+      overflowPt = Math.max(overflowPt, Math.max(0, bandStartPt - start) + Math.max(0, end - bandEndPt));
+    }
+  }
+  return overflowPt;
+}
+
 /** Acquires a DrawingML/WPS text body through the same paragraph measurement
  * and retained layout seam used by ordinary WordprocessingML paragraphs. */
 export function acquireShapeTextBoxLayout(
-  shape: import('./types.js').DeepReadonly<ShapeRun & import('./types.js').VmlShapeAcquisitionFacts>,
+  shape: TextBoxShape,
   rect: LayoutRect,
   options: ShapeTextBoxAcquisitionOptions,
+): TextBoxLayout | undefined {
+  const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
+  // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.85 ST_TextWrappingType: `none`
+  // keeps lines unbroken ("words spill out of the bounding rectangle"); an
+  // absent or `square` wrap wraps at the inset rectangle. Stacked WordArt
+  // keeps its Word-measured unwrapped columns (issue #1668) unchanged.
+  if (shape.textWrap !== 'none' || stackedWordArt) {
+    return acquireShapeTextBoxLayoutIn(shape, rect, options, null);
+  }
+  // [MS-OI29500] §2.1.1347 (Part 1 §20.1.10.85): Word lets the text of an
+  // unwrapped body flow to the width of the shape's anchor's parent container
+  // (a page column or a page) and draws the box around the text. So a line
+  // breaks only past that container's inline extent, less the box's inline
+  // insets, and never before the box's own band. §21.1.2.1.4 spAutoFit
+  // (Office: the shape is resized to contain the text) grows the box's
+  // inline extent to the widest line as well as its block extent; the box
+  // keeps its start edge and only grows (the saved extent is Word's own fit),
+  // and an aligned anchor re-aligns it (alignedAutofitTranslation). The
+  // inline axis of a vertical body is the container's height. Library
+  // policy, unmeasured against Word (public specimen docx-106 awaits its
+  // Office PDFs): the inset band stays the alignment band of a fixed box, and
+  // a fixed box whose lines must break at the container sets them in a band
+  // of the container's width from its start edge.
+  const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
+  const probe: UnwrappedTextBoxPass = { noWrap: true, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0 };
+  const unbroken = acquireShapeTextBoxLayoutIn(shape, rect, options, probe);
+  if (!unbroken) return unbroken;
+  const containerExtentPt = options.parentContainer
+    ? vertical ? options.parentContainer.heightPt : options.parentContainer.widthPt
+    : Number.POSITIVE_INFINITY;
+  const maxBandPt = Math.max(probe.inlineBandPt, containerExtentPt - probe.inlineInsetsPt);
+  const neededBandPt = probe.inlineBandPt + probe.inlineOverflowPt;
+  const fitsContainer = neededBandPt <= maxBandPt + 1e-6;
+  const autofit = shape.textAutofit === 'sp';
+  if (fitsContainer && (!autofit || probe.inlineOverflowPt <= 1e-6)) return unbroken;
+  const bandPt = fitsContainer ? neededBandPt : maxBandPt;
+  if (!autofit) {
+    return acquireShapeTextBoxLayoutIn(shape, rect, options, {
+      noWrap: false, bandWidthPt: bandPt, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
+    });
+  }
+  const grownPt = bandPt - probe.inlineBandPt;
+  const grown: LayoutRect = vertical
+    ? { ...rect, heightPt: rect.heightPt + grownPt }
+    : { ...rect, widthPt: rect.widthPt + grownPt };
+  return acquireShapeTextBoxLayoutIn(shape, grown, options, {
+    noWrap: fitsContainer, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
+  });
+}
+
+function acquireShapeTextBoxLayoutIn(
+  shape: TextBoxShape,
+  rect: LayoutRect,
+  options: ShapeTextBoxAcquisitionOptions,
+  unwrapped: UnwrappedTextBoxPass | null,
 ): TextBoxLayout | undefined {
   const source = options.source;
   const acquisition: TextBoxAcquisitionInput = options.input ?? {
@@ -6531,19 +6638,6 @@ export function acquireShapeTextBoxLayout(
   }
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   const verticalMode = retainedTextBoxVerticalMode(shape.textVert);
-  // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.85 ST_TextWrappingType: `none`
-  // keeps every line unbroken except at an explicit break, so lines may run
-  // past the text rectangle, in any text direction ("words spill out"). An
-  // absent or `square` wrap wraps at the inset rectangle.
-  // Library policy, not yet measured against Word (public specimen docx-105
-  // awaits its Office PDFs): the inset rectangle stays the band paragraph
-  // alignment and indents use (placement noWrap), so an overflowing line keeps
-  // its start, centre or end on it; spAutoFit still grows only the block axis
-  // and the saved inline extent is kept; the noAutofit clip is the one
-  // measured for wrapped bodies (WORD_TEXT_BOX_CONTENT_CLIP). Pictures in the
-  // compatibility path still scale to the box, and paragraphs in a table cell
-  // of the box keep wrapping at their cell.
-  const unwrapped = shape.textWrap === 'none';
   // The vert2 line-box controls cover vert/vert270/eaVert/mongolianVert.
   // Stacked WordArt (§20.1.10.83) uses the turned frame for projection.
   const verticalFrameLines = !verticalMode || stackedWordArt ? undefined
@@ -6594,6 +6688,13 @@ export function acquireShapeTextBoxLayout(
     widthPt: Math.max(0, contentBounds.widthPt - insets.leftPt - insets.rightPt),
     heightPt: Math.max(0, contentBounds.heightPt - insets.topPt - insets.bottomPt),
   };
+  // The inline band of the lines: the inset band, or for an unwrapped body
+  // set in its parent container's extent, that extent (acquireShapeTextBoxLayout).
+  const lineBandPt = unwrapped?.bandWidthPt ?? innerBounds.widthPt;
+  if (unwrapped) {
+    unwrapped.inlineBandPt = innerBounds.widthPt;
+    unwrapped.inlineInsetsPt = insets.leftPt + insets.rightPt;
+  }
   const acquireCompleteStory = options.acquireCompleteStory;
   if (acquisition.kind === 'complete' && !acquireCompleteStory) {
     throw new Error('Complete text-box content requires the shared story acquisition adapter');
@@ -6603,7 +6704,7 @@ export function acquireShapeTextBoxLayout(
     container: {
       id: `${options.id}:story`,
       kind: 'textbox',
-      bounds: innerBounds,
+      bounds: lineBandPt === innerBounds.widthPt ? innerBounds : { ...innerBounds, widthPt: lineBandPt },
       ...(stackedWordArt ? { quarterTurnMath: true } : {}),
       ...(verticalMode ? { quarterTurned: true } : {}),
       // Inside a turned host (a rotated text box or cell), or turned itself
@@ -6620,7 +6721,7 @@ export function acquireShapeTextBoxLayout(
         ? { withinRotatedFrame: true } : {}),
       ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
-      ...(unwrapped ? { noWrap: true } : {}),
+      ...((stackedWordArt && shape.textWrap === 'none') || unwrapped?.noWrap ? { noWrap: true } : {}),
     },
     coordinateSpace: options.coordinateSpace ?? 'section-logical',
     ...(pageFrames ? { pageFrames } : {}),
@@ -6698,12 +6799,12 @@ export function acquireShapeTextBoxLayout(
       placement: {
         startYPt: yPt,
         paragraphXPt: contentBounds.xPt + insets.leftPt,
-        availableWidthPt: Math.max(0, contentBounds.widthPt - insets.leftPt - insets.rightPt),
+        availableWidthPt: lineBandPt,
         maximumYPt: contentBounds.yPt + contentBounds.heightPt - insets.bottomPt,
         // The shared flow fold above owns the complete inter-paragraph gap.
         // Paragraph acquisition therefore starts at the resolved content edge.
         suppressSpaceBefore: true,
-        ...(unwrapped ? { noWrap: true } : {}),
+        ...((stackedWordArt && shape.textWrap === 'none') || unwrapped?.noWrap ? { noWrap: true } : {}),
       },
       measurer: options.measurer,
       environment: paragraphEnvironment,
@@ -6711,8 +6812,39 @@ export function acquireShapeTextBoxLayout(
     });
     yPt += child.advancePt - child.spacing.afterPt;
     previousInput = input;
+    if (unwrapped) {
+      unwrapped.inlineOverflowPt = Math.max(unwrapped.inlineOverflowPt, textBoxInlineOverflowPt(
+        [child], innerBounds.xPt, innerBounds.xPt + innerBounds.widthPt,
+      ));
+    }
     return verticalMode ? orientVerticalTextBoxParagraph(child, verticalMode, innerBounds, insets, stackedWordArt) : child;
   });
+  // An unwrapped body overflows its box unless bodyPr says otherwise
+  // (§21.1.2.1.1 horzOverflow and vertOverflow, `overflow` when absent;
+  // §21.1.2.1.2 gives wrap="none" with noAutofit as text extending outside the
+  // box). WORD_TEXT_BOX_CONTENT_CLIP was measured on wrapped bodies only, so
+  // it is not applied here. `clip` and `ellipsis` (§20.1.10.69,
+  // §20.1.10.84) stop the text at the inset rectangle along their physical
+  // axis, horizontal and vertical, which a vertical body's logical frame
+  // swaps; the ellipsis mark itself is not drawn (library limit).
+  const unwrappedClip = (inner: LayoutRect): { clipBounds?: LayoutRect } => {
+    const clips = (value: string | null | undefined) => value === 'clip' || value === 'ellipsis';
+    const horizontal = clips(shape.textHorzOverflow);
+    const vertical = clips(shape.textVertOverflow);
+    const clipX = verticalMode ? vertical : horizontal;
+    const clipY = verticalMode ? horizontal : vertical;
+    if (!clipX && !clipY) return {};
+    // An unclipped axis keeps a span no text box reaches.
+    const OPEN_PT = 1e6;
+    return {
+      clipBounds: {
+        xPt: clipX ? inner.xPt : inner.xPt - OPEN_PT,
+        yPt: clipY ? inner.yPt : inner.yPt - OPEN_PT,
+        widthPt: clipX ? inner.widthPt : inner.widthPt + 2 * OPEN_PT,
+        heightPt: clipY ? inner.heightPt : inner.heightPt + 2 * OPEN_PT,
+      },
+    };
+  };
   // The box composed around its story: autofit extent, anchor offset and
   // orientation. `storyToBox` carries story coordinates to the coordinates of
   // `rect`, the frame the caller places the box in.
@@ -6774,6 +6906,11 @@ export function acquireShapeTextBoxLayout(
     // this pre-orientation text-body extent. Retain the scalar now so the later
     // physical projection cannot change vertical anchoring semantics.
     const anchorStoryExtentPt = wordTextBoxVisibleAnchorExtentPt(story);
+    if (unwrapped && completeStory) {
+      unwrapped.inlineOverflowPt = textBoxInlineOverflowPt(
+        completeStory.blocks, innerBounds.xPt, innerBounds.xPt + innerBounds.widthPt,
+      );
+    }
     const fittedShiftPt = completeStory && verticalMode
       ? effectiveContentBounds.yPt - contentBounds.yPt
       : 0;
@@ -6835,12 +6972,14 @@ export function acquireShapeTextBoxLayout(
       } : {}),
       // Word issue #1668 controls retain overflow in fixed stacked WordArt
       // boxes (wrap square/none and multi-paragraph cases); do not add a body clip.
-      ...((shape.vmlTextRects?.length || shape.textAutofit === 'none') && !stackedWordArt ? {
-        clipBounds: !verticalMode && !shape.vmlTextRects?.length
-          ? wordTextBoxContentClipBounds(effectiveContentBounds, effectiveInnerBounds)
-          : effectiveInnerBounds,
-      } : {}),
-      ...(regions?.length ? { clipRects: regions.map(r => ({
+      ...(unwrapped ? unwrappedClip(effectiveInnerBounds) : {
+        ...((shape.vmlTextRects?.length || shape.textAutofit === 'none') && !stackedWordArt ? {
+          clipBounds: !verticalMode && !shape.vmlTextRects?.length
+            ? wordTextBoxContentClipBounds(effectiveContentBounds, effectiveInnerBounds)
+            : effectiveInnerBounds,
+        } : {}),
+      }),
+      ...(regions?.length && !unwrapped ? { clipRects: regions.map(r => ({
         xPt: effectiveContentBounds.xPt+r[0]*effectiveContentBounds.widthPt,
         yPt: effectiveContentBounds.yPt+r[1]*effectiveContentBounds.heightPt,
         widthPt: (r[2]-r[0])*effectiveContentBounds.widthPt,
@@ -8675,6 +8814,7 @@ function projectAcquiredParagraph(
         input: run.textBoxInput,
         acquireCompleteStory: options.acquireCompleteStory,
         ...(pageFrames ? { pageFrames } : {}),
+        ...(options.anchorFrames?.column ? { parentContainer: options.anchorFrames.column } : {}),
       });
       // The wp:inline extent is the line-flow contract. A WPS text body may
       // acquire richer internal geometry, but it must not move or resize the

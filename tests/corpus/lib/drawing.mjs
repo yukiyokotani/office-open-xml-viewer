@@ -40,11 +40,12 @@ export const MC_NS = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compati
  * ('<wp:wrapNone/>' by default). geometry: prst name; adj: a:gd list;
  * fill: hex or null; outline: line XML or '' for none; text: txbxContent
  * body or ''; insets: [l, t, r, b]; vert, bodyWrap: wps:bodyPr vert and
- * wrap; autofit: the bodyPr auto-fit child element. */
+ * wrap; autofit: the bodyPr auto-fit child element; bodyAttrs: further
+ * bodyPr attributes, written as given. */
 export function wpsShape({
   id, x, y, h, v, cx, cy, prst = 'rect', adj = '', fill = null, outline = '', text = '', insets = [0, 0, 0, 0],
   relH = 1, behindDoc = false, layoutInCell = true, wrap = '<wp:wrapNone/>', dist = [0, 0, 0, 0], connector = false, flipV = false,
-  vert = 'horz', bodyWrap = 'square', autofit = '<a:noAutofit/>',
+  vert = 'horz', bodyWrap = 'square', autofit = '<a:noAutofit/>', bodyAttrs = '',
 }) {
   const pos = (axis, p) => `<wp:position${axis} relativeFrom="${p.from}">${p.align ? `<wp:align>${p.align}</wp:align>` : `<wp:posOffset>${p.offset}</wp:posOffset>`}</wp:position${axis}>`;
   const [dT, dB, dL, dR] = dist;
@@ -60,6 +61,6 @@ export function wpsShape({
     + (connector ? '' : fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : '<a:noFill/>')
     + (outline || '<a:ln><a:noFill/></a:ln>') + '</wps:spPr>'
     + (text ? `<wps:txbx><w:txbxContent>${text}</w:txbxContent></wps:txbx>` : '')
-    + `<wps:bodyPr rot="0" vert="${vert}" wrap="${bodyWrap}" lIns="${insets[0]}" tIns="${insets[1]}" rIns="${insets[2]}" bIns="${insets[3]}" anchor="t" anchorCtr="0">${autofit}</wps:bodyPr>`
+    + `<wps:bodyPr rot="0" vert="${vert}" wrap="${bodyWrap}" lIns="${insets[0]}" tIns="${insets[1]}" rIns="${insets[2]}" bIns="${insets[3]}" anchor="t" anchorCtr="0"${bodyAttrs ? ` ${bodyAttrs}` : ''}>${autofit}</wps:bodyPr>`
     + '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>';
 }

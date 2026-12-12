@@ -2638,6 +2638,14 @@ pub struct ShapeRun {
     /// ECMA-376 §21.1.2.1.1 bodyPr@wrap: preserve the authored wrapping policy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_wrap: Option<String>,
+    /// ECMA-376 §21.1.2.1.1 bodyPr@horzOverflow (§20.1.10.69: "overflow" or
+    /// "clip"); None when absent, which means "overflow".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_horz_overflow: Option<String>,
+    /// ECMA-376 §21.1.2.1.1 bodyPr@vertOverflow (§20.1.10.84: "overflow",
+    /// "ellipsis" or "clip"); None when absent, which means "overflow".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_vert_overflow: Option<String>,
     /// Text-body flow direction from `<wps:bodyPr vert>` (ECMA-376 §20.1.10.83
     /// ST_TextVerticalType): "vert" (all glyphs 90° CW, chars T→B, lines R→L),
     /// "vert270" (all glyphs 270° CW = 90° CCW, chars B→T, lines L→R), "eaVert"
