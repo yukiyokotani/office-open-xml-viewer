@@ -154,27 +154,6 @@ export function cssMatchedFace<T extends FaceTuple>(faces: readonly T[], weight:
   return undefined;
 }
 
-/** Library fallback for §17.6.5. A CSS normal line includes external
- * leading, but the grid supplies the spacing. Count the measured font box
- * without that gap for either slot. The independently resolved useFELayout
- * eastAsia floor keeps its own Far East projection even for Latin text.
- * The native resolver already excludes a missing family's code-page record.
- * This affects cell count only, never baseline placement or unsnapped text. */
-export function measuredGridBox(
-  face: ResolvedFontMetric | undefined,
-  floor?: ResolvedFontMetric,
-): number | undefined {
-  const withoutGap = (metric: ResolvedFontMetric | undefined) =>
-    metric?.farEastCodePage === false && (metric.normalLineGapRatio ?? 0) > 0
-      && metric.nativeRoutePrimaryFamily !== undefined && metric.normalAscentRatio !== undefined
-      && metric.normalDescentRatio !== undefined ? metric.normalAscentRatio + metric.normalDescentRatio : undefined;
-  const box = withoutGap(face);
-  const other = withoutGap(floor);
-  if (box === undefined && other === undefined) return undefined;
-  return Math.max(box ?? face?.eastAsianLineHeightRatio ?? face?.lineHeightRatio ?? 0,
-    other ?? floor?.eastAsianLineHeightRatio ?? floor?.lineHeightRatio ?? 0);
-}
-
 const authoredClassMetrics = [new WeakMap<object, object>(), new WeakMap<object, object>()];
 
 /**

@@ -1732,11 +1732,7 @@ export function performAddToLine(
     // cannot establish Word's Far-East design height or OS/2 code-page class.
     // For an untabled tuple retain the documented 1.3em grid fallback;
     // parsed resource/reference design metrics still take precedence.
-    if (segScriptHint) {
-      const gridHeight = ts.gridBoxRatio !== undefined && !ts.verticalRun && !ts.tateChuYoko && !ts.verticalFrameRun
-        ? ts.gridBoxRatio * intendedEm : designIntended;
-      segGridCount = eastAsianGridCountSinglePx(gridHeight, intendedEm);
-    }
+    if (segScriptHint) segGridCount = eastAsianGridCountSinglePx(designIntended, intendedEm);
   } else if (!('isTab' in s)) {
     // Image/math object: a tall inline object sizes the line's cells too.
     segGridCount = asc + desc;

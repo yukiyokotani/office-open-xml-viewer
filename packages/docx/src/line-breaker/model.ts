@@ -270,8 +270,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedFarEastLineClass?: true;
   /** The run is set in a quarter-turned frame (LineLayoutEnvironment.verticalFrameLines). */
   verticalFrameRun?: 'rotated' | 'upright';
-  /** East Asian grid reserve excluding the external CSS line gap. */
-  gridBoxRatio?: number;
   resolvedLineHeightRatio?: number;
   /** A selected route supplied this ratio from measured or parsed geometry. */
   resolvedResourceVerticalMetric?: true;

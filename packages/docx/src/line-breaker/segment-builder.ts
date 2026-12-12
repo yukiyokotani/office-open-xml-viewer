@@ -64,7 +64,6 @@ import {
   splitTextForLayout,
 } from './text-runs.js';
 import {
-  measuredGridBox,
   indexedFontMetrics,
   selectResourceAverageWidthRatio,
   selectResourceMetric,
@@ -2202,8 +2201,9 @@ function emitResolvedTextSegment(
   // ascii. Empty coverage here means "no glyph is borrowed from this face";
   // the selected resource contributes vertical geometry only. Ordinary
   // segments still require coverage of their actual text.
-  const textBoxLineFloor = (r as DocxTextRun & { textBoxLineFloor?: boolean }).textBoxLineFloor;
-  const eaFloorProbe = textBoxLineFloor ? '' : text;
+  const eaFloorProbe = (r as DocxTextRun & { textBoxLineFloor?: boolean }).textBoxLineFloor
+    ? ''
+    : text;
   const localEaFloor = eaResolution ? selectedMetric(eaResolution, eaFloorProbe) : undefined;
   // Once a service selected a face, do not re-admit metrics by the authored
   // family name after the selected-face lookup failed (e.g. a substitute).
@@ -2309,8 +2309,6 @@ function emitResolvedTextSegment(
     fontSource: resolvedSpan?.font.source,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-    gridBoxRatio: environment.lineGridActive && !environment.layoutServices?.text.plainLineBoxes && !textBoxLineFloor
-      ? measuredGridBox(familyLineMetric, useFeEastAsianMetric ? eaLineMetric : undefined) : undefined,
     resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
     ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),
@@ -2383,7 +2381,7 @@ function emitResolvedTextSegment(
     eaFloorRoute: eaResolution?.route,
     resolvedEaFloorLineHeightRatio: eaLineMetric?.lineHeightRatio,
     resolvedEaFloorEastAsianLineHeightRatio: eaLineMetric?.eastAsianLineHeightRatio,
-    textBoxLineFloor,
+    textBoxLineFloor: (r as DocxTextRun & { textBoxLineFloor?: boolean }).textBoxLineFloor,
     textBoxVertical: (r as DocxTextRun & { textBoxVertical?: boolean }).textBoxVertical,
     // IX1 — resolved hyperlink target of the originating run, for the
     // text-layer clickable overlay and URL-aware line-break opportunities.
@@ -2924,8 +2922,6 @@ function appendRunsToSegments(
         fontSource: selected?.source,
         fontRoute: selected?.route,
         resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-        gridBoxRatio: environment.lineGridActive && !environment.layoutServices?.text.plainLineBoxes
-          ? measuredGridBox(familyLineMetric) : undefined,
         ...(resourceMetric?.lineHeightRatio != null
           ? {
               resolvedResourceVerticalMetric: true as const,
