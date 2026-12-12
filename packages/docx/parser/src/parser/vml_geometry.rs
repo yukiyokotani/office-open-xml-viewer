@@ -895,11 +895,9 @@ const OFFICE_NS: &str = "urn:schemas-microsoft-com:office:office";
 /// shape's own width applies. ST_HrAlign (§19.2.3.16) defaults to left.
 ///
 /// `o:hrnoshade` (default false: the rule has 3-D shading) is kept as
-/// `no_shade`. Paint does not use it yet: every rule paints as its shape
-/// (fill and stroke), so a shaded rule is drawn as a solid bar in its
-/// authored `fillcolor`. That is library policy pending Word controls; Word's
-/// shaded appearance has not been measured (#2579). `o:hrstd` has no ink of
-/// its own for a shape without a picture.
+/// `no_shade`; a shaded rule paints its shape and then the groove that Word
+/// draws inside its edges (`horizontalRuleShading` in the layout). `o:hrstd`
+/// has no ink of its own for a shape without a picture.
 ///
 /// Only attributes in the Office namespace count; a foreign `hr` is an
 /// unknown attribute (`incomplete_host`).

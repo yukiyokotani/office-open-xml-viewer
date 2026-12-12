@@ -155,6 +155,9 @@ export type DrawingPaintCommand =
       kind: 'fill-rect';
       rect: LayoutRect;
       fill: string;
+      /** Paint only a band one device pixel thick along this inner edge of
+       * `rect` (the 3-D edge of a shaded VML horizontal rule). */
+      deviceHairlineEdge?: 'top' | 'bottom' | 'left' | 'right';
     }>
   | Readonly<{
       kind: 'stroke-rect';

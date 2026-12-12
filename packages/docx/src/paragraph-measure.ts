@@ -427,9 +427,12 @@ export function measureParagraph(
     // rule is on a continuation line.
     const lineWidthPt = segmentIndex === 0 && !continuation
       ? Math.max(1, paragraphWidthPt - context.firstIndentPt) : paragraphWidthPt;
+    const indentsPt = context.physicalIndentLeftPt + context.physicalIndentRightPt;
     const box = horizontalRuleBox(
       rule, segment.widthPt, segment.heightPt,
-      environment.horizontalRuleReferenceWidthPt ?? placement.availableWidthPt,
+      environment.horizontalRuleReferenceWidthPt === undefined
+        ? paragraphWidthPt : Math.max(0, environment.horizontalRuleReferenceWidthPt - indentsPt),
+      paragraphWidthPt,
       lineWidthPt,
     );
     segment.widthPt = box.widthPt;
@@ -920,28 +923,35 @@ export function measureParagraph(
 /** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`).
  *
  * Length: `o:hrpct` is a share of the page width without the margins
- * ([MS-OI29500] §2.1.1790 note ss), `referenceWidthPt`, wherever the rule
- * stands (column, table cell, indented paragraph); with `o:hrpct="0"` the
- * shape's own `width` applies.
+ * ([MS-OI29500] §2.1.1790 note ss) less the paragraph's own left and right
+ * indents, `referenceWidthPt`, wherever the rule stands; with `o:hrpct="0"`
+ * the shape's own `width` applies. Word for Windows controls (#2579): 50% of
+ * a 451.3pt text width is 225.6pt in the body, in a 200pt and in a 100pt
+ * table cell (overflowing it); with 72pt indents 50% is 189.6pt and 100% is
+ * 307.3pt.
  *
- * Placement is library policy, not measured against Word (#2579), after the
- * HTML `<hr>` that Word maps the rule to: measurement gives the rule a line of
- * its own with forced breaks (`ruleBreak`), and its box is exactly that line,
- * `lineWidthPt`, so paragraph alignment (`w:jc`) has no free space to move it.
- * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places the rule's own
- * extent inside the line. A rule longer than its line keeps its length and
- * overflows it like any oversized inline object. */
+ * Placement, from the same controls: the rule stands on a line of its own
+ * (text before and after it moves to separate lines, `ruleBreak`), and
+ * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places it in a box as
+ * wide as the paragraph between its indents, `alignWidthPt`, that starts
+ * where the line starts. The first-line indent moves that box and does not
+ * narrow it (a right-aligned rule under a 36pt first-line indent ends 36pt
+ * past the right margin), and `w:jc` does not move the rule (`jc=right` with
+ * `hralign=left` stays left). The segment is exactly the line it sits on,
+ * `lineWidthPt`, so paragraph alignment finds no free space; the rule may
+ * paint past it, like any oversized inline object. */
 export function horizontalRuleBox(
   rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
   authoredWidthPt: number,
   heightPt: number,
   referenceWidthPt: number,
+  alignWidthPt: number,
   lineWidthPt: number,
 ): { widthPt: number; objectSizePt: readonly [number, number]; alignOffsetPt: number } {
   const ruleWidthPt = Math.max(0, rule.widthFraction === null ? authoredWidthPt : referenceWidthPt * rule.widthFraction);
-  const freePt = Math.max(0, lineWidthPt - ruleWidthPt);
+  const freePt = Math.max(0, alignWidthPt - ruleWidthPt);
   return {
-    widthPt: Math.max(ruleWidthPt, lineWidthPt),
+    widthPt: lineWidthPt,
     objectSizePt: [ruleWidthPt, heightPt],
     alignOffsetPt: rule.align === 'center' ? freePt / 2 : rule.align === 'right' ? freePt : 0,
   };

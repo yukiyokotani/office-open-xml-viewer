@@ -150,12 +150,18 @@ export function paintDrawingCommands(
     }
     if (command.kind === 'fill-rect') {
       context.ctx.fillStyle = command.fill;
-      context.ctx.fillRect(
-        command.rect.xPt,
-        command.rect.yPt,
-        command.rect.widthPt,
-        command.rect.heightPt,
-      );
+      const { xPt, yPt, widthPt, heightPt } = command.rect;
+      const edge = command.deviceHairlineEdge;
+      if (edge === undefined) {
+        context.ctx.fillRect(xPt, yPt, widthPt, heightPt);
+        continue;
+      }
+      const pixelPt = 1 / (context.dpr * context.scale);
+      const across = Math.min(pixelPt, edge === 'top' || edge === 'bottom' ? heightPt : widthPt);
+      if (edge === 'top') context.ctx.fillRect(xPt, yPt, widthPt, across);
+      else if (edge === 'bottom') context.ctx.fillRect(xPt, yPt + heightPt - across, widthPt, across);
+      else if (edge === 'left') context.ctx.fillRect(xPt, yPt, across, heightPt);
+      else context.ctx.fillRect(xPt + widthPt - across, yPt, across, heightPt);
       continue;
     }
     if (command.kind === 'stroke-rect') {

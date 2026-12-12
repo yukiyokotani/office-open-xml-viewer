@@ -5110,6 +5110,23 @@ function resolvedShapeLayoutRect(
   };
 }
 
+/** The 3-D shading of a VML horizontal rule (Part 4 §19.1.2, `o:hrnoshade`
+ * false), which the specification leaves unspecified. Word for Windows
+ * (#2579 controls) paints the rule's fill and then a one-device-pixel groove
+ * inside its edges, whatever the fill: top and left in A0A0A0, bottom and
+ * right in E3E3E3 (the Windows default 3-D shadow and 3-D light colours), the
+ * top-right corner dark and the bottom-left corner light. */
+function horizontalRuleShading(rect: LayoutRect): DrawingPaintCommand[] {
+  const shadow = '#a0a0a0';
+  const light = '#e3e3e3';
+  return [
+    { kind: 'fill-rect', rect, fill: light, deviceHairlineEdge: 'right' },
+    { kind: 'fill-rect', rect, fill: shadow, deviceHairlineEdge: 'left' },
+    { kind: 'fill-rect', rect, fill: shadow, deviceHairlineEdge: 'top' },
+    { kind: 'fill-rect', rect, fill: light, deviceHairlineEdge: 'bottom' },
+  ];
+}
+
 function drawingForShape(
   shape: Extract<ParagraphAcquisitionInput['runs'][number], { type: 'shape' }>,
   rect: LayoutRect,
@@ -5131,7 +5148,10 @@ function drawingForShape(
     shape.vmlStrokeFill ? vmlStrokeResourceKey(source, shape.vmlStrokeFill.imagePath) : undefined,
     vmlEdgeResourceKey(source),
   );
-  const commands = [...(plan.status === 'planned' ? plan.before ?? [] : []), plan.command];
+  const commands = [
+    ...(plan.status === 'planned' ? plan.before ?? [] : []), plan.command,
+    ...(shape.horizontalRule && !shape.horizontalRule.noShade ? horizontalRuleShading(rect) : []),
+  ];
   const diagnostics = shapePlanDiagnostics(plan, source);
   return {
     kind: 'drawing', id: `${options.id}:drawing:${runIndex}`, source,

@@ -85,62 +85,73 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     ].map(([x, w, h]) => [expect.closeTo(x!, 6), expect.closeTo(w!, 6), h]));
   });
 
-  it('owns its line between the indents, so text beside it wraps', () => {
-    const page = layout(paragraph(
-      text('Before') + rule('o:hrpct="500" o:hralign="center"') + text('After'),
-      '<w:ind w:left="1440" w:right="1440"/>',
-    ));
+  // The expectations below are the Word for Windows controls of #2579
+  // (A4, 72pt margins, a 451.3pt text width).
+  it('puts text before and after a rule on lines of their own (T1)', () => {
+    const page = layout(paragraph(text('Before') + rule('o:hrpct="500" o:hralign="center"') + text('After')));
     const [block] = bodyParagraphs(page);
     const [placed] = rules(block!);
-    // The rule is half the column, centred in the 451.3 - 144pt indented line.
-    const lineWidthPt = COLUMN_PT - 144;
-    expect(placed!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
-    expect(placed!.xPt).toBeCloseTo(LEFT_PT + 72 + (lineWidthPt - COLUMN_PT / 2) / 2, 6);
-    expect(placed!.lineIndex).toBe(1);
     expect(block!.lines).toHaveLength(3);
+    expect(placed!.lineIndex).toBe(1);
+    expect(placed!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
+    expect(placed!.xPt).toBeCloseTo(LEFT_PT + COLUMN_PT / 4, 6);
   });
 
-  it('aligns a rule that opens a paragraph inside its first line', () => {
-    // firstLine 36pt narrows the first line to 451.3 - 36pt; a hanging 36pt
-    // under a 36pt left indent widens it back to the left indent.
+  it('takes o:hrpct less the paragraph indents and aligns in a box that the first-line indent moves (I1, I2, I4)', () => {
     const page = layout([
       paragraph(rule('o:hrpct="500" o:hralign="right"'), '<w:ind w:firstLine="720"/>'),
-      paragraph(rule('o:hrpct="500" o:hralign="center"'), '<w:ind w:firstLine="720"/>'),
-      paragraph(rule('o:hrpct="500" o:hralign="right"'), '<w:ind w:left="720" w:hanging="720"/>'),
+      paragraph(rule('o:hrpct="500" o:hralign="right"'), '<w:ind w:left="1440" w:hanging="720"/>'),
+      paragraph(rule('o:hralign="center"'), '<w:ind w:left="1440" w:right="1440"/>'),
     ].join(''));
     const placed = bodyParagraphs(page).map((block) => rules(block)[0]!);
-    const half = COLUMN_PT / 2;
-    expect(placed[0]!.xPt + placed[0]!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
-    expect(placed[1]!.xPt).toBeCloseTo(LEFT_PT + 36 + (COLUMN_PT - 36 - half) / 2, 6);
-    expect(placed[2]!.xPt + placed[2]!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
+    const box = (entry: typeof placed[number]) => [entry.xPt, entry.widthPt];
+    // I1: 225.6pt ending 36pt past the right margin (Word: 333.7 + 225.6).
+    expect(box(placed[0]!)).toEqual([expect.closeTo(108 + COLUMN_PT / 2, 6), expect.closeTo(COLUMN_PT / 2, 6)]);
+    // I2: 50% of 451.3 - 72pt, ending 379.3pt after the 108pt first-line start (Word: 297.7 + 189.6).
+    expect(box(placed[1]!)).toEqual([expect.closeTo(108 + (COLUMN_PT - 72) / 2, 6), expect.closeTo((COLUMN_PT - 72) / 2, 6)]);
+    // I4: 100% of the 307.3pt between the indents (Word: 144 + 307.3).
+    expect(box(placed[2]!)).toEqual([expect.closeTo(144, 6), expect.closeTo(COLUMN_PT - 144, 6)]);
     expect(placed.every((entry) => entry.lineIndex === 0)).toBe(true);
   });
 
-  it('keeps a rule after text off a first line that a hanging indent widens', () => {
+  it('moves a rule after text to a continuation line under a hanging indent (I3)', () => {
     const page = layout(paragraph(
       text('A') + rule('o:hrpct="500" o:hralign="center"') + text('Z'),
-      '<w:ind w:left="720" w:hanging="720"/>',
+      '<w:ind w:left="1440" w:hanging="720"/>',
     ));
     const [block] = bodyParagraphs(page);
     const [placed] = rules(block!);
-    // Centred in the 451.3 - 36pt continuation line that starts at the left indent.
-    expect(placed!.lineIndex).toBe(1);
     expect(block!.lines).toHaveLength(3);
-    expect(placed!.xPt).toBeCloseTo(LEFT_PT + 36 + (COLUMN_PT - 36 - COLUMN_PT / 2) / 2, 6);
+    expect(placed!.lineIndex).toBe(1);
+    // Word: 238.8 + 189.6, centred in 144..523.3.
+    expect(placed!.widthPt).toBeCloseTo((COLUMN_PT - 72) / 2, 6);
+    expect(placed!.xPt).toBeCloseTo(144 + (COLUMN_PT - 72) / 4, 6);
   });
 
-  it('lets paragraph alignment leave a rule on its own line where o:hralign put it', () => {
-    const page = layout(paragraph(
-      text('A') + rule('o:hrpct="500" o:hralign="right"') + text('Z'),
-      '<w:ind w:left="720" w:hanging="720"/><w:jc w:val="right"/>',
-    ));
-    const [block] = bodyParagraphs(page);
-    const [placed] = rules(block!);
-    expect(block!.lines).toHaveLength(3);
-    expect(placed!.lineIndex).toBe(1);
-    // Ends at the right margin, the edge of its continuation line.
-    expect(placed!.xPt + placed!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
-    expect(placed!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
+  it('places the rule by o:hralign whatever the paragraph alignment (J1, J2)', () => {
+    const page = layout([
+      paragraph(rule('o:hrpct="500" o:hralign="center"'), '<w:jc w:val="left"/>'),
+      paragraph(rule('o:hrpct="500" o:hralign="left"'), '<w:jc w:val="right"/>'),
+      paragraph(text('A') + rule('o:hrpct="500" o:hralign="right"') + text('Z'),
+        '<w:ind w:left="720" w:hanging="720"/><w:jc w:val="right"/>'),
+    ].join(''));
+    const placed = bodyParagraphs(page).map((block) => rules(block)[0]!);
+    expect(placed[0]!.xPt).toBeCloseTo(LEFT_PT + COLUMN_PT / 4, 6);
+    expect(placed[1]!.xPt).toBeCloseTo(LEFT_PT, 6);
+    expect(placed[2]!.xPt + placed[2]!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
+  });
+
+  it('paints the 3-D groove of a shaded rule only (S1-S4)', () => {
+    const page = layout([
+      paragraph(rule('o:hralign="center" o:hrstd="t"')),
+      paragraph(rule('o:hralign="center" o:hrstd="t" o:hrnoshade="t"')),
+    ].join(''));
+    const fills = bodyParagraphs(page).map((block) => block.drawings[0]!.commands
+      .flatMap((command) => command.kind === 'fill-rect' ? [[command.fill, command.deviceHairlineEdge]] : []));
+    expect(fills[0]).toEqual([
+      ['#e3e3e3', 'right'], ['#a0a0a0', 'left'], ['#a0a0a0', 'top'], ['#e3e3e3', 'bottom'],
+    ]);
+    expect(fills[1]).toEqual([]);
   });
 
   it('takes o:hrpct of the page width without margins in a table cell', () => {
@@ -157,8 +168,9 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     const [quarter, half] = cell.blocks.map((block) => block.layout)
       .filter((block): block is ParagraphLayout => block.kind === 'paragraph')
       .map((block) => rules(block)[0]!);
-    // [MS-OI29500] §2.1.1790: a share of the 451.3pt between the page
-    // margins, not of the 200pt cell; cell paragraphs use the cell's frame.
+    // [MS-OI29500] §2.1.1790 and the Word controls C1/C2: a share of the
+    // 451.3pt between the page margins, not of the 200pt cell, right-aligned
+    // to the cell; cell paragraphs use the cell's frame.
     expect(cell.contentBounds.widthPt).toBe(cellPt);
     expect(quarter!.widthPt).toBeCloseTo(COLUMN_PT / 4, 6);
     expect(quarter!.xPt).toBeCloseTo(cellPt - COLUMN_PT / 4, 6);
