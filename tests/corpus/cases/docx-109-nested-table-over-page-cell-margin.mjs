@@ -5,10 +5,12 @@ import { p, r } from '../lib/wml.mjs';
 // A table cell whose top margin (w:tcMar, ECMA-376 §17.4.68) is one line
 // taller than the page's body area, with a table nested in the cell
 // (§17.4.38). No page can hold the margin, so the cell's content never has
-// room on any page. Word keeps the margin and places the nested row after
-// it, past the end of the body area, and continues the row on the next page.
-// A consumer that asks for a page with more room for the row never finds
-// one: it must place the row where it is and go on.
+// room on any page. A consumer that asks for a page with more room for the
+// row never finds one: it must place the row where it is and go on.
+// Expected in Word, from controls on a smaller page and not yet verified for
+// this file (its Office reference PDFs are pending): the margin is kept, the
+// nested row is placed after it, past the end of the body area, and the row
+// continues on the next page.
 const { LINE, LINES, LIVE_W } = DOCX;
 
 const RULES = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right']
