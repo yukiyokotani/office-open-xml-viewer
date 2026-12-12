@@ -1041,7 +1041,8 @@ export function polygonLineTopEventYPts(
   probeHeightPt: number,
   from: number,
   stop: number,
-  work: { scheduleOperationCount: number },
+  shifts: Map<number, number>,
+  work: { scheduleOperationCount: number; scheduleEventReadCount: number },
 ): number[] {
   const exact = exactCompiledPolygons.get(polygon);
   if (!exact) throw new Error('Compiled polygon omitted its exact geometry authority');
@@ -1050,14 +1051,30 @@ export function polygonLineTopEventYPts(
   for (const bottom of [false, true]) {
     const at = (index: number): number => {
       work.scheduleOperationCount += 1;
+      // Seeks into adjacent ranges may visit the same nodes or the
+      // previous lookahead. Read each exact event once per shifted order.
+      const key = bottom ? ~index : index;
+      const cached = shifts.get(key);
+      if (cached !== undefined) return cached;
+      work.scheduleEventReadCount += 1;
       const eventY = exact.eventYs[index]!;
-      return exactLatticeToNumberUp(bottom
+      const shifted = exactLatticeToNumberUp(bottom
         ? addUnreducedExactRational(eventY, exact.padBottom)
         : subtractUnreducedExactRational(subtractUnreducedExactRational(eventY, probeHeight), exact.padTop),
       exact.scaleExponent);
+      shifts.set(key, shifted);
+      return shifted;
     };
     let low = 0;
     let high = exact.eventYs.length;
+    // A gap between already indexed contours needs no interior seek.
+    if (shifts.size && high > 0) {
+      work.scheduleOperationCount += 2;
+      const first = shifts.get(bottom ? ~0 : 0);
+      const last = shifts.get(bottom ? ~(high - 1) : high - 1);
+      if (last !== undefined && last < from) continue;
+      if (first !== undefined && first >= from) high = 0;
+    }
     if (from !== Number.NEGATIVE_INFINITY) while (low < high) {
       const middle = (low + high) >>> 1;
       if (at(middle) < from) low = middle + 1;

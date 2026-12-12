@@ -236,7 +236,7 @@ export interface FloatWrapPreparationDiagnostics {
   polygonSnapshotPointCount: number;
 }
 
-const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, SweepSchedule>>();
+const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, ScheduleIndex>>();
 
 /** Whether any rectangle bounds its gaps with a least width
  * (FloatRect.leastBoundedGapPt): only then do objects outside the
@@ -556,16 +556,109 @@ export function resolveLineFloatWindow(
   );
 }
 
-interface SweepSchedule {
-  readonly from: number;
-  readonly stop: number;
-  readonly events: readonly number[];
-  readonly contours: ReadonlyMap<PreparedFloatRect, readonly number[]>;
+// An AVL sequence of sorted chunks. Joining two cached ranges changes only
+// the path between them, even when a short query bridges two large tails.
+// Adjacent chunks can share one endpoint, counted in the left chunk only.
+class EventOrder {
+  readonly length: number;
+  readonly height: number;
+  readonly first: number;
+  readonly last: number;
+  private readonly offset: number;
+
+  constructor(private readonly values: readonly number[], private readonly left?: EventOrder,
+    private readonly right?: EventOrder) {
+    this.first = left ? left.first : values[0]!;
+    this.last = right ? right.last : values[values.length - 1]!;
+    this.offset = left && right ? left.length - Number(left.last === right.first) : 0;
+    this.length = right ? this.offset + right.length : values.length;
+    this.height = left && right ? 1 + Math.max(left.height, right.height) : 1;
+  }
+
+  at(i: number, work: ClearSearchWork): number {
+    if (!this.left) return this.values[i]!;
+    work.scheduleOperationCount += 1;
+    return i < this.left.length ? this.left.at(i, work) : this.right!.at(i - this.offset, work);
+  }
+
+  join(right: EventOrder, work: ClearSearchWork): EventOrder {
+    if (!this.length) return right;
+    if (!right.length) return this;
+    work.scheduleOperationCount += 1;
+    const pair = (a: EventOrder, b: EventOrder) => new EventOrder([], a, b);
+    if (this.height > right.height + 1) {
+      const a = this.left!;
+      const b = this.right!.join(right, work);
+      if (b.height <= a.height + 1) return pair(a, b);
+      const inner = b.left!;
+      return inner.height > b.right!.height
+        ? pair(pair(a, inner.left!), pair(inner.right!, b.right!))
+        : pair(pair(a, inner), b.right!);
+    }
+    if (right.height > this.height + 1) {
+      const a = this.join(right.left!, work);
+      const b = right.right!;
+      if (a.height <= b.height + 1) return pair(a, b);
+      const inner = a.right!;
+      return inner.height > a.left!.height
+        ? pair(pair(a.left!, inner.left!), pair(inner.right!, b))
+        : pair(a.left!, pair(inner, b));
+    }
+    return pair(this, right);
+  }
+
+  // Descend once to the chunk holding the bound. Seek exponentially within
+  // it so a distant suffix never increases the cost of the same prefix.
+  bound(y: number, low: number, high: number, inclusive: boolean, work: ClearSearchWork): number {
+    if (low >= high) return low;
+    const past = (value: number): boolean => {
+      work.scheduleOperationCount += 1;
+      return inclusive ? value > y : value >= y;
+    };
+    if (this.left) {
+      if (high <= this.left.length || (low < this.left.length && past(this.left.last))) {
+        return this.left.bound(y, low, Math.min(high, this.left.length), inclusive, work);
+      }
+      return this.offset + this.right!.bound(y, Math.max(low, this.left.length) - this.offset,
+        high - this.offset, inclusive, work);
+    }
+    if (high === this.length && y > this.last) return high;
+    let end = low;
+    for (let stride = 1; end < high && !past(this.values[end]!); stride *= 2) {
+      low = end + 1;
+      end += stride;
+    }
+    high = Math.min(end, high);
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (past(this.values[middle]!)) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  }
 }
 
-/** Reuse a containing schedule on later lines. Retain only one range per
- * height, not a copy of the suffix for every cursor. The walk and cover
- * share the same per-object event order. */
+interface SweepSchedule {
+  readonly lo: number;
+  readonly stop: number;
+  readonly events: EventOrder;
+  readonly after: number;
+  readonly contours: Map<PreparedFloatRect, EventOrder>;
+}
+
+function scheduleIndex() {
+  let visits = 0;
+  return {
+    ranges: orderedIntervals<SweepSchedule>(() => { visits += 1; }),
+    get visits() { return visits; },
+    shifts: new Map<PreparedFloatRect, Map<number, number>>(),
+  };
+}
+type ScheduleIndex = ReturnType<typeof scheduleIndex>;
+
+/** Index only holes in the requested interval. Keep disjoint ranges apart
+ * until a query spans the gap. Lookahead and clipped cursor points are not
+ * structural events of the newly joined range. */
 function finiteStructuralEvents(
   probeH: number,
   prepared: PreparedFloatWrap,
@@ -575,10 +668,57 @@ function finiteStructuralEvents(
 ): SweepSchedule {
   const cache = sweepEventCache.get(prepared);
   if (!cache) throw new Error('Prepared float geometry omitted its sweep cache');
-  const cached = cache.get(probeH);
-  if (cached && cached.from <= from && cached.stop >= stop) return cached;
+  let index = cache.get(probeH);
+  if (!index) {
+    index = scheduleIndex();
+    cache.set(probeH, index);
+  }
+  const { ranges, shifts, visits } = index;
+  const previous = ranges.find(from);
+  if (previous && (previous.stop >= stop || previous.after > stop)) {
+    work.scheduleOperationCount += index.visits - visits;
+    return previous;
+  }
+  const read = (lo: number, hi: number) => readSchedule(prepared, probeH, lo, hi, shifts, work);
+  const join = (left: SweepSchedule, right: SweepSchedule): SweepSchedule => {
+    const contours = left.contours;
+    for (const [float, order] of right.contours) {
+      work.scheduleOperationCount += 1;
+      contours.set(float, contours.get(float)!.join(order, work));
+    }
+    return { lo: left.lo, stop: right.stop, after: right.after, events: left.events.join(right.events, work), contours };
+  };
+  let result = previous && (previous.stop >= from || previous.after >= from) ? previous : undefined;
+  let next = ranges.find(from, true);
+  while (next && next.lo <= stop) {
+    if (!result) result = read(from, next.lo);
+    else if (result.after < next.lo) result = join(result, read(result.after, next.lo));
+    result = join(result, next);
+    ranges.remove(next.lo);
+    next = ranges.find(next.lo, true);
+  }
+  if (!result) result = read(from, stop);
+  else if (result.stop < stop && result.after <= stop) result = join(result, read(result.after, stop));
+  // Coalesce searches in the same empty slab, including reverse order.
+  if (next && result.after >= next.lo) {
+    result = join(result, next);
+    ranges.remove(next.lo);
+  }
+  ranges.put(result);
+  work.scheduleOperationCount += index.visits - visits;
+  return result;
+}
+
+function readSchedule(
+  prepared: PreparedFloatWrap,
+  probeH: number,
+  from: number,
+  stop: number,
+  shifts: Map<PreparedFloatRect, Map<number, number>>,
+  work: MutableLineFloatSweepDiagnostics,
+): SweepSchedule {
   const candidates = new Set<number>();
-  const contours = new Map<PreparedFloatRect, readonly number[]>();
+  const contours = new Map<PreparedFloatRect, EventOrder>();
   const compare = (left: number, right: number): number => {
     work.scheduleOperationCount += 1;
     return left - right;
@@ -592,7 +732,7 @@ function finiteStructuralEvents(
       if (!Number.isFinite(value) || value < from) return;
       if (value > stop) after = Math.min(after, value);
       else candidates.add(value);
-      if (polygon && value <= rect.yBottom && value >= lower) local.add(value);
+      if (polygon && value <= stop && value <= rect.yBottom && value >= lower) local.add(value);
     };
     const lower = bandReachLowerBound(rect.yTop, probeH).lo;
     appendY(lower);
@@ -600,15 +740,33 @@ function finiteStructuralEvents(
     if (rect.exemptLineTopPt !== undefined) appendY(rect.exemptLineTopPt);
     if (rect.topEdgeInclusiveFromYPt !== undefined) appendY(rect.topEdgeInclusiveFromYPt);
     if (!polygon) continue;
-    for (const y of polygonLineTopEventYPts(polygon, probeH, from, stop, work)) appendY(y);
-    // A clipped first slab also needs a point test at the cursor.
-    if (from > lower && from <= rect.yBottom) local.add(from);
-    contours.set(float, [...local].sort(compare));
+    let shifted = shifts.get(float);
+    if (!shifted) {
+      shifted = new Map();
+      shifts.set(float, shifted);
+    }
+    for (const y of polygonLineTopEventYPts(polygon, probeH, from, stop, shifted, work)) appendY(y);
+    contours.set(float, new EventOrder([...local].sort(compare)));
   }
-  if (Number.isFinite(after)) candidates.add(after);
-  const schedule = { from, stop, events: [...candidates].sort(compare), contours };
-  cache.set(probeH, schedule);
-  return schedule;
+  return { lo: from, stop, after, events: new EventOrder([...candidates].sort(compare)), contours };
+}
+
+/** A view of the query's events plus one boundary for the last open slab.
+ * Each contour also tests the clipped first point, even on a cache hit. */
+function eventWindow(schedule: SweepSchedule, from: number, stop: number, work: ClearSearchWork,
+  order = schedule.events, after = schedule.after, firstPoint?: number) {
+  const start = from <= schedule.lo ? 0 : order.bound(from, 0, order.length, false, work);
+  const end = stop >= schedule.stop ? order.length : order.bound(stop, start, order.length, true, work);
+  const prefix = firstPoint !== undefined && (start === end || order.at(start, work) !== firstPoint) ? 1 : 0;
+  const limit = end - start + prefix;
+  const boundary = end < order.length ? order.at(end, work) : after;
+  const length = limit + Number(Number.isFinite(boundary) && boundary > stop);
+  return {
+    limit, length,
+    at: (i: number) => i === limit ? boundary : i < prefix ? firstPoint! : order.at(start + i - prefix, work),
+    upperBound: (y: number, low = 0) => order.bound(y, start + Math.max(0, low - prefix), end, true, work)
+      - start + prefix,
+  };
 }
 
 function mergeAttributedIntervals(
@@ -1327,32 +1485,26 @@ function objectPieceStream(
   }
   const side = ownExtent ? 'bothSides' : effectiveWrapSide(float, reference);
   const leastGapPt = rect.leastBoundedGapPt ?? 0;
-  let events: readonly number[] | null = null;
+  let events: ReturnType<typeof eventWindow> | null = null;
   // Step 2i is the event i, step 2i + 1 the open slab above it.
   let step = 0;
   // No top below it is asked for.
   let from = fromY;
   const settle = (): void => {
-    stream.next = step >= 2 * events!.length - 1 ? null : [events![step >>> 1]!, (step & 1) as 0 | 1];
+    stream.next = step >= 2 * events!.length - 1 ? null : [events!.at(step >>> 1), (step & 1) as 0 | 1];
   };
   /** Move on to the step holding `y`: the event at it, or the slab it lies in. */
   const seek = (y: number): void => {
-    let low = 0;
-    let high = events!.length;
-    while (low < high) {
-      work.coverPassCount += 1;
-      const middle = (low + high) >>> 1;
-      if (events![middle]! <= y) low = middle + 1;
-      else high = middle;
-    }
+    const low = events!.upperBound(y);
     if (low === 0) return;
-    step = Math.max(step, events![low - 1] === y ? 2 * (low - 1) : 2 * (low - 1) + 1);
+    step = Math.max(step, events!.at(low - 1) === y ? 2 * (low - 1) : 2 * (low - 1) + 1);
   };
   const stream: ObjectPieceStream = {
     next: [strict.lo, 0],
     take: () => {
       if (events === null) {
-        events = schedule.contours.get(float)!;
+        events = eventWindow(schedule, fromY, toY, work, schedule.contours.get(float)!, rect.yBottom,
+          fromY > strict.lo && fromY <= rect.yBottom ? fromY : undefined);
         seek(from);
       }
       const index = step >>> 1;
@@ -1361,7 +1513,7 @@ function objectPieceStream(
       settle();
       if (index >= events.length) return [];
       if (!slab) {
-        const y = events[index]!;
+        const y = events.at(index);
         const exactTop = unreducedExactFromNumber(y);
         const gaps = objectIntervalsAtTop(
           float, y, exactTop, addUnreducedExact(exactTop, unreducedExactFromNumber(probeH)),
@@ -1373,7 +1525,7 @@ function objectPieceStream(
       // The slab's tops up to the stop: which spans the band meets does
       // not change inside a slab.
       const domain: TopInterval = {
-        lo: Math.max(events[index]!, fromY), loClosed: false, hi: Math.min(events[index + 1]!, toY), hiClosed: false,
+        lo: Math.max(events.at(index), fromY), loClosed: false, hi: Math.min(events.at(index + 1), toY), hiClosed: false,
       };
       const midpoint = exactBinary64Midpoint(domain.lo, domain.hi);
       if (!(midpoint > domain.lo && midpoint < domain.hi)) return [];
@@ -1601,7 +1753,7 @@ interface ClearRefusalCover {
 /** The counters of a clearing break's search that its cover adds to
  * (LineFloatSweepDiagnostics). */
 type ClearSearchWork = Pick<MutableLineFloatSweepDiagnostics,
-  'activeFloatVisitCount' | 'coverHeapOperationCount' | 'coverSortComparisonCount' | 'coverPassCount' | 'coverTreeOperationCount' | 'scheduleOperationCount'>;
+  'steppingEntryCount' | 'activeFloatVisitCount' | 'coverHeapOperationCount' | 'coverSortComparisonCount' | 'coverPassCount' | 'coverTreeOperationCount' | 'scheduleOperationCount'>;
 
 /** `items` in the order of `compare`, counting its comparisons. */
 function sortedCounting<T>(items: T[], compare: (left: T, right: T) => number, work: ClearSearchWork): T[] {
@@ -1611,11 +1763,10 @@ function sortedCounting<T>(items: T[], compare: (left: T, right: T) => number, w
   });
 }
 
-/** Disjoint refusals keyed by lower endpoint. AVL updates visit one path,
- * including when contours arrive in reverse crossing order. Each removal
- * consumes a previous insertion, so all joins cost O(R log R) in total. */
-function refusalTree(work: ClearSearchWork) {
-  type Node = { value: TopInterval; height: number; left?: Node; right?: Node };
+/** AVL updates visit one path even for reverse insertion order. Both
+ * disjoint refusals and cached schedule ranges are keyed by lower endpoint. */
+function orderedIntervals<T extends { lo: number }>(visit: () => void) {
+  type Node = { value: T; height: number; left?: Node; right?: Node };
   let root: Node | undefined;
   const height = (node?: Node): number => node?.height ?? 0;
   const refresh = (node: Node): Node => {
@@ -1623,15 +1774,15 @@ function refusalTree(work: ClearSearchWork) {
     return node;
   };
   const rotate = (node: Node, up: 'left' | 'right'): Node => {
-    work.coverTreeOperationCount += 1;
+    visit();
     const down = up === 'left' ? 'right' : 'left';
     const child = node[up]!;
     node[up] = child[down];
     child[down] = refresh(node);
     return refresh(child);
   };
-  const update = (node: Node | undefined, key: number, value?: TopInterval): Node | undefined => {
-    work.coverTreeOperationCount += 1;
+  const update = (node: Node | undefined, key: number, value?: T): Node | undefined => {
+    visit();
     if (!node) return value && { value, height: 1 };
     if (key < node.value.lo) node.left = update(node.left, key, value);
     else if (key > node.value.lo) node.right = update(node.right, key, value);
@@ -1640,7 +1791,7 @@ function refusalTree(work: ClearSearchWork) {
       if (!node.left || !node.right) return node.left ?? node.right;
       let next = node.right;
       while (next.left) {
-        work.coverTreeOperationCount += 1;
+        visit();
         next = next.left;
       }
       node.value = next.value;
@@ -1655,10 +1806,10 @@ function refusalTree(work: ClearSearchWork) {
     return rotate(node, up);
   };
   // Greatest start <= y, or (after) least start > y.
-  const find = (y: number, after = false): TopInterval | undefined => {
-    let result: TopInterval | undefined;
+  const find = (y: number, after = false): T | undefined => {
+    let result: T | undefined;
     for (let node = root; node;) {
-      work.coverTreeOperationCount += 1;
+      visit();
       const above = node.value.lo > y;
       if (above === after) result = node.value;
       node = above ? node.left : node.right;
@@ -1667,7 +1818,7 @@ function refusalTree(work: ClearSearchWork) {
   };
   return {
     find,
-    put: (value: TopInterval) => { root = update(root, value.lo, value); },
+    put: (value: T) => { root = update(root, value.lo, value); },
     remove: (key: number) => { root = update(root, key); },
   };
 }
@@ -1819,7 +1970,7 @@ function clearRefusalCover(
     sink(0);
   };
   // Tops refused whatever else stands on the band: disjoint, in top order.
-  const refused = refusalTree(work);
+  const refused = orderedIntervals<TopInterval>(() => { work.coverTreeOperationCount += 1; });
   // Tops refused by a least width, known only below `knownBelow`.
   let narrow: TopInterval[] = [];
   // The last of `intervals` (disjoint, in top order) starting at or below `y`.
@@ -2102,51 +2253,74 @@ interface LineSteppingIndex {
   onsetAfter(y: number): number;
 }
 
+interface SteppingOrder {
+  next: number;
+  nextLower: number;
+  readonly contours: Array<{ lo: number; loClosed: boolean }>;
+  readonly touched: Map<number, number>;
+  readonly greatestBottom: number[];
+}
+const steppingOrders = new WeakMap<PreparedFloatWrap, Map<string, SteppingOrder>>();
+
 /** The line-stepping index of `scope` for a positive finite probe: the
  * contours `lowestMetTightBottom` admits (square mode, tight, or through
  * when enabled, overlapping the band), each as the tops whose band
  * strictly meets its block extent, plus its touched edges
  * (`tightEdgeTouch`). Sorted by lower bound with a running greatest
  * bottom: a contour holds `y` exactly when the greatest bottom of those
- * starting below `y` is above it. Only the contours a band with its top in
- * [fromY, toY] can meet are indexed: the answers are for those tops. Null
- * when an extent is not finite. */
+ * starting below `y` is above it. Extend in the active set's top order:
+ * subtracting a common probe and rounding up preserves order, with closed
+ * bounds before open ones on ties. Earlier cursors seek the same prefix. */
 function lineSteppingIndex(
   scope: PreparedFloatWrap,
   probeH: number,
   paraXLeft: number,
   paraXRight: number,
   stepThroughPolygons: boolean,
-  fromY: number,
   toY: number,
   work: ClearSearchWork,
 ): LineSteppingIndex | null {
-  const contours: Array<{ lo: number; loClosed: boolean; bottom: number }> = [];
-  const touched = new Map<number, number>();
+  const order = floatTopOrders.get(scope);
+  if (!order) return null;
+  let cache = steppingOrders.get(scope);
+  if (!cache) {
+    cache = new Map();
+    steppingOrders.set(scope, cache);
+  }
+  const key = [probeH, paraXLeft, paraXRight, stepThroughPolygons].join(',');
+  let index = cache.get(key);
+  if (!index) {
+    index = { next: 0, nextLower: Number.NEGATIVE_INFINITY, contours: [], touched: new Map(), greatestBottom: [] };
+    cache.set(key, index);
+  }
+  const { contours, touched, greatestBottom } = index;
   const touch = (y: number, bottom: number): void => {
     touched.set(y, Math.max(touched.get(y) ?? Number.NEGATIVE_INFINITY, bottom));
   };
-  work.scheduleOperationCount += scope.floats.length;
-  for (const float of scope.floats) {
-    const { rect, polygon } = float;
-    if (!polygon || rect.mode !== 'square' || (polygon.kind !== 'tight' && !stepThroughPolygons)) continue;
-    if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) continue;
+  while (index.nextLower <= toY && index.next < order.length) {
+    work.scheduleOperationCount += 1;
+    const { rect, polygon } = scope.floats[order[index.next]!]!;
+    if (!polygon || rect.mode !== 'square' || (polygon.kind !== 'tight' && !stepThroughPolygons)
+      || !floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) {
+      index.next += 1;
+      continue;
+    }
     if (!Number.isFinite(rect.yTop) || !Number.isFinite(rect.yBottom)) return null;
     const lower = bandReachLowerBound(rect.yTop, probeH);
-    // No top in [fromY, toY] has a band that meets it.
-    if (rect.yBottom < fromY || lower.lo > toY) continue;
-    contours.push({ ...lower, bottom: rect.yBottom });
+    if (lower.lo > toY) {
+      index.nextLower = lower.lo;
+      break;
+    }
+    index.next += 1;
+    work.steppingEntryCount += 1;
+    work.scheduleOperationCount += 1;
+    contours.push(lower);
+    greatestBottom.push(Math.max(greatestBottom.at(-1) ?? Number.NEGATIVE_INFINITY, rect.yBottom));
     if (polygon.kind !== 'tight') continue;
     touch(rect.yBottom, rect.yBottom);
     // A band ending exactly on the top: its top is the lower bound itself.
     if (rect.topEdgeInclusiveFromYPt !== undefined && !lower.loClosed && Number.isFinite(lower.lo)
       && lower.lo >= rect.topEdgeInclusiveFromYPt) touch(lower.lo, rect.yBottom);
-  }
-  sortedCounting(contours, (left, right) => left.lo - right.lo || Number(right.loClosed) - Number(left.loClosed), work);
-  const greatestBottom: number[] = [];
-  work.scheduleOperationCount += contours.length;
-  for (const { bottom } of contours) {
-    greatestBottom.push(Math.max(greatestBottom.at(-1) ?? Number.NEGATIVE_INFINITY, bottom));
   }
   // The greatest bottom of the contours whose lower bound admits `y`
   // (`inclusive`: also those starting exactly at `y`, which hold the tops
@@ -2355,7 +2529,7 @@ export interface LineFloatSweepDiagnostics {
   readonly contourReadCount: number;
   /** Comparisons in the heap of a clearing break's cover. */
   readonly coverHeapOperationCount: number;
-  /** Comparisons in the sorts of a clearing break's cover and line-step index. */
+  /** Comparisons in the sorts of a clearing break's cover. */
   readonly coverSortComparisonCount: number;
   /** Items the cover passes over: objects filtered, binary-search steps,
    *  intervals merged, and the pieces and sweep visits of each envelope level. */
@@ -2364,6 +2538,10 @@ export interface LineFloatSweepDiagnostics {
   readonly coverTreeOperationCount: number;
   /** Scope, event, active-set and line-step index visits and comparisons. */
   readonly scheduleOperationCount: number;
+  /** Subcounts of schedule work: exact event reads, stepping entries and horizontal scans. */
+  readonly scheduleEventReadCount: number;
+  readonly steppingEntryCount: number;
+  readonly scopeVisitCount: number;
 }
 
 interface MutableLineFloatSweepDiagnostics {
@@ -2382,6 +2560,9 @@ interface MutableLineFloatSweepDiagnostics {
   coverPassCount: number;
   coverTreeOperationCount: number;
   scheduleOperationCount: number;
+  scheduleEventReadCount: number;
+  steppingEntryCount: number;
+  scopeVisitCount: number;
 }
 
 function emptyLineFloatSweepDiagnostics(): MutableLineFloatSweepDiagnostics {
@@ -2401,6 +2582,9 @@ function emptyLineFloatSweepDiagnostics(): MutableLineFloatSweepDiagnostics {
     coverPassCount: 0,
     coverTreeOperationCount: 0,
     scheduleOperationCount: 0,
+    scheduleEventReadCount: 0,
+    steppingEntryCount: 0,
+    scopeVisitCount: 0,
   };
 }
 
@@ -2823,9 +3007,9 @@ function nextLocalSweepEvent(
   return Math.min(...roots);
 }
 
-// Key by membership, not the coordinates of the line. Different indents
-// often have the same objects, and trailing-indent probes alternate with
-// the paragraph band. The preparation owns the views and their indexes.
+// Look up recurring bands before scanning. Different indents with the
+// same membership can also share the preparation and its event indexes.
+const horizontalScopes = new WeakMap<PreparedFloatWrap, Map<string, PreparedFloatWrap>>();
 const bandViews = new WeakMap<PreparedFloatWrap, Map<string, PreparedFloatWrap>>();
 
 /**
@@ -2847,6 +3031,15 @@ function bandScopedPreparation(
   columnXRightPt: number,
   work: MutableLineFloatSweepDiagnostics,
 ): PreparedFloatWrap {
+  const bounds = [paraXLeft, paraXRight, columnXLeftPt, columnXRightPt].join(',');
+  let scopes = horizontalScopes.get(prepared);
+  if (!scopes) {
+    scopes = new Map();
+    horizontalScopes.set(prepared, scopes);
+  }
+  const known = scopes.get(bounds);
+  if (known) return known;
+  work.scopeVisitCount += prepared.floats.length;
   const leastGap = hasLeastBoundedGap(prepared);
   const squareLeastGap = hasSquareLeastBoundedGap(prepared);
   const gapLeftPt = Number.isFinite(columnXLeftPt) ? Math.min(columnXLeftPt, paraXLeft) : paraXLeft;
@@ -2860,7 +3053,10 @@ function bandScopedPreparation(
         || (leastGap && (floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
           || floatOverlapsColumnX(rect as FloatRect, gapLeftPt, gapRightPt)))) indices.push(index);
   });
-  if (indices.length === prepared.floats.length) return prepared;
+  if (indices.length === prepared.floats.length) {
+    scopes.set(bounds, prepared);
+    return prepared;
+  }
   let views = bandViews.get(prepared);
   if (!views) {
     views = new Map();
@@ -2868,13 +3064,17 @@ function bandScopedPreparation(
   }
   const key = indices.join(',');
   const cached = views.get(key);
-  if (cached) return cached;
+  if (cached) {
+    scopes.set(bounds, cached);
+    return cached;
+  }
   const floats = indices.map((index) => prepared.floats[index]!);
   const scoped: PreparedFloatWrap = { floats };
   sweepEventCache.set(scoped, new Map());
   leastGapPreparations.set(scoped, leastGap);
   squareLeastGapPreparations.set(scoped, squareLeastGap);
   views.set(key, scoped);
+  scopes.set(bounds, scoped);
   return scoped;
 }
 
@@ -2902,14 +3102,14 @@ function activeFloats(
   probeH: number,
   diagnostics: MutableLineFloatSweepDiagnostics | null,
 ): (floor: number, y: number) => PreparedFloatWrap {
-  if (prepared.floats.some(({ rect }) => Number.isNaN(rect.yTop) || Number.isNaN(rect.yBottom))
-    || Number.isNaN(probeH)) {
+  let order = floatTopOrders.get(prepared);
+  if (Number.isNaN(probeH) || (!order && prepared.floats.some(({ rect }) =>
+    Number.isNaN(rect.yTop) || Number.isNaN(rect.yBottom)))) {
     return () => {
       if (diagnostics) diagnostics.activeFloatVisitCount += prepared.floats.length;
       return prepared;
     };
   }
-  let order = floatTopOrders.get(prepared);
   if (!order) {
     order = Object.freeze(prepared.floats.map((_, index) => index)
       .sort((left, right) => {
@@ -3056,8 +3256,8 @@ function computePreparedLineFloatWindowCore(
   const scope = hints === undefined ? whole : bandScopedPreparation(
     whole, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, counters);
   const schedule = finiteStructuralEvents(probeH, scope, hints ? topY : Number.NEGATIVE_INFINITY,
-    hints?.stopYPt ?? Number.POSITIVE_INFINITY, counters);
-  const structuralEvents = schedule.events;
+    Math.max(topY, hints?.stopYPt ?? Number.POSITIVE_INFINITY), counters);
+  const structuralEvents = eventWindow(schedule, topY, hints?.stopYPt ?? Number.POSITIVE_INFINITY, counters);
   if (diagnostics) {
     diagnostics.structuralEventCount = structuralEvents.length;
     for (const { polygon } of whole.floats) {
@@ -3207,48 +3407,34 @@ function computePreparedLineFloatWindowCore(
       ? { lowestMetBottom: () => null, holdsAbove: () => false, onsetAfter: () => Number.POSITIVE_INFINITY }
       : lineSteppingIndex(
         scope, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true,
-        topY, stop ?? Number.POSITIVE_INFINITY, counters);
+        stop ?? Number.POSITIVE_INFINITY, counters);
   const refusals = span === null || stepping === null ? null : clearRefusalCover(
     scope, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference, span, topY,
     stop ?? Number.POSITIVE_INFINITY,
     hasLeastBoundedGap(scope) && polygonRequiredWidth === squareRequiredWidth, schedule, counters);
   // The first structural event of the whole preparation above `y`, or null.
+  let wholeEvents: ReturnType<typeof eventWindow> | undefined;
   const wholeEventAfter = (y: number): number | null => {
-    const events = finiteStructuralEvents(probeH, whole, topY, stop ?? Number.POSITIVE_INFINITY, counters).events;
-    let low = 0;
-    let high = events.length;
-    while (low < high) {
-      counters.scheduleOperationCount += 1;
-      const middle = (low + high) >>> 1;
-      if (events[middle]! <= y) low = middle + 1;
-      else high = middle;
+    if (!wholeEvents) {
+      const end = stop ?? Number.POSITIVE_INFINITY;
+      const all = finiteStructuralEvents(probeH, whole, topY, end, counters);
+      wholeEvents = eventWindow(all, topY, end, counters);
     }
-    return low < events.length ? events[low]! : null;
+    const events = wholeEvents;
+    const low = events.upperBound(y);
+    return low < events.length ? events.at(low) : null;
   };
   // The last structural event of the search in (cursor, y], or null.
   const lastStructuralEventAtOrBefore = (y: number): number | null => {
-    let low = structuralIndex;
-    let high = structuralEvents.length;
-    while (low < high) {
-      counters.scheduleOperationCount += 1;
-      const middle = (low + high) >>> 1;
-      if (structuralEvents[middle]! <= y) low = middle + 1;
-      else high = middle;
-    }
-    return low > structuralIndex ? structuralEvents[low - 1]! : null;
+    const low = structuralEvents.upperBound(y, structuralIndex);
+    return low > structuralIndex ? structuralEvents.at(low - 1) : null;
   };
   for (;;) {
-    if (structuralEvents[structuralIndex] === cursor) {
+    if (structuralIndex < structuralEvents.limit && structuralEvents.at(structuralIndex) === cursor) {
       counters.scheduleOperationCount += 1;
       structuralIndex += 1;
-    } else if (structuralIndex < structuralEvents.length && structuralEvents[structuralIndex]! < cursor) {
-      let high = structuralEvents.length;
-      while (structuralIndex < high) {
-        counters.scheduleOperationCount += 1;
-        const middle = (structuralIndex + high) >>> 1;
-        if (structuralEvents[middle]! <= cursor) structuralIndex = middle + 1;
-        else high = middle;
-      }
+    } else if (structuralIndex < structuralEvents.length && structuralEvents.at(structuralIndex) < cursor) {
+      structuralIndex = structuralEvents.upperBound(cursor, structuralIndex);
     }
     let next: number;
     let nextOnGrid: boolean;
@@ -3260,7 +3446,7 @@ function computePreparedLineFloatWindowCore(
     const refusedTo = refusals === null || stepping === null ? cursor : refusals.until(cursor,
       steppingHere ? cursor
         : !stepping.holdsAbove(cursor) ? stepping.onsetAfter(cursor)
-          : structuralIndex < structuralEvents.length ? structuralEvents[structuralIndex]! : cursor);
+          : structuralIndex < structuralEvents.length ? structuralEvents.at(structuralIndex) : cursor);
     let moved: number | null = null;
     if (refusals !== null && stepping !== null && refusedTo > cursor) {
       if (steppingHere) {
@@ -3278,7 +3464,7 @@ function computePreparedLineFloatWindowCore(
         // A contour holds the tops above, but the slab up to the next
         // structural event has no line top inside: the sweep takes that
         // event (below), with no local root to find before it.
-        const upper = Math.min(structuralEvents[structuralIndex]!, stop ?? Number.POSITIVE_INFINITY);
+        const upper = Math.min(structuralEvents.at(structuralIndex), stop ?? Number.POSITIVE_INFINITY);
         const midpoint = exactBinary64Midpoint(cursor, upper);
         if (!(midpoint > cursor && midpoint < upper) && upper <= refusedTo) moved = upper;
       }
@@ -3290,7 +3476,7 @@ function computePreparedLineFloatWindowCore(
       next = lineStepAfter(cursor);
       nextOnGrid = true;
     } else if (structuralIndex < structuralEvents.length) {
-      const upper = Math.min(structuralEvents[structuralIndex]!, stop ?? Number.POSITIVE_INFINITY);
+      const upper = Math.min(structuralEvents.at(structuralIndex), stop ?? Number.POSITIVE_INFINITY);
       const midpoint = exactBinary64Midpoint(cursor, upper);
       // An open slab with no binary64 value inside has no line tops.
       if (midpoint > cursor && midpoint < upper && tightAt(midpoint)) {

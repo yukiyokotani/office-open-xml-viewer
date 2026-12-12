@@ -338,9 +338,9 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       // meet (`bandScopedPreparation`): never more than the ordinary one.
       expect(hinted.diagnostics.structuralEventCount).toBeLessThanOrEqual(ordinary.diagnostics.structuralEventCount);
       expect(hinted.diagnostics.contourReadCount).toBeLessThanOrEqual(ordinary.diagnostics.contourReadCount);
-      expect({ ...hinted.diagnostics, scheduleOperationCount: 0, activeFloatVisitCount: 0, structuralEventCount: 0,
+      expect({ ...hinted.diagnostics, scheduleOperationCount: 0, scopeVisitCount: 0, scheduleEventReadCount: 0, activeFloatVisitCount: 0, structuralEventCount: 0,
         contourReadCount: ordinary.diagnostics.contourReadCount })
-        .toEqual({ ...ordinary.diagnostics, scheduleOperationCount: 0, structuralEventCount: 0 });
+        .toEqual({ ...ordinary.diagnostics, scheduleOperationCount: 0, scopeVisitCount: 0, scheduleEventReadCount: 0, structuralEventCount: 0 });
     }
     const [example] = cases;
     expect(computePreparedLineFloatWindowWithDiagnostics(
@@ -887,6 +887,92 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(covered.diagnostics.evaluatedYCount).toBe(2);
         expect(covered.diagnostics.coverTreeOperationCount).toBeGreaterThan(count);
         checkWork(`strips ${count}`, sizeOf(floats), covered.diagnostics, every.diagnostics);
+      }
+    });
+
+    const clearQuery = (prepared: ReturnType<typeof prepareFloatWrap>, top: number, stop: number,
+      cover = true, probe = 5, width = 200, through = true) =>
+      computePreparedLineFloatWindowWithDiagnostics(
+        top, 1, probe, 0, width, prepared, 0, 200,
+        { xLeftPt: 0, xRightPt: 200, readingDirection: 'ltr', stepThroughPolygons: through }, 1,
+        (candidate) => clearSidesFree('all', candidate.xOffset, candidate.xOffset + candidate.maxWidth, 0, width),
+        { stopYPt: stop, edgeXPts: [0, width], ...(cover ? { reachLeftPt: 0, reachRightPt: width } : {}) });
+    const distant = (count: number, top = 400) => contour('through', [[100, top],
+      ...Array.from({ length: count }, (_, i) => [110 + i % 2, top + i] as const), [100, top + count - 1]]);
+
+    it('bounds warm jumps by the events before the stop', () => {
+      const costs = new Set<number>();
+      for (const count of [64, 128, 256, 512, 1024, 4096]) {
+        const prepared = prepareFloatWrap([float(0, 10, 0, 10), distant(count)]);
+        clearQuery(prepared, 0, 440 + count);
+        const covered = clearQuery(prepared, 0, 20);
+        expect(covered.window).toEqual(clearQuery(prepared, 0, 20, false).window);
+        expect(covered.window.topY).toBe(10);
+        expect(covered.diagnostics.evaluatedYCount).toBe(2);
+        expect(covered.diagnostics.contourReadCount).toBe(0);
+        costs.add(workOf(covered.diagnostics));
+      }
+      expect(costs.size).toBe(1);
+    });
+
+    it('extends overlapping ranges without rereading shifted events', () => {
+      const floats = [float(0, 10, 0, 10), distant(4096), float(500, 510)];
+      const prepared = prepareFloatWrap(floats);
+      expect(clearQuery(prepared, 0, 4536).diagnostics.scheduleEventReadCount).toBe(8192);
+      for (const top of [1, 0, 1, 0]) {
+        const result = clearQuery(prepared, top, 4536 + top);
+        expect(result.diagnostics.scheduleEventReadCount).toBe(0);
+        expect(result.window.topY).toBe(10);
+        expect(result.window).toEqual(clearQuery(prepared, top, 4536 + top, false).window);
+      }
+    });
+
+    it('bridges two distant tails without moving either cached order', () => {
+      const costs = new Set<number>();
+      for (const count of [64, 512, 4096]) {
+        const prepared = prepareFloatWrap([float(0, 10, 10000, 10010), distant(count), distant(count, 10400)]);
+        clearQuery(prepared, 0, 10001);
+        clearQuery(prepared, 10019, 15000);
+        const result = clearQuery(prepared, 10000, 10020);
+        expect(result.window.topY).toBe(10010);
+        expect(result.window).toEqual(clearQuery(prepared, 10000, 10020, false).window);
+        expect(result.diagnostics.scheduleEventReadCount).toBe(0);
+        costs.add(result.diagnostics.scheduleOperationCount);
+      }
+      expect([...costs]).toHaveLength(1);
+    });
+
+    it('joins disjoint schedules in either direction and isolates geometry, height and band changes', () => {
+      for (const bottom of [402, 413]) {
+        const floats = [float(0, 10, 390, bottom), distant(64), float(500, 510)];
+        const prepared = prepareFloatWrap(floats);
+        let reads = 0;
+        for (const [top, stop] of [[420, 435], [450, 470], [391, 410], [405, 455], [390, 470]] as const) {
+          const result = clearQuery(prepared, top, stop);
+          reads += result.diagnostics.scheduleEventReadCount;
+          expect(result.window).toEqual(clearQuery(prepareFloatWrap(floats), top, stop, false).window);
+        }
+        expect(reads).toBe(128);
+        for (const [height, width, through] of [[7, 200, true], [5, 80, true], [5, 200, false], [5, 200, true]] as const) {
+          const fresh = clearQuery(prepareFloatWrap(floats), 391, 470, false, height, width, through);
+          const warm = clearQuery(prepared, 391, 470, true, height, width, through);
+          expect(warm.window).toEqual(fresh.window);
+          expect(warm.diagnostics.scheduleEventReadCount).toBe(height === 7 ? 128 : 0);
+        }
+      }
+    });
+
+    it('reuses horizontal membership and line steps at later cursors', () => {
+      const floats = [float(0, 10, 0, 10), float(500, 510),
+        ...Array.from({ length: 128 }, (_, i) => box('through', 40 + i))];
+      const prepared = prepareFloatWrap(floats);
+      const warm = clearQuery(prepared, 0, 200);
+      expect(warm.diagnostics.scopeVisitCount).toBe(130);
+      expect(warm.diagnostics.steppingEntryCount).toBe(128);
+      for (const top of [1, 2, 3]) {
+        const result = clearQuery(prepared, top, 200);
+        expect(result.window).toEqual(clearQuery(prepared, top, 200, false).window);
+        expect(result.diagnostics).toMatchObject({ scopeVisitCount: 0, steppingEntryCount: 0, scheduleEventReadCount: 0 });
       }
     });
 
