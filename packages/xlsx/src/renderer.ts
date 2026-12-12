@@ -3182,7 +3182,7 @@ function renderQuadrant(
           runGeom,
           cs, dpr, { fontColor: cf.fontColor, readingOrder: xf.readingOrder }, cjkFallback
         );
-      } else if (breaksLines) {
+      } else if (xf.wrapText) {
         drawWrappedPlainText(
           ctx,
           paintText,
@@ -3258,11 +3258,29 @@ function renderQuadrant(
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + tW, sy); ctx.stroke();
           ctx.restore();
         }
-        const { baseline, textY } = singleLineVerticalAnchor({
-          alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY,
-        });
-        ctx.textBaseline = baseline;
-        ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
+        if (breaksLines && paintText.includes('\n')) {
+          // A plain text of explicit breaks without Wrap Text (an
+          // OpenDocument cell of paragraphs): its lines, in the cell's font
+          // as resolved above. The cell-level super/subscript size and
+          // shift apply to every line; the underline and strike above are
+          // drawn once, as for one line.
+          const lines = paintText.split('\n');
+          const lineH = vMetricPx(font.size, cs, 1.2);
+          const totalTextH = lines.length * lineH;
+          const startY = alignV === 'top' ? cy + paddingY
+            : alignV === 'center' ? cy + (cellH - totalTextH) / 2
+            : cy + cellH - totalTextH - paddingY;
+          ctx.textBaseline = 'top';
+          for (let li = 0; li < lines.length; li++) {
+            ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
+          }
+        } else {
+          const { baseline, textY } = singleLineVerticalAnchor({
+            alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY,
+          });
+          ctx.textBaseline = baseline;
+          ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
+        }
       }
 
       // ECMA-376 §18.4.6 / §18.4.3 furigana: when the cell opts in (`ph="1"`)
