@@ -435,15 +435,23 @@ interface GeneralFormContext {
  * (issue #2592).
  *
  * A composed General (a number under a text format, or a section with
- * literals) also has, after the rounded integer, the exponential form of the
- * same length, where plain General takes only a shorter one: Excel shows
- * `1E+04` and `USD 1E+04` for 12345.678 at the one width that holds it and
- * not `12346`, and `#` there under plain General (control workbooks, issue
- * #2592). Which of the two shows is the caller's width test.
+ * literals) also has, after a rounded integer of five digits, the exponential
+ * form of the same length, where plain General takes only a shorter one:
+ * Excel shows `1E+04` and `USD 1E+04` for 12345.678 at the one width that
+ * holds it and not `12346`, and `#` there under plain General (control
+ * workbooks, issue #2592). Which of the two shows is the caller's width test.
+ * Five digits is the only length Excel has been measured at: a longer integer
+ * (`79312345`, whose same-length exponential would be `7.93E+07`) and a
+ * percent section keep the plain General sequence until they are measured.
  *
  * The forms are produced one at a time, so a caller that stops at the first
  * it accepts pays for no other.
  */
+/** The length of the rounded integer after which Excel was measured to show
+ *  a composed General's exponential form of the same length (see
+ *  {@link generalForms}). */
+const MEASURED_TIE_DIGITS = 5;
+
 function* generalForms(num: number, context: GeneralFormContext): Generator<string, void, undefined> {
   const { decimal, affixes } = context;
   // A lone section carries no sign of its own: the minus leads its literals.
@@ -469,9 +477,9 @@ function* generalForms(num: number, context: GeneralFormContext): Generator<stri
       continue;
     }
     yield form(body);
-    if (context.composed && value.exp >= 0 && !/[.E]/.test(body)) {
-      const exponential = generalExponential(value, body.length);
-      if (exponential?.length === body.length) yield form(exponential);
+    if (context.composed && !affixes?.percent && body.length === MEASURED_TIE_DIGITS && /^\d+$/.test(body)) {
+      const exponential = generalExponential(value, MEASURED_TIE_DIGITS);
+      if (exponential?.length === MEASURED_TIE_DIGITS) yield form(exponential);
     }
     // A form shorter than its budget is the form of every budget down to its
     // own length: each budget takes the longest form it holds.

@@ -3,7 +3,12 @@ import type { Worksheet } from '../../types.js';
 import type { XlsxWorkbook } from '../../workbook.js';
 import { acquireXlsxWorksheet, xlsxCellDisplayTexts } from '../../workbook.js';
 import { HEADER_W, HEADER_H, getGridGeometryForWorksheet } from '../../renderer.js';
-import { XlsxFindController, type FindCell, type XlsxMatchLocation } from '../../find.js';
+import {
+  XlsxFindController,
+  type FindCell,
+  type FindSheetCells,
+  type XlsxMatchLocation,
+} from '../../find.js';
 import type { SheetOverlayHost } from '../sheet-surface.js';
 
 const DEFAULT_FIND_HIGHLIGHT = 'color-mix(in srgb, #ffb300 8%, transparent)';
@@ -65,32 +70,34 @@ export class FindAdapter {
 
   /** Every non-empty cell of a sheet with its rendered display text (the find
    *  source). Reads the parsed worksheet model directly — no render — so search
-   *  covers the whole sheet, not just the on-screen viewport. */
-  private async collectSheetCells(sheet: number): Promise<FindCell[]> {
+   *  covers the whole sheet, not just the on-screen viewport. A cell's text is
+   *  formatted when the search reads it, never ahead of it, so the search can
+   *  give the host a turn in the middle of a large sheet; the worksheet stays
+   *  leased until the search releases the source. */
+  private async collectSheetCells(sheet: number): Promise<FindSheetCells> {
     const wb = this.host.workbook();
     if (!wb) return [];
     const lease = await acquireXlsxWorksheet(wb, sheet);
-    try {
-      const ws = lease.worksheet;
-      const cells: FindCell[] = [];
-      const displayTexts = wb[xlsxCellDisplayTexts](ws);
-      for (const row of ws.rows) {
-        for (const cell of row.cells) {
-          // The unconstrained display text under the effective number format
-          // (conditional formatting included); the shorter General forms
-          // paint may show at the cell's width (issue #2179) are computed
-          // only if the search asks for them.
-          const { text, alternates } = displayTexts(cell);
-          if (text === '') continue;
-          cells.push(alternates
-            ? { row: cell.row, col: cell.col, text, alternates }
-            : { row: cell.row, col: cell.col, text });
+    const ws = lease.worksheet;
+    return {
+      *[Symbol.iterator](): Iterator<FindCell> {
+        const displayTexts = wb[xlsxCellDisplayTexts](ws);
+        for (const row of ws.rows) {
+          for (const cell of row.cells) {
+            // The unconstrained display text under the effective number format
+            // (conditional formatting included); the shorter General forms
+            // paint may show at the cell's width (issue #2179) are computed
+            // only if the search asks for them.
+            const { text, alternates } = displayTexts(cell);
+            if (text === '') continue;
+            yield alternates
+              ? { row: cell.row, col: cell.col, text, alternates }
+              : { row: cell.row, col: cell.col, text };
+          }
         }
-      }
-      return cells;
-    } finally {
-      lease.release();
-    }
+      },
+      release: lease.release,
+    };
   }
 
   /** Drop matches and cursor (new workbook, clearFind, teardown). */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { XlsxFindController, type FindCell } from './find.js';
+import { XlsxFindController, type FindCell, type FindSheetCells } from './find.js';
 import { cellDisplayTexts, formatCellValueWithColor, formatGeneralNumber, type CellDisplayTexts } from './number-format.js';
 import type { Styles, Worksheet } from './types.js';
 import { XlsxWorkbook, xlsxCellDisplayTexts } from './workbook.js';
@@ -302,5 +302,86 @@ describe('the cost of a search', () => {
     expect(await c.find('value')).toEqual([]);
     expect(pauses).toBe(1);
     expect(c.matches()).toEqual([]);
+  });
+
+  // A source that produces a cell's text as the search reads it, as the
+  // viewer's does: formatting is part of what a search has to interrupt.
+  function lazySheet(count: number): { source: FindSheetCells; formatted: () => number; released: () => number } {
+    let formatted = 0;
+    let released = 0;
+    return {
+      source: {
+        *[Symbol.iterator]() {
+          for (let i = 0; i < count; i++) {
+            formatted++;
+            yield cell(i + 1, 1, `value ${i}`);
+          }
+        },
+        release: () => { released++; },
+      },
+      formatted: () => formatted,
+      released: () => released,
+    };
+  }
+  const steppingClock = (onPause: () => void) => ({
+    now: (() => { let clock = 0; return () => (clock += 5); })(),
+    pause: async () => onPause(),
+  });
+
+  it('stops formatting a sheet when a newer query replaces the search', async () => {
+    const sheets = [lazySheet(100_000), lazySheet(100_000)];
+    let opened = 0;
+    let pauses = 0;
+    let newer: Promise<unknown> | undefined;
+    const c: XlsxFindController = new XlsxFindController(
+      () => 1, () => 'S', () => Promise.resolve(sheets[opened++].source),
+      steppingClock(() => {
+        if (++pauses === 1) newer = c.find('value 7');
+      }),
+    );
+    expect(await c.find('value')).toEqual([]);
+    // The replaced search read up to its first turn of the host and no further.
+    expect(sheets[0].formatted()).toBeLessThan(2_000);
+    expect(sheets[0].released()).toBe(1);
+    await newer;
+    expect(sheets[1].formatted()).toBe(100_000);
+    expect(sheets[1].released()).toBe(1);
+    expect(c.matches()[0].location.ref).toBe('A8');
+  });
+
+  it('stops formatting a sheet when the search is cancelled, and releases it', async () => {
+    const sheet = lazySheet(100_000);
+    const c: XlsxFindController = new XlsxFindController(
+      () => 1, () => 'S', () => Promise.resolve(sheet.source),
+      steppingClock(() => c.invalidate()),
+    );
+    expect(await c.find('value')).toEqual([]);
+    expect(sheet.formatted()).toBeLessThan(2_000);
+    expect(sheet.released()).toBe(1);
+    expect(c.matches()).toEqual([]);
+  });
+
+  it('releases a sheet whose search was replaced before reading it, or failed in it', async () => {
+    const unread = lazySheet(10);
+    let open: (source: FindSheetCells) => void = () => undefined;
+    const c = new XlsxFindController(
+      () => 1, () => 'S', () => new Promise<FindSheetCells>((resolve) => { open = resolve; }),
+    );
+    const stale = c.find('value');
+    c.invalidate();
+    open(unread.source);
+    expect(await stale).toEqual([]);
+    expect([unread.formatted(), unread.released()]).toEqual([0, 1]);
+
+    let released = 0;
+    const failing = new XlsxFindController(() => 1, () => 'S', () => Promise.resolve({
+      *[Symbol.iterator](): Iterator<FindCell> {
+        yield cell(1, 1, 'value');
+        throw new Error('worksheet unreadable');
+      },
+      release: () => { released++; },
+    }));
+    await expect(failing.find('value')).rejects.toThrow('worksheet unreadable');
+    expect(released).toBe(1);
   });
 });

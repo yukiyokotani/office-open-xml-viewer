@@ -296,6 +296,16 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     // A longer integer already ends in a shorter exponential form, once.
     expect(forms(123456.7, '"USD "General')).toEqual(['USD 123456.7', 'USD 123457', 'USD 1E+05']);
     expect(forms(1234.5, '"USD "General')).toEqual(['USD 1234.5', 'USD 1235']);
+    // Five digits is the one length Excel was measured at. An integer of any
+    // other length, and a percent section, have the forms of plain General
+    // between their literals and no second form of the integer's length.
+    for (const n of [1234567.8, 79312345.6, 123456789.4, 9876543210.5]) {
+      const plain = forms(n, 'General');
+      expect(forms(n, '"USD "General')).toEqual(plain.map((text) => `USD ${text}`));
+      expect(forms(n, '@')).toEqual(plain);
+    }
+    expect(forms(79312345.6, '@')).not.toContain('7.93E+07');
+    expect(forms(123.45678, 'General%')).toEqual(forms(12345.678, 'General').map((text) => `${text}%`));
     // The literals count against the width; colour, scale and sign carry over.
     const fit = (n: number, code: string, width: number) =>
       fitGeneralNumber(numCell(n), formatCellValueWithColor(numCell(n), styles(code)), chars(width));
