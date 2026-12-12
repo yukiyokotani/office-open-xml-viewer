@@ -299,4 +299,20 @@ describe('kinsoku over clusters that span same-style runs', () => {
     expect(result.map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text : '').join('')))
       .toEqual(['日', '「\u3099、']);
   });
+
+  it('keeps the break before a tab or an object when kinsoku retracts', () => {
+    // The tab and the object carry no character: the boundary before them
+    // is legal, so the comma that may not start a line moves nowhere.
+    const ten = (value: string): number => [...value].length * 10;
+    const text = (runs: DrawingMlInputRun<string>[], options: Partial<DrawingMlBreakOptions<string>> = {}) =>
+      breakDrawingMlText(runs, { maxWidth: 40, measureText: ten, ...options })
+        .map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text
+          : segment.type === 'tab' ? '\t' : '[object]').join(''));
+    expect(text([{ type: 'text', text: '日本\t、、、', style: 's' }], { defaultTabSize: 10 }))
+      .toEqual(['日本', '\t、、、']);
+    expect(text([
+      { type: 'text', text: '日本', style: 's' }, { type: 'object', width: 0, style: 's' },
+      { type: 'text', text: '、、、', style: 's' },
+    ])).toEqual(['日本', '[object]、、、']);
+  });
 });

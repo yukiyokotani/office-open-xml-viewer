@@ -973,17 +973,23 @@ export function breakDrawingMlText<T>(
           const crossRun = lastRun(prev) !== next.run;
           const floor = crossRun ? kinsokuSeamFloor(split) : start + 1;
           // Retract over whole atoms (grapheme clusters, which may hold
-          // several code points or span same-style runs) and judge kinsoku
-          // at each atom boundary: a code-point count is no atom count. When
-          // no boundary down to the floor is legal, the greedy split stays.
+          // several code points or span same-style runs) and judge kinsoku at
+          // each atom boundary by the clusters on either side (their base
+          // code points): a code-point count is no atom count. A tab or an
+          // object beside a boundary is no character, so it neither starts
+          // nor ends a line under kinsoku and the break before a tab stays.
+          // When no boundary down to the floor is legal, the greedy split
+          // stays.
           const { enabled, lineStartForbidden, lineEndForbidden } = DEFAULT_KINSOKU_RULES;
-          const legal = (code: number): boolean =>
-            !lineStartForbidden.has(chars[code].codePointAt(0)!)
-            && !lineEndForbidden.has(chars[code - 1].codePointAt(0)!);
-          if (enabled && !legal(codeSplit)) {
+          const legal = (boundary: number): boolean => {
+            const before = atoms[boundary - 1];
+            const after = atoms[boundary];
+            return !(after.type === 'text' && lineStartForbidden.has(after.text.codePointAt(0)!))
+              && !(before.type === 'text' && lineEndForbidden.has(before.text.codePointAt(0)!));
+          };
+          if (enabled && !legal(split)) {
             for (let b = split - 1; b >= floor; b--) {
-              const code = offsets[b - kinsokuTextStart];
-              if (code > 0 && code < chars.length && legal(code)) {
+              if (legal(b)) {
                 split = b;
                 break;
               }
