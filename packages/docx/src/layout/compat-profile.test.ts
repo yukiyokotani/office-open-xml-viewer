@@ -140,9 +140,11 @@ describe('DocxCompatProfile', () => {
       const {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
-        latinLineEndMarksInside, ...booleans
+        latinLineEndMarksInside, overBandCantSplitRow, ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
+      expect(overBandCantSplitRow, JSON.stringify(settings))
+        .toBe(mode === undefined || mode < 15 ? 'whole' : 'continue');
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));

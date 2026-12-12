@@ -2502,6 +2502,12 @@ function materializeFragment(
     ...(pastBandHeightPt !== undefined ? {
       flowBounds: Object.freeze({ ...laidOut.flowBounds, heightPt: pastBandHeightPt }),
       advancePt: pastBandHeightPt,
+      // What lies past the band still counts one continuation page before
+      // an authored page break (body-paginator.ts,
+      // word-over-page-cell-break-occupancy), and no more than that one: the
+      // rows and paragraphs after the row start on the next page however
+      // far the row runs past the band (word-over-page-cant-split-clip).
+      unpaintedOverflowPt: Math.max(0, Math.min(laidOut.advancePt - pastBandHeightPt, context.freshPageHeightPt)),
     } : {}),
     ...(clipAtPageEnd ? {
       // The overflow of an authored track past every band takes no further
@@ -3254,7 +3260,11 @@ function takeTableFragmentPass(
       }
     }
 
-    if (row.cantSplit) {
+    // A cantSplit row that already continues from an earlier page (it
+    // exceeded every band and is fragmented like a row without the property,
+    // `word-over-page-cant-split-clip`) is no longer kept whole: its
+    // remainder is selected as any continuation is.
+    if (row.cantSplit && canTakeWhole) {
       const selectedSourceRows = selected.some((item) => item.ownership === 'source');
       if (selectedSourceRows) break;
       const freshHeaderHeightPt = context.availableHeightPt - availablePt;
