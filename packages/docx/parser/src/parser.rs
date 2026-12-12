@@ -38452,7 +38452,7 @@ mod vml_pict_tests {
     }
 
     /// Part 4 §19.1.2 `o:hr`: an inline rule is acquired with its length
-    /// ([MS-OI29500] hrpct in tenths of a percent, default 1000, 0 = own
+    /// ([MS-OI29500] §2.1.1790: hrpct in tenths of a percent, default 1000, 0 = own
     /// width) and ST_HrAlign alignment instead of the unsupported marker; an
     /// absolutely positioned rule stays disclosed.
     #[test]
@@ -38465,11 +38465,12 @@ mod vml_pict_tests {
               <w:p><w:r><w:pict><v:rect style="width:0;height:2pt" o:hrpct="1500" o:hralign="middle" o:hr="t"/></w:pict></w:r></w:p>
               <w:p><w:r><w:pict><v:rect style="position:absolute;width:100pt;height:2pt" o:hr="t"/></w:pict></w:r></w:p>
               <w:p><w:r><w:pict><v:shape style="width:50pt;height:2pt" coordsize="10,10" path="m,l10,,10,10,,10xe" o:hrpct="500" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect xmlns:z="urn:example:foreign" style="width:100pt;height:2pt" z:hr="t" z:hrpct="500"/></w:pict></w:r></w:p>
             </w:body></w:document>"##,
             ns = VML_NS,
         );
         let shapes = shape_runs(&body, &HashMap::new());
-        assert_eq!(shapes.len(), 6);
+        assert_eq!(shapes.len(), 7);
         let rule = |shape: &ShapeRun| {
             shape
                 .vml_horizontal_rule
@@ -38495,6 +38496,15 @@ mod vml_pict_tests {
         // A custom path resolves against its authored extent: own width.
         assert_eq!(rule(&shapes[5]), Some((None, "left".into())));
         assert_eq!(shapes[5].width_pt, 50.0);
+        // o:hrnoshade is kept; it defaults to false (a shaded rule).
+        let no_shade =
+            |shape: &ShapeRun| shape.vml_horizontal_rule.as_ref().map(|rule| rule.no_shade);
+        assert_eq!(no_shade(&shapes[0]), Some(false));
+        assert_eq!(no_shade(&shapes[1]), Some(true));
+        // Only the Office namespace makes a rule; a foreign `hr` stays an
+        // unknown attribute and is disclosed as before.
+        assert_eq!(rule(&shapes[6]), None);
+        assert_eq!(shapes[6].text_box_content.len(), 1);
     }
 
     /// ECMA-376 Part 4's transitional VML schema places `textpathok` on

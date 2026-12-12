@@ -116,23 +116,40 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     expect(placed.every((entry) => entry.lineIndex === 0)).toBe(true);
   });
 
-  it('sizes a rule in a table cell from the cell', () => {
+  it('keeps a rule after text off a first line that a hanging indent widens', () => {
+    const page = layout(paragraph(
+      text('A') + rule('o:hrpct="500" o:hralign="center"') + text('Z'),
+      '<w:ind w:left="720" w:hanging="720"/>',
+    ));
+    const [block] = bodyParagraphs(page);
+    const [placed] = rules(block!);
+    // Centred in the 451.3 - 36pt continuation line that starts at the left indent.
+    expect(placed!.lineIndex).toBe(1);
+    expect(block!.lines).toHaveLength(3);
+    expect(placed!.xPt).toBeCloseTo(LEFT_PT + 36 + (COLUMN_PT - 36 - COLUMN_PT / 2) / 2, 6);
+  });
+
+  it('takes o:hrpct of the page width without margins in a table cell', () => {
     const cellPt = 200;
     const page = layout(
       `<w:tbl><w:tblPr><w:tblW w:w="${cellPt * 20}" w:type="dxa"/><w:tblLayout w:type="fixed"/>`
       + '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>'
       + `<w:tblGrid><w:gridCol w:w="${cellPt * 20}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${cellPt * 20}" w:type="dxa"/></w:tcPr>`
-      + `${paragraph(rule('o:hrpct="500" o:hralign="right"'))}</w:tc></w:tr></w:tbl>${paragraph('')}`,
+      + `${paragraph(rule('o:hrpct="250" o:hralign="right"'))}${paragraph(rule('o:hrpct="500"'))}</w:tc></w:tr></w:tbl>${paragraph('')}`,
     );
     const table = page.layers.body.find((block) => block.kind === 'table');
     if (table?.kind !== 'table') throw new Error('expected a table');
     const cell = table.rows[0]!.cells[0]!;
-    const cellParagraph = cell.blocks.map((block) => block.layout)
-      .find((block): block is ParagraphLayout => block.kind === 'paragraph');
-    const [placed] = rules(cellParagraph!);
-    // Cell paragraphs are laid out in the cell's own frame.
+    const [quarter, half] = cell.blocks.map((block) => block.layout)
+      .filter((block): block is ParagraphLayout => block.kind === 'paragraph')
+      .map((block) => rules(block)[0]!);
+    // [MS-OI29500] §2.1.1790: a share of the 451.3pt between the page
+    // margins, not of the 200pt cell; cell paragraphs use the cell's frame.
     expect(cell.contentBounds.widthPt).toBe(cellPt);
-    expect(placed!.widthPt).toBeCloseTo(cellPt / 2, 6);
-    expect(placed!.xPt).toBeCloseTo(cellPt / 2, 6);
+    expect(quarter!.widthPt).toBeCloseTo(COLUMN_PT / 4, 6);
+    expect(quarter!.xPt).toBeCloseTo(cellPt - COLUMN_PT / 4, 6);
+    // Longer than the narrow cell: kept at its length, from the cell start.
+    expect(half!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
+    expect(half!.xPt).toBeCloseTo(0, 6);
   });
 });

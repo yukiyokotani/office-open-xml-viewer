@@ -48,6 +48,11 @@ export { createFloatWrapOracle } from './layout/float-wrap-oracle.js';
 export type { WrapOracle } from './layout/float-wrap-oracle.js';
 
 export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
+  /** Page width without the left and right margins of the paragraph's
+   * section (section-logical), the reference of a horizontal rule's
+   * `o:hrpct` (`horizontalRuleBox`). Absent where no page frame is known;
+   * the paragraph's own column then stands in. */
+  readonly horizontalRuleReferenceWidthPt?: number;
   /** Recovery windows need source-run cuts independent of field display width. */
   readonly retainSourceRunBoundaries?: boolean;
   readonly documentHasEastAsianText: boolean;
@@ -411,12 +416,18 @@ export function measureParagraph(
     if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
     const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
     if (!rule) continue;
-    // A rule that opens the paragraph sits on its first line, which the
-    // first-line or hanging indent (§17.3.1.12) narrows or widens; any other
-    // rule wraps onto a later line of the full indented width.
-    const lineWidthPt = segmentIndex === 0 && !continuation
-      ? Math.max(1, paragraphWidthPt - context.firstIndentPt) : paragraphWidthPt;
-    const box = horizontalRuleBox(rule, segment.widthPt, segment.heightPt, placement.availableWidthPt, lineWidthPt);
+    // The line the rule sits on: a rule that opens the paragraph is on its
+    // first line, which the first-line or hanging indent (§17.3.1.12) narrows
+    // or widens. Any other rule must not share the first line, so it reserves
+    // at least that line's width and is aligned on a later, full-width line.
+    const firstLineWidthPt = continuation ? paragraphWidthPt : Math.max(1, paragraphWidthPt - context.firstIndentPt);
+    const opensParagraph = segmentIndex === 0;
+    const box = horizontalRuleBox(
+      rule, segment.widthPt, segment.heightPt,
+      environment.horizontalRuleReferenceWidthPt ?? placement.availableWidthPt,
+      opensParagraph ? firstLineWidthPt : paragraphWidthPt,
+      opensParagraph ? firstLineWidthPt : Math.max(paragraphWidthPt, firstLineWidthPt),
+    );
     segment.widthPt = box.widthPt;
     segment.objectSizePt = box.objectSizePt;
     // A position:relative offset still moves the painted rule (§19.1.2.19).
@@ -900,31 +911,29 @@ export function measureParagraph(
 
 /** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`).
  *
- * Length: `o:hrpct` is a share of "the page width without the margins"
- * ([MS-OI29500] notes on Part 4 §19.1.2.1); with `o:hrpct="0"` the shape's own
- * `width` applies. Library policy, not measured against Word: the share is
- * taken of the text column or table cell the paragraph is laid out in
- * (`columnWidthPt`), which equals the specified width in a single-column body.
+ * Length: `o:hrpct` is a share of the page width without the margins
+ * ([MS-OI29500] §2.1.1790 note ss), `referenceWidthPt`, wherever the rule
+ * stands (column, table cell, indented paragraph); with `o:hrpct="0"` the
+ * shape's own `width` applies.
  *
- * Placement is library policy too, after the HTML `<hr>` that Word maps the
- * rule to: the rule takes the whole line it is placed on (`lineWidthPt`), so
- * text before or after it wraps to its own line, and `o:hralign` (ST_HrAlign
- * §19.2.3.16, default left) places it inside that line. A rule longer than
- * the line keeps its length and overflows it like any oversized inline
- * object. Word's own placement beside text, in columns, cells and under
- * indents has not been measured against Word controls yet. */
+ * Placement is library policy, not measured against Word (#2579), after the
+ * HTML `<hr>` that Word maps the rule to: the rule reserves the whole line it
+ * sits on (`lineWidthPt`; at least `reserveWidthPt`), so text before or after
+ * it wraps to its own line, and `o:hralign` (ST_HrAlign §19.2.3.16, default
+ * left) places it inside `lineWidthPt`. A rule longer than its line keeps its
+ * length and overflows it like any oversized inline object. */
 export function horizontalRuleBox(
   rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
   authoredWidthPt: number,
   heightPt: number,
-  columnWidthPt: number,
+  referenceWidthPt: number,
   lineWidthPt: number,
+  reserveWidthPt: number,
 ): { widthPt: number; objectSizePt: readonly [number, number]; alignOffsetPt: number } {
-  const ruleWidthPt = Math.max(0, rule.widthFraction === null ? authoredWidthPt : columnWidthPt * rule.widthFraction);
-  const boxWidthPt = Math.max(ruleWidthPt, lineWidthPt);
-  const freePt = boxWidthPt - ruleWidthPt;
+  const ruleWidthPt = Math.max(0, rule.widthFraction === null ? authoredWidthPt : referenceWidthPt * rule.widthFraction);
+  const freePt = Math.max(0, lineWidthPt - ruleWidthPt);
   return {
-    widthPt: boxWidthPt,
+    widthPt: Math.max(ruleWidthPt, lineWidthPt, reserveWidthPt),
     objectSizePt: [ruleWidthPt, heightPt],
     alignOffsetPt: rule.align === 'center' ? freePt / 2 : rule.align === 'right' ? freePt : 0,
   };

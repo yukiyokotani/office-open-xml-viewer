@@ -2360,12 +2360,14 @@ pub struct VmlSkew {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VmlHorizontalRule {
-    /// `o:hrpct` as a fraction of the text width ([MS-OI29500] notes on
-    /// Part 4 §19.1.2.1 ss/tt/uu: tenths of a percent of the page width
-    /// without margins, 0..=1000, default 1000).
+    /// `o:hrpct` as a fraction of the page width without margins
+    /// ([MS-OI29500] §2.1.1790 notes ss/tt/uu: tenths of a percent,
+    /// 0..=1000, default 1000).
     /// `None` for `o:hrpct="0"` (note fff): the length is the shape's own
     /// `width`.
     pub width_fraction: Option<f64>,
+    /// `o:hrnoshade` (default false): the rule has no 3-D shading.
+    pub no_shade: bool,
     /// `o:hralign` (Part 4 §19.2.3.16 ST_HrAlign): "left" (default),
     /// "center" or "right".
     pub align: String,

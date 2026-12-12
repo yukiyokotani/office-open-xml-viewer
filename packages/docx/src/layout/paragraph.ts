@@ -7891,6 +7891,7 @@ export function acquireParagraphResult(
     {
       ...options.environment,
       paragraphMarkShapeInput: paragraph.paragraphMarkShapeInput,
+      ...(options.anchorFrames?.margin ? { horizontalRuleReferenceWidthPt: options.anchorFrames.margin.widthPt } : {}),
       ...(numberingPlan?.lineBox && numberingPlan.markerText ? {
         firstLineNumberingMarkerBox: numberingPlan.lineBox,
       } : {}),

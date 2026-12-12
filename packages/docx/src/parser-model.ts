@@ -2036,11 +2036,12 @@ export function paragraphMarkShapeInput(
  * `__vmlHorizontalRule`): layout sizes the rule from its line width. */
 function horizontalRuleInput(raw: unknown): { horizontalRule?: VmlHorizontalRuleInput } {
   if (typeof raw !== 'object' || raw === null) return {};
-  const { widthFraction, align } = raw as Readonly<{ widthFraction?: unknown; align?: unknown }>;
+  const { widthFraction, align, noShade } = raw as Readonly<{ widthFraction?: unknown; align?: unknown; noShade?: unknown }>;
   const fraction = typeof widthFraction === 'number' && Number.isFinite(widthFraction)
     && widthFraction > 0 && widthFraction <= 1 ? widthFraction : null;
   return { horizontalRule: Object.freeze({
     widthFraction: fraction,
+    noShade: noShade === true,
     align: align === 'center' || align === 'right' ? align : 'left',
   }) };
 }
