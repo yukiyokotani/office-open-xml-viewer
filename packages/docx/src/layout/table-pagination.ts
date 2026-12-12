@@ -376,6 +376,11 @@ interface SelectedCell {
 }
 
 interface SelectedRow {
+  /** The selection took this cantSplit row, which no band holds, as a row
+   * without the property (`word-over-page-cant-split-clip`, mode 15): its
+   * first fragment or a continuation of it. Decided where the row is
+   * selected; a row that kept the band-end clip does not carry it. */
+  readonly splitsCantSplitRow?: true;
   /** The occurrence's own row, whole and unclipped: `input` is that row as
    * acquired, nothing in it or in a table nested in it cut, continued,
    * clipped, recovered or reselected. False for a repeated header occurrence,
@@ -2611,17 +2616,17 @@ function materializeFragment(
   // extent of this policy is: a context that keeps an over-band fragment
   // charges what it charged before.
   // Library policy (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
-  // - the row is a cantSplit row fragmented as a row without the property
-  //   (`word-over-page-cant-split-clip`, mode 15): measured, each unit that
+  // - the selection fragmented the row as a cantSplit row without the
+  //   property (SelectedRow.splitsCantSplitRow, `word-over-page-cant-split-clip`,
+  //   mode 15), not one that kept the clip: measured, each unit that
   //   runs past the band is followed by the next one on the next page.
   //   Measured on bands as tall as a fresh page's; a band taller than the
   //   one a fresh page would offer (its notes reserve more there) is
   //   unmeasured and charges as before.
   const chargesHiddenOverflow = requestedClip && !selected.some((row) => (
     row.clipsAuthoredTrack === true || row.clipsOverBandBox === true
-      || (context.overBandCantSplitRow === 'continue' && row.ownership === 'source'
-        && context.availableHeightPt <= context.freshPageHeightPt + EPSILON_PT
-        && cantSplitRowContinues(sourceRowFor(source, row.logicalRowIndex)))
+      || (row.splitsCantSplitRow === true
+        && context.availableHeightPt <= context.freshPageHeightPt + EPSILON_PT)
       || (row.clipAtPageEnd === true && tableFragmentPastBandPt(
         keepsOverBand, rowMarginsPt(row.input), context.availableHeightPt,
       ) > EPSILON_PT)
@@ -3015,30 +3020,60 @@ function repeatedHeadersLeaveNextUnitOut(
   const short = fragment.clipBounds !== undefined
     || fragment.advancePt > context.availableHeightPt + EPSILON_PT
     || holdsClippedTable(first)
-    || (firstSource.cantSplit === true && result.nextCursor !== null
-      && result.nextCursor.rowIndex === inputRowIndexOf(source, first.logicalRowIndex));
+    || (result.nextCursor !== null
+      && result.nextCursor.rowIndex === inputRowIndexOf(source, first.logicalRowIndex)
+      && (firstSource.cantSplit === true
+        || leadingCantSplitRowContinues(source, firstSource, result.nextCursor)));
   // A fragment that refers to footnotes is unmeasured and decided as before.
   return short && footnoteIdsInRetainedSlice(fragment).length === 0;
-}
-
-/** A cantSplit row that `word-over-page-cant-split-clip` fragments: an exact
- * row is one fragment in every mode and is decided with the exact rows. */
-function cantSplitRowContinues(row: TableRowLayoutInput | undefined): boolean {
-  return row?.cantSplit === true && row.heightRule !== 'exact';
 }
 
 /** Whether the row can be fragmented unit by unit: a cell of its own starts
  * with a unit (a paragraph line or a nested table) that a cell cursor can
  * pass, and so does every row of every table nested in it. A row without
  * cells, or whose cells own no flow or only continue a vertical merge, has
- * none. */
-function rowHasSelectableUnit(source: RetainedTableAcquisition, row: TableRowLayoutInput): boolean {
-  return row.cells.some((cell) => cell.verticalMerge !== 'continue'
+ * none. Decided once for each row input, so a chain of nested rows is
+ * scanned once however many of its levels ask; `chargeScan` counts the rows
+ * decided. */
+export function tableRowHasSelectableUnits(
+  source: Pick<RetainedTableAcquisition, 'nestedById'>,
+  row: TableRowLayoutInput,
+  chargeScan?: (units: number) => void,
+): boolean {
+  const known = rowsWithSelectableUnits.get(row);
+  if (known !== undefined) return known;
+  chargeScan?.(1);
+  const result = row.cells.some((cell) => cell.verticalMerge !== 'continue'
     && nextFlowBlockAt(cell, emptyCellCursor()) !== undefined)
     && row.cells.every((cell) => cell.blocks.every((block) => {
       const nested = source.nestedById[block.layout.id];
-      return !nested || nested.input.rows.every((nestedRow) => rowHasSelectableUnit(nested, nestedRow));
+      return !nested
+        || nested.input.rows.every((nestedRow) => tableRowHasSelectableUnits(nested, nestedRow, chargeScan));
     }));
+  rowsWithSelectableUnits.set(row, result);
+  return result;
+}
+const rowsWithSelectableUnits = new WeakMap<TableRowLayoutInput, boolean>();
+
+/** Whether the first unit of `row`, which `next` continues, is a cantSplit
+ * row of a table nested at the start of one of its cells, at any depth, that
+ * the fragment left unfinished: the unit is that whole row (measured for
+ * nested rows), and the band below the header rows did not hold it. */
+function leadingCantSplitRowContinues(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  next: TableFragmentCursor,
+): boolean {
+  return row.cells.some((cell, index) => {
+    const cursor = next.cells[index];
+    const leading = nextFlowBlockAt(cell, emptyCellCursor());
+    const nested = leading && source.nestedById[leading.layout.id];
+    if (!cursor || !nested || cursor.nestedCursor === null
+      || cell.blocks[cursor.blockIndex] !== leading || cursor.nestedCursor.rowIndex !== 0) return false;
+    const nestedRow = nested.input.rows[0];
+    return nestedRow !== undefined && nestedRow.heightRule !== 'exact'
+      && (nestedRow.cantSplit === true || leadingCantSplitRowContinues(nested, nestedRow, cursor.nestedCursor));
+  });
 }
 
 /** Whether a table nested in the row, at any depth, is clipped. */
@@ -3227,6 +3262,8 @@ function takeTableFragmentPass(
   hints: ReadonlyMap<number, FragmentPositionHint>,
 ): FragmentPass {
   const selected: SelectedRow[] = [];
+  /** The cantSplit row this pass hands to the row selection. */
+  let splitCantSplitRowIndex = -1;
   const admissionRows: TableRowLayoutInput[] = [];
   const spacedAdmissionTracks = source.input.rows[0]?.spacingGeometry
     ? tablePrefixTracks(source.input, context.services) : null;
@@ -3479,7 +3516,7 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
-        hasSelectableUnit: rowHasSelectableUnit(source, row),
+        hasSelectableUnit: () => tableRowHasSelectableUnits(source, row, context.chargeSourceScan),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,
         freshPageHeightPt: context.freshPageHeightPt,
@@ -3491,6 +3528,7 @@ function takeTableFragmentPass(
       // tall as the band) are unmeasured: the row keeps the clip, and the
       // header rows are decided as before (headersCrowdOutSource).
       const placesWhole = overBand === 'whole' && availablePt > EPSILON_PT;
+      if (overBand === 'continue') splitCantSplitRowIndex = rowIndex;
       if (overBand === 'clip' || overBand === 'whole') {
         selected.push(placesWhole
           ? {
@@ -3637,6 +3675,9 @@ function takeTableFragmentPass(
         .slice(baseRegistryLength);
       selected.push({
         ...partial.selected,
+        ...(row.cantSplit && context.overBandCantSplitRow === 'continue'
+          && (splitCantSplitRowIndex === rowIndex || !canTakeWhole)
+          ? { splitsCantSplitRow: true as const } : {}),
         ...(ownedResolved.length
           ? { resolvedFloatingTables: Object.freeze(ownedResolved) }
           : {}),

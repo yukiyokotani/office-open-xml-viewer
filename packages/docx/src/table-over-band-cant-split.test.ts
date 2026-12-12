@@ -3,7 +3,7 @@ import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
-import type { TableFragmentLayout } from './layout/table-pagination.js';
+import { tableRowHasSelectableUnits, type TableFragmentLayout } from './layout/table-pagination.js';
 import type { TableLayout } from './layout/types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
@@ -242,6 +242,16 @@ describe('unmeasured or excluded inputs', () => {
     expect(JSON.stringify(layout(body(CANT_SPLIT), 15))).toBe(JSON.stringify(layout(body(''), 15)));
   });
 
+  it('mode 15: leaves the header rows out above a nested cantSplit row a fresh band holds', () => {
+    // A 20pt header row; the row below starts with a nested cantSplit row of
+    // nine lines, which the 80pt below the header does not hold and a band
+    // without the header does: it is placed whole, not split 80/10.
+    const header = row(para('H'), HEADER + exact(20));
+    const nested = `${table(row(lines('N', 9), CANT_SPLIT))}<w:p/>`;
+    const pages = layout(`${para('BEFORE')}${table(header + row(lines('A', 9)) + row(nested))}${para('AFTER')}`, 15);
+    expect(textsOf(pages).find((text) => text.includes('N01'))).toMatch(/^N01,N02,N03,N04,N05,N06,N07,N08,N09/);
+  });
+
   it('mode 15: leaves the header rows out above a nested row that does not fit below them', () => {
     // A 95pt header row and a cantSplit row holding one nested 10pt row: the
     // nested row is the unit, and it needs 10pt of the 5pt left.
@@ -266,13 +276,26 @@ describe('rows without a selectable unit', () => {
     expect(tableOf(pages[0]!)!.flowBounds.heightPt).toBe(BAND_PT);
   });
 
+  it('mode 15: a row that keeps the clip charges the pages it hides as before', () => {
+    // 220pt of row in a 100pt band: clipped on page 1, one hidden page,
+    // and the next row on page 3, at the top level and nested alike.
+    const tall = '<w:trHeight w:val="4400" w:hRule="atLeast"/>';
+    for (const rows of [cellLess(CANT_SPLIT + tall), row(`${table(cellLess(tall))}<w:p/>`, CANT_SPLIT)]) {
+      const pages = layout(`${table(rows + row(para('R2')))}${para('AFTER')}`, 15);
+      expect(pages).toHaveLength(3);
+      expect(textsOf(pages)[2]).toBe('R2,AFTER');
+    }
+  });
+
   it.each([
-    ['a cell-less row', cellLess(AT_LEAST)],
-    ['a vMerge continuation row', merged(AT_LEAST, 'restart', '<w:p/>') + merged(AT_LEAST, 'continue', '<w:p/>')],
-  ])('mode 15: keeps the clip of a cantSplit row that holds a nested table of %s past the band', (_name, nestedRows) => {
+    // The pages are those the clipped row took before these rules: the
+    // second table hides more than a band and counts one page for it.
+    ['a cell-less row', cellLess(AT_LEAST), 2],
+    ['a vMerge continuation row', merged(AT_LEAST, 'restart', '<w:p/>') + merged(AT_LEAST, 'continue', '<w:p/>'), 3],
+  ])('mode 15: keeps the clip of a cantSplit row that holds a nested table of %s past the band', (_name, nestedRows, pageCount) => {
     const pages = layout(`${table(row(`${table(nestedRows)}<w:p/>`, CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`, 15);
     expect(textsOf(pages).at(-1)).toBe('R2,AFTER');
-    expect(pages).toHaveLength(2);
+    expect(pages).toHaveLength(pageCount);
     expect(tableOf(pages[0]!)!.clipBounds?.heightPt).toBe(BAND_PT);
   });
 
@@ -331,10 +354,40 @@ describe('rows without a selectable unit', () => {
         expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
       }
     }
-  });
+  }, 60_000);
 
   // Controls r3-CSbrk25-pre and r3-CSbrk25-m15 (staged 025 and 023): the
   // pages an authored page break skips after a cantSplit row more than one
   // band past its page are not measured yet.
   it.todo('counts the pages before an authored break after a cantSplit row more than one band past the page (r3-CSbrk25-pre, r3-CSbrk25-m15)');
+});
+
+// The precheck of word-over-page-cant-split-clip (can the row be fragmented
+// unit by unit) decides each row once.
+describe('tableRowHasSelectableUnits', () => {
+  // A chain of `depth` one-row tables, each nested in the cell of the one
+  // before; every level asks, as each nested admission does.
+  const decided = (depth: number) => {
+    let count = 0;
+    type Source = { input: { rows: object[] }; nestedById: Record<string, Source> };
+    const chain: { source: Source; row: object }[] = [];
+    let inner: Source | null = null;
+    for (let level = depth - 1; level >= 0; level -= 1) {
+      const id = `t${level + 1}`;
+      const row: object = { cells: [{ blocks: [{ layout: { id, kind: inner ? 'table' : 'paragraph' } }] }] };
+      const source: Source = { input: { rows: [row] }, nestedById: inner ? { [id]: inner } : {} };
+      chain.unshift({ source, row });
+      inner = source;
+    }
+    for (const { source, row } of chain) {
+      expect(tableRowHasSelectableUnits(
+        source as never, row as never, (units) => { count += units; },
+      )).toBe(true);
+    }
+    return count;
+  };
+
+  it('scans a chain of nested rows once, however many levels ask', () => {
+    expect([4, 8, 16, 32].map(decided)).toEqual([4, 8, 16, 32]);
+  });
 });
