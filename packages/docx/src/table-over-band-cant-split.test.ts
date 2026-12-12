@@ -14,15 +14,16 @@ import { initSync, parse_docx } from './wasm/docx_parser.js';
 // past the band end, and what the page does not show is on no page.
 
 // Counts the over-band cantSplit admissions, one for each selection pass
-// that reaches such a row.
-const admissions = vi.hoisted(() => ({ count: 0 }));
+// that reaches such a row. `clips`: every such row keeps the band-end clip
+// it had before word-over-page-cant-split-clip decided by mode.
+const admissions = vi.hoisted(() => ({ count: 0, clips: false }));
 vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./layout/table-compatibility.js')>();
   return {
     ...actual,
     wordOverPageCantSplitRow: (...args: Parameters<typeof actual.wordOverPageCantSplitRow>) => {
       admissions.count += 1;
-      return actual.wordOverPageCantSplitRow(...args);
+      return actual.wordOverPageCantSplitRow(admissions.clips ? { ...args[0], policy: undefined } : args[0]);
     },
   };
 });
@@ -496,13 +497,15 @@ describe('header rows of nested tables', () => {
   const HEADER = '<w:tblHeader/>';
   const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
 
-  it('mode 15: header rows repeated at two nesting levels all repeat, as before the rule', () => {
+  it.each([7, 9])('mode 15: header rows repeated at two nesting levels all repeat above a %i-line cantSplit row, as before the rule', (count) => {
     // Page 1 holds OH, NH and six lines. On page 2 the nested cantSplit row
-    // of seven lines fits below either header row, not below both: both
-    // repeat, and the row is fragmented below them.
-    const nested = table(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6)) + row(lines('N', 7), CANT_SPLIT));
+    // fits a band without the header rows (seven lines fit below either
+    // one, nine below neither), not the 60pt below both: both repeat, and
+    // the row keeps the band-end clip, on that page only.
+    const nested = table(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6)) + row(lines('N', count), CANT_SPLIT));
     const pages = layout(`${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`))}${para('AFTER')}`, 15);
-    expect(textsOf(pages)[1]).toMatch(/^OH,NH,N01/);
+    expect(textsOf(pages)[1]).toBe(`OH,NH,${range('N', 1, count)}`);
+    expect(textsOf(pages).filter((text) => text.includes('N0'))).toHaveLength(1);
   });
 
   it('mode 15: keeps header rows beside a table whose unit is left out', () => {
@@ -533,6 +536,35 @@ describe('header rows of nested tables', () => {
   // Control r3-HHside-m15 (staged 033): which header rows Word keeps, and
   // where the cantSplit row goes, with header rows repeated side by side.
   it.todo('keeps the header rows Word keeps when tables side by side repeat them (r3-HHside-m15)');
+
+  it('mode 15: a cantSplit row a band without header rows holds keeps the clip below two repeating tables', () => {
+    // Deterministic pseudo-random header heights and row lengths
+    // (mulberry32): page 1 is filled by both header rows and the lines; the
+    // nested cantSplit row starts page 2 below both. Whatever it needs, up
+    // to the band, the layout is the one with the band-end clip.
+    let seed = 0x2608b;
+    const random = () => {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let index = 0; index < 60; index += 1) {
+      const outer = 10 * (1 + Math.floor(random() * 3));
+      const inner = 10 * (1 + Math.floor(random() * 3));
+      const count = 1 + Math.floor(random() * 10);
+      const nested = table(row(para('NH'), HEADER + exact(inner)) + row(lines('A', (BAND_PT - outer - inner) / 10))
+        + row(lines('N', count), CANT_SPLIT) + row(para('N2')));
+      const body = `${table(row(para('OH'), HEADER + exact(outer)) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`;
+      const byMode = JSON.stringify(layout(body, 15));
+      admissions.clips = true;
+      try {
+        expect(byMode, `case ${index}: ${outer}/${inner}/${count}`).toBe(JSON.stringify(layout(body, 15)));
+      } finally {
+        admissions.clips = false;
+      }
+    }
+  }, 60_000);
 
   // Controls r3-HH2-m15 and r3-HH2-pre (staged 031 and 032): which header
   // rows Word keeps when two nesting levels repeat them and the next unit

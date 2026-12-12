@@ -180,6 +180,11 @@ export interface TableFragmentContext {
    * charging the band; what the page does not show is on no page. Absent
    * (every other table context, unmeasured): clipped at the band end. */
   readonly overBandCantSplitRow?: 'continue' | 'whole';
+  /** Set by nestedTableFragmentContext: the repeated header rows of the
+   * tables this one is nested in that its fresh band lies below, so the
+   * band a page without any of them would offer is known
+   * (WORD_OVER_PAGE_CANT_SPLIT_CLIP). Absent: none. */
+  readonly ancestorHeaderRowsPt?: number;
   /** Set by takeTableFragment for the tables nested in a table that decides
    * WORD_REPEATED_HEADER_ROW_ADMISSION (`repeatedHeaderRowAdmission:
    * 'next-unit'`): the outermost table decides once, so no nested table
@@ -566,6 +571,9 @@ function nestedTableFragmentContext(
    * measured for a parent row that starts here and is not exact): the nested
    * row then keeps the band-end clip. */
   parentRowCanBeWhole = true,
+  /** The repeated header rows of the parent table above this fragment on a
+   * fresh band. */
+  parentHeaderRowsPt = 0,
 ): TableFragmentContext {
   let cells = parentCells.get(source);
   if (!cells) {
@@ -603,6 +611,8 @@ function nestedTableFragmentContext(
   return Object.freeze({
     ...inherited,
     ...(context.clipsNestedOverBandTrack ? { clipsOverBandTrack: true as const } : {}),
+    ...(parentHeaderRowsPt > EPSILON_PT
+      ? { ancestorHeaderRowsPt: (context.ancestorHeaderRowsPt ?? 0) + parentHeaderRowsPt } : {}),
     ...(inherited.overBandCantSplitRow === 'whole' && !parentRowCanBeWhole
       ? { overBandCantSplitRow: undefined } : {}),
     // A nested selection that cannot advance tells the row that holds it,
@@ -1996,6 +2006,8 @@ function selectCell(
   recoveryContainmentLimitPt?: number,
   /** nestedTableFragmentContext. */
   parentRowCanBeWhole = true,
+  /** nestedTableFragmentContext. */
+  parentHeaderRowsPt = 0,
 ): SelectedCell {
   const containmentLimitPt = recoveryContainmentLimitPt ?? Number.POSITIVE_INFINITY;
   const retainsFirstUnit = !canGainPageSpace && (
@@ -2108,6 +2120,7 @@ function selectCell(
           nestedTableFragmentContext(
             source, cell, context, remainingPt, freshAvailableContentHeightPt, sourceBlock,
             parentRowCanBeWhole,
+            parentHeaderRowsPt,
           ),
         );
       nestedTakes.set(sourceBlock, {
@@ -2259,6 +2272,7 @@ function partialRow(
     nestedTakes,
     recoveryContainmentLimitPt,
     canBeWhole,
+    Math.max(0, context.freshPageHeightPt - freshAvailableHeightPt),
   ));
   const cellMadeProgress = (cell: SelectedCell, index: number) => (
     cell.next.blockIndex !== cellCursors[index]?.blockIndex
@@ -3566,7 +3580,8 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
-        fitsBandWithoutHeaderRows: wholeHeightPt <= context.freshPageHeightPt + EPSILON_PT,
+        fitsBandWithoutHeaderRows: wholeHeightPt
+          <= context.freshPageHeightPt + (context.ancestorHeaderRowsPt ?? 0) + EPSILON_PT,
         hasSelectableUnit: () => tableRowHasSelectableUnits(source, row, context.chargeSourceScan),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,
