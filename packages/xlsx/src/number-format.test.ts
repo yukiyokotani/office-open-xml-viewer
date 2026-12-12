@@ -266,24 +266,29 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     const cell = numCell(123456789);
     const colored = formatCellValueWithColor(cell, styles('[Red]General'));
     expect(fitGeneralNumber(cell, colored, chars(5))).toMatchObject({ text: '1E+08', color: '#FF0000' });
-    for (const format of [builtinStyles(49), styles('"literal"')]) {
-      expect(formatCellValueWithColor(cell, format).textOnly).toBe(true);
-    }
+    expect(formatCellValueWithColor(cell, styles('"literal"')).textOnly).toBe(true);
   });
-  it('uses General for numbers under an explicit text override and keeps strings intact', () => {
-    const override = { numFmtId: 49, formatCode: '@' };
-    expect(cellDisplayTexts(numCell(12345.678), styles('0.00'), override)).toContain('12346');
+  it('uses the same General forms for explicit and implied @ in styles and overrides', () => {
+    const cell = numCell(12345.678);
+    const forms = cellDisplayTexts(cell, builtinStyles(0));
     const text: Cell = { row: 1, col: 1, value: { type: 'text', text: '00123' }, styleIndex: 0 };
-    expect(formatCellValue(text, styles('@'))).toBe('00123');
+    for (const formatCode of [null, '@']) {
+      const override = { numFmtId: 49, formatCode };
+      expect(cellDisplayTexts(cell, styles('0.00'), override)).toEqual(forms);
+      expect(formatCellValue(text, styles(';;;"hidden"'), override)).toBe('00123');
+      expect(cellDisplayTexts(cell, formatCode ? styles(formatCode) : builtinStyles(49))).toEqual(forms);
+    }
+    expect(cellDisplayTexts(cell, builtinStyles(49), { numFmtId: 49, formatCode: '0.00' })).toEqual(['12345.68']);
   });
-  it('scales only commas following the General token in the selected cell section', () => {
-    expect(fmt(12345.678, 'General,')).toBe('12.345678');
-    expect(fmt(12345.678, 'General," k"')).toBe('12.345678 k');
+  it('ignores unsupported separators after General without changing values or Find candidates', () => {
+    expect(fmt(12345.678, 'General,')).toBe('12345.678');
+    expect(fmt(12345.678, 'General," k"')).toBe('12345.678 k');
+    expect(fmt(12345.678, '0,')).toBe('12');
     expect(fmt(12, 'General","')).toBe('12,');
     expect(fmt(12, 'General\\,')).toBe('12,');
     expect(cellDisplayTexts(numCell(-12345678), styles('0;("General,"gEnErAl,," M")')))
-      .toContain('(General,12.3 M)');
-    expect(fmt(125, 'General,%')).toBe('12.5%');
+      .toEqual(cellDisplayTexts(numCell(-12345678), styles('0;("General,"gEnErAl" M")')));
+    expect(fmt(125, 'General,%')).toBe('12500%');
   });
   it('lists every General form a cell can display, for find', () => {
     const forms = cellDisplayTexts(numCell(Math.PI), styles('General'));

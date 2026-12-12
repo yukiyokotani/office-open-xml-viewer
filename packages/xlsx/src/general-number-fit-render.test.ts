@@ -10,7 +10,7 @@ function paint(opts: {
   indent?: number; alignH?: 'left' | 'center' | 'distributed'; rtl?: boolean;
   hashWidth?: number; verticalMerge?: boolean; onIcon?: () => void;
   onPaint?: (text: string, font: string, x: number) => void;
-  icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
+  numFmtId?: number; icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
   onTextRun?: (run: XlsxTextRunInfo) => void;
   onHash?: (x: number, font: string, clipRight: number) => void;
   superscript?: boolean; subscript?: boolean; centerAcross?: boolean;
@@ -41,7 +41,7 @@ function paint(opts: {
     fonts: [{ name: 'Arial', size: 11, vertAlign: opts.superscript ? 'superscript' : opts.subscript ? 'subscript' : undefined, bold: false, italic: false, underline: false, strike: false, color: null }],
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
-      fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : 0, wrapText: opts.wrap === true,
+      fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : opts.numFmtId ?? 0, wrapText: opts.wrap === true,
       shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
@@ -129,18 +129,24 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect(icons).toBe(1);
   });
 
-  it.each([
-    ['@', '12346'],
-    ['General,', '12.346'],
-    ['General," k"', '12.3 k'],
-  ])('fits a numeric cell with %s to the 42px before its anchor', (formatCode, expected) => {
-    const opts = { value: 12345.678, formatCode, anchorOffscreen: false, single: true };
-    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain(expected);
-    expect(hashes(paint({ ...opts, charWidth: 1 }))).toEqual(['#']);
+  it.each([{ formatCode: '@' }, { numFmtId: 49 }, { formatCode: 'General,' }])(
+    'fits numeric %j up to the last pixel and preserves stored text', format => {
+      const opts = { ...format, value: 12345.678, anchorOffscreen: false, single: true };
+      expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('12346');
+      expect(paint({ ...opts, charWidth: 38 / 8 })).toContain('12346');
+      expect(hashes(paint({ ...opts, charWidth: 37 / 8 }))).toHaveLength(1);
+      expect(paint({ ...opts, charWidth: 37 / 8, value: '00123.678' })).toContain('00123.678');
+    },
+  );
+
+  it.each(both)('fits the signed built-in text fallback in a merge (offscreen: %s)', anchorOffscreen => {
+    const opts = { value: -12345.678, numFmtId: 49, anchorOffscreen, verticalMerge: true };
+    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('-12346');
+    expect(hashes(paint({ ...opts, charWidth: 44 / 8 }))).toHaveLength(1);
   });
 
-  it('keeps the most precise complete General suffix that fits before the right anchor', () => {
-    const opts = { value: 12.345678, formatCode: 'General" k"', anchorOffscreen: false, single: true };
+  it.each(['General" k"', 'General," k"'])('fits the complete suffix of %s before the right anchor', formatCode => {
+    const opts = { value: 12.345678, formatCode, anchorOffscreen: false, single: true };
     // Six 7px advances fit exactly before the 3px right inset.
     expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('12.3 k');
     expect(paint({ ...opts, charWidth: 44 / 8 })).toContain('12 k');

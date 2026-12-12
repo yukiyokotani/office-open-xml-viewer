@@ -46,7 +46,7 @@ export interface FormattedCell {
   color?: string;
   /** Paint '#' across the available cell width, rather than a literal hash. */
   fill?: boolean;
-  /** A numeric source displayed as text or a literal-only section. */
+  /** A literal-only section with no numeric placeholders. */
   textOnly?: boolean;
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
@@ -277,6 +277,9 @@ const BUILTIN_NUMERIC_FMT: Record<number, string> = {
   39: '#,##0.00;(#,##0.00)',
   40: '#,##0.00;[Red](#,##0.00)',
   48: '##0.0E+0',
+  // Like an explicit @, this has no numeric section. Numbers fall back
+  // to width-dependent General, while stored strings pass through.
+  49: '@',
 };
 
 // ECMA-376 Part 1 §18.8.30 ("General" format, Numbers) specifies the General
@@ -433,7 +436,6 @@ function generalNumberWithDecimal(
   const value = decimalDigits(Math.abs(num));
   // Shift decimal digits to avoid overflow or underflow from scaling.
   if (affixes?.percent) value.exp += 2;
-  if (affixes?.scalingCommas) value.exp -= 3 * affixes.scalingCommas;
   let previous: string | null = null;
   for (let budget = GENERAL_MAX_CHARS; budget >= 1; budget--) {
     const body = generalForBudget(value, budget);
@@ -522,11 +524,6 @@ function applyFormat(
   // §18.8.30 implies a built-in code when no numFmt is authored. An explicit
   // code (including a differential format layered by §18.8.15) takes precedence
   // over that fallback, even when its numFmtId also names a built-in format.
-  // An authored @ has no numeric section. Let selectFormatSection return
-  // null so numbers use the same width-dependent General fallback as usual.
-  if (!formatCode && numFmtId === 49) {
-    return { textOnly: true, text: String(num).replace('.', numberFormatSymbols(undefined, regionalFormat).decimal) };
-  }
   if (formatCode) return applyFormatCode(num, formatCode, date1904, divisors, locales, regionalFormat);
   const builtinFmt = BUILTIN_DATE_FMT[numFmtId];
   if (builtinFmt) return dateFormattedCell(formatExcelDateTime(num, builtinFmt, date1904, regionalFormat), num, date1904);
