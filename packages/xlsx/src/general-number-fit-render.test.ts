@@ -7,23 +7,28 @@ import type { Styles, Worksheet } from './types.js';
  *  with the merge still visible (issue #2179). */
 function paint(opts: {
   value: number; anchorOffscreen: boolean; charWidth: number;
-  icon?: boolean; wrap?: boolean; formatCode?: string;
+  icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
+  onHash?: (x: number, font: string) => void; superscript?: boolean; centerAcross?: boolean;
 }): string[] {
   const texts: string[] = [];
   const noop = () => {};
   const ctx = new Proxy({
     canvas: { width: 600, height: 300 },
-    measureText: (text: string) => ({ width: text.length * 7 }),
-    fillText: (text: string) => texts.push(text),
+    measureText: (text: string) => ({ width: text.length * (opts.superscript && parseFloat(ctx.font.match(/[\d.]+(?=px)/u)?.[0] ?? '15') < 12 ? 4 : 7) }),
+    fillText: (text: string, x: number) => {
+      if (/^#+$/u.test(text)) opts.onHash?.(x, ctx.font);
+      texts.push(text);
+    },
   } as Record<string | symbol, unknown>, {
     get: (target, key) => key in target ? target[key] : noop,
     set: (target, key, value) => { target[key] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
   const styles: Styles = {
-    fonts: [{ name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null }],
+    fonts: [{ name: 'Arial', size: 11, vertAlign: opts.superscript ? 'superscript' : undefined, bold: false, italic: false, underline: false, strike: false, color: null }],
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
       fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : 0, wrapText: opts.wrap === true,
+      shrinkToFit: opts.shrink, alignH: opts.centerAcross ? 'centerContinuous' : undefined,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
   };
@@ -35,7 +40,7 @@ function paint(opts: {
     ] }],
     colWidths: { 1: w, 2: w, 3: w }, rowHeights: {},
     defaultColWidth: w, defaultRowHeight: 15,
-    mergeCells: [{ top: 1, left: 1, bottom: 1, right: 3 }],
+    mergeCells: opts.centerAcross ? [] : [{ top: 1, left: 1, bottom: 1, right: 3 }],
     freezeRows: 0, freezeCols: 0, images: [], charts: [],
     conditionalFormats: opts.icon ? [{
       sqref: [{ top: 0, left: 0, bottom: 10, right: 10 }],
@@ -74,16 +79,58 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect((iconed ?? '').length).toBeLessThan((plain ?? '').length);
   });
 
-  it.each(both)('keeps the shortest form instead of a "#" fill (anchor offscreen: %s)', (anchorOffscreen) => {
+  it.each(both)('fills with hashes when no General form fits (anchor offscreen: %s)', (anchorOffscreen) => {
     const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1 });
-    expect(hashes(texts)).toHaveLength(0);
-    expect(texts).toContain('1E+08');
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts).not.toContain('1E+08');
   });
 
-  it.each(both)('leaves an explicit format unchanged when too wide (anchor offscreen: %s)', (anchorOffscreen) => {
+  it.each(both)('marks overflow instead of clipping leading digits of an explicit format (anchor offscreen: %s)', (anchorOffscreen) => {
     const texts = paint({ value: 123456.789, anchorOffscreen, charWidth: 1, formatCode: '0.000' });
-    expect(hashes(texts)).toHaveLength(0);
-    expect(texts).toContain('123456.789');
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts).not.toContain('123456.789');
+  });
+
+  it.each(both)('keeps a fitting signed decimal and marks a wider one (anchor offscreen: %s)', (anchorOffscreen) => {
+    const opts = { anchorOffscreen, charWidth: 2, formatCode: '0.0' };
+    expect(paint({ ...opts, value: -12.3 })).toContain('-12.3');
+    expect(hashes(paint({ ...opts, value: -12345.6 }))).toHaveLength(1);
+  });
+
+  it('preserves the sign and precision of a number that can use the opposite margin', () => {
+    // Three 16px columns, six 7px characters plus a 3px inset.
+    const opts = { anchorOffscreen: false, charWidth: 2, formatCode: '0.0' };
+    expect(paint({ ...opts, value: -123.4 })).toContain('-123.4');
+  });
+
+  it('keeps the overflow marker out of the conditional icon', () => {
+    const xs: number[] = [];
+    for (const icon of [false, true]) {
+      paint({ value: 12345678, anchorOffscreen: false, charWidth: 2, icon, formatCode: '0.0', onHash: x => xs.push(x) });
+    }
+    expect(xs).toHaveLength(2);
+    expect(xs[1]).toBeGreaterThan(xs[0]!);
+  });
+
+  it('uses the whole center-across-selection span for the marker', () => {
+    const texts = paint({ value: 123456789, anchorOffscreen: false, charWidth: 2, formatCode: '0.0', centerAcross: true });
+    expect(hashes(texts)).toEqual(['######']);
+  });
+
+  it('leaves shrink-to-fit to the painter and measures superscripts at the drawn size', () => {
+    const opts = { value: 12345.6, anchorOffscreen: false, charWidth: 2, formatCode: '0.0' };
+    expect(paint({ ...opts, shrink: true })).toContain('12345.6');
+    expect(paint({ ...opts, superscript: true })).toContain('12345.6');
+  });
+
+  it('uses the same superscript face for overflow markers after scrolling', () => {
+    const fonts: string[] = [];
+    for (const anchorOffscreen of both) {
+      paint({ anchorOffscreen, charWidth: 1, formatCode: '0.0', value: 123456789,
+        superscript: true, onHash: (_, font) => fonts.push(font) });
+    }
+    expect(fonts).toHaveLength(2);
+    expect(fonts[0]).toBe(fonts[1]);
   });
 
   it.each(both)('leaves a wrapped cell to the wrap painter (anchor offscreen: %s)', (anchorOffscreen) => {
