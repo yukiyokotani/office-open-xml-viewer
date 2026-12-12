@@ -38,7 +38,7 @@
 // code page is the playback system's locale), JOHAB (no decoder available),
 // bytes undefined in the selected code page, and malformed records.
 
-import { fontDrawsText } from '../fonts/route-sentinels.js';
+import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
 import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
@@ -441,29 +441,24 @@ export function symbolCodeCoverage(
   families?: ReadonlyMap<string, string>,
 ): (code: number) => boolean {
   const known = new Map<number, boolean>();
+  let probe: ((text: string) => boolean) | undefined;
+  function createProbe() {
+    const family = scopeServedFontFamilies(quoteCssFontFamily(face), families);
+    const draws = createFontDrawsTextProbe(ctx, `${styleWeight}${PROBE_EM}px ${family}`);
+    return (text: string) => draws(text) ?? compareMissingFace(ctx, family, styleWeight, text);
+  }
   return (code) => {
     let covered = known.get(code);
     if (covered === undefined) {
-      covered = hostFaceCovers(ctx, face, styleWeight, String.fromCharCode(0xf000 + code), families);
+      probe ??= createProbe();
+      covered = probe(String.fromCharCode(0xf000 + code));
       known.set(code, covered);
     }
     return covered;
   };
 }
 
-/** Probe the selected face alone: its missing glyph can differ from the
- *  fallback's, and a real glyph can share a missing glyph's metrics. */
-function hostFaceCovers(
-  ctx: AnyCtx,
-  face: string,
-  styleWeight: string,
-  text: string,
-  families?: ReadonlyMap<string, string>,
-): boolean {
-  const family = scopeServedFontFamilies(quoteCssFontFamily(face), families);
-  const draws = fontDrawsText(ctx, `${styleWeight}${PROBE_EM}px ${family}`, text);
-  if (draws !== undefined) return draws;
-
+function compareMissingFace(ctx: AnyCtx, family: string, styleWeight: string, text: string): boolean {
   // Without a conclusive route, retain the original same-code comparison
   // against a deliberately absent family.
   const geometry = (prefix: string) => {

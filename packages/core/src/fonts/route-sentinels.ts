@@ -287,32 +287,37 @@ export function fontDrawsText(
   font: string,
   text: string,
 ): boolean | undefined {
-  return withProbeTextState(context, () => fontDrawsTextProbe(context, font, text));
+  return createFontDrawsTextProbe(context, font)(text);
 }
 
-function fontDrawsTextProbe(
+/** Reuse only within one synchronous record, while the loaded faces are
+ *  fixed. Sentinel availability is shared, but each text needs its own
+ *  control because the sentinels may not cover that character. */
+export function createFontDrawsTextProbe(
   context: CanvasFontBoxProbeContext,
   font: string,
-  text: string,
-): boolean | undefined {
-  if (!text) return true;
+): (text: string) => boolean | undefined {
   const split = /^(.*?)\d*\.?\d+px\s+(.+)$/su.exec(font);
-  if (!split) return undefined;
-  const previous = context.font;
-  try {
-    if (!sentinelsWork(context)) return undefined;
-    const prefix = `${split[1]}${DRAWN_PROBE_PX}px `;
-    const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
-    if (sameDrawn(drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text))) {
-      return undefined;
-    }
-    return sameDrawn(drawnGeometry(context, `${prefix}${split[2]}, ${a}`, text),
-      drawnGeometry(context, `${prefix}${split[2]}, ${b}`, text));
-  } catch {
-    return undefined;
-  } finally {
-    context.font = previous;
-  }
+  if (!split) return (text) => text ? undefined : true;
+  const prefix = `${split[1]}${DRAWN_PROBE_PX}px `;
+  const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
+  let available: boolean | undefined;
+  return (text) => {
+    if (!text) return true;
+    available ??= sentinelsWork(context);
+    if (!available) return undefined;
+    return withProbeTextState(context, () => {
+      try {
+        if (sameDrawn(drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text))) {
+          return undefined;
+        }
+        return sameDrawn(drawnGeometry(context, `${prefix}${split[2]}, ${a}`, text),
+          drawnGeometry(context, `${prefix}${split[2]}, ${b}`, text));
+      } catch {
+        return undefined;
+      }
+    });
+  };
 }
 
 /** The face of a family list that draws a text, as one family. */

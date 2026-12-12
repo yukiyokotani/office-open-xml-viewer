@@ -116,10 +116,9 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
       probed = true;
       for (const probe of WMF_PROBE_TEXTS) if (!visit(probe)) return false;
     }
-    // A SYMBOL_CHARSET face either draws its font codes itself or, for a
-    // face with a published repertoire, converts the codes it does not draw,
-    // as the host decides at paint time (wmf-text.ts `hostFaceCovers`, which
-    // measures each font-coded character): both decodings, and that probe.
+    // WMF symbolCodeCoverage decides at paint time whether the face draws
+    // every code. Otherwise the whole record can convert if every code maps.
+    // Include both decodings and the sentinel validation text.
     const symbol = font.charset === SYMBOL_CHARSET;
     if (symbol && !visit(SENTINEL_PROBE_TEXT)) return false;
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
