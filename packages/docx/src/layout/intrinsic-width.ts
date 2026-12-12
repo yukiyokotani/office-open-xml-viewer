@@ -852,7 +852,6 @@ export function measureParagraphIntrinsicWidths(
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
-    lineGridPitchPt: context.lineGrid.pitchPt,
     characterGridActive: context.characterGrid.active,
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,

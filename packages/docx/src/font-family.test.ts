@@ -274,5 +274,8 @@ it('tries UI symbols before unrelated scripts while preserving a CJK face’s ow
 
 it('uses the normalized theme PANOSE when choosing the generic for a mixed-case family', async () => {
   const { classifyDocxFontGeneric } = await import('./layout/text.js');
+  const table = { 'Book Face': '02020600000000000000' };
+  expect(classifyDocxFontGeneric('BOOK FACE', {}, {}, table)).toBe('serif');
+  expect(classifyDocxFontGeneric('Book Face', {}, {}, { ...table, 'BOOK FACE': '020B0600000000000000' })).toBe('sans-serif');
   expect(classifyDocxFontGeneric('Body Face', {}, {}, { 'body face': '02020600000000000000' })).toBe('serif');
 });

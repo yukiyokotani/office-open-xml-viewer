@@ -5,7 +5,7 @@ import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
-import { gridDesignAscentRatio, measuredGridBox, measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
+import { measuredGridBox, measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
 import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
 import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { DocRun, DocxDocumentModel } from './types.js';
@@ -274,19 +274,6 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(measuredGridBox(other, other)).toBeUndefined();
     expect(measuredGridBox(plain, { ...other, nativeRoutePrimaryFamily: undefined })).toBeCloseTo(1.3);
     expect(plain.lineHeightRatio).toBeCloseTo(1.1);
-  });
-
-  it('excludes external leading from the baseline only when it alone overflows a pitch', () => {
-    const plain = measuredMetricForAuthoredClass(MEASURED, false);
-    for (const size of [8, 12, 16]) {
-      expect(gridDesignAscentRatio(plain, size, size)).toBe(0.8);
-      expect(gridDesignAscentRatio(plain, size, size * 1.05)).toBe(0.8);
-      expect(gridDesignAscentRatio(plain, size, size * 1.1)).toBe(0.9);
-      expect(gridDesignAscentRatio(plain, size, size * 0.9)).toBe(0.9);
-    }
-    const projected = measuredMetricForAuthoredClass(MEASURED, true);
-    expect(gridDesignAscentRatio(projected, 10, 11)).toBe(projected.designAscentRatio);
-    expect(gridDesignAscentRatio({ ...plain, nativeRoutePrimaryFamily: undefined }, 10, 10)).toBe(0.9);
   });
 
   it('floors Latin interword space at the measured average width of the face that paints', () => {

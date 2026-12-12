@@ -41,6 +41,7 @@ import type {
   VmlTextPathAcquisitionInput,
 } from './types.js';
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { fontTableFact } from '../line-breaker/font-routes.js';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import type { TextBoxAcquisitionInput } from './textbox-input.js';
@@ -1110,10 +1111,10 @@ export function classifyDocxFontGeneric(
   // fontTable maps are keyed by document face names: read own entries only.
   // §17.8.3.10/14 family and pitch first; §17.8.3.13 PANOSE fills the gap.
   return cssGenericFamily(genericClassFromFontData({
-    familyClass: ownValue(fontFamilyClasses, family),
-    pitch: ownValue(fontFamilyPitches, family),
-    // Theme records use the normalized family key to disambiguate axes.
-    panose: ownValue(fontFamilyPanoses, family) ?? ownValue(fontFamilyPanoses, family.trim().toLowerCase()),
+    familyClass: fontTableFact(fontFamilyClasses, family),
+    pitch: fontTableFact(fontFamilyPitches, family),
+    // Use the same case and conflict handling as the painting stack.
+    panose: fontTableFact(fontFamilyPanoses, family),
   }));
 }
 

@@ -64,7 +64,6 @@ import {
   splitTextForLayout,
 } from './text-runs.js';
 import {
-  gridDesignAscentRatio,
   measuredGridBox,
   indexedFontMetrics,
   selectResourceAverageWidthRatio,
@@ -2319,12 +2318,7 @@ function emitResolvedTextSegment(
     ...(resourceFamilyLineMetric?.lineHeightRatio != null
       ? {
           resolvedResourceVerticalMetric: true as const,
-          resolvedDesignAscentRatio: environment.lineGridActive && environment.lineGridPitchPt
-            && !environment.verticalCJK && !environment.verticalFrameLines && !environment.layoutServices?.text.plainLineBoxes
-            && environment.lineSpacing?.rule !== 'atLeast' && !textBoxLineFloor && !effectiveVertAlign && !ruby
-            && (useFeEastAsianMetric || resolvedScript === 'eastAsia')
-            ? gridDesignAscentRatio(resourceFamilyLineMetric, cs ? csFontSize : base.fontSize, environment.lineGridPitchPt)
-            : resourceFamilyLineMetric.designAscentRatio,
+          resolvedDesignAscentRatio: resourceFamilyLineMetric.designAscentRatio,
           resolvedDesignDescentRatio: resourceFamilyLineMetric.designDescentRatio,
         }
       : {}),
