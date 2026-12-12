@@ -1504,6 +1504,76 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
+  it.each([
+    ['later paragraphs', linesOf('b', 4), 'b1,b2,b3,b4'],
+    ['later lines', [{ ...paragraph(''), runs: [textRun('a'), { type: 'break', breakType: 'line' }, textRun('b'),
+      { type: 'break', breakType: 'line' }, textRun('c')] }], 'abc'],
+    ['later nested rows', [tableOf(sourceRows(4)), paragraph('')], rowsFrom(0, 3)],
+  ] as const)('keeps %s of a cantSplit row visible below a tall header', (_name, content, expected) => {
+    const header = { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' };
+    const data = { ...row('', true), cells: [{ ...cell(''), content }] };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('p')] }, settings);
+      expect(paintedTexts(pages)).toEqual(['hd', `${expected},p`]);
+    }
+  });
+
+  it('restores later lines even when the cantSplit row still exceeds a full page', () => {
+    const header = { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' };
+    const data = { ...row('', true), cells: [{ ...cell(''), content: linesOf('b', 11) }] };
+    const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('p')] });
+    expect(paintedTexts(pages)).toEqual(['hd', 'b1,b2,b3,b4,b5,b6,b7,b8,b9,b10', 'p']);
+  });
+
+  it('keeps the Word page clip when later nested rows exceed a full page without headers', () => {
+    const data = { ...row('', true), cells: [{ ...cell(''), content: [tableOf(sourceRows(22)), paragraph('')] }] };
+    const pages = narrowPages({ ...noStories, section, body: [tableOf([data]), paragraph('p')] });
+    expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    expect(paintedTexts(pages)).toEqual([rowsFrom(0, 9), '', 'p']);
+  });
+
+  it('retries a partial nested clip even when the outer table fits a story-narrowed band', () => {
+    const header = { ...row('hd', false, true), rowHeight: 60, rowHeightRule: 'exact' };
+    const data = { ...row('', true), cells: [{ ...cell(''), content: linesOf('a', 4) }] };
+    const outer = { ...row(''), cells: [{ ...cell(''), content: [tableOf([data]), paragraph('')] }] };
+    const pages = narrowPages({ ...noStories, section, ...threeLineHeader, body: [tableOf([header, outer]), paragraph('p')] });
+    expect(paintedTexts(pages)).toEqual(['hd', 'a1,a2,a3,a4,p']);
+  });
+
+  it('reclaims a margin above a nested row even when the outer row cannot split', () => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const outer = tableOf([{ ...row('', true), cells: [{ ...cell(''), marginTop: 4, content: [tableOf([inner]), paragraph('')] }] }]);
+    const pages = narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(pages)[0]).toBe('x');
+  });
+
+  it.each([false, true])('reserves the top border inside the cell band (cantSplit %s)', (cantSplit) => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const borders = { ...noBorders, top: { style: 'single', width: 1, color: null } };
+    const outerRow = { ...row('', cantSplit), cells: [{ ...cell(''), content: [tableOf([inner]), paragraph('')] }],
+      ...(cantSplit ? { rowHeight: 20, rowHeightRule: 'exact' } : {}) };
+    const outer = { ...tableOf([outerRow]), cellMarginTop: 3, borders };
+    expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 }))[0]).toBe('x');
+  });
+
+  it.each([4, 5])('keeps nested rows visible when a %spt outer margin exhausts the band', (cellMarginTop) => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const outer = { ...nested([inner, row('y')]), cellMarginTop };
+      expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, settings))).toEqual(['x', 'y', 'p']);
+      const noted = { ...nested([{ ...inner, cells: [footnoted()] }]), cellMarginTop };
+      const pages = narrowPages({ body: [noted, paragraph('p')], footnotes: oneFootnote }, settings);
+      expect(paintedTexts(pages)).toEqual(['r1', 'p']);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+      const placed = bodyTables(pages)[0]![0]!;
+      const block = placed.rows[0]!.cells[0]!.blocks[0]!;
+      const clip = block.layout.clipBounds!;
+      const top = placed.rows[0]!.cells[0]!.flowBounds.yPt + block.offsetPt + clip.yPt;
+      expect(top).toBeCloseTo(76);
+      expect(top + clip.heightPt).toBeLessThanOrEqual(pages[0]!.layers.notes[0]!.flowBounds.yPt);
+    }
+  });
+
   // A blank cell beside visible content is no content that the header rows
   // crowd out: an 80pt header row of two labels repeats above a cantSplit
   // row holding "V" beside an empty rotated cell, or a cell of spaces, with

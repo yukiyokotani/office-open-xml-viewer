@@ -2073,9 +2073,35 @@ function selectCell(
   };
 }
 
+/** Edges of the standalone fragment, including the page-local rules
+ * layoutTable adds to an auto-height track. */
+function standaloneRowInsetsPt(source: RetainedTableAcquisition, row: TableRowLayoutInput): number {
+  const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
+  const spacingPt = Math.max(0, row.cellSpacingPt) * (separated ? 4 : 2)
+    + 2 * (separated?.borderPt ?? 0);
+  // An exact track includes its top rule, but that rule still offsets
+  // content. Measure both edges as for an auto-height fragment.
+  const track: TableRowLayoutInput = { ...row, heightPt: null, heightRule: 'auto' };
+  return spacingPt + (tableRowBoundaryFootprintsPt({ ...source.input, rows: [track] })[0] ?? 0);
+}
+
+/** A nested table can advance even under a zero-height clip. On a fresh
+ * band without repeated headers, release only the vertical margins that
+ * exhaust the space inside the rules (#2505, library policy). Keep the
+ * actual page clip, including beside footnotes. */
+function reclaimCellMargins(row: TableRowLayoutInput, bandPt: number): TableRowLayoutInput {
+  if (bandPt <= 0 || !row.cells.some((cell) => cell.margins.topPt + cell.margins.bottomPt >= bandPt)) return row;
+  return {
+    ...row,
+    cells: row.cells.map((cell) => cell.margins.topPt + cell.margins.bottomPt < bandPt ? cell : {
+      ...cell, margins: { ...cell.margins, topPt: 0, bottomPt: 0 },
+    }),
+  };
+}
+
 function partialRow(
   source: RetainedTableAcquisition,
-  row: TableRowLayoutInput,
+  original: TableRowLayoutInput,
   cursor: TableFragmentCursor,
   availableHeightPt: number,
   freshAvailableHeightPt: number,
@@ -2096,6 +2122,11 @@ function partialRow(
   next: TableFragmentCursor;
   complete: boolean;
 }> {
+  const edgePt = standaloneRowInsetsPt(source, original);
+  const row = freshAvailableHeightPt === context.freshPageHeightPt
+    && context.oversizedCellPolicy !== 'overflow-first-unit'
+    ? reclaimCellMargins(original, freshAvailableHeightPt - edgePt) : original;
+  if (row !== original && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   const cellCursors = row.cells.map((_, index) => cursor.cells[index] ?? emptyCellCursor());
   // Library cut model: each fragment is materialized as its own grid in which
   // every cell keeps both §17.4.68 margins, a projected segment-opening owner
@@ -2104,23 +2135,11 @@ function partialRow(
   const verticalInsetsPt = Math.max(0, ...row.cells.map((cell) => (
     cell.margins.topPt + cell.margins.bottomPt
   )));
-  // Standalone reservation for the established path (also the malformed-grid
-  // fallback). Measured spaced tables below probe their complete prefix so
-  // preceding rows do not retain a second set of standalone edges.
-  const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
-  const spacingInsetsPt = Math.max(0, row.cellSpacingPt) * (separated ? 4 : 2)
-    + 2 * (separated?.borderPt ?? 0);
-  // A continued row has an auto-height track. The standalone path reserves
-  // the page-local collapsed top/bottom rules that layoutTable will add.
   const fragmentRow: TableRowLayoutInput = {
     ...row,
     heightPt: null,
     heightRule: 'auto',
   };
-  const boundaryInsetsPt = tableRowBoundaryFootprintsPt({
-    ...source.input,
-    rows: [fragmentRow],
-  })[0] ?? 0;
   // WORD_TABLE_CELL_SPACING_GEOMETRY: a partial row follows the same prefix
   // as a whole row. Probe its auto-height box without content: this reserves
   // margins, cell/table borders and gaps while releasing the preceding row's
@@ -2139,14 +2158,14 @@ function partialRow(
     prefix
       ? context.availableHeightPt
         - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
-      : availableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt,
+      : availableHeightPt - verticalInsetsPt - edgePt,
   );
   const freshAvailableContentHeightPt = Math.max(
     0,
     freshPrefix
       ? context.freshPageHeightPt
         - (freshPrefix.flowBounds.yPt + freshPrefix.heightPt - context.placement.cursor.yPt)
-      : freshAvailableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt,
+      : freshAvailableHeightPt - verticalInsetsPt - edgePt,
   );
   const selectCells = (recoveryContainmentLimitPt?: number) => row.cells.map((cell, index) => selectCell(
     source,
@@ -2234,7 +2253,7 @@ function partialRow(
     // (a centered or bottom-aligned sibling, the following blocks) past the
     // band admission placed it in. The row keeps its own id and authored
     // height either way; it occurs once.
-    const wholeSource = !recoversBlockedUnits && !overBandTrack
+    const wholeSource = row === original && !recoversBlockedUnits && !overBandTrack
       && selectedCells.every((cell) => cell.wholeSource);
     return {
       selected: {
@@ -2617,7 +2636,7 @@ export function takeTableFragment(
     // or the stories of the page, so every page places a source unit and
     // the pagination ends (#2501).
     // So are header rows that crowd out the source content below them on a
-    // band no fresh page enlarges (headersCrowdOutSource): kept, they would
+    // band no fresh page enlarges (selectHeaderRetry): kept, they would
     // leave it clipped, or consumed unpainted, as a story-narrowed page start
     // leaves them out (sourceRowPastClip), or charge more than the band.
     // They are left out only where that helps: the fragment without them
@@ -2626,10 +2645,8 @@ export function takeTableFragment(
     const withoutHeaders = () => takeTableFragmentPasses(source, cursor, Object.freeze({
       ...context, omitsRepeatedHeaders: true as const,
     }));
-    if (repeatedHeadersExceedFreshBand.has(result)) return withoutHeaders();
-    if (!headersCrowdOutSource(result, context)) return result;
-    const retried = withoutHeaders();
-    return sourceCrowded(retried, context) ? result : retried;
+    return repeatedHeadersExceedFreshBand.has(result) ? withoutHeaders()
+      : selectHeaderRetry(result, context, withoutHeaders);
   }
   const taken = takeStoryNarrowedPageStartFragment(source, cursor, context);
   // At such a page start the overflow of a row past the band takes no
@@ -2673,12 +2690,13 @@ function takeStoryNarrowedPageStartFragment(
   const held = (result: TableFragmentResult) => result.fragment !== null && !result.requiresFreshPage
     && result.fragment.clipBounds === undefined
     && result.fragment.advancePt <= bandPt + EPSILON_PT;
-  if (held(ordinary)) return ordinary;
-  const withoutHeaders = leadingHeaderCountOf(source.input) > 0
-    ? takeTableFragmentPasses(source, cursor, Object.freeze({
-      ...ordinaryContext, omitsRepeatedHeaders: true as const,
-    }))
-    : null;
+  const retry = () => takeTableFragmentPasses(source, cursor, Object.freeze({
+    ...ordinaryContext, omitsRepeatedHeaders: true as const,
+  }));
+  // A nested table can carry its own clip even when the outer fragment
+  // fits. Its later lines are still eligible for a retry without repeats.
+  if (held(ordinary)) return selectHeaderRetry(ordinary, context, retry);
+  const withoutHeaders = leadingHeaderCountOf(source.input) > 0 ? retry() : null;
   // A fragment that keeps the page-end clip (its footnotes lie below the
   // band) is the ordinary one. The repeated header rows stay left out, as
   // in the whole-row answer this one replaces, where no page can show the
@@ -2686,12 +2704,9 @@ function takeStoryNarrowedPageStartFragment(
   // hold the header rows), or its first source row starts at or below the
   // clip, consumed without being painted while its footnotes are shown.
   if (pageStart === 'clipped') {
-    // The first source content, not only its row, is read (#2501): a cell
-    // margin can put the line of a row that starts inside the clip past it.
-    return withoutHeaders && (ordinary.fragment === null || sourceRowPastClip(ordinary)
-      || (ordinary.fragment.rows[0]?.ownership === 'repeated-header' && firstSourceContentPastClip(ordinary)
-        && !firstSourceContentPastClip(withoutHeaders)))
-      ? withoutHeaders : ordinary;
+    if (!withoutHeaders) return ordinary;
+    if (ordinary.fragment === null || sourceRowPastClip(ordinary)) return withoutHeaders;
+    return selectHeaderRetry(ordinary, context, () => withoutHeaders);
   }
   if (withoutHeaders && held(withoutHeaders)) return withoutHeaders;
   const whole = takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, Object.freeze({
@@ -2721,97 +2736,81 @@ function lineHasInk(line: ParagraphLayout['lines'][number]): boolean {
     : placement.kind !== 'tab');
 }
 
-/** Where the first content of the first source row of a table (below its
- * repeated header rows) starts against the clip end: `past` when some cell
- * has its first content wholly at or past it, so that it is never painted.
- * A cell's first content is the first inked line (lineHasInk) of its first
- * paragraph that has one (a hidden or blank paragraph has none), or the same content of a nested
- * table, under the nearer of that table's own clip and the clips around it;
- * rotated text, the top of its content box mapped into the table.
- * `dyPt` places the table's coordinates in those of `clipEndPt`, as
- * canvas-table.ts paints it. */
-function firstSourceContentAgainstClip(
+/** Count only selected units lost to page clips. Even later lines are
+ * consumed by a Word cantSplit row (MS-OI29500 §2.1.120). Its headerless
+ * retry may still overflow but restore several lines. An exact cell's
+ * own clip (§17.4.80) applies either way, so exclude that overflow. */
+function sourceClipLoss(fragment: TableLayout) {
+  const loss = { hidden: 0, cut: 0 };
+  countClippedUnits(fragment, 0, Infinity, Infinity, loss);
+  return loss;
+}
+
+function countClippedUnits(
   table: TableLayout,
   dyPt: number,
   clipEndPt: number,
-): 'past' | 'inside' | 'none' {
+  authoredEndPt: number,
+  loss: { hidden: number; cut: number },
+): void {
   const endPt = table.clipBounds === undefined
     ? clipEndPt : Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
-  // A fragment row states its occurrence; a source layout only marks header
-  // rows, whose first occurrence is the table's own.
-  const row = table.rows.find((candidate) => {
-    const ownership = (candidate as Partial<TableRowFragmentLayout>).ownership;
-    return ownership === undefined ? candidate.repeatedHeader !== true : ownership === 'source';
-  });
-  if (!row) return 'none';
-  let inside = false;
-  for (const cell of row.cells) {
-    if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
-    let state: 'past' | 'inside' | 'none' = 'none';
-    // An exact-height cell clips its own content (canvas-table.ts).
-    const cellEndPt = cell.clipBounds === undefined || cell.verticalText
-      ? endPt : Math.min(endPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
-    // Rotated text (§17.4.72) is laid out in a local frame that its
-    // transform maps into the table, as canvas-table.ts paints it: its
-    // content box starts at the least table y of that box's corners.
-    if (cell.verticalText) {
-      if (!cell.blocks.some((block) => block.layout.kind === 'table' || block.layout.lines.some(lineHasInk))) continue;
-      const m = cell.verticalText.transform;
-      const box = cell.contentBounds;
-      const topPt = Math.min(...[box.xPt, box.xPt + box.widthPt].flatMap((xPt) => (
-        [box.yPt, box.yPt + box.heightPt].map((yPt) => m.b * xPt + m.d * yPt + m.f)
-      )));
-      state = dyPt + topPt + EPSILON_PT >= endPt ? 'past' : 'inside';
-    }
-    for (const block of cell.verticalText ? [] : cell.blocks) {
-      const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
-      if (block.layout.kind === 'table') {
-        state = firstSourceContentAgainstClip(block.layout, blockDyPt, cellEndPt);
-      } else {
-        const line = block.layout.lines.find(lineHasInk);
-        if (line !== undefined) {
-          state = blockDyPt - block.layout.flowBounds.yPt + line.bounds.yPt + EPSILON_PT >= cellEndPt ? 'past' : 'inside';
+  for (const row of table.rows) {
+    // An unfragmented nested layout has only original occurrences.
+    if ((row as Partial<TableRowFragmentLayout>).ownership === 'repeated-header') continue;
+    for (const cell of row.cells) {
+      if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
+      const cellEndPt = cell.clipBounds === undefined || cell.verticalText
+        ? authoredEndPt : Math.min(authoredEndPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
+      if (cell.verticalText) {
+        // Map the rotated box into table coordinates as canvas-table.ts does.
+        if (endPt >= cellEndPt || !cell.blocks.some((block) => block.layout.kind === 'table'
+          || block.layout.lines.some(lineHasInk))) continue;
+        const m = cell.verticalText.transform;
+        const box = cell.contentBounds;
+        const ys = [box.xPt, box.xPt + box.widthPt].flatMap((x) =>
+          [box.yPt, box.yPt + box.heightPt].map((y) => dyPt + m.b * x + m.d * y + m.f));
+        if (Math.min(...ys) >= endPt) loss.hidden++;
+        else if (Math.max(...ys) > endPt + EPSILON_PT) loss.cut++;
+        continue;
+      }
+      for (const block of cell.blocks) {
+        const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
+        if (block.layout.kind === 'table') {
+          countClippedUnits(block.layout, blockDyPt, endPt, cellEndPt, loss);
+        } else if (endPt < cellEndPt) {
+          for (const line of block.layout.lines) {
+            const top = blockDyPt - block.layout.flowBounds.yPt + line.bounds.yPt;
+            if (top >= cellEndPt || !lineHasInk(line)) continue;
+            if (top >= endPt) loss.hidden++;
+            else if (top + line.bounds.heightPt > endPt + EPSILON_PT) loss.cut++;
+          }
         }
       }
-      if (state !== 'none') break;
     }
-    if (state === 'past') return 'past';
-    if (state === 'inside') inside = true;
   }
-  return inside ? 'inside' : 'none';
 }
 
-/** Whether the first source content of a fragment would be consumed without
- * being painted (firstSourceContentAgainstClip). */
-function firstSourceContentPastClip(result: TableFragmentResult): boolean {
-  return result.fragment !== null
-    && firstSourceContentAgainstClip(result.fragment, 0, Number.POSITIVE_INFINITY) === 'past';
-}
-
-/** Whether the repeated header rows heading a fragment, on a band the next
- * page does not enlarge, crowd out the source content below them: the
- * content selected against the space they leave, as on a fresh band
- * (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), starts at or past the clip
- * end in some cell, at any nesting depth, and would be consumed without
- * being painted (firstSourceContentPastClip), or the fragment advances past
- * the band (its own margins need more) and admission can never place it.
- * Header rows above content they leave partly painted (a unit taller than
- * the space below them, clipped) are kept, as before. Never true for a
- * fragment without repeated header rows. */
-function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
-  const fragment = result.fragment;
-  if (!fragment || fragment.rows[0]?.ownership !== 'repeated-header') return false;
-  // A note table's explicit policy retains its header rows with overflow.
-  if (context.oversizedCellPolicy === 'overflow-first-unit') return false;
-  if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
-  return sourceCrowded(result, context);
-}
-
-/** Whether a fragment advances past its band or leaves its first source
- * content unpainted (firstSourceContentPastClip). */
-function sourceCrowded(result: TableFragmentResult, context: TableFragmentContext): boolean {
-  return result.fragment !== null
-    && (result.fragment.advancePt > context.availableHeightPt + EPSILON_PT || firstSourceContentPastClip(result));
+/** Repeating a header is still preferable when omitting it cannot
+ * restore the clipped unit. A fully hidden cell becoming partly visible
+ * is progress even on a band too small for one line beside footnotes. */
+function selectHeaderRetry(
+  original: TableFragmentResult,
+  context: TableFragmentContext,
+  withoutHeaders: () => TableFragmentResult,
+): TableFragmentResult {
+  const fragment = original.fragment;
+  if (!fragment || fragment.rows[0]?.ownership !== 'repeated-header'
+    || context.oversizedCellPolicy === 'overflow-first-unit' // Note tables keep headers with overflow.
+    || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return original;
+  const limit = context.availableHeightPt + EPSILON_PT;
+  const before = sourceClipLoss(fragment);
+  if (!before.hidden && !before.cut && fragment.advancePt <= limit) return original;
+  const retried = withoutHeaders();
+  if (!retried.fragment || retried.fragment.advancePt > limit) return original;
+  const after = sourceClipLoss(retried.fragment);
+  if (after.hidden !== before.hidden) return after.hidden < before.hidden ? retried : original;
+  return after.cut < before.cut || fragment.advancePt > limit ? retried : original;
 }
 
 /**
@@ -3229,7 +3228,11 @@ function takeTableFragmentPass(
         freshPageHeightPt: context.freshPageHeightPt,
         epsilonPt: EPSILON_PT,
       })) {
-        selected.push(selectedWholeRow(row, 'source', 0, true, preparedRow.resolved));
+        // This path bypasses partialRow. Try dropping repeats first, and
+        // preserve the page clip even when a margin consumes the band.
+        const clipped = selected.length === 0 && context.oversizedCellPolicy !== 'overflow-first-unit'
+          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row)) : row;
+        selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;
         nextCursor = rowIndex + 1 < source.input.rows.length
