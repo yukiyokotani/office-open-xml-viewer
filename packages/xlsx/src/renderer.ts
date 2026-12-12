@@ -2153,6 +2153,27 @@ interface RenderContext {
 // ────────────────────────────────────────────────────────────────
 // Icon Set drawing
 // ────────────────────────────────────────────────────────────────
+/** The width a conditional-format icon takes at the left of its cell (the
+ *  icon square with a 2 px margin on each side), or 0 without an icon. Every
+ *  measurement and both paint paths of a cell reserve it. */
+function cellIconPad(icon: CfResult['iconSet'], cellW: number, cellH: number): number {
+  return icon ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) + 4 : 0;
+}
+
+/** Paints the icon of a cell inside the cell's rectangle. */
+function paintCellIcon(
+  ctx: CanvasRenderingContext2D, icon: CfResult['iconSet'], x: number, y: number, cellW: number, cellH: number,
+): void {
+  const size = cellIconPad(icon, cellW, cellH) - 4;
+  if (!icon || size <= 0) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, cellW, cellH);
+  ctx.clip();
+  drawCfIcon(ctx, icon.name, icon.index, x + 2, y + (cellH - size) / 2, size);
+  ctx.restore();
+}
+
 const ICON_COLORS_3 = ['#FF0000', '#FFFF00', '#00B050'];
 const ICON_COLORS_4 = ['#FF0000', '#FF6600', '#FFFF00', '#00B050'];
 const ICON_COLORS_5 = ['#FF0000', '#FF6600', '#FFFF00', '#92D050', '#00B050'];
@@ -2463,12 +2484,14 @@ function renderQuadrant(
     // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
     // character widths (MDW) of the workbook's normal-style font.
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
-    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0);
+    // The icon of an icon set is painted and its width reserved as in the
+    // main loop, so neither the icon nor the text changes when the anchor
+    // scrolls out of view.
+    paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
+    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + cellIconPad(cf.iconSet, cW, cH);
     // A General number shortens to the merged width (issue #2179) exactly as
-    // in the main loop, icon-set reservation included, so the value does not
-    // change when the anchor scrolls out of view.
-    const iconReserve = cf.iconSet ? Math.max(8, Math.round(Math.min(cW, cH) * 0.55)) + 4 : 0;
-    const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX + iconReserve,
+    // in the main loop.
+    const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX,
       cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
     const text = formatted.text;
     // The value as it paints (symbol-encoded faces, symbol-paint.ts).
@@ -2854,8 +2877,7 @@ function renderQuadrant(
       // character widths (MDW) of the workbook's normal-style font.
       const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
       // IconSet: reserve space on the left for the icon
-      const iconSz = cf.iconSet ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) : 0;
-      const iconPad = iconSz > 0 ? iconSz + 4 : 0;
+      const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
       const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
 
       // ECMA-376 §18.18.40 ST_HorizontalAlignment value `centerContinuous`:
@@ -3056,14 +3078,7 @@ function renderQuadrant(
       const isRotated = rotation > 0 && rotation !== 255;
 
       // Draw icon set icon (before text clip block)
-      if (cf.iconSet && iconSz > 0) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(cx, cy, cellW, cellH);
-        ctx.clip();
-        drawCfIcon(ctx, cf.iconSet.name, cf.iconSet.index, cx + 2, cy + (cellH - iconSz) / 2, iconSz);
-        ctx.restore();
-      }
+      paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH);
 
       ctx.save();
       ctx.beginPath();
@@ -3633,10 +3648,7 @@ function requiredAutoCellHeightPx(
   // Keep the wrapping width identical to paint: icon-set cells reserve their
   // current icon square plus 4px. The icon itself scales with the row height,
   // so the row solver below iterates this monotonic dependency to a fixed point.
-  const iconSize = iconSet
-    ? Math.max(8, Math.round(Math.min(cellWidthPx, currentRowHeightPx) * 0.55))
-    : 0;
-  const iconPad = iconSize > 0 ? iconSize + 4 : 0;
+  const iconPad = cellIconPad(iconSet, cellWidthPx, currentRowHeightPx);
   const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
   const availableWidth = Math.max(1, cellWidthPx - leftPad - paddingX);
   const rawRuns = cell.value.type === 'text' ? cell.value.runs : undefined;
@@ -4106,8 +4118,7 @@ function virtualizedTextOverflowOverscan(
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
-    const iconSize = cf.iconSet ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) : 0;
-    const iconPad = iconSize > 0 ? iconSize + 4 : 0;
+    const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
     const symbolRuns = symbolRichRuns(ctx, cell.value.type === 'text' ? cell.value.runs : undefined,
       effectiveFont, cs, cjkFallback, painted);
