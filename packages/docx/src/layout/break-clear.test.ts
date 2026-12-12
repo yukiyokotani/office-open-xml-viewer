@@ -248,6 +248,59 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     expect(visits[2]! / visits[1]!).toBeLessThan(2.2);
   });
 
+  it('reads the active-object view only in a hinted search, with the same results', () => {
+    // Sweep hints with no edge and no stop change nothing but the objects
+    // each candidate reads (activeFloats), so the query must equal the
+    // ordinary one, also for a negative probe: a tight rectangle's bottom
+    // touch (y = 10 below a band at 10 probing -12) still counts.
+    let seed = 2562;
+    const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const object = (): FloatRect => {
+      const top = Math.round(random() * 120);
+      const bottom = top + 1 + Math.round(random() * 40);
+      const left = Math.round(random() * 180) - 10;
+      const right = left + 5 + Math.round(random() * 80);
+      const rect = float(left, right, top, bottom);
+      if (random() < 0.4) {
+        return { ...rect, authoredWrap: random() < 0.5 ? 'tight' : 'through', wrapPolygon: [
+          { xPt: left, yPt: top }, { xPt: right, yPt: top },
+          { xPt: right, yPt: bottom }, { xPt: left, yPt: bottom }] };
+      }
+      return random() < 0.2 ? { ...rect, mode: 'topAndBottom', authoredWrap: 'topAndBottom' } : rect;
+    };
+    const tight: FloatRect = { ...float(0, 60, 0, 10), authoredWrap: 'tight',
+      wrapPolygon: [{ xPt: 0, yPt: 0 }, { xPt: 60, yPt: 0 }, { xPt: 60, yPt: 10 }, { xPt: 0, yPt: 10 }] };
+    const cases: Array<[FloatRect[], number, number]> = [[[tight], 10, -12]];
+    for (let index = 0; index < 600; index += 1) {
+      cases.push([Array.from({ length: 1 + Math.floor(random() * 8) }, object),
+        Math.round(random() * 140), [10, 3, -4, -12, -30][Math.floor(random() * 5)]!]);
+    }
+    for (const [floats, top, probe] of cases) {
+      const prepared = prepareFloatWrap(floats);
+      const query = (hints?: { edgeXPts: [] }) => {
+        try {
+          return computePreparedLineFloatWindowWithDiagnostics(
+            top, 20, probe, 0, 200, prepared, 0, 200, undefined, 20, undefined, hints);
+        } catch (error) {
+          return String(error);
+        }
+      };
+      const ordinary = query();
+      const hinted = query({ edgeXPts: [] });
+      if (typeof ordinary === 'string' || typeof hinted === 'string') {
+        expect(hinted).toEqual(ordinary);
+        continue;
+      }
+      expect(ordinary.diagnostics.activeFloatVisitCount).toBe(0);
+      expect(hinted.window, JSON.stringify({ floats, top, probe })).toEqual(ordinary.window);
+      expect({ ...hinted.diagnostics, activeFloatVisitCount: 0 }).toEqual(ordinary.diagnostics);
+    }
+    const [example] = cases;
+    expect(computePreparedLineFloatWindowWithDiagnostics(
+      10, 20, -12, 0, 200, prepareFloatWrap(example![0]), 0, 200, undefined, 20, undefined, { edgeXPts: [] },
+    ).window.xOffset).toBe(60);
+  });
+
   it('makes no float query in the region after a clear reached its end', () => {
     // A left object down to 40, the region's end, and full-width objects
     // stacked below it. The line after the clear=all reaches the end: it is

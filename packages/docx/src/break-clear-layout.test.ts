@@ -10,7 +10,7 @@ import { layoutDocument } from './document-layout.js';
 import { storeZip } from './conformance/generate.js';
 
 /** Every line-window query the layout makes: its top and the top it returns. */
-const lineQueries: Array<{ topYPt: number; resultYPt: number }> = [];
+const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean }> = [];
 vi.mock('./layout/float-wrap.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./layout/float-wrap.js')>();
   return {
@@ -19,7 +19,7 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       ...args: Parameters<typeof actual.computePreparedLineFloatWindow>
     ) => {
       const window = actual.computePreparedLineFloatWindow(...args);
-      lineQueries.push({ topYPt: args[0], resultYPt: window.topY });
+      lineQueries.push({ topYPt: args[0], resultYPt: window.topY, hinted: args[11] !== undefined });
       return window;
     },
   };
@@ -182,6 +182,20 @@ describe('w:br w:clear beside a left float', () => {
     expect(placed[1]![0]).toBeCloseTo(top, 1);
     expect(placed[1]![1]).toBeCloseTo(start, 1);
   });
+});
+
+describe('float queries without a clearing break', () => {
+  // Only a clearing break's search carries sweep hints, and only a hinted
+  // query reads the active-object view (float-wrap activeFloats); every
+  // other query runs the ordinary search over the whole preparation.
+  it.each([[null, false], ['none', false], ['all', true]] as const)(
+    'clear=%s: hinted queries %s', (clear, hinted) => {
+      lineQueries.length = 0;
+      lines(clear);
+      expect(lineQueries.length).toBeGreaterThan(0);
+      expect(lineQueries.some((query) => query.hinted)).toBe(hinted);
+    },
+  );
 });
 
 describe('w:br w:clear on a hanging first line', () => {
