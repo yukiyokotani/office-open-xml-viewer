@@ -39,8 +39,8 @@ import type { DocxDocumentModel } from './types.js';
  *
  * Every identified named face is measured alike, whatever its name. A CSS
  * normal line shows no OS/2 code pages, so the Office line class comes from
- * the document's record of the measured family at selection
- * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). A generic
+ * the measured family's record or, for an unrecorded primary, the
+ * span evidence in line-breaker/font-metrics.ts selectResourceMetric. A generic
  * keyword (an unnamed face) cannot be identified and keeps its Canvas box.
  */
 const admitEveryNamedPrimary = (): boolean => true;

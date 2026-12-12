@@ -2433,6 +2433,7 @@ fn finish_document_in_final_section(
         mut font_family_panoses,
         font_family_code_pages,
         font_family_alt_names,
+        font_table_names,
     ) = parse_font_table(&font_table_xml);
     environment
         .theme
@@ -2618,6 +2619,7 @@ fn finish_document_in_final_section(
         font_family_panoses,
         font_family_code_pages,
         font_family_alt_names,
+        font_table_names,
         embedded_fonts,
         revisions,
         comments,
@@ -5392,6 +5394,7 @@ fn parse_font_table(
     BTreeMap<String, String>,
     BTreeMap<String, String>,
     BTreeMap<String, Vec<String>>,
+    Vec<String>,
 ) {
     let mut classes = BTreeMap::new();
     let mut pitches = BTreeMap::new();
@@ -5401,7 +5404,15 @@ fn parse_font_table(
     let mut alternates: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut alternate_owners: HashSet<String> = HashSet::new();
     let Ok(doc) = parse_guarded(xml) else {
-        return (classes, pitches, charsets, panoses, code_pages, alternates);
+        return (
+            classes,
+            pitches,
+            charsets,
+            panoses,
+            code_pages,
+            alternates,
+            Vec::new(),
+        );
     };
     let fonts = doc.root_element().descendants().filter(|n| {
         n.is_element() && n.tag_name().name() == "font" && is_w_ns(n.tag_name().namespace())
@@ -5625,7 +5636,10 @@ fn parse_font_table(
             }
         }
     }
-    (classes, pitches, charsets, panoses, code_pages, alternates)
+    let names = records.into_iter().map(|record| record.0).collect();
+    (
+        classes, pitches, charsets, panoses, code_pages, alternates, names,
+    )
 }
 
 /// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
@@ -5675,7 +5689,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("Meiryo UI").map(String::as_str), Some("modern"));
         assert_eq!(
@@ -5710,7 +5724,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, _, _, _, alternates) = parse_font_table(&xml);
+        let (_, _, _, _, _, alternates, _) = parse_font_table(&xml);
 
         assert_eq!(
             alternates.get("Primary A"),
@@ -5744,7 +5758,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(classes.get("MS Mincho").map(String::as_str), Some("roman"));
         assert_eq!(pitches.get("MS Mincho").map(String::as_str), Some("fixed"));
@@ -5779,7 +5793,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (classes, pitches, charsets, _, _, _) = parse_font_table(&xml);
+        let (classes, pitches, charsets, _, _, _, _) = parse_font_table(&xml);
 
         assert!(!classes.contains_key("Explicit Partial"));
         assert_eq!(
@@ -5842,7 +5856,7 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, charsets, panoses, _, _) = parse_font_table(&xml);
+        let (_, _, charsets, panoses, _, _, _) = parse_font_table(&xml);
 
         assert_eq!(charsets.get("Strict GBK").map(String::as_str), Some("86"));
         assert_eq!(charsets.get("Strict JIS").map(String::as_str), Some("80"));
@@ -5871,7 +5885,8 @@ mod font_table_tests {
                </w:fonts>"#,
         );
 
-        let (_, _, _, _, code_pages, _) = parse_font_table(&xml);
+        let (_, _, _, _, code_pages, _, names) = parse_font_table(&xml);
+        assert_eq!(names, ["Face A", "Face B", "Face C"]);
 
         assert_eq!(
             code_pages.get("Face A").map(String::as_str),

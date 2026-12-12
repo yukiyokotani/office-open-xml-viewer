@@ -354,6 +354,8 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
   fontFamilyPanoses?: Record<string, string>;
   /** §17.8.3.20 `<w:sig w:csb0>` per font-table name (OS/2 ulCodePageRange1, hex). */
   fontFamilyCodePages?: Record<string, string>;
+  /** Primary w:font names, including unclassified records. */
+  fontTableNames?: readonly string[];
   /** §17.8.3.1 `<w:altName>` names per primary font-table name, in authored order. */
   fontFamilyAltNames?: Record<string, readonly string[]>;
   __pageObjects?: PageObjectStoryWire[];

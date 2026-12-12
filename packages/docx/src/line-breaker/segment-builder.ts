@@ -139,6 +139,7 @@ export interface SegmentBuildContext {
   readonly selectedMetric: (
     selected: FontResolution | undefined,
     probeText: string,
+    namedEastAsia?: boolean,
   ) => ResolvedFontMetric | undefined;
   readonly selectedAverageWidth: (
     selected: FontResolution | undefined,
@@ -1252,9 +1253,10 @@ export function buildSegments(
   const selectedMetric = (
     selected: FontResolution | undefined,
     probeText: string,
+    namedEastAsia = false,
   ): ResolvedFontMetric | undefined => {
     if (!selected) return undefined;
-    return selectResourceMetric(metricIndex(), selected, probeText);
+    return selectResourceMetric(metricIndex(), selected, probeText, true, namedEastAsia);
   };
   // The xAvg of the face that paints: a selected resource's parsed OS/2
   // value, else the face's measured average width (the same definition,
@@ -2187,7 +2189,11 @@ function emitResolvedTextSegment(
     return;
   }
   const resolvedSpan = shaped?.spans[0];
-  const localFont = resolvedSpan ? selectedMetric(resolvedSpan.font, text) : undefined;
+  // Require the actual §17.3.2.26 slot. An omitted slot can resolve
+  // through ascii, and w:sym synthesizes fontFamilyEastAsia without it.
+  const namedEastAsia = resolvedSpan?.script === 'eastAsia'
+    && !!r.fontSlots?.direct.eastAsia && !r.fontSlots.themePresent.eastAsia;
+  const localFont = resolvedSpan ? selectedMetric(resolvedSpan.font, text, namedEastAsia) : undefined;
   const eaResolution = environment.layoutServices?.text.resolve({
     fonts: textShapeRequest.fonts,
     themeFonts: textShapeRequest.themeFonts,

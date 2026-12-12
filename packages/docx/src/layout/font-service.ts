@@ -54,6 +54,8 @@ export interface FontResolution {
    * else §17.8.3.2 charset) puts it in Office's Far East class. For native
    * routes the record must describe the first available family. */
   readonly authoredFarEast?: true;
+  /** The native primary is the requested family and has no w:font record. */
+  readonly unrecordedPrimary?: true;
 }
 
 /** Plain, array-free projection of a measured native route line, so a
@@ -109,6 +111,7 @@ export interface FontResolverOptions {
   /** Normalized authored families the document classes as Far East
    * ({@link FontResolution.authoredFarEast}). */
   readonly farEastFamilies?: readonly string[];
+  readonly recordedFamilies?: readonly string[];
   /**
    * Normalized authored families declared by a loaded application FontFace,
    * in any descriptor. Such a face shadows the system family for every tuple,
@@ -259,6 +262,7 @@ export function createFontResolver(
   const installedFamilySet = new Set(installedFamilies);
   const farEastFamilies = [...new Set((options.farEastFamilies ?? []).map(normalizeFamily))].sort();
   const farEastFamilySet = new Set(farEastFamilies);
+  const recordedFamilies = new Set((options.recordedFamilies ?? []).map(normalizeFamily));
   const shadowedFamilies = [...new Set((options.shadowedFamilies ?? []).map(normalizeFamily))].sort();
   const shadowedFamilySet = new Set(shadowedFamilies);
   const nativeRouteMetrics = Object.freeze(Object.fromEntries(
@@ -268,6 +272,7 @@ export function createFontResolver(
   const fingerprint = stableFingerprint('fonts', {
     faces, nativeFamilyLists, regionalFamilyLists, scriptScopedFamilies,
     ...(installedFamilies.length > 0 ? { installedFamilies } : {}),
+    ...(recordedFamilies.size ? { recordedFamilies: [...recordedFamilies].sort() } : {}),
     ...(farEastFamilies.length > 0 ? { farEastFamilies } : {}),
     ...(shadowedFamilies.length > 0 ? { shadowedFamilies } : {}),
     ...(Object.keys(nativeRouteMetrics).length > 0 ? { nativeRouteMetrics } : {}),
@@ -368,6 +373,8 @@ export function createFontResolver(
       return freezeResolution({
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
+        ...(routeLineMetric && normalizeFamily(routeLineMetric.family) === normalizeFamily(authored)
+          && !recordedFamilies.has(normalizeFamily(authored)) ? { unrecordedPrimary: true as const } : {}),
         ...(farEastFamilySet.has(normalizeFamily(routeLineMetric?.family ?? authored)) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,

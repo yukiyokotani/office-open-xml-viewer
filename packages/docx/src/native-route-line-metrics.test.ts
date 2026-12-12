@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import * as core from '@silurus/ooxml-core';
+import { describe, expect, it, vi } from 'vitest';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { buildSegments, type LayoutTextSeg } from './line-layout.js';
 import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.js';
@@ -264,6 +265,40 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     };
     expect(line(['Missing Face'])?.lineHeightRatio).toBeCloseTo(1.1);
     expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
+  });
+
+  it('infers only for an unrecorded eastAsia primary that owns the CJK span', () => {
+    // Stand in for Canvas ownership only. Exercise the production resolver,
+    // slot selection and line metrics with the same family on all axes.
+    const coverage = vi.spyOn(core, 'localFontMetricCoversText').mockReturnValue(true);
+    try {
+      const family = MEASURED.family;
+      const line = (text: string, eastAsia?: string, records: string[] = [], primary = family) => {
+        const runs = [run(text, {
+          fontFamily: family, fontFamilyHighAnsi: family, fontFamilyEastAsia: family,
+          fontSlots: eastAsia === undefined ? undefined : {
+            direct: { ascii: family, highAnsi: family, eastAsia }, theme: {}, themePresent: {},
+          },
+        })];
+        const model = { ...documentWith(runs), fontTableNames: records };
+        const nativeRouteMetrics = Object.fromEntries(nativeRouteLineRequests(model, model, {}).map(request => [
+          nativeRouteMetricKey(request.familyList, request.weight, request.style),
+          { ...MEASURED, family: primary, nativeRoutePrimaryFamily: JSON.stringify(primary) },
+        ]));
+        const layoutServices = createLayoutServices(model, { measureContext: halfEmContext(), nativeRouteMetrics });
+        const [segment] = buildSegments(runs, { pageIndex: 0, totalPages: 1, layoutServices });
+        return (segment as LayoutTextSeg).resolvedLineHeightRatio;
+      };
+      expect(line('漢字', family)).toBeCloseTo(1.3);
+      expect(line('漢字', family, [family.toLowerCase()])).toBeCloseTo(1.1);
+      expect(line('漢字')).toBeCloseTo(1.1); // w:sym populates the family without rFonts
+      expect(line('abc', family)).toBeCloseTo(1.1);
+      expect(line('漢字', family, [], 'Fallback')).toBeCloseTo(1.1);
+      coverage.mockReturnValue(false);
+      expect(line('漢字', family)).toBeUndefined();
+    } finally {
+      coverage.mockRestore();
+    }
   });
 
   it('floors Latin interword space at the measured average width of the face that paints', () => {

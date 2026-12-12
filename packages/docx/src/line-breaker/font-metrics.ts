@@ -1,6 +1,7 @@
 import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
 import { localFontMetricCoversText, normalizeFontMetricFamily } from '@silurus/ooxml-core';
 import { officeFarEastMeasuredBox } from '@silurus/ooxml-core/internal/office-auto-line';
+import { containsCjkScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { FontResolution } from '../layout/font-service.js';
 import type { TextLayoutService } from '../layout/text.js';
 import { libreOfficeLineBox, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
@@ -162,7 +163,8 @@ const authoredClassMetrics = [new WeakMap<object, object>(), new WeakMap<object,
  * marks both) in its document line class. A CSS normal line
  * shows neither OS/2 code pages nor usWin, so the class comes from the
  * document's record of the selected family (FontResolution.authoredFarEast,
- * core far-east-class.ts) for a located face. Word gives a Far East face
+ * core far-east-class.ts) or the unrecorded native primary evidence in
+ * selectResourceMetric. Word gives a Far East face
  * 1.3 × its box with the added leading split evenly (core
  * officeFarEastMeasuredBox, over the measured Canvas font box), any other
  * face its normal line. A metric that carries its own class (parsed tables)
@@ -356,14 +358,20 @@ export function selectResourceMetric(
   selected: FontResolution,
   probeText: string,
   paintsGlyphs = true,
+  namedEastAsia = false,
 ): ResolvedFontMetric | undefined {
   if (selected.source === 'native') {
     // The measured line describes the route's first available face, not the
     // absent authored one; it lends geometry only to clusters that face draws
     // (or, for a paragraph mark that draws nothing, to the face it selects).
     const metric = selected.routeLineMetric;
-    return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs)
-      ? measuredMetricForAuthoredClass(metric, selected.authoredFarEast === true) : undefined;
+    if (!metric || !metricCoversText(metric, probeText, selected.route, paintsGlyphs)) return undefined;
+    // Word uses the face's OS/2 code pages (office-auto-line.ts). Canvas
+    // cannot read them. Only without a record, use §17.3.2.26 selection
+    // plus sentinel-proven CJK coverage as evidence for this span alone.
+    const inferred = selected.unrecordedPrimary && namedEastAsia && paintsGlyphs
+      && metric.requiresGlyphCoverage && containsCjkScript(probeText);
+    return measuredMetricForAuthoredClass(metric, selected.authoredFarEast === true || inferred === true);
   }
   // A served face (`source`, or a `substitute` claimed through a font
   // source) and an application FontFace (`css`) carry a resource identity;

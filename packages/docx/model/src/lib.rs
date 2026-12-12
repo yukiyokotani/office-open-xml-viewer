@@ -94,6 +94,9 @@ pub struct Document {
     /// document has no theme part or no Latin minor typeface is declared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minor_font: Option<String>,
+    /// Primary w:font names, including records without any classification data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub font_table_names: Vec<String>,
     /// ECMA-376 §17.8.3.10 — font family classification from `word/fontTable.xml`.
     /// Maps font name to `<w:family @w:val>` (one of: "roman", "swiss", "modern",
     /// "script", "decorative", "auto"). Primary names and §17.8.3.1 alternate
