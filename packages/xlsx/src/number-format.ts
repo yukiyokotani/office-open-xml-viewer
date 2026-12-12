@@ -636,12 +636,6 @@ const GENERAL_FORM_CHARACTERS = '0123456789e+-infinity';
 /** {@link GENERAL_FORM_CHARACTERS} by character code. */
 const GENERAL_FORM_ASCII = new Uint8Array(128);
 for (let i = 0; i < GENERAL_FORM_CHARACTERS.length; i++) GENERAL_FORM_ASCII[GENERAL_FORM_CHARACTERS.charCodeAt(i)] = 1;
-/** The ASCII characters one question of {@link generalFormsCanContain} still
- *  looks for among the literals. Flags only, all cleared before it answers:
- *  nothing of a query or of a format is kept between questions, so neither
- *  outlives its workbook here. */
-const wanted = new Uint8Array(128);
-
 /**
  * Whether a form of {@link generalForms} shorter than `text`, the widest,
  * can contain `query` as a search folds both. A search without a match asks
@@ -666,8 +660,13 @@ const wanted = new Uint8Array(128);
  */
 function generalFormsCanContain(query: string, text: string, context: GeneralFormContext): boolean {
   if (query.length > text.length) return false;
-  // The query, once: what it needs that not every form has.
-  let missing = 0;
+  // The query, once: the ASCII characters it needs that not every form has,
+  // one bit each in four words. They are this question's own: a question
+  // that fails, or that another one interrupts, leaves nothing for the next.
+  let w0 = 0;
+  let w1 = 0;
+  let w2 = 0;
+  let w3 = 0;
   let wantsNonAscii = false;
   for (let i = 0; i < query.length; i++) {
     let code = query.charCodeAt(i);
@@ -679,12 +678,11 @@ function generalFormsCanContain(query: string, text: string, context: GeneralFor
         continue;
       }
     } else if (code >= 65 && code <= 90) code += 32;
-    if (!GENERAL_FORM_ASCII[code] && !wanted[code]) {
-      wanted[code] = 1;
-      missing++;
-    }
+    if (GENERAL_FORM_ASCII[code]) continue;
+    const bit = 1 << (code & 31);
+    if (code < 32) w0 |= bit; else if (code < 64) w1 |= bit; else if (code < 96) w2 |= bit; else w3 |= bit;
   }
-  if (missing === 0 && !wantsNonAscii) return true;
+  if ((w0 | w1 | w2 | w3) === 0 && !wantsNonAscii) return true;
   // The literals, once: the lowercase of each ASCII character, and whether
   // there is any other. Those are read again in lowercase, since a character
   // other than ASCII can lowercase to ASCII (the Kelvin sign).
@@ -697,19 +695,15 @@ function generalFormsCanContain(query: string, text: string, context: GeneralFor
         continue;
       }
       if (code >= 65 && code <= 90) code += 32;
-      if (wanted[code]) {
-        wanted[code] = 0;
-        missing--;
-      }
+      const keep = ~(1 << (code & 31));
+      if (code < 32) w0 &= keep; else if (code < 64) w1 &= keep; else if (code < 96) w2 &= keep; else w3 &= keep;
     }
   };
   const { affixes, decimal } = context;
   const parts = affixes ? [affixes.prefix, affixes.suffix, decimal] : [decimal];
   for (const part of parts) read(part);
-  if (nonAscii && missing > 0) for (const part of parts) read(part.toLowerCase());
-  const found = missing === 0;
-  if (!found) wanted.fill(0);
-  return found && (!wantsNonAscii || nonAscii);
+  if (nonAscii && (w0 | w1 | w2 | w3) !== 0) for (const part of parts) read(part.toLowerCase());
+  return (w0 | w1 | w2 | w3) === 0 && (!wantsNonAscii || nonAscii);
 }
 
 function applyFormat(

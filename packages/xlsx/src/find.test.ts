@@ -404,6 +404,34 @@ describe('the cost of a search', () => {
     expect(forms('General', 'kg')).toEqual([]);
   });
 
+  it('answers a question about the forms of a number whatever became of another', () => {
+    const alternates = (formatCode: string) => cellDisplayTexts(
+      { row: 1, col: 1, styleIndex: 0, value: { type: 'number', number: 12345.678 } },
+      makeStyles(formatCode), null, false, 'en-US',
+    ).alternates!;
+    // A query read through `charCodeAt`, which here fails or asks another
+    // question at its second character.
+    const query = (text: string, atSecond: () => void): string => new Proxy(new String(text), {
+      get(target, key) {
+        if (key === 'charCodeAt') return (i: number) => { if (i === 1) atSecond(); return text.charCodeAt(i); };
+        const value = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(text) : value;
+      },
+    }) as unknown as string;
+    // A question that fails after it noted a character it looks for.
+    expect(() => [...alternates('General" lb"')(query('kg', () => { throw new Error('fault'); }))]).toThrow('fault');
+    expect([...alternates('General" kg"')('kg')]).toContain('12346 kg');
+    expect([...alternates('General" lb"')('kg')]).toEqual([]);
+    // A question asked while another is being read.
+    let inner: string[] | undefined;
+    const outer = [...alternates('General" kg"')(query('kg', () => { inner = [...alternates('General" lb"')('kg')]; }))];
+    expect(inner).toEqual([]);
+    expect(outer).toContain('12346 kg');
+    let innerFound: string[] | undefined;
+    expect([...alternates('General" lb"')(query('kg', () => { innerFound = [...alternates('General" kg"')('kg')]; }))]).toEqual([]);
+    expect(innerFound).toContain('12346 kg');
+  });
+
   it('asks about a query between long literals in time linear in their length', () => {
     // A section of n literal characters whose last is the only one the
     // query is made of, and a query of n of it: every query character is a
