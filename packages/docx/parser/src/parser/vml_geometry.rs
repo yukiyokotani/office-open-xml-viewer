@@ -885,7 +885,61 @@ pub(super) fn arrows_enabled(shape: roxmltree::Node, definition: Option<roxmltre
         || path_attr(shape, definition, "arrowok").and_then(parse_vml_true_false) == Some(true)
 }
 
-pub(super) fn incomplete_host(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> bool {
+/// VML Office extension namespace of `o:hr` and its companions (Part 4 §19.1.2).
+const OFFICE_NS: &str = "urn:schemas-microsoft-com:office:office";
+
+/// Part 4 §19.1.2 `o:hr` and its companions on a shape or its shapetype.
+/// `None` unless `o:hr` is true. Length and alignment follow [MS-OI29500]
+/// §2.1.1790 (notes ss/tt/uu/fff): `o:hrpct` is in tenths of a percent of the
+/// page width without margins, clamped to 0..=1000 and 1000 when absent or unreadable; 0 means the
+/// shape's own width applies. ST_HrAlign (§19.2.3.16) defaults to left.
+///
+/// `o:hrnoshade` (default false: the rule has 3-D shading) is kept as
+/// `no_shade`. Paint does not use it yet: every rule paints as its shape
+/// (fill and stroke), so a shaded rule is drawn as a solid bar in its
+/// authored `fillcolor`. That is library policy pending Word controls; Word's
+/// shaded appearance has not been measured (#2579). `o:hrstd` has no ink of
+/// its own for a shape without a picture.
+///
+/// Only attributes in the Office namespace count; a foreign `hr` is an
+/// unknown attribute (`incomplete_host`).
+pub(super) fn horizontal_rule(
+    shape: roxmltree::Node,
+    definition: Option<roxmltree::Node>,
+) -> Option<VmlHorizontalRule> {
+    let attr = |name| {
+        std::iter::once(shape).chain(definition).find_map(|host| {
+            host.attributes()
+                .find(|a| a.name() == name && a.namespace() == Some(OFFICE_NS))
+                .map(|a| a.value())
+        })
+    };
+    if attr("hr").and_then(parse_vml_true_false) != Some(true) {
+        return None;
+    }
+    let tenths = attr("hrpct")
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .map_or(1000.0, |value| value.clamp(0.0, 1000.0));
+    Some(VmlHorizontalRule {
+        width_fraction: (tenths > 0.0).then_some(tenths / 1000.0),
+        no_shade: attr("hrnoshade").and_then(parse_vml_true_false) == Some(true),
+        align: match attr("hralign").map(str::trim) {
+            Some("center") => "center",
+            Some("right") => "right",
+            _ => "left",
+        }
+        .into(),
+    })
+}
+
+/// `rule_acquired`: the caller lays out a true `o:hr` as a horizontal rule
+/// (a top-level inline shape). Elsewhere an enabled rule stays disclosed.
+pub(super) fn incomplete_host(
+    shape: roxmltree::Node,
+    definition: Option<roxmltree::Node>,
+    rule_acquired: bool,
+) -> bool {
     // Part 4 §19.1 attribute sweep: editor identifiers, hyperlinks and
     // connection/handle metadata have no screen ink. Do not silently accept
     // other authored host/path modes just because the primitive is supported.
@@ -954,6 +1008,11 @@ pub(super) fn incomplete_host(shape: roxmltree::Node, definition: Option<roxmltr
                 && !(matches!(a.name(), "hr" | "hrstd" | "hrnoshade" | "bullet"
                     | "forcedash" | "clip" | "cliptowrap" | "insetpen")
                     && parse_vml_true_false(a.value()) == Some(false))
+                // The rule's length, alignment and style apply only to an
+                // enabled `o:hr`, which is itself checked above.
+                && !(a.namespace() == Some(OFFICE_NS)
+                    && (matches!(a.name(), "hrpct" | "hralign" | "hrstd" | "hrnoshade")
+                        || (rule_acquired && a.name() == "hr")))
                 && a.name() != "insetpen"
             {
                 return true;
@@ -967,11 +1026,15 @@ pub(super) fn incomplete_host(shape: roxmltree::Node, definition: Option<roxmltr
 /// supported. Editor handles, connection sites and locks have no independent
 /// ink. Unknown extensions and paint modes not acquired by this adapter must
 /// reach the existing incomplete-story mechanism, never vanish inside a leaf.
-pub(super) fn incomplete_leaf(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> bool {
+pub(super) fn incomplete_leaf(
+    shape: roxmltree::Node,
+    definition: Option<roxmltree::Node>,
+    rule_acquired: bool,
+) -> bool {
     if vml_image::incomplete(shape, definition) {
         return true;
     }
-    if incomplete_host(shape, definition) {
+    if incomplete_host(shape, definition, rule_acquired) {
         return true;
     }
     for host in std::iter::once(shape).chain(definition) {

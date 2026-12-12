@@ -55,7 +55,7 @@ import type {
   TextFontSlots,
   UnavailableDrawingAcquisitionRun,
 } from './layout/text.js';
-import type { ParagraphAcquisitionInput, ParagraphAcquisitionRun, ParagraphLayoutSource } from './layout/text.js';
+import type { ParagraphAcquisitionInput, ParagraphAcquisitionRun, ParagraphLayoutSource, VmlHorizontalRuleInput } from './layout/text.js';
 import type { AnchorAcquisitionInput, InternalAnchorRunWire } from './layout/anchor-input.js';
 import {
   paragraphTypographyAcquisitionInput,
@@ -2032,6 +2032,20 @@ export function paragraphMarkShapeInput(
   return facts ? nonContentRunShapeInput(facts, paragraph) : undefined;
 }
 
+/** Part 4 §19.1.2 `o:hr` of an inline VML shape (parser-private
+ * `__vmlHorizontalRule`): layout sizes the rule from its line width. */
+function horizontalRuleInput(raw: unknown): { horizontalRule?: VmlHorizontalRuleInput } {
+  if (typeof raw !== 'object' || raw === null) return {};
+  const { widthFraction, align, noShade } = raw as Readonly<{ widthFraction?: unknown; align?: unknown; noShade?: unknown }>;
+  const fraction = typeof widthFraction === 'number' && Number.isFinite(widthFraction)
+    && widthFraction > 0 && widthFraction <= 1 ? widthFraction : null;
+  return { horizontalRule: Object.freeze({
+    widthFraction: fraction,
+    noShade: noShade === true,
+    align: align === 'center' || align === 'right' ? align : 'left',
+  }) };
+}
+
 /** Project the effective outer drawing-run font once; text-box text is a
  * separate story and must not replace its object's automatic-leading face. */
 /** ECMA-376 §17.3.2.24: the raise/lower (pt) of the run hosting an inline
@@ -2247,9 +2261,11 @@ export function paragraphAcquisitionInput(
         __inlineObjectFontFacts: _privateInlineFont,
         __inlineObjectOrigin: privateInlineOrigin,
         __inlineGroupRotation: privateGroupRotation,
+        __vmlHorizontalRule: privateHorizontalRule,
         ...publicRun
       } = run as typeof run & InternalAnchorRunWire & Pick<InternalNoBreakHyphenWire, '__listLabel'>
-        & { __inlineObjectFontFacts?: InternalRunFontFacts; __inlineObjectOrigin?: string; __inlineGroupRotation?: number };
+        & { __inlineObjectFontFacts?: InternalRunFontFacts; __inlineObjectOrigin?: string; __inlineGroupRotation?: number;
+          __vmlHorizontalRule?: unknown };
       const inlineFont = inlineObjectShapeInput(originalRun);
       const inlinePositionPt = inlineObjectPositionPt(originalRun);
       const inlineOrigin = privateInlineOrigin === 'drawingml' || privateInlineOrigin === 'vmlStaticTextbox'
@@ -2295,6 +2311,7 @@ export function paragraphAcquisitionInput(
         ...(inlineOrigin ? { inlineObjectOrigin: inlineOrigin } : {}),
         ...(typeof privateGroupRotation === 'number' && Number.isFinite(privateGroupRotation)
           ? { inlineGroupRotation: privateGroupRotation } : {}),
+        ...((publicRun as ShapeRun).inline === true ? horizontalRuleInput(privateHorizontalRule) : {}),
         ...(vmlTextPathInput === undefined ? {} : { vmlTextPathInput }),
         ...((textBoxInput.kind === 'complete'
           ? textBoxInput.blockCount

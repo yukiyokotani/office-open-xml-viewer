@@ -151,6 +151,36 @@ function options(
 }
 
 describe('paragraph acquisition cache', () => {
+  it('reacquires a percentage horizontal rule when the page text width changes on a warm cache', () => {
+    const services = scopedServices();
+    const ruleParagraph = (): DocParagraph => ({ ...textParagraph(), runs: [{
+      type: 'shape', inline: true, widthPt: 0, heightPt: 2, zOrder: 0,
+      anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false,
+      subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
+      textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      __vmlHorizontalRule: { widthFraction: 0.5, noShade: false, align: 'left' },
+    } as unknown as DocRun] });
+    const input = paragraphAcquisitionInput(ruleParagraph(), source);
+    const at = (marginWidthPt: number, startYPt: number) => options(services, {
+      placement: { startYPt, paragraphXPt: 72, availableWidthPt: 200, maximumYPt: 720, suppressSpaceBefore: false },
+      anchorFrames: {
+        page: null, column: null, pageParity: null,
+        margin: { xPt: 72, yPt: 72, widthPt: marginWidthPt, heightPt: 648 },
+      },
+    });
+    const ruleWidth = (result: ReturnType<typeof acquireParagraphResult>) => result.layout.drawings.map((drawing) => {
+      const command = drawing.commands.find((entry) => entry.kind === 'drawingml-shape');
+      return command?.kind === 'drawingml-shape' ? command.plan.rect.w : null;
+    });
+    expect(ruleWidth(acquireParagraphResult(input, at(400, 72)))).toEqual([200]);
+    // A moved paragraph misses the exact result but may reuse its lines; the
+    // reused lines must agree with a cold acquisition at the new page width.
+    const warm = ruleWidth(acquireParagraphResult(input, at(500, 92)));
+    const cold = ruleWidth(acquireParagraphResult(paragraphAcquisitionInput(ruleParagraph(), source), at(500, 92)));
+    expect(cold).toEqual([250]);
+    expect(warm).toEqual(cold);
+  });
+
   it('invalidates a warmed host when document rules change its compatibility textbox child', () => {
     const services = scopedServices();
     const paragraph = { ...textParagraph(), runs: [{

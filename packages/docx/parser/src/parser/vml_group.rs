@@ -279,7 +279,7 @@ fn parse_present_groups(
                 if hidden(parent) {
                     continue;
                 }
-                if vml_geometry::incomplete_host(parent, None) {
+                if vml_geometry::incomplete_host(parent, None, false) {
                     unsupported(diagnostics);
                 }
                 let mut ordered_children: Vec<_> =
@@ -495,7 +495,9 @@ fn acquire_typed_leaf(
 ) -> Option<DocRun> {
     let style = child.attribute("style").unwrap_or("");
     let hidden = hidden(child);
-    if !hidden && vml_geometry::incomplete_leaf(child, shape_type) {
+    // A horizontal rule is laid out only as a top-level inline pict shape;
+    // here an enabled `o:hr` stays disclosed and the leaf keeps its box.
+    if !hidden && vml_geometry::incomplete_leaf(child, shape_type, false) {
         unsupported(diagnostics);
     }
     // Device/EMU formula values describe the final extent, whereas
@@ -525,6 +527,7 @@ fn acquire_typed_leaf(
         unsupported(diagnostics);
         return None;
     };
+    shape.vml_horizontal_rule = None;
     if hidden {
         // A hidden leaf still owns its extent (in particular an inline pict
         // sibling). Retain placement only, so pictures, shadows and text can

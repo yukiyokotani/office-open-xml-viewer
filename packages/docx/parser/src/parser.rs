@@ -15722,6 +15722,15 @@ fn parse_vml_pict_shape(
             run.inline = true;
             run.inline_offset_x_pt = offset_x_pt;
             run.inline_offset_y_pt = offset_y_pt;
+        } else if run.vml_horizontal_rule.take().is_some() {
+            // Word inserts a horizontal rule only as an inline object; an
+            // absolutely positioned `o:hr` has no rule layout here, so it
+            // keeps its shape box and stays disclosed.
+            run.text_box_content.push(TextBoxBlockWire::Unsupported {
+                kind: "unsupportedTextBoxBlock".into(),
+                q_name: "v:shape".into(),
+                source_path: vec![run.text_box_content.len()],
+            });
         }
         run
     })
@@ -15954,10 +15963,25 @@ fn parse_vml_shape(
             coordinates.css_length(style, "height").unwrap_or(0.0),
         )
     };
+    // A horizontal rule with an `o:hrpct` length takes its width from layout;
+    // Word writes such a rule with `width:0`. Only a preset box can be sized
+    // later: a custom path's or a line's coordinates resolve against the
+    // authored extent, so such a rule keeps its own width (as `o:hrpct="0"`).
+    let resizable_box = !is_line_geometry
+        && preset_geometry.is_some()
+        && vml_geometry::path_source(shape, shape_type).is_none();
+    let horizontal_rule =
+        vml_geometry::horizontal_rule(shape, shape_type).map(|rule| VmlHorizontalRule {
+            width_fraction: rule.width_fraction.filter(|_| resizable_box),
+            ..rule
+        });
+    let layout_width = horizontal_rule
+        .as_ref()
+        .is_some_and(|rule| rule.width_fraction.is_some());
     if width_pt < 0.0
         || height_pt < 0.0
         || (is_line_geometry && width_pt == 0.0 && height_pt == 0.0)
-        || (!is_line_geometry && (width_pt == 0.0 || height_pt == 0.0))
+        || (!is_line_geometry && ((width_pt == 0.0 && !layout_width) || height_pt == 0.0))
     {
         return None;
     }
@@ -16147,7 +16171,7 @@ fn parse_vml_shape(
         || malformed_text_rects
         || unacquired_wrap_polygon
         || resolved_fill.incomplete
-        || vml_geometry::incomplete_leaf(shape, shape_type)
+        || vml_geometry::incomplete_leaf(shape, shape_type, true)
     {
         // Malformed path/formula input must not erase otherwise available text
         // or paint a substitute rectangle. Retain the story and disclose only
@@ -16313,6 +16337,7 @@ fn parse_vml_shape(
         text_inset_r,
         text_inset_b,
         anchor_acquisition,
+        vml_horizontal_rule: horizontal_rule,
         ..Default::default()
     })
 }
@@ -38424,6 +38449,62 @@ mod vml_pict_tests {
         let offset = |shape: &ShapeRun| (shape.inline_offset_x_pt, shape.inline_offset_y_pt);
         assert_eq!(offset(&shapes[0]), (20.0, 10.0));
         assert_eq!(offset(&shapes[1]), (0.0, 0.0));
+    }
+
+    /// Part 4 §19.1.2 `o:hr`: an inline rule is acquired with its length
+    /// ([MS-OI29500] §2.1.1790: hrpct in tenths of a percent, default 1000, 0 = own
+    /// width) and ST_HrAlign alignment instead of the unsupported marker; an
+    /// absolutely positioned rule stays disclosed.
+    #[test]
+    fn inline_vml_horizontal_rule_is_acquired() {
+        let body = format!(
+            r##"<w:document{ns}><w:body>
+              <w:p><w:r><w:pict><v:rect style="width:0;height:1.5pt" o:hralign="center" o:hrstd="t" o:hr="t" fillcolor="#a0a0a0" stroked="f"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="width:0;height:3pt" o:hrpct="500" o:hralign="right" o:hrstd="t" o:hrnoshade="t" o:hr="t" fillcolor="#12bfd8" stroked="f"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="width:120pt;height:2pt" o:hrpct="0" o:hr="t" stroked="f"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="width:0;height:2pt" o:hrpct="1500" o:hralign="middle" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="position:absolute;width:100pt;height:2pt" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:shape style="width:50pt;height:2pt" coordsize="10,10" path="m,l10,,10,10,,10xe" o:hrpct="500" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect xmlns:z="urn:example:foreign" style="width:100pt;height:2pt" z:hr="t" z:hrpct="500"/></w:pict></w:r></w:p>
+            </w:body></w:document>"##,
+            ns = VML_NS,
+        );
+        let shapes = shape_runs(&body, &HashMap::new());
+        assert_eq!(shapes.len(), 7);
+        let rule = |shape: &ShapeRun| {
+            shape
+                .vml_horizontal_rule
+                .as_ref()
+                .map(|rule| (rule.width_fraction, rule.align.clone()))
+        };
+        assert!(shapes[..4]
+            .iter()
+            .all(|shape| shape.inline && shape.text_box_content.is_empty()));
+        assert_eq!(rule(&shapes[0]), Some((Some(1.0), "center".into())));
+        assert_eq!(shapes[0].height_pt, 1.5);
+        assert!(matches!(
+            shapes[0].fill.as_ref(),
+            Some(ShapeFill::Solid { color }) if color.eq_ignore_ascii_case("a0a0a0")
+        ));
+        assert_eq!(rule(&shapes[1]), Some((Some(0.5), "right".into())));
+        assert_eq!(rule(&shapes[2]), Some((None, "left".into())));
+        assert_eq!(shapes[2].width_pt, 120.0);
+        assert_eq!(rule(&shapes[3]), Some((Some(1.0), "left".into())));
+        assert_eq!(rule(&shapes[4]), None);
+        assert!(!shapes[4].inline);
+        assert_eq!(shapes[4].text_box_content.len(), 1);
+        // A custom path resolves against its authored extent: own width.
+        assert_eq!(rule(&shapes[5]), Some((None, "left".into())));
+        assert_eq!(shapes[5].width_pt, 50.0);
+        // o:hrnoshade is kept; it defaults to false (a shaded rule).
+        let no_shade =
+            |shape: &ShapeRun| shape.vml_horizontal_rule.as_ref().map(|rule| rule.no_shade);
+        assert_eq!(no_shade(&shapes[0]), Some(false));
+        assert_eq!(no_shade(&shapes[1]), Some(true));
+        // Only the Office namespace makes a rule; a foreign `hr` stays an
+        // unknown attribute and is disclosed as before.
+        assert_eq!(rule(&shapes[6]), None);
+        assert_eq!(shapes[6].text_box_content.len(), 1);
     }
 
     /// ECMA-376 Part 4's transitional VML schema places `textpathok` on

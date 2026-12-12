@@ -41,6 +41,7 @@ export const NS = {
   w14: 'http://schemas.microsoft.com/office/word/2010/wordml',
   wp14: 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
   cx: 'http://schemas.microsoft.com/office/drawing/2014/chartex',
+  o: 'urn:schemas-microsoft-com:office:office',
 };
 
 export const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

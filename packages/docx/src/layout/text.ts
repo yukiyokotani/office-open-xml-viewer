@@ -265,8 +265,21 @@ export type ParagraphShapeRun = DeepReadonly<Extract<DocRun, { type: 'shape' }> 
   /** Clockwise rotation (degrees) of an inline `wpg:wgp` group's own
    * grpSpPr transform; its children already carry the composed transform. */
   inlineGroupRotation?: number;
+  /** Part 4 §19.1.2 `o:hr`: this inline shape is a horizontal rule. */
+  horizontalRule?: VmlHorizontalRuleInput;
   anchorAcquisitionInput?: AnchorAcquisitionInput;
 }>;
+
+/** A VML horizontal rule (Part 4 §19.1.2 `o:hr`). `widthFraction` is
+ * `o:hrpct` / 1000 of the page width without margins ([MS-OI29500]
+ * §2.1.1790); null when `o:hrpct` is 0 and the shape's own width applies.
+ * `align` is ST_HrAlign (§19.2.3.16). `noShade` is `o:hrnoshade`; paint does
+ * not read it yet (see `vml_geometry::horizontal_rule`). */
+export interface VmlHorizontalRuleInput {
+  readonly widthFraction: number | null;
+  readonly noShade: boolean;
+  readonly align: 'left' | 'center' | 'right';
+}
 
 export type ParagraphImageRun = DeepReadonly<Extract<DocRun, { type: 'image' }>> & Readonly<{
   inlineObjectShapeInput?: NumberingMarkerShapeInput;
