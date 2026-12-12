@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { layoutLines, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
 import type { BreakClear } from '../types.js';
-import { computePreparedLineFloatWindow, prepareFloatWrap, type FloatRect } from './float-wrap.js';
+import {
+  computePreparedLineFloatWindow, computePreparedLineFloatWindowWithDiagnostics, prepareFloatWrap, type FloatRect,
+} from './float-wrap.js';
 
 // ECMA-376 §17.3.3.1 br@clear / §17.18.3 ST_BrClear. A 200-wide paragraph
 // band with 10-high lines; every glyph is 5 wide.
@@ -205,5 +207,24 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       (candidate) => candidate.topY >= 300, { edgeXPts: [0], stopYPt: 300 },
     );
     expect(window).toEqual({ topY: 300, xOffset: 40, maxWidth: 160 });
+  });
+
+  it('ends the restart search at the stop line when nothing fits there', () => {
+    // Full-width objects from 0 down past the stop line (40): no window at
+    // or above it. The search returns the stop line itself (a line that
+    // does not fit the region, which pagination moves on) after the same
+    // few candidates, however many objects lie below.
+    const counts = [20, 40, 80].map((stacked) => {
+      const floats = [float(0, 200, 0, 40),
+        ...Array.from({ length: stacked }, (_, index) => float(0, 200, 40 + 20 * index, 60 + 20 * index))];
+      const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+        0, 20, 10, 0, 200, prepareFloatWrap(floats), 0, 200, undefined, 20,
+        () => true, { edgeXPts: [0, 200], stopYPt: 40 },
+      );
+      expect(window).toEqual({ topY: 40, xOffset: 0, maxWidth: 200 });
+      return diagnostics.evaluatedYCount;
+    });
+    expect(new Set(counts).size).toBe(1);
+    expect(counts[0]).toBeLessThanOrEqual(4);
   });
 });

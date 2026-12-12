@@ -39,22 +39,25 @@ interface Placement {
   readonly pPr?: string;
   /** The wrap element (default: square on both sides). */
   readonly wrap?: string;
+  /** Picture height (pt). */
+  readonly heightPt?: number;
 }
 
 function docx(
   clear: string | null,
-  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>' }: Placement = {},
+  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96 }: Placement = {},
 ): Uint8Array {
   const size = 96 * EMU;
+  const height = heightPt * EMU;
   const picture = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
     + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
     + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
     + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
-    + `<wp:extent cx="${size}" cy="${size}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + `<wp:extent cx="${size}" cy="${height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
     + `${wrap}<wp:docPr id="1" name="Picture 1"/>`
     + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p.png"/>`
     + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
-    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${size}"/></a:xfrm>`
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${height}"/></a:xfrm>`
     + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
     + '</wp:anchor></w:drawing></w:r>';
   const brk = clear === null ? '<w:br/>' : `<w:br w:type="textWrapping" w:clear="${clear}"/>`;
@@ -100,7 +103,7 @@ function measureContext(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-function layoutParagraph(clear: string | null, placement?: Placement) {
+function layoutPages(clear: string | null, placement?: Placement) {
   const archive = new DocxArchive(docx(clear, placement));
   let model: DocxDocumentModel;
   try {
@@ -110,12 +113,15 @@ function layoutParagraph(clear: string | null, placement?: Placement) {
   } finally {
     archive.free();
   }
-  const layout = layoutDocument(
+  return layoutDocument(
     model,
     createLayoutServices(model, { measureContext: measureContext() }),
     { currentDateMs: 0 },
-  );
-  const paragraph = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph');
+  ).pages;
+}
+
+function layoutParagraph(clear: string | null, placement?: Placement) {
+  const paragraph = layoutPages(clear, placement)[0]!.layers.body.find((node) => node.kind === 'paragraph');
   if (paragraph?.kind !== 'paragraph') throw new Error('no paragraph');
   return paragraph;
 }
@@ -204,5 +210,19 @@ describe('w:br w:clear beside a sloped through contour', () => {
     });
     expect(b![0] - a![0]).toBeCloseTo(48, 1);
     expect(b![2]).toBeCloseTo(468, 1);
+  });
+});
+
+describe('w:br w:clear beside a picture that runs past the page', () => {
+  it('moves the text after clear=all on to the next page', () => {
+    // A 700 pt picture from the paragraph's top: every line left on the
+    // page is interrupted, so the restart line does not fit the page.
+    const pages = layoutPages('all', { heightPt: 700 });
+    const text = (page: (typeof pages)[number] | undefined) => (page?.layers.body ?? [])
+      .flatMap((node) => node.kind === 'paragraph' ? node.lines : [])
+      .flatMap((line) => line.placements)
+      .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []);
+    expect(text(pages[0])).toEqual(['A']);
+    expect(text(pages[1])).toEqual(['B']);
   });
 });

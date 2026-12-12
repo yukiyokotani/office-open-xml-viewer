@@ -1452,7 +1452,7 @@ function nextLocalSweepEvent(
   }
   // Where an object's boundary crosses a caller's edge (LineSweepHints):
   // the windows that reach that edge change there.
-  for (const interval of intervals) {
+  if (edgeXPts.length > 0) for (const interval of intervals) {
     for (const edge of edgeXPts) {
       for (const boundary of [interval.left, interval.right]) {
         appendLocalRoot(roots, exactAffineRoot(boundary.exact, constantBoundary(edge).exact, 0),
@@ -1667,6 +1667,14 @@ function computePreparedLineFloatWindowCore(
   };
   const current = evaluate(topY);
   if (current) return current;
+  // A caller's stop line (LineSweepHints.stopYPt, the usable block end) ends
+  // the search: it is tested before any candidate below it, and when no
+  // window fits there the whole band at that line is returned, as past the
+  // last event below. A line there does not fit the region, so pagination
+  // moves it on; nothing below the stop line is scanned.
+  const stop = hints?.stopYPt;
+  const stopped = (y: number) => evaluate(y) ?? { topY: y, xOffset: 0, maxWidth };
+  if (stop !== undefined && topY >= stop) return { topY, xOffset: 0, maxWidth };
   // One candidate walk, WORD_TIGHT_WRAP_LINE_STEP_ADVANCE and
   // WORD_THROUGH_WRAP_LINE_STEP_ADVANCE included ("tight" below covers both
   // polygon kinds when enabled; tightEdgeTouch stays tight-only). Every
@@ -1759,14 +1767,10 @@ function computePreparedLineFloatWindowCore(
         ? gridAfter(lowest)
         : lowest + Number.EPSILON * Math.max(1, Math.abs(lowest));
       if (!Number.isFinite(terminalY)) terminalY = lowest;
+      if (stop !== undefined && terminalY > stop) return stopped(stop);
       return evaluate(terminalY) ?? { topY: terminalY, xOffset: 0, maxWidth };
     }
-    // A caller's stop line is tested before any candidate below it.
-    const stop = hints?.stopYPt;
-    if (stop !== undefined && cursor < stop && next > stop) {
-      next = stop;
-      nextOnGrid = false;
-    }
+    if (stop !== undefined && next >= stop) return stopped(stop);
     if (!(next > cursor)) {
       throw new Error('Float line-window search violated strictly increasing candidate progress');
     }
@@ -1817,6 +1821,8 @@ export function computePreparedLineFloatWindowWithDiagnostics(
     readingDirection: 'ltr',
   },
   squareRequiredWidth: number = polygonRequiredWidth,
+  admitsWindow?: LineWindowAdmission,
+  hints?: LineSweepHints,
 ): Readonly<{
   window: { topY: number; xOffset: number; maxWidth: number };
   diagnostics: LineFloatSweepDiagnostics;
@@ -1833,7 +1839,7 @@ export function computePreparedLineFloatWindowWithDiagnostics(
   };
   const window = computePreparedLineFloatWindowCore(
     topY, polygonRequiredWidth, probeH, paraX, maxWidth, prepared,
-    columnXLeftPt, columnXRightPt, reference, squareRequiredWidth, diagnostics,
+    columnXLeftPt, columnXRightPt, reference, squareRequiredWidth, diagnostics, admitsWindow, hints,
   );
   return Object.freeze({ window, diagnostics: Object.freeze({ ...diagnostics }) });
 }
