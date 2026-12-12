@@ -1,4 +1,5 @@
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
+import { sourceClipLoss } from './table-clip-loss.js';
 import {
   blockNeedsPageOrigin,
   hasPagePlacedContent,
@@ -2100,6 +2101,19 @@ function reclaimCellMargins(row: TableRowLayoutInput, bandPt: number): TableRowL
   };
 }
 
+// The whole cantSplit path bypasses partialRow. Use the same top
+// alignment for clipped cells (§17.4.83) once repeats are out of the way.
+// Aligning against the full track can put every block below the clip
+// even after reclaiming margins. Rotated cells align across the row.
+function clippedWholeRow(row: TableRowLayoutInput, bandPt: number): TableRowLayoutInput {
+  const recovered = reclaimCellMargins(row, bandPt);
+  if (recovered.cells.every(cell => cell.verticalText || cell.vAlign === 'top')) return recovered;
+  return {
+    ...recovered,
+    cells: recovered.cells.map(cell => cell.verticalText ? cell : { ...cell, vAlign: 'top' }),
+  };
+}
+
 function partialRow(
   source: RetainedTableAcquisition,
   original: TableRowLayoutInput,
@@ -2126,15 +2140,14 @@ function partialRow(
   const canClipTrack = context.clipsOverBandTrack === true
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   const { leadingPt, bothPt } = standaloneRowInsetsPt(source, original);
-  // We reserve both edges on splits allowed by §17.4.6. If they consume the
-  // entire fresh band, assume the exact track (§17.4.80) keeps its trailing
-  // edge below the page clip, as for cantSplit. This visibility fallback
-  // is library policy, unverified in Word. Clip even a continuing fragment
-  // since its auto-height box still includes the trailing edge.
-  const clipTrailingEdge = canClipTrack && original.heightRule === 'exact'
-    && (authoredTrackExceedsBand || cursor.rowFragmentIndex > 0) && !canGainPageSpace
+  // Reserve both edges on ordinary splits (§17.4.6). If the edges
+  // alone fill a fresh band, no fragment can hold content between them,
+  // whatever the row height rule (§17.4.80). Keep the leading inset and
+  // clip the trailing edge, including on the last fragment. This is
+  // library policy for an otherwise impossible cut, unverified in Word.
+  const clipTrailingEdge = canClipTrack && !canGainPageSpace
     && freshAvailableHeightPt === context.freshPageHeightPt
-    && leadingPt < freshAvailableHeightPt && bothPt >= freshAvailableHeightPt;
+    && bothPt >= freshAvailableHeightPt;
   const edgePt = clipTrailingEdge ? leadingPt : bothPt;
   const row = freshAvailableHeightPt === context.freshPageHeightPt
     && context.oversizedCellPolicy !== 'overflow-first-unit'
@@ -2160,10 +2173,12 @@ function partialRow(
   // band, rather than charging two standalone boxes. The fresh-page probe
   // keeps only the leading headers that will repeat there. This reuses the
   // established geometry; it does not infer another Office page-cut rule.
-  const emptyFragmentRow: TableRowLayoutInput | undefined = prefixGeometry && {
+  // A standalone row clipping its trailing edge must use edgePt here,
+  // since even the empty prefix charges the trailing spacing.
+  const emptyFragmentRow: TableRowLayoutInput | undefined = !clipTrailingEdge && prefixGeometry ? {
     ...fragmentRow,
     cells: fragmentRow.cells.map((cell) => ({ ...cell, blocks: [] })),
-  };
+  } : undefined;
   const prefix = emptyFragmentRow && prefixGeometry?.current(emptyFragmentRow);
   const freshPrefix = emptyFragmentRow && prefixGeometry?.fresh(emptyFragmentRow);
   const availableContentHeightPt = Math.max(
@@ -2233,7 +2248,8 @@ function partialRow(
   // (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), as a cell unit taller than the
   // band is. Kept whole, it would charge more than any band and admission
   // could never place it (#2495).
-  const overBandTrack = canClipTrack && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0;
+  const overBandTrack = clipTrailingEdge || (canClipTrack && authoredTrackExceedsBand
+    && complete && cursor.rowFragmentIndex === 0);
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   // A fragment clipped at the band end must place each admitted unit where
   // admission charged it, or a line admitted inside the band would be
@@ -2323,7 +2339,7 @@ function partialRow(
       ranges: selectedCells.map((cell) => cell.range),
       // A recovered unit can still exceed the band; keep it inside the band.
       ...(recoversBlockedUnits || clipTrailingEdge ? { clipAtPageEnd: true } : {}),
-      ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
+      ...(!recoversBlockedUnits && (clipTrailingEdge || selectedCells.some((cell) => cell.clipsAuthoredTrack))
         ? { clipsAuthoredTrack: true as const } : {}),
     },
     next: Object.freeze({
@@ -2738,70 +2754,6 @@ function sourceRowPastClip(result: TableFragmentResult): boolean {
     && firstSourceRow.flowBounds.yPt + EPSILON_PT >= clip.yPt + clip.heightPt;
 }
 
-/** Whether a line paints something: a placement other than text and tabs,
- * or text that is not only white space. A blank line, such as the empty
- * paragraph of an empty cell, is no content to keep header rows from. */
-function lineHasInk(line: ParagraphLayout['lines'][number]): boolean {
-  return line.placements.some((placement) => placement.kind === 'text'
-    ? placement.text.trim().length > 0
-    : placement.kind !== 'tab');
-}
-
-/** Count only selected units lost to page clips. Even later lines are
- * consumed by a Word cantSplit row (MS-OI29500 §2.1.120). Its headerless
- * retry may still overflow but restore several lines. An exact cell's
- * own clip (§17.4.80) applies either way, so exclude that overflow. */
-function sourceClipLoss(fragment: TableLayout) {
-  const loss = { hidden: 0, cut: 0 };
-  countClippedUnits(fragment, 0, Infinity, Infinity, loss);
-  return loss;
-}
-
-function countClippedUnits(
-  table: TableLayout,
-  dyPt: number,
-  clipEndPt: number,
-  authoredEndPt: number,
-  loss: { hidden: number; cut: number },
-): void {
-  const endPt = table.clipBounds === undefined
-    ? clipEndPt : Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
-  for (const row of table.rows) {
-    // An unfragmented nested layout has only original occurrences.
-    if ((row as Partial<TableRowFragmentLayout>).ownership === 'repeated-header') continue;
-    for (const cell of row.cells) {
-      if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
-      const cellEndPt = cell.clipBounds === undefined || cell.verticalText
-        ? authoredEndPt : Math.min(authoredEndPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
-      if (cell.verticalText) {
-        // Map the rotated box into table coordinates as canvas-table.ts does.
-        if (endPt >= cellEndPt || !cell.blocks.some((block) => block.layout.kind === 'table'
-          || block.layout.lines.some(lineHasInk))) continue;
-        const m = cell.verticalText.transform;
-        const box = cell.contentBounds;
-        const ys = [box.xPt, box.xPt + box.widthPt].flatMap((x) =>
-          [box.yPt, box.yPt + box.heightPt].map((y) => dyPt + m.b * x + m.d * y + m.f));
-        if (Math.min(...ys) >= endPt) loss.hidden++;
-        else if (Math.max(...ys) > endPt + EPSILON_PT) loss.cut++;
-        continue;
-      }
-      for (const block of cell.blocks) {
-        const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
-        if (block.layout.kind === 'table') {
-          countClippedUnits(block.layout, blockDyPt, endPt, cellEndPt, loss);
-        } else if (endPt < cellEndPt) {
-          for (const line of block.layout.lines) {
-            const top = blockDyPt - block.layout.flowBounds.yPt + line.bounds.yPt;
-            if (top >= cellEndPt || !lineHasInk(line)) continue;
-            if (top >= endPt) loss.hidden++;
-            else if (top + line.bounds.heightPt > endPt + EPSILON_PT) loss.cut++;
-          }
-        }
-      }
-    }
-  }
-}
-
 /** Repeating a header is still preferable when omitting it cannot
  * restore the clipped unit. A fully hidden cell becoming partly visible
  * is progress even on a band too small for one line beside footnotes. */
@@ -2815,11 +2767,11 @@ function selectHeaderRetry(
     || context.oversizedCellPolicy === 'overflow-first-unit' // Note tables keep headers with overflow.
     || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return original;
   const limit = context.availableHeightPt + EPSILON_PT;
-  const before = sourceClipLoss(fragment);
+  const before = sourceClipLoss(fragment, EPSILON_PT);
   if (!before.hidden && !before.cut && fragment.advancePt <= limit) return original;
   const retried = withoutHeaders();
   if (!retried.fragment || retried.fragment.advancePt > limit) return original;
-  const after = sourceClipLoss(retried.fragment);
+  const after = sourceClipLoss(retried.fragment, EPSILON_PT);
   if (after.hidden !== before.hidden) return after.hidden < before.hidden ? retried : original;
   return after.cut < before.cut || fragment.advancePt > limit ? retried : original;
 }
@@ -3244,7 +3196,7 @@ function takeTableFragmentPass(
         // The whole row extends past the clip, so only its leading edge
         // displaces content inside the visible band.
         const clipped = selected.length === 0 && context.oversizedCellPolicy !== 'overflow-first-unit'
-          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt) : row;
+          ? clippedWholeRow(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt) : row;
         selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;

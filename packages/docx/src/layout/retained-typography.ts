@@ -30,6 +30,7 @@ export function centeredLeaderGlyphOrigins(
   const residualPt = input.interval.widthPt - count * input.advancePt;
   return Array.from({ length: count }, (_, index) => ({
     text: input.glyph,
+    ...(input.inkBounds ? { inkBounds: input.inkBounds } : {}),
     origin: {
       xPt: input.interval.xPt + residualPt / 2 + index * input.advancePt,
       yPt: input.baselinePt,

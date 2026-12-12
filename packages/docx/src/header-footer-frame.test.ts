@@ -961,12 +961,12 @@ describe('headers and footers taller than the body area before compatibility mod
     const story = (prefix: string) => ({ body: Array.from({ length: 5 }, (_, index) => paragraph(`${prefix}${index + 1}`)) });
     return { headers: { default: story('h'), first: null, even: null }, footers: { default: story('f'), first: null, even: null } };
   };
-  const narrowPages = (over: object, settings?: DocxDocumentModel['settings']) => {
+  const narrowPages = (over: object, settings?: DocxDocumentModel['settings'], measureContext = makeCtx()) => {
     const model = {
       section: { ...section, headerDistance: 26 }, ...narrowStories(),
       footnotes: [], endnotes: [], fontFamilyClasses: {}, ...(settings ? { settings } : {}), ...over,
     } as unknown as DocxDocumentModel;
-    return layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    return layoutDocument(model, createLayoutServices(model, { measureContext }), { currentDateMs: 0 }).pages;
   };
   const placements = (pages: ReturnType<typeof pagesOf>) => [bodyTops(pages), pages.map((page) => page.layers.body.map((node) =>
     [node.clipBounds?.heightPt, node.flowBounds.xPt, node.flowBounds.yPt, node.flowBounds.heightPt, node.inkBounds.heightPt]))];
@@ -1518,6 +1518,67 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
+  // The stub places the 10pt run on a 20pt baseline inside the 25pt
+  // line. Its 2pt descent ends exactly at the page edge below 78pt.
+  it.each([
+    [76, 'hd,x'], [78, 'hd,x'], [79, 'x,p'],
+  ] as const)('compares glyph ink with the page clip below a %spt header', (rowHeight, expected) => {
+    const header = { ...row('hd', false, true), rowHeight, rowHeightRule: 'exact' };
+    const line = { ...paragraph('x'), lineSpacing: { value: 25, rule: 'exact', explicit: true } };
+    const data = { ...row('', true), cells: [{ ...cell(''), content: [line] }] };
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('p')] }, settings);
+      expect(paintedTexts(pages)[1]).toBe(expected);
+    }
+  });
+
+  it('uses the measured ink of a numbering marker when its font box crosses the clip', () => {
+    const header = { ...row('hd', false, true), rowHeight: 79, rowHeightRule: 'exact' };
+    const line = { ...paragraph('x'), lineSpacing: { value: 25, rule: 'exact', explicit: true },
+      numbering: { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 30, tab: 30, suff: 'tab', jc: 'left' } };
+    const data = { ...row('', true), cells: [{ ...cell(''), content: [line] }] };
+    const ctx = makeCtx();
+    const measure = ctx.measureText;
+    ctx.measureText = text => ({ ...measure(text), actualBoundingBoxDescent: 0.5 });
+    const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('p')] }, undefined, ctx);
+    expect(paintedTexts(pages)[1]).toBe('hd,1.x');
+  });
+
+  it('omits the repeat when run shading paints the trailing space of an exact line', () => {
+    const header = { ...row('hd', false, true), rowHeight: 76, rowHeightRule: 'exact' };
+    const line = { ...paragraph(''), runs: [{ ...textRun('x'), background: 'FFFF00' }],
+      lineSpacing: { value: 25, rule: 'exact', explicit: true } };
+    const data = { ...row('', true), cells: [{ ...cell(''), content: [line] }] };
+    expect(paintedTexts(ordinaryPages([header, data]))[1]).toBe('x,p');
+  });
+
+  it.each([true, false])('keeps a repeat when a nested clip cuts only line spacing (cantSplit %s)', (cantSplit) => {
+    const header = { ...row('hd', false, true), rowHeight: 76, rowHeightRule: 'exact' };
+    const line = { ...paragraph('x'), lineSpacing: { value: 25, rule: 'exact', explicit: true } };
+    const inner = { ...row('', cantSplit), cells: [{ ...cell(''), content: [line] }] };
+    const data = { ...row(''), cells: [{ ...cell(''), content: [tableOf([inner]), paragraph('')] }] };
+    expect(paintedTexts(ordinaryPages([header, data]))[1]).toBe('hd,x');
+  });
+
+  it.each([
+    ['tbRl', true], ['tbRlV', true], ['btLr', false],
+  ] as const)('checks the painted end of a %s cell instead of its allocated height', (textDirection, repeats) => {
+    const header = { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' };
+    const data = { ...row('', true), rowHeight: 40, rowHeightRule: 'exact', cells: [{ ...cell('x'), textDirection }] };
+    const pages = ordinaryPages([header, data]);
+    expect(pageTexts(pages)[1]!.startsWith('hd,')).toBe(repeats);
+  });
+
+  it.each([
+    [78, true], [79, false],
+  ] as const)('counts a painted tab leader below a %spt header', (rowHeight, repeats) => {
+    const header = { ...row('hd', false, true), rowHeight, rowHeightRule: 'exact' };
+    const line = { ...paragraph('\t'), tabStops: [{ pos: 60, alignment: 'left', leader: 'dot' }],
+      lineSpacing: { value: 25, rule: 'exact', explicit: true } };
+    const data = { ...row('', true), cells: [{ ...cell(''), content: [line] }] };
+    expect(pageTexts(ordinaryPages([header, data]))[1]!.startsWith('hd')).toBe(repeats);
+  });
+
   it('restores later lines even when the cantSplit row still exceeds a full page', () => {
     const header = { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' };
     const data = { ...row('', true), cells: [{ ...cell(''), content: linesOf('b', 11) }] };
@@ -1556,10 +1617,11 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 }))[0]).toBe('x');
   });
 
-  const clippedExactPages = (cantSplit: boolean, labels: string[]) => {
+  const clippedNestedPages = (cantSplit: boolean, labels: string[], rule = 'exact') => {
     const exact = { rowHeight: 20, rowHeightRule: 'exact' };
     const inner = tableOf(labels.map(label => ({ ...row(label), ...exact })));
-    const outer = { ...row('', cantSplit), ...exact, cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
+    const height = rule === 'auto' ? {} : { rowHeight: 20, rowHeightRule: rule };
+    const outer = { ...row('', cantSplit), ...height, cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
     const top = { style: 'single', width: 1, color: null };
     const borders = { ...noBorders, top, bottom: { ...top, width: 3 } };
     const table = { ...tableOf([outer]), cellMarginTop: 4, borders };
@@ -1567,7 +1629,7 @@ describe('headers and footers taller than the body area before compatibility mod
   };
 
   it.each([false, true])('ignores the bottom rule below the page clip for an exact row (cantSplit %s)', (cantSplit) => {
-    const pages = clippedExactPages(cantSplit, ['x']);
+    const pages = clippedNestedPages(cantSplit, ['x']);
     expect(paintedTexts(pages)[0]).toBe('x');
     const placed = bodyTables(pages)[0]![0]!;
     const placedCell = placed.rows[0]!.cells[0]!;
@@ -1576,8 +1638,37 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(placed.clipBounds?.heightPt).toBeCloseTo(4);
   });
 
+  it.each(['center', 'bottom'])('keeps %s-aligned nested content inside a cantSplit clip', (vAlign) => {
+    const inner = tableOf([{ ...row('x'), rowHeight: 20, rowHeightRule: 'exact' }]);
+    const outer = { ...row('', true), rowHeight: 50, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), vAlign, content: [inner, paragraph('')] }] };
+    for (const cellMarginTop of [0, 4]) {
+      const table = { ...tableOf([outer]), cellMarginTop };
+      const pages = narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+      expect(paintedTexts(pages)[0]).toBe('x');
+    }
+  });
+
+  it.each(['atLeast', 'auto'])('clips the %s row when both borders exhaust the band', (rule) => {
+    const pages = clippedNestedPages(false, ['x'], rule);
+    expect(paintedTexts(pages)).toEqual(['x', 'p']);
+    expect(bodyTables(pages)[0]![0]!.clipBounds?.heightPt).toBeCloseTo(4);
+  });
+
+  it('leaves room for nested content when separated spacing exhausts the band', () => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const outer = { ...row(''), cells: [{ ...cell(''), content: [tableOf([inner]), paragraph('')] }] };
+    const table = { ...tableOf([outer]), cellMarginTop: 4, __tableLayout: {
+      effectiveStyleId: null, ordinaryFlow: true,
+      grid: { authored: false, columns: [], requiredColumnCount: 0 },
+      preferredWidth: null, layout: { kind: 'fixed' }, cellSpacing: { kind: 'dxa', value: '40' },
+    } };
+    const pages = narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(pages)).toEqual(['x', 'p']);
+  });
+
   it('keeps the trailing border outside the clip as nested rows continue', () => {
-    const pages = clippedExactPages(false, ['x', 'y']);
+    const pages = clippedNestedPages(false, ['x', 'y']);
     expect(paintedTexts(pages)).toEqual(['x', 'y', 'p']);
   });
 
