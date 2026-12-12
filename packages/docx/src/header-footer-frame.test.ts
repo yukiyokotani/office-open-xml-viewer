@@ -1800,6 +1800,41 @@ describe('headers and footers taller than the body area before compatibility mod
       expect(paintedTexts(ledPages(lineSpacing, fontSize, bandMargin, cantSplit))[0]).toBe('x');
     });
 
+  // Rotated text (§17.4.72) is read where the cell transform paints it: a
+  // glyph in a rotated cell of a nested 20pt exact row, below a 4pt outer
+  // margin. The paragraph indent runs down the page in tbRl and tbRlV and
+  // up it in btLr, so it decides whether the glyph lands in the 4pt band
+  // once the nested table is retaken at the band start.
+  const turnedPages = (textDirection: string, indentLeft: number, fontSize: number, cantSplit: boolean) => {
+    const inked = { ...paragraph(''), indentLeft, runs: [textRun('x', fontSize)] };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: 4, marginBottom: 4,
+      content: [tableOf([exactRow([{ ...cell(''), textDirection, content: [inked] }])]), paragraph('')],
+    }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const turnedCases = ['tbRl', 'btLr', 'tbRlV'].flatMap((textDirection) => [0, 10, 17].flatMap((indentLeft) => (
+    [2, 6].flatMap((fontSize) => [true, false].map((cantSplit) => [textDirection, indentLeft, fontSize, cantSplit] as const)))));
+  // Shown by the retry: the glyph at the top of the 20pt cell, which is
+  // the start of a tbRl or tbRlV line (no indent) and, in btLr, 17pt along
+  // a line that starts at the cell bottom. Every other case keeps the
+  // glyph 10pt or more below the band and is left as the renderer before
+  // #2505 placed it (snapshots written on its sources).
+  const turnedShown = (textDirection: string, indentLeft: number) => indentLeft === (textDirection === 'btLr' ? 17 : 0);
+  it.each(turnedCases.filter(([textDirection, indentLeft]) => !turnedShown(textDirection, indentLeft)))(
+    'leaves rotated text that stays outside the clip (%s, %spt indent, %spt glyph, cantSplit %s)',
+    (textDirection, indentLeft, fontSize, cantSplit) => {
+      const pages = turnedPages(textDirection, indentLeft, fontSize, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(turnedCases.filter(([textDirection, indentLeft]) => turnedShown(textDirection, indentLeft)))(
+    'recovers rotated text that lands in the clip (%s, %spt indent, %spt glyph, cantSplit %s)',
+    (textDirection, indentLeft, fontSize, cantSplit) => {
+      const pages = turnedPages(textDirection, indentLeft, fontSize, cantSplit);
+      expect(paintedTexts(pages)[0]).toBe('x');
+      expect(pages).toHaveLength(cantSplit ? 5 : 2);
+    });
+
   // A one-row table of "x" inside `depth` splittable one-cell tables, each
   // of a 20pt exact row with a 4pt top margin. A table on a band without
   // height is not retaken, so the fragments taken grow with the depth and

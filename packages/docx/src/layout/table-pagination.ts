@@ -42,6 +42,8 @@ import {
   wordRelocatesParallelParagraphRowCut,
   wordGridFramePreservesEmptyCarrierReference,
 } from './table-compatibility.js';
+import { composeAffine, mapAffinePoint, translationAffine } from './affine.js';
+import { unionLayoutRects } from './rect-union.js';
 import type {
   FlowBlockPlacement,
   FloatRegistryDeltaPt,
@@ -51,6 +53,7 @@ import type {
   FloatingTableReferenceFramesPt,
   LayoutRect,
   LayoutServices,
+  Matrix2DData,
   ParagraphLayout,
   ResolvedFloatingTablePlacementLayout,
   TableCellBlockInput,
@@ -2729,8 +2732,9 @@ function tableHasInk(table: TableLayout): boolean {
  * that places floating tables, counts wherever its boxes are. Otherwise
  * `hidden` when a block holds an inked line (lineHasInk), `none` when
  * none does. Only the vertical axis is read: a
- * box beside the clip counts as reaching it. A rotated cell (§17.4.72) is
- * read by its content box. `dyPt` places the table's coordinates in those
+ * box beside the clip counts as reaching it. Each box is read in the frame
+ * its block is painted in (cellBlockFrame), under the transform of a
+ * rotated cell (§17.4.72) too. `dyPt` places the table's coordinates in those
  * of the clip interval, as canvas-table.ts paints it. Without `pageClips`
  * only the authored clip of an exact-height cell (§17.4.80) is applied,
  * not the clip of a table fragment at a band end. The fill and borders of
@@ -2744,44 +2748,30 @@ function cellPaintVisibility(
 ): PaintVisibility {
   if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return 'none';
   // A box that a clip has cut to nothing shows nothing.
-  const shows = (topPt: number, bottomPt: number) => bottomPt > topPt + EPSILON_PT
-    && topPt + EPSILON_PT < clipEndPt && bottomPt > clipStartPt + EPSILON_PT;
+  const shows = (box: ClipEdges) => box.bottomPt > box.topPt + EPSILON_PT
+    && dyPt + box.topPt + EPSILON_PT < clipEndPt && dyPt + box.bottomPt > clipStartPt + EPSILON_PT;
   const inked = cell.blocks.some(({ layout }) => (
     layout.kind === 'table' ? tableHasInk(layout) : layout.lines.some(lineHasInk)));
-  const hidden = inked ? 'hidden' : 'none';
-  if (cell.verticalText) {
-    if (cell.blocks.length === 0) return 'none';
-    const m = cell.verticalText.transform;
-    const box = cell.contentBounds;
-    const ys = [box.xPt, box.xPt + box.widthPt].flatMap((xPt) => (
-      [box.yPt, box.yPt + box.heightPt].map((yPt) => dyPt + m.b * xPt + m.d * yPt + m.f)
-    ));
-    return shows(Math.min(...ys), Math.max(...ys)) ? 'visible' : hidden;
+  // An exact-height cell clips its own content, and a rotated cell always
+  // does (canvas-table.ts).
+  const own = cell.clipBounds ?? (cell.verticalText ? cell.flowBounds : undefined);
+  if (own !== undefined) {
+    clipStartPt = Math.max(clipStartPt, dyPt + own.yPt);
+    clipEndPt = Math.min(clipEndPt, dyPt + own.yPt + own.heightPt);
   }
-  // An exact-height cell clips its own content (canvas-table.ts).
-  if (cell.clipBounds !== undefined) {
-    clipStartPt = Math.max(clipStartPt, dyPt + cell.clipBounds.yPt);
-    clipEndPt = Math.min(clipEndPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
-  }
-  for (const { layout, offsetPt } of cell.blocks) {
-    const blockDyPt = dyPt + cell.flowBounds.yPt + offsetPt;
-    let topPt: number;
-    let bottomPt: number;
+  for (const block of cell.blocks) {
+    const { layout } = block;
+    let box: LayoutRect;
     if (layout.kind === 'table') {
       if ((layout.resolvedFloatingTables ?? layout.floatingTables ?? []).length > 0) return 'visible';
       // Its rows too, not only its boxes, which a band-end clip has cut.
-      topPt = blockDyPt + Math.min(layout.inkBounds.yPt, ...layout.rows.map((row) => row.flowBounds.yPt));
-      bottomPt = blockDyPt + Math.max(
-        layout.inkBounds.yPt + layout.inkBounds.heightPt,
-        ...layout.rows.map((row) => row.flowBounds.yPt + row.flowBounds.heightPt),
-      );
+      box = unionLayoutRects([layout.inkBounds, layout.flowBounds, ...layout.rows.map((row) => row.flowBounds)])
+        ?? layout.inkBounds;
       const content = layout.clipBounds;
       if (pageClips && content !== undefined) {
-        const border = layout.borderClipBounds ?? content;
-        topPt = Math.max(topPt, blockDyPt + Math.min(content.yPt, border.yPt));
-        bottomPt = Math.min(bottomPt, blockDyPt + Math.max(
-          content.yPt + content.heightPt, border.yPt + border.heightPt,
-        ));
+        const clips = edgesOf(unionLayoutRects([content, layout.borderClipBounds ?? content]) ?? content);
+        const cut = cutClip(edgesOf(box), clips);
+        box = { xPt: cut.leftPt, yPt: cut.topPt, widthPt: cut.rightPt - cut.leftPt, heightPt: cut.bottomPt - cut.topPt };
       }
     } else {
       // What canvas-text.ts paintParagraphContents paints from; an anchored
@@ -2791,76 +2781,98 @@ function cellPaintVisibility(
         && layout.lines.every((line) => line.placements.length === 0 && (line.barTabRules ?? []).length === 0)) {
         continue;
       }
-      const inkTopPt = blockDyPt - layout.flowBounds.yPt + layout.inkBounds.yPt;
-      topPt = Math.min(blockDyPt, inkTopPt);
-      bottomPt = Math.max(blockDyPt + layout.flowBounds.heightPt, inkTopPt + layout.inkBounds.heightPt);
+      box = unionLayoutRects([layout.flowBounds, layout.inkBounds]) ?? layout.flowBounds;
     }
-    if (shows(topPt, bottomPt)) return 'visible';
+    if (box.widthPt < 0 || box.heightPt < 0) continue;
+    if (shows(mapClip(cellBlockFrame(cell, block), box))) return 'visible';
   }
-  return hidden;
+  return inked ? 'hidden' : 'none';
 }
 
-/** A clip rectangle as its edges, in the coordinates of a fragment. */
+/** A rectangle as its edges, in the coordinates of a fragment. */
 type ClipEdges = Readonly<{ leftPt: number; topPt: number; rightPt: number; bottomPt: number }>;
 
-/** `clip` cut by `rect`, which `dxPt` and `dyPt` place in its coordinates. */
-function cutClip(clip: ClipEdges, rect: LayoutRect | undefined, dxPt: number, dyPt: number): ClipEdges {
-  return rect === undefined ? clip : {
-    leftPt: Math.max(clip.leftPt, dxPt + rect.xPt),
-    topPt: Math.max(clip.topPt, dyPt + rect.yPt),
-    rightPt: Math.min(clip.rightPt, dxPt + rect.xPt + rect.widthPt),
-    bottomPt: Math.min(clip.bottomPt, dyPt + rect.yPt + rect.heightPt),
+function edgesOf(rect: LayoutRect): ClipEdges {
+  return { leftPt: rect.xPt, topPt: rect.yPt, rightPt: rect.xPt + rect.widthPt, bottomPt: rect.yPt + rect.heightPt };
+}
+
+/** The box around `rect` under `frame`. Cell frames are translations and
+ * exact quarter turns (§17.4.72), under which a rectangle stays one. */
+function mapClip(frame: Matrix2DData, rect: LayoutRect): ClipEdges {
+  const from = mapAffinePoint(frame, { xPt: rect.xPt, yPt: rect.yPt });
+  const to = mapAffinePoint(frame, { xPt: rect.xPt + rect.widthPt, yPt: rect.yPt + rect.heightPt });
+  return {
+    leftPt: Math.min(from.xPt, to.xPt), topPt: Math.min(from.yPt, to.yPt),
+    rightPt: Math.max(from.xPt, to.xPt), bottomPt: Math.max(from.yPt, to.yPt),
   };
+}
+
+function cutClip(clip: ClipEdges, by: ClipEdges | undefined): ClipEdges {
+  return by === undefined ? clip : {
+    leftPt: Math.max(clip.leftPt, by.leftPt), topPt: Math.max(clip.topPt, by.topPt),
+    rightPt: Math.min(clip.rightPt, by.rightPt), bottomPt: Math.min(clip.bottomPt, by.bottomPt),
+  };
+}
+
+/** The frame canvas-table.ts paintTableContents paints a block of a cell
+ * in, from the block's coordinates to those of the cell's table: a
+ * paragraph at the cell content origin, a nested table keeping its own
+ * offset there, and in a rotated cell (§17.4.72: tbRl, btLr and the
+ * upright vertical flows alike) both in the cell's local frame under its
+ * transform. Every reading of what a cell shows goes through it. */
+function cellBlockFrame(cell: FragmentCell, block: FragmentCell['blocks'][number]): Matrix2DData {
+  const { layout, offsetPt } = block;
+  if (cell.verticalText) {
+    return composeAffine(cell.verticalText.transform, translationAffine(
+      cell.contentBounds.xPt - layout.flowBounds.xPt, offsetPt - layout.flowBounds.yPt,
+    ));
+  }
+  return layout.kind === 'table'
+    ? translationAffine(cell.contentBounds.xPt, cell.flowBounds.yPt + offsetPt)
+    : translationAffine(
+      cell.contentBounds.xPt - layout.flowBounds.xPt, cell.flowBounds.yPt + offsetPt - layout.flowBounds.yPt,
+    );
 }
 
 /** Whether some inked placement (lineHasInk) of a table, at any nesting
  * depth, lies inside every clip around it on both axes: the font box of a
  * text placement, so that the leading of a taller line is not read as ink
  * (the box of the placement where no font box is retained), and the own
- * box of an inline object. The clips are those
- * canvas-table.ts paints under: each table fragment, each exact-height
- * cell (§17.4.80), the content clip of each cell around its paragraphs
- * (WORD_CELL_CONTENT_CLIP) and a paragraph's own. The stricter reading of
- * cellPaintVisibility, for what a recovery must achieve: a block reaching
- * into the clip without ink in it shows no content, and neither does ink
- * that an indent or an offset leaves beside the clip. `dxPt` and `dyPt`
- * place the table's coordinates in those of `clip`. */
-function tableShowsInk(table: TableLayout, dxPt: number, dyPt: number, clip: ClipEdges): boolean {
-  const inside = cutClip(clip, table.clipBounds, dxPt, dyPt);
-  return table.rows.some((row) => row.cells.some((cell) => cellShowsInk(cell, dxPt, dyPt, inside)));
+ * box of an inline object, each mapped through the frames of the cells
+ * around it (cellBlockFrame), a rotated cell's transform included. The
+ * clips are those canvas-table.ts paints under: each table fragment, each
+ * exact-height cell (§17.4.80) and each rotated cell, the content clip of
+ * each upright cell around its paragraphs (WORD_CELL_CONTENT_CLIP) and a
+ * paragraph's own. The stricter reading of cellPaintVisibility, for what
+ * a recovery must achieve: a block reaching into the clip without ink in
+ * it shows no content, and neither does ink that an indent, an offset or
+ * a rotation leaves beside the clip. `frame` places the table's
+ * coordinates in those of `clip`. */
+function tableShowsInk(table: TableLayout, frame: Matrix2DData, clip: ClipEdges): boolean {
+  const inside = cutClip(clip, table.clipBounds && mapClip(frame, table.clipBounds));
+  return table.rows.some((row) => row.cells.some((cell) => cellShowsInk(cell, frame, inside)));
 }
 
-function cellShowsInk(cell: FragmentCell, dxPt: number, dyPt: number, clip: ClipEdges): boolean {
+function cellShowsInk(cell: FragmentCell, frame: Matrix2DData, clip: ClipEdges): boolean {
   if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return false;
-  const inside = cutClip(clip, cell.clipBounds, dxPt, dyPt);
-  const shows = (leftPt: number, topPt: number, rightPt: number, bottomPt: number) => (
-    leftPt + EPSILON_PT < inside.rightPt && rightPt > inside.leftPt + EPSILON_PT
-    && topPt + EPSILON_PT < inside.bottomPt && bottomPt > inside.topPt + EPSILON_PT);
-  if (cell.verticalText) {
-    // Rotated text: the cell box across, the content box down.
-    return cellPaintVisibility(cell, dyPt, inside.topPt, inside.bottomPt, true) === 'visible'
-      && cell.blocks.some(({ layout }) => (
-        layout.kind === 'table' ? tableHasInk(layout) : layout.lines.some(lineHasInk)))
-      && shows(dxPt + cell.flowBounds.xPt, inside.topPt, dxPt + cell.flowBounds.xPt + cell.flowBounds.widthPt,
-        inside.bottomPt);
-  }
-  return cell.blocks.some(({ layout, offsetPt }) => {
-    const blockDyPt = dyPt + cell.flowBounds.yPt + offsetPt;
-    if (layout.kind === 'table') return tableShowsInk(layout, dxPt + cell.contentBounds.xPt, blockDyPt, inside);
-    const lineDxPt = dxPt + cell.contentBounds.xPt - layout.flowBounds.xPt;
-    const lineDyPt = blockDyPt - layout.flowBounds.yPt;
-    const paragraph = cutClip(
-      cutClip(inside, cell.contentClipBounds, dxPt, dyPt), layout.clipBounds, lineDxPt, lineDyPt,
-    );
+  const own = cell.clipBounds ?? (cell.verticalText ? cell.flowBounds : undefined);
+  const inside = cutClip(clip, own && mapClip(frame, own));
+  const content = cell.verticalText || cell.contentClipBounds === undefined
+    ? inside : cutClip(inside, mapClip(frame, cell.contentClipBounds));
+  return cell.blocks.some((block) => {
+    const { layout } = block;
+    const local = composeAffine(frame, cellBlockFrame(cell, block));
+    if (layout.kind === 'table') return tableShowsInk(layout, local, inside);
+    const paragraph = cutClip(content, layout.clipBounds && mapClip(local, layout.clipBounds));
     return layout.lines.some((line) => line.placements.some((placement) => {
       if (placement.kind === 'text' ? placement.text.trim().length === 0 : placement.kind === 'tab') return false;
       // The font box of a text placement, which leaves out the leading of
       // its line; the own box of every other placement.
-      const box = (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds ?? line.bounds;
-      const leftPt = lineDxPt + box.xPt;
-      const topPt = lineDyPt + box.yPt;
-      return leftPt + EPSILON_PT < paragraph.rightPt && leftPt + box.widthPt > paragraph.leftPt + EPSILON_PT
-        && topPt + EPSILON_PT < paragraph.bottomPt && topPt + box.heightPt > paragraph.topPt + EPSILON_PT;
+      const box = mapClip(
+        local, (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds ?? line.bounds,
+      );
+      return box.leftPt + EPSILON_PT < paragraph.rightPt && box.rightPt > paragraph.leftPt + EPSILON_PT
+        && box.topPt + EPSILON_PT < paragraph.bottomPt && box.bottomPt > paragraph.topPt + EPSILON_PT;
     }));
   });
 }
@@ -2870,13 +2882,14 @@ function cellShowsInk(cell: FragmentCell, dxPt: number, dyPt: number, clip: Clip
 function showsRecoveredCells(fragment: TableFragmentLayout, recovery: ExhaustedBandRecovery): boolean {
   const row = fragment.rows.find((candidate) => candidate.ownership === 'source');
   if (!row || row.logicalRowIndex !== recovery.logicalRowIndex) return false;
-  const clip = cutClip({
+  const clip = fragment.clipBounds ? edgesOf(fragment.clipBounds) : {
     leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
     rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
-  }, fragment.clipBounds, 0, 0);
+  };
+  const frame = translationAffine(0, 0);
   return [...recovery.cells].every((index) => {
     const cell = row.cells[index];
-    return cell !== undefined && cellShowsInk(cell, 0, 0, clip);
+    return cell !== undefined && cellShowsInk(cell, frame, clip);
   });
 }
 
