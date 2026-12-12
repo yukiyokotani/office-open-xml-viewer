@@ -233,6 +233,8 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'FieldRun<type=field>.rtl: missing-in-ts': 'typography acquisition input',
     'NumberingInfo.fontFacts: missing-in-ts': 'read by parser-model.ts',
     'ShapeRun<type=shape>.textBoxContent: missing-in-ts': 'textbox acquisition input',
+    'ShapeRun<type=shape>.textHorzOverflow: missing-in-ts': 'textbox acquisition input (ShapeTextBodyAcquisitionFacts, layout/types.ts)',
+    'ShapeRun<type=shape>.textVertOverflow: missing-in-ts': 'textbox acquisition input (ShapeTextBodyAcquisitionFacts, layout/types.ts)',
     'ShapeRun<type=shape>.vmlConcentricGradient: missing-in-ts': 'VML drawing plan (layout/types.ts)',
     'ShapeRun<type=shape>.vmlEdgeStrokes: missing-in-ts': 'VML drawing plan (layout/types.ts)',
     'ShapeRun<type=shape>.vmlGroupTransform: missing-in-ts': 'VML drawing plan (layout/types.ts)',

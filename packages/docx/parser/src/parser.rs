@@ -14536,6 +14536,8 @@ fn parse_wsp_shape(
         autofit: text_autofit,
         vert: text_vert,
         wrap: text_wrap,
+        horz_overflow: text_horz_overflow,
+        vert_overflow: text_vert_overflow,
         inset_l: text_inset_l,
         inset_t: text_inset_t,
         inset_r: text_inset_r,
@@ -14581,6 +14583,8 @@ fn parse_wsp_shape(
         text_anchor,
         text_autofit,
         text_wrap,
+        text_horz_overflow,
+        text_vert_overflow,
         text_vert,
         text_upright: wsp
             .children()
@@ -14613,6 +14617,12 @@ fn parse_wsp_shape(
     Some(shape)
 }
 
+/// The value of an XML Schema `token` attribute (XML Schema Part 2 §3.3.2):
+/// leading and trailing whitespace removed, inner runs collapsed to one space.
+fn xml_schema_token(value: &str) -> String {
+    value.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The `<wps:txbx>`/`<wps:bodyPr>` body parsed off a shape. The complete
 /// `content` stream is parser-only; `legacy_blocks` remains the stable public
 /// paragraph projection until that API can be retired independently.
@@ -14624,6 +14634,8 @@ struct ShapeTextBody {
     autofit: Option<String>,
     vert: Option<String>,
     wrap: Option<String>,
+    horz_overflow: Option<String>,
+    vert_overflow: Option<String>,
     inset_l: f64,
     inset_t: f64,
     inset_r: f64,
@@ -14834,9 +14846,20 @@ fn parse_shape_text_body(
         .map(|s| s.to_string());
     // ECMA-376 §21.1.2.1.1: wrap="none" permits inline overflow rather than
     // starting another line/column. An absent attribute uses square wrapping.
-    let wrap = body_pr
-        .and_then(|b| b.attribute("wrap"))
-        .map(str::to_string);
+    // ST_TextWrappingType (§20.1.10.85) and the overflow types below
+    // (§20.1.10.69 ST_TextHorzOverflowType, §20.1.10.84
+    // ST_TextVertOverflowType) are XML Schema tokens: surrounding and repeated
+    // whitespace is not part of the value.
+    let token_attr = |name: &str| {
+        body_pr
+            .and_then(|b| b.attribute(name))
+            .map(xml_schema_token)
+    };
+    let wrap = token_attr("wrap");
+    // Absent means the §21.1.2.1.1 default `overflow`; layout reads them only
+    // for an unwrapped body (wrap="none").
+    let horz_overflow = token_attr("horzOverflow");
+    let vert_overflow = token_attr("vertOverflow");
     // ECMA-376 §20.1.10.83 `<wps:bodyPr vert>` (ST_TextVerticalType): carry
     // the direction verbatim into the host-specific retained text-box layout.
     let vert = body_pr
@@ -14898,6 +14921,8 @@ fn parse_shape_text_body(
         autofit,
         vert,
         wrap,
+        horz_overflow,
+        vert_overflow,
         inset_l: l,
         inset_t: t,
         inset_r: r,
@@ -16308,6 +16333,13 @@ fn parse_vml_shape(
         text_box_content,
         text_anchor: None,
         text_vert,
+        // Part 4 §19.1.2.19 style `mso-wrap-style`: the wrapping of the text
+        // in the shape, square by default; `none` is the VML spelling of
+        // DrawingML bodyPr wrap="none" (§20.1.10.85) and shares its layout.
+        text_wrap: (text_box_node.is_some()
+            && vml_css_str(style, "mso-wrap-style")
+                .is_some_and(|value| value.eq_ignore_ascii_case("none")))
+        .then(|| "none".to_string()),
         text_inset_l,
         text_inset_t,
         text_inset_r,
@@ -31698,6 +31730,42 @@ mod txbx_inline_image_tests {
         assert_eq!(body.vert.as_deref(), Some("wordArtVert"));
     }
 
+    /// ST_TextWrappingType (§20.1.10.85), ST_TextHorzOverflowType
+    /// (§20.1.10.69) and ST_TextVertOverflowType (§20.1.10.84) are XML Schema
+    /// tokens: whitespace around the value is collapsed away (#2563).
+    #[test]
+    fn parse_shape_text_body_normalizes_wrap_and_overflow_tokens() {
+        let xml = r#"<wps:wsp
+          xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+          xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <wps:txbx><w:txbxContent><w:p><w:r><w:t>ABCDE</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+          <wps:bodyPr wrap=" none " horzOverflow="&#9;clip " vertOverflow=" ellipsis"/>
+        </wps:wsp>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let body = parse_shape_text_body(
+            &StyleMap::default(),
+            doc.root_element(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+        );
+        assert_eq!(body.wrap.as_deref(), Some("none"));
+        assert_eq!(body.horz_overflow.as_deref(), Some("clip"));
+        assert_eq!(body.vert_overflow.as_deref(), Some("ellipsis"));
+        let absent = roxmltree::Document::parse(
+            r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:bodyPr/></wps:wsp>"#,
+        )
+        .unwrap();
+        let body = parse_shape_text_body(
+            &StyleMap::default(),
+            absent.root_element(),
+            &ThemeColors::default(),
+            &HashMap::new(),
+        );
+        assert_eq!(body.wrap, None);
+        assert_eq!(body.horz_overflow, None);
+        assert_eq!(body.vert_overflow, None);
+    }
+
     /// An image-only paragraph (empty text) must NOT be dropped — the prior
     /// `extract_simple_paragraph_text` returned None for empty text, which is
     /// exactly why the chart never reached the image pipeline.
@@ -37657,6 +37725,39 @@ mod vml_pict_tests {
         };
         assert!(shape.inline);
         assert_eq!(shape.text_blocks[0].text, "Box");
+    }
+
+    /// Part 4 §19.1.2.19: `mso-wrap-style` in a VML shape style is the
+    /// wrapping of the text in the shape, carried as the DrawingML bodyPr
+    /// wrap value; square (the default) leaves it unset.
+    #[test]
+    fn vml_textbox_mso_wrap_style_none_sets_text_wrap() {
+        let shape_for = |wrap: &str| {
+            let body = format!(
+                r##"<w:document{ns}><w:body>
+                  <w:p><w:r><w:pict>
+                    <v:shape id="box" type="#_x0000_t202"
+                      style="position:absolute;margin-left:10pt;margin-top:10pt;width:40pt;height:20pt{wrap}">
+                      <v:textbox><w:txbxContent><w:p><w:r><w:t>Unwrapped line</w:t></w:r></w:p></w:txbxContent></v:textbox>
+                    </v:shape>
+                  </w:pict></w:r></w:p>
+                </w:body></w:document>"##,
+                ns = VML_NS,
+            );
+            let runs = all_runs(&body, &HashMap::new());
+            runs.into_iter()
+                .find_map(|run| match run {
+                    DocRun::Shape(shape) => Some(shape),
+                    _ => None,
+                })
+                .expect("VML text box shape")
+        };
+        assert_eq!(
+            shape_for(";mso-wrap-style:none").text_wrap.as_deref(),
+            Some("none")
+        );
+        assert_eq!(shape_for(";mso-wrap-style:square").text_wrap, None);
+        assert_eq!(shape_for("").text_wrap, None);
     }
 
     /// Part 4 §19.3.2.6: a floating VML object with square wrapping reserves

@@ -1,4 +1,4 @@
-import type { VmlShapeAcquisitionFacts } from './layout/types.js';
+import type { ShapeTextBodyAcquisitionFacts, VmlShapeAcquisitionFacts } from './layout/types.js';
 import {
   automaticSpacingNeighbourhood,
   resolveAutomaticParagraphMarginsPt,
@@ -1887,7 +1887,7 @@ export type InternalTextBoxBlock =
   | Extract<BodyElement, { type: 'paragraph' | 'table' }>
   | InternalUnsupportedTextBoxBlock;
 
-export interface InternalShapeRun extends ShapeRun, VmlShapeAcquisitionFacts {
+export interface InternalShapeRun extends ShapeRun, VmlShapeAcquisitionFacts, ShapeTextBodyAcquisitionFacts {
   textPath?: InternalVmlTextPath | null;
   textBoxContent?: InternalTextBoxBlock[];
 }

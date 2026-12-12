@@ -89,6 +89,11 @@ export interface ParagraphPlacement {
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
   readonly noWrap?: boolean;
+  /** With `noWrap`: the widest band the parent container allows. A paragraph
+   * that needs more lines when wrapped in a band of this width (its indents,
+   * numbering marker and tabs included) is broken in that band instead
+   * (WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER). */
+  readonly noWrapMaximumWidthPt?: number;
 }
 
 export interface MeasuredLine {
