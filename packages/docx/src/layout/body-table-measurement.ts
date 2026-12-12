@@ -2258,12 +2258,10 @@ function measureAdjacentGroupAt(
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
-    // §17.4.37: the group is one table, under the rules of one
-    // (takeInFlowTableFragment): its over-band tracks, and those of the
-    // tables nested in it, are clipped at the band end, and it takes the
-    // measured row rules.
-    clipsOverBandTrack: true,
-    clipsNestedOverBandTrack: true,
+    // §17.4.37: the group is one table and takes the measured row rules of
+    // one (takeInFlowTableFragment). Its other rows keep their authored
+    // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
+    clipsSplitCantSplitRowTrack: true,
     ...wordTableRowPolicies(context.state.layoutSettings.compat),
     page: {
       physicalPageIndex: request.location.pageIndex,

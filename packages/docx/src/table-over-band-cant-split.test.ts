@@ -436,7 +436,12 @@ describe('rows without a selectable unit', () => {
     for (let index = 0; index < 200; index += 1) {
       const rows = rowsOf(0, false);
       // The same rows as one table, and as two adjacent tables of one style
-      // (§17.4.37), which show the same texts on the same pages.
+      // (§17.4.37), which show the same texts on the same pages: every
+      // track past the band here is a cantSplit row's or nested in one (see
+      // rowsOf), so the row rules select it in both encodings. Outside the
+      // equivalence: a row without cantSplit whose authored track exceeds
+      // the band, which one table clips at the band end and a group keeps
+      // whole, as before the rules.
       const cut = 1 + Math.floor(random() * rows.length);
       for (const mode of [undefined, 15 as const]) {
         const pages = layout(`${table(rows.join(''), true)}${para('AFTER')}`, mode);
@@ -562,6 +567,24 @@ describe('header rows of nested tables', () => {
   // Control r3-HHside-m15 (staged 033): which header rows Word keeps, and
   // where the cantSplit row goes, with header rows repeated side by side.
   it.todo('keeps the header rows Word keeps when tables side by side repeat them (r3-HHside-m15)');
+
+  it.each([['exact', undefined], ['exact', 15], ['atLeast', undefined], ['atLeast', 15]] as const)('a group keeps the %s track of a row without cantSplit as before (mode %s)', (rule, mode) => {
+    // Adjacent tables of one style (§17.4.37): a 100pt row, then a 250pt
+    // row whose one line is bottom-aligned in its track. The row is not one
+    // the row rules decide, so the line stays where its track puts it, past
+    // the band end (the last 10pt of the 250pt below the 20pt margin).
+    const tall = row(para('B'), `<w:trHeight w:val="5000" w:hRule="${rule}"/>`)
+      .replace('</w:tcPr>', '<w:vAlign w:val="bottom"/></w:tcPr>');
+    const pages = layout(`${table(row(lines('A', 10)), true)}${table(tall, true)}${para('AFTER')}`, mode);
+    // The offsets of the blocks that hold the line: the cell's own.
+    const offsets: number[] = [];
+    JSON.stringify(pages[1]!.layers.body, (_key, value) => {
+      if (value && typeof value === 'object' && typeof value.offsetPt === 'number'
+        && JSON.stringify(value.layout ?? null).includes('"text":"B"')) offsets.push(value.offsetPt);
+      return value;
+    });
+    expect(offsets).toEqual([240]);
+  });
 
   it('mode 15: the fragment taken with the clip below two repeating tables is final, whatever it repeats', () => {
     // Page 2: both header rows repeat above a cantSplit row of seven lines
