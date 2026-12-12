@@ -252,3 +252,59 @@ describe('unmeasured or excluded inputs', () => {
     expect(textsOf(pages)[1]!.startsWith('N1')).toBe(true);
   });
 });
+
+// A cantSplit row is fragmented only where a cell cursor can pass a unit.
+describe('rows without a selectable unit', () => {
+  const AT_LEAST = '<w:trHeight w:val="2400" w:hRule="atLeast"/>';
+  const cellLess = (trPr: string) => `<w:tr><w:trPr>${trPr}</w:trPr></w:tr>`;
+  const emptyCell = (trPr: string) => row('<w:p/>', trPr);
+  const merged = (trPr: string, merge: 'restart' | 'continue', content: string) => `<w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/><w:vMerge w:val="${merge}"/></w:tcPr>${content}</w:tc></w:tr>`;
+
+  it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('keeps a cell-less cantSplit row one clipped fragment (%s)', (_name, mode) => {
+    const pages = layout(`${table(cellLess(CANT_SPLIT + AT_LEAST) + row(para('R2')))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual(['', 'R2,AFTER']);
+    expect(tableOf(pages[0]!)!.flowBounds.heightPt).toBe(BAND_PT);
+  });
+
+  // Deterministic pseudo-random tables (mulberry32) of one to three rows,
+  // each a cell-less row, an empty cell, a vMerge-only row, or lines, with
+  // and without cantSplit (and then an atLeast height past the band): every one
+  // lays out, in both modes, with the paragraph after the table on its
+  // last page.
+  it('lays out every generated table of unit-less rows', () => {
+    let seed = 0x2608;
+    const random = () => {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let index = 0; index < 120; index += 1) {
+      let open = false;
+      const rows = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
+        // Only cantSplit rows get the height past the band: a row without the
+        // property is outside these rules (a unit-less one past the band does
+        // not lay out in either mode, with or without them).
+        const cantSplit = random() < 0.7;
+        const trPr = cantSplit ? `${CANT_SPLIT}${random() < 0.7 ? AT_LEAST : ''}` : '';
+        const kind = Math.floor(random() * 5);
+        if (kind === 0) { open = false; return cellLess(trPr); }
+        if (kind === 1) { open = false; return emptyCell(trPr); }
+        if (kind === 2) { open = true; return merged(trPr, 'restart', random() < 0.5 ? '<w:p/>' : lines(`M${at}`, 12)); }
+        if (kind === 3 && open) return merged(trPr, 'continue', '<w:p/>');
+        open = false;
+        return row(lines(`L${at}`, 1 + Math.floor(random() * 14)), trPr);
+      }).join('');
+      for (const mode of [undefined, 15 as const]) {
+        const pages = layout(`${table(rows)}${para('AFTER')}`, mode);
+        expect(pages.length, `case ${index}`).toBeLessThanOrEqual(12);
+        expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
+      }
+    }
+  });
+
+  // Controls r3-CSbrk25-pre and r3-CSbrk25-m15 (staged 025 and 023): the
+  // pages an authored page break skips after a cantSplit row more than one
+  // band past its page are not measured yet.
+  it.todo('counts the pages before an authored break after a cantSplit row more than one band past the page (r3-CSbrk25-pre, r3-CSbrk25-m15)');
+});

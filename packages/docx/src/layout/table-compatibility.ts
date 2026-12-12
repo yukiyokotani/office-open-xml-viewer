@@ -893,12 +893,20 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   heightRule: 'auto' | 'atLeast' | 'exact';
   /** TableFragmentContext.overBandCantSplitRow. */
   policy: 'continue' | 'whole' | undefined;
+  /** Whether a cell of the row holds a unit a continuation can start from. */
+  hasSelectableUnit: boolean;
 }>): 'continue' | 'whole' | 'clip' | null {
   if (input.compatibility !== 'word'
     || input.availableHeightPt + input.epsilonPt < input.freshPageHeightPt) return null;
   // An exact row is one fragment in every mode; its extent is decided with
   // the exact rows, not here.
-  return input.heightRule === 'exact' ? 'clip' : input.policy ?? 'clip';
+  if (input.heightRule === 'exact') return 'clip';
+  // Fragmenting needs a unit to continue from and a later band to continue
+  // in: a row without one, and a page followed by bands of no height, keep
+  // the clip. Both are outside the measured controls (bands of 4pt and more).
+  if (input.policy === 'continue'
+    && (!input.hasSelectableUnit || input.freshPageHeightPt <= input.epsilonPt)) return 'clip';
+  return input.policy ?? 'clip';
 }
 
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.

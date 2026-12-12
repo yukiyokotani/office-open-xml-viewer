@@ -3005,6 +3005,13 @@ function cantSplitRowContinues(row: TableRowLayoutInput | undefined): boolean {
   return row?.cantSplit === true && row.heightRule !== 'exact';
 }
 
+/** Whether a cell of the row starts with a unit (a paragraph line or a nested
+ * table) that a cell cursor can pass. A row without cells, or whose cells
+ * own no flow, has none. */
+function rowHasSelectableUnit(row: TableRowLayoutInput): boolean {
+  return row.cells.some((cell) => nextFlowBlockAt(cell, emptyCellCursor()) !== undefined);
+}
+
 /** Whether a table nested in the row, at any depth, is clipped. */
 function holdsClippedTable(row: TableRowLayout): boolean {
   return row.cells.some((cell) => cell.blocks.some((block) => block.layout.kind === 'table'
@@ -3443,6 +3450,7 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
+        hasSelectableUnit: rowHasSelectableUnit(row),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,
         freshPageHeightPt: context.freshPageHeightPt,
@@ -3636,6 +3644,13 @@ function takeTableFragmentPass(
   const sourceRows = selected.filter((row) => row.ownership === 'source');
   if (sourceRows.length === 0) {
     const canProgressOnFreshPage = context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt;
+    // A cantSplit row handed to the row selection that selected nothing of
+    // it keeps the clip it had before `word-over-page-cant-split-clip`
+    // fragmented such rows: fragmenting needs a unit a cell cursor can pass.
+    if (!canProgressOnFreshPage && context.overBandCantSplitRow === 'continue'
+      && source.input.rows[cursor.rowIndex]?.cantSplit === true) {
+      return takeTableFragmentPass(source, cursor, { ...context, overBandCantSplitRow: undefined }, hints);
+    }
     if (!canProgressOnFreshPage) {
       throw new LayoutInvariantError(
         'NON_CONVERGENCE',

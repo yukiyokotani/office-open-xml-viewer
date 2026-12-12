@@ -576,13 +576,11 @@ describe('body tables under headers and footers taller than the body area', () =
       fontFamilyClasses: {},
     };
     const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
-    // In mode 15 the cantSplit row no band holds is fragmented as a row
-    // without the property (word-over-page-cant-split-clip): its rest is the
-    // one row of the empty-interval page, and the paragraph follows it.
+    // The later body bands have no height: the cantSplit row keeps the
+    // band-end clip in mode 15 too (word-over-page-cant-split-clip fragments
+    // a row only where a later band has room; unmeasured here).
     expect(pages.map((page) => page.layers.body.map((node) => [node.kind, node.flowBounds.yPt, node.flowBounds.heightPt])))
-      .toEqual(cantSplit
-        ? [[['table', 20, 100]], [['table', 140, 0]], [['paragraph', 140, 0]]]
-        : [[['table', 20, 100]], [['paragraph', 140, 0]]]);
+      .toEqual([[['table', 20, 100]], [['paragraph', 140, 0]]]);
   });
 });
 
