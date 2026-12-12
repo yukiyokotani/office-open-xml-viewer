@@ -462,7 +462,8 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(horizontal.xPt).toBeCloseTo(5);
       expect(horizontal.widthPt).toBeCloseTo(50);
       expect(horizontal.heightPt).toBeGreaterThan(1e5);
-      const vertical = acquire({ textVertOverflow: 'ellipsis' }).clipBounds!;
+      expect(acquire({ textVertOverflow: 'ellipsis' }).clipBounds).toBeUndefined();
+      const vertical = acquire({ textVertOverflow: 'clip' }).clipBounds!;
       expect(vertical.widthPt).toBeGreaterThan(1e5);
       expect(vertical.heightPt).toBeCloseTo(100);
       // A vertical body's logical frame turns the physical axes.
@@ -509,28 +510,31 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(lines(box)[0]!.bounds.xPt).toBeCloseTo(20);
     });
 
-    // §20.1.10.84 vertOverflow="ellipsis" cuts the text like `clip`; the
-    // U+2026 mark is not painted.
-    it('clips an ellipsis body like clip, without a mark', () => {
-      const paint = (vertOverflow: string, textVert: string | null = null) => {
+    // §20.1.10.84 vertOverflow="ellipsis" is not implemented: no clip and no
+    // U+2026 mark, so every line stays visible (as `overflow`).
+    it('neither clips nor marks an ellipsis body', () => {
+      const paint = (vertOverflow: string, textVert: string | null, widthPt: number, heightPt: number) => {
         const { ctx, glyphs } = makeMatrixCtx();
-        const shape = Object.assign(richTextbox([run('AB')], textVert), {
+        const shape = Object.assign(richTextbox([run(TEXT)], textVert), {
           textWrap: 'none', textAutofit: 'none', textVertOverflow: vertOverflow,
         });
-        shape.textBlocks = ['CD', 'EF', 'GH'].map((text) => ({
+        shape.textBlocks = [TEXT, 'CD', 'EF', 'GH'].map((text) => ({
           text, fontSizePt: 10, alignment: 'left', runs: [run(text)],
         }));
-        const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, 25, ctx, 1, {})!;
+        const box = acquireAndPaintShapeTextBox(shape, 0, 0, widthPt, heightPt, ctx, 1, {})!;
         return { box, glyphs };
       };
-      for (const textVert of [null, 'vert']) {
-        const ellipsis = paint('ellipsis', textVert);
-        const clip = paint('clip', textVert);
-        expect(ellipsis.box.clipBounds).toBeDefined();
-        expect(ellipsis.box.clipBounds).toEqual(clip.box.clipBounds);
+      // Horizontal: lines run past the 25pt height. vert: the 170pt line runs
+      // past the 100pt height (the physical vertical axis is its inline axis).
+      for (const [textVert, widthPt, heightPt] of [[null, 60, 25], ['vert', 60, 100]] as const) {
+        const ellipsis = paint('ellipsis', textVert, widthPt, heightPt);
+        const overflow = paint('overflow', textVert, widthPt, heightPt);
+        expect(ellipsis.box.clipBounds).toBeUndefined();
         expect(ellipsis.box.clipRects).toBeUndefined();
-        expect(ellipsis.glyphs.map((g) => g.text)).toEqual(clip.glyphs.map((g) => g.text));
+        expect(ellipsis.glyphs).toEqual(overflow.glyphs);
         expect(ellipsis.glyphs.some((g) => g.text.includes('\u2026'))).toBe(false);
+        // Explicit `clip` still cuts.
+        expect(paint('clip', textVert, widthPt, heightPt).box.clipBounds).toBeDefined();
       }
     });
 
@@ -570,6 +574,27 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
         }
         expect(box.flowBounds.widthPt).toBeCloseTo(300);
       }
+    });
+
+    // The container bounds the lines, not the authored band: lines that fit
+    // the container keep the box's inset band and their alignment in it.
+    it('keeps the inset band of a box wider than its container when the lines fit', () => {
+      const { ctx } = makeMatrixCtx();
+      const place = (alignment: string, parentContainer?: { widthPt: number; heightPt: number }) => {
+        const shape = Object.assign(richTextbox([run('AB')], null, alignment), { textWrap: 'none', textAutofit: 'none' });
+        const state = { ...shapeAcquisitionState(ctx, {}), ...(parentContainer ? { parentContainer } : {}) };
+        return lines(acquireShapeTextBoxForTest(shape, 0, 0, 300, 100, ctx, 1, {}, state)!);
+      };
+      for (const alignment of ['left', 'center', 'right']) {
+        const free = place(alignment);
+        const contained = place(alignment, { widthPt: 120, heightPt: 400 });
+        expect(contained).toHaveLength(1);
+        expect(contained[0]!.bounds.xPt).toBeCloseTo(free[0]!.bounds.xPt);
+      }
+      // 300pt box, 20pt line, right-aligned: the line ends at the box's end.
+      const right = place('right', { widthPt: 120, heightPt: 400 })[0]!;
+      expect(right.bounds.xPt + right.bounds.widthPt).toBeCloseTo(300);
+      expect(right.bounds.xPt).toBeCloseTo(280);
     });
 
     it('breaks a vertical unwrapped body at its column height (library policy)', () => {

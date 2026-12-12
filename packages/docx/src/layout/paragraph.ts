@@ -6521,12 +6521,26 @@ type UnwrappedTextBoxPass = {
   readonly noWrap: boolean;
   /** The inline band of the lines; absent: the box's inset band. */
   readonly bandWidthPt?: number;
-  /** Written by the pass: the inset band width, the inline insets, and how
-   * far the widest line runs past that band (0 when every line fits). */
+  /** Written by the pass: the inset band width, the inline insets, how far
+   * the widest line runs past that band (0 when every line fits), and the
+   * inline extent of the widest line box. */
   inlineBandPt: number;
   inlineInsetsPt: number;
   inlineOverflowPt: number;
+  inlineLinePt: number;
 };
+
+/** The inline extent of the widest paragraph line box of `blocks`. */
+function textBoxWidestLinePt(
+  blocks: readonly import('./types.js').DeepReadonly<StoryLayout['blocks'][number]>[],
+): number {
+  let widestPt = 0;
+  for (const block of blocks) {
+    if (block.kind !== 'paragraph') continue;
+    for (const line of block.lines) widestPt = Math.max(widestPt, line.bounds.widthPt);
+  }
+  return widestPt;
+}
 
 /** The longest run of a paragraph line past either edge of its inline band
  * [bandStart, bandEnd]: the line's extent beyond the band, whichever way its
@@ -6574,7 +6588,7 @@ export function acquireShapeTextBoxLayout(
   // docx-106): the inset band stays the alignment band of a fixed box, and a
   // fixed box whose lines must break sets them from its start edge.
   const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
-  const probe: UnwrappedTextBoxPass = { noWrap: true, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0 };
+  const probe: UnwrappedTextBoxPass = { noWrap: true, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0, inlineLinePt: 0 };
   const unbroken = acquireShapeTextBoxLayoutIn(shape, rect, options, probe);
   if (!unbroken) return unbroken;
   const maxBandPt = !options.parentContainer ? Number.POSITIVE_INFINITY
@@ -6584,7 +6598,10 @@ export function acquireShapeTextBoxLayout(
   // The text band the widest line needs (the inset band clamps at zero when
   // the insets exceed the box, so this is measured from the lines).
   const neededBandPt = probe.inlineBandPt + probe.inlineOverflowPt;
-  const fitsContainer = neededBandPt <= maxBandPt + 1e-6;
+  // The container bounds the lines, not the authored band: a box wider than
+  // its container whose lines fit the container keeps its inset band, so its
+  // lines stay where their alignment puts them in the box.
+  const fitsContainer = probe.inlineLinePt <= maxBandPt + 1e-6;
   const bandPt = fitsContainer ? neededBandPt : maxBandPt;
   const inlineExtentPt = vertical ? rect.heightPt : rect.widthPt;
   // spAutoFit: the box holds the band and both of its inline insets.
@@ -6593,7 +6610,7 @@ export function acquireShapeTextBoxLayout(
   if (fitsContainer && (!autofit || fittedExtentPt <= inlineExtentPt + 1e-6)) return unbroken;
   if (!autofit) {
     return acquireShapeTextBoxLayoutIn(shape, rect, options, {
-      noWrap: false, bandWidthPt: bandPt, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
+      noWrap: false, bandWidthPt: bandPt, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0, inlineLinePt: 0,
     });
   }
   const grown: LayoutRect = vertical
@@ -6602,7 +6619,7 @@ export function acquireShapeTextBoxLayout(
   // A box wider than the container still breaks its lines at the container.
   return acquireShapeTextBoxLayoutIn(shape, grown, options, {
     noWrap: fitsContainer, ...(fitsContainer ? {} : { bandWidthPt: bandPt }),
-    inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
+    inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0, inlineLinePt: 0,
   });
 }
 
@@ -6914,6 +6931,7 @@ function acquireShapeTextBoxLayoutIn(
       unwrapped.inlineOverflowPt = Math.max(unwrapped.inlineOverflowPt, textBoxInlineOverflowPt(
         [child], innerBounds.xPt, innerBounds.xPt + innerBounds.widthPt,
       ));
+      unwrapped.inlineLinePt = Math.max(unwrapped.inlineLinePt, textBoxWidestLinePt([child]));
     }
     return verticalMode ? orientVerticalTextBoxParagraph(child, verticalMode, innerBounds, insets, stackedWordArt) : child;
   });
@@ -6922,14 +6940,15 @@ function acquireShapeTextBoxLayoutIn(
   // §21.1.2.1.2 gives wrap="none" with noAutofit as text extending outside the
   // box). WORD_TEXT_BOX_CONTENT_CLIP was measured on wrapped bodies only, so
   // it is not applied here. horzOverflow `clip` (§20.1.10.69) and
-  // vertOverflow `clip`/`ellipsis` (§20.1.10.84) stop the text at the inset
-  // rectangle along their physical axis, which a vertical body's logical
-  // frame swaps. `ellipsis` clips like `clip`: the U+2026 mark §20.1.10.84
-  // asks for at the cut is not painted.
+  // vertOverflow `clip` (§20.1.10.84) stop the text at the inset rectangle
+  // along their physical axis, which a vertical body's logical frame swaps.
+  // vertOverflow `ellipsis` (§20.1.10.84: cut the text and mark the cut with
+  // an ellipsis) is not implemented: it neither clips nor marks, so no text
+  // is hidden without the mark that says so.
   // ST_TextHorzOverflowType has no `ellipsis`.
   const unwrappedClip = (inner: LayoutRect): { clipBounds?: LayoutRect } => {
     const horizontal = shape.textHorzOverflow === 'clip';
-    const vertical = shape.textVertOverflow === 'clip' || shape.textVertOverflow === 'ellipsis';
+    const vertical = shape.textVertOverflow === 'clip';
     const clipX = verticalMode ? vertical : horizontal;
     const clipY = verticalMode ? horizontal : vertical;
     if (!clipX && !clipY) return {};
@@ -7009,6 +7028,7 @@ function acquireShapeTextBoxLayoutIn(
       unwrapped.inlineOverflowPt = textBoxInlineOverflowPt(
         completeStory.blocks, innerBounds.xPt, innerBounds.xPt + innerBounds.widthPt,
       );
+      unwrapped.inlineLinePt = textBoxWidestLinePt(completeStory.blocks);
     }
     const fittedShiftPt = completeStory && verticalMode
       ? effectiveContentBounds.yPt - contentBounds.yPt
