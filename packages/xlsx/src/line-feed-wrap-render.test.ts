@@ -169,6 +169,43 @@ describe('a text of explicit breaks (the paragraphs of an OpenDocument cell)', (
     // two million characters for these four thousand.
     expect(work(2000)).toBeLessThan(10 * 4000);
   });
+
+  it.each([
+    ['Thai', 'ภาษาไทย'],
+    ['ideographs', '漢字'],
+    ['words', 'word '],
+  ])('lays the lines of rich text out in work linear in their length (%s)', (_, unit) => {
+    // Two runs, the second in another size, each a long paragraph: text a
+    // wrapped line breaks inside, by dictionary, by character or at spaces.
+    const work = (repeats: number, autoFit: boolean) => {
+      const line = unit.repeat(repeats);
+      const value = paragraphs(`${line}\n${line}`, [{ text: `${line}\n` }, { text: line, font: BIG }]);
+      paint({ value, ...(autoFit ? { autoFit: true } : { rowHeight: 45 }) });
+      return { measured, characters: 2 * line.length };
+    };
+    for (const autoFit of [false, true]) {
+      const small = work(500, autoFit);
+      const large = work(1000, autoFit);
+      // Fitting pieces of a line to an unbounded width measured its prefixes
+      // again and again: millions of characters for these few thousand.
+      expect(large.measured).toBeLessThan(10 * large.characters);
+      expect(large.measured).toBeLessThan(2.5 * small.measured);
+    }
+  });
+
+  it('paints the part of a run on a line in one piece', () => {
+    // A kana with its combining voiced mark, a Thai word and Latin words:
+    // split for wrapping, the mark would be painted apart from its base.
+    const first = 'か\u3099き ภาษาไทย two words';
+    const { drawn } = paint({
+      value: paragraphs(`${first}\nは\u309aん`, [{ text: `${first}\nは` }, { text: '\u309aん', font: BIG }]),
+      rowHeight: 90,
+    });
+    // The second line has the parts of two runs: a run is not joined to the next.
+    expect(texts(drawn)).toEqual([first, 'は', '\u309aん']);
+    expect(drawn[1].y).toBe(drawn[2].y);
+    expect(drawn[1].y).toBeGreaterThan(drawn[0].y);
+  });
 });
 
 // A block is laid out whole and aligned in its row; the row is fitted to
