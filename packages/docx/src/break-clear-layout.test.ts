@@ -37,16 +37,21 @@ interface Placement {
   readonly offsetPt?: number;
   /** Extra paragraph properties (indents, direction). */
   readonly pPr?: string;
+  /** The wrap element (default: square on both sides). */
+  readonly wrap?: string;
 }
 
-function docx(clear: string | null, { offsetPt = 0, pPr = '' }: Placement = {}): Uint8Array {
+function docx(
+  clear: string | null,
+  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>' }: Placement = {},
+): Uint8Array {
   const size = 96 * EMU;
   const picture = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
     + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
     + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
     + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
     + `<wp:extent cx="${size}" cy="${size}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
-    + '<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Picture 1"/>'
+    + `${wrap}<wp:docPr id="1" name="Picture 1"/>`
     + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p.png"/>`
     + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
     + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${size}"/></a:xfrm>`
@@ -174,5 +179,30 @@ describe('w:br w:clear on a hanging first line', () => {
     expect(a![2]).toBeCloseTo(468, 1);
     expect(b![0]).toBeCloseTo(a![0], 1);
     expect(b![2]).toBeLessThanOrEqual(468 - 20 - 96 + 1e-6);
+  });
+});
+
+describe('w:br w:clear beside a sloped through contour', () => {
+  // A through-wrapped triangle 48 pt outside the text margin: its sloped
+  // edge leaves the text band 48 pt below the break line, between two of
+  // the contour's vertices. The first line the clear admits starts there.
+  const through = (points: ReadonlyArray<readonly [number, number]>) =>
+    '<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="1">'
+    + points.map(([x, y], index) => `<wp:${index === 0 ? 'start' : 'lineTo'} x="${x}" y="${y}"/>`).join('')
+    + '</wp:wrapPolygon></wp:wrapThrough>';
+  it.each(['all', 'left'])('clear=%s restarts where the edge leaves the band, left to right', (clear) => {
+    const { A: a, B: b } = texts(clear, {
+      offsetPt: -48, wrap: through([[0, 0], [21600, 0], [0, 21600], [0, 0]]),
+    });
+    expect(b![0] - a![0]).toBeCloseTo(48, 1);
+    expect(b![1]).toBeCloseTo(0, 1);
+  });
+
+  it.each(['all', 'right'])('clear=%s restarts where the edge leaves the band, right to left', (clear) => {
+    const { A: a, B: b } = texts(clear, {
+      offsetPt: 468 - 48, pPr: '<w:bidi/>', wrap: through([[0, 0], [21600, 0], [21600, 21600], [0, 0]]),
+    });
+    expect(b![0] - a![0]).toBeCloseTo(48, 1);
+    expect(b![2]).toBeCloseTo(468, 1);
   });
 });

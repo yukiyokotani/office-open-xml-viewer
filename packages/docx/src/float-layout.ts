@@ -29,6 +29,7 @@ export type {
   Gap,
   LineFloatReference,
   LineFloatSweepDiagnostics,
+  LineSweepHints,
   LineWindowAdmission,
   PreparedFloatWrap,
   WrapSide,

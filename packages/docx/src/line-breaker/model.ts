@@ -1,7 +1,7 @@
 import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
-  type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineWindowAdmission,
+  type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineWindowAdmission,
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
@@ -867,6 +867,8 @@ export interface WrapLayoutCtx {
     columnWidthPt: number;
     /** Further admission test of a candidate window (see LineWindowAdmission). */
     admitsWindow?: LineWindowAdmission;
+    /** Events and stop line that admission test needs (LineSweepHints). */
+    sweepHints?: LineSweepHints;
   }) => {
     topYPt: number;
     xOffsetPt: number;

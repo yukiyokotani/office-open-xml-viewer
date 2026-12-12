@@ -968,6 +968,16 @@ function lineWindowAtY(
   return gapLineWindow(best, topY, paraXLeft, paraXRight);
 }
 
+/** Extra structure a caller's admission test reads, for the line search to
+ * schedule (a clearing break's search: see `clearSidesFree`). */
+export interface LineSweepHints {
+  /** Absolute x positions (band edges) whose crossing by an object's
+   *  boundary can change the admission: each is a sweep event. */
+  readonly edgeXPts?: readonly number[];
+  /** A line top the search tests as a candidate before any lower one. */
+  readonly stopYPt?: number;
+}
+
 /** Caller test of a candidate window beyond its width requirement (the
  * window as `lineWindowAtY` would return it). Used for a numbered first line,
  * whose body start depends on the window (WORD_NUMBERED_FIRST_LINE_GAP_FIT). */
@@ -1403,6 +1413,7 @@ function nextLocalSweepEvent(
   polygonRequiredWidth: number,
   squareRequiredWidth: number,
   diagnostics: MutableLineFloatSweepDiagnostics | null,
+  edgeXPts: readonly number[] = [],
 ): number | null {
   const midpoint = exactBinary64Midpoint(lower, upper);
   const exactMidpoint = unreducedExactFromNumber(midpoint);
@@ -1438,6 +1449,16 @@ function nextLocalSweepEvent(
       float, probeH, lower, upper, paraXLeft, paraXRight,
       reference, roots, diagnostics,
     ));
+  }
+  // Where an object's boundary crosses a caller's edge (LineSweepHints):
+  // the windows that reach that edge change there.
+  for (const interval of intervals) {
+    for (const edge of edgeXPts) {
+      for (const boundary of [interval.left, interval.right]) {
+        appendLocalRoot(roots, exactAffineRoot(boundary.exact, constantBoundary(edge).exact, 0),
+          lower, upper, diagnostics);
+      }
+    }
   }
   if (intervals.length === 0) return roots.length === 0 ? null : Math.min(...roots);
   const merged = mergeAffineIntervalsAtRight(
@@ -1621,6 +1642,7 @@ function computePreparedLineFloatWindowCore(
   squareRequiredWidth: number = polygonRequiredWidth,
   diagnostics: MutableLineFloatSweepDiagnostics | null = null,
   admitsWindow?: LineWindowAdmission,
+  hints?: LineSweepHints,
 ): { topY: number; xOffset: number; maxWidth: number } {
   const paraXLeft = paraX;
   const paraXRight = paraX + maxWidth;
@@ -1722,7 +1744,7 @@ function computePreparedLineFloatWindowCore(
         const localEvent = nextLocalSweepEvent(
           cursor, upper, probeH, paraXLeft, paraXRight, prepared,
           columnXLeftPt, columnXRightPt, reference,
-          polygonRequiredWidth, squareRequiredWidth, diagnostics,
+          polygonRequiredWidth, squareRequiredWidth, diagnostics, hints?.edgeXPts,
         );
         if (localEvent !== null && diagnostics) diagnostics.localRootEventCount += 1;
         next = localEvent ?? upper;
@@ -1738,6 +1760,12 @@ function computePreparedLineFloatWindowCore(
         : lowest + Number.EPSILON * Math.max(1, Math.abs(lowest));
       if (!Number.isFinite(terminalY)) terminalY = lowest;
       return evaluate(terminalY) ?? { topY: terminalY, xOffset: 0, maxWidth };
+    }
+    // A caller's stop line is tested before any candidate below it.
+    const stop = hints?.stopYPt;
+    if (stop !== undefined && cursor < stop && next > stop) {
+      next = stop;
+      nextOnGrid = false;
     }
     if (!(next > cursor)) {
       throw new Error('Float line-window search violated strictly increasing candidate progress');
@@ -1765,10 +1793,11 @@ export function computePreparedLineFloatWindow(
   },
   squareRequiredWidth: number = polygonRequiredWidth,
   admitsWindow?: LineWindowAdmission,
+  hints?: LineSweepHints,
 ): { topY: number; xOffset: number; maxWidth: number } {
   return computePreparedLineFloatWindowCore(
     topY, polygonRequiredWidth, probeH, paraX, maxWidth, prepared,
-    columnXLeftPt, columnXRightPt, reference, squareRequiredWidth, null, admitsWindow,
+    columnXLeftPt, columnXRightPt, reference, squareRequiredWidth, null, admitsWindow, hints,
   );
 }
 

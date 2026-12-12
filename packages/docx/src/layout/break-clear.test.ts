@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { layoutLines, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
 import type { BreakClear } from '../types.js';
-import type { FloatRect } from './float-wrap.js';
+import { computePreparedLineFloatWindow, prepareFloatWrap, type FloatRect } from './float-wrap.js';
 
 // ECMA-376 §17.3.3.1 br@clear / §17.18.3 ST_BrClear. A 200-wide paragraph
 // band with 10-high lines; every glyph is 5 wide.
@@ -195,5 +195,15 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       expect.soft(lines.map((line) => line.topY), label).toEqual([0, 0, 60]);
       expect.soft(lines[2]?.xOffset, label).toBe(0);
     }
+  });
+
+  it('stops the restart search at the usable block end', () => {
+    // An admission no window meets below the stop line: the stop line is
+    // still tested before anything below it.
+    const window = computePreparedLineFloatWindow(
+      0, 20, 10, 0, 200, prepareFloatWrap([float(0, 40, 0, 500)]), 0, 200, undefined, 20,
+      (candidate) => candidate.topY >= 300, { edgeXPts: [0], stopYPt: 300 },
+    );
+    expect(window).toEqual({ topY: 300, xOffset: 40, maxWidth: 160 });
   });
 });

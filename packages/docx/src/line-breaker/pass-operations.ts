@@ -18,7 +18,9 @@ import {
   type ClearBreakAction,
   type PreparedFloatWrap,
 } from '../float-layout.js';
-import { LINE_SEARCH_Y_LIMIT_PT, lineGridAfter, lineSearchPitch, type LineWindowAdmission } from '../layout/float-wrap.js';
+import {
+  LINE_SEARCH_Y_LIMIT_PT, lineGridAfter, lineSearchPitch, type LineSweepHints, type LineWindowAdmission,
+} from '../layout/float-wrap.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, sliceTextShapeRequest } from '../layout/text.js';
 import {
   wordSnapToCharsEastAsianCellCount,
@@ -665,22 +667,30 @@ function placeLineWindow(
   // clearing break takes only a window whose cleared side(s) no object
   // interrupts (clearSidesFree), on this line's band, as one more condition
   // on each candidate the ordinary search below would accept, so the
-  // restart shares placement's band, fit and fragment rules. Past the usable
-  // block end (pageH) the condition is dropped: no window there holds the
-  // line, which pagination moves on, so the search stops at that end.
+  // restart shares placement's band, fit and fragment rules. The search also
+  // takes the cleared band edges as events (an object boundary crossing one
+  // changes the condition) and stops at the usable block end (pageH): no
+  // window from there holds the line, which pagination moves on, so the
+  // condition ends there.
   const clear = transaction.clear;
   const clearAdmits = clear === undefined ? undefined
     : (bandX: number, window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>): boolean =>
-      window.topY > wrapCtx.pageH || clearSidesFree(
+      window.topY >= wrapCtx.pageH || clearSidesFree(
         clear, bandX + window.xOffset, bandX + window.xOffset + window.maxWidth,
         lineBandX, lineBandX + lineBandWidth,
       );
+  const clearHints: LineSweepHints | undefined = clear === undefined ? undefined : {
+    edgeXPts: clear === 'left' ? [lineBandX]
+      : clear === 'right' ? [lineBandX + lineBandWidth] : [lineBandX, lineBandX + lineBandWidth],
+    ...(Number.isFinite(wrapCtx.pageH) ? { stopYPt: wrapCtx.pageH } : {}),
+  };
   const query = (topY: number, x: number, width: number, height: number,
     requiredWidth = transaction.requirement, givenAdmits?: LineWindowAdmission, textWindow = true) => {
     const admits = textWindow && clearAdmits
       ? (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) =>
         clearAdmits(x, window) && (givenAdmits === undefined || givenAdmits(window))
       : givenAdmits;
+    const hints = textWindow ? clearHints : undefined;
     // LibreOffice measures the paragraph's indents from the edge of the
     // area beside a float: the window is solved on the column band and the
     // band's indents are applied inside it.
@@ -698,14 +708,14 @@ function placeLineWindow(
         });
         const window = solveWindow(topY, wrapCtx.columnXPt, wrapCtx.columnWidthPt, height,
           requiredWidth + insetLeft + insetRight,
-          admits ? (candidate) => admits(onBand(candidate)) : undefined);
+          admits ? (candidate) => admits(onBand(candidate)) : undefined, hints);
         return onBand(window);
       }
     }
-    return solveWindow(topY, x, width, height, requiredWidth, admits);
+    return solveWindow(topY, x, width, height, requiredWidth, admits, hints);
   };
   const solveWindow = (topY: number, x: number, width: number, height: number,
-    requiredWidth: number, admits: LineWindowAdmission | undefined) => {
+    requiredWidth: number, admits: LineWindowAdmission | undefined, hints?: LineSweepHints) => {
     if (wrapCtx.lineWindow) {
       const win = wrapCtx.lineWindow({
         topYPt: topY, minimumStartWidthPt: requiredWidth,
@@ -713,6 +723,7 @@ function placeLineWindow(
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
         ...(admits ? { admitsWindow: admits } : {}),
+        ...(hints ? { sweepHints: hints } : {}),
       });
       return { topY: win.topYPt, xOffset: win.xOffsetPt, maxWidth: win.maximumWidthPt };
     }
@@ -720,7 +731,7 @@ function placeLineWindow(
       topY, requiredWidth, height, x, width,
       preparedFloatWrap ?? prepareFloatWrap(wrapCtx.floats),
       wrapCtx.columnXPt, wrapCtx.columnXPt + wrapCtx.columnWidthPt,
-      reference, requiredWidth, admits,
+      reference, requiredWidth, admits, hints,
     );
   };
   // The requirement of a solver window: `bandX` is the absolute origin of
