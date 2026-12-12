@@ -2134,13 +2134,11 @@ function partialRow(
   };
   const prefix = emptyFragmentRow && prefixGeometry?.current(emptyFragmentRow);
   const freshPrefix = emptyFragmentRow && prefixGeometry?.fresh(emptyFragmentRow);
-  const availableContentHeightPt = Math.max(
-    0,
-    prefix
-      ? context.availableHeightPt
-        - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
-      : availableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt,
-  );
+  const contentBandPt = prefix
+    ? context.availableHeightPt
+      - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
+    : availableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt;
+  const availableContentHeightPt = Math.max(0, contentBandPt);
   const freshAvailableContentHeightPt = Math.max(
     0,
     freshPrefix
@@ -2192,6 +2190,15 @@ function partialRow(
     && !admissible(selectedCells);
   if (recoversBlockedUnits) selectedCells = selectCells(freshAvailableContentHeightPt);
   if (!admissible(selectedCells)) return { selected: null, next: cursor, complete: false };
+  // The same policy for the row's own box: cell margins, spacing and rules
+  // that exceed a band no fresh page enlarges leave no content band, so the
+  // row charges more than the band whatever is selected, and admission could
+  // never place it. A cell that still progresses there (a nested table takes
+  // a unit in its own empty band) is not recovered above; the fragment is
+  // clipped at the band end as a recovered one is.
+  const boxExceedsBand = !canGainPageSpace && !recoversBlockedUnits
+    && context.oversizedCellPolicy !== 'overflow-first-unit'
+    && contentBandPt < -EPSILON_PT;
   const complete = selectedCells.every((cell) => cell.complete);
   // An ordinary in-flow body fragment (TableFragmentContext.clipsOverBandTrack):
   // a row whose content the band holds but whose own track does not (an
@@ -2216,7 +2223,7 @@ function partialRow(
   // cuts, below the part of the row the band shows (library policy). Rotated
   // cells keep their own single-fragment geometry.
   const recovered = <Cell extends TableCellLayoutInput>(cell: Cell): Cell => (
-    cell.verticalText || !(recoversBlockedUnits || overBandTrack) ? cell : {
+    cell.verticalText || !(recoversBlockedUnits || overBandTrack || boxExceedsBand) ? cell : {
       ...cell,
       vAlign: 'top',
       ...(recoversBlockedUnits ? { recoveryContainmentLimitPt: freshAvailableContentHeightPt } : {}),
@@ -2234,7 +2241,7 @@ function partialRow(
     // (a centered or bottom-aligned sibling, the following blocks) past the
     // band admission placed it in. The row keeps its own id and authored
     // height either way; it occurs once.
-    const wholeSource = !recoversBlockedUnits && !overBandTrack
+    const wholeSource = !recoversBlockedUnits && !overBandTrack && !boxExceedsBand
       && selectedCells.every((cell) => cell.wholeSource);
     return {
       selected: {
@@ -2242,7 +2249,7 @@ function partialRow(
           wholeSource ? row : { ...row, cells: selectedCells.map((cell) => recovered(cell.input)) },
           'source',
           0,
-          recoversBlockedUnits || overBandTrack,
+          recoversBlockedUnits || overBandTrack || boxExceedsBand,
         ),
         wholeSource,
         // A recovered unit taller than the band keeps its hidden overflow
@@ -2292,7 +2299,7 @@ function partialRow(
       ownership: 'source',
       ranges: selectedCells.map((cell) => cell.range),
       // A recovered unit can still exceed the band; keep it inside the band.
-      ...(recoversBlockedUnits ? { clipAtPageEnd: true } : {}),
+      ...(recoversBlockedUnits || boxExceedsBand ? { clipAtPageEnd: true } : {}),
       ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
         ? { clipsAuthoredTrack: true as const } : {}),
     },

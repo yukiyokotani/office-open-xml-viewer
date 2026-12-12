@@ -1,0 +1,106 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
+import { beforeAll, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { TableLayout } from './layout/types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
+
+// A row whose cell margins (§17.4.68) alone exceed the page's body band, with
+// a table nested in the cell. The nested table takes a unit in the empty
+// content band, so the row progressed and nothing bounded its own box: the
+// fragment charged more than the band on every page and layout ended with
+// "Table footnote admission did not converge".
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+// 200 x 140 pt page with 20 pt margins: a 100 pt body band of 10 pt lines.
+const BAND_PT = 100;
+const para = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
+const row = (content: string, margins = '') => `<w:tr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/>${
+  margins ? `<w:tcMar>${margins}</w:tcMar>` : ''}</w:tcPr>${content}</w:tc></w:tr>`;
+const nested = (rows: number) => `${table(Array.from({ length: rows }, (_, i) => row(para(`N${i + 1}`))).join(''))}<w:p/>`;
+
+function layout(body: string, compatibilityMode?: 15) {
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+    </Relationships>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}<w:sectPr>
+      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+    </w:sectPr></w:body></w:document>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
+      <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
+      <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
+    </w:docDefaults></w:styles>`],
+    ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
+    </w:compat></w:settings>`] as [string, string]] : []),
+  ]);
+  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const measureContext = {
+    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+    measureText(this: { font: string }, text: string) {
+      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+      return {
+        width: [...text].length * em / 2,
+        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+      };
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
+  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+}
+
+const tablesOf = (pages: ReturnType<typeof layout>) => pages.map((page) => page.layers.body
+  .filter((node): node is TableLayout => node.kind === 'table'));
+const textOf = (page: ReturnType<typeof layout>[number]) => JSON.stringify(page.layers.body);
+
+const top = (pt: number) => `<w:top w:w="${pt * 20}" w:type="dxa"/>`;
+const bottom = (pt: number) => `<w:bottom w:w="${pt * 20}" w:type="dxa"/>`;
+
+it.each([
+  ['before mode 15', undefined, top(101)],
+  ['mode 15', 15 as const, top(101)],
+  ['mode 15, top and bottom margins together', 15 as const, top(60) + bottom(41)],
+])('places a nested table under cell margins taller than the band (%s)', (_name, mode, margins) => {
+  const pages = layout(`${table(row(nested(1), margins))}${para('AFTER')}`, mode);
+  // The row is placed once, charging no more than the band, and the
+  // paragraph after the table starts the next page.
+  const tables = tablesOf(pages);
+  expect(tables[0]).toHaveLength(1);
+  expect(tables[0]![0]!.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
+  expect(tables.slice(1).flat()).toHaveLength(0);
+  expect(pages).toHaveLength(2);
+  expect(textOf(pages[1]!)).toContain('AFTER');
+});
+
+it('continues a nested table under such margins one unit per page', () => {
+  const pages = layout(`${table(row(nested(3), top(101)))}${para('AFTER')}`, 15);
+  const tables = tablesOf(pages);
+  // Every fragment repeats the cell margins, so each page takes one nested
+  // row; the pagination ends and the following paragraph is placed.
+  expect(tables.filter((page) => page.length > 0)).toHaveLength(3);
+  for (const fragment of tables.flat()) expect(fragment.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
+});
+
+it('keeps a row whose cell margins exactly fill the band unclipped', () => {
+  const pages = layout(`${table(row(nested(1), top(100)))}${para('AFTER')}`, 15);
+  const fragment = tablesOf(pages)[0]![0]!;
+  expect(fragment.flowBounds.heightPt).toBe(BAND_PT);
+  expect(fragment.clipBounds).toBeUndefined();
+});
