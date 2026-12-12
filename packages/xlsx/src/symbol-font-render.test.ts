@@ -138,14 +138,14 @@ describe('XLSX symbol-font cell text', () => {
     expect(one.x).toBeGreaterThan(alpha.x);
   });
 
-  it('places a phonetic span by authored code points, an authored VS15 included', () => {
+  it.each([false, true])('places a phonetic span by authored code points including VS15 (wrap: %s)', (wrapText) => {
     const realm = symbolRealm();
-    const { worksheet, styles } = sheet([{ font: font('Symbol'),
+    const { worksheet, styles } = sheet([{ font: font('Symbol'), xf: { wrapText },
       value: { type: 'text', text: 'a\uFE0E1', phoneticRuns: [{ sb: 2, eb: 3, text: '1' }] } as CellValue }]);
     worksheet.rows[0]!.height = 40;
     (worksheet.rows[0]!.cells[0] as { showPhonetic?: boolean }).showPhonetic = true;
     renderViewport(realm.ctx, worksheet, styles, { row: 1, col: 1, rows: 1, cols: 1 }, { dpr: 1 });
-    const ones = painted(realm, '1').filter((fill) => fill.font.startsWith('15px')).sort((a, b) => a.y - b.y);
+    const ones = painted(realm, '1').filter((fill) => parseFloat(fill.font) > 11).sort((a, b) => a.y - b.y);
     const [reading, digit] = ones;
     expect(painted(realm, 'α\uFE0E')).toHaveLength(1);
     expect(reading!.x).toBeCloseTo(digit!.x, 5);
@@ -189,7 +189,7 @@ describe('XLSX symbol-font cell text', () => {
     const height = derivedAutoRowHeights(worksheet).get(1);
     renderViewport(realm.ctx, worksheet, styles, { row: 1, col: 1, rows: 1, cols: 1 }, { dpr: 1 });
     // The cell's lines (headers paint at 11 px).
-    const lines = realm.fills.filter((fill) => fill.font.startsWith('15px'));
+    const lines = realm.fills.filter((fill) => parseFloat(fill.font) === 11 * (96 / 72));
     expect(painted(realm, '☺').length).toBeGreaterThan(1);
     expect(lines.every((line) => !/J/u.test(line.text))).toBe(true);
     // The automatic height (points) holds exactly the painted lines: 18 px

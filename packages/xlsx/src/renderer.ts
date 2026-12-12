@@ -1032,7 +1032,7 @@ function blendHex(fgHex: string, bgHex: string, fgCoverage: number): string {
  *  cell scale `cs`. `factor` is the line-height / char-height multiplier (1.2
  *  for wrapped lines, 1.1 for stacked chars, 1.0 for decoration/baseline
  *  offsets). Centralizes the `* cs` factor so a new vertical-metric draw site
- *  can't silently omit it. (Glyph SIZE uses buildFont's floored variant.)
+ *  can't silently omit it. Glyph size is resolved separately in buildFont.
  *
  *  An authored family name cannot establish the selected face's font tables.
  *  Keep cell sizing independent of the former family-keyed correction table
@@ -1106,9 +1106,16 @@ function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): Resolv
   return selected;
 }
 
-function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = ''): string {
+function buildFont(
+  ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = '', wrapText = false,
+): string {
   const style = font.italic ? 'italic ' : '';
-  const sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs));
+  // §18.4.11 specifies a point size. For wrapText (§18.8.1) keep its
+  // fractional pixel equivalent through auto-fit, line breaking and paint.
+  // Rounding each em can move a whole word outside a fixed-height row.
+  // Preserve the existing pixel alignment of unwrapped cells.
+  const px = font.size * PT_TO_PX * cs;
+  const sizePx = Math.max(1, wrapText ? px : Math.round(px));
   const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
   const weight = selected.weight === 400 ? '' : `${selected.weight} `;
   if ((font as SymbolCellFont).symbolUnicode) return `${style}${weight}${sizePx}px ${contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)}`;
@@ -1242,13 +1249,13 @@ function symbolRichRuns(
 
 /** Painted runs as measured segments of one line (line breaks read as spaces). */
 function richRunSegments(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont, cs: number, cjkFallback?: CjkLang,
+  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont, cs: number, cjkFallback?: CjkLang, wrapText = false,
 ): RichSeg[] {
   const previous = ctx.font;
   const segs = runs.map((run) => {
     const font = applyRunFont(baseFont, run);
     const text = run.text.replace(/\n/gu, ' ');
-    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
+    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text, wrapText);
     return { text, font, width: ctx.measureText(text).width };
   });
   ctx.font = previous;
@@ -1269,7 +1276,7 @@ function paintedSlots(runs: readonly Run[], baseFont: CellFont): { text: string;
  *  a value painted as `runs`, each stretch in its own font. */
 function slotRangeWidth(
   ctx: CanvasRenderingContext2D, slots: readonly { text: string; font: CellFont }[],
-  start: number, count: number, cs: number, cjkFallback?: CjkLang,
+  start: number, count: number, cs: number, cjkFallback?: CjkLang, wrapText = false,
 ): number {
   const previous = ctx.font;
   let width = 0;
@@ -1279,7 +1286,7 @@ function slotRangeWidth(
     const font = slots[index]!.font;
     let text = '';
     while (index < end && slots[index]!.font === font) text += slots[index++]!.text;
-    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
+    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text, wrapText);
     width += ctx.measureText(text).width;
   }
   ctx.font = previous;
@@ -1289,10 +1296,10 @@ function slotRangeWidth(
 /** The phonetic base-span measure of a value painted as runs: a span of
  *  authored code points measured slot by slot in their own fonts. */
 function phoneticSlotMeasure(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont, cs: number, cjkFallback?: CjkLang,
+  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont, cs: number, cjkFallback?: CjkLang, wrapText = false,
 ): (text: string, start: number) => number {
   const slots = paintedSlots(runs, baseFont);
-  return (text, start) => slotRangeWidth(ctx, slots, start, [...text].length, cs, cjkFallback);
+  return (text, start) => slotRangeWidth(ctx, slots, start, [...text].length, cs, cjkFallback, wrapText);
 }
 
 /** Width of `text` painted in `font` (in its painted form, in one or more
@@ -1545,7 +1552,7 @@ export function layoutRichTextLines(
   return layoutSpreadsheetCellRichLines(
     ctx, runs, baseFont, maxWidth, applyRunFont,
     (font, text) => {
-      ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
+      ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text, true);
     },
     DEFAULT_FONT_SIZE,
   );
@@ -1642,7 +1649,7 @@ export function drawResolvedRichLine(
   baseline: CanvasTextBaseline,
   cs: number,
   dpr: number,
-  opts: { fontColor?: string | null; needBidi?: boolean; baseRtl?: boolean },
+  opts: { fontColor?: string | null; needBidi?: boolean; baseRtl?: boolean; wrapText?: boolean },
   cjkFallback?: CjkLang,
 ): void {
   ctx.textAlign = 'left';
@@ -1655,7 +1662,7 @@ export function drawResolvedRichLine(
     if (vis) { try { dctx.direction = vis.rtl[i] ? 'rtl' : 'ltr'; } catch { /* ignore */ } }
     const seg = segs[i];
     const drawFont = vertAlignDrawFont(seg.font);
-    ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text);
+    ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text, opts.wrapText);
     const segColor = opts.fontColor ?? seg.font.color;
     ctx.fillStyle = segColor ? hexToRgba(segColor) : '#000000';
     // Baseline shift for super/subscript, relative to the run's *base* size: up
@@ -1696,8 +1703,7 @@ export function drawResolvedRichLine(
  * the segment keeps the run's *full* size (line height + baseline shift) but its
  * width is measured at the draw font, so a super/subscript run reserves its
  * reduced glyph width — then delegates the painting to {@link drawResolvedRichLine}.
- * Used by the non-wrap rich paths; the wrap path drives `drawResolvedRichLine`
- * directly from its laid-out segments.
+ * Shared by unwrapped text and a wrapped cell that fits on one line.
  */
 function drawRichSegments(
   ctx: CanvasRenderingContext2D,
@@ -1705,7 +1711,7 @@ function drawRichSegments(
   geom: RichCellGeom,
   cs: number,
   dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number },
+  opts: { fontColor?: string | null; readingOrder?: number; wrapText?: boolean },
   textY: number,
   baseline: CanvasTextBaseline,
   cjkFallback?: CjkLang,
@@ -1717,7 +1723,7 @@ function drawRichSegments(
   else if (alignH === 'center') startX = cx + cellW / 2 - totalWidth / 2;
   else startX = cx + leftPad;
   const { needBidi, baseRtl } = resolveCellBidi(opts.readingOrder, segs.map((s) => s.text).join(''));
-  drawResolvedRichLine(ctx, segs, startX, textY, baseline, cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
+  drawResolvedRichLine(ctx, segs, startX, textY, baseline, cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl, wrapText: opts.wrapText }, cjkFallback);
 }
 
 function drawRichLine(
@@ -1962,7 +1968,7 @@ export function drawWrappedRichText(
   // regions, so exactly one produced line also proves there was no hard break.
   if (rLines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
-    drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, opts, textY, baseline, cjkFallback);
+    drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, { ...opts, wrapText: true }, textY, baseline, cjkFallback);
     return;
   }
   const totalH = rLines.reduce((s, l) => s + vMetricPx(l.maxFontSize, cs, 1.2), 0);
@@ -1984,7 +1990,7 @@ export function drawWrappedRichText(
     else if (alignH === 'center') xx = cx + cellW / 2 - totalW / 2;
     else xx = cx + leftPad;
     const { needBidi, baseRtl } = paraBidi[line.para];
-    drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
+    drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl, wrapText: true }, cjkFallback);
     yy += vMetricPx(line.maxFontSize, cs, 1.2);
   }
 }
@@ -2410,7 +2416,8 @@ function renderQuadrant(
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
-    ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
+    const wrapText = xf.wrapText && !xf.textRotation;
+    ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text, wrapText);
     const hyperlinkUrl = rc.hyperlinkMap.get(key);
     // Colour precedence (as the main path): hyperlink theme colour >
     // conditional-formatting font colour > number-format section colour
@@ -2439,7 +2446,7 @@ function renderQuadrant(
     const text = formatted.text;
     // The value as it paints (symbol-encoded faces, symbol-paint.ts).
     const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
-    if (painted.font !== fontForDraw) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
+    if (painted.font !== fontForDraw) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text, wrapText);
 
     ctx.save();
     ctx.beginPath();
@@ -2799,7 +2806,8 @@ function renderQuadrant(
       // CF is the top layer: a matched rule's toggle, on or off, overrides
       // the cell, table and PivotTable formatting beneath it (CfResult).
       const fontForDraw = layeredCellFont(font, cf, styleFormat);
-      ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
+      const wrapText = xf.wrapText && !xf.textRotation;
+      ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text, wrapText);
       const hyperlinkUrl = rc.hyperlinkMap.get(key);
       // Colour precedence: hyperlink > conditional-formatting font colour >
       // number-format section colour ([Red] etc., §18.8.30) > Table /
@@ -2866,7 +2874,7 @@ function renderQuadrant(
       const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
       const paintFont = painted.font;
       const paintText = painted.text;
-      if (paintFont !== fontForDraw) ctx.font = buildFont(ctx, paintFont, cs, cjkFallback, paintText);
+      if (paintFont !== fontForDraw) ctx.font = buildFont(ctx, paintFont, cs, cjkFallback, paintText, wrapText);
       // Rich runs take the table style's font color by the measured run rule
       // (richRunsWithTableColor), in their painted form; runs in a
       // symbol-encoded face are measured run by run (symbolRichRuns).
@@ -2881,7 +2889,7 @@ function renderQuadrant(
       const symbolRuns = symbolRichRuns(ctx, colouredRuns, richBaseFont, cs, cjkFallback, painted);
       const runBase = symbolRuns && !colouredRuns?.length ? plainRunBase : richBaseFont;
       let runs = symbolRuns ?? colouredRuns;
-      const symbolSegments = symbolRuns && richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback);
+      const symbolSegments = symbolRuns && richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback, wrapText);
       const valueWidth = () => symbolSegments
         ? symbolSegments.reduce((sum, seg) => sum + seg.width, 0)
         : ctx.measureText(paintText).width;
@@ -3257,7 +3265,7 @@ function renderQuadrant(
       // measured base width.
       const phRuns = cell.value.type === 'text' ? cell.value.phoneticRuns : undefined;
       if (cell.showPhonetic && phRuns && phRuns.length > 0 && !text.includes('\n')) {
-        const baseFontStr = buildFont(ctx, paintFont, cs, cjkFallback, paintText);
+        const baseFontStr = buildFont(ctx, paintFont, cs, cjkFallback, paintText, wrapText);
         const baseTextW = symbolSegments ? valueWidth() : measureInFont(ctx, paintText, baseFontStr);
         let baseLeftX: number;
         if (alignH === 'right') baseLeftX = cx + cellW - paddingX - baseTextW;
@@ -3275,7 +3283,7 @@ function renderQuadrant(
           cy,
           cs,
           phColor, cjkFallback,
-          symbolRuns ? phoneticSlotMeasure(ctx, symbolRuns, runBase, cs, cjkFallback)
+          symbolRuns ? phoneticSlotMeasure(ctx, symbolRuns, runBase, cs, cjkFallback, wrapText)
             : (value) => measureInFont(ctx, painted.paint(value), baseFontStr),
         );
       }
@@ -3613,7 +3621,7 @@ function requiredAutoCellHeightPx(
   const symbolRuns = symbolRichRuns(ctx, rawRuns, font, 1, cjkFallback, painted);
   const runs = symbolRuns ?? rawRuns;
 
-  ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
+  ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text, xf.wrapText && !rotation);
   if (rotation === 255) {
     // Paint deliberately uses the compact 1.1 slot without a document-family
     // design-line floor for stacked glyphs; auto-fit must use the same metric
@@ -3644,7 +3652,6 @@ function requiredAutoCellHeightPx(
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, availableWidth, cjkFallback)
       .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
   } else if (xf.wrapText) {
-    ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
     const lineHeight = vMetricPx(font.size, 1, 1.2);
     lineHeights = wrapTextLines(ctx, painted.text, availableWidth).map(() => lineHeight);
   } else if (runs?.length) {

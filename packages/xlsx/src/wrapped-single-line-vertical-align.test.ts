@@ -173,3 +173,31 @@ describe('wrapped values that remain one line preserve single-line vertical alig
     expect(offscreenLabel).toEqual(visibleLabel);
   });
 });
+
+describe('wrapped cell font precision', () => {
+  it.each([false, true])('measures and paints at the authored point size (rich: %s)', (rich) => {
+    const { ctx } = recordingContext();
+    const worksheet = mergedWorksheet();
+    const text = 'Alpha, Bravo';
+    const cell = worksheet.rows[0].cells[0];
+    cell.value = { type: 'text', text, ...(rich ? { runs: [{ text }] as Run[] } : {}) };
+    // With an 8px maximum digit width the two columns leave 178px after
+    // padding. Twelve ems at 11pt take 176px, but at 15px they take 180px.
+    worksheet.colWidths = { 1: 11, 2: 12 };
+    const styles = { ...STYLES, fonts: [{ ...FONT, name: null, size: 11 }] };
+    const measured = new Set<string>();
+    const painted: Array<{ text: string; y: number; font: string }> = [];
+    ctx.measureText = (value) => {
+      if (value && text.includes(value)) measured.add(ctx.font);
+      return { width: value.length * parseFloat(ctx.font) } as TextMetrics;
+    };
+    ctx.fillText = (value, _x, y) => {
+      if (y > HEADER_H && value !== '1') painted.push({ text: value, y, font: ctx.font });
+    };
+    renderViewport(ctx, worksheet, styles, { row: 1, col: 1, rows: 1, cols: 2 }, { authoritativeMdw: 8 });
+    expect(painted.map(p => p.text).join('')).toBe(text);
+    expect(new Set(painted.map(p => p.y)).size).toBe(1);
+    expect(measured).toEqual(new Set(painted.map(p => p.font)));
+    expect(parseFloat(painted[0].font)).toBeCloseTo(11 * 96 / 72, 8);
+  });
+});
