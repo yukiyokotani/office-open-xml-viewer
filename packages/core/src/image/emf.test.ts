@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { SENTINELS } from '../fonts/route-sentinels.js';
 import { isEmf } from './wmf.js';
 import { playEmf, renderEmfToBitmap } from './emf.js';
 import { EmfPlusPlayer, scanEmfPlus } from './emf-plus.js';
@@ -879,6 +880,49 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['A', 20, 30]);
     expect(report).not.toHaveBeenCalled();
   });
+
+  it('keeps a custom glyph even when its metrics match U+FFFF and routes are unavailable', () => {
+    const m = makeRecordingCtx((font) => font.includes('"Custom"'));
+    const report = vi.fn();
+    playEmf(symbolTextFile('Custom', 2, '\uf041'), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf041');
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  function useSentinels(m: ReturnType<typeof makeRecordingCtx>, coveredFace?: string) {
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (text) => {
+      const sentinel = SENTINELS.find(({ family }) => m.ctx.font.includes(family));
+      if (!sentinel || (coveredFace && m.ctx.font.includes(coveredFace))) return measure(text);
+      return {
+        ...measure(text), width: sentinel.advance, actualBoundingBoxAscent: sentinel.inkUp,
+        fontBoundingBoxAscent: sentinel.ascent, fontBoundingBoxDescent: sentinel.descent,
+      };
+    };
+  }
+
+  it('keeps drawable symbol codes when Canvas omits actualBoundingBoxRight', () => {
+    const m = makeRecordingCtx((font) => font.includes('"Custom"'));
+    useSentinels(m, '"Custom"');
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (text) => {
+      const metrics = measure(text);
+      Reflect.deleteProperty(metrics, 'actualBoundingBoxRight');
+      return metrics;
+    };
+    const report = vi.fn();
+    playEmf(symbolTextFile('Custom', 2, '\uf041'), m.ctx, 100, 100, { onUnsupported: report });
+    expect(report).not.toHaveBeenCalled();
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf041');
+  });
+
+  it('converts missing codes routed to sentinels even when the selected box differs from fallback', () => {
+    const m = makeRecordingCtx((font) => font.includes('"Symbol"'));
+    useSentinels(m);
+    playEmf(symbolTextFile('Symbol', 2, '\uf03d\uf0ae'), m.ctx, 100, 100);
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('=→');
+  });
+
   it('normalizes private Symbol glyphs only under SYMBOL_CHARSET', () => {
     const m = makeRecordingCtx();
     playEmf(symbolTextFile('Symbol', 2, '\uf0ae'), m.ctx, 100, 100);
@@ -942,6 +986,18 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { fontFamilies: served });
     expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αβ', 20, 30]]);
     expect(partial.ctx.font).toBe('12px sans-serif');
+  });
+
+  it.each([true, false])('validates route sentinels once for all 256 codes (available: %s)', (available) => {
+    const m = makeRecordingCtx((font) => font.includes('"Custom"'));
+    if (available) useSentinels(m, '"Custom"');
+    const measure = vi.spyOn(m.ctx, 'measureText');
+    const codes = Array.from({ length: 256 }, (_, i) => String.fromCharCode(0xf000 + i)).join('');
+    playEmf(symbolTextFile('Custom', 2, codes), m.ctx, 100, 100);
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(codes);
+    // Two sentinel checks plus four measurements per code, or fail the
+    // first check and compare just the selected and missing stacks per code.
+    expect(measure).toHaveBeenCalledTimes(available ? 2 + 4 * 256 : 1 + 2 * 256);
   });
 
   it('measures coverage once per distinct code of a long record and draws it once', () => {

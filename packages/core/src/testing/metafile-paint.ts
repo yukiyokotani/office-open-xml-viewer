@@ -1,7 +1,11 @@
+import { SENTINEL_FAMILIES } from '../fonts/route-sentinels.js';
+import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { playEmf } from '../image/emf.js';
 import { isEmf, isWmf, playWmf } from '../image/wmf.js';
 
-/** Every text the WMF / EMF players measure or paint for `bytes`, played on
+const sentinelFamilies = new Set(SENTINEL_FAMILIES.map(quoteCssFontFamily));
+
+/** Every text the WMF / EMF players measure or paint with document fonts on
  * recording contexts under both host outcomes the WMF symbol-charset
  * substitution can see (the authored face present or absent). Font-demand
  * coverage tests compare it with core `metafileDemandScalars`. */
@@ -26,7 +30,11 @@ export function metafilePaintedTexts(bytes: Uint8Array): string[] {
     const state: Record<string | symbol, unknown> = {
       get font() { return font; },
       set font(value: string) { font = value; },
-      measureText: (text: string) => { texts.push(text); return metrics(text); },
+      measureText: (text: string) => {
+        // Exclude only probes whose entire family list is a generated sentinel.
+        if (!sentinelFamilies.has(font.slice(font.indexOf('px ') + 3))) texts.push(text);
+        return metrics(text);
+      },
       fillText: (text: string) => { texts.push(text); },
       strokeText: (text: string) => { texts.push(text); },
       getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
