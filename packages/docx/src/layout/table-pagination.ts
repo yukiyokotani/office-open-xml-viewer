@@ -182,10 +182,11 @@ export interface TableFragmentContext {
   readonly overBandCantSplitRow?: 'continue' | 'whole';
   /** Set by takeTableFragment for the tables nested in a table that decides
    * WORD_REPEATED_HEADER_ROW_ADMISSION (`repeatedHeaderRowAdmission:
-   * 'next-unit'`): the outermost table decides once for the header rows of
-   * every table its next unit is nested in, so no nested table replays its
-   * own selections. `keep`: the trial with every header row. `drop`: the
-   * fragment without any of them. */
+   * 'next-unit'`): the outermost table decides once, so no nested table
+   * replays its own selections. The rule applies where exactly one table on
+   * the way to the next unit repeats header rows (repeatedHeadersLeaveNextUnitOut).
+   * `keep`: the trial with the header rows. `drop`: the fragment without
+   * them. */
   readonly ancestorHeaderRowAdmission?: 'keep' | 'drop';
   /** Set by nestedTableFragmentContext under `overBandCantSplitRow:
    * 'continue'`: a selection that cannot advance from a fresh band returns
@@ -2834,8 +2835,9 @@ export function takeTableFragment(
     }));
     if (repeatedHeadersExceedFreshBand.has(result)) return withoutHeaders();
     // WORD_REPEATED_HEADER_ROW_ADMISSION: all or nothing, by the next unit,
-    // for the header rows of this table and of the tables the unit is
-    // nested in: one fragment with them, and at most one without.
+    // for the header rows of this table or of the one table the unit is
+    // nested in that repeats any: one fragment with them, and at most one
+    // without.
     if (decides && repeatedHeadersLeaveNextUnitOut(source, cursor, result, context)) {
       const retried = takeTableFragmentPasses(source, cursor, Object.freeze({
         ...context, omitsRepeatedHeaders: true as const, ancestorHeaderRowAdmission: 'drop' as const,
@@ -3036,9 +3038,12 @@ function repeatedHeadersLeaveNextUnitOut(
   if (source.input.rows[cursor.rowIndex]?.heightRule === 'exact') return false;
   // The extent the next unit needs, not the one a clip leaves it, below
   // header rows repeated by this table or by a table the unit is nested in.
-  const repeated = { headers: false };
+  // Measured with one table repeating header rows above the unit. Where
+  // two or more on the way to it do, which of them stay is unmeasured:
+  // all repeat as before the rule.
+  const repeated = { tables: 0 };
   const leftOut = nextUnitLeftOut(source, cursor, result.nextCursor, fragment, true, repeated);
-  if (!repeated.headers) return false;
+  if (repeated.tables !== 1) return false;
   const short = fragment.clipBounds !== undefined
     || fragment.advancePt > context.availableHeightPt + EPSILON_PT
     || leftOut;
@@ -3059,13 +3064,13 @@ function nextUnitLeftOut(
   next: TableFragmentCursor | null,
   table: TableLayout,
   outermost: boolean,
-  /** Set when a table on the way to the unit repeats header rows. */
-  repeated: { headers: boolean },
+  /** Counts the tables on the way to the unit that repeat header rows. */
+  repeated: { tables: number },
 ): boolean {
   const row = source.input.rows[start.rowIndex];
   if (!row || row.heightRule === 'exact') return false;
   if ((table.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership === 'repeated-header') {
-    repeated.headers = true;
+    repeated.tables += 1;
   }
   const continues = next !== null && next.rowIndex === start.rowIndex;
   let leftOut = (!outermost && table.clipBounds !== undefined) || (row.cantSplit === true && continues);

@@ -476,9 +476,24 @@ describe('adjacent same-style tables', () => {
 
 // WORD_REPEATED_HEADER_ROW_ADMISSION is decided once, by the outermost table.
 describe('header rows of nested tables', () => {
+  const HEADER = '<w:tblHeader/>';
+  const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+
+  it('mode 15: header rows repeated at two nesting levels all repeat, as before the rule', () => {
+    // Page 1 holds OH, NH and six lines. On page 2 the nested cantSplit row
+    // of seven lines fits below either header row, not below both: both
+    // repeat, and the row is fragmented below them.
+    const nested = table(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6)) + row(lines('N', 7), CANT_SPLIT));
+    const pages = layout(`${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`))}${para('AFTER')}`, 15);
+    expect(textsOf(pages)[1]).toMatch(/^OH,NH,N01/);
+  });
+
+  // Controls r3-HH2-m15 and r3-HH2-pre (staged 031 and 032): which header
+  // rows Word keeps when two nesting levels repeat them and the next unit
+  // fits below one of them only is not measured yet.
+  it.todo('keeps the header rows Word keeps when two nesting levels repeat them (r3-HH2-m15, r3-HH2-pre)');
+
   it('selects a cantSplit row nested below header rows in work linear in the depth', () => {
-    const HEADER = '<w:tblHeader/>';
-    const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
     const passes = (depth: number) => {
       let nested = table(row(para('H'), HEADER + exact(5)) + row(lines('A', 7)) + row(lines('L', 16), CANT_SPLIT));
       for (let level = 0; level < depth; level += 1) {
