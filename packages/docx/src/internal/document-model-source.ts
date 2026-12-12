@@ -59,7 +59,7 @@ function modelSourceFields(
 type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_metrics' | '_cjkFallback' | '_regionalFormat' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
   '_chartEx' | '_tiff' | '_document' | '_embeddedFontFaces' | '_nativeRouteFaces' | '_vertFeatureAliases' | '_nativeRouteFacesReleased' |
-  '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' |
+  '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' | '_layoutSuspension' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
   '_layoutCompletion' | '_resourceUsage' | '_progressive' | '_allowFootnoteContinuation' |
   '_mainThreadFallbackReason' | '_servedFaceProbe' | '_nativeRouteFaces' | '_nativeRouteFacesReleased',
@@ -362,6 +362,7 @@ export async function loadDocxModelSource(
         const layoutOptions = runtime.activeLayoutOptions;
         if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
         const scheduler = {
+          suspension: layoutDocument._layoutSuspension,
           onProgress: opts.onLayoutProgress
             ? (committedPages: number) => layoutDocument._layoutObservers.notify(
               'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },

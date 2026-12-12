@@ -8,8 +8,8 @@
  * stream the way the players do, without drawing: it tracks only what decides
  * the painted text (the WMF object table, the selected font and the saved DC
  * levels that restore it) and decodes each text record exactly as its player
- * does. Everything a player may paint or measure for a record is returned,
- * which is a superset of what one playback paints:
+ * does. The walk covers what a player may paint or measure with document
+ * fonts. It includes shared symbol conversions but leaves MT Extra to playback:
  *
  * - WMF META_TEXTOUT / META_EXTTEXTOUT (MS-WMF 2.3.3.20 / 2.3.3.5): the
  *   String decoded under the selected font's CharacterSet (the player's own
@@ -18,11 +18,11 @@
  *   (cursive context of separately drawn cells) and the GDI metric probes
  *   (`Hg`, the weighted average-width letters). A SYMBOL_CHARSET string
  *   paints differently depending on whether the host face draws its codes
- *   (its repertoire's Unicode otherwise); both outcomes and the font-coded
- *   probe are returned. Records the player never draws (no font, malformed font,
+ *   (its repertoire's Unicode otherwise). For shared symbol tables both
+ *   outcomes are returned. Records the player never draws (no font, malformed font,
  *   zero height, `@` vertical face, ETO_GLYPH_INDEX) paint nothing;
  * - EMF EMR_EXTTEXTOUTW (MS-EMF 2.3.5.8): the UTF-16 string, and for a string
- *   with Windows symbol cmap codes (U+F000–F0FF) every repertoire conversion
+ *   with Windows symbol cmap codes (U+F000–F0FF) every shared conversion
  *   the player may apply (`decodeMetafileSymbolText`). The other EMF text
  *   records (EXTTEXTOUTA, POLYTEXTOUT*, SMALLTEXTOUT) and EMF+ string records
  *   are not drawn by the players and paint nothing.
@@ -31,6 +31,7 @@
  * conversion), so private-use codes in it are demanded as themselves.
  * Compressed (`.wmz` / `.emz`) or unrecognised bytes play nothing.
  */
+import { isSymbolFontFamily } from './symbol-font.js';
 import { isEmf, isWmf } from '../image/wmf.js';
 import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
 import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
@@ -115,13 +116,12 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
       probed = true;
       for (const probe of WMF_PROBE_TEXTS) if (!visit(probe)) return false;
     }
-    // A SYMBOL_CHARSET face either draws its font codes itself or, for a
-    // face with a published repertoire, converts the codes it does not draw,
-    // as the host decides at paint time (wmf-text.ts `hostFaceCovers`, which
-    // measures each font-coded character): both decodings, and that probe.
+    // Only the shared symbol tables contribute converted text to demand.
+    // Playback-only conversions (MT Extra) use a generic family.
     const symbol = font.charset === SYMBOL_CHARSET;
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
-    for (const covers of symbol ? [false, true] : [false]) {
+    const shared = symbol && isSymbolFontFamily(font.face);
+    for (const covers of shared ? [false, true] : [symbol]) {
       const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers);
       if ('problem' in decoded) continue;
       for (const unit of decoded.units) if (!visit(unit.text)) return false;

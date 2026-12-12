@@ -15,7 +15,7 @@ import {
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
-import { activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
+import { activeFontSet, graphemeClusterOffsets, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import { buildStructuredStyleMap, type StructuredCellFormat } from './pivot-style.js';
@@ -426,6 +426,38 @@ export interface XlsxFontData {
 }
 
 /**
+ * The script coverage of a text that chooses its font stack: which fallback
+ * scripts it holds and whether a script-scoped substitute may paint it. It
+ * does not depend on the face, so one text resolved under several faces (the
+ * base context of a cluster continued by runs in other faces) is scanned once.
+ * Each answer is computed on first use.
+ */
+export class XlsxTextCoverage {
+  #cjk?: boolean;
+  #arabic?: boolean;
+  #greekCyrillic?: boolean;
+  #scripts?: ReturnType<typeof fallbackScriptsOf>;
+  readonly #substitute = new Map<FontSubstituteScript, boolean>();
+  constructor(readonly text: string) {}
+  get cjk(): boolean { return this.#cjk ??= containsCjkScript(this.text); }
+  get arabic(): boolean { return this.#arabic ??= containsArabicFallbackText(this.text); }
+  get greekCyrillic(): boolean {
+    return this.#greekCyrillic ??= /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(this.text);
+  }
+  get scripts(): ReturnType<typeof fallbackScriptsOf> { return this.#scripts ??= fallbackScriptsOf(this.text); }
+  /** Whether a loaded substitute (script-scoped or not) may paint this text. */
+  substituteCovers(entry: Readonly<{ script?: FontSubstituteScript }>): boolean {
+    if (!entry.script) return true;
+    let covers = this.#substitute.get(entry.script);
+    if (covers === undefined) {
+      covers = substituteEntryCoversText(entry, this.text, 'any');
+      this.#substitute.set(entry.script, covers);
+    }
+    return covers;
+  }
+}
+
+/**
  * CSS font-family TAIL (everything after the cell's named face) for an xlsx
  * cell. A cell font naming no face paints with the workbook's default font
  * (cachedThemeCellFont); with none here, it takes the generic sans chain. A
@@ -440,9 +472,10 @@ export function cssTailFor(
   name: string | null | undefined,
   fallback?: CjkLang,
   substitutions?: LoadedSubstitutions,
-  text = '',
+  text: string | XlsxTextCoverage = '',
   fontData?: XlsxFontData,
 ): string {
+  const coverage = typeof text === 'string' ? new XlsxTextCoverage(text) : text;
   const authored = name?.trim() || null;
   const cjk = authored ? cjkLangFromCharset(fontData?.charset) : null;
   const generic = authored ? genericClassFromSpreadsheetFamily(fontData?.family) : null;
@@ -450,7 +483,7 @@ export function cssTailFor(
   // The authored face's loaded substitute (design §3.6: data from loaded
   // faces, no vendor table). A cell font naming no face has none.
   const loaded = authored ? substitutions?.get(fontFamilyKey(authored)) : undefined;
-  const substitute = loaded && substituteEntryCoversText(loaded, text, 'any') ? loaded.family : undefined;
+  const substitute = loaded && coverage.substituteCovers(loaded) ? loaded.family : undefined;
   const serif = generic === 'serif';
   const families: string[] = [];
   if (cjk) {
@@ -467,7 +500,7 @@ export function cssTailFor(
   // fallback joins only a non-CJK face.
   const regional = !cjk && fallback ? cjkFallbackChain(fallback, serif ? 'serif' : 'sans') : [];
   const classGroups = generic === 'mono' && !cjk ? [] : nonCjkFallbackGroups(serif ? 'serif' : 'sans');
-  const arabic: ScriptFallbackGroup[] = containsArabicFallbackText(text) ? [arabicFallbackGroup(serif)] : [];
+  const arabic: ScriptFallbackGroup[] = coverage.arabic ? [arabicFallbackGroup(serif)] : [];
   const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
   // Use the host generic for the recorded class after the authored face
   // and any loaded substitute. A script fallback installed for coverage
@@ -476,7 +509,7 @@ export function cssTailFor(
   const regionalGroup: ScriptFallbackGroup[] = regional.length ? [{ script: 'cjk', families: regional }] : [];
   // The first group is also the Greek and Cyrillic coverage requested
   // by ScriptPreloadAccumulator. Retain it ahead of the generic there.
-  const promote = !cjk && classGroups.length > 0 && /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(text);
+  const promote = !cjk && classGroups.length > 0 && coverage.greekCyrillic;
   if (promote) families.push(...classGroups[0]!.families);
   const rest = [...(promote ? classGroups.slice(1) : classGroups), ...regionalGroup, ...arabic];
   // Each family appears once, at its first place.
@@ -486,7 +519,7 @@ export function cssTailFor(
     lead: once(families),
     generic: keyword,
     after: rest.map((group) => ({ script: group.script, families: once(group.families) })),
-  }, fallbackScriptsOf(text));
+  }, coverage.scripts);
 }
 
 /** Full CSS font-family list for a cell font name (named face first). The
@@ -495,18 +528,19 @@ export function cssTailFor(
 export function fontStackFor(
   name: string | null | undefined,
   cjkFallback?: CjkLang,
-  text = '',
+  text: string | XlsxTextCoverage = '',
   substitutions?: LoadedSubstitutions,
   regularAlias?: string,
   fontData?: XlsxFontData,
 ): string {
   const normalized = name?.trim();
-  const fallback = containsCjkScript(text) ? cjkFallback : undefined;
+  const coverage = typeof text === 'string' ? new XlsxTextCoverage(text) : text;
+  const fallback = coverage.cjk ? cjkFallback : undefined;
   const regularPart = regularAlias && regularAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
     ? `${quoteCssFontFamily(regularAlias)}, ` : '';
   return normalized
-    ? `${quoteCssFontFamily(normalized)}, ${regularPart}${cssTailFor(normalized, fallback, substitutions, text, fontData)}`
-    : cssTailFor(null, fallback, substitutions, text);
+    ? `${quoteCssFontFamily(normalized)}, ${regularPart}${cssTailFor(normalized, fallback, substitutions, coverage, fontData)}`
+    : cssTailFor(null, fallback, substitutions, coverage);
 }
 
 const DEFAULT_FONT_SIZE = 11;
@@ -5600,12 +5634,16 @@ export function drawShapeText(
   if (innerW <= 0 || innerH <= 0) return;
 
   // Font string + px size for a text run (math runs have no run-level font).
-  const textFont = (run: ShapeTextRunPiece, fontScale = 1): { font: string; px: number } => {
+  /** The CSS family list of a run: its face with the fallbacks for the
+   *  scripts of `text` (the run's own text unless a caller supplies the
+   *  fallback context it paints in). */
+  const textFamily = (run: ShapeTextRunPiece, text: string | XlsxTextCoverage = run.text): string => run.symbolUnicode
+    ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
+    : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, text,
+      contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
+  const textFont = (run: ShapeTextRunPiece, fontScale = 1, family = textFamily(run)): { font: string; px: number } => {
     const size = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
     const px = size * PT_TO_PX * cs * fontScale;
-    const family = run.symbolUnicode ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
-      : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, run.text,
-        contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
     return { font: `${run.italic ? 'italic ' : ''}${run.bold ? 'bold ' : ''}${px}px ${family}`, px };
   };
   // Every text run in its painted form (symbol-encoded faces): measured,
@@ -5748,11 +5786,73 @@ export function drawShapeText(
       textLineRatios(style.source, style.font, text);
     const input: DrawingMlInputRun<ShapeStyle>[] = [];
     let lastTextPt = 0;
-    for (const run of p.runs) {
-      if (run.type === 'break') { input.push({ type: 'break' }); continue; }
+    // The fallback stack follows the scripts of the text a run paints
+    // (fontStackFor). UAX #29 puts the extenders that open a run (combining
+    // marks, variation selectors, joiners: GB9-GB9b, GB11) into the previous
+    // run's last cluster, and the shared breaker keeps that cluster whole. So
+    // that leading fragment is resolved with the fallback context of the run
+    // stretch holding its base and joins it in one painted segment when the
+    // run properties agree; the rest of the run is resolved on its own text.
+    // Both pieces keep the run as their source. Clusters are segmented once
+    // per stretch of adjacent text runs; an a:br or an equation ends a
+    // stretch, as in the breaker.
+    const leadLength: number[] = [];
+    /** The run whose remaining text holds the base of each leading fragment. */
+    const leadBase: number[] = [];
+    let stretch: number[] = [];
+    const segmentStretch = (): void => {
+      if (stretch.length === 0) return;
+      const starts: number[] = [];
+      let joined = '';
+      for (const index of stretch) {
+        starts.push(joined.length);
+        joined += (p.runs[index] as Extract<import('./types.js').ShapeTextRun, { type: 'text' }>).text;
+      }
+      const bounds = graphemeClusterOffsets(joined);
+      let bound = 0;
+      // The latest run whose remaining text opens a cluster: its text is the
+      // fallback context of every fragment that continues that cluster.
+      let base = -1;
+      stretch.forEach((index, k) => {
+        const text = (p.runs[index] as Extract<import('./types.js').ShapeTextRun, { type: 'text' }>).text;
+        const start = starts[k];
+        if (!text) return;
+        while (bound < bounds.length && bounds[bound] < start) bound++;
+        const lead = start === 0 || bounds[bound] === start
+          ? 0 : Math.min(bound < bounds.length ? bounds[bound] : joined.length, start + text.length) - start;
+        leadLength[index] = lead;
+        leadBase[index] = base;
+        if (lead < text.length) base = index;
+      });
+      stretch = [];
+    };
+    p.runs.forEach((run, index) => {
+      if (run.type === 'text') stretch.push(index);
+      else if (run.type === 'break' || mathRenders.has(run.nodes)) segmentStretch();
+    });
+    segmentStretch();
+    // The family list of each run's remaining text, by face. Script
+    // detection scans the whole text, so each run's remaining text is scanned
+    // once (XlsxTextCoverage) and every face of every fragment that continues
+    // it reuses that coverage.
+    const restCoverage: XlsxTextCoverage[] = [];
+    const restFamilies = new Map<string, string>();
+    const restFamily = (index: number, face: ShapeTextRunPiece): string => {
+      const key = `${index}\u0000${face.symbolUnicode ? 1 : 0}\u0000${face.fontFace ?? ''}`;
+      let family = restFamilies.get(key);
+      if (family === undefined) {
+        const base = p.runs[index] as ShapeTextRunPiece;
+        const coverage = restCoverage[index] ??= new XlsxTextCoverage(base.text.slice(leadLength[index] ?? 0));
+        family = textFamily(face, coverage);
+        restFamilies.set(key, family);
+      }
+      return family;
+    };
+    p.runs.forEach((run, index) => {
+      if (run.type === 'break') { input.push({ type: 'break' }); return; }
       if (run.type === 'math') {
         const render = mathRenders.get(run.nodes);
-        if (!render) continue;
+        if (!render) return;
         const pxSize = (run.fontSize ?? (lastTextPt || DEFAULT_FONT_SIZE)) * PT_TO_PX * cs;
         const ascent = render.ascentEm * pxSize;
         const descent = render.descentEm * pxSize;
@@ -5761,14 +5861,19 @@ export function drawShapeText(
           render, ascent, descent, display: run.display === true,
         };
         input.push({ type: 'object', width: render.widthEm * pxSize, style, payload: style, display: run.display });
-        continue;
+        return;
       }
       lastTextPt = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
-      const { font, px } = textFont(run);
-      input.push({ type: 'text', text: run.text,
-        style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
-          source: run as ShapeTextRunPiece } });
-    }
+      const piece = (text: string, family: string): void => {
+        const { font, px } = textFont(run, 1, family);
+        input.push({ type: 'text', text,
+          style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
+            source: run as ShapeTextRunPiece } });
+      };
+      const lead = leadLength[index] ?? 0;
+      if (lead > 0) piece(run.text.slice(0, lead), restFamily(leadBase[index], run));
+      if (lead < run.text.length || run.text === '') piece(run.text.slice(lead), restFamily(index, run));
+    });
     const broken = breakDrawingMlText(input, {
       maxWidth: wrap ? paraW : Infinity,
       firstLineIndent,

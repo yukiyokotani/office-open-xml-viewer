@@ -1897,6 +1897,8 @@ export interface FlowContainer {
   readonly capacity?: 'bounded' | 'unbounded';
   /** Authored DrawingML inline wrapping policy for text-box paragraphs. */
   readonly noWrap?: boolean;
+  /** With `noWrap`: ParagraphPlacement.noWrapMaximumWidthPt of its paragraphs. */
+  readonly noWrapMaximumWidthPt?: number;
   /** Upright inline math in a quarter-turn DrawingML WordArt frame. */
   readonly quarterTurnMath?: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
@@ -1950,6 +1952,17 @@ export interface BlockLayoutAlgorithms {
 }
 
 /** Effective private VML parser facts, projected before layout acquisition. */
+/** Parser-private DrawingML text-body facts of a shape, carried to layout
+ * beside the public ShapeRun (not part of the public model). */
+export interface ShapeTextBodyAcquisitionFacts {
+  /** ECMA-376 §21.1.2.1.1 bodyPr@horzOverflow (§20.1.10.69 "overflow" |
+   *  "clip"); absent ⇒ "overflow". */
+  readonly textHorzOverflow?: string | null;
+  /** ECMA-376 §21.1.2.1.1 bodyPr@vertOverflow (§20.1.10.84 "overflow" |
+   *  "ellipsis" | "clip"); absent ⇒ "overflow". */
+  readonly textVertOverflow?: string | null;
+}
+
 export interface VmlShapeAcquisitionFacts {
   /** Cumulative group vector effect in points relative to the leaf origin. */
   readonly vmlGroupTransform?: readonly [number, number, number, number, number, number];

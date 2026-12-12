@@ -1443,6 +1443,8 @@ function layoutBodyStory(
           paragraphXPt: placement.container.bounds.xPt,
           availableWidthPt: placement.container.bounds.widthPt,
           ...(placement.container.noWrap ? { noWrap: true } : {}),
+          ...(placement.container.noWrap && placement.container.noWrapMaximumWidthPt !== undefined
+            ? { noWrapMaximumWidthPt: placement.container.noWrapMaximumWidthPt } : {}),
           maximumYPt: placement.availableBounds.yPt + placement.availableBounds.heightPt,
           suppressSpaceBefore: topBorder.suppressSpaceBefore,
         },
