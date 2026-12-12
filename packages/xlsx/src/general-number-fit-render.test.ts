@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderViewport } from './renderer.js';
-import type { Styles, Worksheet } from './types.js';
+import type { Styles, Worksheet, XlsxTextRunInfo } from './types.js';
 
 /** Paints one number in a merged A1:C1 of `charWidth`-character columns and
  *  returns the texts drawn. The anchor is on screen, or scrolled out of view
@@ -8,6 +8,7 @@ import type { Styles, Worksheet } from './types.js';
 function paint(opts: {
   value: number; anchorOffscreen: boolean; charWidth: number;
   icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
+  onTextRun?: (run: XlsxTextRunInfo) => void;
   onHash?: (x: number, font: string) => void; superscript?: boolean; centerAcross?: boolean;
 }): string[] {
   const texts: string[] = [];
@@ -52,7 +53,7 @@ function paint(opts: {
   } as unknown as Worksheet;
   renderViewport(ctx, ws, styles, opts.anchorOffscreen
     ? { row: 1, col: 2, rows: 1, cols: 2 }
-    : { row: 1, col: 1, rows: 1, cols: 3 });
+    : { row: 1, col: 1, rows: 1, cols: 3 }, { onTextRun: opts.onTextRun });
   return texts;
 }
 
@@ -83,6 +84,17 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1 });
     expect(hashes(texts)).toHaveLength(1);
     expect(texts).not.toContain('1E+08');
+  });
+
+  it('reports the value and the same anchor bounds when hashes replace numeric paint', () => {
+    const runs: XlsxTextRunInfo[] = [];
+    const opts = { anchorOffscreen: false, charWidth: 2, formatCode: '0.000',
+      onTextRun: (run: XlsxTextRunInfo) => runs.push(run) };
+    expect(paint({ ...opts, value: 1 })).toContain('1.000');
+    expect(hashes(paint({ ...opts, value: 123456.789 }))).toHaveLength(1);
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toMatchObject({ cellRef: 'A1', text: '1.000' });
+    expect(runs[1]).toEqual({ ...runs[0], text: '123456.789' });
   });
 
   it.each(both)('marks overflow instead of clipping leading digits of an explicit format (anchor offscreen: %s)', (anchorOffscreen) => {

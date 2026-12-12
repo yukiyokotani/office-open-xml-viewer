@@ -3050,6 +3050,27 @@ function renderQuadrant(
       ctx.rect(drawX, cy, drawW, cellH);
       ctx.clip();
 
+      // Numeric overflow changes only the paint. Report the formatted
+      // value and anchor bounds through the usual pane deduplication.
+      // Invalid dates already carry a fill marker before width fitting.
+      if (rc.textRuns && text && !unfitted.fill && !isStacked && !isRotated) {
+        const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
+        const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
+        if (!runs.has(key)) {
+          runs.set(key, {
+            sheetName: rc.worksheet.name,
+            cellRef: formatA1(rowIndex, colIndex),
+            text,
+            x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
+            y: cy,
+            width: cellW,
+            height: cellH,
+            row: rowIndex,
+            col: colIndex,
+          });
+        }
+      }
+
       if (formatted.fill) {
         const reserved = leftPad - paddingX;
         drawHashFill(ctx, centerContinuousX + reserved, cy, centerContinuousW - reserved, cellH,
@@ -3297,24 +3318,6 @@ function renderQuadrant(
       }
 
       ctx.restore();
-
-      if (text && rc.textRuns) {
-        const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
-        const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
-        if (!runs.has(key)) {
-          runs.set(key, {
-            sheetName: rc.worksheet.name,
-            cellRef: formatA1(rowIndex, colIndex),
-            text,
-            x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
-            y: cy,
-            width: cellW,
-            height: cellH,
-            row: rowIndex,
-            col: colIndex,
-          });
-        }
-      }
       });
     }
   }
