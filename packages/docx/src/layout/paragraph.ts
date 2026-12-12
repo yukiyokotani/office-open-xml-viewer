@@ -8203,13 +8203,19 @@ export function acquireParagraphResult(
           + Math.max(0, context.firstIndentPt);
     if (!unbroken.layout.lines.some((line) => neededPt(line) > noWrapMaximumWidthPt + 1e-6)) return unbroken;
     // Otherwise the ordinary line breaker decides, with the paragraph's
-    // indents, marker and tabs: it fits when wrapping in the band adds no line.
+    // indents, marker and tabs. The paragraph fits when setting it in the
+    // band changes neither the number of its lines nor makes one of them
+    // shorter: a tab that the band's end holds back shortens its line
+    // without breaking it, and that line is then set as the band sets it.
     noWrapMaximumWork.wrappedLayouts += 1;
     const { noWrap: _noWrap, ...wrapped } = placement;
     const broken = acquireParagraphResult(paragraph, {
       ...options, placement: { ...wrapped, availableWidthPt: noWrapMaximumWidthPt },
     }, continuation);
-    return broken.layout.lines.length === unbroken.layout.lines.length ? unbroken : broken;
+    return broken.layout.lines.length === unbroken.layout.lines.length
+      && !broken.layout.lines.some((line, index) =>
+        line.bounds.widthPt < unbroken.layout.lines[index]!.bounds.widthPt - 1e-6)
+      ? unbroken : broken;
   }
   if (paragraph.carriedAnchorRuns?.length) {
     let carrier = carrierParagraphs.get(paragraph);

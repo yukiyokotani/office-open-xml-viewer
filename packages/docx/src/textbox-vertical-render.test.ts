@@ -1565,6 +1565,10 @@ it.each([
   [false, 'left', 'A\tA\tAB', [53, 65], 'center', 40],
   [false, 'center', 'A\tA\tAB', [30, 90], 'right', 60],
   [true, 'center', 'A\tAB', [59], 'center', 60],
+  // Set in the container's band the centre tab is held back and the line
+  // fits unbroken; that layout is the one kept.
+  [false, 'left', 'A\tA\tAB CD', [30, 90], 'center', 40],
+  [false, 'left', 'A\tA\tAB CD', [30, 90], 'right', 60],
   // The line widens with the band: no extent holds it on one line, and the
   // box settles on the container's extent, where the paragraph breaks.
   [true, 'left', 'AB\tA\tA\tB', [30, 90], 'left', 80],
