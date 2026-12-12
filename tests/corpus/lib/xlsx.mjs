@@ -94,7 +94,9 @@ class Styles {
     }).join('');
     const numFmts = this.numFmts.length
       ? `<numFmts count="${this.numFmts.length}">${this.numFmts
-        .map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(code)}"/>`).join('')}</numFmts>`
+        // A line feed in an attribute value is a character reference, or
+        // XML normalizes it to a space.
+        .map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(code).replace(/\n/g, '&#10;')}"/>`).join('')}</numFmts>`
       : '';
     const xfs = this.xfs.map((x) => {
       const a = {

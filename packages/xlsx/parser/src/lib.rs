@@ -2850,6 +2850,7 @@ fn parse_projected_worksheet(
         name: name.to_string(),
         is_chart_sheet: false,
         is_dialog_sheet: false,
+        paragraph_breaks: false,
         rows,
         col_widths,
         col_width_ranges,

@@ -364,6 +364,9 @@ pub(crate) fn read_table<'a, 'input>(
     };
     let mut worksheet = Worksheet::placeholder(&name, String::new());
     worksheet.parse_error = None;
+    // The line feeds below stand for `text:p` and `text:line-break`
+    // boundaries, which no wrap option joins.
+    worksheet.paragraph_breaks = true;
     // Column metadata: the per-column maps the model keeps (one entry per
     // hidden or outlined column), and the style runs.
     for c in &columns {

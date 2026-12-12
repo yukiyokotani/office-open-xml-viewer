@@ -115,6 +115,11 @@ export interface Worksheet {
   /** `true` for a legacy `xl/dialogsheets/*.xml` part. Dialog sheets define
    *  custom dialog forms rather than a worksheet cell grid. */
   isDialogSheet?: boolean;
+  /** A line feed in a cell value is a paragraph boundary, which starts a line
+   *  whatever the cell's `wrapText` (the cells of an OpenDocument table hold
+   *  paragraphs). Absent for SpreadsheetML, where a line feed breaks a line
+   *  only under `wrapText`. */
+  paragraphBreaks?: boolean;
   rows: Row[];
   colWidths: Record<number, number>;
   /** Compact `<col min max width>` declarations in document order. The parser

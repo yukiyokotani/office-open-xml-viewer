@@ -2476,6 +2476,7 @@ export interface Worksheet {
     name: string;
     isChartSheet?: boolean;
     isDialogSheet?: boolean;
+    paragraphBreaks?: boolean;
     rows: Row[];
     colWidths: Record<number, number>;
     colWidthRanges?: Array<{

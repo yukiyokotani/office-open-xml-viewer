@@ -12,6 +12,7 @@ import {
 type Cell = { col: number; row: number; value: { type: string; text?: string; number?: number }; styleIndex?: number };
 type Worksheet = {
   name: string;
+  paragraphBreaks?: boolean;
   rows: Array<{ index: number; cells: Cell[]; hidden?: boolean }>;
   mergeCells: Array<{ top: number; left: number; bottom: number; right: number }>;
   colWidthRanges?: Array<{ min: number; max: number; width: number }>;
@@ -197,6 +198,20 @@ describe('ODS through the XLSX Node session', () => {
     expect(sheets[0]!.rows[0]!.cells.map(c => c.col)).toEqual([1, 2, 3]);
     expect(sheets[0]!.hyperlinks).toEqual([{ col: 2, row: 1, url: 'https://example.test/', location: null, display: null }]);
     expect(sheets[0]!.definedNames).toEqual([{ name: 'Area', formula: 'S!$A$1:$B$1' }]);
+  });
+
+  it('marks the line feeds of a sheet as paragraph boundaries', async () => {
+    // The paragraphs and line breaks of a cell become line feeds, which
+    // start a line with or without fo:wrap-option (ODF 1.3 Part 3 §9.1.4,
+    // §6.1.5); the worksheet says so for the renderer.
+    const { workbook, sheets } = await open(buildOdsFixture({
+      body: '<table:table table:name="S"><table:table-column/>'
+        + '<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p>second<text:line-break/>third</text:p></table:table-cell></table:table-row></table:table>',
+    }));
+    const cell = sheets[0]!.rows[0]!.cells[0]!;
+    expect(cell.value).toMatchObject({ type: 'text', text: 'first\nsecond\nthird' });
+    expect(workbook.workbookIndex.styles.cellXfs[cell.styleIndex ?? 0]?.wrapText ?? false).toBe(false);
+    expect(sheets[0]!.paragraphBreaks).toBe(true);
   });
 
   it('anchors images and reads chart objects from their cell ranges', async () => {

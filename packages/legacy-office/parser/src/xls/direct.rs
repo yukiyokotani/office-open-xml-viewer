@@ -808,6 +808,7 @@ fn empty_worksheet(
         name,
         is_chart_sheet: false,
         is_dialog_sheet: false,
+        paragraph_breaks: false,
         rows: Vec::new(),
         col_widths: BTreeMap::new(),
         col_width_ranges: Vec::new(),

@@ -73,11 +73,10 @@ const styles: Styles = {
     xf(2, { textRotation: 255 }),
     { ...xf(0, { wrapText: true }), numFmtId: 164 },
     { ...xf(0, { wrapText: true }), numFmtId: 165 },
-    xf(0, { textRotation: 1 }),
   ],
   numFmts: [
     { numFmtId: 164, formatCode: '"one two three"' },
-    { numFmtId: 165, formatCode: '"漢字"' },
+    { numFmtId: 165, formatCode: '"USD"\n0' },
   ],
   dxfs: [],
 };
@@ -364,39 +363,33 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(ws.rowHeights[1]).toBe(27);
   });
 
-  it('reserves conditional-format icon width when wrapping', () => {
-    const base = worksheet();
-    base.colWidths = { 1: 13 };
-    base.rows = [{
-      index: 1,
-      height: null,
-      cells: [{ row: 1, col: 1, styleIndex: 5, value: { type: 'number', number: 123456 } }],
-    }];
-    base.rowHeights = {};
-    base.mergeCells = [];
-    const withIcon: Worksheet = {
-      ...base,
-      rows: base.rows.map((row) => ({ ...row, cells: row.cells.map((cell) => ({ ...cell })) })),
-      rowHeights: {},
-      conditionalFormats: [{
-        sqref: [{ top: 1, left: 1, bottom: 1, right: 1 }],
-        rules: [{
-          type: 'iconSet',
-          iconSet: '3TrafficLights1',
-          cfvos: [
-            { kind: 'percent', value: '0' },
-            { kind: 'percent', value: '33' },
-            { kind: 'percent', value: '67' },
-          ],
-          reverse: false,
-          priority: 1,
-        }],
-      }],
+  // Row heights Excel for Windows gives rows without `ht` on load (control
+  // workbooks, issue #2592): only wrapped text grows a row.
+  it('grows a row for the lines of wrapped text only', () => {
+    const grown = (
+      styleIndex: number, value: Worksheet['rows'][number]['cells'][number]['value'], width = 30, paragraphBreaks = false,
+    ): boolean => {
+      const ws = worksheet();
+      ws.paragraphBreaks = paragraphBreaks;
+      ws.rows = [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex, value }] }];
+      ws.colWidths = { 1: width };
+      ws.rowHeights = {};
+      ws.mergeCells = [];
+      applyAutoRowHeights(measurementContext(), ws, styles);
+      return ws.rowHeights[1] !== undefined;
     };
-
-    applyAutoRowHeights(measurementContext(), base, styles);
-    applyAutoRowHeights(measurementContext(), withIcon, styles);
-    expect(withIcon.rowHeights[1]).toBeGreaterThan(base.rowHeights[1] ?? base.defaultRowHeight);
+    const text = { type: 'text' as const, text: 'top\nbottom' };
+    // Without Wrap Text a line feed does not break the line.
+    expect(grown(0, text)).toBe(false);
+    expect(grown(1, text)).toBe(true);
+    // Unless the sheet's line feeds are paragraph boundaries.
+    expect(grown(0, text, 30, true)).toBe(true);
+    // A number is one line: neither the spaces of its format in a narrow
+    // column nor a line feed in it grow the row, Wrap Text on.
+    const number = { type: 'number' as const, number: 12345 };
+    expect(grown(5, number, 5)).toBe(false);
+    expect(grown(6, number)).toBe(false);
+    expect(grown(1, { type: 'text', text: 'one two three' }, 5)).toBe(true);
   });
 
   it('measures a wrapped General boolean with the inset paint uses', () => {
@@ -433,39 +426,6 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(source.rowHeights).toEqual({});
     expect(projection.rowHeights[1]).toBeDefined();
     expect(getGridGeometryForWorksheet(projection).maximumDigitWidth).toBe(13);
-  });
-
-  it('solves icon wrapping against the rounded row height used by paint', () => {
-    const ws = worksheet();
-    ws.rows = [{
-      index: 1,
-      height: null,
-      cells: [
-        { row: 1, col: 1, styleIndex: 6, value: { type: 'number', number: 1 } },
-        { row: 1, col: 2, styleIndex: 7, value: { type: 'text', text: 'driver' } },
-      ],
-    }];
-    ws.colWidths = { 1: 4.375, 2: 20 };
-    ws.rowHeights = {};
-    ws.mergeCells = [];
-    ws.conditionalFormats = [{
-      sqref: [{ top: 1, left: 1, bottom: 1, right: 1 }],
-      rules: [{
-        type: 'iconSet',
-        iconSet: '3TrafficLights1',
-        cfvos: [
-          { kind: 'percent', value: '0' },
-          { kind: 'percent', value: '33' },
-          { kind: 'percent', value: '67' },
-        ],
-        reverse: false,
-        priority: 1,
-      }],
-    }];
-    GridGeometry.forWorksheet(ws, 8); // 4.375 × 8 MDW = 35px
-
-    expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(true);
-    expect(rowHeightToPx(ws.rowHeights[1])).toBeGreaterThanOrEqual(40);
   });
 
   it('does not rescan a worker projection whose viewer supplied derived row heights', () => {
