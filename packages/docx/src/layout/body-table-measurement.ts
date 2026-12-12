@@ -1701,6 +1701,7 @@ function takeUprightTableRows(
     services,
     compatibility: 'word',
     oversizedRowPolicy: 'atomic',
+    keepsOverBandFragment: 'floating-table',
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: state.displayPageNumber ?? request.location.pageIndex + 1,
@@ -2620,6 +2621,7 @@ function convergeFloatingParentTransaction(
           services,
           compatibility: 'word',
           oversizedRowPolicy: 'atomic',
+          keepsOverBandFragment: 'floating-table',
           page: {
             physicalPageIndex: request.location.pageIndex,
             displayPageNumber: state.displayPageNumber ?? request.location.pageIndex + 1,
@@ -3040,6 +3042,7 @@ function measureOwnerHost(
       services,
       compatibility: 'word',
       oversizedRowPolicy: 'atomic',
+      keepsOverBandFragment: 'floating-table',
       page: {
         physicalPageIndex: request.location.pageIndex,
         displayPageNumber: state.displayPageNumber ?? request.location.pageIndex + 1,
