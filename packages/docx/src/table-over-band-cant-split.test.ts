@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { storedZip } from '@silurus/ooxml-core/testing';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { tableRowHasSelectableUnits, type TableFragmentLayout } from './layout/table-pagination.js';
@@ -12,6 +12,20 @@ import { initSync, parse_docx } from './wasm/docx_parser.js';
 // height that no page band holds. Compatibility mode 15 fragments it like a
 // row without cantSplit; an earlier or omitted mode places it whole, once,
 // past the band end, and what the page does not show is on no page.
+
+// Counts the over-band cantSplit admissions, one for each selection pass
+// that reaches such a row.
+const admissions = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table-compatibility.js')>();
+  return {
+    ...actual,
+    wordOverPageCantSplitRow: (...args: Parameters<typeof actual.wordOverPageCantSplitRow>) => {
+      admissions.count += 1;
+      return actual.wordOverPageCantSplitRow(...args);
+    },
+  };
+});
 
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -25,7 +39,9 @@ const BAND_PT = 100;
 const para = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
 const lines = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => para(`${prefix}${String(i + 1).padStart(2, '0')}`)).join('');
 const row = (content: string, trPr = '') => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}<w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr>${content}</w:tc></w:tr>`;
-const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+/** `grouped`: the tables share a table style, so adjacent ones with no
+ * paragraph between them are one table (§17.4.37). */
+const table = (rows: string, grouped = false) => `<w:tbl><w:tblPr>${grouped ? '<w:tblStyle w:val="Grouped"/>' : ''}<w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
   <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
   </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
 const CANT_SPLIT = '<w:cantSplit/>';
@@ -52,7 +68,7 @@ function layout(body: string, compatibilityMode?: 15, narrowed = false) {
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
-    </w:docDefaults></w:styles>`],
+    </w:docDefaults><w:style w:type="table" w:styleId="Grouped"><w:name w:val="Grouped"/></w:style></w:styles>`],
     ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
     </w:compat></w:settings>`] as [string, string]] : []),
@@ -353,7 +369,7 @@ describe('rows without a selectable unit', () => {
     // cantSplit rows, and unit-less rows nested in one, get the height past
     // the band: elsewhere a unit-less row past the band is outside these
     // rules (it does not lay out in either mode, with or without them).
-    const rowsOf = (depth: number, inCantSplit: boolean): string => {
+    const rowsOf = (depth: number, inCantSplit: boolean): string[] => {
       let open = false;
       return Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
         const cantSplit = random() < 0.7;
@@ -368,17 +384,24 @@ describe('rows without a selectable unit', () => {
         open = false;
         if (kind >= 5) {
           const before = random() < 0.5 ? lines(`B${at}`, 1 + Math.floor(random() * 11)) : '';
-          return row(`${before}${table(rowsOf(depth + 1, cantSplit))}<w:p/>`, trPr);
+          return row(`${before}${table(rowsOf(depth + 1, cantSplit).join(''))}<w:p/>`, trPr);
         }
         return row(lines(`L${at}`, 1 + Math.floor(random() * 14)), trPr);
-      }).join('');
+      });
     };
     for (let index = 0; index < 200; index += 1) {
       const rows = rowsOf(0, false);
+      // The same rows as one table, and as two adjacent tables of one style
+      // (§17.4.37), which show the same texts on the same pages.
+      const cut = 1 + Math.floor(random() * rows.length);
       for (const mode of [undefined, 15 as const]) {
-        const pages = layout(`${table(rows)}${para('AFTER')}`, mode);
+        const pages = layout(`${table(rows.join(''), true)}${para('AFTER')}`, mode);
         expect(pages.length, `case ${index}`).toBeLessThanOrEqual(20);
         expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
+        if (cut < rows.length) {
+          const grouped = layout(`${table(rows.slice(0, cut).join(''), true)}${table(rows.slice(cut).join(''), true)}${para('AFTER')}`, mode);
+          expect(textsOf(grouped), `case ${index} grouped`).toEqual(textsOf(pages));
+        }
       }
     }
   }, 60_000);
@@ -417,4 +440,59 @@ describe('tableRowHasSelectableUnits', () => {
   it('scans a chain of nested rows once, however many levels ask', () => {
     expect([4, 8, 16, 32].map(decided)).toEqual([4, 8, 16, 32]);
   });
+});
+
+// §17.4.37: adjacent tables of one style with no paragraph between them are
+// one table, and take both rules as one table does.
+describe('adjacent same-style tables', () => {
+  const HEADER = '<w:tblHeader/>';
+  const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+  /** What each page shows: its texts, and the extent and clip of its tables. */
+  const shown = (pages: Pages) => pages.map((page, index) => {
+    const tables = page.layers.body.filter((node): node is TableLayout => node.kind === 'table');
+    const clips = [...JSON.stringify(tables).matchAll(/"clipBounds":\{[^}]*\}/g)].map((match) => match[0]);
+    return {
+      texts: textsOf(pages)[index],
+      top: Math.min(...tables.map((node) => node.flowBounds.yPt)),
+      bottom: Math.max(...tables.map((node) => node.flowBounds.yPt + node.flowBounds.heightPt)),
+      clipped: clips.length > 0,
+    };
+  });
+  const cases: [string, string, string][] = [
+    ['a filler row before an 11-line cantSplit row', row(para('F'), exact(100)), row(lines('L', 11), CANT_SPLIT)],
+    ['a 25-line cantSplit row after a row', row(para('A')), row(lines('L', 25), CANT_SPLIT) + row(para('R2'))],
+    ['header rows above a 90pt cantSplit row', row(para('H'), HEADER + exact(20)) + row(lines('A', 9)), row(lines('N', 9), CANT_SPLIT)],
+    ['header rows above a row that splits', row(para('H'), HEADER + exact(95)) + row(para('A')), row(lines('N', 3))],
+  ];
+  it.each(cases.flatMap(([name, first, second]) => [
+    [name, 'mode 15', first, second, 15 as const],
+    [name, 'before mode 15', first, second, undefined],
+  ] as const))('%s (%s): two tables lay out as one', (_name, _mode, first, second, mode) => {
+    const one = layout(`${para('BEFORE')}${table(first + second, true)}${para('AFTER')}`, mode);
+    const two = layout(`${para('BEFORE')}${table(first, true)}${table(second, true)}${para('AFTER')}`, mode);
+    expect(shown(two)).toEqual(shown(one));
+  });
+});
+
+// WORD_REPEATED_HEADER_ROW_ADMISSION is decided once, by the outermost table.
+describe('header rows of nested tables', () => {
+  it('selects a cantSplit row nested below header rows in work linear in the depth', () => {
+    const HEADER = '<w:tblHeader/>';
+    const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+    const passes = (depth: number) => {
+      let nested = table(row(para('H'), HEADER + exact(5)) + row(lines('A', 7)) + row(lines('L', 16), CANT_SPLIT));
+      for (let level = 0; level < depth; level += 1) {
+        nested = table(row(para(`W${level}`), HEADER + exact(3)) + row(`${nested}<w:p/>`));
+      }
+      admissions.count = 0;
+      const pages = layout(`${nested}${para('AFTER')}`, 15);
+      expect(textsOf(pages).at(-1)).toContain('AFTER');
+      return admissions.count;
+    };
+    const [d8, d10, d12, d14] = [8, 10, 12, 14].map(passes);
+    // Equal steps in depth cost equal steps in work.
+    expect(d10! - d8!).toBeLessThanOrEqual(2 * Math.max(1, d8!));
+    expect(d14! - d12!).toBeLessThanOrEqual((d10! - d8!) + 4);
+    expect(d14!).toBeLessThan(200);
+  }, 60_000);
 });
