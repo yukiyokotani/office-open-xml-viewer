@@ -184,6 +184,42 @@ describe('paragraph acquisition cache', () => {
     expect(second).toBe(first);
   });
 
+  // The fitted extents are scoped to the session whose object ordinals key
+  // them: a second session measuring twice as wide fits its own extent.
+  it('keeps inline text-box fits of separate layout sessions apart', () => {
+    const shapeParagraph = { ...textParagraph(), runs: [{
+      type: 'shape', inline: true, widthPt: 20, heightPt: 30, zOrder: 0,
+      anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false,
+      subpaths: [], presetGeometry: 'rect', fill: null, stroke: null, textWrap: 'none', textAutofit: 'sp',
+      textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      textBlocks: [{ text: 'ABCDEFGH', fontSizePt: 10, alignment: 'left',
+        runs: [{ text: 'ABCDEFGH', fontSizePt: 10, fontFamily: 'Test Sans' }] }],
+    } as DocRun] };
+    const input = paragraphAcquisitionInput(shapeParagraph, source);
+    const session = (advancePt: number) => {
+      const context = {
+        ...measureContext(),
+        measureText: (text: string) => ({
+          width: [...text].length * advancePt,
+          actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+          fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+        }),
+      } as unknown as CanvasRenderingContext2D;
+      const services = createParagraphAcquisitionCacheServicesView(
+        createLayoutServices(model(), { measureContext: context }),
+      );
+      const layout = acquireParagraphResult(input, options(services, {
+        measurer: { context, fontFamilyClasses: acquisitionFontFamilyClasses },
+      })).layout;
+      const drawing = layout.drawings[0]!;
+      const placement = layout.lines.flatMap((line) => line.placements)
+        .find((entry) => entry.kind === 'drawing' && entry.drawingId === drawing.id)!;
+      return [layout.textBoxes[0]!.flowBounds.widthPt, drawing.flowBounds.widthPt, placement.bounds!.widthPt];
+    };
+    expect(session(5)).toEqual([40, 40, 40]);
+    expect(session(10)).toEqual([80, 80, 80]);
+  });
+
   it('invalidates a warmed host when document rules change its compatibility textbox child', () => {
     const services = scopedServices();
     const paragraph = { ...textParagraph(), runs: [{

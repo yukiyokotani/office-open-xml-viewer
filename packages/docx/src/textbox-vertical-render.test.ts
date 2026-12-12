@@ -569,39 +569,69 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       }
     });
 
-    // The clip is built by one sweep: four times the cut lines cost about
-    // four times as much, not sixteen.
-    it('builds the ellipsis clip in time linear in the cut lines', () => {
-      const { ctx } = makeMatrixCtx();
-      const story = (count: number) => ({
-        story: 'textbox', flowBounds: { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count },
-        inkBounds: { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count }, advancePt: 10 * count, diagnostics: [],
-        blocks: [{ kind: 'paragraph', lines: Array.from({ length: count }, (_, index) => ({
-          bounds: { xPt: 0, yPt: 10 * index, widthPt: 200, heightPt: 10 }, baselinePt: 10 * index + 8,
-          placements: [{ kind: 'text', text: 'ABCDEFGHIJKLMNOPQRST', direction: 'ltr',
-            bounds: { xPt: 0, yPt: 10 * index, widthPt: 200, heightPt: 10 },
-            fontRoute: { familyList: 'serif' }, fontSizePt: 10, fontWeight: 400, fontStyle: 'normal',
-            color: { kind: 'explicit', value: '#000000' } }],
-        })) }],
-      }) as unknown as import('./layout/types.js').StoryLayout;
-      const time = (count: number) => {
-        const input = story(count);
-        const clip = { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count };
-        let best = Number.POSITIVE_INFINITY;
-        for (let round = 0; round < 7; round += 1) {
-          const start = performance.now();
-          const result = textBoxOverflowEllipsis(input, clip, true, false, { context: ctx, fontFamilyClasses: {} })!;
-          best = Math.min(best, performance.now() - start);
-          expect(result.marks).toHaveLength(count);
-        }
-        return best;
-      };
-      // Best of seven rounds each keeps scheduler noise out of the ratio; a
-      // quadratic build would be about 16 times slower.
-      time(2000);
-      const small = time(4000);
-      const large = time(16000);
-      expect(large / Math.max(small, 2)).toBeLessThan(10);
+    const textLine = (text: string, xPt: number, yPt: number) => ({
+      bounds: { xPt, yPt, widthPt: 10 * text.length, heightPt: 10 }, baselinePt: yPt + 8,
+      placements: [{ kind: 'text', text, direction: 'ltr',
+        bounds: { xPt, yPt, widthPt: 10 * text.length, heightPt: 10 },
+        fontRoute: { familyList: 'serif' }, fontSizePt: 10, fontWeight: 400, fontStyle: 'normal',
+        color: { kind: 'explicit', value: '#000000' } }],
+    });
+    const paragraphOf = (lines: ReturnType<typeof textLine>[], flowBounds: object) => ({
+      kind: 'paragraph', flowBounds, lines,
+    });
+    const measurer = () => ({ context: makeMatrixCtx().ctx, fontFamilyClasses: {} });
+
+    // The clip is built by one sweep: the bands and the open holes visited
+    // grow linearly with the cut lines.
+    it('builds the ellipsis clip with work linear in the cut lines', () => {
+      for (const count of [1000, 16000]) {
+        const story = {
+          story: 'textbox', advancePt: 10 * count, diagnostics: [],
+          blocks: [paragraphOf(Array.from({ length: count }, (_, index) => textLine('ABCDEFGHIJKLMNOPQRST', 0, 10 * index)),
+            { xPt: 0, yPt: 0, widthPt: 200, heightPt: 10 * count })],
+        } as unknown as import('./layout/types.js').StoryLayout;
+        const work = { bands: 0, holeVisits: 0 };
+        const result = textBoxOverflowEllipsis(
+          story, { xPt: 0, yPt: 0, widthPt: 50, heightPt: 10 * count }, true, false, measurer(), work,
+        )!;
+        expect(result.marks).toHaveLength(count);
+        expect(work.bands).toBeLessThanOrEqual(2 * count + 1);
+        expect(work.holeVisits).toBeLessThanOrEqual(count);
+      }
+    });
+
+    // Text in a table of the body counts too: a hidden table row cuts the
+    // body, and the last visible line (here a table cell line) takes the mark,
+    // held inside its cell.
+    it('marks the last visible line when the cut text is in a table', () => {
+      const cellParagraph = paragraphOf(
+        [textLine('CD', 0, 0), textLine('EF', 0, 10), textLine('GH', 0, 20)],
+        { xPt: 0, yPt: 0, widthPt: 30, heightPt: 30 },
+      );
+      const story = {
+        story: 'textbox', advancePt: 40, diagnostics: [],
+        blocks: [
+          paragraphOf([textLine('AB', 0, 0)], { xPt: 0, yPt: 0, widthPt: 60, heightPt: 10 }),
+          { kind: 'table', flowBounds: { xPt: 0, yPt: 10, widthPt: 60, heightPt: 30 }, rows: [{ cells: [{
+            verticalMerge: 'none', contentBounds: { xPt: 0, yPt: 10, widthPt: 30, heightPt: 30 },
+            flowBounds: { xPt: 0, yPt: 10, widthPt: 30, heightPt: 30 },
+            blocks: [{ offsetPt: 0, advancePt: 30, layout: cellParagraph }],
+          }, {
+            verticalMerge: 'none', contentBounds: { xPt: 30, yPt: 10, widthPt: 30, heightPt: 30 },
+            flowBounds: { xPt: 30, yPt: 10, widthPt: 30, heightPt: 30 }, blocks: [],
+          }] }] },
+        ],
+      } as unknown as import('./layout/types.js').StoryLayout;
+      const clip = { xPt: 0, yPt: 0, widthPt: 60, heightPt: 25 };
+      const result = textBoxOverflowEllipsis(story, clip, false, true, measurer())!;
+      expect(result.marks).toHaveLength(1);
+      // 'CD' sits at 10-20pt in the story, its text ends at 20pt.
+      expect(result.marks[0]!.origin).toEqual({ xPt: 20, yPt: 18 });
+      // Only text hidden in the table: the paragraph line alone is no cut.
+      const fitting = { ...clip, heightPt: 45 };
+      expect(textBoxOverflowEllipsis(story, fitting, false, true, measurer())).toBeUndefined();
+      // The hole behind the mark stays in the first cell.
+      expect(result.clipRects.some((rect) => rect.xPt >= 30 - 1e-6 && rect.yPt <= 10 && rect.yPt + rect.heightPt >= 20)).toBe(true);
     });
 
     // vert: the physical vertical axis is the inline axis, so a line running
