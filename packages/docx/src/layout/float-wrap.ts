@@ -236,7 +236,7 @@ export interface FloatWrapPreparationDiagnostics {
   polygonSnapshotPointCount: number;
 }
 
-const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, readonly number[]>>();
+const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, SweepSchedule>>();
 
 /** Whether any rectangle bounds its gaps with a least width
  * (FloatRect.leastBoundedGapPt): only then do objects outside the
@@ -556,33 +556,59 @@ export function resolveLineFloatWindow(
   );
 }
 
+interface SweepSchedule {
+  readonly from: number;
+  readonly stop: number;
+  readonly events: readonly number[];
+  readonly contours: ReadonlyMap<PreparedFloatRect, readonly number[]>;
+}
+
+/** Reuse a containing schedule on later lines. Retain only one range per
+ * height, not a copy of the suffix for every cursor. The walk and cover
+ * share the same per-object event order. */
 function finiteStructuralEvents(
   probeH: number,
   prepared: PreparedFloatWrap,
-): readonly number[] {
+  from: number,
+  stop: number,
+  work: MutableLineFloatSweepDiagnostics,
+): SweepSchedule {
   const cache = sweepEventCache.get(prepared);
   if (!cache) throw new Error('Prepared float geometry omitted its sweep cache');
   const cached = cache.get(probeH);
-  if (cached) return cached;
+  if (cached && cached.from <= from && cached.stop >= stop) return cached;
   const candidates = new Set<number>();
-  const appendY = (value: number): void => {
-    if (Number.isFinite(value)) candidates.add(value);
+  const contours = new Map<PreparedFloatRect, readonly number[]>();
+  const compare = (left: number, right: number): number => {
+    work.scheduleOperationCount += 1;
+    return left - right;
   };
-  for (const { rect, polygon } of prepared.floats) {
-    appendY(exactRationalToNumberUp(subtractUnreducedExact(
-      unreducedExactFromNumber(rect.yTop),
-      unreducedExactFromNumber(probeH),
-    )));
+  let after = Number.POSITIVE_INFINITY;
+  for (const float of prepared.floats) {
+    const { rect, polygon } = float;
+    const local = new Set<number>();
+    const appendY = (value: number): void => {
+      work.scheduleOperationCount += 1;
+      if (!Number.isFinite(value) || value < from) return;
+      if (value > stop) after = Math.min(after, value);
+      else candidates.add(value);
+      if (polygon && value <= rect.yBottom && value >= lower) local.add(value);
+    };
+    const lower = bandReachLowerBound(rect.yTop, probeH).lo;
+    appendY(lower);
     appendY(rect.yBottom);
-    // The window changes at an exempt anchor line and at a top-touch threshold.
     if (rect.exemptLineTopPt !== undefined) appendY(rect.exemptLineTopPt);
     if (rect.topEdgeInclusiveFromYPt !== undefined) appendY(rect.topEdgeInclusiveFromYPt);
     if (!polygon) continue;
-    for (const eventYPt of polygonLineTopEventYPts(polygon, probeH)) appendY(eventYPt);
+    for (const y of polygonLineTopEventYPts(polygon, probeH, from, stop, work)) appendY(y);
+    // A clipped first slab also needs a point test at the cursor.
+    if (from > lower && from <= rect.yBottom) local.add(from);
+    contours.set(float, [...local].sort(compare));
   }
-  const events = Object.freeze([...candidates].sort((left, right) => left - right));
-  cache.set(probeH, events);
-  return events;
+  if (Number.isFinite(after)) candidates.add(after);
+  const schedule = { from, stop, events: [...candidates].sort(compare), contours };
+  cache.set(probeH, schedule);
+  return schedule;
 }
 
 function mergeAttributedIntervals(
@@ -1054,9 +1080,9 @@ function intersectTopIntervals(left: TopInterval, right: TopInterval): TopInterv
 }
 
 /** The union of `intervals` as disjoint intervals in top order. */
-function mergeTopIntervals(intervals: readonly TopInterval[], work?: ClearSearchWork): TopInterval[] {
+function mergeTopIntervals(intervals: readonly TopInterval[], work: ClearSearchWork): TopInterval[] {
   const sorted = intervals.slice().sort((left, right) => {
-    if (work) work.coverSortComparisonCount += 1;
+    work.coverSortComparisonCount += 1;
     return left.lo - right.lo || Number(right.loClosed) - Number(left.loClosed);
   });
   const merged: Array<{ lo: number; loClosed: boolean; hi: number; hiClosed: boolean }> = [];
@@ -1199,8 +1225,9 @@ function anySideTops(
   bound: ExactRational,
   below: boolean,
   domain: TopInterval,
+  work: ClearSearchWork,
 ): TopInterval[] {
-  return mergeTopIntervals(boundaries.flatMap((boundary) => affineSideTops(boundary, bound, below, domain) ?? []));
+  return mergeTopIntervals(boundaries.flatMap((boundary) => affineSideTops(boundary, bound, below, domain) ?? []), work);
 }
 
 /** One interval of a line band that an object keeps text out of, over a
@@ -1258,6 +1285,7 @@ function objectPieceStream(
   paraXRight: number,
   reference: LineFloatReference,
   ownExtent: boolean,
+  schedule: SweepSchedule,
   strict: { lo: number; loClosed: boolean },
   fromY: number,
   toY: number,
@@ -1299,7 +1327,7 @@ function objectPieceStream(
   }
   const side = ownExtent ? 'bothSides' : effectiveWrapSide(float, reference);
   const leastGapPt = rect.leastBoundedGapPt ?? 0;
-  let events: number[] | null = null;
+  let events: readonly number[] | null = null;
   // Step 2i is the event i, step 2i + 1 the open slab above it.
   let step = 0;
   // No top below it is asked for.
@@ -1324,13 +1352,7 @@ function objectPieceStream(
     next: [strict.lo, 0],
     take: () => {
       if (events === null) {
-        events = [...new Set([
-          strict.lo, rect.yBottom,
-          ...(rect.exemptLineTopPt === undefined ? [] : [rect.exemptLineTopPt]),
-          ...(rect.topEdgeInclusiveFromYPt === undefined ? [] : [rect.topEdgeInclusiveFromYPt]),
-          ...polygonLineTopEventYPts(polygon, probeH),
-        ])].filter((y) => Number.isFinite(y) && y >= strict.lo && y <= rect.yBottom)
-          .sort((left, right) => left - right);
+        events = schedule.contours.get(float)!;
         seek(from);
       }
       const index = step >>> 1;
@@ -1351,7 +1373,7 @@ function objectPieceStream(
       // The slab's tops up to the stop: which spans the band meets does
       // not change inside a slab.
       const domain: TopInterval = {
-        lo: events[index]!, loClosed: false, hi: Math.min(events[index + 1]!, toY), hiClosed: false,
+        lo: Math.max(events[index]!, fromY), loClosed: false, hi: Math.min(events[index + 1]!, toY), hiClosed: false,
       };
       const midpoint = exactBinary64Midpoint(domain.lo, domain.hi);
       if (!(midpoint > domain.lo && midpoint < domain.hi)) return [];
@@ -1377,7 +1399,7 @@ function objectPieceStream(
     advance: (y) => {
       if (stream.next === null || !(y > from)) return;
       from = y;
-      if (rect.yBottom < y) {
+      if (rect.yBottom < y || y > toY) {
         stream.next = null;
       } else if (events !== null) {
         seek(y);
@@ -1390,11 +1412,11 @@ function objectPieceStream(
 
 /** The tops of `domain` at which `interval` has a positive width: the only
  * ones at which a line window counts it (`mergeAttributedIntervals`). */
-function positiveWidthTops(interval: TopBlockedInterval, domain: TopInterval): TopInterval[] {
+function positiveWidthTops(interval: TopBlockedInterval, domain: TopInterval, work: ClearSearchWork): TopInterval[] {
   const { lefts, rights } = interval;
   if (lefts.length === 1 || rights.length === 1) {
     return mergeTopIntervals(rights.flatMap((right) => lefts.flatMap((left) =>
-      affineSideTops(subtractAffine(right, left), EXACT_ZERO, false, domain) ?? [])));
+      affineSideTops(subtractAffine(right, left), EXACT_ZERO, false, domain) ?? [])), work);
   }
   // The least left lies left of the greatest right unless every boundary
   // is at one x: everywhere, at one top, or nowhere.
@@ -1489,15 +1511,26 @@ interface GapBoundPiece extends TopInterval {
  * over exact crossings: O(N log N) for N pieces of objects whose
  * boundaries cross pairwise once (each level's pieces and sweep visits are
  * counted in `work.coverPassCount`). */
-function gapBoundEnvelope(pieces: readonly GapBoundPiece[], work: ClearSearchWork): GapBoundPiece[] {
-  work.coverPassCount += pieces.length;
-  if (pieces.length <= 1) return pieces.filter(topIntervalHoldsTops);
-  const middle = pieces.length >>> 1;
+function gapBoundEnvelope(
+  pieces: readonly GapBoundPiece[], work: ClearSearchWork, start = 0, end = pieces.length,
+): GapBoundPiece[] {
+  // Recurse on ranges so internal nodes never copy the input pieces.
+  if (end - start <= 1) {
+    work.coverPassCount += 1;
+    return start < end && topIntervalHoldsTops(pieces[start]!) ? [pieces[start]!] : [];
+  }
+  const middle = (start + end) >>> 1;
   const envelope: Array<{ lo: number; loClosed: boolean; hi: number; hiClosed: boolean; source: GapBoundSource }> = [];
   const emit = (domain: TopInterval, source: GapBoundSource): void => {
     if (!topIntervalHoldsTops(domain)) return;
     const last = envelope.at(-1);
-    if (last && last.source === source && last.hi === domain.lo && last.hiClosed !== domain.loClosed) {
+    // Adjacent pieces from different objects can impose exactly the same
+    // bound. Preserve only the properties used by the next envelope level.
+    if (last && last.hi === domain.lo && last.hiClosed !== domain.loClosed
+      && (last.source === source || (last.source.rank === source.rank
+        && last.source.leastGapPt === source.leastGapPt
+        && compareExactRational(last.source.fn.slope, source.fn.slope) === 0
+        && compareExactRational(last.source.fn.intercept, source.fn.intercept) === 0))) {
       last.hi = domain.hi;
       last.hiClosed = domain.hiClosed;
     } else {
@@ -1506,7 +1539,7 @@ function gapBoundEnvelope(pieces: readonly GapBoundPiece[], work: ClearSearchWor
   };
   const preferred = (one: GapBoundSource, other: GapBoundSource): GapBoundSource =>
     other.rank > one.rank || (other.rank === one.rank && other.leastGapPt > one.leastGapPt) ? other : one;
-  sweepTopIntervals(gapBoundEnvelope(pieces.slice(0, middle), work), gapBoundEnvelope(pieces.slice(middle), work), (domain, a, b) => {
+  sweepTopIntervals(gapBoundEnvelope(pieces, work, start, middle), gapBoundEnvelope(pieces, work, middle, end), (domain, a, b) => {
     work.coverPassCount += 1;
     if (a === null || b === null) {
       emit(domain, (a ?? b)!.source);
@@ -1568,7 +1601,7 @@ interface ClearRefusalCover {
 /** The counters of a clearing break's search that its cover adds to
  * (LineFloatSweepDiagnostics). */
 type ClearSearchWork = Pick<MutableLineFloatSweepDiagnostics,
-  'activeFloatVisitCount' | 'coverHeapOperationCount' | 'coverSortComparisonCount' | 'coverPassCount'>;
+  'activeFloatVisitCount' | 'coverHeapOperationCount' | 'coverSortComparisonCount' | 'coverPassCount' | 'coverTreeOperationCount' | 'scheduleOperationCount'>;
 
 /** `items` in the order of `compare`, counting its comparisons. */
 function sortedCounting<T>(items: T[], compare: (left: T, right: T) => number, work: ClearSearchWork): T[] {
@@ -1576,6 +1609,67 @@ function sortedCounting<T>(items: T[], compare: (left: T, right: T) => number, w
     work.coverSortComparisonCount += 1;
     return compare(left, right);
   });
+}
+
+/** Disjoint refusals keyed by lower endpoint. AVL updates visit one path,
+ * including when contours arrive in reverse crossing order. Each removal
+ * consumes a previous insertion, so all joins cost O(R log R) in total. */
+function refusalTree(work: ClearSearchWork) {
+  type Node = { value: TopInterval; height: number; left?: Node; right?: Node };
+  let root: Node | undefined;
+  const height = (node?: Node): number => node?.height ?? 0;
+  const refresh = (node: Node): Node => {
+    node.height = 1 + Math.max(height(node.left), height(node.right));
+    return node;
+  };
+  const rotate = (node: Node, up: 'left' | 'right'): Node => {
+    work.coverTreeOperationCount += 1;
+    const down = up === 'left' ? 'right' : 'left';
+    const child = node[up]!;
+    node[up] = child[down];
+    child[down] = refresh(node);
+    return refresh(child);
+  };
+  const update = (node: Node | undefined, key: number, value?: TopInterval): Node | undefined => {
+    work.coverTreeOperationCount += 1;
+    if (!node) return value && { value, height: 1 };
+    if (key < node.value.lo) node.left = update(node.left, key, value);
+    else if (key > node.value.lo) node.right = update(node.right, key, value);
+    else if (value) node.value = value;
+    else {
+      if (!node.left || !node.right) return node.left ?? node.right;
+      let next = node.right;
+      while (next.left) {
+        work.coverTreeOperationCount += 1;
+        next = next.left;
+      }
+      node.value = next.value;
+      node.right = update(node.right, next.value.lo);
+    }
+    const balance = height(node.left) - height(node.right);
+    if (Math.abs(balance) <= 1) return refresh(node);
+    const up = balance > 0 ? 'left' : 'right';
+    const down = balance > 0 ? 'right' : 'left';
+    const child = node[up]!;
+    if (height(child[down]) > height(child[up])) node[up] = rotate(child, down);
+    return rotate(node, up);
+  };
+  // Greatest start <= y, or (after) least start > y.
+  const find = (y: number, after = false): TopInterval | undefined => {
+    let result: TopInterval | undefined;
+    for (let node = root; node;) {
+      work.coverTreeOperationCount += 1;
+      const above = node.value.lo > y;
+      if (above === after) result = node.value;
+      node = above ? node.left : node.right;
+    }
+    return result;
+  };
+  return {
+    find,
+    put: (value: TopInterval) => { root = update(root, value.lo, value); },
+    remove: (key: number) => { root = update(root, key); },
+  };
 }
 
 /**
@@ -1614,25 +1708,20 @@ function sortedCounting<T>(items: T[], compare: (left: T, right: T) => number, w
  *   about, or the end of the refused stretch that top stands in
  *   (`ObjectPieceStream.advance`): the steps before it are never read,
  *   and a contour with no step left is dropped where it stands, before it
- *   enters the heap of started contours. So a contour step is read only
- *   for a top the search stands on, moves to, or follows a refused stretch
- *   through; those are tops whose band the search without a cover tests
- *   with the same contour on it (`until` follows a stretch no further than
- *   the search says, which is not past a top where contours take line
- *   steps).
+ *   enters the heap of started contours. The projection budget also
+ *   covers any steps taken ahead of the walk for least-width gaps.
  * - The refused tops are kept as disjoint intervals in top order; a new
- *   one is merged in by binary search.
+ *   one is merged into an AVL tree.
  * - The least-width refusals are known only below the first piece not yet
  *   taken. Where a question reaches past that, they are computed again
- *   from the live boundaries, but only once twice as many pieces were
- *   taken as the last time, reading ahead (in top order, up to `toY`) to
- *   get there: O(log N) computations whose sizes double, O(N log N) in
- *   all. Only a search with `leastGaps` reads ahead.
+ *   from live boundaries after doubling the cumulative work (pieces and
+ *   projection reads) or exhausting the range. Only a search with
+ *   `leastGaps` reads ahead to reach this goal.
  *
  * Cost per search, for n objects and E contour events and spans that can
  * meet [fromY, toY]: O((n + E) log (n + E)) for the order, the heap, the
- * merges and the envelopes, plus the contour steps, each of which reads
- * what one line window on a band of the step reads. Null when an extent
+ * merges and the envelopes. The projection budget below limits repeated
+ * reads of the same spans to O(n + E) in total. Null when an extent
  * is not finite (the search then tests every top).
  */
 function clearRefusalCover(
@@ -1647,12 +1736,13 @@ function clearRefusalCover(
   fromY: number,
   toY: number,
   leastGaps: boolean,
+  schedule: SweepSchedule,
   work: ClearSearchWork,
 ): ClearRefusalCover | null {
   if (!Number.isFinite(probeH)) return null;
   const exactLeft = unreducedExactFromNumber(paraXLeft);
   const exactRight = unreducedExactFromNumber(paraXRight);
-  type Pending = { stream: ObjectPieceStream; role: 'column' | 'band' | 'outside' };
+  type Pending = { peakReads?: number; stream: ObjectPieceStream; role: 'column' | 'band' | 'outside' };
   // Rectangles and topAndBottom objects (one piece each), and contours not
   // yet started, in the order of where their pieces start.
   const flat: Pending[] = [];
@@ -1683,7 +1773,7 @@ function clearRefusalCover(
     if (role === null || (role === 'outside' && !leastGaps)) continue;
     (float.polygon ? unstarted : flat).push({
       stream: objectPieceStream(
-        float, probeH, paraXLeft, paraXRight, reference, role === 'outside', lower, fromY, toY, work),
+        float, probeH, paraXLeft, paraXRight, reference, role === 'outside', schedule, lower, fromY, toY, work),
       role,
     });
   }
@@ -1729,7 +1819,7 @@ function clearRefusalCover(
     sink(0);
   };
   // Tops refused whatever else stands on the band: disjoint, in top order.
-  const refused: Array<{ lo: number; loClosed: boolean; hi: number; hiClosed: boolean }> = [];
+  const refused = refusalTree(work);
   // Tops refused by a least width, known only below `knownBelow`.
   let narrow: TopInterval[] = [];
   // The last of `intervals` (disjoint, in top order) starting at or below `y`.
@@ -1746,7 +1836,7 @@ function clearRefusalCover(
   };
   const holds = (interval: TopInterval | undefined, y: number): boolean => interval !== undefined
     && (y > interval.lo || interval.loClosed) && (y < interval.hi || (interval.hiClosed && y === interval.hi));
-  /** Add `interval` to the refused tops: O(log R) and the intervals it joins. */
+  /** Each interval joined pays for one tree removal at most. */
   const refuse = (interval: TopInterval): void => {
     if (!topIntervalHoldsTops(interval)) return;
     // Whether `other`, starting no earlier than `one`, starts within or right at its end.
@@ -1770,19 +1860,24 @@ function clearRefusalCover(
     };
     // The last interval starting at or below the new one joins it when it
     // reaches its start; those starting later, while the union reaches them.
-    const last = lastStartingAtOrBelow(refused, interval.lo);
-    const start = last >= 0 && touches(refused[last]!, interval) ? last : last + 1;
-    let end = start;
-    while (end < refused.length && (end === last || touches(merged, refused[end]!))) {
-      absorb(refused[end]!);
-      end += 1;
+    const previous = refused.find(interval.lo);
+    if (previous && touches(previous, interval)) {
+      absorb(previous);
+      if (merged.hi === previous.hi && merged.hiClosed === previous.hiClosed
+        && merged.loClosed === previous.loClosed) return;
     }
-    refused.splice(start, end - start, merged);
+    for (;;) {
+      const next = refused.find(merged.lo, true);
+      if (!next || !touches(merged, next)) break;
+      absorb(next);
+      refused.remove(next.lo);
+    }
+    refused.put(merged);
   };
   /** The end of the stretch of refused tops (not by a least width) that
    * `y` stands in; `y` when it is not refused. */
   const refusedThrough = (y: number): number => {
-    const interval = refused[lastStartingAtOrBelow(refused, y)];
+    const interval = refused.find(y);
     return holds(interval, y) ? interval!.hi : y;
   };
   // Boundaries on the left of the cleared gap (greatest wins) and, negated,
@@ -1807,6 +1902,13 @@ function clearRefusalCover(
       for (const domain of domains) pieces.push({ ...domain, source });
     }
   };
+  // A tall band can read many of the same spans on successive slabs.
+  // Charge those reads to the doubling schedule, and bound their sum by
+  // the objects, events traversed and one maximal projection per contour.
+  // Once exhausted, leave the remaining candidates to the plain walk.
+  let projectionReads = 0;
+  let allowance = scope.floats.length;
+  let exhausted = false;
   let taken = 0;
   const take = (entry: Pending): void => {
     work.activeFloatVisitCount += 1;
@@ -1820,20 +1922,20 @@ function clearRefusalCover(
         if (entry.role === 'outside') {
           // `firstUsableFreeGap`: an object outside the band bounds the gap
           // at the band edge it lies beyond, whatever its width.
-          bound(leftBounds, topsOutside(domain, anySideTops(interval.rights, exactLeft, false, domain)),
+          bound(leftBounds, topsOutside(domain, anySideTops(interval.rights, exactLeft, false, domain, work)),
             interval.rights, interval.rightLeastGapPt, 0, false);
-          bound(rightBounds, topsOutside(domain, anySideTops(interval.lefts, exactRight, true, domain)),
+          bound(rightBounds, topsOutside(domain, anySideTops(interval.lefts, exactRight, true, domain, work)),
             interval.lefts, interval.leftLeastGapPt, 0, true);
           continue;
         }
-        const positive = positiveWidthTops(interval, domain);
+        const positive = positiveWidthTops(interval, domain, work);
         if (positive.length === 0) continue;
         // Wholly left of the span (right edge at or before its left end),
         // wholly right of it, or overlapping it.
-        const leftOfSpan = topsOutside(domain, anySideTops(interval.rights, span.left, false, domain));
-        const rightOfSpan = topsOutside(domain, anySideTops(interval.lefts, span.right, true, domain));
+        const leftOfSpan = topsOutside(domain, anySideTops(interval.rights, span.left, false, domain, work));
+        const rightOfSpan = topsOutside(domain, anySideTops(interval.lefts, span.right, true, domain, work));
         for (const tops of intersectTopLists(
-          positive, topsOutside(domain, mergeTopIntervals([...leftOfSpan, ...rightOfSpan])))) refuse(tops);
+          positive, topsOutside(domain, mergeTopIntervals([...leftOfSpan, ...rightOfSpan], work)))) refuse(tops);
         if (!leastGaps) continue;
         bound(leftBounds, intersectTopLists(positive, leftOfSpan),
           interval.rights, interval.rightLeastGapPt, 0, false);
@@ -1852,7 +1954,19 @@ function clearRefusalCover(
   const takeContour = (entry: Pending, to: number): void => {
     entry.stream.advance(refusedThrough(sought));
     while (entry.stream.next !== null && due(entry, to)) {
+      const before = contourReadCount();
       take(entry);
+      const reads = contourReadCount() - before;
+      taken += reads;
+      projectionReads += reads;
+      const peak = entry.peakReads ?? 0;
+      entry.peakReads = Math.max(peak, reads);
+      allowance += 1 + entry.peakReads - peak;
+      // Allow one event and one adjacent slab at each end of a span.
+      if (projectionReads > 4 * allowance) {
+        exhausted = true;
+        return;
+      }
       if (entry.stream.next !== null) entry.stream.advance(refusedThrough(sought));
     }
   };
@@ -1861,11 +1975,13 @@ function clearRefusalCover(
     while (due(flat[flatIndex], to)) take(flat[flatIndex++]!);
     while (due(started[0], to)) {
       takeContour(started[0]!, to);
+      if (exhausted) return;
       settleFirst();
     }
     while (due(unstarted[unstartedIndex], to)) {
       const entry = unstarted[unstartedIndex++]!;
       takeContour(entry, to);
+      if (exhausted) return;
       if (entry.stream.next !== null) push(entry);
     }
   };
@@ -1884,21 +2000,22 @@ function clearRefusalCover(
   // Below this position every piece was taken when the least-width
   // refusals were last computed: they are known there and nowhere else.
   let knownBelow: TopKey = [Number.NEGATIVE_INFINITY, 0];
-  // How many pieces are to be taken before those refusals are computed
+  // How much work (pieces and projection reads) is to be done before those refusals are computed
   // again: twice as many as the last time.
   let goal = 0;
   const extend = (asked: number): void => {
     const need = Math.min(asked, toY);
-    if (!(need > reached)) return;
+    if (exhausted || !(need > reached)) return;
     reached = need;
     sought = need;
     takeDue(need);
-    if (!leastGaps || compareTopKeys([need, 1], knownBelow) < 0) return;
-    // Read ahead, in top order and up to the stop, to twice the pieces of
+    if (exhausted || !leastGaps || compareTopKeys([need, 1], knownBelow) < 0) return;
+    // Read ahead, in top order and up to the stop, to twice the work of
     // the last computation.
     for (let first = ahead(); taken < goal && first !== null && first[0] <= toY; first = ahead()) {
       reached = Math.max(reached, first[0]);
       takeDue(first[0]);
+      if (exhausted) return;
     }
     const first = ahead();
     goal = 2 * taken;
@@ -1929,30 +2046,39 @@ function clearRefusalCover(
     narrow = mergeTopIntervals(found, work);
   };
   const refuses = (y: number): boolean =>
-    holds(refused[lastStartingAtOrBelow(refused, y)], y) || holds(narrow[lastStartingAtOrBelow(narrow, y)], y);
+    holds(refused.find(y), y) || holds(narrow[lastStartingAtOrBelow(narrow, y)], y);
   /** The end of the stretch of refused tops above `y`: every top in
    * (y, end) is refused. */
+  // Questions move monotonically. Every open stretch already proved
+  // remains refused: later pieces cannot change the known least widths
+  // below their starts. Resume there, rechecking the endpoint itself.
+  let certifiedEnd = Number.NEGATIVE_INFINITY;
   const stretchEnd = (y: number): number => {
-    let end = y;
+    let end = Math.max(y, certifiedEnd);
     for (;;) {
-      const candidates = [refused[lastStartingAtOrBelow(refused, end)], narrow[lastStartingAtOrBelow(narrow, end)]]
+      const candidates = [refused.find(end), narrow[lastStartingAtOrBelow(narrow, end)]]
         .filter((interval): interval is TopInterval => interval !== undefined && interval.hi > end);
-      if (candidates.length === 0 || (end > y && !refuses(end))) return end;
+      if (candidates.length === 0 || (end > y && !refuses(end))) {
+        certifiedEnd = end;
+        return end;
+      }
       end = Math.max(...candidates.map(({ hi }) => hi));
     }
   };
   return {
     refuses: (y) => {
       extend(y);
-      return refuses(y);
+      return !exhausted && refuses(y);
     },
     until: (y, limit) => {
       floor = y;
       extend(y);
+      if (exhausted) return y;
       let end = stretchEnd(y);
       // The pieces starting within the stretch may carry it on.
       while (end > y && end < toY && end < limit && end > reached) {
         extend(end);
+        if (exhausted) return y;
         end = stretchEnd(y);
       }
       return end;
@@ -2000,6 +2126,7 @@ function lineSteppingIndex(
   const touch = (y: number, bottom: number): void => {
     touched.set(y, Math.max(touched.get(y) ?? Number.NEGATIVE_INFINITY, bottom));
   };
+  work.scheduleOperationCount += scope.floats.length;
   for (const float of scope.floats) {
     const { rect, polygon } = float;
     if (!polygon || rect.mode !== 'square' || (polygon.kind !== 'tight' && !stepThroughPolygons)) continue;
@@ -2017,6 +2144,7 @@ function lineSteppingIndex(
   }
   sortedCounting(contours, (left, right) => left.lo - right.lo || Number(right.loClosed) - Number(left.loClosed), work);
   const greatestBottom: number[] = [];
+  work.scheduleOperationCount += contours.length;
   for (const { bottom } of contours) {
     greatestBottom.push(Math.max(greatestBottom.at(-1) ?? Number.NEGATIVE_INFINITY, bottom));
   }
@@ -2027,6 +2155,7 @@ function lineSteppingIndex(
     let low = 0;
     let high = contours.length;
     while (low < high) {
+      work.scheduleOperationCount += 1;
       const middle = (low + high) >>> 1;
       const contour = contours[middle]!;
       if (contour.lo < y || (contour.lo === y && (inclusive || contour.loClosed))) low = middle + 1;
@@ -2045,6 +2174,7 @@ function lineSteppingIndex(
       let low = 0;
       let high = contours.length;
       while (low < high) {
+        work.scheduleOperationCount += 1;
         const middle = (low + high) >>> 1;
         if (contours[middle]!.lo <= y) low = middle + 1;
         else high = middle;
@@ -2220,7 +2350,7 @@ export interface LineFloatSweepDiagnostics {
    *  cleared edges, each piece `clearRefusalCover` takes. Zero for an
    *  ordinary query, which reads the whole preparation. */
   readonly activeFloatVisitCount: number;
-  /** Contour spans, span-index nodes and events the query read
+  /** Contour spans and span-index nodes the query read
    *  (`contourReadCount`), its cover's included. */
   readonly contourReadCount: number;
   /** Comparisons in the heap of a clearing break's cover. */
@@ -2230,6 +2360,10 @@ export interface LineFloatSweepDiagnostics {
   /** Items the cover passes over: objects filtered, binary-search steps,
    *  intervals merged, and the pieces and sweep visits of each envelope level. */
   readonly coverPassCount: number;
+  /** Node visits and rotations in the ordered refusal union. */
+  readonly coverTreeOperationCount: number;
+  /** Scope, event, active-set and line-step index visits and comparisons. */
+  readonly scheduleOperationCount: number;
 }
 
 interface MutableLineFloatSweepDiagnostics {
@@ -2246,6 +2380,8 @@ interface MutableLineFloatSweepDiagnostics {
   coverHeapOperationCount: number;
   coverSortComparisonCount: number;
   coverPassCount: number;
+  coverTreeOperationCount: number;
+  scheduleOperationCount: number;
 }
 
 function emptyLineFloatSweepDiagnostics(): MutableLineFloatSweepDiagnostics {
@@ -2263,6 +2399,8 @@ function emptyLineFloatSweepDiagnostics(): MutableLineFloatSweepDiagnostics {
     coverHeapOperationCount: 0,
     coverSortComparisonCount: 0,
     coverPassCount: 0,
+    coverTreeOperationCount: 0,
+    scheduleOperationCount: 0,
   };
 }
 
@@ -2685,6 +2823,11 @@ function nextLocalSweepEvent(
   return Math.min(...roots);
 }
 
+// Key by membership, not the coordinates of the line. Different indents
+// often have the same objects, and trailing-indent probes alternate with
+// the paragraph band. The preparation owns the views and their indexes.
+const bandViews = new WeakMap<PreparedFloatWrap, Map<string, PreparedFloatWrap>>();
+
 /**
  * The objects of `prepared` that a line search on the band [paraXLeft,
  * paraXRight] of the column [columnXLeftPt, columnXRightPt] reads, by the
@@ -2702,21 +2845,36 @@ function bandScopedPreparation(
   paraXRight: number,
   columnXLeftPt: number,
   columnXRightPt: number,
+  work: MutableLineFloatSweepDiagnostics,
 ): PreparedFloatWrap {
   const leastGap = hasLeastBoundedGap(prepared);
   const squareLeastGap = hasSquareLeastBoundedGap(prepared);
   const gapLeftPt = Number.isFinite(columnXLeftPt) ? Math.min(columnXLeftPt, paraXLeft) : paraXLeft;
   const gapRightPt = Number.isFinite(columnXRightPt) ? Math.max(columnXRightPt, paraXRight) : paraXRight;
-  const floats = prepared.floats.filter(({ rect }) => rect.mode === 'topAndBottom'
-    ? floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
-    : floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)
-      || (leastGap && (floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
-        || floatOverlapsColumnX(rect as FloatRect, gapLeftPt, gapRightPt))));
-  if (floats.length === prepared.floats.length) return prepared;
+  work.scheduleOperationCount += prepared.floats.length;
+  const indices: number[] = [];
+  prepared.floats.forEach(({ rect }, index) => {
+    if (rect.mode === 'topAndBottom'
+      ? floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
+      : floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)
+        || (leastGap && (floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
+          || floatOverlapsColumnX(rect as FloatRect, gapLeftPt, gapRightPt)))) indices.push(index);
+  });
+  if (indices.length === prepared.floats.length) return prepared;
+  let views = bandViews.get(prepared);
+  if (!views) {
+    views = new Map();
+    bandViews.set(prepared, views);
+  }
+  const key = indices.join(',');
+  const cached = views.get(key);
+  if (cached) return cached;
+  const floats = indices.map((index) => prepared.floats[index]!);
   const scoped: PreparedFloatWrap = { floats };
   sweepEventCache.set(scoped, new Map());
   leastGapPreparations.set(scoped, leastGap);
   squareLeastGapPreparations.set(scoped, squareLeastGap);
+  views.set(key, scoped);
   return scoped;
 }
 
@@ -2754,7 +2912,10 @@ function activeFloats(
   let order = floatTopOrders.get(prepared);
   if (!order) {
     order = Object.freeze(prepared.floats.map((_, index) => index)
-      .sort((left, right) => prepared.floats[left]!.rect.yTop - prepared.floats[right]!.rect.yTop));
+      .sort((left, right) => {
+        if (diagnostics) diagnostics.scheduleOperationCount += 1;
+        return prepared.floats[left]!.rect.yTop - prepared.floats[right]!.rect.yTop;
+      }));
     floatTopOrders.set(prepared, order);
   }
   const leastGap = hasLeastBoundedGap(prepared);
@@ -2777,7 +2938,10 @@ function activeFloats(
     if (kept.length !== members.length) changed = true;
     members = kept;
     if (!view || changed) {
-      members.sort((left, right) => left - right);
+      members.sort((left, right) => {
+        if (diagnostics) diagnostics.scheduleOperationCount += 1;
+        return left - right;
+      });
       view = { floats: members.map((index) => prepared.floats[index]!) };
       leastGapPreparations.set(view, leastGap);
       squareLeastGapPreparations.set(view, squareLeastGap);
@@ -2888,9 +3052,12 @@ function computePreparedLineFloatWindowCore(
   // the objects its band and column can meet (`bandScopedPreparation`), so
   // objects beside the band add no candidates to it. Past the last event of
   // those objects it keeps the whole preparation's candidates (below).
+  const counters = diagnostics ?? emptyLineFloatSweepDiagnostics();
   const scope = hints === undefined ? whole : bandScopedPreparation(
-    whole, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt);
-  const structuralEvents = finiteStructuralEvents(probeH, scope);
+    whole, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, counters);
+  const schedule = finiteStructuralEvents(probeH, scope, hints ? topY : Number.NEGATIVE_INFINITY,
+    hints?.stopYPt ?? Number.POSITIVE_INFINITY, counters);
+  const structuralEvents = schedule.events;
   if (diagnostics) {
     diagnostics.structuralEventCount = structuralEvents.length;
     for (const { polygon } of whole.floats) {
@@ -2914,7 +3081,6 @@ function computePreparedLineFloatWindowCore(
   // edges the search does not test the tops the objects' own geometry
   // refuses at all (`clearRefusalCover`, below).
   let floor = topY;
-  const counters: MutableLineFloatSweepDiagnostics = diagnostics ?? emptyLineFloatSweepDiagnostics();
   const active = hints === undefined ? null : activeFloats(scope, probeH, counters);
   const evaluate = (candidateY: number) => {
     if (diagnostics) diagnostics.evaluatedYCount += 1;
@@ -3018,11 +3184,9 @@ function computePreparedLineFloatWindowCore(
   // Cost of such a search, for n objects and E contour events and spans
   // that can meet the tops from `topY` to the stop: O((n + E) log (n + E))
   // for the scope, the index, the moves and the cover's own order, heap,
-  // merges and envelopes, plus one ordinary test (`evaluate`, which reads
-  // the objects whose block extent meets the band) per top the cover does
-  // not refuse, plus the contour steps the cover reads, each for a top the
-  // search without cleared edges tests with that contour on its band
-  // (`clearRefusalCover`). The tests are a subset of that search's. The
+  // merges, bounded projections and envelopes, plus the ordinary walk's
+  // tests on the remaining candidates. If the projection budget runs out,
+  // all further candidates take that ordinary test. While active, the
   // cover holds, as far as it was asked, every top at which an interval
   // overlaps the required span or the gap at the cleared edge is narrower
   // than a least width (FloatRect.leastBoundedGapPt) its bounding objects
@@ -3033,7 +3197,10 @@ function computePreparedLineFloatWindowCore(
   // object edge within binary64 rounding of CLEAR_EDGE_REACH_PT of a
   // cleared edge (no position in twips or EMU is). Those tops cost what
   // they cost the ordinary line search on the same band.
-  const span = hints === undefined ? null
+  // A single rectangle has only its own constant number of events and
+  // no contour steps to skip.
+  const singleRect = scope.floats.length === 1 && !scope.floats[0]!.polygon;
+  const span = hints === undefined || singleRect ? null
     : clearRequiredSpan(paraXLeft, paraXRight, polygonRequiredWidth, squareRequiredWidth, hints);
   const stepping: LineSteppingIndex | null = span === null ? null
     : pitch === null
@@ -3044,13 +3211,14 @@ function computePreparedLineFloatWindowCore(
   const refusals = span === null || stepping === null ? null : clearRefusalCover(
     scope, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference, span, topY,
     stop ?? Number.POSITIVE_INFINITY,
-    hasLeastBoundedGap(scope) && polygonRequiredWidth === squareRequiredWidth, counters);
+    hasLeastBoundedGap(scope) && polygonRequiredWidth === squareRequiredWidth, schedule, counters);
   // The first structural event of the whole preparation above `y`, or null.
   const wholeEventAfter = (y: number): number | null => {
-    const events = finiteStructuralEvents(probeH, whole);
+    const events = finiteStructuralEvents(probeH, whole, topY, stop ?? Number.POSITIVE_INFINITY, counters).events;
     let low = 0;
     let high = events.length;
     while (low < high) {
+      counters.scheduleOperationCount += 1;
       const middle = (low + high) >>> 1;
       if (events[middle]! <= y) low = middle + 1;
       else high = middle;
@@ -3062,6 +3230,7 @@ function computePreparedLineFloatWindowCore(
     let low = structuralIndex;
     let high = structuralEvents.length;
     while (low < high) {
+      counters.scheduleOperationCount += 1;
       const middle = (low + high) >>> 1;
       if (structuralEvents[middle]! <= y) low = middle + 1;
       else high = middle;
@@ -3069,8 +3238,18 @@ function computePreparedLineFloatWindowCore(
     return low > structuralIndex ? structuralEvents[low - 1]! : null;
   };
   for (;;) {
-    while (structuralIndex < structuralEvents.length
-      && structuralEvents[structuralIndex]! <= cursor) structuralIndex += 1;
+    if (structuralEvents[structuralIndex] === cursor) {
+      counters.scheduleOperationCount += 1;
+      structuralIndex += 1;
+    } else if (structuralIndex < structuralEvents.length && structuralEvents[structuralIndex]! < cursor) {
+      let high = structuralEvents.length;
+      while (structuralIndex < high) {
+        counters.scheduleOperationCount += 1;
+        const middle = (structuralIndex + high) >>> 1;
+        if (structuralEvents[middle]! <= cursor) structuralIndex = middle + 1;
+        else high = middle;
+      }
+    }
     let next: number;
     let nextOnGrid: boolean;
     const steppingHere: boolean = cursorOnGrid && tightAt(cursor);
@@ -3099,7 +3278,7 @@ function computePreparedLineFloatWindowCore(
         // A contour holds the tops above, but the slab up to the next
         // structural event has no line top inside: the sweep takes that
         // event (below), with no local root to find before it.
-        const upper = structuralEvents[structuralIndex]!;
+        const upper = Math.min(structuralEvents[structuralIndex]!, stop ?? Number.POSITIVE_INFINITY);
         const midpoint = exactBinary64Midpoint(cursor, upper);
         if (!(midpoint > cursor && midpoint < upper) && upper <= refusedTo) moved = upper;
       }
@@ -3111,7 +3290,7 @@ function computePreparedLineFloatWindowCore(
       next = lineStepAfter(cursor);
       nextOnGrid = true;
     } else if (structuralIndex < structuralEvents.length) {
-      const upper = structuralEvents[structuralIndex]!;
+      const upper = Math.min(structuralEvents[structuralIndex]!, stop ?? Number.POSITIVE_INFINITY);
       const midpoint = exactBinary64Midpoint(cursor, upper);
       // An open slab with no binary64 value inside has no line tops.
       if (midpoint > cursor && midpoint < upper && tightAt(midpoint)) {

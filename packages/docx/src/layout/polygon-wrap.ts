@@ -416,9 +416,7 @@ let contourReads = 0;
 
 /** How much contour work the queries of this module have done so far: one
  * per span-index node a band projection visits, per span it reads or
- * inspects there, and per structural event a line-top event list is made
- * from. A search takes the difference between two readings as the contour
- * work done between them. */
+ * inspects there. Structural index reads count as schedule operations. */
 export function contourReadCount(): number {
   return contourReads;
 }
@@ -1034,30 +1032,44 @@ export function projectPolygonIntervals(
     }));
 }
 
-/** Exact structural line-top events for the finite line-window sweep. */
+/** Both shifts preserve the exact event order, including after rounding up.
+ * Index those orders lazily: a short search pays for the two seeks and
+ * events in range, even on the first line of a new height. Keep one event
+ * beyond the stop to distinguish a partial slab from the terminal case. */
 export function polygonLineTopEventYPts(
   polygon: CompiledPolygonWrap,
   probeHeightPt: number,
-): readonly number[] {
+  from: number,
+  stop: number,
+  work: { scheduleOperationCount: number },
+): number[] {
   const exact = exactCompiledPolygons.get(polygon);
   if (!exact) throw new Error('Compiled polygon omitted its exact geometry authority');
   const probeHeight = exactLatticeValue(probeHeightPt, exact.scaleExponent);
-  const events = new Set<number>();
-  contourReads += exact.eventYs.length;
-  for (const eventY of exact.eventYs) {
-    events.add(exactLatticeToNumberUp(
-      addUnreducedExactRational(eventY, exact.padBottom),
-      exact.scaleExponent,
-    ));
-    events.add(exactLatticeToNumberUp(
-      subtractUnreducedExactRational(
-        subtractUnreducedExactRational(eventY, probeHeight),
-        exact.padTop,
-      ),
-      exact.scaleExponent,
-    ));
+  const events: number[] = [];
+  for (const bottom of [false, true]) {
+    const at = (index: number): number => {
+      work.scheduleOperationCount += 1;
+      const eventY = exact.eventYs[index]!;
+      return exactLatticeToNumberUp(bottom
+        ? addUnreducedExactRational(eventY, exact.padBottom)
+        : subtractUnreducedExactRational(subtractUnreducedExactRational(eventY, probeHeight), exact.padTop),
+      exact.scaleExponent);
+    };
+    let low = 0;
+    let high = exact.eventYs.length;
+    if (from !== Number.NEGATIVE_INFINITY) while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (at(middle) < from) low = middle + 1;
+      else high = middle;
+    }
+    for (; low < exact.eventYs.length; low += 1) {
+      const y = at(low);
+      if (Number.isFinite(y)) events.push(y);
+      if (y > stop) break;
+    }
   }
-  return Object.freeze([...events].filter(Number.isFinite).sort((left, right) => left - right));
+  return events;
 }
 
 /**

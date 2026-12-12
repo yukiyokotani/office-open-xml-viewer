@@ -20,10 +20,10 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       lineQueries.push({
         hinted: args[11] !== undefined,
         // The search's work, from independent counters: objects read,
-        // contour spans, span-index nodes and events read, and the heap
-        // comparisons, sort comparisons and passes of its refusal cover.
+        // contour reads, cover operations and schedule index work.
         visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount
-          + diagnostics.coverHeapOperationCount + diagnostics.coverSortComparisonCount + diagnostics.coverPassCount,
+          + diagnostics.coverHeapOperationCount + diagnostics.coverSortComparisonCount + diagnostics.coverPassCount
+          + diagnostics.coverTreeOperationCount + diagnostics.scheduleOperationCount,
         candidates: diagnostics.evaluatedYCount,
       });
       return window;

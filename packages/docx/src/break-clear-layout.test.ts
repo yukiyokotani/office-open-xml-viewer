@@ -12,8 +12,8 @@ import { anchoredRectangle } from './test-support/vertical-section-upright.test-
 
 /** Every line-window query the layout makes: its top, the top it returns,
  * and its work (`visits`: every counter of the search; `contourReads`: the
- * contour spans, span-index nodes and events read alone). */
-const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number; contourReads: number }> = [];
+ * contour spans and span-index nodes read alone). */
+const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number; indexWork: number; contourReads: number }> = [];
 /** `on`: a clearing break's search runs without its cleared edges, so it
  * tests every candidate (the search the refusal cover must never cost
  * more than a constant times). */
@@ -34,10 +34,11 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       lineQueries.push({
         topYPt: args[0], resultYPt: window.topY, hinted: args[11] !== undefined,
         // The search's work, from independent counters: objects read,
-        // contour spans, span-index nodes and events read, and the heap
-        // comparisons, sort comparisons and passes of its refusal cover.
+        // contour reads, cover operations and schedule index work.
         visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount
-          + diagnostics.coverHeapOperationCount + diagnostics.coverSortComparisonCount + diagnostics.coverPassCount,
+          + diagnostics.coverHeapOperationCount + diagnostics.coverSortComparisonCount + diagnostics.coverPassCount
+          + diagnostics.coverTreeOperationCount + diagnostics.scheduleOperationCount,
+        indexWork: diagnostics.scheduleOperationCount + diagnostics.coverTreeOperationCount,
         contourReads: diagnostics.contourReadCount,
       });
       return window;
@@ -548,6 +549,7 @@ describe('w:br w:clear above contours its line does not reach', () => {
         page,
         yPt: line?.bounds.yPt,
         visits: hinted.reduce((sum, query) => sum + query.visits, 0),
+        walkWork: hinted.reduce((sum, query) => sum + query.visits - query.indexWork, 0),
         contourReads: hinted.reduce((sum, query) => sum + query.contourReads, 0),
       };
     } finally {
@@ -582,7 +584,7 @@ describe('w:br w:clear above contours its line does not reach', () => {
       expect(every.yPt, `${segments}`).toBeCloseTo(330, 1);
       withinCost(covered.visits, every.visits, 9, segments);
       expect(covered.contourReads, `${segments}`).toBe(0);
-      return covered.visits;
+      return covered.walkWork;
     });
     expect(runs[1]).toBe(runs[0]);
     expect(runs[2]).toBe(runs[0]);
