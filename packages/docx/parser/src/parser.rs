@@ -16308,6 +16308,13 @@ fn parse_vml_shape(
         text_box_content,
         text_anchor: None,
         text_vert,
+        // Part 4 §19.1.2.19 style `mso-wrap-style`: the wrapping of the text
+        // in the shape, square by default; `none` is the VML spelling of
+        // DrawingML bodyPr wrap="none" (§20.1.10.84) and shares its layout.
+        text_wrap: (text_box_node.is_some()
+            && vml_css_str(style, "mso-wrap-style")
+                .is_some_and(|value| value.eq_ignore_ascii_case("none")))
+        .then(|| "none".to_string()),
         text_inset_l,
         text_inset_t,
         text_inset_r,
@@ -37657,6 +37664,39 @@ mod vml_pict_tests {
         };
         assert!(shape.inline);
         assert_eq!(shape.text_blocks[0].text, "Box");
+    }
+
+    /// Part 4 §19.1.2.19: `mso-wrap-style` in a VML shape style is the
+    /// wrapping of the text in the shape, carried as the DrawingML bodyPr
+    /// wrap value; square (the default) leaves it unset.
+    #[test]
+    fn vml_textbox_mso_wrap_style_none_sets_text_wrap() {
+        let shape_for = |wrap: &str| {
+            let body = format!(
+                r##"<w:document{ns}><w:body>
+                  <w:p><w:r><w:pict>
+                    <v:shape id="box" type="#_x0000_t202"
+                      style="position:absolute;margin-left:10pt;margin-top:10pt;width:40pt;height:20pt{wrap}">
+                      <v:textbox><w:txbxContent><w:p><w:r><w:t>Unwrapped line</w:t></w:r></w:p></w:txbxContent></v:textbox>
+                    </v:shape>
+                  </w:pict></w:r></w:p>
+                </w:body></w:document>"##,
+                ns = VML_NS,
+            );
+            let runs = all_runs(&body, &HashMap::new());
+            runs.into_iter()
+                .find_map(|run| match run {
+                    DocRun::Shape(shape) => Some(shape),
+                    _ => None,
+                })
+                .expect("VML text box shape")
+        };
+        assert_eq!(
+            shape_for(";mso-wrap-style:none").text_wrap.as_deref(),
+            Some("none")
+        );
+        assert_eq!(shape_for(";mso-wrap-style:square").text_wrap, None);
+        assert_eq!(shape_for("").text_wrap, None);
     }
 
     /// Part 4 §19.3.2.6: a floating VML object with square wrapping reserves

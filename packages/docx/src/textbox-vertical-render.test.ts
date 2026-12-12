@@ -383,6 +383,61 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(clips).toEqual([]);
   });
 
+  // Issue #2563: ECMA-376 §21.1.2.1.1 bodyPr@wrap / §20.1.10.84 — `none`
+  // keeps every text body unwrapped, not only stacked WordArt. The inset
+  // rectangle stays the alignment band, so an overflowing line keeps its
+  // start (left), centre (ctr) or end (right) on that band.
+  describe('bodyPr wrap="none" in ordinary text boxes (#2563)', () => {
+    const TEXT = 'ABCDE FGHIJ KLMNO';
+    const draw = (textWrap: string | null, alignment = 'left', textVert: string | null = null) => {
+      const { ctx, glyphs } = makeMatrixCtx();
+      const shape = Object.assign(richTextbox([run(TEXT)], textVert, alignment), {
+        textWrap, textAutofit: 'sp',
+      });
+      acquireAndPaintShapeTextBox(shape, 0, 0, 60, 100, ctx, 1, {});
+      return glyphs.filter((g) => g.text.trim() !== '');
+    };
+
+    it('wraps at the inset rectangle when wrap is square or absent', () => {
+      for (const wrap of [null, 'square']) {
+        const glyphs = draw(wrap);
+        expect(new Set(glyphs.map((g) => g.devY.toFixed(3))).size).toBeGreaterThan(1);
+        expect(Math.max(...glyphs.map((g) => g.devX))).toBeLessThan(60);
+      }
+    });
+
+    it('keeps a horizontal line unbroken past the box edge', () => {
+      const glyphs = draw('none');
+      expect(glyphs.map((g) => g.text).join('').replace(/ /gu, '')).toBe(TEXT.replace(/ /gu, ''));
+      expect(glyphs.every((g) => Math.abs(g.devY - glyphs[0]!.devY) < 0.001)).toBe(true);
+      expect(glyphs[0]!.devX).toBeCloseTo(0);
+      expect(glyphs.at(-1)!.devX).toBeGreaterThan(60);
+    });
+
+    it('aligns an overflowing line against the inset rectangle', () => {
+      const left = draw('none', 'left');
+      const center = draw('none', 'center');
+      const right = draw('none', 'right');
+      // The recording context advances every code point by one 10px em.
+      const end = (glyphs: GlyphCall[]) => glyphs.at(-1)!.devX + 10 * [...glyphs.at(-1)!.text].length;
+      const width = end(left) - left[0]!.devX;
+      expect(width).toBeCloseTo(10 * TEXT.length);
+      expect(center[0]!.devX).toBeCloseTo((60 - width) / 2);
+      expect(end(right)).toBeCloseTo(60);
+      for (const glyphs of [center, right]) {
+        expect(glyphs.every((g) => Math.abs(g.devY - glyphs[0]!.devY) < 0.001)).toBe(true);
+      }
+    });
+
+    it('keeps a vertical (vert) column unbroken past the box edge', () => {
+      const glyphs = draw('none', 'left', 'vert');
+      expect(glyphs.every((g) => Math.abs(g.devX - glyphs[0]!.devX) < 0.001)).toBe(true);
+      expect(glyphs.at(-1)!.devY).toBeGreaterThan(100);
+      const wrapped = draw('square', 'left', 'vert');
+      expect(new Set(wrapped.map((g) => g.devX.toFixed(3))).size).toBeGreaterThan(1);
+    });
+  });
+
   it('WordArt keeps physical inset axes and moves anchors along LTR columns', () => {
     const draw = (extra: Partial<ShapeRun>) => {
       const { ctx, glyphs } = makeMatrixCtx();
@@ -1005,4 +1060,39 @@ it.each([
   };
   checkGeometry(acquireShapeTextBoxForTest(shape, 0, 0, 200, 100, ctx, 1)!);
   checkGeometry(host.textBoxes[0]!);
+});
+
+// Issue #2563: the complete txbxContent story path honours bodyPr wrap="none"
+// as the compatibility path does, for horizontal and vertical text boxes.
+it.each([null, 'vert'] as const)('keeps a %s complete text-box story unwrapped under wrap=none', (mode) => {
+  const { ctx } = makeMatrixCtx();
+  const text = 'ABCDE FGHIJ KLMNO';
+  const para = (runs: unknown[]) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs,
+  });
+  const lineCount = (textWrap: string | null) => {
+    const shape = {
+      ...richTextbox([{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], mode),
+      widthPt: 60, heightPt: 60, textWrap, textAutofit: 'sp',
+      textBoxContent: [para([{
+        type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+        bold: false, italic: false, underline: false, strikethrough: false,
+      }])],
+    };
+    const { document } = normalizeInternalDocumentModel({
+      section: { pageWidth: 300, pageHeight: 200, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [para([shape])],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as unknown as import('./types.js').DocxDocumentModel);
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+    const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+    return host.textBoxes[0]!.story.blocks
+      .flatMap((block) => block.kind === 'paragraph' ? block.lines : []).length;
+  };
+  expect(lineCount('square')).toBeGreaterThan(1);
+  expect(lineCount('none')).toBe(1);
 });

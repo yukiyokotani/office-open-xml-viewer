@@ -6531,6 +6531,14 @@ export function acquireShapeTextBoxLayout(
   }
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   const verticalMode = retainedTextBoxVerticalMode(shape.textVert);
+  // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.84 ST_TextWrappingType: `none`
+  // keeps every line unbroken except at an explicit break, so lines may run
+  // past the text rectangle, in any text direction. The inset rectangle
+  // remains the band paragraph alignment and indents are measured against
+  // (placement noWrap); anchoring, autofit and clipping then apply to the
+  // resulting lines as for a wrapped body. An absent or `square` wrap wraps
+  // at the inset rectangle.
+  const unwrapped = shape.textWrap === 'none';
   // The vert2 line-box controls cover vert/vert270/eaVert/mongolianVert.
   // Stacked WordArt (§20.1.10.83) uses the turned frame for projection.
   const verticalFrameLines = !verticalMode || stackedWordArt ? undefined
@@ -6607,7 +6615,7 @@ export function acquireShapeTextBoxLayout(
         ? { withinRotatedFrame: true } : {}),
       ...(verticalFrameLines ? { verticalFrameLines } : {}),
       capacity: 'unbounded',
-      ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
+      ...(unwrapped ? { noWrap: true } : {}),
     },
     coordinateSpace: options.coordinateSpace ?? 'section-logical',
     ...(pageFrames ? { pageFrames } : {}),
@@ -6690,7 +6698,7 @@ export function acquireShapeTextBoxLayout(
         // The shared flow fold above owns the complete inter-paragraph gap.
         // Paragraph acquisition therefore starts at the resolved content edge.
         suppressSpaceBefore: true,
-        ...(stackedWordArt && shape.textWrap === 'none' ? { noWrap: true } : {}),
+        ...(unwrapped ? { noWrap: true } : {}),
       },
       measurer: options.measurer,
       environment: paragraphEnvironment,
