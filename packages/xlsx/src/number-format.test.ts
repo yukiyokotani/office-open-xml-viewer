@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts, numberFormatPaintTexts } from './number-format.js';
+import { cellDisplayTexts, fitGeneralNumber, refitClippedNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts, numberFormatPaintTexts } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
 const FMT_ID = 164; // first free custom id
@@ -241,46 +241,67 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(formatGeneralNumber(123456789.123456, em(4400))).toBe('1.23E+08');
     expect(formatGeneralNumber(123456789.123456, em(4600))).toBe('123456789');
   });
-  it('shortens only General numbers and marks overflow for painting', () => {
+  it('shortens only General numbers and never hides a value', () => {
     const fit = chars(8);
     const general = formatCellValueWithColor(numCell(Math.PI), styles('General'));
     expect(fitGeneralNumber(numCell(Math.PI), general, fit)).toEqual({ text: '3.141593', general: true });
     const builtin = formatCellValueWithColor(numCell(Math.PI), builtinStyles(0));
     expect(fitGeneralNumber(numCell(Math.PI), builtin, fit)).toEqual({ text: '3.141593', general: true });
-    // Explicit formats keep their text, too wide or not.
+    // Explicit formats keep their text, too wide or not (Excel's "###" for them is not drawn).
     const fixed = formatCellValueWithColor(numCell(123456.789), styles('0.000'));
     expect(fitGeneralNumber(numCell(123456.789), fixed, fit)).toBe(fixed);
     const red = formatCellValueWithColor(numCell(123456.789), styles('[Red]0.000'));
     expect(fitGeneralNumber(numCell(123456.789), red, fit)).toBe(red);
-    // When no form fits, retain the original text and signal the hash fill.
+    // When no form fits, the shortest one is kept instead of a "#" fill.
     const bigGeneral = formatCellValueWithColor(numCell(123456789), styles('General'));
-    expect(fitGeneralNumber(numCell(123456789), bigGeneral, chars(4))).toEqual({ ...bigGeneral, fill: true });
+    expect(fitGeneralNumber(numCell(123456789), bigGeneral, chars(4))).toEqual({ text: '1E+08', general: true });
     expect(fitGeneralNumber(numCell(0.3), formatCellValueWithColor(numCell(0.3), styles('General')), chars(1)))
-      .toEqual({ text: '0.3', general: true, fill: true });
+      .toEqual({ text: '0.3', general: true });
     expect(fitGeneralNumber(numCell(Math.PI), general, chars(1))).toEqual({ text: '3', general: true });
     const text: Cell = { row: 1, col: 1, value: { type: 'text', text: 'a long text value' }, styleIndex: 0 };
     const textFormatted = formatCellValueWithColor(text, styles('General'));
     expect(fitGeneralNumber(text, textFormatted, fit)).toBe(textFormatted);
   });
-  it('shortens color-qualified General and distinguishes text and literals from numeric formats', () => {
-    const cell = numCell(123456789);
-    const colored = formatCellValueWithColor(cell, styles('[Red]General'));
-    expect(fitGeneralNumber(cell, colored, chars(5))).toMatchObject({ text: '1E+08', color: '#FF0000' });
-    expect(formatCellValueWithColor(cell, styles('"literal"')).textOnly).toBe(true);
+  it('refits only a clipped number: repeat characters, then General forms, then the hash fill (issue #2592)', () => {
+    const refit = (n: number, s: Styles, width: number) =>
+      refitClippedNumber(numCell(n), formatCellValueWithColor(numCell(n), s), chars(width));
+    // `*x` is emitted once and dropped when only the rest fits.
+    expect(formatCellValueWithColor(numCell(7), styles('*x0'))).toEqual({ text: 'x7', repeatAt: [0] });
+    expect(formatCellValueWithColor(numCell(-7), styles('0;*x(0*y)'))).toEqual({ text: 'x(7y)', repeatAt: [0, 3] });
+    expect(formatCellValueWithColor(numCell(7), styles('"*x"0\\*')).repeatAt).toBeUndefined();
+    // A section of literals alone shows no number for the clip to change.
+    expect(formatCellValueWithColor(numCell(0), styles('0;0;"zero"'))).toEqual({ text: 'zero', literal: true });
+    expect(formatCellValueWithColor(numCell(1), styles('0;0;"zero"'))).toEqual({ text: '1' });
+    expect(refit(7, styles('*x0'), 1)).toMatchObject({ text: '7' });
+    expect(refit(-7, styles('0;*x(0*y)'), 3)).toMatchObject({ text: '(7)' });
+    // A repeat character outside the BMP goes as a whole.
+    expect(refit(7, styles('*😀0'), 1)).toMatchObject({ text: '7' });
+    expect(refit(7, styles('0*😀'), 1)).toMatchObject({ text: '7' });
+    expect(refit(-7, styles('0;*x(0*y)'), 2)).toMatchObject({ text: 'x(7y)', fill: true });
+    // A fixed format has no shorter form: the text stays for reporting.
+    expect(refit(123456.789, styles('[Red]0.000'), 8)).toEqual({ text: '123456.789', color: '#FF0000', fill: true });
+    // General forms carry the section's literals, sign and scale.
+    expect(refit(123456789, styles('[Red]"USD "General'), 9)).toMatchObject({ text: 'USD 1E+08', color: '#FF0000' });
+    expect(refit(-0.5, styles('"x"General%'), 5)).toMatchObject({ text: '-x50%' });
+    expect(refit(123456789, styles('General'), 5)).toMatchObject({ text: '1E+08' });
+    expect(refit(123456789, styles('General'), 4)).toMatchObject({ text: '123456789', fill: true });
+    const text: Cell = { row: 1, col: 1, value: { type: 'text', text: 'a long text value' }, styleIndex: 0 };
+    const textFormatted = formatCellValueWithColor(text, styles('General'));
+    expect(refitClippedNumber(text, textFormatted, chars(3))).toBe(textFormatted);
   });
-  it('uses the same General forms for explicit and implied @ in styles and overrides', () => {
+  it('keeps the text of an implied @ (built-in 49) and lists its General forms for a narrow cell', () => {
     const cell = numCell(12345.678);
-    const forms = cellDisplayTexts(cell, builtinStyles(0));
-    const text: Cell = { row: 1, col: 1, value: { type: 'text', text: '00123' }, styleIndex: 0 };
-    for (const formatCode of [null, '@']) {
-      const override = { numFmtId: 49, formatCode };
-      expect(cellDisplayTexts(cell, styles('0.00'), override)).toEqual(forms);
-      expect(formatCellValue(text, styles(';;;"hidden"'), override)).toBe('00123');
-      expect(cellDisplayTexts(cell, formatCode ? styles(formatCode) : builtinStyles(49))).toEqual(forms);
-    }
-    expect(cellDisplayTexts(cell, builtinStyles(49), { numFmtId: 49, formatCode: '0.00' })).toEqual(['12345.68']);
+    expect(formatCellValue(numCell(0.1 + 0.2), builtinStyles(49))).toBe('0.30000000000000004');
+    expect(cellDisplayTexts(cell, builtinStyles(49))).toEqual(cellDisplayTexts(cell, styles('@')));
+    expect(cellDisplayTexts(numCell(0.1 + 0.2), builtinStyles(49))).toEqual(['0.30000000000000004', '0.3']);
+    expect(refitClippedNumber(cell, formatCellValueWithColor(cell, builtinStyles(49)), chars(5))).toMatchObject({ text: '12346' });
+    // General shortening by the column's text area stays with General and `@` codes.
+    const implied = formatCellValueWithColor(cell, builtinStyles(49));
+    expect(fitGeneralNumber(cell, implied, chars(5))).toBe(implied);
+    const stored: Cell = { row: 1, col: 1, value: { type: 'text', text: '00123' }, styleIndex: 0 };
+    expect(formatCellValue(stored, builtinStyles(49))).toBe('00123');
   });
-  it('ignores unsupported separators after General without changing values or Find candidates', () => {
+  it('recovers separators after General without changing values or Find candidates', () => {
     expect(fmt(12345.678, 'General,')).toBe('12345.678');
     expect(fmt(12345.678, 'General," k"')).toBe('12345.678 k');
     expect(fmt(12345.678, '0,')).toBe('12');
@@ -289,6 +310,12 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(cellDisplayTexts(numCell(-12345678), styles('0;("General,"gEnErAl,," M")')))
       .toEqual(cellDisplayTexts(numCell(-12345678), styles('0;("General,"gEnErAl" M")')));
     expect(fmt(125, 'General,%')).toBe('12500%');
+  });
+  it('lists the General forms of a section with literals, the unshortened text first', () => {
+    const forms = cellDisplayTexts(numCell(123456789), styles('"USD "General'));
+    expect(forms[0]).toBe('USD 123456789');
+    expect(forms).toContain('USD 1E+08');
+    expect(new Set(forms).size).toBe(forms.length);
   });
   it('lists every General form a cell can display, for find', () => {
     const forms = cellDisplayTexts(numCell(Math.PI), styles('General'));
@@ -570,8 +597,8 @@ describe('time-only formats (§18.8.30 h / s / AM/PM without a date part)', () =
   });
 
   it('keeps pad and fill operands out of section and bracket parsing', () => {
-    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_";0'))).toMatchObject({ text: '2024' });
-    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_""[Red]"'))).toMatchObject({ text: '2024[Red]' });
+    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_";0'))).toEqual({ text: '2024' });
+    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_""[Red]"'))).toEqual({ text: '2024[Red]' });
   });
 
   it('carries elapsed-time totals from the same rounded duration', () => {

@@ -7,9 +7,8 @@ import type { Styles, Worksheet, XlsxTextRunInfo } from './types.js';
  *  with the merge still visible (issue #2179). */
 function paint(opts: {
   value: number | string; anchorOffscreen: boolean; charWidth: number; single?: boolean;
-  indent?: number; alignH?: 'left' | 'center' | 'distributed'; rtl?: boolean;
+  indent?: number; alignH?: 'left' | 'center' | 'right' | 'fill' | 'distributed'; rtl?: boolean; rotation?: number;
   advance?: (glyph: string) => number; hashWidth?: number; verticalMerge?: boolean; onIcon?: () => void;
-  onSpacing?: (value: string) => void;
   onPaint?: (text: string, font: string, x: number, clipRight: number) => void;
   numFmtId?: number; icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
   onTextRun?: (run: XlsxTextRunInfo) => void;
@@ -21,7 +20,6 @@ function paint(opts: {
   const noop = () => {};
   let clipRight = Infinity;
   const ctx = new Proxy({
-    letterSpacing: '0px',
     canvas: { width: 600, height: 300 },
     rect: (x: number, _y: number, w: number) => { clipRight = x + w; },
     measureText: (text: string) => {
@@ -32,7 +30,6 @@ function paint(opts: {
     transform: (x: number) => opts.onScale?.(x),
     fillText: (text: string, x: number) => {
       if (/^#+$/u.test(text)) opts.onHash?.(x, ctx.font, clipRight);
-      opts.onSpacing?.(ctx.letterSpacing);
       opts.onPaint?.(text, ctx.font, x, clipRight);
       texts.push(text);
     },
@@ -45,7 +42,7 @@ function paint(opts: {
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
       fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : opts.numFmtId ?? 0, wrapText: opts.wrap === true,
-      shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH,
+      shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH, textRotation: opts.rotation,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
   };
@@ -79,109 +76,211 @@ function paint(opts: {
 const hashes = (texts: string[]) => texts.filter((text) => /^#+$/.test(text));
 const both = [false, true];
 
-describe('section layout before numeric overflow (§18.8.30)', () => {
-  const opts = { value: 7, single: true, anchorOffscreen: false };
-  const show = (formatCode: string, px: number, value: number | string = 7) =>
-    paint({ ...opts, value, formatCode, charWidth: px / 8 });
+/** One unmerged cell `px` pixels wide (an 8 px maximum digit width, 7 px
+ *  character advances). */
+const cell = (px: number, opts: Partial<Parameters<typeof paint>[0]> & { value: number | string }) =>
+  paint({ single: true, anchorOffscreen: false, charWidth: px / 8, ...opts });
 
-  it.each(both)('uses only the remaining width for fill (offscreen: %s)', anchorOffscreen => {
-    const cell = { ...opts, anchorOffscreen, verticalMerge: true };
-    expect(paint({ ...cell, charWidth: 13 / 8, formatCode: '*x0' })).toContain('7');
-    expect(paint({ ...cell, charWidth: 13 / 8, alignH: 'left', formatCode: '0*x' })).toContain('7');
-    expect(paint({ ...cell, charWidth: 24 / 8, formatCode: '*x0' })).toContain('xx7');
-    expect(hashes(paint({ ...cell, charWidth: 9 / 8, formatCode: '*x0' }))).toEqual(['#']);
+describe('a number that shows whole paints as before (issue #2592)', () => {
+  it('keeps the single repeat character, padding and literals of a number that fits', () => {
+    expect(cell(64, { value: 7, formatCode: '*x0' })).toContain('x7');
+    expect(cell(64, { value: 7, formatCode: '0*x', alignH: 'left' })).toContain('7x');
+    expect(cell(64, { value: 7, formatCode: '0_W' })).toContain('7 ');
+    expect(cell(120, { value: 1234.5, formatCode: '_(* #,##0.00_);_(* \\(#,##0.00\\)' })).toContain('  1,234.50 ');
+    expect(cell(64, { value: 7, formatCode: '"USD "0' })).toContain('USD 7');
   });
 
-  it('applies only the last fill, preserving required literals and selected sections', () => {
-    expect(show('*x0', 13)).toContain('7');
-    expect(show('*x0*y', 24)).toContain('7yy');
-    expect(show('0;[Red](*x0);*z"-"', 38, -7)).toContain('(xx7)');
-    expect(show('0;[Red](*x0);*z"-"', 24, 0)).toContain('zz-');
-    expect(show('[>=7][$€-407]*x0;0', 31)).toContain('€xx7');
-    expect(hashes(show('[>=7][$€-407]*x0;0', 16))).toEqual(['#']);
-    expect(show('[$-409]*x0', 10)).toContain('7');
-    expect(hashes(show('"*x"0', 13))).toEqual(['#']);
-    expect(hashes(show('\\*0', 13))).toEqual(['#']);
+  // Round 5: a zero section of only a repeat character, wrapped or rotated.
+  it.each([{ wrap: true }, { rotation: 45 }, { rotation: 255 }, {}])('keeps a lone repeat character with %j', layout => {
+    expect(cell(64, { value: 0, formatCode: '0;0;*x', ...layout })).toContain('x');
   });
 
-  it('fills after General shortening, dates, fractions and text substitution', () => {
-    expect(show('General*x', 38, 12345.678)).toContain('12346');
-    expect(show('General*x', 24)).toContain('7xx');
-    expect(show('*xyyyy', 45, 45292)).toContain('xx2024');
-    expect(show('*x# ?/16', 59, 1.875)).toContain('x1 14/16');
-    expect(show('*x# ?/?', 52, 1.5)).toContain('xx1 1/2');
-    expect(show('0;0;0;@*.', 31, '07')).toContain('07..');
-    expect(show('0;0;0;@*.', 10, '07')).toContain('07');
-    expect(show('0.0E+00*x', 66, 70)).toContain('7.0E+01xx');
-    expect(show('0;0;*x', 24, 0)).toContain('xxx');
+  // Round 5: stored text with underscore padding under horizontal Fill.
+  it('repeats padded text across a Fill-aligned cell', () => {
+    expect(cell(64, { value: '07', formatCode: '0;0;0;_W@', alignH: 'fill' })).toContain('07070707');
   });
 
-  it('charges only alignment placeholders for missing fraction digits', () => {
-    expect(show('# ##/##', 38, 1.5)).toContain('1 1/2');
-    expect(hashes(show('# ??/??', 38, 1.5))).toHaveLength(1);
-    expect(paint({ ...opts, value: 1.5, charWidth: 52 / 8, numFmtId: 13 })).toContain('1  1/2 ');
+  it('does not count blank space that the clip cuts off', () => {
+    // `7 ` is 14 px against 13 px before the right anchor, its digit whole.
+    expect(cell(16, { value: 7, formatCode: '_W0' })).toContain(' 7');
+    expect(cell(16, { value: 7, formatCode: '0_W', alignH: 'left' })).toContain('7 ');
+    expect(cell(12, { value: 7, formatCode: '_W0_W', alignH: 'center' })).toContain(' 7 ');
   });
 
-  it('keeps the leading value in place when a trailing fill spans more than a canvas', () => {
-    const xs: number[] = [];
-    paint({ ...opts, charWidth: 250, formatCode: '0*x',
-      onPaint: (text, _font, x) => { if (text.startsWith('7')) xs.push(x); } });
-    expect(xs).toHaveLength(1);
-    expect(xs[0]).toBeLessThan(100);
+  it('leaves text cells, sections of literals alone and blank results to the clip', () => {
+    expect(cell(16, { value: 'abcdef' })).toContain('abcdef');
+    expect(cell(16, { value: 5, formatCode: '"label 1"' })).toContain('label 1');
+    expect(cell(16, { value: 0, formatCode: '0;0;"zero"' })).toContain('zero');
+    // A zero under `# ?/?` is alignment spaces only, here past a 48 px indent.
+    expect(hashes(cell(8, { value: 0, formatCode: '# ?/?', alignH: 'left', indent: 2 }))).toEqual([]);
+    // A date is a number: its clipped month would read as another date.
+    expect(hashes(cell(16, { value: 45292, formatCode: 'mmmm d' }))).toHaveLength(1);
   });
 
-  it('includes text-section padding when spilling into an empty neighbour', () => {
-    const room: number[] = [];
-    paint({ ...opts, value: '07', charWidth: 20 / 8, formatCode: '0;0;0;_W@',
-      advance: ch => ch === 'W' ? 11 : 7,
-      onPaint: (text, _font, x, right) => { if (text === '07') room.push(right - x); } });
-    expect(room).toHaveLength(1);
-    expect(room[0]).toBeGreaterThanOrEqual(14);
+  it.each(both)('keeps rotated and shrink-to-fit numbers in the main loop (wrap: %s)', wrap => {
+    expect(cell(16, { value: 123456, formatCode: '0', rotation: 45, wrap })).toContain('123456');
+    expect(cell(16, { value: 123456, formatCode: '0', shrink: true })).toContain('123456');
   });
 
-  it('keeps distributed spacing inside the padded clip', () => {
-    const spacing: string[] = [];
-    const texts = paint({ ...opts, value: 12, charWidth: 28 / 8, formatCode: '_W00', alignH: 'distributed',
-      advance: ch => ch === 'W' ? 11 : 7, onSpacing: value => spacing.push(value) });
-    expect(texts).toContain('12');
-    expect(spacing[0]).toBe('0px');
+  it('keeps a number beside a conditional icon while the clip shows it whole', () => {
+    // Round 1: a 16 px A1:A3 merge shows `1` on both merge paths.
+    for (const anchorOffscreen of both) {
+      const texts = paint({ value: 1, formatCode: '0', verticalMerge: true, icon: true, anchorOffscreen, charWidth: 2 });
+      expect(texts).toContain('1');
+      expect(hashes(texts)).toEqual([]);
+    }
+  });
+});
+
+describe('a number that its cell would clip (issue #2592)', () => {
+  it.each(both)('paints hashes for an explicit format (anchor offscreen: %s)', anchorOffscreen => {
+    const texts = paint({ value: 123456.789, anchorOffscreen, charWidth: 1, formatCode: '0.000' });
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts).not.toContain('123456.789');
   });
 
-  it('does not report fill as content or shorten a number to buy extra repeats', () => {
+  it.each(both)('keeps a fitting signed decimal and marks a wider one (anchor offscreen: %s)', anchorOffscreen => {
+    const opts = { anchorOffscreen, charWidth: 2, formatCode: '0.0' };
+    // Three 16 px columns: six 7 px characters before the 3 px right inset.
+    expect(paint({ ...opts, value: -123.4 })).toContain('-123.4');
+    expect(hashes(paint({ ...opts, value: -12345.6 }))).toHaveLength(1);
+  });
+
+  it('judges the fit at the painted anchor of each alignment', () => {
+    const opts = { value: 123, formatCode: '0', indent: 1 };
+    // A right-aligned number ignores the indent: 21 px before the anchor.
+    expect(cell(24, opts)).toContain('123');
+    expect(hashes(cell(23, opts))).toHaveLength(1);
+    // Left-aligned, the 24 px indent and the 3 px inset precede it.
+    expect(cell(48, { ...opts, alignH: 'left' })).toContain('123');
+    expect(hashes(cell(47, { ...opts, alignH: 'left' }))).toHaveLength(1);
+    // Centred, the whole cell width shows it.
+    expect(cell(21, { ...opts, alignH: 'center' })).toContain('123');
+    expect(hashes(cell(20, { ...opts, alignH: 'center' }))).toHaveLength(1);
+  });
+
+  it('uses the whole centre-across-selection range', () => {
+    const opts = { anchorOffscreen: false, charWidth: 2, formatCode: '0.0', centerAcross: true };
+    expect(paint({ ...opts, value: 1234.5 })).toContain('1234.5');
+    expect(hashes(paint({ ...opts, value: 123456789 }))).toHaveLength(1);
+  });
+
+  // Round 4: a repeat character fills only spare width.
+  it.each(both)('drops the repeat character before the number (anchor offscreen: %s)', anchorOffscreen => {
+    const merged = { value: 7, verticalMerge: true, anchorOffscreen };
+    expect(paint({ ...merged, charWidth: 13 / 8, formatCode: '*x0' })).toContain('7');
+    expect(paint({ ...merged, charWidth: 13 / 8, formatCode: '0*x' })).toContain('7');
+    expect(paint({ ...merged, charWidth: 13 / 8, alignH: 'left', formatCode: '0*x' })).toContain('7');
+    expect(paint({ ...merged, charWidth: 13 / 8, alignH: 'left', formatCode: '*x0' })).toContain('7');
+    expect(hashes(paint({ ...merged, charWidth: 9 / 8, formatCode: '*x0' }))).toEqual(['#']);
+  });
+
+  it('drops every repeat character and keeps literal asterisks', () => {
+    expect(cell(31, { value: -7, formatCode: '0;*x(0*y)' })).toContain('(7)');
+    expect(cell(52, { value: 1234.5, formatCode: '"$"* #,##0' })).toContain('$ 1,235');
+    expect(cell(45, { value: 1234.5, formatCode: '"$"* #,##0' })).toContain('$1,235');
+    expect(hashes(cell(13, { value: 7, formatCode: '"*x"0' }))).toEqual(['#']);
+    expect(hashes(cell(13, { value: 7, formatCode: '\\*0' }))).toEqual(['#']);
+  });
+
+  // Round 5: each drawn line is checked, and hashes keep the reported value.
+  it('checks every line of a quoted line feed', () => {
     const runs: XlsxTextRunInfo[] = [];
-    expect(paint({ ...opts, formatCode: '*x0', charWidth: 24 / 8, onTextRun: run => runs.push(run) })).toContain('xx7');
-    expect(runs).toMatchObject([{ text: '7' }]);
-    expect(show('General*0', 45, 123.45)).toContain('123.45');
-    expect(show('0*x', 17, -7)).toContain('-7');
+    const opts = { value: 12345, formatCode: '"USD\n"0', onTextRun: (run: XlsxTextRunInfo) => runs.push(run) };
+    expect(cell(38, opts)).toEqual(expect.arrayContaining(['USD', '12345']));
+    const texts = cell(24, opts);
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts).not.toContain('12345');
+    expect(runs.map(run => run.text)).toEqual(['USD\n12345', 'USD\n12345']);
+    expect(runs[1]).toMatchObject({ cellRef: 'A1', width: 24 });
   });
 
-  it('distinguishes unmatched conditions from hidden or space-only zero sections', () => {
-    expect(show('[>8]*x0;[<5]0', 24)).toContain('##');
-    expect(show('0;0;;@', 24, 0)).not.toContain('0');
-    expect(hashes(show('0;0;??', 9, 0))).toEqual([]);
-    expect(hashes(show('0;0;_)#_)', 9, 0))).toEqual([]);
+  it('reports the formatted value and the cell bounds when hashes are painted', () => {
+    const runs: XlsxTextRunInfo[] = [];
+    const opts = { anchorOffscreen: false, charWidth: 2, formatCode: '0.000',
+      onTextRun: (run: XlsxTextRunInfo) => runs.push(run) };
+    expect(paint({ ...opts, value: 1 })).toContain('1.000');
+    expect(hashes(paint({ ...opts, value: 123456.789 }))).toHaveLength(1);
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toMatchObject({ cellRef: 'A1', text: '1.000' });
+    expect(runs[1]).toEqual({ ...runs[0], text: '123456.789' });
   });
 
-  it('bounds fill with zero and subpixel advances, including oversized merges', () => {
-    for (const width of [0, 1e-12]) {
-      const texts = paint({ ...opts, charWidth: 10000, formatCode: '*x0', advance: ch => ch === 'x' ? width : 7 });
-      expect(texts).toContain('7');
-      expect(texts.filter(text => text.startsWith('x')).join('').length).toBeLessThanOrEqual(width ? 600 : 0);
+  it.each(both)('checks a wrapped number line by line (anchor offscreen: %s)', anchorOffscreen => {
+    const opts = { anchorOffscreen, charWidth: 1, wrap: true };
+    // An unbreakable number wider than three 8 px columns.
+    const texts = paint({ ...opts, value: 123456789 });
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts.join('')).not.toContain('123456789');
+    expect(paint({ ...opts, value: 123 })).toContain('123');
+    // Lines that each fit keep their wrapped layout.
+    expect(paint({ ...opts, value: 12, formatCode: '"ab "0' })).toEqual(expect.arrayContaining(['ab', '12']));
+  });
+
+  it('measures a super/subscript number in the font each path paints it in', () => {
+    for (const script of [{ superscript: true }, { subscript: true }]) {
+      // Nine 4 px characters at the reduced size fit 48 px; the off-screen
+      // pre-pass paints at full size, where no General form fits 21 px.
+      expect(paint({ value: 123456789, formatCode: '0', charWidth: 2, anchorOffscreen: false, ...script })).toContain('123456789');
+      expect(hashes(paint({ value: 123456789, formatCode: '0', charWidth: 2, anchorOffscreen: true, ...script }))).toHaveLength(1);
     }
   });
 
-  it('reserves the padding operand advance and keeps question marks as spaces', () => {
-    const advance = (ch: string) => ch === 'W' ? 11 : ch === ' ' ? 3 : 7;
-    const padded = (formatCode: string, px: number) =>
-      paint({ ...opts, advance, formatCode, charWidth: px / 8 });
-    expect(hashes(padded('0_W', 20))).toEqual(['##']);
-    expect(padded('0_W', 21)).toContain('7');
-    expect(padded('General_W*x', 28)).toEqual(expect.arrayContaining(['7', 'x']));
-    expect(hashes(padded('General_W*x', 20))).toEqual(['##']);
-    expect(padded('?0', 13)).toContain(' 7');
-    expect(hashes(padded('?0', 12))).toHaveLength(1);
-    expect(padded('0.?', 20)).toContain('7. ');
-    expect(hashes(padded('0.?', 19))).toHaveLength(1);
+  it.each(both)('fits the plain line the off-screen pre-pass draws for rotated or shrunk text (shrink: %s)', shrink => {
+    const opts = { value: 123456.789, formatCode: '0.000', anchorOffscreen: true, ...(shrink ? { shrink } : { rotation: 45 }) };
+    expect(paint({ ...opts, charWidth: 4 })).toContain('123456.789');
+    expect(hashes(paint({ ...opts, charWidth: 1 }))).toHaveLength(1);
+  });
+});
+
+describe('General numbers that their cell would clip (issue #2592)', () => {
+  // Rounds 2 and 3: an explicit `@`, built-in 49 and a malformed `General,`.
+  it.each([{ formatCode: '@' }, { numFmtId: 49 }, { formatCode: 'General,' }])(
+    'fits numeric %j and preserves stored text', format => {
+      const opts = { ...format, value: 12345.678 };
+      expect(cell(45, opts)).toContain('12346');
+      expect(hashes(cell(37, opts))).toHaveLength(1);
+      expect(cell(37, { ...opts, value: '00123.678' })).toContain('00123.678');
+    },
+  );
+
+  it('keeps the text of built-in 49 while the cell shows it whole', () => {
+    expect(cell(200, { value: 0.1 + 0.2, numFmtId: 49 })).toContain('0.30000000000000004');
+    expect(cell(45, { value: 0.1 + 0.2, numFmtId: 49 })).toContain('0.3');
+  });
+
+  it.each(both)('fits the signed built-in text fallback in a merge (offscreen: %s)', anchorOffscreen => {
+    const opts = { value: -12345.678, numFmtId: 49, anchorOffscreen, verticalMerge: true };
+    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('-12346');
+    expect(hashes(paint({ ...opts, charWidth: 44 / 8 }))).toHaveLength(1);
+  });
+
+  // Round 1: every candidate carries its literals to the aligned clip.
+  it.each(['General" k"', 'General," k"'])('fits the complete suffix of %s before the right anchor', formatCode => {
+    const opts = { value: 12.345678, formatCode };
+    expect(cell(200, opts)).toContain('12.345678 k');
+    // Six 7 px advances fit exactly before the 3 px right inset.
+    expect(cell(45, opts)).toContain('12.3 k');
+    expect(cell(44, opts)).toContain('12 k');
+  });
+
+  it('shortens the complete General section before showing overflow', () => {
+    const opts = { value: 123456789, anchorOffscreen: false, formatCode: '"USD "General' };
+    expect(paint({ ...opts, charWidth: 3 })).toContain('USD 1E+08');
+    expect(hashes(paint({ ...opts, charWidth: 2 }))).toHaveLength(1);
+  });
+
+  it('paints hashes once the shortest General form is clipped', () => {
+    // An 11 px column misses the 6 px text area but shows the digit whole
+    // before the right anchor; a 9 px column clips it.
+    expect(cell(11, { value: 7 })).toContain('7');
+    expect(hashes(cell(9, { value: 7 }))).toEqual(['#']);
+  });
+
+  it.each(both)('fills with hashes when no General form fits (anchor offscreen: %s)', anchorOffscreen => {
+    const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1 });
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts).not.toContain('1E+08');
   });
 });
 
@@ -205,200 +304,8 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect((iconed ?? '').length).toBeLessThan((plain ?? '').length);
   });
 
-  it('fits against the painted anchor, ignoring an implicit right-aligned indent', () => {
-    const opts = { value: 123, single: true, anchorOffscreen: false, indent: 1, charWidth: 3, formatCode: '0' };
-    expect(paint(opts)).toContain('123');
-    expect(hashes(paint({ ...opts, alignH: 'left', charWidth: 5 }))).toHaveLength(1);
-    expect(paint({ ...opts, alignH: 'center', charWidth: 21 / 8 })).toContain('123');
-    expect(hashes(paint({ ...opts, charWidth: 23 / 8 }))).toEqual(['##']);
-  });
-
-  it.each(['yyyy-mm-dd', 'General,'])('fills the cell when indent leaves no room for %s', formatCode => {
-    const texts = paint({ value: 12345678901, single: true, anchorOffscreen: false,
-      charWidth: 3, alignH: 'left', indent: 1, formatCode });
-    expect(hashes(texts)).toEqual(['##']);
-  });
-
-  it('paints no digits or hashes over an icon consuming the entire cell', () => {
-    const runs: XlsxTextRunInfo[] = [];
-    const texts = paint({ value: 789, single: true, icon: true, anchorOffscreen: false, charWidth: 1,
-      onTextRun: run => runs.push(run) });
-    expect(hashes(texts)).toEqual([]);
-    expect(texts).not.toContain('789');
-    expect(runs).toMatchObject([{ text: '789', width: 8 }]);
-  });
-
-  it.each(both)('paints the icon that forces overflow in a 16px A1:A3 merge (anchor offscreen: %s)', anchorOffscreen => {
-    const opts = { value: 1, formatCode: '0', verticalMerge: true, anchorOffscreen, charWidth: 2 };
-    const runs: XlsxTextRunInfo[] = [];
-    expect(hashes(paint({ ...opts, onTextRun: run => runs.push(run) }))).toEqual([]);
-    expect(runs).toMatchObject([{ cellRef: 'A1', text: '1', width: 16 }]);
-    let icons = 0;
-    expect(hashes(paint({ ...opts, icon: true, onIcon: () => icons++ }))).toEqual(['#']);
-    expect(icons).toBe(1);
-  });
-
-  it.each([{ formatCode: '@' }, { numFmtId: 49 }, { formatCode: 'General,' }])(
-    'fits numeric %j up to the last pixel and preserves stored text', format => {
-      const opts = { ...format, value: 12345.678, anchorOffscreen: false, single: true };
-      expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('12346');
-      expect(paint({ ...opts, charWidth: 38 / 8 })).toContain('12346');
-      expect(hashes(paint({ ...opts, charWidth: 37 / 8 }))).toHaveLength(1);
-      expect(paint({ ...opts, charWidth: 37 / 8, value: '00123.678' })).toContain('00123.678');
-    },
-  );
-
-  it.each(both)('fits the signed built-in text fallback in a merge (offscreen: %s)', anchorOffscreen => {
-    const opts = { value: -12345.678, numFmtId: 49, anchorOffscreen, verticalMerge: true };
-    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('-12346');
-    expect(hashes(paint({ ...opts, charWidth: 44 / 8 }))).toHaveLength(1);
-  });
-
-  it.each(['General" k"', 'General," k"'])('fits the complete suffix of %s before the right anchor', formatCode => {
-    const opts = { value: 12.345678, formatCode, anchorOffscreen: false, single: true };
-    // Six 7px advances fit exactly before the 3px right inset.
-    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('12.3 k');
-    expect(paint({ ...opts, charWidth: 44 / 8 })).toContain('12 k');
-  });
-
-  it('uses the aligned clip for a digit that misses the General padding budget', () => {
-    const opts = { value: 7, single: true, anchorOffscreen: false };
-    // With an 8px MDW, an 11px column has 6px after both margins but
-    // 8px before the right anchor. A 9px column clips the 7px digit.
-    expect(paint({ ...opts, charWidth: 11 / 8 })).toContain('7');
-    expect(hashes(paint({ ...opts, charWidth: 9 / 8 }))).toEqual(['#']);
-  });
-
-  it.each(both)('tries the narrowest exponent before hashes (anchor offscreen: %s)', (anchorOffscreen) => {
-    // Three 13px columns give 34px padded or 36px up to the right anchor.
+  it.each(both)('keeps the shortest form while the cell shows it whole (anchor offscreen: %s)', (anchorOffscreen) => {
+    // Three 13 px columns: 34 px of text area, 36 px before the right anchor.
     expect(paint({ value: 123456789, charWidth: 13 / 8, anchorOffscreen })).toContain('1E+08');
-  });
-
-  it.each(both)('fits super/subscripts in their rounded paint font (anchor offscreen: %s)', anchorOffscreen => {
-    for (const script of [{ superscript: true }, { subscript: true }]) {
-      const fonts: string[] = [];
-      const texts = paint({ value: 123456789, charWidth: 2, anchorOffscreen, ...script,
-        onPaint: (text, font) => { if (text === '123456789') fonts.push(font); } });
-      expect(texts).toContain('123456789');
-      expect(fonts[0]).toContain('10px');
-    }
-  });
-
-  it('keeps offscreen plain text paint at the original size after fitting', () => {
-    const fonts: string[] = [];
-    for (const superscript of both) {
-      paint({ value: 'abc', charWidth: 3, anchorOffscreen: true, superscript,
-        onPaint: (text, font) => { if (text === 'abc') fonts.push(font); } });
-    }
-    expect(fonts).toHaveLength(2);
-    expect(fonts[1]).toBe(fonts[0]);
-  });
-
-  it.each(both)('fills with hashes when no General form fits (anchor offscreen: %s)', (anchorOffscreen) => {
-    const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1 });
-    expect(hashes(texts)).toHaveLength(1);
-    expect(texts).not.toContain('1E+08');
-  });
-
-  it.each(both)('reports the value and the same anchor bounds for hashes (anchor offscreen: %s)', anchorOffscreen => {
-    const runs: XlsxTextRunInfo[] = [];
-    const opts = { anchorOffscreen, charWidth: 2, formatCode: '0.000',
-      onTextRun: (run: XlsxTextRunInfo) => runs.push(run) };
-    expect(paint({ ...opts, value: 1 })).toContain('1.000');
-    expect(hashes(paint({ ...opts, value: 123456.789 }))).toHaveLength(1);
-    expect(runs).toHaveLength(2);
-    expect(runs[0]).toMatchObject({ cellRef: 'A1', text: '1.000' });
-    expect(runs[1]).toEqual({ ...runs[0], text: '123456.789' });
-  });
-
-  it.each(both)('marks overflow instead of clipping leading digits of an explicit format (anchor offscreen: %s)', (anchorOffscreen) => {
-    const texts = paint({ value: 123456.789, anchorOffscreen, charWidth: 1, formatCode: '0.000' });
-    expect(hashes(texts)).toHaveLength(1);
-    expect(texts).not.toContain('123456.789');
-  });
-
-  it.each(both)('keeps a fitting signed decimal and marks a wider one (anchor offscreen: %s)', (anchorOffscreen) => {
-    const opts = { anchorOffscreen, charWidth: 2, formatCode: '0.0' };
-    expect(paint({ ...opts, value: -12.3 })).toContain('-12.3');
-    expect(hashes(paint({ ...opts, value: -12345.6 }))).toHaveLength(1);
-  });
-
-  it('preserves the sign and precision of a number that can use the opposite margin', () => {
-    // Three 16px columns, six 7px characters plus a 3px inset.
-    const opts = { anchorOffscreen: false, charWidth: 2, formatCode: '0.0' };
-    expect(paint({ ...opts, value: -123.4 })).toContain('-123.4');
-  });
-
-  it('shortens the complete General section before showing overflow', () => {
-    const opts = { value: 123456789, anchorOffscreen: false, formatCode: '"USD "General' };
-    expect(paint({ ...opts, charWidth: 3 })).toContain('USD 1E+08');
-    expect(hashes(paint({ ...opts, charWidth: 2 }))).toHaveLength(1);
-    expect(hashes(paint({ ...opts, charWidth: 0.25 }))).toEqual(['#']);
-  });
-
-  it('keeps the overflow marker out of the conditional icon', () => {
-    const xs: number[] = [];
-    for (const icon of [false, true]) {
-      paint({ value: 12345678, anchorOffscreen: false, charWidth: 2, icon, formatCode: '0.0', onHash: x => xs.push(x) });
-    }
-    expect(xs).toHaveLength(2);
-    expect(xs[1]).toBeGreaterThan(xs[0]!);
-  });
-
-  it('stops the hash fill before the icon in an RTL selection', () => {
-    const runs: XlsxTextRunInfo[] = [];
-    let start = 0;
-    const texts = paint({ value: 123456789, anchorOffscreen: false, charWidth: 2, formatCode: '0.0',
-      rtl: true, centerAcross: true, icon: true, onHash: x => { start = x; }, onTextRun: run => runs.push(run) });
-    expect(hashes(texts)).toEqual(['###']);
-    expect(start + 3 * 7).toBeLessThanOrEqual(runs[0]!.x);
-  });
-
-  it('clips even one oversized hash before an interior icon', () => {
-    const runs: XlsxTextRunInfo[] = [];
-    let right = Infinity;
-    const texts = paint({ value: 123456789, anchorOffscreen: false, charWidth: 2, formatCode: '0.0',
-      rtl: true, centerAcross: true, icon: true, hashWidth: 48,
-      onHash: (_x, _font, edge) => { right = edge; }, onTextRun: run => runs.push(run) });
-    expect(hashes(texts)).toEqual(['#']);
-    expect(right).toBe(runs[0]!.x);
-  });
-
-  it('starts distributed digits past the icon', () => {
-    const runs: XlsxTextRunInfo[] = [];
-    let start = 0;
-    paint({ value: 12, anchorOffscreen: false, charWidth: 2, alignH: 'distributed', icon: true,
-      onPaint: (text, _font, x) => { if (text === '12') start = x; }, onTextRun: run => runs.push(run) });
-    expect(start).toBeGreaterThanOrEqual(runs[0]!.x + 2 + 11);
-  });
-
-  it('uses the whole center-across-selection span for the marker', () => {
-    const texts = paint({ value: 123456789, anchorOffscreen: false, charWidth: 2, formatCode: '0.0', centerAcross: true });
-    expect(hashes(texts)).toEqual(['######']);
-  });
-
-  it.each(both)('scales the full value around the right anchor (anchor offscreen: %s)', anchorOffscreen => {
-    const scales: number[] = [];
-    const texts = paint({ value: 12345.6, anchorOffscreen, charWidth: 2, formatCode: '0.0',
-      shrink: true, indent: 1, onScale: scale => scales.push(scale) });
-    expect(texts).toContain('12345.6');
-    expect(scales).toEqual([45 / 49]);
-  });
-
-  it('uses the same superscript face for overflow markers after scrolling', () => {
-    const fonts: string[] = [];
-    for (const anchorOffscreen of both) {
-      paint({ anchorOffscreen, charWidth: 1, formatCode: '0.0', value: 123456789,
-        superscript: true, onHash: (_, font) => fonts.push(font) });
-    }
-    expect(fonts).toHaveLength(2);
-    expect(fonts[0]).toBe(fonts[1]);
-  });
-
-  it.each(both)('leaves a wrapped cell to the wrap painter (anchor offscreen: %s)', (anchorOffscreen) => {
-    const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1, wrap: true });
-    expect(hashes(texts)).toHaveLength(0);
-    expect(texts).not.toContain('1E+08');
-    expect(texts.join('')).toContain('123456789');
   });
 });

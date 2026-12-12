@@ -43,7 +43,7 @@ import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
-import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
+import { fitGeneralNumber, formatCellValueWithColor, refitClippedNumber, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
 import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
@@ -1333,13 +1333,17 @@ function phoneticSlotMeasure(
  *  faces), restoring the context font. */
 function measureCellText(
   ctx: CanvasRenderingContext2D, font: CellFont, text: string, cs: number, cjkFallback?: CjkLang,
+  /** Measure a super/subscript cell font at the reduced size the main loop's
+   *  plain path draws it in (§18.4.14). */
+  drawnVertAlign = false,
 ): number {
   const painted = cellSymbolPaint(ctx, font, text, cs, cjkFallback);
   if (painted.runs) {
     return richRunSegments(ctx, painted.runs, font, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0);
   }
   const previous = ctx.font;
-  ctx.font = buildFont(ctx, vertAlignDrawFont(painted.font), cs, cjkFallback, painted.text);
+  const drawFont = drawnVertAlign && painted.font.vertAlign ? { ...painted.font, size: painted.font.size * 0.65 } : painted.font;
+  ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, painted.text);
   const width = ctx.measureText(painted.text).width;
   ctx.font = previous;
   return width;
@@ -1831,186 +1835,107 @@ function drawMultiLineRichText(
   }
 }
 
-function baselineShift(font: CellFont, cs: number): number {
-  const size = vMetricPx(font.size, cs);
-  if (font.vertAlign === 'superscript') return -Math.round(size * 0.35);
-  if (font.vertAlign === 'subscript') return Math.round(size * 0.10);
-  return 0;
+/** ECMA-376 §18.3.1.13 col@width: a column's pixel width is its text area plus
+ *  "4 pixels of margin padding (two on each side), plus 1 pixel padding for
+ *  the gridlines". */
+const COLUMN_TEXT_PADDING_PX = 5;
+
+/** Where a paint path draws a number's text against the clip of its cell:
+ *  the horizontal anchor, the clip's extent from that anchor (across it, when
+ *  centred), and how that path measures and breaks the text it draws. */
+interface NumberClip {
+  align: 'left' | 'right' | 'center';
+  width: number;
+  /** Absent: as the General shortening measures. */
+  measure?: (text: string) => number;
+  /** The clip's extent for a value painted as runs (symbolRichRuns), where
+   *  that path anchors it elsewhere. */
+  runsWidth?: number;
+  /** The off-screen-anchor pre-pass of a merge: it draws rotated and
+   *  shrink-to-fit text as plain horizontal text, and a hard line break as
+   *  one line unless the value is painted as runs. */
+  prePass: boolean;
+  /** Width a wrapped value breaks its lines at, and its cell font. */
+  wrap: { width: number; font: CellFont; cs: number; cjkFallback?: CjkLang };
 }
 
-function shrinkNumber(ctx: CanvasRenderingContext2D, width: number, available: number, anchor: number): void {
-  if (width <= available || width <= 0) return;
-  const scale = Math.max(0, available) / width;
-  ctx.transform(scale, 0, 0, 1, anchor * (1 - scale), 0);
+/** The extent of a drawn line from its anchor (across it, when centred) that
+ *  holds ink: blank space cut off at the far side hides nothing, and a blank
+ *  line has none to cut. */
+function inkWidth(line: string, align: NumberClip['align'], width: (text: string) => number): number {
+  if (!line.trim()) return -Infinity;
+  if (align === 'left') return width(line.trimEnd());
+  if (align === 'right') return width(line.trimStart());
+  const full = width(line);
+  if (line === line.trim()) return full;
+  // Centred: the side with less blank space reaches farther from the anchor.
+  return full - 2 * Math.min(full - width(line.trimStart()), full - width(line.trimEnd()));
 }
 
-/** Numeric paint uses the actual anchor. A right anchor ignores left
- * indent, and a centred value needs equal clearance on both sides of
- * its midpoint. The icon always sits on the physical left of its cell. */
-function numberArea(x: number, width: number, align: string, padding: number, leftPad: number, iconPad: number, iconX: number) {
-  const centered = align === 'center' || align === 'centerContinuous';
-  // In an RTL selection the anchor cell is at the right end. Keep
-  // the span on the side of the icon containing the selection centre.
-  if (centered && iconPad && iconX >= x + width / 2) {
-    return { x, width: iconX - x, clipWidth: 2 * (iconX - x) - width };
+/** {@link inkWidth} of each line a wrapped value is drawn in, broken as
+ *  drawWrappedPlainText does, or drawWrappedRichText for a value painted as
+ *  runs (symbolRichRuns; its lines count whole, as drawn). */
+function wrappedInkWidths(ctx: CanvasRenderingContext2D, text: string, clip: NumberClip): number[] {
+  const { width, font, cs, cjkFallback } = clip.wrap;
+  const painted = cellSymbolPaint(ctx, font, text, cs, cjkFallback);
+  const previous = ctx.font;
+  let widths: number[];
+  if (painted.runs) {
+    widths = layoutRichTextLines(ctx, painted.runs, font, cs, width, cjkFallback)
+      .map((line) => inkWidth(line.segments.map((seg) => seg.text).join(''), clip.align,
+        () => line.segments.reduce((sum, seg) => sum + seg.width, 0)));
+  } else {
+    ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
+    widths = wrapTextLines(ctx, painted.text, width)
+      .map((line) => inkWidth(line, clip.align, (value) => ctx.measureText(value).width));
   }
-  // Indent moves the digit anchor. Hashes fill the cell up to the icon
-  // even when that indent leaves no space for the number itself.
-  const reserved = centered && iconPad ? iconX - x + iconPad : iconPad;
-  const inset = align === 'right' ? iconPad + padding : leftPad;
-  return {
-    x: x + reserved, width: width - reserved,
-    clipWidth: centered ? width - 2 * reserved : width - inset,
-  };
+  ctx.font = previous;
+  return widths;
 }
 
-interface FormatSpan {
-  text: string;
-  x: number;
-  repeat?: { glyph: string; advance: number; count: number };
-}
-
-interface CellPaintValue extends FormattedCell {
-  logicalText?: string;
-  padded?: { width: number; spans: FormatSpan[] };
-}
-
-/** §18.8.30. Resolve positions against each General candidate. Underscore
- * consumes the operand's advance without drawing it. Keep ordinary spaces
- * (including ? placeholders) in the shaped text. */
-function spacedValue(formatted: FormattedCell, text: string, measure: (text: string) => number,
-  available: number, canvasWidth: number) {
-  const spacing = formatted.spacing!;
-  let last: string | undefined;
-  const spans: FormatSpan[] = [];
-  let width = 0, start = 0, fillAt = -1, fillSpan = -1;
-  const append = (end: number) => {
-    const part = text.slice(start, end);
-    spans.push({ text: part, x: width });
-    if (part) width += measure(part);
-  };
-  for (const pair of spacing) {
-    const at = pair.offset + (pair.suffix ? text.length - formatted.generalAffixes!.suffix.length : 0);
-    if (pair.kind === '_') {
-      append(at);
-      width += measure(pair.glyph);
-      start = at + (pair.space ? 1 : 0);
-    } else {
-      // §18.8.30 ignores all but the last asterisk in a section.
-      last = pair.glyph;
-      fillAt = at - start;
-      fillSpan = spans.length;
-    }
-  }
-  append(text.length);
-  if (last && width < available) {
-    const advance = measure(last);
-    const span = spans[fillSpan];
-    if (!(advance > 0)) return { width, spans };
-    const remaining = available - width;
-    let high = Math.floor(remaining / advance);
-    // A merge can extend far beyond the viewport. Keep the full advance
-    // for alignment and materialize only visible repeats at paint time.
-    if (high > canvasWidth || remaining > canvasWidth) {
-      const before = span.text.slice(0, fillAt);
-      const after = span.text.slice(fillAt);
-      const x = span.x + measure(before);
-      const split = measure(before) + measure(after) - measure(span.text);
-      const count = Math.floor((remaining - split) / advance);
-      if (!(count > 0) || !Number.isFinite(count)) return { width, spans };
-      const extra = split + count * advance;
-      for (let i = fillSpan + 1; i < spans.length; i++) spans[i].x += extra;
-      spans.splice(fillSpan, 1, { text: before, x: span.x },
-        { text: '', x, repeat: { glyph: last, advance, count } },
-        { text: after, x: x + count * advance });
-      return { width: width + extra, spans };
-    }
-    // Verify the shaped string. Kerning can change the advance in context.
-    let low = 0;
-    const insert = (n: number) => span.text.slice(0, fillAt) + last.repeat(n) + span.text.slice(fillAt);
-    const original = measure(span.text);
-    // Start at the isolated-glyph estimate and bracket the actual
-    // shaped limit before binary search (including negative kerning).
-    while (high < canvasWidth && measure(insert(high)) - original <= remaining) {
-      low = high;
-      high = Math.min(canvasWidth, high + Math.max(1, high - Math.floor(remaining / advance)));
-    }
-    while (low < high) {
-      const n = Math.ceil((low + high) / 2);
-      if (measure(insert(n)) - original <= remaining) low = n;
-      else high = n - 1;
-    }
-    if (low) {
-      span.text = insert(low);
-      const extra = measure(span.text) - original;
-      width += extra;
-      for (let i = fillSpan + 1; i < spans.length; i++) spans[i].x += extra;
-    }
-  }
-  return { width, spans };
-}
-
-/** Draw each stretch in the same font(s) used for its measurement. */
-function paintSpacedValue(
-  ctx: CanvasRenderingContext2D, padded: NonNullable<CellPaintValue['padded']>,
-  font: CellFont, x: number, geom: RichCellGeom, cs: number, dpr: number, cjkFallback?: CjkLang,
-): void {
-  const { baseline, textY } = singleLineVerticalAnchor(geom);
-  const left = x - (ctx.textAlign === 'right' ? padded.width : ctx.textAlign === 'center' ? padded.width / 2 : 0);
-  for (const span of padded.spans) {
-    let start = left + span.x;
-    let text = span.text;
-    if (span.repeat) {
-      const { glyph, advance, count } = span.repeat;
-      const first = Math.max(0, Math.floor(-start / advance));
-      const end = Math.min(count, Math.ceil((ctx.canvas.width - start) / advance));
-      if (end <= first) continue;
-      start += first * advance;
-      text = glyph.repeat(Math.min(ctx.canvas.width, end - first));
-    }
-    if (!text) continue;
-    const painted = cellSymbolPaint(ctx, font, text, cs, cjkFallback);
-    const segments = painted.runs ? richRunSegments(ctx, painted.runs, font, cs, cjkFallback)
-      : [{ text: painted.text, font: painted.font, width: measureCellText(ctx, font, text, cs, cjkFallback) }];
-    drawResolvedRichLine(ctx, segments, start, textY, baseline, cs, dpr, {}, cjkFallback);
-  }
-}
-
-/** §18.3.1.13 gives the text area. General first tries shorter forms
- * (§18.8.30). For explicit formats we use the same overflow marker when
- * the formatted number cannot fit: clipping a leading digit or sign can
- * silently display another value. This is a paint decision in the drawing
- * font. The stored value and width-independent text stay available to
- * copy and find. Wrapping, rotation and shrink-to-fit own their layout. */
+/** Shortens a General number to the column's text area (§18.3.1.13, less
+ *  `reservedW` for indent or an icon-set icon), measured in the cell's current
+ *  `ctx.font` (§18.8.30, issue #2179; see {@link fitGeneralNumber}). Every other
+ *  number format keeps its text there, as do shrink-to-fit cells (they scale
+ *  instead), rotated or stacked text (no horizontal width to fit) and wrapped
+ *  cells (the text their automatic row height was measured with).
+ *
+ *  The resulting text is then checked once against `clip`, line by line as
+ *  its path draws it (issue #2592). Text that shows whole is returned
+ *  untouched, so the paint of every number that fits is unchanged. Only a
+ *  number the clip would cut, where a lost digit or sign would show another
+ *  number, is refitted (see {@link refitClippedNumber}): a section of
+ *  literals alone is left to the clip, like text. Text the main loop scales,
+ *  rotates or stacks is never cut this way and is not checked. */
 function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
-  area: ReturnType<typeof numberArea>,
+  cellW: number,
+  reservedW: number,
   measure: (text: string) => number = (text) => ctx.measureText(text).width,
-  regionalFormat?: string,
-): CellPaintValue {
-  if (formatted.fill || xf.textRotation || xf.wrapText || formatted.text.includes('\n')) return formatted;
-  const { clipWidth } = area;
-  // A section containing only alignment spaces (e.g. ?? for zero)
-  // has no visible number to protect from clipping.
-  const check = cell.value.type === 'number' && !formatted.textOnly && !xf.shrinkToFit
-    && (formatted.general || /\S/u.test(formatted.text));
-  if (check && clipWidth <= 0) return { ...formatted, fill: true };
-  if (!formatted.spacing) {
-    if (!check) return formatted;
-    if (formatted.general) return fitGeneralNumber(cell, formatted, text => measure(text) <= clipWidth, regionalFormat);
-    return measure(formatted.text) > clipWidth ? { ...formatted, fill: true } : formatted;
-  }
-
-  const fitted = check && formatted.general ? fitGeneralNumber(cell, formatted,
-    text => spacedValue(formatted, text, measure, 0, 0).width <= clipWidth, regionalFormat) : formatted;
-  if (fitted.fill) return fitted;
-  const layout = spacedValue(fitted, fitted.text, measure, clipWidth, ctx.canvas.width);
-  if (check && layout.width > clipWidth) return { ...fitted, fill: true };
-  return { ...fitted, logicalText: fitted.text, text: layout.spans.map(span => span.text).join(''),
-    padded: layout.spans.length > 1 ? layout : undefined };
+  regionalFormat: string | undefined,
+  clip: NumberClip,
+): FormattedCell {
+  const ownLayout = !!(xf.shrinkToFit || xf.textRotation);
+  if (ownLayout && !clip.prePass) return formatted;
+  const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
+  const fitted = ownLayout || xf.wrapText ? formatted
+    : fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
+  if (cell.value.type !== 'number' || fitted.fill || fitted.literal) return fitted;
+  const width = clip.measure ?? measure;
+  const { font, cs, cjkFallback } = clip.wrap;
+  const shows = (text: string): boolean => {
+    // Only these two cases depend on whether the value paints as runs.
+    const asRuns = ((clip.prePass && text.includes('\n')) || clip.runsWidth !== undefined)
+      && !!cellSymbolPaint(ctx, font, text, cs, cjkFallback).runs;
+    const clipWidth = asRuns ? clip.runsWidth ?? clip.width : clip.width;
+    return (xf.wrapText ? wrappedInkWidths(ctx, text, clip)
+      : (clip.prePass && !asRuns ? [text] : text.split('\n')).map((line) => inkWidth(line, clip.align, width))
+    ).every((lineWidth) => lineWidth <= clipWidth);
+  };
+  return shows(fitted.text) ? fitted : refitClippedNumber(cell, fitted, shows, regionalFormat);
 }
 
 /** How a candidate cell text (a General number shortening) is measured: in
@@ -2019,12 +1944,12 @@ function fitNumberToCell(
 function cellTextMeasure(
   ctx: CanvasRenderingContext2D, font: CellFont, cs: number, cjkFallback?: CjkLang,
 ): ((text: string) => number) | undefined {
-  return font.vertAlign || isSymbolFontFamily(cachedThemeCellFont(font, themeCellFontByContext.get(ctx)).family)
+  return isSymbolFontFamily(cachedThemeCellFont(font, themeCellFontByContext.get(ctx)).family)
     ? (text) => measureCellText(ctx, font, text, cs, cjkFallback) : undefined;
 }
 
-/** Invalid dates and numeric overflow use Excel's hash fill (issue #1710).
- * Only paint repeats the marker across the visible cell
+/** Invalid date/time display follows Excel's hash fill (issue #1710).
+ * Formatting APIs expose only '#'; painting repeats it in the visible cell
  * width. Bound the allocation by the target canvas, including huge/offscreen
  * merges, and keep the marker horizontal even for wrapped/rotated cells.
  */
@@ -2033,22 +1958,14 @@ function drawHashFill(
   cx: number, cy: number, cellW: number, cellH: number,
   alignV: string, font: CellFont, cs: number, cjkFallback?: CjkLang,
 ): void {
-  const start = Math.max(0, cx);
-  const span = Math.min(cx + cellW, ctx.canvas.width) - start;
-  if (span <= 0) return;
-  // Even a single marker may be wider than the space beside an icon.
-  // Intersect the caller's cell/selection clip with that free span.
-  ctx.beginPath();
-  ctx.rect(start, cy, span, cellH);
-  ctx.clip();
+  const padding = 3;
+  const left = Math.max(0, cx) + padding;
+  const available = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
+  if (available <= 0) return;
   // The marker is text in the cell font like any value (symbol-paint.ts).
   const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
-  ctx.font = buildFont(ctx, vertAlignDrawFont(painted.font), cs, cjkFallback, painted.text);
+  if (painted.font !== font) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
   const hashWidth = ctx.measureText(painted.text).width;
-  // Drop the insets before clipping even a single marker.
-  const padding = span >= hashWidth + 6 ? 3 : 0;
-  const left = start + padding;
-  const available = span - 2 * padding;
   const count = hashWidth > 0 ? Math.max(1, Math.floor(available / hashWidth)) : 1;
   ctx.textAlign = 'left';
   const { baseline, textY } = singleLineVerticalAnchor({
@@ -2317,27 +2234,6 @@ interface RenderContext {
 // ────────────────────────────────────────────────────────────────
 // Icon Set drawing
 // ────────────────────────────────────────────────────────────────
-function cellIconPadding(icon: CfResult['iconSet'], width: number, height: number): number {
-  return icon && icon.name !== 'NoIcons' ? Math.max(8, Math.round(Math.min(width, height) * 0.55)) + 4 : 0;
-}
-
-/** Reserve exactly the painted icon and its two-pixel margins, including
- * when a merged cell's anchor has scrolled outside the viewport. */
-function paintCellIcon(
-  ctx: CanvasRenderingContext2D, icon: CfResult['iconSet'], x: number, y: number, width: number, height: number,
-): number {
-  const pad = cellIconPadding(icon, width, height);
-  if (!icon || !pad) return 0;
-  const size = pad - 4;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, width, height);
-  ctx.clip();
-  drawCfIcon(ctx, icon.name, icon.index, x + 2, y + (height - size) / 2, size);
-  ctx.restore();
-  return pad;
-}
-
 const ICON_COLORS_3 = ['#FF0000', '#FFFF00', '#00B050'];
 const ICON_COLORS_4 = ['#FF0000', '#FF6600', '#FFFF00', '#00B050'];
 const ICON_COLORS_5 = ['#FF0000', '#FF6600', '#FFFF00', '#92D050', '#00B050'];
@@ -2510,19 +2406,6 @@ function renderQuadrant(
   // spans and the clip rect all mirror) while leaving glyphs un-flipped and
   // cell-level left/right alignment physical.
   const mirrorX = (x: number, w: number): number => rc.rtl ? rtlMirrorX(x, w, rc.canvasW) : x;
-  function reportText(key: string, row: number, col: number, text: string,
-    x: number, y: number, width: number, height: number): void {
-    if (!rc.textRuns || !text) return;
-    const owned = col >= rc.textRunPane.first && col <= rc.textRunPane.last;
-    const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
-    if (!runs.has(key)) {
-      runs.set(key, {
-        sheetName: rc.worksheet.name, cellRef: formatA1(row, col), text,
-        x: mirrorX(owned ? x : x + rc.textRunPane.ownerShiftX, width),
-        y, width, height, row, col,
-      });
-    }
-  }
 
   // Canvas x for each column
   const colXs: number[] = [];
@@ -2604,7 +2487,6 @@ function renderQuadrant(
     if (aCx + cW <= clipX || aCx >= clipX + clipW || aCy + cH <= clipY || aCy >= clipY + clipH) {
       continue;
     }
-    const anchorX = aCx;
     aCx = mirrorX(aCx, cW);
     const key = `${aRow}:${aCol}`;
     const cell = rc.cellMap.get(key);
@@ -2640,7 +2522,7 @@ function renderQuadrant(
 
     if (!cell) continue;
     const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
-    if ((!unfitted.text && !unfitted.spacing?.some(pair => pair.kind === '*')) || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
+    if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
     ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
@@ -2662,13 +2544,21 @@ function renderQuadrant(
     // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
     // character widths (MDW) of the workbook's normal-style font.
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
-    const iconReserve = paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
-    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconReserve;
-    const area = numberArea(aCx, cW, alignH, paddingX, leftPad, iconReserve, aCx);
-    const numeric = cell.value.type === 'number' && !xf.wrapText && !xf.textRotation;
-    const formatted = fitNumberToCell(ctx, cell, unfitted, xf, area,
-      cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
-    if (numeric && !unfitted.fill) reportText(key, aRow, aCol, formatted.logicalText ?? formatted.text, anchorX, aCy, cW, cH);
+    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0);
+    // A General number shortens to the merged width (issue #2179) exactly as
+    // in the main loop, icon-set reservation included, so the value does not
+    // change when the anchor scrolls out of view.
+    const iconReserve = cf.iconSet ? Math.max(8, Math.round(Math.min(cW, cH) * 0.55)) + 4 : 0;
+    // The anchors and clip this pre-pass draws the value with (below).
+    const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX + iconReserve,
+      cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat,
+      {
+        ...(alignH === 'right' ? { align: 'right', width: cW - paddingX }
+          : alignH === 'center' ? { align: 'center', width: cW }
+          : { align: 'left', width: cW - leftPad }),
+        prePass: true,
+        wrap: { width: cW - leftPad - paddingX, font: fontForDraw, cs, cjkFallback },
+      });
     const text = formatted.text;
     // The value as it paints (symbol-encoded faces, symbol-paint.ts).
     const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
@@ -2680,14 +2570,14 @@ function renderQuadrant(
     ctx.clip();
 
     if (formatted.fill) {
-      drawHashFill(ctx, area.x, aCy, area.width, cH, alignV, fontForDraw, cs, cjkFallback);
+      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback);
       ctx.restore();
       continue;
     }
 
     let textX: number;
     if (alignH === 'right') { textX = aCx + cW - paddingX; ctx.textAlign = 'right'; }
-    else if (alignH === 'center' || alignH === 'centerContinuous') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
+    else if (alignH === 'center') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
     else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
 
     // Text layout mirrors the main loop's merged-anchor path (see the
@@ -2710,17 +2600,7 @@ function renderQuadrant(
     const runs = symbolRuns ?? colouredRuns;
     const hasRichText = runs && runs.length > 0;
 
-    if (numeric && !hasRichText && painted.font.vertAlign) {
-      ctx.font = buildFont(ctx, vertAlignDrawFont(painted.font), cs, cjkFallback, painted.text);
-    }
-    if (numeric && xf.shrinkToFit) {
-      const width = hasRichText ? measureCellText(ctx, fontForDraw, text, cs, cjkFallback) : ctx.measureText(painted.text).width;
-      shrinkNumber(ctx, formatted.padded?.width ?? width, area.clipWidth, textX);
-    }
-    if (formatted.padded && !rawRuns?.length) {
-      paintSpacedValue(ctx, formatted.padded, { ...fontForDraw, color: textColor, underline: fontForDraw.underline || !!hyperlinkUrl },
-        textX, { alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY }, cs, dpr, cjkFallback);
-    } else if (xf.wrapText && hasRichText) {
+    if (xf.wrapText && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
       // renders identical wrapped rich text — per-run fonts, super/subscript,
       // underline/strike, and bidi (previously this pre-pass drew only plain
@@ -2745,8 +2625,7 @@ function renderQuadrant(
       // multiple lines on a hard break) instead of joined base-font text.
       drawNonWrapRichText(
         ctx, runs, runBase,
-        { alignH: alignH === 'centerContinuous' ? 'center' : alignH, alignV,
-          cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY },
+        { alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY },
         cs, dpr, { fontColor: cf.fontColor, readingOrder: xf.readingOrder }, cjkFallback
       );
     } else {
@@ -2754,7 +2633,7 @@ function renderQuadrant(
         alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
       });
       ctx.textBaseline = baseline;
-      ctx.fillText(painted.text, textX, textY + (numeric ? baselineShift(painted.font, cs) : 0));
+      ctx.fillText(painted.text, textX, textY);
     }
     ctx.restore();
   }
@@ -3037,7 +2916,7 @@ function renderQuadrant(
 
       if (!cell) continue;
       const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
-      if ((!unfitted.text && !unfitted.spacing?.some(pair => pair.kind === '*')) || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
+      if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
 
       textTasks.push(() => {
       // CF is the top layer: a matched rule's toggle, on or off, overrides
@@ -3063,7 +2942,9 @@ function renderQuadrant(
       // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
       // character widths (MDW) of the workbook's normal-style font.
       const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
-      const iconPad = paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH);
+      // IconSet: reserve space on the left for the icon
+      const iconSz = cf.iconSet ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) : 0;
+      const iconPad = iconSz > 0 ? iconSz + 4 : 0;
       const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
 
       // ECMA-376 §18.18.40 ST_HorizontalAlignment value `centerContinuous`:
@@ -3093,11 +2974,31 @@ function renderQuadrant(
         ? cx - (centerContinuousW - cellW)
         : cx;
 
-      const area = numberArea(centerContinuousX, centerContinuousW, alignH, paddingX, leftPad, iconPad, cx);
+      // A General number shortens to the width its alignment gives the text
+      // (merged cells use the merged width, centerContinuous its range) rather
+      // than being clipped (issue #2179).
+      // The anchors and clip a number is drawn with below (a number never
+      // spills into its neighbours), and the reduced size of a super/subscript
+      // cell font (§18.4.14) on the plain path.
+      const fitMeasure = cellTextMeasure(ctx, fontForDraw, cs, cjkFallback);
+      const spreadsFromLeft = alignH === 'distributed'
+        || (alignH === 'justify' && !xf.wrapText && !unfitted.text.includes('\n'));
       const formatted = fitNumberToCell(
-        ctx, cell, unfitted, xf, area,
-        cellTextMeasure(ctx, fontForDraw, cs, cjkFallback),
+        ctx, cell, unfitted, xf,
+        alignH === 'centerContinuous' ? centerContinuousW : cellW, leftPad - paddingX,
+        fitMeasure,
         rc.regionalFormat,
+        {
+          ...(alignH === 'right' ? { align: 'right', width: cellW - paddingX }
+            : alignH === 'center' ? { align: 'center', width: cellW }
+            : alignH === 'centerContinuous' ? { align: 'center', width: centerContinuousW }
+            // Runs spread from the left padding, the plain path from the inset.
+            : { align: 'left', width: cellW - (spreadsFromLeft ? paddingX : leftPad), runsWidth: cellW - leftPad }),
+          measure: fontForDraw.vertAlign
+            ? (value) => measureCellText(ctx, fontForDraw, value, cs, cjkFallback, true) : fitMeasure,
+          prePass: false,
+          wrap: { width: cellW - leftPad - paddingX, font: fontForDraw, cs, cjkFallback },
+        },
       );
       const text = formatted.text;
       // The value as it paints: every measurement below and every paint use
@@ -3121,9 +3022,9 @@ function renderQuadrant(
       const runBase = symbolRuns && !colouredRuns?.length ? plainRunBase : richBaseFont;
       let runs = symbolRuns ?? colouredRuns;
       const symbolSegments = symbolRuns && richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback);
-      const valueWidth = () => formatted.padded?.width ?? (symbolSegments
+      const valueWidth = () => symbolSegments
         ? symbolSegments.reduce((sum, seg) => sum + seg.width, 0)
-        : ctx.measureText(paintText).width);
+        : ctx.measureText(paintText).width;
 
       // Text overflow into adjacent empty cells is observed Excel display
       // behavior when `wrapText=false`; OOXML persists the cell's alignment
@@ -3225,13 +3126,11 @@ function renderQuadrant(
         }
       }
       if (alignH === 'distributed' || (alignH === 'justify' && !xf.wrapText && !hasHardBreak)) {
-        const innerW = Math.max(1, cellW - paddingX * 2 - iconPad);
+        const innerW = Math.max(1, cellW - paddingX * 2);
         const naturalW = symbolSegments ? valueWidth() : ctx.measureText(painted.paint(drawText)).width;
         // One gap per authored character: a converted symbol may carry VS15.
         const gaps = Math.max(1, [...drawText].length - 1);
-        // Padded spans already have explicit positions. Distributing the
-        // concatenated glyphs a second time can push digits past the clip.
-        if (!formatted.padded && naturalW < innerW) {
+        if (naturalW < innerW) {
           letterSpacingPx = Math.max(0, (innerW - naturalW) / gaps);
         }
       }
@@ -3251,7 +3150,7 @@ function renderQuadrant(
         textAlign = 'center';
       } else if (alignH === 'distributed' || (alignH === 'justify' && !xf.wrapText && !hasHardBreak)) {
         // Distribute characters evenly: first hugs left edge, last hugs right.
-        textX = cx + paddingX + iconPad;
+        textX = cx + paddingX;
         textAlign = 'left';
       } else {
         textX = cx + leftPad;
@@ -3262,22 +3161,26 @@ function renderQuadrant(
       const isStacked = rotation === 255;
       const isRotated = rotation > 0 && rotation !== 255;
 
+      // Draw icon set icon (before text clip block)
+      if (cf.iconSet && iconSz > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx, cy, cellW, cellH);
+        ctx.clip();
+        drawCfIcon(ctx, cf.iconSet.name, cf.iconSet.index, cx + 2, cy + (cellH - iconSz) / 2, iconSz);
+        ctx.restore();
+      }
+
       ctx.save();
       ctx.beginPath();
       ctx.rect(drawX, cy, drawW, cellH);
       ctx.clip();
 
-      // Numeric overflow changes only the paint. Report the formatted
-      // value and anchor bounds through the usual pane deduplication.
-      // Invalid dates already carry a fill marker before width fitting.
-      if (!unfitted.fill && !isStacked && !isRotated) {
-        reportText(key, rowIndex, colIndex, formatted.logicalText ?? text, ltrCx, cy, cellW, cellH);
-      }
-
       if (formatted.fill) {
-        drawHashFill(ctx, area.x, cy, area.width, cellH,
-          alignV, fontForDraw, cs, cjkFallback);
+        drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, cjkFallback);
         ctx.restore();
+        // A number too wide for its cell still reports its formatted value.
+        if (!unfitted.fill) reportTextRun();
         return;
       }
 
@@ -3341,11 +3244,7 @@ function renderQuadrant(
       }
 
       // shrinkToFit: scale context horizontally if text is wider than cell
-      if (xf.shrinkToFit && isNumeric) {
-        const width = paintFont.vertAlign && !symbolSegments
-          ? measureCellText(ctx, fontForDraw, text, cs, cjkFallback) : valueWidth();
-        shrinkNumber(ctx, formatted.padded?.width ?? width, area.clipWidth, textX);
-      } else if (xf.shrinkToFit) {
+      if (xf.shrinkToFit) {
         const textW = valueWidth();
         const availW = cellW - leftPad - paddingX;
         if (textW > availW && textW > 0) {
@@ -3382,9 +3281,7 @@ function renderQuadrant(
         ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY }
         : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY };
 
-      if (formatted.padded && !rawRuns?.length) {
-        paintSpacedValue(ctx, formatted.padded, plainRunBase, textX, runGeom, cs, dpr, cjkFallback);
-      } else if (xf.wrapText && richRuns) {
+      if (xf.wrapText && richRuns) {
         // Rich text with wrapping — shared with the off-screen pre-pass.
         drawWrappedRichText(
           ctx, richRuns, runBase,
@@ -3418,8 +3315,13 @@ function renderQuadrant(
         // §18.4.14 mandates the size reduction; the exact ratio/offset is
         // implementation-defined (ratios match Office's visual output).
         const cellVertAlign = paintFont.vertAlign;
-        const vaYShift = baselineShift(paintFont, cs);
-        const drawFont = vertAlignDrawFont(paintFont);
+        const baseSizePxOrig = vMetricPx(font.size, cs);
+        let vaYShift = 0;
+        if (cellVertAlign === 'superscript') vaYShift = -Math.round(baseSizePxOrig * 0.35);
+        else if (cellVertAlign === 'subscript') vaYShift = Math.round(baseSizePxOrig * 0.10);
+        const drawFont: CellFont = cellVertAlign
+          ? { ...paintFont, size: paintFont.size * 0.65 }
+          : paintFont;
         if (cellVertAlign) {
           ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, paintText);
         }
@@ -3521,6 +3423,26 @@ function renderQuadrant(
       }
 
       ctx.restore();
+      reportTextRun();
+
+      function reportTextRun(): void {
+        if (!text || !rc.textRuns) return;
+        const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
+        const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
+        if (!runs.has(key)) {
+          runs.set(key, {
+            sheetName: rc.worksheet.name,
+            cellRef: formatA1(rowIndex, colIndex),
+            text,
+            x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
+            y: cy,
+            width: cellW,
+            height: cellH,
+            row: rowIndex,
+            col: colIndex,
+          });
+        }
+      }
       });
     }
   }
@@ -3821,7 +3743,10 @@ function requiredAutoCellHeightPx(
   // Keep the wrapping width identical to paint: icon-set cells reserve their
   // current icon square plus 4px. The icon itself scales with the row height,
   // so the row solver below iterates this monotonic dependency to a fixed point.
-  const iconPad = cellIconPadding(iconSet, cellWidthPx, currentRowHeightPx);
+  const iconSize = iconSet
+    ? Math.max(8, Math.round(Math.min(cellWidthPx, currentRowHeightPx) * 0.55))
+    : 0;
+  const iconPad = iconSize > 0 ? iconSize + 4 : 0;
   const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
   const availableWidth = Math.max(1, cellWidthPx - leftPad - paddingX);
   const rawRuns = cell.value.type === 'text' ? cell.value.runs : undefined;
@@ -4291,13 +4216,12 @@ function virtualizedTextOverflowOverscan(
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
-    const iconPad = cellIconPadding(cf.iconSet, cellW, cellH);
+    const iconSize = cf.iconSet ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) : 0;
+    const iconPad = iconSize > 0 ? iconSize + 4 : 0;
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
     const symbolRuns = symbolRichRuns(ctx, cell.value.type === 'text' ? cell.value.runs : undefined,
       effectiveFont, cs, cjkFallback, painted);
-    const textPx = (formatted.spacing
-      ? spacedValue(formatted, text, part => measureCellText(ctx, effectiveFont, part, cs, cjkFallback), 0, 0).width
-      : symbolRuns
+    const textPx = (symbolRuns
       ? richRunSegments(ctx, symbolRuns, effectiveFont, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
       : ctx.measureText(painted.text).width) + leftPad + paddingX;
     const overflow = Math.max(0, textPx - cellW);

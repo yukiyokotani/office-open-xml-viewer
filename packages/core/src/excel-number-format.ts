@@ -161,10 +161,6 @@ export function selectFormatSection(
   return { section: parsed[index], index, useMagnitude: false };
 }
 
-/** Report a width-dependent pair at its output position. General suffix
- * offsets are relative to the suffix so the number can change precision. */
-type FormatSpacing = (kind: '*' | '_', glyph: string, offset: number, suffix?: boolean) => void;
-
 /** The literal text around the General keyword of a section. */
 export interface GeneralSectionAffixes {
   prefix: string;
@@ -182,7 +178,7 @@ export interface GeneralSectionAffixes {
  * fill (`*x`, nothing) pairs, a currency bracket's symbol and plain
  * punctuation are literal; other brackets are metadata.
  */
-export function generalSectionAffixes(body: string, context?: 'cell', spacing?: FormatSpacing): GeneralSectionAffixes | null {
+export function generalSectionAffixes(body: string, context?: 'cell'): GeneralSectionAffixes | null {
   let prefix = '';
   let suffix = '';
   let seen = false;
@@ -200,13 +196,11 @@ export function generalSectionAffixes(body: string, context?: 'cell', spacing?: 
     } else if (ch === '\\') {
       add(body[i + 1] ?? '');
       i += 2;
-    } else if (ch === '_' || ch === '*') {
-      const point = body.codePointAt(i + 1);
-      if (point === undefined) break;
-      const glyph = String.fromCodePoint(point);
-      spacing?.(ch, glyph, seen ? suffix.length : prefix.length, seen);
-      if (ch === '_') add(' ');
-      i += 1 + glyph.length;
+    } else if (ch === '_') {
+      add(' ');
+      i += 2;
+    } else if (ch === '*') {
+      i += 2;
     } else if (ch === '[') {
       const end = body.indexOf(']', i);
       if (end < 0) return null;
@@ -217,10 +211,10 @@ export function generalSectionAffixes(body: string, context?: 'cell', spacing?: 
       if (seen) return null;
       seen = true;
       i += 7;
-      // §18.8.30 scales digit placeholders only. MS-OI29500 §2.1.712
-      // permits trailing separators in NFNumber, not NFGeneral. Recover
-      // malformed cell formats as General without changing the value or
-      // discarding literals. Chart labels retain the strict grammar.
+      // §18.8.30 scales digit placeholders only, and MS-OI29500 §2.1.712
+      // permits trailing separators in NFNumber, not NFGeneral. A cell
+      // recovers such a section as General, its value and literals intact
+      // (issue #2592); chart labels keep the strict grammar.
       if (context === 'cell') while (body[i] === ',') i++;
     } else if (ch === '%') {
       percent = true;
@@ -446,7 +440,7 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
  * now correct in both systems).
  * Standalone calls default to the calling realm’s regional format.
  */
-export function formatExcelDateTime(serial: number, section: string, date1904 = false, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null, spacing?: FormatSpacing): string {
+export function formatExcelDateTime(serial: number, section: string, date1904 = false, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null): string {
   const symbols = numberFormatSymbols(sectionLocale, regionalFormat);
   const elapsedSection = hasElapsedBracket(section);
   const subSecondDigits = fractionalSecondDigits(section);
@@ -558,12 +552,11 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         if (i < section.length) i++;
       }
 
-    } else if (ch === '_' || ch === '*') {
-      const point = section.codePointAt(i + 1);
-      if (point === undefined) break;
-      const glyph = String.fromCodePoint(point);
-      spacing?.(ch, glyph, result.length);
-      i += 1 + glyph.length;
+    } else if (ch === '_') {
+      i += 2; // _ followed by a padding character — skip both
+
+    } else if (ch === '*') {
+      i += 2; // * followed by fill character — skip both
 
     } else if (ch === '\\') {
       const escaped = section[i + 1];

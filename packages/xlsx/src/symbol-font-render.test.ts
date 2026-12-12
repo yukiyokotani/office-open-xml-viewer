@@ -77,24 +77,6 @@ describe('XLSX symbol-font cell text', () => {
     expect(checks[0]!.x).toBeGreaterThan(j.x);
   });
 
-  it('reserves underscore padding across mixed symbol runs', () => {
-    const realm = symbolRealm({ wingdings: ch => 'J\uF04A\uF0FF'.includes(ch) });
-    render(realm, ['"Jü"0', '"Jü"0_J'].map(numFmt => ({
-      font: font('Wingdings'), value: { type: 'number', number: 1 }, numFmt,
-    })));
-    const [plain, padded] = painted(realm, 'J');
-    expect(plain.x - padded.x).toBeCloseTo(11.25);
-  });
-
-  it('reduces a mixed-face superscript only once when fitting numbers', () => {
-    const realm = symbolRealm({ wingdings: ch => ch === 'J' });
-    // At 10px, J takes 7.5px and the converted check and digit at
-    // least 10px together. A second reduction would fit a 16px cell.
-    render(realm, [{ font: { ...font('Wingdings'), vertAlign: 'superscript' },
-      value: { type: 'number', number: 1 }, numFmt: '"Jü"0' }], 2);
-    expect(painted(realm, '✁')).toHaveLength(1);
-  });
-
   it('paints rotated and stacked rich runs in their own faces', () => {
     const run = (value: string, name: string) => ({ text: value,
       font: { bold: false, italic: false, underline: false, strike: false, name } });

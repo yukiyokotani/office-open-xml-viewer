@@ -36,13 +36,7 @@ function cellValueText(value: CellValue): string {
   }
 }
 
-interface Spacing {
-  kind: '*' | '_';
-  glyph: string;
-  offset: number;
-  suffix?: boolean;
-  space?: boolean;
-}
+type GeneralSectionAffixes = NonNullable<ReturnType<typeof generalSectionAffixes>>;
 
 /**
  * A formatted cell value together with any text colour the number-format code
@@ -50,23 +44,28 @@ interface Spacing {
  * matched section began with a `[Red]`/…/`[ColorN]` token, otherwise absent.
  */
 export interface FormattedCell {
-  /** Section instructions in output order. Only fixed and General formats
-   * include a stand-in space for underscore in width-independent text. */
-  spacing?: Spacing[];
   text: string;
   color?: string;
   /** Paint '#' across the available cell width, rather than a literal hash. */
   fill?: boolean;
-  /** A literal-only section with no numeric placeholders. */
-  textOnly?: boolean;
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
   general?: boolean;
   /** Decimal symbol for the width-dependent forms of an authored General. */
   generalDecimal?: string;
-  /** Value of a composed General section after sign and divisor handling. */
+  /** Value of a composed General section after sign and scale handling. */
   generalValue?: number;
-  generalAffixes?: NonNullable<ReturnType<typeof generalSectionAffixes>>;
+  /** The literals around the General keyword of the section. */
+  generalAffixes?: GeneralSectionAffixes;
+  /** A General number whose text stays as it is while its cell shows it
+   *  whole, and takes a shorter General form only where the cell would clip
+   *  it (issue #2592; see {@link refitClippedNumber}). */
+  generalIfClipped?: boolean;
+  /** Offsets in `text` of each `*x` repeat character, emitted once
+   *  (§18.8.30). A cell too narrow for the text paints it without them. */
+  repeatAt?: number[];
+  /** The section has no number placeholder, so its text shows no number. */
+  literal?: boolean;
 }
 
 /** A conditional-format number format: a dxf's id and code, with the
@@ -163,7 +162,7 @@ export function formatCellValueWithColor(
   // original text. Cells without a 4-section format pass through unchanged.
   if (cell.value.type !== 'number') {
     const text = cellValueText(cell.value);
-    return effectiveFmt ? applyTextSection(text, effectiveFmt) : { text };
+    return { text: effectiveFmt ? applyTextSection(text, effectiveFmt) : text };
   }
 
   // Library policy: cell values are rendered from the cached `<v>` only
@@ -198,13 +197,13 @@ function sectionDivisor(divisors: readonly number[] | undefined, index: number):
  *   - `@` substitutes the original text; quoted / escaped literals are emitted;
  *     `[...]` metadata and `_`/`*` pad pairs follow the numeric conventions.
  */
-function applyTextSection(text: string, formatCode: string): FormattedCell {
+function applyTextSection(text: string, formatCode: string): string {
   const sections = splitFormatSections(formatCode);
   const textIndex = textSectionIndex(sections);
   // Without a text section, text is unaffected by the format.
-  if (textIndex < 0) return { text };
+  if (textIndex < 0) return text;
   const section = sections[textIndex];
-  const formatted: FormattedCell = { text: '' };
+  if (section === '') return '';
   let out = '';
   let i = 0;
   while (i < section.length) {
@@ -223,18 +222,13 @@ function applyTextSection(text: string, formatCode: string): FormattedCell {
       out += text;
       i++;
     } else if (ch === '_' || ch === '*') {
-      const point = section.codePointAt(i + 1);
-      if (point === undefined) break;
-      const glyph = String.fromCodePoint(point);
-      (formatted.spacing ??= []).push({ kind: ch, glyph, offset: out.length });
-      i += 1 + glyph.length;
+      i += 2;
     } else {
       out += ch;
       i++;
     }
   }
-  formatted.text = out;
-  return formatted;
+  return out;
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -288,16 +282,11 @@ const BUILTIN_NUMERIC_FMT: Record<number, string> = {
   9: '0%',
   10: '0.00%',
   11: '0.00E+00',
-  12: '# ?/?',
-  13: '# ??/??',
   37: '#,##0 ;(#,##0)',
   38: '#,##0 ;[Red](#,##0)',
   39: '#,##0.00;(#,##0.00)',
   40: '#,##0.00;[Red](#,##0.00)',
   48: '##0.0E+0',
-  // Like an explicit @, this has no numeric section. Numbers fall back
-  // to width-dependent General, while stored strings pass through.
-  49: '@',
 };
 
 // ECMA-376 Part 1 §18.8.30 ("General" format, Numbers) specifies the General
@@ -434,25 +423,25 @@ function generalForBudget(value: DecimalDigits, budget: number): string | null {
  * Narrower budgets first drop rounded decimal places, then switch to
  * exponential form as the §18.8.30 conditions require. Without `fits`, only
  * the cap applies (the text of a wide enough column). Returns `null` when no
- * form fits (§18.8.30 then shows "#").
+ * form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps the shortest form).
  */
 export function formatGeneralNumber(num: number, fits?: (text: string) => boolean, regionalFormat = resolveRegionalFormat()): string | null {
   return generalNumberWithDecimal(num, numberFormatSymbols(undefined, regionalFormat).decimal, fits);
 }
 
 function generalNumberWithDecimal(
-  num: number, decimal: string, fits?: (text: string) => boolean, affixes?: FormattedCell['generalAffixes'],
+  num: number, decimal: string, fits?: (text: string) => boolean, affixes?: GeneralSectionAffixes,
 ): string | null {
   if (!Number.isFinite(num)) return String(num);
-  // A single section takes the sign before its prefix. Canonicalize -0.
+  // A lone section carries no sign of its own: the minus leads its literals.
   const prefix = (num < 0 ? '-' : '') + (affixes?.prefix ?? '');
   const suffix = affixes?.suffix ?? '';
-  if (num === 0) {
+  if (num === 0) { // canonicalizes -0 to "0"
     const zero = prefix + '0' + suffix;
     return !fits || fits(zero) ? zero : null;
   }
   const value = decimalDigits(Math.abs(num));
-  // Shift decimal digits to avoid overflow or underflow from scaling.
+  // A percent section shows the value times 100: shift the decimal digits.
   if (affixes?.percent) value.exp += 2;
   let previous: string | null = null;
   for (let budget = GENERAL_MAX_CHARS; budget >= 1; budget--) {
@@ -472,8 +461,10 @@ function formatGeneralText(num: number, regionalFormat: string): string {
 
 /**
  * Shortens a General number to its available width, as
- * {@link formatGeneralNumber} specifies (§18.8.30). Signal the paint-only
- * hash fill if even the shortest form cannot fit.
+ * {@link formatGeneralNumber} specifies (§18.8.30). When even the shortest
+ * form does not fit, that shortest form is kept (and clipped by paint) rather
+ * than replaced by Excel's "#" fill, so a value is never hidden. Every other
+ * number format, non-numeric cells and texts that fit are returned unchanged.
  */
 export function fitGeneralNumber(
   cell: Cell,
@@ -482,9 +473,46 @@ export function fitGeneralNumber(
   regionalFormat = resolveRegionalFormat(),
 ): FormattedCell {
   if (cell.value.type !== 'number' || !formatted.general || fits(formatted.text)) return formatted;
-  const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number,
-    formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, fits, formatted.generalAffixes);
-  return text === null ? { ...formatted, fill: true } : { ...formatted, text };
+  let shortest: string | null = null;
+  const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, (candidate) => {
+    shortest = candidate;
+    return fits(candidate);
+  });
+  const shown = text ?? shortest;
+  if (shown === null) return formatted;
+  return { ...formatted, text: shown };
+}
+
+/**
+ * The paint text of a number that its cell would clip (issue #2592). A clip
+ * can cut a leading digit or sign and so show another number, which Excel
+ * never does. `fits` tells whether a text shows whole in the cell. In order:
+ * the text without its `*x` repeat characters, which fill only spare width;
+ * the widest General form that fits, for a General number (§18.8.30); else
+ * the `#` fill. `text` stays the formatted value for text-run reporting when
+ * `#` is painted.
+ */
+export function refitClippedNumber(
+  cell: Cell,
+  formatted: FormattedCell,
+  fits: (text: string) => boolean,
+  regionalFormat = resolveRegionalFormat(),
+): FormattedCell {
+  if (cell.value.type !== 'number' || formatted.fill) return formatted;
+  if (formatted.repeatAt) {
+    let text = formatted.text;
+    // Whole code points: the lexer emits a surrogate pair as two units.
+    for (const at of [...formatted.repeatAt].reverse()) {
+      text = text.slice(0, at) + text.slice(at + (text.codePointAt(at)! > 0xFFFF ? 2 : 1));
+    }
+    if (fits(text)) return { ...formatted, text };
+  }
+  if (formatted.general || formatted.generalIfClipped) {
+    const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number,
+      formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, fits, formatted.generalAffixes);
+    if (text !== null) return { ...formatted, text };
+  }
+  return { ...formatted, fill: true };
 }
 
 /**
@@ -503,13 +531,14 @@ export function cellDisplayTexts(
   regionalFormat = resolveRegionalFormat(),
 ): string[] {
   const formatted = formatCellValueWithColor(cell, styles, cfNumFmt, date1904, undefined, regionalFormat);
-  if (cell.value.type !== 'number' || !formatted.general) return [formatted.text];
-  const forms: string[] = [];
+  if (cell.value.type !== 'number' || !(formatted.general || formatted.generalIfClipped)) return [formatted.text];
+  // The unshortened text leads; it is not always the first General form.
+  const forms = [formatted.text];
   generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, (candidate) => {
-    forms.push(candidate);
+    if (candidate !== formatted.text) forms.push(candidate);
     return false;
   }, formatted.generalAffixes);
-  return forms.length > 0 ? forms : [formatted.text];
+  return forms;
 }
 
 function applyFormat(
@@ -536,7 +565,7 @@ function applyFormat(
     const divisor = sectionDivisor(divisors, 0);
     const decimal = numberFormatSymbols(locales?.[0], regionalFormat).decimal;
     const text = generalNumberWithDecimal(num / divisor, decimal) ?? '';
-    if (divisor !== 1) return { text, general: true, generalDecimal: decimal, generalValue: num / divisor };
+    if (divisor !== 1) return { text, generalIfClipped: true, generalDecimal: decimal, generalValue: num / divisor };
     return locales?.[0] ? { text, general: true, generalDecimal: decimal } : { text, general: true };
   }
   // §18.8.30 implies a built-in code when no numFmt is authored. An explicit
@@ -551,6 +580,10 @@ function applyFormat(
   // sign-section semantics match exactly.
   const builtinNumeric = BUILTIN_NUMERIC_FMT[numFmtId];
   if (builtinNumeric) return applyFormatCode(num, builtinNumeric, date1904, undefined, undefined, regionalFormat);
+  // `@` shows the stored number as text, with the regional decimal separator.
+  // Like an explicit `@` code, it has no numeric section, so a number too
+  // wide for its cell falls back to General.
+  if (numFmtId === 49) return { text: String(num).replace('.', numberFormatSymbols(undefined, regionalFormat).decimal), generalIfClipped: true };
   // 0 (General) and every unknown id.
   return { text: formatGeneralText(num, regionalFormat), general: true };
 }
@@ -722,8 +755,7 @@ interface LexedSection {
 }
 
 type SecPart =
-  | { kind: '*' | '_'; glyph: string }
-  | { kind: 'lit'; text: string }         // verbatim literal (quoted / escaped / symbol / space)
+  | { kind: 'lit'; text: string; repeat?: boolean } // verbatim literal (quoted / escaped / symbol / space); `repeat`: a `*x` character
   | { kind: 'intph'; ph: string }          // one integer placeholder char (0/#/?) — positional fill
   | { kind: 'dot' }                        // the decimal point
   | { kind: 'fracph'; ph: string }         // one fraction placeholder char
@@ -752,12 +784,12 @@ function lexSection(body: string): LexedSection {
   // the value by 1000 (§18.8.30 comma-scaling rule). Reset by any placeholder.
   let trailingCommas = 0;
 
-  const pushLit = (s: string) => {
+  const pushLit = (s: string, repeat = false) => {
     if (!s) return;
     if (!inFrac && !sawSlash) intGapLen = intSpec.replace(/,/g, '').length;
     const last = parts[parts.length - 1];
-    if (last && last.kind === 'lit') last.text += s;
-    else parts.push({ kind: 'lit', text: s });
+    if (last && last.kind === 'lit' && !last.repeat && !repeat) last.text += s;
+    else parts.push(repeat ? { kind: 'lit', text: s, repeat } : { kind: 'lit', text: s });
   };
 
   let i = 0;
@@ -782,13 +814,17 @@ function lexSection(body: string): LexedSection {
         pushLit(dash >= 0 ? rest.slice(0, dash) : rest);
       }
       i = end < 0 ? body.length : end + 1;
-    } else if (ch === '_' || ch === '*') {
-      const point = body.codePointAt(i + 1);
-      if (point === undefined) break;
-      const glyph = String.fromCodePoint(point);
-      if (!inFrac && !sawSlash) intGapLen = intSpec.replace(/,/g, '').length;
-      parts.push({ kind: ch, glyph });
-      i += 1 + glyph.length;
+    } else if (ch === '_') {
+      // `_x` — a space the width of x (§18.8.30 p.1786). Render as one space.
+      pushLit(' ');
+      i += 2;
+    } else if (ch === '*') {
+      // `*x` — repeat x to fill the column width (§18.8.30 p.1784). No column
+      // width is available in this pure formatter, so emit a single x (Excel's
+      // minimum). Layout-driven fill is out of scope for the display string.
+      // The part stays apart so that paint can drop it from a narrow cell.
+      pushLit(body[i + 1] ?? '', true);
+      i += 2;
     } else if (ch === '#' || ch === '0' || ch === '?') {
       if (inFrac) { fracSpec += ch; parts.push({ kind: 'fracph', ph: ch }); }
       else { intSpec += ch; parts.push({ kind: 'intph', ph: ch }); }
@@ -934,11 +970,18 @@ function approximateFraction(frac: number, maxDenDigits: number, fixedDen: numbe
   return [bestN, bestD];
 }
 
+/** What paint needs to know of a rendered numeric section (see the
+ *  {@link FormattedCell} fields of the same names). */
+interface SectionLayout { repeatAt: number[]; literal?: boolean }
+
 /**
  * Format `num` against one already-parsed numeric section. `useMagnitude`
  * strips the sign (the negative section supplies its own minus / parentheses).
  */
-function renderNumericSection(num: number, lex: LexedSection, useMagnitude: boolean, symbols: NumberSymbols, formatted: FormattedCell): string {
+function renderNumericSection(num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols, layout: SectionLayout): string {
+  const lex = lexSection(body);
+  layout.literal = !lex.intSpec && !lex.fracSpec && !lex.fraction;
+
   let value = useMagnitude ? Math.abs(num) : num;
   if (lex.hasPercent) value = value * 100;
   if (lex.commaScale > 0) value = value / Math.pow(1000, lex.commaScale);
@@ -960,17 +1003,39 @@ function renderNumericSection(num: number, lex: LexedSection, useMagnitude: bool
     // §18.8.30: `?` pads insignificant positions with spaces so fractions align
     // on the slash — the numerator right-aligns (pad left), the denominator
     // left-aligns (pad right). `0` would zero-pad instead.
-    const padding = (spec: string) => spec.replace(/#/g, '').replace(/\?/g, ' ');
-    // Keep the numerator separate: a fixed denominator can require more
-    // digits than its placeholders, without spilling into the whole part.
-    const integral = hasWholePart && numr === 0;
-    const wholeText = hasWholePart ? fillIntegerTemplate(whole ? String(whole) : '', wholeSpec, null) : '';
-    const numerator = integral ? ' '.repeat(padding(numSpec).length)
-      : fillIntegerTemplate(String(hasWholePart ? numr : numr + whole * den), numSpec, null);
-    const denText = fixedDen !== null ? String(fixedDen) : String(den) + padding(denSpec.slice(String(den).length));
-    const blankWidth = fixedDen !== null ? denText.length : padding(denSpec).length;
-    const denominator = integral ? ' '.repeat(1 + blankWidth) : '/' + denText;
-    return assembleFixed(lex, wholeText, '', '', symbols.decimal, sign, formatted, numerator + denominator);
+    const padNum = (n: number, ph: string): string => {
+      let s = String(n);
+      const pad = ph.includes('0') ? '0' : ' ';
+      while (s.length < ph.length) s = pad + s;
+      return s;
+    };
+    const padDen = (n: number, ph: string): string => {
+      let s = String(n);
+      const pad = ph.includes('0') ? '0' : ' ';
+      while (s.length < ph.length) s = s + pad;
+      return s;
+    };
+
+    let out = sign;
+    if (hasWholePart) {
+      const wholeText = whole > 0 ? String(whole) : (wholeSpec.includes('0') ? '0' : '');
+      if (numr === 0) {
+        // Integral value: Excel blanks the whole " n/d" group (including the
+        // slash) with spaces so the whole number lines up with fractional
+        // neighbours in the column. Width = space + numerator + slash + denom.
+        const denWidth = fixedDen !== null ? String(fixedDen).length : (denSpec.length || 1);
+        out += wholeText + ' '.repeat(1 + numSpec.length + 1 + denWidth);
+      } else {
+        const denText = fixedDen !== null ? String(fixedDen) : padDen(den, denSpec);
+        out += wholeText + ' ' + padNum(numr, numSpec) + '/' + denText;
+      }
+    } else {
+      // Pure fraction: fold the whole part back into the numerator.
+      const totalNumr = numr + whole * den;
+      const denText = fixedDen !== null ? String(fixedDen) : padDen(den, denSpec);
+      out += padNum(totalNumr, numSpec) + '/' + denText;
+    }
+    return out;
   }
 
   // ── Scientific section ────────────────────────────────────────────────────
@@ -997,7 +1062,7 @@ function renderNumericSection(num: number, lex: LexedSection, useMagnitude: bool
     const fracText = fillFractionText(mFrac, lex.fracSpec);
     const expSign = e < 0 ? '-' : (lex.exp.plus ? '+' : '');
     const expText = 'E' + expSign + String(Math.abs(e)).padStart(lex.exp.width, '0');
-    return assembleFixed(lex, intText, fracText, expText, symbols.decimal, sign, formatted);
+    return assembleFixed(lex, intText, fracText, expText, symbols.decimal, sign, layout.repeatAt);
   }
 
   // ── Plain fixed-point section ─────────────────────────────────────────────
@@ -1014,7 +1079,7 @@ function renderNumericSection(num: number, lex: LexedSection, useMagnitude: bool
   const intText = fillIntegerTemplate(intDigits, lex.intSpec, lex.grouping ? symbols.group : null);
   const fracText = fillFractionText(fracDigits, lex.fracSpec);
 
-  return assembleFixed(lex, intText, fracText, '', symbols.decimal, sign, formatted);
+  return assembleFixed(lex, intText, fracText, '', symbols.decimal, sign, layout.repeatAt);
 }
 
 /**
@@ -1023,7 +1088,7 @@ function renderNumericSection(num: number, lex: LexedSection, useMagnitude: bool
  * literals (the `-` in a phone mask, the `(` `)` around accounting negatives)
  * land at their original positions.
  */
-function assembleFixed(lex: LexedSection, intText: string, fracText: string, expText: string, decimal: string, sign: string, formatted: FormattedCell, fraction = ''): string {
+function assembleFixed(lex: LexedSection, intText: string, fracText: string, expText: string, decimal: string, sign: string, repeatAt: number[]): string {
   // Split the pre-rendered integer text back across the intph placeholder
   // positions. We fill from the right: the last intph gets the last char of
   // intText, earlier ones the preceding chars, and the very first intph
@@ -1031,7 +1096,6 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
   const intChars = intText.split('');
   const intPhIndices: number[] = [];
   lex.parts.forEach((p, idx) => { if (p.kind === 'intph') intPhIndices.push(idx); });
-  if (lex.fraction) intPhIndices.length = lex.fraction.wholeSpec.length;
   const fracChars = fracText.split('');
   const fracPhIndices: number[] = [];
   lex.parts.forEach((p, idx) => { if (p.kind === 'fracph') fracPhIndices.push(idx); });
@@ -1061,11 +1125,9 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
   let out = sign;
   for (let idx = 0; idx < lex.parts.length; idx++) {
     const p = lex.parts[idx];
-    if (p.kind === 'lit') out += p.text;
-    else if (p.kind === 'fraction') out += fraction;
-    else if (p.kind === '_' || p.kind === '*') {
-      (formatted.spacing ??= []).push({ kind: p.kind, glyph: p.glyph, offset: out.length, space: p.kind === '_' });
-      if (p.kind === '_') out += ' ';
+    if (p.kind === 'lit') {
+      if (p.repeat) repeatAt.push(out.length);
+      out += p.text;
     } else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
     else if (p.kind === 'dot') out += showDot ? decimal : '';
@@ -1096,7 +1158,7 @@ function applyFormatCode(
   const selected = selectFormatSection(num, formatCode);
   if (selected === null) return { text: formatGeneralText(num, regionalFormat), general: true };
   // No criterion met and no else → Excel shows "#" across the cell.
-  if (selected === 'none') return { text: '#', fill: true };
+  if (selected === 'none') return { text: '#' };
   const { section: chosen, useMagnitude } = selected;
   const locale = locales?.[selected.index];
   const symbols = numberFormatSymbols(locale, regionalFormat);
@@ -1111,34 +1173,31 @@ function applyFormatCode(
   // A section whose number token is the General keyword (`[Red]General`,
   // `General;General`, `"$"General`) formats its (magnitude) value as
   // General between the section's literals (§18.8.30).
-  let spacing: Spacing[] | undefined;
-  const record = (kind: '*' | '_', glyph: string, offset: number, suffix?: boolean) => {
-    // A General prefix follows the automatic minus. Its suffix moves
-    // with each precision candidate. Dates emit no placeholder spaces.
-    if (suffix === false && serial < 0) offset++;
-    (spacing ??= []).push({ kind, glyph, offset, suffix, space: kind === '_' && suffix !== undefined });
-  };
-  const general = generalSectionAffixes(chosen.body, 'cell', record);
+  const general = generalSectionAffixes(chosen.body, 'cell');
   if (general) {
-    // Select the section and scale once. Every width candidate must carry
-    // the same literals, sign and decimal symbol (§18.8.30).
+    if (locale && divisor === 1 && chosen.body.trim().toLowerCase() === 'general') {
+      const text = generalNumberWithDecimal(serial, symbols.decimal) ?? '';
+      return {
+        text, general: true, generalDecimal: symbols.decimal, generalValue: serial,
+        ...(chosen.color ? { color: chosen.color } : {}),
+      };
+    }
+    const scaled = general.percent ? serial * 100 : serial;
+    // A lone section carries no sign of its own: the minus leads it.
+    const text = (scaled < 0 ? '-' : '') + general.prefix + (generalNumberWithDecimal(Math.abs(scaled), symbols.decimal) ?? '') + general.suffix;
     return {
-      text: generalNumberWithDecimal(serial, symbols.decimal, undefined, general) ?? '',
-      ...(spacing && { spacing }),
-      general: true, generalDecimal: symbols.decimal, generalValue: serial, generalAffixes: general,
+      text, generalIfClipped: true, generalDecimal: symbols.decimal, generalValue: serial, generalAffixes: general,
       ...(chosen.color ? { color: chosen.color } : {}),
     };
   }
   let formatted: FormattedCell;
   if (isDateFormatSection(chosen.body)) {
-    spacing = undefined; // Discard any prefix seen while probing for General.
-    formatted = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale, record), serial, date1904);
-    if (spacing && !formatted.fill) formatted.spacing = spacing;
+    formatted = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904);
   } else {
-    const lex = lexSection(chosen.body);
-    formatted = { text: '' };
-    formatted.text = renderNumericSection(num, lex, useMagnitude, symbols, formatted);
-    if (!lex.intSpec && !lex.fracSpec && !lex.fraction) formatted.textOnly = true;
+    const layout: SectionLayout = { repeatAt: [] };
+    formatted = { text: renderNumericSection(num, chosen.body, useMagnitude, symbols, layout) };
+    if (layout.repeatAt.length) formatted.repeatAt = layout.repeatAt;
+    if (layout.literal) formatted.literal = true;
   }
   return chosen.color ? { ...formatted, color: chosen.color } : formatted;
 }
