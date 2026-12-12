@@ -357,8 +357,8 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // to left, for each cleared side, beside one tight contour outside the
     // band, straddling its edge or inside it (or none), down the whole
     // stack or a third of it. The search (sweep hints with the cleared
-    // edges) returns the top the search
-    // finds without skipping blocked spans, a top that is admitted. Without
+    // edges) returns the top the search finds that tests every candidate
+    // (no cleared edges in its hints), a top that is admitted. Without
     // a contour taking line steps in the band (none, outside) that is the
     // first admitted top: no top on a 0.5 pt grid before it is admitted.
     type Pattern = 'disjoint' | 'nested' | 'overlapping' | 'staggered';
@@ -366,7 +366,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     const patterns = ['disjoint', 'nested', 'overlapping', 'staggered'] as const;
     const places = ['edge', 'interior', 'straddling', 'offBand'] as const;
     // Each contour runs down the whole stack or its early, middle or late
-    // third: a contour ahead of the search bounds its skips there.
+    // third: a contour ahead of the search takes line steps there.
     const contours = ['none', ...(['outside', 'straddling', 'inside'] as const).flatMap((side) =>
       (['whole', 'early', 'middle', 'late'] as const).map((part) => `${side} ${part}` as const))] as const;
     const withContour = (floats: FloatRect[], kind: (typeof contours)[number]): FloatRect[] => {
@@ -443,15 +443,210 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
                 edge: float(0, 5, 0, 8 * count) };
               const floats = withContour(
                 cover === 'none' ? stack(pattern, count, place) : [long[cover], ...stack(pattern, count, place)], kind);
-              return search(floats, clear, false, true).result.diagnostics.activeFloatVisitCount;
+              return [search(floats, clear, false, true).result.diagnostics.activeFloatVisitCount, floats.length] as const;
             });
-            const label = `${pattern} ${place} ${clear} ${cover} ${kind}`;
-            expect(visits[1]! / Math.max(1, visits[0]!), label).toBeLessThan(2.5);
-            expect(visits[2]! / Math.max(1, visits[1]!), label).toBeLessThan(2.5);
+            // A bound in the objects themselves (a ratio between sizes
+            // would also move with where each random stack lets the line in).
+            for (const [reads, objects] of visits) {
+              expect(reads, `${pattern} ${place} ${clear} ${cover} ${kind} ${objects}`)
+                .toBeLessThanOrEqual(8 * objects + 64);
+            }
           }
         }
       }
     }, 60_000);
+  });
+
+  describe('clear search over random wraps, contours and least widths', () => {
+    // Objects of every wrap kind on a 200-wide band in a 260-wide column
+    // (30 either side): square rectangles (some bounding their gaps with a
+    // least width, some `bandStartInclusive`, some with an exempt line),
+    // topAndBottom ones, and tight and through contours: rectangles,
+    // L shapes whose bar crosses the band only at the top (the rest of the
+    // contour has left it), triangles and sloped quadrilaterals. They stand
+    // in the band, across either edge, beside the band inside the column, or
+    // outside the column, on quarter-point and decimal coordinates, wrapped
+    // on both sides, one side or the largest.
+    type Shape = 'rect' | 'bar' | 'triangle' | 'slope';
+    const generator = (start: number) => {
+      let seed = start;
+      const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+      const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+      const coordinate = (value: number) => pick([Math.round(value), Math.round(value * 4) / 4, Math.round(value * 10) / 10]);
+      const object = (top: number, bottom: number): FloatRect => {
+        const width = coordinate(4 + random() * 70);
+        const left = coordinate(pick([
+          () => random() * (200 - width), () => -width / 2, () => 200 - width / 2,
+          () => -28, () => 202, () => -60 - width, () => 240,
+          () => 0, () => 200 - width,
+        ])());
+        const right = left + width;
+        const side = pick(['bothSides', 'bothSides', 'bothSides', 'left', 'right', 'largest']);
+        const kind = random();
+        if (kind < 0.08) return { ...float(left, right, top, bottom), mode: 'topAndBottom', authoredWrap: 'topAndBottom' };
+        if (kind < 0.55) {
+          return { ...float(left, right, top, bottom), side,
+            ...(random() < 0.12 ? { leastBoundedGapPt: coordinate(5 + random() * 120) } : {}),
+            ...(random() < 0.08 ? { bandStartInclusive: true as const } : {}),
+            ...(random() < 0.08 ? { exemptLineTopPt: coordinate(top + random() * (bottom - top)) } : {}) };
+        }
+        const wrap = random() < 0.5 ? 'tight' : 'through';
+        const shape = pick<Shape>(['rect', 'bar', 'triangle', 'slope']);
+        const bar = top + (bottom - top) / 8;
+        const inset = left + (right - left) * 0.75;
+        const points: Array<readonly [number, number]> = shape === 'rect'
+          ? [[left, top], [right, top], [right, bottom], [left, bottom]]
+          : shape === 'bar'
+            ? (random() < 0.5
+              ? [[left, top], [right, top], [right, bottom], [inset, bottom], [inset, bar], [left, bar]]
+              : [[left, top], [right, top], [right, bar], [left + (right - left) / 4, bar],
+                [left + (right - left) / 4, bottom], [left, bottom]])
+            : shape === 'triangle'
+              ? pick([
+                [[left, top], [right, top], [left, bottom]], [[left, top], [right, top], [right, bottom]],
+                [[left, top], [right, bottom], [left, bottom]], [[right, top], [right, bottom], [left, bottom]],
+              ] as const)
+              : [[left, top], [right - (right - left) / 3, top], [right, bottom], [left + (right - left) / 3, bottom]];
+        return { ...contour(wrap, points), side,
+          ...(wrap === 'tight' && random() < 0.15 ? { topEdgeInclusiveFromYPt: top - 10 } : {}) };
+      };
+      return { random, pick, coordinate, object };
+    };
+    const search = (
+      floats: FloatRect[], clear: BreakClear, rtl: boolean, stepThroughPolygons: boolean, probe: number,
+      required: number, reach: boolean, stop?: number,
+    ) => {
+      const reference = { xLeftPt: 0, xRightPt: 200, readingDirection: rtl ? 'rtl' : 'ltr', stepThroughPolygons } as const;
+      const hints: LineSweepHints = {
+        edgeXPts: clear === 'left' ? [0] : clear === 'right' ? [200] : [0, 200],
+        ...(stop === undefined ? {} : { stopYPt: stop }),
+        ...(reach && clear !== 'right' ? { reachLeftPt: 0 } : {}),
+        ...(reach && clear !== 'left' ? { reachRightPt: 200 } : {}),
+      };
+      try {
+        return computePreparedLineFloatWindowWithDiagnostics(
+          0, required, probe, 0, 200, prepareFloatWrap(floats), -30, 230, reference, required,
+          (window) => (stop !== undefined && window.topY >= stop)
+            || clearSidesFree(clear, window.xOffset, window.xOffset + window.maxWidth, 0, 200), hints);
+      } catch (error) {
+        return String(error);
+      }
+    };
+
+    it('returns the window of the search that tests every candidate', () => {
+      const { random, pick, coordinate, object } = generator(2600);
+      for (let trial = 0; trial < 1500; trial += 1) {
+        const pattern = pick(['disjoint', 'nested', 'overlapping', 'staggered', 'free'] as const);
+        const count = 1 + Math.floor(random() * 9);
+        const floats = Array.from({ length: count }, (_, index) => {
+          const [top, bottom] = pattern === 'disjoint' ? [6 * index, 6 * index + 5]
+            : pattern === 'nested' ? [index, 8 * count - index]
+              : pattern === 'overlapping' ? [0, 2 + 3 * index]
+                : pattern === 'staggered' ? [3 * index, 3 * index + 11]
+                  : [random() * 60, 0];
+          const start = coordinate(top);
+          return object(start, pattern === 'free' ? start + coordinate(1 + random() * 50) : coordinate(bottom));
+        }).filter(({ yBottom, yTop }) => yBottom > yTop);
+        const probe = pick([10, 10, 3, 0.7, 12.3]);
+        const required = pick([10, 10, 1, 35, 150, 199, 200]);
+        const stop = random() < 0.2 ? coordinate(random() * 80) : undefined;
+        for (const clear of ['left', 'right', 'all'] as const) {
+          const rtl = random() < 0.5;
+          const step = random() < 0.5;
+          const every = search(floats, clear, rtl, step, probe, required, false, stop);
+          const skipping = search(floats, clear, rtl, step, probe, required, true, stop);
+          const label = JSON.stringify({ floats, clear, rtl, step, probe, required, stop });
+          if (typeof every === 'string' || typeof skipping === 'string') {
+            expect(skipping, label).toEqual(every);
+            continue;
+          }
+          expect(skipping.window, label).toEqual(every.window);
+          expect(skipping.diagnostics.evaluatedYCount, label).toBeLessThanOrEqual(every.diagnostics.evaluatedYCount);
+        }
+      }
+    }, 120_000);
+
+    it('does work linear in the objects, whatever one object keeps the line out', () => {
+      // 160, 320 or 640 random objects down a stack, alone or beside one
+      // object that keeps the cleared side blocked down the whole stack: a
+      // square rectangle, a topAndBottom one, a through contour (a
+      // rectangle, or one sloping along the band's edge), a tight contour
+      // (which takes line steps all the way), or a through L whose bar
+      // leaves the band after the first eighth. An object the search does
+      // not test the tops of costs a constant number of reads, so the
+      // reads are bounded by a multiple of the objects, not of objects
+      // times candidates.
+      const keepers = ['none', 'square', 'topAndBottom', 'through', 'through slope', 'tight', 'through bar'] as const;
+      const keeper = (kind: (typeof keepers)[number], clear: BreakClear, bottom: number): FloatRect[] => {
+        // On the cleared side (the left for `all`).
+        const [l, r] = clear === 'right' ? [160, 200] : [0, 40];
+        switch (kind) {
+          case 'none': return [];
+          case 'square': return [float(l, r, 0, bottom)];
+          case 'topAndBottom': return [{ ...float(l, r, 0, bottom), mode: 'topAndBottom', authoredWrap: 'topAndBottom' }];
+          case 'through': return [contour('through', [[l, 0], [r, 0], [r, bottom], [l, bottom]])];
+          case 'through slope': return [contour('through', [[l - 20, 0], [r, 0], [r + 20, bottom], [l, bottom]])];
+          case 'tight': return [contour('tight', [[l, 0], [r, 0], [r, bottom], [l, bottom]])];
+          case 'through bar': return [contour('through', clear === 'right'
+            ? [[150, 0], [260, 0], [260, bottom], [230, bottom], [230, bottom / 8], [150, bottom / 8]]
+            : [[-60, 0], [50, 0], [50, bottom / 8], [-30, bottom / 8], [-30, bottom], [-60, bottom]])];
+        }
+      };
+      for (const pattern of ['disjoint', 'nested', 'overlapping', 'staggered'] as const) {
+        for (const kind of keepers) for (const clear of ['left', 'right', 'all'] as const) {
+          for (const step of [false, true]) {
+            const runs = [160, 320, 640].map((count) => {
+              const { object, coordinate } = generator(17);
+              const stack = Array.from({ length: count }, (_, index) => {
+                const [top, bottom] = pattern === 'disjoint' ? [4 * index, 4 * index + 3]
+                  : pattern === 'nested' ? [index, 4 * count - index]
+                    : pattern === 'overlapping' ? [0, 1 + index]
+                      : [2 * index, 2 * index + 7];
+                return object(coordinate(top), coordinate(bottom));
+              }).filter(({ yBottom, yTop }) => yBottom > yTop);
+              const floats = [...keeper(kind, clear, 4 * count), ...stack];
+              const result = search(floats, clear, false, step, 10, 10, true);
+              if (typeof result === 'string') throw new Error(result);
+              if (count === 160) {
+                const every = search(floats, clear, false, step, 10, 10, false);
+                expect(typeof every === 'string' ? every : every.window, `${pattern} ${kind} ${clear} ${step}`)
+                  .toEqual(result.window);
+              }
+              return { visits: result.diagnostics.activeFloatVisitCount, objects: floats.length };
+            });
+            for (const { visits, objects } of runs) {
+              expect(visits, `${pattern} ${kind} ${clear} ${step} ${objects}`).toBeLessThanOrEqual(8 * objects + 64);
+            }
+          }
+        }
+      }
+    }, 120_000);
+  });
+
+  it('reads no object beside the band that an ended least width keeps in the search', () => {
+    // A through contour 100 in keeps the full-width line out down to its
+    // bottom. A rectangle with a least width (FloatRect.leastBoundedGapPt)
+    // ended above the first line, but through it the objects of the column
+    // beside the band (205 to 225, in a column to 230) take part in every
+    // line window. The search tests no top the contour refuses, so their
+    // ends are no candidates of it: the reads are linear in them.
+    const runs = [160, 320, 640].map((count) => {
+      const floats = [
+        contour('through', [[100, 0], [105, 0], [105, count + 10], [100, count + 10]]),
+        { ...float(210, 220, -20, -5), leastBoundedGapPt: 20 },
+        ...Array.from({ length: count }, (_, index) => float(205, 225, 0, 1 + index)),
+      ];
+      const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+        0, 10, 10, 0, 200, prepareFloatWrap(floats), -30, 230, undefined, 10,
+        (candidate) => clearSidesFree('all', candidate.xOffset, candidate.xOffset + candidate.maxWidth, 0, 200),
+        { edgeXPts: [0, 200], reachLeftPt: 0, reachRightPt: 200 },
+      );
+      expect(window).toEqual({ topY: count + 10, xOffset: 0, maxWidth: 200 });
+      return diagnostics.activeFloatVisitCount;
+    });
+    expect(runs[0]!).toBeLessThanOrEqual(8 * 162 + 64);
+    expect(runs[1]!).toBeLessThanOrEqual(8 * 322 + 64);
+    expect(runs[2]!).toBeLessThanOrEqual(8 * 642 + 64);
   });
 
   it('makes no float query in the region after a clear reached its end', () => {

@@ -236,14 +236,15 @@ describe('w:br w:clear beside overlapping pictures', () => {
   // clear needs all along, so the clear's search goes to its bottom without
   // stepping through the end of every overlapping picture: the work grows
   // linearly with them.
-  const stacked = (count: number, offsetPt: number) => Array.from({ length: count }, (_, index) => {
+  const stacked = (count: number, offsetPt: number, wrap = '<wp:wrapSquare wrapText="bothSides"/>',
+    topPt = 96) => Array.from({ length: count }, (_, index) => {
     const height = 1 + 0.8 * index;
     return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
       + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
       + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
-      + `<wp:positionV relativeFrom="page"><wp:posOffset>${96 * EMU}</wp:posOffset></wp:positionV>`
+      + `<wp:positionV relativeFrom="page"><wp:posOffset>${topPt * EMU}</wp:posOffset></wp:positionV>`
       + `<wp:extent cx="${5 * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
-      + `<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
+      + `${wrap}<wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
       + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
       + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
       + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${5 * EMU}" cy="${Math.round(height * EMU)}"/></a:xfrm>`
@@ -253,8 +254,8 @@ describe('w:br w:clear beside overlapping pictures', () => {
   // A tight-wrapped 5 pt rectangle: 470 pt from the margin, outside the
   // 468 pt text band, from 96 to 706 (its contour takes no line step of the
   // band, so it does not keep the search from the bottom), or 105 pt in,
-  // inside the band, from 660 to 686 (late: the search skips to the last
-  // event before it and steps through it from there, to 696).
+  // inside the band, from 660 to 686 (late: the search goes to the last
+  // event before it and steps through it down the line grid, to 696).
   const tightRect = (xPt: number, yPt: number, heightPt: number) =>
     '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
     + 'relativeHeight="251659000" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
@@ -271,10 +272,10 @@ describe('w:br w:clear beside overlapping pictures', () => {
     + '</wp:anchor></w:drawing></w:r>';
   const tights = { none: '', outside: tightRect(470, 96, 610), late: tightRect(105, 660, 26) } as const;
   // The picture to 692 square, or through- or tight-wrapped (a rectangular
-  // contour: it takes no part in the required-span skip; a tight one steps
-  // the line to 696), with the stack beside it or 470 pt from the margin,
-  // outside the band: the search reads only the objects its band can meet,
-  // so that stack adds no candidates.
+  // contour, which refuses the line by itself as the rectangle does; a
+  // tight one steps the line to 696), with the stack beside it or 470 pt
+  // from the margin, outside the band: the search reads only the objects
+  // its band can meet, so that stack adds no candidates.
   const contourWrap = (element: string) => `<wp:${element} wrapText="bothSides"><wp:wrapPolygon edited="0">`
     + '<wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>'
     + `<wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:${element}>`;
@@ -300,6 +301,33 @@ describe('w:br w:clear beside overlapping pictures', () => {
     expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
     expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
   }, 60_000);
+
+  // The through-wrapped picture to 692, 100 pt in, keeps the full-width
+  // line out all along, and the stack stands 464 pt in from 90,
+  // through-wrapped with an L-shaped contour: a bar across its top
+  // hundredth, then a column beyond the 468 pt band. The rectangles overlap
+  // the band all the way down, the contours only at their top. The search
+  // tests no top that one object refuses alone, so it goes to 692 whatever
+  // objects its bands meet on the way, with a constant number of reads of
+  // each picture.
+  const leftBand = '<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0">'
+    + '<wp:start x="0" y="0"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="21600" y="21600"/>'
+    + '<wp:lineTo x="18000" y="21600"/><wp:lineTo x="18000" y="216"/><wp:lineTo x="0" y="216"/>'
+    + '<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>';
+  it('restarts clear=all below a through contour beside contours that left the band, with linear work', () => {
+    const visits = [160, 320, 640].map((count) => {
+      lineQueries.length = 0;
+      const placed = layoutParagraph('all', {
+        offsetPt: 100, widthPt: 5, heightPt: 620, wrap: through, extra: stacked(count, 464, leftBand, 90),
+      }).lines.map((line) => [line.bounds.yPt, line.placements
+        .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
+      expect(placed.find(([, text]) => text === 'B')?.[0], `${count}`).toBeCloseTo(692, 1);
+      return lineQueries.reduce((sum, query) => sum + query.visits, 0);
+    });
+    expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
+    expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
+    expect(visits[2]!).toBeLessThan(40 * 640);
+  }, 120_000);
 });
 
 describe('w:br w:clear after a region the text skipped', () => {
