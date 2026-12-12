@@ -173,9 +173,11 @@ describe('PowerPoint line metric of the painting face', () => {
     }
   });
 
-  it('keeps the ordinary line model when only a generic face paints', () => {
+  it('uses the measured generic owner for both the hard default and a missing face', () => {
     const ctx = realm('Latin Face', '__served', false);
     const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
-    expect(metricOf(ctx, paragraph('Ab', 'Absent Face'), rc, 'A')).toBeUndefined();
+    for (const family of ['sans-serif', 'Absent Face']) {
+      expect(metricOf(ctx, paragraph('Ab', family), rc, 'A')?.share).toBeCloseTo(0.7);
+    }
   });
 });

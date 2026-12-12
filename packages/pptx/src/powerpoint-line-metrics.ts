@@ -29,10 +29,9 @@ import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-aut
  * typo) box on Windows and the hhea or typo box on macOS; where a face's
  * tables differ, the macOS share differs from PowerPoint's, an accepted
  * font-data difference (core beliefs, Fonts). The renderer measures only a
- * face proven to paint (an embedded face of the deck, or an installed family
- * named by the run); a CSS generic family or an absent face keeps the
- * ordinary line model, since its box would describe a browser fallback, as
- * does a family registered as several faces for the run's style (core
+ * family proven to paint, including a CSS generic when the route sentinels
+ * establish ownership. Unattributed browser fallback keeps the ordinary
+ * line model, as does a family registered as several faces for the run's style (core
  * `fontBoxAmbiguous`: the box may be another face's).
  */
 
