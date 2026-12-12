@@ -264,6 +264,10 @@ impl Properties {
     /// The ECMA-376 17.3.3.1 `w:clear` of a U+000B line break with these
     /// properties: MS-DOC 2.9.129 LBCOperand lbrLeft, lbrRight and lbrBoth
     /// are ST_BrClear (17.18.3) left, right and all; lbrNone is `None`.
+    /// lbrBoth is exactly `all`. MS-DOC words lbrLeft/lbrRight by the
+    /// break's logical side of the object rather than the object's physical
+    /// side; Word writes them to DOCX as `w:clear` left/right, so the DOCX
+    /// rule (ECMA-376 17.18.3) is applied to them.
     pub(in crate::doc) fn direct_line_break_clear(&self) -> Option<docx_model::BreakClear> {
         match self.direct_only.line_break? & 3 {
             1 => Some(docx_model::BreakClear::Left),

@@ -47,6 +47,11 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     }
     expect(placed(lay([token('AAAA'), br(), token('BBBB')], [float(0, 40)])))
       .toEqual([[0, 40], [10, 40]]);
+    // An object starting on the next line: the break's own line is whole.
+    for (const clear of ['all', 'left'] as const) {
+      expect(placed(lay([token('AAAA'), br(clear), token('BBBB')], [float(0, 40, 10, 60)])))
+        .toEqual([[0, 0], [10, 40]]);
+    }
   });
 
   it('left and right clear an object on their side of the break, down to the lowest stacked one', () => {

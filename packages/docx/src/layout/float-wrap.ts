@@ -1907,7 +1907,7 @@ function bandExclusions(
  * text-wrapping break restarts when floating objects interrupt lines.
  *
  * - `all`: on the next line that no object interrupts (spans the full width
- *   of the paragraph band).
+ *   of the paragraph band), when an object interrupts the break's line.
  * - `left` / `right`, named by physical side. On the paragraph's start side
  *   (`left` left-to-right, `right` right-to-left) the break acts only in the
  *   first text region of its line: with an object on that side of the break
@@ -1942,10 +1942,12 @@ export function resolvePreparedClearBreak(
     || (query.clear === 'left'
       ? compareExactRational(interval.l, regionLeft) < 0
       : compareExactRational(interval.r, regionRight) > 0);
+  // §17.18.3: a clear acts only on a line a floating object keeps from
+  // spanning the full text extents.
+  const met = bandExclusions(prepared, query.breakLineTopYPt, query.breakLineProbeHeightPt,
+    paraXLeft, paraXRight, reference);
+  if (met.length === 0) return ordinary;
   if (query.clear !== 'all') {
-    const met = bandExclusions(prepared, query.breakLineTopYPt, query.breakLineProbeHeightPt,
-      paraXLeft, paraXRight, reference);
-    if (met.length === 0) return ordinary;
     const besideBreak = met.some(({ intervals }) => intervals.some(onClearedSide));
     const startSide = reference.readingDirection === 'rtl' ? 'right' : 'left';
     if (query.clear === startSide) {
