@@ -141,11 +141,11 @@ export function acquireAndPaintShapeTextBox(
   fontFamilyClasses: Record<string, string> = {},
   images: Map<string, DecodedImage> = new Map(),
   state?: ShapeAcquisitionTestState,
-): void {
+): TextBoxLayout | undefined {
   const layout = acquireShapeTextBoxForTest(
     shape, x, y, w, h, ctx, scale, fontFamilyClasses, state,
   );
-  if (!layout) return;
+  if (!layout) return undefined;
   const viewportContext = scale === 1 ? ctx : new Proxy(ctx, {
     get(target, property) {
       if (property === 'fillText') return (text: string, px: number, py: number) =>
@@ -203,4 +203,5 @@ export function acquireAndPaintShapeTextBox(
       },
     },
   });
+  return layout;
 }

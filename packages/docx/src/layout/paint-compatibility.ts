@@ -170,6 +170,28 @@ export function wordTextBoxContentClipBounds<Rect extends Readonly<{ xPt: number
   return { xPt: shapeBounds.xPt, yPt: innerBounds.yPt, widthPt: shapeBounds.widthPt, heightPt: innerBounds.heightPt };
 }
 
+export const WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER = defineCompatibilityRule({
+  id: 'word-unwrapped-text-box-parent-container',
+  evidence: {
+    kind: 'microsoft-note',
+    reference: '[MS-OI29500] §2.1.1347',
+  },
+  description: 'ECMA-376 §20.1.10.85 ST_TextWrappingType none lets words spill out of the bounding rectangle. [MS-OI29500] §2.1.1347: Word lets the text flow to the maximum width of the shape\'s anchor\'s parent container (for example a page column or a page) and then draws the bounding box around the text. A line of an unwrapped text body (bodyPr wrap="none", not stacked WordArt, whose unwrapped columns issue #1668 measured) therefore breaks only past the inline extent of its anchor\'s column less the box\'s inline insets, never before the box\'s own inset band; the inline axis of a vertical body is the column\'s height. §21.1.2.1.4 spAutoFit grows such a box to the widest line plus both inline insets (an inline drawing takes that extent before its line is laid out), keeping its start edge, and an aligned anchor re-aligns it. Library policy, not measured against Office (public specimen docx-106): a fixed box keeps its inset band as the alignment band, and a fixed box whose lines must break sets them in a band of the column\'s extent from its start edge.',
+});
+
+/** WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER: the widest text band an
+ * unwrapped body sets its lines in, from its own inset band, its anchor's
+ * parent-container extent along the inline axis (+Infinity when unknown)
+ * and its two inline insets. */
+export function wordUnwrappedTextBoxMaximumBandPt(
+  insetBandPt: number,
+  containerExtentPt: number,
+  inlineInsetsPt: number,
+): number {
+  void WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER;
+  return Math.max(insetBandPt, containerExtentPt - inlineInsetsPt);
+}
+
 export const WORD_RUN_TEXT_EFFECTS = defineCompatibilityRule({
   id: 'word-run-text-effects',
   evidence: {

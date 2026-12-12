@@ -1195,6 +1195,9 @@ export interface TextBoxLayout extends LayoutNodeBase {
   readonly verticalMode?: 'vert' | 'vert270' | 'eaVert' | 'mongolianVert';
   readonly contentBounds?: LayoutRect;
   readonly insets: Readonly<{ topPt: number; rightPt: number; bottomPt: number; leftPt: number }>;
+  /** §20.1.10.84 vertOverflow `ellipsis` marks, in story coordinates, painted
+   * after the clipped story outside its clip. */
+  readonly overflowMarks?: readonly RetainedGlyphPaintOperation[];
 }
 
 /** Parser-owned placeholder for schema-permitted CT_TxbxContent members that
@@ -1947,6 +1950,17 @@ export interface BlockLayoutAlgorithms {
 }
 
 /** Effective private VML parser facts, projected before layout acquisition. */
+/** Parser-private DrawingML text-body facts of a shape, carried to layout
+ * beside the public ShapeRun (not part of the public model). */
+export interface ShapeTextBodyAcquisitionFacts {
+  /** ECMA-376 §21.1.2.1.1 bodyPr@horzOverflow (§20.1.10.69 "overflow" |
+   *  "clip"); absent ⇒ "overflow". */
+  readonly textHorzOverflow?: string | null;
+  /** ECMA-376 §21.1.2.1.1 bodyPr@vertOverflow (§20.1.10.84 "overflow" |
+   *  "ellipsis" | "clip"); absent ⇒ "overflow". */
+  readonly textVertOverflow?: string | null;
+}
+
 export interface VmlShapeAcquisitionFacts {
   /** Cumulative group vector effect in points relative to the leaf origin. */
   readonly vmlGroupTransform?: readonly [number, number, number, number, number, number];

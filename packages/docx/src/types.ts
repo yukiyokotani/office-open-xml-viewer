@@ -1065,12 +1065,6 @@ export interface ShapeRun {
   textAutofit?: string | null;
   /** ECMA-376 §21.1.2.1.1 bodyPr@wrap (square default, none permits overflow). */
   textWrap?: string | null;
-  /** ECMA-376 §21.1.2.1.1 bodyPr@horzOverflow (§20.1.10.69 "overflow" | "clip");
-   *  absent ⇒ "overflow". */
-  textHorzOverflow?: string | null;
-  /** ECMA-376 §21.1.2.1.1 bodyPr@vertOverflow (§20.1.10.84 "overflow" |
-   *  "ellipsis" | "clip"); absent ⇒ "overflow". */
-  textVertOverflow?: string | null;
   textInsetL?: number;  // pt
   textInsetT?: number;  // pt
   textInsetR?: number;  // pt

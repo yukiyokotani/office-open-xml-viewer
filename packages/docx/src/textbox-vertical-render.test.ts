@@ -22,7 +22,7 @@ import {
 } from './retained-shape-textbox.test-support.js';
 import { createPageLayers } from './layout/page-graph.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
-import type { DocumentLayout, TextBoxLayout } from './layout/types.js';
+import type { DocumentLayout, ShapeTextBodyAcquisitionFacts, TextBoxLayout } from './layout/types.js';
 import type { ShapeRun, ShapeText, ShapeTextRun } from './types';
 
 // ECMA-376 §20.1.10.83 ST_TextVerticalType — a DrawingML text-box body direction
@@ -440,7 +440,7 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     });
 
     const acquire = (
-      extra: Partial<ShapeRun>, textVert: string | null = null,
+      extra: Partial<ShapeRun & ShapeTextBodyAcquisitionFacts>, textVert: string | null = null,
       parentContainer?: { widthPt: number; heightPt: number }, alignment = 'left',
     ) => {
       const { ctx } = makeMatrixCtx();
@@ -494,6 +494,68 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       });
       const { ctx } = makeMatrixCtx();
       expect(acquireShapeTextBoxForTest(short, 0, 0, 60, 100, ctx, 1)!.flowBounds.widthPt).toBeCloseTo(60);
+    });
+
+    // The fitted extent is the text band plus both insets, also when the
+    // authored box is narrower than its insets.
+    it('fits the band plus the full insets of a box narrower than its insets', () => {
+      const narrow = Object.assign(richTextbox([run('AB')], null), {
+        textWrap: 'none', textAutofit: 'sp', textInsetL: 20, textInsetR: 20,
+      });
+      const { ctx } = makeMatrixCtx();
+      const box = acquireShapeTextBoxForTest(narrow, 0, 0, 30, 100, ctx, 1)!;
+      expect(box.flowBounds.widthPt).toBeCloseTo(60);
+      expect(lines(box)).toHaveLength(1);
+      expect(lines(box)[0]!.bounds.xPt).toBeCloseTo(20);
+    });
+
+    // §20.1.10.84 vertOverflow="ellipsis": the cut is marked with U+2026.
+    it('paints an ellipsis on the last visible line of a cut body', () => {
+      const paint = (vertOverflow: string) => {
+        const { ctx, glyphs } = makeMatrixCtx();
+        const shape = Object.assign(richTextbox([run('AB')], null), {
+          textWrap: 'none', textAutofit: 'none', textVertOverflow: vertOverflow,
+        });
+        shape.textBlocks = ['CD', 'EF', 'GH'].map((text) => ({
+          text, fontSizePt: 10, alignment: 'left', runs: [run(text)],
+        }));
+        const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, 25, ctx, 1, {});
+        return { box, glyphs };
+      };
+      const { box, glyphs } = paint('ellipsis');
+      const visible = lines(box!).filter((line) => line.bounds.yPt + line.bounds.heightPt <= 25 + 1e-6);
+      const last = visible.at(-1)!;
+      const mark = glyphs.find((g) => g.text === '\u2026')!;
+      expect(mark).toBeDefined();
+      // After the last wholly visible line's text, on its baseline.
+      expect(mark.devX).toBeCloseTo(20);
+      expect(mark.devY).toBeCloseTo(last.baselinePt);
+      expect(box!.overflowMarks).toHaveLength(1);
+      // The clip leaves the rest of the box open except behind the mark.
+      expect(box!.clipRects!.some((rect) => rect.xPt <= 20 && rect.xPt + rect.widthPt >= 20
+        && rect.yPt <= last.bounds.yPt && rect.yPt + rect.heightPt >= last.bounds.yPt + last.bounds.heightPt)).toBe(true);
+      // `clip` cuts silently; a body that fits takes no mark.
+      expect(paint('clip').glyphs.some((g) => g.text === '\u2026')).toBe(false);
+      const { ctx, glyphs: fitting } = makeMatrixCtx();
+      acquireAndPaintShapeTextBox(Object.assign(richTextbox([run('AB')], null), {
+        textWrap: 'none', textAutofit: 'none', textVertOverflow: 'ellipsis',
+      }), 0, 0, 60, 25, ctx, 1, {});
+      expect(fitting.some((g) => g.text === '\u2026')).toBe(false);
+    });
+
+    // vert: the physical vertical axis is the inline axis, so a line running
+    // past the bottom edge takes the mark at that edge.
+    it('marks a vertical line cut at the bottom edge', () => {
+      const { ctx, glyphs } = makeMatrixCtx();
+      const shape = Object.assign(richTextbox([run(TEXT)], 'vert'), {
+        textWrap: 'none', textAutofit: 'none', textVertOverflow: 'ellipsis',
+      });
+      const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, 100, ctx, 1, {})!;
+      expect(box.overflowMarks).toHaveLength(1);
+      const mark = glyphs.find((g) => g.text === '\u2026')!;
+      // Ends at the bottom edge, turned with the column.
+      expect(mark.devY).toBeCloseTo(90);
+      expect(norm(mark.angleDeg)).toBeCloseTo(90);
     });
 
     // [MS-OI29500] §2.1.1347: Word lets an unwrapped body flow to the width of
@@ -1175,4 +1237,42 @@ it.each([null, 'vert'] as const)('keeps a %s complete text-box story unwrapped u
   // spAutoFit (§21.1.2.1.4) grows the complete story's box along its line too.
   const fitted = acquireBox('none', 'sp').flowBounds;
   expect(mode ? fitted.heightPt : fitted.widthPt).toBeGreaterThan(10 * text.length - 1);
+});
+
+// Issue #2563: §21.1.2.1.4 spAutoFit — an inline (wp:inline) drawing whose
+// unwrapped text box grows takes the fitted extent before its line is laid
+// out, so the line, the painted shape and the text box agree.
+it('fits an inline unwrapped spAutoFit drawing before its line is placed', () => {
+  const { ctx } = makeMatrixCtx();
+  const text = 'ABCDEFGHIJKLMNOPQ'; // 170pt in the 10px recording font
+  const para = (runs: unknown[]) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs,
+  });
+  const shape = {
+    ...richTextbox([{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }]),
+    inline: true, widthPt: 60, heightPt: 30, textWrap: 'none', textAutofit: 'sp',
+  };
+  const { document } = normalizeInternalDocumentModel({
+    section: { pageWidth: 300, pageHeight: 200, marginTop: 0, marginRight: 0, marginBottom: 0,
+      marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+    body: [para([shape, {
+      type: 'text', text: 'Z', fontSize: 10, fontFamily: 'NotInMetrics',
+      bold: false, italic: false, underline: false, strikethrough: false,
+    }])],
+    headers: { default: null, first: null, even: null },
+    footers: { default: null, first: null, even: null },
+    fontFamilyClasses: {},
+  } as unknown as import('./types.js').DocxDocumentModel);
+  const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+  const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+  const textBox = host.textBoxes[0]!;
+  expect(textBox.flowBounds.widthPt).toBeCloseTo(170);
+  const drawing = host.drawings.find((node) => node.textBoxIds?.includes(textBox.id))!;
+  expect(drawing.flowBounds.widthPt).toBeCloseTo(170);
+  const placements = host.lines.flatMap((line) => line.placements);
+  const placed = placements.find((placement) => placement.kind === 'drawing' && placement.drawingId === drawing.id)!;
+  expect(placed.bounds!.widthPt).toBeCloseTo(170);
+  const after = placements.find((placement) => placement.kind === 'text' && placement.text === 'Z')!;
+  expect(after.bounds!.xPt).toBeGreaterThanOrEqual(170 - 1e-6);
 });

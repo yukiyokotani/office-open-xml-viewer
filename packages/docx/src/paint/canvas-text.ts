@@ -742,6 +742,8 @@ function paintTextBoxStory(node: TextBoxLayout, context: CanvasPaintContext, has
     const blocksContext = hasPageAnchors ? { ...storyContext, omitPageOwnedAnchoredDrawings: true } : storyContext;
     if (clipFrame) clipFrame(() => paintStory(blocksContext))();
     else paintStory(blocksContext);
+    // §20.1.10.84 vertOverflow `ellipsis`: the marks sit outside the clip.
+    for (const mark of node.overflowMarks ?? []) paintRetainedGlyph(mark, storyContext);
   })();
 }
 

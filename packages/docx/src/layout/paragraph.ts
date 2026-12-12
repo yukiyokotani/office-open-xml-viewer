@@ -82,7 +82,7 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
+import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration, wordUnwrappedTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -6214,8 +6214,8 @@ export interface ShapeTextBoxAcquisitionOptions {
   /**
    * The extent of the parent container of the shape's anchor (its page
    * column) in the physical axes of `rect`; only the extent is read. An
-   * unwrapped body (bodyPr wrap="none") flows up to it ([MS-OI29500]
-   * §2.1.1347); absent, its lines never break.
+   * unwrapped body (bodyPr wrap="none") flows up to it
+   * (WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER); absent, its lines never break.
    */
   readonly parentContainer?: Readonly<{ widthPt: number; heightPt: number }>;
 }
@@ -6509,7 +6509,8 @@ export function alignedAutofitTranslation(
   };
 }
 
-type TextBoxShape = import('./types.js').DeepReadonly<ShapeRun & import('./types.js').VmlShapeAcquisitionFacts>;
+type TextBoxShape = import('./types.js').DeepReadonly<ShapeRun & import('./types.js').VmlShapeAcquisitionFacts
+  & import('./types.js').ShapeTextBodyAcquisitionFacts>;
 
 /** How an unwrapped body (bodyPr wrap="none") is laid out in one pass of
  * acquireShapeTextBoxLayout: lines unbroken, or broken at `bandWidthPt`
@@ -6545,6 +6546,117 @@ function textBoxInlineOverflowPt(
   return overflowPt;
 }
 
+const OVERFLOW_ELLIPSIS = '\u2026';
+
+/** ECMA-376 §20.1.10.84 ST_TextVertOverflowType `ellipsis`: "Use an ellipsis
+ * to denote that there is text which is not visible." The clip rectangle
+ * `clip` (story coordinates) cuts text along the axes flagged here; a line it
+ * cuts carries a U+2026 mark at the cut edge, drawn in that line's font,
+ * and the line's text behind the mark is clipped out so the mark stays
+ * legible.
+ * - Block axis (`blockAxis`, physical vertical in a horizontal body): when a
+ *   line lies past the block end, the last line wholly inside takes the mark
+ *   at its inline end (its text end, held inside the clip).
+ * - Inline axis (`inlineAxis`, physical vertical of a vertical body, whose
+ *   lines run along it): every line that runs past an inline edge of the
+ *   clip takes the mark at that edge.
+ * Only paragraph lines of the story are read; a text-box table clips without
+ * a mark. */
+function textBoxOverflowEllipsis(
+  story: StoryLayout,
+  clip: LayoutRect,
+  inlineAxis: boolean,
+  blockAxis: boolean,
+  measurer: TextMeasurer,
+): Readonly<{ clipRects: LayoutRect[]; marks: import('./types.js').RetainedGlyphPaintOperation[] }> | undefined {
+  const EPS = 1e-6;
+  const clipEnd = clip.xPt + clip.widthPt;
+  const clipBottom = clip.yPt + clip.heightPt;
+  const lines = story.blocks.flatMap((block) => block.kind === 'paragraph' ? block.lines : []);
+  type Cut = { line: LineLayout; side: 'start' | 'end' };
+  const cuts: Cut[] = [];
+  const textOf = (line: LineLayout) => line.placements.filter(
+    (placement): placement is import('./types.js').TextPlacement => placement.kind === 'text' && placement.text.trim() !== '');
+  const extentOf = (line: LineLayout) => {
+    const texts = textOf(line);
+    if (texts.length === 0) return undefined;
+    return {
+      startPt: Math.min(...texts.map((t) => t.bounds.xPt)),
+      endPt: Math.max(...texts.map((t) => t.bounds.xPt + t.bounds.widthPt)),
+      rtl: texts[0]!.direction === 'rtl',
+    };
+  };
+  if (blockAxis && lines.some((line) => line.bounds.yPt + line.bounds.heightPt > clipBottom + EPS)) {
+    const visible = lines.filter((line) => line.bounds.yPt >= clip.yPt - EPS
+      && line.bounds.yPt + line.bounds.heightPt <= clipBottom + EPS && extentOf(line));
+    const last = visible[visible.length - 1];
+    if (last) cuts.push({ line: last, side: extentOf(last)!.rtl ? 'start' : 'end' });
+  }
+  if (inlineAxis) {
+    for (const line of lines) {
+      if (cuts.some((cut) => cut.line === line)) continue;
+      const extent = extentOf(line);
+      if (!extent) continue;
+      if (extent.endPt > clipEnd + EPS) cuts.push({ line, side: 'end' });
+      else if (extent.startPt < clip.xPt - EPS) cuts.push({ line, side: 'start' });
+    }
+  }
+  if (cuts.length === 0) return undefined;
+  const marks: import('./types.js').RetainedGlyphPaintOperation[] = [];
+  // Excluded strips (story coordinates) behind each mark.
+  const holes: LayoutRect[] = [];
+  for (const { line, side } of cuts) {
+    const extent = extentOf(line)!;
+    const texts = textOf(line);
+    const font = side === 'end'
+      ? texts.reduce((a, b) => (b.bounds.xPt + b.bounds.widthPt > a.bounds.xPt + a.bounds.widthPt ? b : a))
+      : texts.reduce((a, b) => (b.bounds.xPt < a.bounds.xPt ? b : a));
+    measurer.context.font = canvasFontString(font.fontRoute, font.fontSizePt, font.fontWeight, font.fontStyle);
+    const widthPt = measurer.context.measureText(OVERFLOW_ELLIPSIS).width;
+    const markXPt = side === 'end'
+      ? Math.max(clip.xPt, Math.min(extent.endPt, clipEnd) - widthPt)
+      : Math.min(clipEnd - widthPt, Math.max(extent.startPt, clip.xPt));
+    // A block-axis cut keeps the line's own text end when it fits.
+    const atXPt = side === 'end' && extent.endPt + widthPt <= clipEnd + EPS ? extent.endPt
+      : side === 'start' && extent.startPt - widthPt >= clip.xPt - EPS ? extent.startPt - widthPt
+        : markXPt;
+    marks.push({
+      text: OVERFLOW_ELLIPSIS,
+      origin: { xPt: atXPt, yPt: line.baselinePt },
+      fontRoute: font.fontRoute,
+      fontSizePt: font.fontSizePt,
+      fontWeight: font.fontWeight,
+      fontStyle: font.fontStyle,
+      color: font.color,
+    });
+    holes.push(side === 'end'
+      ? { xPt: atXPt, yPt: line.bounds.yPt, widthPt: clipEnd - atXPt, heightPt: line.bounds.heightPt }
+      : { xPt: clip.xPt, yPt: line.bounds.yPt, widthPt: atXPt + widthPt - clip.xPt, heightPt: line.bounds.heightPt });
+  }
+  // The clip minus the holes, as disjoint rectangles: horizontal bands
+  // between hole edges, each split around the holes crossing it.
+  const edges = [...new Set([clip.yPt, clipBottom, ...holes.flatMap((hole) => [
+    Math.min(clipBottom, Math.max(clip.yPt, hole.yPt)),
+    Math.min(clipBottom, Math.max(clip.yPt, hole.yPt + hole.heightPt)),
+  ])])].sort((a, b) => a - b);
+  const clipRects: LayoutRect[] = [];
+  for (let index = 0; index + 1 < edges.length; index += 1) {
+    const top = edges[index]!;
+    const bottom = edges[index + 1]!;
+    if (bottom - top <= EPS) continue;
+    const middle = (top + bottom) / 2;
+    const crossing = holes.filter((hole) => hole.yPt <= middle && middle <= hole.yPt + hole.heightPt)
+      .sort((a, b) => a.xPt - b.xPt);
+    let fromPt = clip.xPt;
+    for (const hole of [...crossing, { xPt: clipEnd, widthPt: 0 }]) {
+      const toPt = Math.min(clipEnd, hole.xPt);
+      if (toPt - fromPt > EPS) clipRects.push({ xPt: fromPt, yPt: top, widthPt: toPt - fromPt, heightPt: bottom - top });
+      fromPt = Math.max(fromPt, hole.xPt + hole.widthPt);
+    }
+  }
+  return { clipRects, marks };
+}
+
 /** Acquires a DrawingML/WPS text body through the same paragraph measurement
  * and retained layout seam used by ordinary WordprocessingML paragraphs. */
 export function acquireShapeTextBoxLayout(
@@ -6556,24 +6668,16 @@ export function acquireShapeTextBoxLayout(
   // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.85 ST_TextWrappingType: `none`
   // keeps lines unbroken ("words spill out of the bounding rectangle"); an
   // absent or `square` wrap wraps at the inset rectangle. Stacked WordArt
-  // keeps its Word-measured unwrapped columns (issue #1668) unchanged.
+  // keeps its measured unwrapped columns (issue #1668) unchanged.
   if (shape.textWrap !== 'none' || stackedWordArt) {
     return acquireShapeTextBoxLayoutIn(shape, rect, options, null);
   }
-  // [MS-OI29500] §2.1.1347 (Part 1 §20.1.10.85): Word lets the text of an
-  // unwrapped body flow to the width of the shape's anchor's parent container
-  // (a page column or a page) and draws the box around the text. So a line
-  // breaks only past that container's inline extent, less the box's inline
-  // insets, and never before the box's own band. §21.1.2.1.4 spAutoFit
-  // (Office: the shape is resized to contain the text) grows the box's
-  // inline extent to the widest line as well as its block extent; the box
-  // keeps its start edge and only grows (the saved extent is Word's own fit),
-  // and an aligned anchor re-aligns it (alignedAutofitTranslation). The
-  // inline axis of a vertical body is the container's height. Library
-  // policy, unmeasured against Word (public specimen docx-106 awaits its
-  // Office PDFs): the inset band stays the alignment band of a fixed box, and
-  // a fixed box whose lines must break at the container sets them in a band
-  // of the container's width from its start edge.
+  // WORD_UNWRAPPED_TEXT_BOX_PARENT_CONTAINER: a line breaks only past the
+  // anchor's parent-container extent less the box's inline insets, and
+  // spAutoFit (§21.1.2.1.4) grows the box's inline extent to the widest line
+  // plus both insets as well as its block extent; the box keeps its start
+  // edge and only grows, and an aligned anchor re-aligns it
+  // (alignedAutofitTranslation).
   const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
   const probe: UnwrappedTextBoxPass = { noWrap: true, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0 };
   const unbroken = acquireShapeTextBoxLayoutIn(shape, rect, options, probe);
@@ -6581,24 +6685,88 @@ export function acquireShapeTextBoxLayout(
   const containerExtentPt = options.parentContainer
     ? vertical ? options.parentContainer.heightPt : options.parentContainer.widthPt
     : Number.POSITIVE_INFINITY;
-  const maxBandPt = Math.max(probe.inlineBandPt, containerExtentPt - probe.inlineInsetsPt);
+  const maxBandPt = wordUnwrappedTextBoxMaximumBandPt(probe.inlineBandPt, containerExtentPt, probe.inlineInsetsPt);
+  // The text band the widest line needs (the inset band clamps at zero when
+  // the insets exceed the box, so this is measured from the lines).
   const neededBandPt = probe.inlineBandPt + probe.inlineOverflowPt;
   const fitsContainer = neededBandPt <= maxBandPt + 1e-6;
-  const autofit = shape.textAutofit === 'sp';
-  if (fitsContainer && (!autofit || probe.inlineOverflowPt <= 1e-6)) return unbroken;
   const bandPt = fitsContainer ? neededBandPt : maxBandPt;
+  const inlineExtentPt = vertical ? rect.heightPt : rect.widthPt;
+  // spAutoFit: the box holds the band and both of its inline insets.
+  const fittedExtentPt = Math.max(inlineExtentPt, bandPt + probe.inlineInsetsPt);
+  const autofit = shape.textAutofit === 'sp';
+  if (fitsContainer && (!autofit || fittedExtentPt <= inlineExtentPt + 1e-6)) return unbroken;
   if (!autofit) {
     return acquireShapeTextBoxLayoutIn(shape, rect, options, {
       noWrap: false, bandWidthPt: bandPt, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
     });
   }
-  const grownPt = bandPt - probe.inlineBandPt;
   const grown: LayoutRect = vertical
-    ? { ...rect, heightPt: rect.heightPt + grownPt }
-    : { ...rect, widthPt: rect.widthPt + grownPt };
+    ? { ...rect, heightPt: fittedExtentPt }
+    : { ...rect, widthPt: fittedExtentPt };
   return acquireShapeTextBoxLayoutIn(shape, grown, options, {
     noWrap: fitsContainer, inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
   });
+}
+
+/** Whether a shape is an unwrapped spAutoFit text box, whose fitted extent
+ * (acquireShapeTextBoxLayout) an inline drawing must take before its line is
+ * laid out (fitInlineUnwrappedTextBoxes). */
+function unwrappedAutofitTextBox(run: ParagraphAcquisitionInput['runs'][number]): boolean {
+  return run.type === 'shape' && run.inline === true && run.textWrap === 'none'
+    && run.textAutofit === 'sp' && run.textVert !== 'wordArtVert' && run.textVert !== 'wordArtVertRtl'
+    && (run.textBoxInput?.kind === 'complete' ? run.textBoxInput.blockCount > 0
+      : (run.textBoxInput?.paragraphs.length ?? run.textBlocks?.length ?? 0) > 0);
+}
+
+const fittedInlineTextBoxParagraphs = new WeakMap<ParagraphAcquisitionInput,
+  WeakMap<object, WeakMap<object, Map<string, ParagraphAcquisitionInput>>>>();
+
+/** ECMA-376 §21.1.2.1.4: an inline drawing (wp:inline) whose text box is
+ * unwrapped and spAutoFit is resized to contain its text before the line
+ * that holds it is laid out, so the line reserves, and the drawing paints,
+ * the fitted extent (a wrapped spAutoFit inline box keeps its authored
+ * extent as before). The fit reads only the box's own content and the
+ * anchor column's extent, so it is memoized per paragraph, environment,
+ * measurer and column extent (the paragraph acquisition cache keys on the
+ * fitted paragraph's identity). */
+function fitInlineUnwrappedTextBoxes(
+  paragraph: ParagraphAcquisitionInput,
+  options: ParagraphAcquisitionOptions,
+): ParagraphAcquisitionInput {
+  if (!paragraph.runs.some(unwrappedAutofitTextBox)) return paragraph;
+  const column = options.anchorFrames?.column;
+  const key = column ? `${column.widthPt}:${column.heightPt}` : '';
+  let byEnvironment = fittedInlineTextBoxParagraphs.get(paragraph);
+  if (!byEnvironment) fittedInlineTextBoxParagraphs.set(paragraph, byEnvironment = new WeakMap());
+  let byMeasurer = byEnvironment.get(options.environment);
+  if (!byMeasurer) byEnvironment.set(options.environment, byMeasurer = new WeakMap());
+  let byColumn = byMeasurer.get(options.measurer.context);
+  if (!byColumn) byMeasurer.set(options.measurer.context, byColumn = new Map());
+  const memo = byColumn.get(key);
+  if (memo) return memo;
+  let changed = false;
+  const runs = paragraph.runs.map((run, runIndex) => {
+    if (!unwrappedAutofitTextBox(run) || run.type !== 'shape') return run;
+    const box = acquireShapeTextBoxLayout(run, { xPt: 0, yPt: 0, widthPt: run.widthPt, heightPt: run.heightPt }, {
+      id: `${options.id}:textbox-fit:${runIndex}`,
+      source: runSource(options.source, runIndex),
+      flowDomainId: options.flowDomainId,
+      context: options.context,
+      measurer: options.measurer,
+      environment: options.environment,
+      input: run.textBoxInput,
+      acquireCompleteStory: options.acquireCompleteStory,
+      ...(column ? { parentContainer: column } : {}),
+    });
+    if (!box || (Math.abs(box.flowBounds.widthPt - run.widthPt) < 1e-6
+      && Math.abs(box.flowBounds.heightPt - run.heightPt) < 1e-6)) return run;
+    changed = true;
+    return Object.freeze({ ...run, widthPt: box.flowBounds.widthPt, heightPt: box.flowBounds.heightPt });
+  });
+  const fitted = changed ? Object.freeze({ ...paragraph, runs: Object.freeze(runs) }) as ParagraphAcquisitionInput : paragraph;
+  byColumn.set(key, fitted);
+  return fitted;
 }
 
 function acquireShapeTextBoxLayoutIn(
@@ -6823,26 +6991,35 @@ function acquireShapeTextBoxLayoutIn(
   // (§21.1.2.1.1 horzOverflow and vertOverflow, `overflow` when absent;
   // §21.1.2.1.2 gives wrap="none" with noAutofit as text extending outside the
   // box). WORD_TEXT_BOX_CONTENT_CLIP was measured on wrapped bodies only, so
-  // it is not applied here. `clip` and `ellipsis` (§20.1.10.69,
-  // §20.1.10.84) stop the text at the inset rectangle along their physical
-  // axis, horizontal and vertical, which a vertical body's logical frame
-  // swaps; the ellipsis mark itself is not drawn (library limit).
-  const unwrappedClip = (inner: LayoutRect): { clipBounds?: LayoutRect } => {
-    const clips = (value: string | null | undefined) => value === 'clip' || value === 'ellipsis';
-    const horizontal = clips(shape.textHorzOverflow);
-    const vertical = clips(shape.textVertOverflow);
+  // it is not applied here. horzOverflow `clip` (§20.1.10.69) and
+  // vertOverflow `clip`/`ellipsis` (§20.1.10.84) stop the text at the inset
+  // rectangle along their physical axis, which a vertical body's logical
+  // frame swaps; `ellipsis` also marks the cut (textBoxOverflowEllipsis).
+  // ST_TextHorzOverflowType has no `ellipsis`.
+  const unwrappedClip = (inner: LayoutRect, clippedStory: StoryLayout): {
+    clipBounds?: LayoutRect;
+    clipRects?: readonly LayoutRect[];
+    overflowMarks?: readonly import('./types.js').RetainedGlyphPaintOperation[];
+  } => {
+    const horizontal = shape.textHorzOverflow === 'clip';
+    const vertical = shape.textVertOverflow === 'clip' || shape.textVertOverflow === 'ellipsis';
     const clipX = verticalMode ? vertical : horizontal;
     const clipY = verticalMode ? horizontal : vertical;
     if (!clipX && !clipY) return {};
     // An unclipped axis keeps a span no text box reaches.
     const OPEN_PT = 1e6;
+    const clipBounds = {
+      xPt: clipX ? inner.xPt : inner.xPt - OPEN_PT,
+      yPt: clipY ? inner.yPt : inner.yPt - OPEN_PT,
+      widthPt: clipX ? inner.widthPt : inner.widthPt + 2 * OPEN_PT,
+      heightPt: clipY ? inner.heightPt : inner.heightPt + 2 * OPEN_PT,
+    };
+    const ellipsis = shape.textVertOverflow === 'ellipsis'
+      ? textBoxOverflowEllipsis(clippedStory, clipBounds, !!verticalMode, !verticalMode, options.measurer)
+      : undefined;
     return {
-      clipBounds: {
-        xPt: clipX ? inner.xPt : inner.xPt - OPEN_PT,
-        yPt: clipY ? inner.yPt : inner.yPt - OPEN_PT,
-        widthPt: clipX ? inner.widthPt : inner.widthPt + 2 * OPEN_PT,
-        heightPt: clipY ? inner.heightPt : inner.heightPt + 2 * OPEN_PT,
-      },
+      clipBounds,
+      ...(ellipsis ? { clipRects: ellipsis.clipRects, overflowMarks: ellipsis.marks } : {}),
     };
   };
   // The box composed around its story: autofit extent, anchor offset and
@@ -6972,7 +7149,7 @@ function acquireShapeTextBoxLayoutIn(
       } : {}),
       // Word issue #1668 controls retain overflow in fixed stacked WordArt
       // boxes (wrap square/none and multi-paragraph cases); do not add a body clip.
-      ...(unwrapped ? unwrappedClip(effectiveInnerBounds) : {
+      ...(unwrapped ? unwrappedClip(effectiveInnerBounds, story) : {
         ...((shape.vmlTextRects?.length || shape.textAutofit === 'none') && !stackedWordArt ? {
           clipBounds: !verticalMode && !shape.vmlTextRects?.length
             ? wordTextBoxContentClipBounds(effectiveContentBounds, effectiveInnerBounds)
@@ -7979,6 +8156,7 @@ export function acquireParagraphResult(
   if (options.environment.closingPairRootSource && !closingPairRootSourceEligible(options)) {
     options = { ...options, environment: { ...options.environment, closingPairRootSource: undefined } };
   }
+  paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
     : undefined;
