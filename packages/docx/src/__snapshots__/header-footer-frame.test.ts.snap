@@ -552,6 +552,91 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a cantSplit row whose paragraph lies below its spacing as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+              [
+                15,
+                [
+                  "paragraph",
+                  10,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a centered line of a 105pt cantSplit row as it was > a centered line of a 105pt cantSplit row, mode 15 1`] = `
 [
   [
@@ -609,6 +694,1769 @@ exports[`headers and footers taller than the body area before compatibility mode
   ],
   [
     "x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of a cell beside a cell with a margin as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 40,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 18,
+                        "widthPt": 40,
+                        "xPt": 40,
+                        "yPt": 2,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          2,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "H",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of a cell beside a cell with a margin as it was (depth 2, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 20,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 40,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 18,
+                                  "widthPt": 40,
+                                  "xPt": 40,
+                                  "yPt": 2,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    2,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          20,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "H",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of a header row above a row as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 23,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 3,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 3,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 3,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 3,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 3,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 3,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 3,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 3,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                25,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "H",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of a header row above a row as it was (depth 2, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 23,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 3,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 3,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 3,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 3,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 3,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 3,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 3,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 3,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          23,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "H",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 2, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 20,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          20,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of two cells with 4pt margins as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 16,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 4,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          4,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 40,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 16,
+                        "widthPt": 40,
+                        "xPt": 40,
+                        "yPt": 4,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          4,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of two cells with 4pt margins as it was (depth 1, 4pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 16,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 4,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          4,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 40,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 16,
+                        "widthPt": 40,
+                        "xPt": 40,
+                        "yPt": 4,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          4,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of two cells with 4pt margins as it was (depth 2, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 20,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 16,
+                                  "widthPt": 40,
+                                  "xPt": 0,
+                                  "yPt": 4,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    4,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 40,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 16,
+                                  "widthPt": 40,
+                                  "xPt": 40,
+                                  "yPt": 4,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    4,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          20,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of two cells with 4pt margins as it was (depth 2, 4pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 20,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 16,
+                                  "widthPt": 40,
+                                  "xPt": 0,
+                                  "yPt": 4,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    4,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 40,
+                                  "xPt": 40,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 16,
+                                  "widthPt": 40,
+                                  "xPt": 40,
+                                  "yPt": 4,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    4,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          20,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
     "p",
   ],
 ]

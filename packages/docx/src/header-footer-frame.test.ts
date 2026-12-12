@@ -1637,6 +1637,85 @@ describe('headers and footers taller than the body area before compatibility mod
     });
   });
 
+  // Content inside the nested table itself. The 4pt band (y 76..80), a 20pt
+  // exact outer row of one cell with a top and a 4pt bottom margin, holding
+  // a nested table one or two levels down. A cell is recovered only when
+  // the page clip shows nothing of it at any depth: a nested header row or
+  // one nested cell that the renderer before #2505 already showed keeps
+  // the whole fragment as it was (snapshots of merge base 327b7040b).
+  const tiny = (text: string, over: object = {}) => ({
+    ...cell(''), widthPt: 40, content: [{ ...paragraph(''), runs: [textRun(text, 2)] }], ...over,
+  });
+  const exactRow = (cells: readonly object[], rowHeight = 20) => ({ ...row(''), cells, rowHeight, rowHeightRule: 'exact' });
+  const nestedContents = {
+    'a header row above a row': [{ ...exactRow([{ ...tiny('H'), widthPt: 80 }], 3), isHeader: true }, exactRow([cell('x')])],
+    'a cell beside a cell with a margin': [exactRow([tiny('H'), tiny('X', { marginTop: 2 })])],
+    'one row': [exactRow([cell('x')])],
+    'two cells with 4pt margins': [exactRow([tiny('H', { marginTop: 4 }), tiny('X', { marginTop: 4 })])],
+  } as const;
+  const deepGeometry = (node: PaintNode): unknown => node.kind !== 'table' ? [node.kind, node.flowBounds.yPt] : [
+    node.clipBounds ?? null, node.flowBounds, ...node.rows.map((placed) => [placed.flowBounds, ...placed.cells.map((placedCell) => [
+      placedCell.flowBounds, placedCell.contentBounds, placedCell.clipBounds ?? null,
+      placedCell.blocks.map((block) => [block.offsetPt, deepGeometry(block.layout as PaintNode)]),
+    ])]),
+  ];
+  const insideNested = (name: keyof typeof nestedContents, depth: number, marginTop: number, cantSplit: boolean) => {
+    const inner = tableOf(nestedContents[name]);
+    const held = depth === 1 ? inner : tableOf([exactRow([{ ...cell(''), content: [inner, paragraph('')] }])]);
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop, marginBottom: 4, content: [held, paragraph('')] }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const nestedCases = (Object.keys(nestedContents) as (keyof typeof nestedContents)[]).flatMap((name) => (
+    [1, 2].flatMap((depth) => [2, 4].flatMap((marginTop) => [true, false].map((cantSplit) => [name, depth, marginTop, cantSplit] as const)))));
+  // Unchanged: a cantSplit row whose nested table already showed content
+  // below the 2pt margin, and one whose nested cells are hidden by their
+  // own margins (a cantSplit row keeps its nested tables whole).
+  const nestedUnchanged = (name: string, marginTop: number, cantSplit: boolean) => (
+    cantSplit && (marginTop === 2 || name === 'two cells with 4pt margins'));
+  it.each(nestedCases.filter(([name, , marginTop, cantSplit]) => nestedUnchanged(name, marginTop, cantSplit)))(
+    'leaves a nested table of %s as it was (depth %s, %spt top margin, cantSplit %s)', (name, depth, marginTop, cantSplit) => {
+      const pages = insideNested(name, depth, marginTop, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  // Recovered: nothing of the cell was shown (the renderer before #2505
+  // painted no text, or did not converge for the split header row).
+  const nestedRecovered = {
+    'a header row above a row': [['H,x', '', '', '', 'p'], ['H', 'H,x', 'p']],
+    'a cell beside a cell with a margin': [['H,X', '', '', '', 'p'], ['H,X', 'p']],
+    'one row': [['x', '', '', '', 'p'], ['x', 'p']],
+    'two cells with 4pt margins': [[], ['H,X', 'p']],
+  } as const;
+  // A split header row two levels down does not converge, as before.
+  const nestedThrows = (name: string, depth: number, cantSplit: boolean) => (
+    name === 'a header row above a row' && depth === 2 && !cantSplit);
+  it.each(nestedCases.filter(([name, depth, marginTop, cantSplit]) => (
+    !nestedUnchanged(name, marginTop, cantSplit) && !nestedThrows(name, depth, cantSplit))))(
+    'recovers a nested table of %s (depth %s, %spt top margin, cantSplit %s)', (name, depth, marginTop, cantSplit) => {
+      expect(paintedTexts(insideNested(name, depth, marginTop, cantSplit))).toEqual(nestedRecovered[name][cantSplit ? 0 : 1]);
+    });
+  it.each([2, 4])('still fails to paginate a split nested header row two levels down (%spt top margin)', (marginTop) => {
+    expect(() => insideNested('a header row above a row', 2, marginTop, false)).toThrow('did not converge');
+  });
+
+  // A paragraph below a 3pt space before, in a cell with a 2pt top and a
+  // 4pt bottom margin. The cantSplit row is left as it was. The split row
+  // never painted "x" on any page (every fragment held the paragraph
+  // wholly past its clip): it is recovered in the fragment that holds it.
+  const spacedPages = (cantSplit: boolean) => {
+    const spaced = { ...paragraph(''), runs: [textRun('x', 2)], spaceBefore: 3, background: 'FFFF00' };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop: 2, marginBottom: 4, content: [paragraph(''), spaced] }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  it('leaves a cantSplit row whose paragraph lies below its spacing as it was', () => {
+    const pages = spacedPages(true);
+    expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+  });
+  it('recovers a paragraph that no fragment of a split row showed', () => {
+    expect(paintedTexts(spacedPages(false)).filter((text) => text.length > 0)).toEqual(['x', 'p']);
+  });
+
   // Where the renderer before #2505 already showed the content, the fix
   // changes nothing: repeated header rows, vAlign (§17.4.83), cell margins
   // and pagination are as they were. Each snapshot is that renderer's
