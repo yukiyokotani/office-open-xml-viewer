@@ -35,6 +35,7 @@ function layout(body: string, compatibilityMode?: 15) {
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      <Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>
       ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}<w:sectPr>
@@ -45,6 +46,10 @@ function layout(body: string, compatibilityMode?: 15) {
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
     </w:docDefaults></w:styles>`],
+    ['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">
+      <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+      <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
+      <w:footnote w:id="1">${para('NOTE')}</w:footnote></w:footnotes>`],
     ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
     </w:compat></w:settings>`] as [string, string]] : []),
@@ -138,4 +143,77 @@ it('charges no hidden page for margins far taller than the band', () => {
   const pages = layout(`${table(row(nested(rows), top(1500)))}${para('AFTER')}`, 15);
   expect(pages.length).toBeLessThanOrEqual(rows + 2);
   expect(textOf(pages.at(-1)!)).toContain('AFTER');
+});
+
+it.each([
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('moves such a row below a paragraph with a footnote to a fresh page (%s)', (_name, mode) => {
+  const noted = '<w:p><w:r><w:t>BEFORE</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>';
+  const pages = layout(`${noted}${table(row(nested(1), top(101)))}${para('AFTER')}`, mode);
+  expect(tablesOf(pages).map((page) => page.length)).toEqual([0, 1, 0]);
+  expect(pages[0]!.layers.notes.length).toBeGreaterThan(0);
+  expect(textOf(pages[2]!)).toContain('AFTER');
+});
+
+// Rows of several cells, 160 pt wide in all.
+const cells = (contents: readonly string[], margins: string) => {
+  const width = Math.floor(3200 / contents.length);
+  return `<w:tr>${contents.map((content) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${
+    margins ? `<w:tcMar>${margins}</w:tcMar>` : ''}</w:tcPr>${content}</w:tc>`).join('')}</w:tr>`;
+};
+const grid = (columns: number, rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid>${`<w:gridCol w:w="${Math.floor(3200 / columns)}"/>`.repeat(columns)}</w:tblGrid>${rows}</w:tbl>`;
+const paragraphs = (count: number) => Array.from({ length: count }, (_, i) => para(`P${i + 1}`)).join('');
+
+it.each([
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('charges no hidden page when a sibling cell is recovered beside the nested table (%s)', (_name, mode) => {
+  // The paragraphs of the second cell are recovered one unit a page; the
+  // fragment is still the row's over-band box and nothing else.
+  const pages = layout(`${grid(2, cells([nested(3), paragraphs(3)], top(1500)))}${para('AFTER')}`, mode);
+  expect(pages.length).toBeLessThanOrEqual(3 + 2);
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
+});
+
+it('keeps the page count within the units of the table for any mix of cells and margins', () => {
+  // Deterministic pseudo-random tables (mulberry32): one to three rows of one
+  // to three cells, each empty, of paragraphs or of a nested table, under
+  // top and bottom cell margins from 0 to 10000 pt, alone or below a
+  // paragraph, in both modes. Whatever the margins hide, the table advances
+  // by at least one unit a page and its overflow takes no page of its own.
+  let seed = 0x2505;
+  const random = () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const MARGINS_PT = [0, 0, 5, 45, 95, 99, 100, 101, 150, 1500, 10000];
+  for (let sample = 0; sample < 60; sample += 1) {
+    let units = 0;
+    const rows = Array.from({ length: 1 + Math.floor(random() * 3) }, () => {
+      const columns = 1 + Math.floor(random() * 3);
+      const contents = Array.from({ length: columns }, () => {
+        const count = 1 + Math.floor(random() * 4);
+        const kind = pick(['empty', 'paragraphs', 'nested'] as const);
+        if (kind === 'empty') { units += 1; return '<w:p/>'; }
+        // A nested table is followed by the cell's closing paragraph.
+        units += kind === 'nested' ? count + 1 : count;
+        return kind === 'nested' ? nested(count) : paragraphs(count);
+      });
+      return { columns, xml: cells(contents, top(pick(MARGINS_PT)) + bottom(pick(MARGINS_PT))) };
+    });
+    // Rows of different cell counts go to tables of their own.
+    const body = `${random() < 0.5 ? para('BEFORE') : ''}${
+      rows.map((item) => grid(item.columns, item.xml)).join('')}${para('AFTER')}`;
+    for (const mode of [undefined, 15 as const]) {
+      const pages = layout(body, mode);
+      expect(pages.length, `sample ${sample}, mode ${mode ?? 'pre-15'}`).toBeLessThanOrEqual(units + rows.length + 3);
+      expect(textOf(pages.at(-1)!), `sample ${sample}`).toContain('AFTER');
+    }
+  }
 });

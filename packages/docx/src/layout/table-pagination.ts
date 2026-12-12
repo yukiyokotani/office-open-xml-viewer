@@ -2077,6 +2077,12 @@ function selectCell(
   };
 }
 
+/** The block extent every fragment of the row spends on its cell margins
+ * (§17.4.68), before any content. */
+function rowMarginsPt(row: TableRowLayoutInput): number {
+  return Math.max(0, ...row.cells.map((cell) => cell.margins.topPt + cell.margins.bottomPt));
+}
+
 function partialRow(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
@@ -2105,9 +2111,7 @@ function partialRow(
   // every cell keeps both §17.4.68 margins, a projected segment-opening owner
   // (table.ts projectedMergeRole) included, so each fragment reserves them.
   // Splitting one cell's margins across fragments is not modeled.
-  const verticalInsetsPt = Math.max(0, ...row.cells.map((cell) => (
-    cell.margins.topPt + cell.margins.bottomPt
-  )));
+  const verticalInsetsPt = rowMarginsPt(row);
   // Standalone reservation for the established path (also the malformed-grid
   // fallback). Measured spaced tables below probe their complete prefix so
   // preceding rows do not retain a second set of standalone edges.
@@ -2205,7 +2209,8 @@ function partialRow(
   const boxOverBand = context.oversizedCellPolicy !== 'overflow-first-unit'
     && contentBandPt < -EPSILON_PT;
   if (boxOverBand && canGainPageSpace) return { selected: null, next: cursor, complete: false };
-  const boxExceedsBand = boxOverBand && !recoversBlockedUnits;
+  // Whether its units were recovered or not: the flag states the box alone.
+  const boxExceedsBand = boxOverBand;
   const complete = selectedCells.every((cell) => cell.complete);
   // An ordinary in-flow body fragment (TableFragmentContext.clipsOverBandTrack):
   // a row whose content the band holds but whose own track does not (an
@@ -2483,7 +2488,10 @@ function materializeFragment(
       // Neither does the part of a row's own box (its cell margins) that
       // exceeds every band: each fragment of the row repeats that box, and
       // would count the same hidden extent out again on every page.
-      unpaintedOverflowPt: selected.some((row) => row.clipsAuthoredTrack === true || row.clipsOverBandBox === true)
+      // The test is the box against the band alone, whatever selected the
+      // row (a cut, a recovered unit, a cantSplit row kept whole).
+      unpaintedOverflowPt: selected.some((row) => row.clipsAuthoredTrack === true || row.clipsOverBandBox === true
+        || (row.clipAtPageEnd === true && rowMarginsPt(row.input) > context.availableHeightPt + EPSILON_PT))
         ? 0 : Math.max(0, laidOut.advancePt - clippedHeightPt),
       inkBounds: flowBounds,
       clipBounds: flowBounds,
