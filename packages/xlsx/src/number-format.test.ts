@@ -570,8 +570,8 @@ describe('time-only formats (§18.8.30 h / s / AM/PM without a date part)', () =
   });
 
   it('keeps pad and fill operands out of section and bracket parsing', () => {
-    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_";0'))).toEqual({ text: '2024' });
-    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_""[Red]"'))).toEqual({ text: '2024[Red]' });
+    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_";0'))).toMatchObject({ text: '2024' });
+    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_""[Red]"'))).toMatchObject({ text: '2024[Red]' });
   });
 
   it('carries elapsed-time totals from the same rounded duration', () => {

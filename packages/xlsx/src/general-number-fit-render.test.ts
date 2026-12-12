@@ -8,8 +8,9 @@ import type { Styles, Worksheet, XlsxTextRunInfo } from './types.js';
 function paint(opts: {
   value: number | string; anchorOffscreen: boolean; charWidth: number; single?: boolean;
   indent?: number; alignH?: 'left' | 'center' | 'distributed'; rtl?: boolean;
-  hashWidth?: number; verticalMerge?: boolean; onIcon?: () => void;
-  onPaint?: (text: string, font: string, x: number) => void;
+  advance?: (glyph: string) => number; hashWidth?: number; verticalMerge?: boolean; onIcon?: () => void;
+  onSpacing?: (value: string) => void;
+  onPaint?: (text: string, font: string, x: number, clipRight: number) => void;
   numFmtId?: number; icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
   onTextRun?: (run: XlsxTextRunInfo) => void;
   onHash?: (x: number, font: string, clipRight: number) => void;
@@ -20,17 +21,19 @@ function paint(opts: {
   const noop = () => {};
   let clipRight = Infinity;
   const ctx = new Proxy({
+    letterSpacing: '0px',
     canvas: { width: 600, height: 300 },
     rect: (x: number, _y: number, w: number) => { clipRight = x + w; },
     measureText: (text: string) => {
       const advance = text === '#' && opts.hashWidth ? opts.hashWidth : String(ctx.font).includes('10px') ? 4 : 7;
-      return { width: text.length * advance };
+      return { width: opts.advance ? [...text].reduce((w, ch) => w + opts.advance!(ch), 0) : text.length * advance };
     },
     fill: () => opts.onIcon?.(),
     transform: (x: number) => opts.onScale?.(x),
     fillText: (text: string, x: number) => {
       if (/^#+$/u.test(text)) opts.onHash?.(x, ctx.font, clipRight);
-      opts.onPaint?.(text, ctx.font, x);
+      opts.onSpacing?.(ctx.letterSpacing);
+      opts.onPaint?.(text, ctx.font, x, clipRight);
       texts.push(text);
     },
   } as Record<string | symbol, unknown>, {
@@ -75,6 +78,112 @@ function paint(opts: {
 
 const hashes = (texts: string[]) => texts.filter((text) => /^#+$/.test(text));
 const both = [false, true];
+
+describe('section layout before numeric overflow (§18.8.30)', () => {
+  const opts = { value: 7, single: true, anchorOffscreen: false };
+  const show = (formatCode: string, px: number, value: number | string = 7) =>
+    paint({ ...opts, value, formatCode, charWidth: px / 8 });
+
+  it.each(both)('uses only the remaining width for fill (offscreen: %s)', anchorOffscreen => {
+    const cell = { ...opts, anchorOffscreen, verticalMerge: true };
+    expect(paint({ ...cell, charWidth: 13 / 8, formatCode: '*x0' })).toContain('7');
+    expect(paint({ ...cell, charWidth: 13 / 8, alignH: 'left', formatCode: '0*x' })).toContain('7');
+    expect(paint({ ...cell, charWidth: 24 / 8, formatCode: '*x0' })).toContain('xx7');
+    expect(hashes(paint({ ...cell, charWidth: 9 / 8, formatCode: '*x0' }))).toEqual(['#']);
+  });
+
+  it('applies only the last fill, preserving required literals and selected sections', () => {
+    expect(show('*x0', 13)).toContain('7');
+    expect(show('*x0*y', 24)).toContain('7yy');
+    expect(show('0;[Red](*x0);*z"-"', 38, -7)).toContain('(xx7)');
+    expect(show('0;[Red](*x0);*z"-"', 24, 0)).toContain('zz-');
+    expect(show('[>=7][$€-407]*x0;0', 31)).toContain('€xx7');
+    expect(hashes(show('[>=7][$€-407]*x0;0', 16))).toEqual(['#']);
+    expect(show('[$-409]*x0', 10)).toContain('7');
+    expect(hashes(show('"*x"0', 13))).toEqual(['#']);
+    expect(hashes(show('\\*0', 13))).toEqual(['#']);
+  });
+
+  it('fills after General shortening, dates, fractions and text substitution', () => {
+    expect(show('General*x', 38, 12345.678)).toContain('12346');
+    expect(show('General*x', 24)).toContain('7xx');
+    expect(show('*xyyyy', 45, 45292)).toContain('xx2024');
+    expect(show('*x# ?/16', 59, 1.875)).toContain('x1 14/16');
+    expect(show('*x# ?/?', 52, 1.5)).toContain('xx1 1/2');
+    expect(show('0;0;0;@*.', 31, '07')).toContain('07..');
+    expect(show('0;0;0;@*.', 10, '07')).toContain('07');
+    expect(show('0.0E+00*x', 66, 70)).toContain('7.0E+01xx');
+    expect(show('0;0;*x', 24, 0)).toContain('xxx');
+  });
+
+  it('charges only alignment placeholders for missing fraction digits', () => {
+    expect(show('# ##/##', 38, 1.5)).toContain('1 1/2');
+    expect(hashes(show('# ??/??', 38, 1.5))).toHaveLength(1);
+    expect(paint({ ...opts, value: 1.5, charWidth: 52 / 8, numFmtId: 13 })).toContain('1  1/2 ');
+  });
+
+  it('keeps the leading value in place when a trailing fill spans more than a canvas', () => {
+    const xs: number[] = [];
+    paint({ ...opts, charWidth: 250, formatCode: '0*x',
+      onPaint: (text, _font, x) => { if (text.startsWith('7')) xs.push(x); } });
+    expect(xs).toHaveLength(1);
+    expect(xs[0]).toBeLessThan(100);
+  });
+
+  it('includes text-section padding when spilling into an empty neighbour', () => {
+    const room: number[] = [];
+    paint({ ...opts, value: '07', charWidth: 20 / 8, formatCode: '0;0;0;_W@',
+      advance: ch => ch === 'W' ? 11 : 7,
+      onPaint: (text, _font, x, right) => { if (text === '07') room.push(right - x); } });
+    expect(room).toHaveLength(1);
+    expect(room[0]).toBeGreaterThanOrEqual(14);
+  });
+
+  it('keeps distributed spacing inside the padded clip', () => {
+    const spacing: string[] = [];
+    const texts = paint({ ...opts, value: 12, charWidth: 28 / 8, formatCode: '_W00', alignH: 'distributed',
+      advance: ch => ch === 'W' ? 11 : 7, onSpacing: value => spacing.push(value) });
+    expect(texts).toContain('12');
+    expect(spacing[0]).toBe('0px');
+  });
+
+  it('does not report fill as content or shorten a number to buy extra repeats', () => {
+    const runs: XlsxTextRunInfo[] = [];
+    expect(paint({ ...opts, formatCode: '*x0', charWidth: 24 / 8, onTextRun: run => runs.push(run) })).toContain('xx7');
+    expect(runs).toMatchObject([{ text: '7' }]);
+    expect(show('General*0', 45, 123.45)).toContain('123.45');
+    expect(show('0*x', 17, -7)).toContain('-7');
+  });
+
+  it('distinguishes unmatched conditions from hidden or space-only zero sections', () => {
+    expect(show('[>8]*x0;[<5]0', 24)).toContain('##');
+    expect(show('0;0;;@', 24, 0)).not.toContain('0');
+    expect(hashes(show('0;0;??', 9, 0))).toEqual([]);
+    expect(hashes(show('0;0;_)#_)', 9, 0))).toEqual([]);
+  });
+
+  it('bounds fill with zero and subpixel advances, including oversized merges', () => {
+    for (const width of [0, 1e-12]) {
+      const texts = paint({ ...opts, charWidth: 10000, formatCode: '*x0', advance: ch => ch === 'x' ? width : 7 });
+      expect(texts).toContain('7');
+      expect(texts.filter(text => text.startsWith('x')).join('').length).toBeLessThanOrEqual(width ? 600 : 0);
+    }
+  });
+
+  it('reserves the padding operand advance and keeps question marks as spaces', () => {
+    const advance = (ch: string) => ch === 'W' ? 11 : ch === ' ' ? 3 : 7;
+    const padded = (formatCode: string, px: number) =>
+      paint({ ...opts, advance, formatCode, charWidth: px / 8 });
+    expect(hashes(padded('0_W', 20))).toEqual(['##']);
+    expect(padded('0_W', 21)).toContain('7');
+    expect(padded('General_W*x', 28)).toEqual(expect.arrayContaining(['7', 'x']));
+    expect(hashes(padded('General_W*x', 20))).toEqual(['##']);
+    expect(padded('?0', 13)).toContain(' 7');
+    expect(hashes(padded('?0', 12))).toHaveLength(1);
+    expect(padded('0.?', 20)).toContain('7. ');
+    expect(hashes(padded('0.?', 19))).toHaveLength(1);
+  });
+});
 
 describe('General numbers in a merged cell (issue #2179)', () => {
   it.each(both)('shortens to the merged width (anchor offscreen: %s)', (anchorOffscreen) => {

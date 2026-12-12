@@ -233,14 +233,14 @@ table('literals / escapes / spacing (§18.8.30 p.1784-1786)', [
 ]);
 
 // ── Real accounting / currency formats harvested from private sample
-//    workbooks' styles.xml (XL3 task brief). Expected strings are the display
-//    Excel shows for that cell — `_(` pads a `(`-width space, `* ` fills, the
+//    workbooks' styles.xml (XL3 task brief). Width-independent strings
+//    retain a space for `_(` and leave `* ` to the painter. The
 //    `"-"??` zero section shows a dash with two alignment spaces. ────────────
 table('accounting & currency (CORPUS — private sample styles.xml)', [
   // Standard "Accounting" format (Excel built-in, ubiquitous in the samples).
-  [1234.5, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)', '  1,234.50 ', 'CORPUS'],
-  [-1234.5, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)', '  (1,234.50)', 'CORPUS'],
-  [0, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)', '  -   ', 'CORPUS'],
+  [1234.5, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)', ' 1,234.50 ', 'CORPUS'],
+  [-1234.5, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)', ' (1,234.50)', 'CORPUS'],
+  [0, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)', ' -   ', 'CORPUS'],
   // Yen currency with an explicit negative section (sample-1/4/7/25).
   [1234.5, '"¥"#,##0.00;"¥"\\-#,##0.00', '¥1,234.50', 'CORPUS'],
   [-1234.5, '"¥"#,##0.00;"¥"\\-#,##0.00', '¥-1,234.50', 'CORPUS'],
