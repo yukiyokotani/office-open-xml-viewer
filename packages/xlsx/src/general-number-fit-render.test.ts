@@ -281,6 +281,22 @@ describe('a number that its cell would clip (issue #2592)', () => {
     expect(hashes(cell(48, { value: 12345, formatCode: '0" kg"' }))).toHaveLength(1);
   });
 
+  // Round 10: only a bidi run analysis could place the number beside such a label.
+  it.each(['"מחיר "0', '"سعر "0', '"\u200Ekg "0', '0" \u2067kg\u2069"'])('leaves a line with the bidi label %j to the clip', formatCode => {
+    for (const readingOrder of [1, 2] as const) for (const alignH of ['left', 'right'] as const) {
+      const texts = cell(48, { value: 12345, formatCode, alignH, readingOrder });
+      expect(hashes(texts)).toHaveLength(0);
+      expect(texts.some((text) => text.includes('12345'))).toBe(true);
+    }
+  });
+
+  it('leaves a date section that emits no field to the clip', () => {
+    for (const formatCode of ['g"CLOSING DATE IN UTC"', '"CLOSING DATE"', 'g"-"gg/']) {
+      expect(hashes(cell(60, { value: 46000, formatCode }))).toHaveLength(0);
+    }
+    expect(hashes(cell(60, { value: 46000, formatCode: '"CLOSING "yyyy-mm-dd', alignH: 'left' }))).toHaveLength(1);
+  });
+
   it('does not hide a sign that shares its line with a literal', () => {
     const opts = { formatCode: '"$\n"0', rowHeight: 15, alignV: 'bottom' as const };
     expect(cell(60, { ...opts, value: 12345 })).toContain('12345');

@@ -1220,13 +1220,17 @@ function applyFormatCode(
   if (isDateFormatSection(chosen.body)) {
     const literalSpans: number[] = [];
     formatted = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale, literalSpans), serial, date1904);
-    if (literalSpans.length && !formatted.fill) {
+    if (!formatted.fill) {
       let roles = '';
       for (let k = 0; k < literalSpans.length; k += 2) {
         roles = roles.padEnd(literalSpans[k], 'n').padEnd(literalSpans[k + 1], 'l');
       }
       roles = roles.padEnd(formatted.text.length, 'n');
-      if (roles.includes('l') && roles.includes('n')) formatted.roles = roles;
+      // A date or time field emits digits or a name. Without one (an era
+      // field outside its locale emits nothing) the text shows no value.
+      const fields = formatted.text.split('').filter((_, at) => roles[at] === 'n').join('');
+      if (!/[\p{L}\p{N}]/u.test(fields)) formatted.literal = true;
+      else if (roles.includes('l')) formatted.roles = roles;
     }
   } else {
     const layout: SectionLayout = { repeatAt: [] };

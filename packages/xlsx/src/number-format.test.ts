@@ -285,6 +285,10 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(roles(46000, '"CLOSING\n"yyyy-mm-dd')).toBe('l'.repeat(8) + 'n'.repeat(10));
     expect(roles(1.5, '[h]:mm" h\n"AM/PM')).toBe('nnnnnlllnn');
     expect(roles(46000, 'yyyy-mm-dd')).toBeUndefined();
+    // A date section whose fields emit nothing shows no value.
+    expect(formatCellValueWithColor(numCell(46000), styles('g"CLOSING DATE"'))).toEqual({ text: 'CLOSING DATE', literal: true });
+    expect(formatCellValueWithColor(numCell(46000), styles('g"-"gg/')).literal).toBe(true);
+    expect(formatCellValueWithColor(numCell(46000), styles('yyyy')).literal).toBeUndefined();
     expect(formatCellValueWithColor(numCell(7), styles('0.00')).roles).toBeUndefined();
     expect(formatCellValueWithColor(numCell(7), styles('"*x"0\\*')).repeatAt).toBeUndefined();
     // A section of literals alone shows no number for the clip to change.
@@ -729,7 +733,7 @@ describe('date serial range (#1710)', () => {
     expect(fmt(-1, 'yyyy-mm-dd;0.0')).toBe('1.0');
     expect(fmt(-0.5, '0;h:mm')).toBe('12:00');
     expect(fmt(12345678901, '[h]:mm')).toBe('296296293624:00');
-    expect(formatCellValueWithColor(numCell(45200), styles('g"#"'))).toEqual({ text: '#' });
+    expect(formatCellValueWithColor(numCell(45200), styles('g"#"'))).toEqual({ text: '#', literal: true });
   });
 });
 

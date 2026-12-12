@@ -45,7 +45,7 @@ import {
 } from './shape-office-line.js';
 import { fitGeneralNumber, formatCellValueWithColor, refitClippedNumber, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
-import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
+import { createSymbolFaceOracle, hasStrongRtl, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
 import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
 import { computeLineVisualOrder, cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
@@ -1978,7 +1978,10 @@ function numberLines(
  *  line that holds both keeps the ink of its number alone: the clip cuts a
  *  label as it cuts text, and only a cut number shows another value. Returns
  *  false where that ink is not known: the roles do not lie over the painted
- *  text (a symbol face converts it), or the line is drawn as runs. */
+ *  text (a symbol face converts it), the line is drawn as runs, or it holds
+ *  a right-to-left character or a bidi control, which place its number
+ *  where only a bidi run analysis could tell. */
+const BIDI_CONTROL = /[\u200E\u202A-\u202E\u2066-\u2069]/u;
 function markLiteralLines(
   ctx: CanvasRenderingContext2D, lines: LineInk[], source: string, roles: string | undefined, plain: boolean,
   narrow: NumberClip['align'] | undefined,
@@ -1993,7 +1996,7 @@ function markLiteralLines(
     const span = roles.slice(at, cursor);
     line.literal = !span.includes('n');
     if (!narrow || line.literal || !span.includes('l')) continue;
-    if (!plain) return false;
+    if (!plain || hasStrongRtl(line.text) || BIDI_CONTROL.test(line.text)) return false;
     const first = span.indexOf('n');
     const whole = ctx.measureText(line.text);
     const part = ctx.measureText(line.text.slice(first, span.lastIndexOf('n') + 1));
