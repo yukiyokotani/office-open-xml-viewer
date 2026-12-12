@@ -39,7 +39,7 @@ const item = (at, title, picture, before, clear, after, lines = 5) => [
 ];
 
 export default {
-  id: 'docx-105',
+  id: 'docx-107',
   slug: 'break-clear',
   format: 'docx',
   title: 'Breaks clearing pictures',
@@ -60,7 +60,7 @@ function build() {
   const middle = { x: emu(colStart(2) - colStart(1)), size: TWO };
   return docxPackage([
     ...header({
-      id: 'docx-105',
+      id: 'docx-107',
       title: 'Breaks clearing pictures',
       verify: [
         'Verify: in A-C the second sentence starts below the picture;',
