@@ -348,8 +348,9 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // Square objects on integer coordinates (with some topAndBottom ones)
     // stacked disjoint, nested, overlapping or staggered, at a band edge,
     // inside the band or straddling an edge, read left to right and right to
-    // left, for each cleared side, beside one tight contour down the stack
-    // outside the band, straddling its edge or inside it (or none). The
+    // left, for each cleared side, beside one tight contour outside the
+    // band, straddling its edge or inside it (or none), down the whole
+    // stack or a third of it. The
     // search (sweep hints with the cleared edges) returns the top the search
     // finds without skipping blocked spans, a top that is admitted. Without
     // a contour taking line steps in the band (none, outside) that is the
@@ -358,12 +359,19 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     type Place = 'edge' | 'interior' | 'straddling';
     const patterns = ['disjoint', 'nested', 'overlapping', 'staggered'] as const;
     const places = ['edge', 'interior', 'straddling'] as const;
-    const contours = ['none', 'outside', 'straddling', 'inside'] as const;
+    // Each contour runs down the whole stack or its early, middle or late
+    // third: a contour ahead of the search bounds its skips there.
+    const contours = ['none', ...(['outside', 'straddling', 'inside'] as const).flatMap((side) =>
+      (['whole', 'early', 'middle', 'late'] as const).map((part) => `${side} ${part}` as const))] as const;
     const withContour = (floats: FloatRect[], kind: (typeof contours)[number]): FloatRect[] => {
       if (kind === 'none') return floats;
+      const [side, part] = kind.split(' ');
       const bottom = Math.max(...floats.map(({ yBottom }) => yBottom));
-      const [left, right] = kind === 'outside' ? [205, 210] : kind === 'straddling' ? [195, 205] : [100, 105];
-      return [contour('tight', [[left, 0], [right, 0], [right, bottom], [left, bottom]]), ...floats];
+      const [left, right] = side === 'outside' ? [205, 210] : side === 'straddling' ? [195, 205] : [100, 105];
+      const third = Math.round(bottom / 3);
+      const [top, end] = part === 'whole' ? [0, bottom] : part === 'early' ? [0, third]
+        : part === 'middle' ? [third, 2 * third] : [2 * third, bottom];
+      return [contour('tight', [[left, top], [right, top], [right, end], [left, end]]), ...floats];
     };
     let seed = 92;
     const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
@@ -408,7 +416,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
               const at = (y: number) => query(y, { stopYPt: y + Math.max(Math.abs(y) * Number.EPSILON, Number.MIN_VALUE) })
                 .window.topY === y;
               expect(at(top), label).toBe(true);
-              if (kind === 'straddling' || kind === 'inside') continue;
+              if (kind.startsWith('straddling') || kind.startsWith('inside')) continue;
               for (let y = 0; y < top; y += 0.5) expect(at(y), `${label} ${y}`).toBe(false);
             }
           }
