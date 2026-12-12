@@ -357,8 +357,8 @@ describe('the cost of a search', () => {
   });
 
   it('asks a number for its shorter forms only for a query they can contain', () => {
-    const forms = (formatCode: string, query: string): string[] => [...cellDisplayTexts(
-      { row: 1, col: 1, styleIndex: 0, value: { type: 'number', number: 12345.678 } },
+    const forms = (formatCode: string, query: string, number = 12345.678): string[] => [...cellDisplayTexts(
+      { row: 1, col: 1, styleIndex: 0, value: { type: 'number', number } },
       makeStyles(formatCode), null, false, 'en-US',
     ).alternates?.(query) ?? []];
     expect(forms('General', 'total')).toEqual([]);
@@ -367,6 +367,51 @@ describe('the cost of a search', () => {
     // The literals of the section are in every form.
     expect(forms('"USD "General', 'usd 1e')).toContain('USD 1E+04');
     expect(forms('"USD "General', 'eur 1')).toEqual([]);
+    expect(forms('General%', '57%')).toContain('1234568%');
+    expect(forms('General;(General)', '(1', -12345.678)).toContain('(12346)');
+    // No form is longer than the text: a longer query is not even read.
+    expect(forms('General', '1'.repeat(10))).toEqual([]);
+    expect(forms('General', '12345.678')).not.toEqual([]);
+  });
+
+  // The fold of a search is not the lowercase of each part: a sigma at the
+  // end of a word and a character whose lowercase is longer fold by their
+  // context, so a query with such characters is left to the search.
+  it.each([
+    ['General"\u0130\u03a3"', '46\u0130\u03c3', {}, '46\u0130\u03a3'],
+    ['General"\u0130\u03a3"', '46\u0130\u03a3', { caseSensitive: true }, '46\u0130\u03a3'],
+    ['"\u039f\u03a3"General"\u0391"', '\u03bf\u03c212346', {}, '\u039f\u03a312346'],
+    ['"\u212a "General', 'k 12346', {}, '\u212a 12346'],
+  ] as const)('finds a shorter form between literals a search folds by context (%s, %s)', async (formatCode, query, opts, found) => {
+    const styles = makeStyles(formatCode);
+    const number = { row: 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number: 12345.678 } };
+    const c = controllerFor([{ name: 'S', cells: [{ row: 1, col: 1, ...cellDisplayTexts(number, styles, null, false, 'en-US') }] }]);
+    expect((await c.find(query, opts)).map((match) => match.text)).toEqual([found]);
+  });
+
+  it('reads a query longer than any text in time independent of its length', async () => {
+    const styles: Styles = {
+      fonts: [], fills: [], borders: [], dxfs: [], numFmts: [],
+      cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 49, alignH: null, alignV: null, wrapText: false }],
+    };
+    const cells = Array.from({ length: 2048 }, (_, i) => (
+      { row: i + 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number: i * 1.37 + 0.123 } }
+    ));
+    // The characters of the query read: each is asked for through a proxy of
+    // the string the forms are asked with.
+    let read = 0;
+    const query = '1'.repeat(32_767);
+    for (const cell of cells) {
+      const counted = new Proxy(new String(query), {
+        get(target, key) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) read++;
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(query) : value;
+        },
+      }) as unknown as string;
+      expect([...cellDisplayTexts(cell, styles, null, false, 'en-US').alternates?.(counted) ?? []]).toEqual([]);
+    }
+    expect(read).toBe(0);
   });
 
   it('gives the host a turn while it matches a large sheet, and stops once replaced', async () => {

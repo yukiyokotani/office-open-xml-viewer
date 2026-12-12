@@ -291,6 +291,80 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(forms(-1e307, '"x"General%')).toEqual(['-xInfinity%']);
     expect(forms(1e305, 'General%')).toEqual(['1E+307%']);
   });
+  // An independent statement of the widest General form (ECMA-376 §18.8.30
+  // at the 11-character cap), in integer arithmetic on the value's 15
+  // significant digits.
+  function referenceGeneral(n: number): string {
+    if (n === 0) return '0';
+    const [mantissa, exponent] = Math.abs(n).toExponential(14).split('e');
+    const digits = BigInt(mantissa.replace('.', ''));
+    const exp = Number(exponent);
+    const fixed = (places: number): string => {
+      // value × 10^places, rounded half up.
+      const shift = exp - 14 + places;
+      const scaled = shift >= 0 ? digits * 10n ** BigInt(shift) : (digits + 10n ** BigInt(-shift) / 2n) / 10n ** BigInt(-shift);
+      const text = scaled.toString().padStart(places + 1, '0');
+      const frac = places ? text.slice(-places).replace(/0+$/, '') : '';
+      const int = text.slice(0, text.length - places);
+      return frac ? `${int}.${frac}` : int;
+    };
+    const exponential = (): string => {
+      for (let decimals = 5; ; decimals--) {
+        const unit = 10n ** BigInt(14 - decimals);
+        let rounded = (digits + unit / 2n) / unit;
+        let shown = exp;
+        if (rounded >= 10n ** BigInt(decimals + 1)) { rounded /= 10n; shown++; }
+        const text = rounded.toString();
+        const frac = text.slice(1).replace(/0+$/, '');
+        const out = `${text[0]}${frac ? `.${frac}` : ''}E${shown < 0 ? '-' : '+'}${String(Math.abs(shown)).padStart(2, '0')}`;
+        if (out.length <= 11) return out;
+      }
+    };
+    const body = (): string => {
+      if (exp >= 0) {
+        for (let places = 10 - (exp + 1); places >= 0; places--) {
+          const text = fixed(places);
+          if (text.length <= 11) return text;
+        }
+        if (exp + 1 === 11 && fixed(0).length <= 11) return fixed(0);
+        return exponential();
+      }
+      const text = fixed(9);
+      if (/^[0.]*$/.test(text)) return exponential();
+      // Fixed point while it shows every significant digit, or as many as
+      // the exponential form would.
+      const count = (shown: string) => shown.split('E')[0].replace('.', '').replace(/^0+/, '').length;
+      const significant = digits.toString().replace(/0+$/, '').length;
+      return count(text) >= significant || count(exponential()) <= count(text) ? text : exponential();
+    };
+    return (n < 0 ? '-' : '') + body();
+  }
+  it('gives a finite number its widest form whatever its size (random doubles and the extremes)', () => {
+    const view = new DataView(new ArrayBuffer(8));
+    let seed = 0x2592;
+    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    const values = [
+      Number.MAX_VALUE, -Number.MAX_VALUE, Number.MIN_VALUE, 2 ** 53, 2 ** 53 + 2, 1e21, 1e22, 1e-7, 9.99e-7,
+      0.1 + 0.2, 99999999999.6, 9999999999.95, 9.999999999499995, 0.09999999999499995, 1.7976931348623157e306,
+      123456789012, 12345678901, 0.000123456, 4.9e-324, 1e300, 999999999999999, 99999.99, 0.5, 5e-10,
+    ];
+    while (values.length < 20_000) {
+      view.setUint32(0, next());
+      view.setUint32(4, next());
+      const value = view.getFloat64(0);
+      if (Number.isFinite(value)) values.push(value);
+      // Decimal values of a few digits at every magnitude as well.
+      values.push(Number(`${(next() % 2 ? '' : '-')}${next() % 100000}e${(next() % 40) - 20}`) * (1 + (next() % 3) / 7));
+    }
+    const percent = styles('General%');
+    for (const value of values) {
+      expect(formatGeneralNumber(value, undefined, 'en-US'), String(value)).toBe(referenceGeneral(value));
+      // A percent section shows the product, digit for digit.
+      const product = value * 100;
+      const shown = Number.isFinite(product) ? referenceGeneral(product) : `${product < 0 ? '-' : ''}Infinity`;
+      expect(formatCellValue(numCell(value), percent), `${value}%`).toBe(`${shown}%`);
+    }
+  });
   it('writes the widest form of a number of binary noise from its 15 digits', () => {
     const forms = (n: number) => displayForms(numCell(n), styles('General'));
     expect(forms(150000 * 1.37 + 0.123)[0]).toBe('205500.123');

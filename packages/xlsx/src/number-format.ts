@@ -450,8 +450,10 @@ function writtenGeneralForm(abs: number): string | null {
   let written = String(abs);
   // Binary noise past the 15 digits General works on (205500.82299999997):
   // the number those digits write, which a double holds exactly.
+  // (The largest doubles round up out of range there, to `Infinity`: such a
+  // text is no number as written, like one with an exponent.)
   if (written.length > GENERAL_SOURCE_DIGITS) written = String(Number(abs.toPrecision(GENERAL_SOURCE_DIGITS)));
-  return written.length <= GENERAL_MAX_CHARS && !written.includes('e') ? written : null;
+  return written.length <= GENERAL_MAX_CHARS && /^[\d.]+$/.test(written) ? written : null;
 }
 
 /** The length of the rounded integer after which Excel was measured to show
@@ -486,11 +488,10 @@ function generalForms(num: number, context: GeneralFormContext, limit = Infinity
   // A lone section carries no sign of its own: the minus leads its literals.
   const prefix = (num < 0 ? '-' : '') + (affixes?.prefix ?? '');
   const suffix = affixes?.suffix ?? '';
-  // A percent section shows the value times 100, and what does not survive
-  // that multiplication is shown as it is.
-  if (!Number.isFinite(affixes?.percent ? num * 100 : num)) {
-    return [prefix + String(Math.abs(affixes?.percent ? num * 100 : num)) + suffix];
-  }
+  // A percent section shows the value times 100: the product is the number
+  // whose digits are shown, and one out of range is shown as it is.
+  if (affixes?.percent) num *= 100;
+  if (!Number.isFinite(num)) return [prefix + String(Math.abs(num)) + suffix];
   const form = (body: string): string => prefix + (decimal === '.' ? body : body.replace('.', decimal)) + suffix;
   if (num === 0) return [form('0')]; // canonicalizes -0 to "0"
   const abs = Math.abs(num);
@@ -498,15 +499,13 @@ function generalForms(num: number, context: GeneralFormContext, limit = Infinity
   let budget = GENERAL_MAX_CHARS;
   // The text of a wide enough column is for most values the number as
   // written; the decimal digits are taken only for a form after that.
-  const written = affixes?.percent ? null : writtenGeneralForm(abs);
+  const written = writtenGeneralForm(abs);
   if (written !== null) {
     forms.push(form(written));
     if (limit <= 1) return forms;
     budget = written.length - 1;
   }
   const value = decimalDigits(abs);
-  // The value times 100, by shifting its decimal digits.
-  if (affixes?.percent) value.exp += 2;
   const tie = (body: string): void => {
     if (!context.composed || affixes?.percent || body.length !== MEASURED_TIE_DIGITS || !/^\d+$/.test(body)) return;
     const exponential = generalExponential(value, MEASURED_TIE_DIGITS);
@@ -621,7 +620,7 @@ export function cellDisplayTexts(
   const context = generalFormContext(formatted, regionalFormat);
   return {
     text: formatted.text,
-    alternates: (query) => (query !== undefined && !generalFormsCanContain(query, context)
+    alternates: (query) => (query !== undefined && !generalFormsCanContain(query, formatted.text, context)
       ? NO_FORMS
       : generalForms(value, context).filter((form) => form !== formatted.text)),
   };
@@ -629,21 +628,45 @@ export function cellDisplayTexts(
 
 const NO_FORMS: readonly string[] = [];
 
-/** The characters every General form is made of besides its decimal symbol
- *  and the literals of its section, in the case a search folds to. `infinity`
- *  is the text of a value out of range. */
+/** The ASCII characters every General form is made of besides its decimal
+ *  symbol and the literals of its section, in lowercase. `infinity` is the
+ *  text of a value out of range. */
 const GENERAL_FORM_CHARACTERS = '0123456789e+-infinity';
+const NON_ASCII = /[^\x00-\x7f]/;
 
-/** Whether a form of {@link generalForms} can contain `query`: whether each
- *  of its characters is one a form is made of. A search for a word asks this
- *  of every number of a sheet, so it is a scan of the query and no form is
- *  produced. Case is ignored, which only lets more queries through. */
-function generalFormsCanContain(query: string, context: GeneralFormContext): boolean {
+/**
+ * Whether a form of {@link generalForms} shorter than `text`, the widest,
+ * can contain `query` as a search folds both. A search without a match asks
+ * this of every number of a sheet, so no form is produced for it and its cost
+ * is bounded by the length of `text`:
+ *
+ * - no form is longer than `text`, and the fold of a search keeps lengths,
+ *   so a longer query is in none;
+ * - a query character that lowercases to an ASCII character is in a form
+ *   only if a form character lowercases to it, and what a form is made of is
+ *   known: digits, signs, `E`, the decimal symbol and the section's literals.
+ *   Lowercasing to ASCII does not depend on the neighbouring characters, so
+ *   this holds however the whole text is folded;
+ * - any other query character is ruled out only when every form is ASCII.
+ *   The fold of a non-ASCII text can depend on its context (a final sigma)
+ *   or leave a character as it is (one whose lowercase is longer), so such a
+ *   query is left to the search itself.
+ *
+ * Case is ignored throughout, which only lets more queries through.
+ */
+function generalFormsCanContain(query: string, text: string, context: GeneralFormContext): boolean {
+  if (query.length > text.length) return false;
+  let literals: string | undefined;
   for (let i = 0; i < query.length; i++) {
     const ch = query[i].toLowerCase();
-    if (GENERAL_FORM_CHARACTERS.includes(ch) || context.decimal.toLowerCase().includes(ch)) continue;
-    const { affixes } = context;
-    if (!affixes || !(affixes.prefix + affixes.suffix).toLowerCase().includes(ch)) return false;
+    if (ch.length === 1 && ch.charCodeAt(0) < 128) {
+      if (GENERAL_FORM_CHARACTERS.includes(ch)) continue;
+      literals ??= ((context.affixes?.prefix ?? '') + (context.affixes?.suffix ?? '') + context.decimal).toLowerCase();
+      if (!literals.includes(ch)) return false;
+    } else {
+      literals ??= ((context.affixes?.prefix ?? '') + (context.affixes?.suffix ?? '') + context.decimal).toLowerCase();
+      if (!NON_ASCII.test(literals)) return false;
+    }
   }
   return true;
 }
