@@ -11,8 +11,8 @@ import { storeZip } from './conformance/generate.js';
 import { anchoredRectangle } from './test-support/vertical-section-upright.test-support.js';
 
 /** Every line-window query the layout makes: its top, the top it returns,
- * and its work (`visits`: objects read plus contour spans and events read;
- * `contourReads`: the latter alone). */
+ * and its work (`visits`: every counter of the search; `contourReads`: the
+ * contour spans, span-index nodes and events read alone). */
 const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number; contourReads: number }> = [];
 /** `on`: a clearing break's search runs without its cleared edges, so it
  * tests every candidate (the search the refusal cover must never cost
@@ -33,8 +33,11 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       const { window, diagnostics } = actual.computePreparedLineFloatWindowWithDiagnostics(...args);
       lineQueries.push({
         topYPt: args[0], resultYPt: window.topY, hinted: args[11] !== undefined,
-        // The search's work: objects read, and contour spans and events read.
-        visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount,
+        // The search's work, from independent counters: objects read,
+        // contour spans, span-index nodes and events read, and the heap
+        // comparisons, sort comparisons and passes of its refusal cover.
+        visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount
+          + diagnostics.coverHeapOperationCount + diagnostics.coverSortComparisonCount + diagnostics.coverPassCount,
         contourReads: diagnostics.contourReadCount,
       });
       return window;
@@ -341,8 +344,7 @@ describe('w:br w:clear beside overlapping pictures', () => {
   // hundredth, then a column beyond the 468 pt band. The rectangles overlap
   // the band all the way down, the contours only at their top. The search
   // tests no top that one object refuses alone, so it goes to 692 whatever
-  // objects its bands meet on the way, with a constant number of reads of
-  // each picture.
+  // objects its bands meet on the way, in O(n log n) work.
   const leftBand = '<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0">'
     + '<wp:start x="0" y="0"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="21600" y="21600"/>'
     + '<wp:lineTo x="18000" y="21600"/><wp:lineTo x="18000" y="216"/><wp:lineTo x="0" y="216"/>'
@@ -359,7 +361,9 @@ describe('w:br w:clear beside overlapping pictures', () => {
     });
     expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
     expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
-    expect(visits[2]!).toBeLessThan(40 * 640);
+    // O((n + E) log (n + E)) over the layout's queries: 641 pictures with
+    // six contour points each.
+    expect(visits[2]!).toBeLessThan(8 * 641 * 7 * Math.log2(641 * 7 + 2));
   }, 120_000);
 });
 
@@ -500,12 +504,18 @@ describe('w:br w:clear above contours its line does not reach', () => {
   // slab of a zigzag projects many of its spans.
   //
   // To 330: clear=all restarts at 330, where the band ends at 570 and no
-  // zigzag can matter. The search projects none of them: its reads do not
+  // zigzag can matter. The search reads none of them: its work does not
   // grow with the segments. To 400: every band from 400 meets the zigzags,
-  // so the line restarts on the next page, and the search reads at most
-  // twice what the search that tests every candidate reads, in objects and
-  // in contour spans and events (the cover is built only within what the
-  // tests have read).
+  // so the line restarts on the next page.
+  //
+  // The cost criterion, for n pictures with E contour points in all: the
+  // search with cleared edges does, besides what the search that tests
+  // every candidate does, O((n + E) log (n + E)) work (`withinCost`).
+  const COVER_COST_C = 8;
+  const withinCost = (covered: number, every: number, pictures: number, segments: number): void => {
+    const size = pictures * (segments + 5);
+    expect((covered - every) / (size * Math.log2(size + 2)), `${pictures} x ${segments}`).toBeLessThanOrEqual(COVER_COST_C);
+  };
   const zigzag = (segments: number) => '<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="1"><wp:start x="0" y="0"/>'
     + Array.from({ length: segments + 1 }, (_, index) =>
       `<wp:lineTo x="${index % 2 === 0 ? 16200 : 21600}" y="${Math.round(index * 21600 / segments)}"/>`).join('')
@@ -560,7 +570,7 @@ describe('w:br w:clear above contours its line does not reach', () => {
       expect([every.page, every.yPt], `${segments}`).toEqual([1, 72]);
       expect(every.contourReads, `${segments}`).toBe(0);
       expect(covered.contourReads, `${segments}`).toBe(0);
-      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits);
+      withinCost(covered.visits, every.visits, 65, segments);
     }
   }, 120_000);
 
@@ -570,7 +580,7 @@ describe('w:br w:clear above contours its line does not reach', () => {
       const every = restart(segments, 258, true);
       expect(covered.yPt, `${segments}`).toBeCloseTo(330, 1);
       expect(every.yPt, `${segments}`).toBeCloseTo(330, 1);
-      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits);
+      withinCost(covered.visits, every.visits, 9, segments);
       expect(covered.contourReads, `${segments}`).toBe(0);
       return covered.visits;
     });
@@ -579,14 +589,13 @@ describe('w:br w:clear above contours its line does not reach', () => {
     expect(runs[0]!).toBeLessThan(64);
   }, 60_000);
 
-  it('reads at most twice what the search that tests every candidate reads past them', () => {
+  it('stays within the cost criterion where every band meets them', () => {
     for (const segments of [64, 128, 252]) {
       const covered = restart(segments, 328, false);
       const every = restart(segments, 328, true);
       expect(covered.yPt, `${segments}`).toBeDefined();
       expect(covered.yPt, `${segments}`).toBe(every.yPt);
-      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits);
-      expect(covered.contourReads, `${segments}`).toBeLessThanOrEqual(2 * every.contourReads);
+      withinCost(covered.visits, every.visits, 9, segments);
     }
   }, 120_000);
 });

@@ -410,25 +410,17 @@ function buildExactContourSpanIndex(
       || compareExactRational(left.yBottom, right.yBottom)));
 }
 
-// Contour spans and structural events read by the queries of this module
-// since it was loaded: the unit of contour work a search reads its own
-// cost in (`contourReadCount`).
+// Contour work done by the queries of this module since it was loaded
+// (`contourReadCount`).
 let contourReads = 0;
 
-/** How many contour spans (one per span a band projection reads) and
- * structural events (one per event a line-top event list is made from)
- * the queries of this module have read so far. A search takes the
- * difference between two readings as the contour work done between them. */
+/** How much contour work the queries of this module have done so far: one
+ * per span-index node a band projection visits, per span it reads or
+ * inspects there, and per structural event a line-top event list is made
+ * from. A search takes the difference between two readings as the contour
+ * work done between them. */
 export function contourReadCount(): number {
   return contourReads;
-}
-
-/** An upper bound of what reading a contour's line-top events
- * (`polygonLineTopEventYPts`) adds to `contourReadCount`. */
-export function polygonLineTopEventReadBound(polygon: CompiledPolygonWrap): number {
-  const exact = exactCompiledPolygons.get(polygon);
-  if (!exact) throw new Error('Compiled polygon omitted its exact geometry authority');
-  return exact.eventYs.length;
 }
 
 function queryExactContourSpans(
@@ -438,8 +430,10 @@ function queryExactContourSpans(
   result: ExactContourSpan[],
 ): void {
   if (!node || compareExactRational(queryBottom, queryTop) <= 0) return;
+  contourReads += 1;
   if (compareExactRational(queryBottom, node.centerY) <= 0) {
     for (const span of node.crossingByTop) {
+      contourReads += 1;
       if (compareExactRational(span.yTop, queryBottom) >= 0) break;
       result.push(span);
     }
@@ -448,12 +442,14 @@ function queryExactContourSpans(
   }
   if (compareExactRational(queryTop, node.centerY) >= 0) {
     for (const span of node.crossingByBottom) {
+      contourReads += 1;
       if (compareExactRational(span.yBottom, queryTop) <= 0) break;
       result.push(span);
     }
     queryExactContourSpans(node.above, queryTop, queryBottom, result);
     return;
   }
+  contourReads += node.crossingByTop.length;
   result.push(...node.crossingByTop);
   queryExactContourSpans(node.below, queryTop, queryBottom, result);
   queryExactContourSpans(node.above, queryTop, queryBottom, result);
@@ -914,7 +910,6 @@ function projectPolygonLatticeIntervals(
   const projected: ExactInterval[] = [];
   const spans: ExactContourSpan[] = [];
   queryExactContourSpans(exact.spanIndex, queryTop, queryBottom, spans);
-  contourReads += spans.length;
   for (const span of spans) {
     const slabTop = compareExactRational(queryTop, span.yTop) >= 0
       ? queryTop
@@ -1109,7 +1104,6 @@ export function polygonBandExactIntervalFunctions(
     queryBottomAtMidpoint,
     spans,
   );
-  contourReads += spans.length;
   for (const span of spans) {
     const overlapTop =
       compareExactRational(queryTopAtMidpoint, span.yTop) >= 0

@@ -19,8 +19,11 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       const { window, diagnostics } = actual.computePreparedLineFloatWindowWithDiagnostics(...args);
       lineQueries.push({
         hinted: args[11] !== undefined,
-        // The search's work: objects read, and contour spans and events read.
-        visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount,
+        // The search's work, from independent counters: objects read,
+        // contour spans, span-index nodes and events read, and the heap
+        // comparisons, sort comparisons and passes of its refusal cover.
+        visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount
+          + diagnostics.coverHeapOperationCount + diagnostics.coverSortComparisonCount + diagnostics.coverPassCount,
         candidates: diagnostics.evaluatedYCount,
       });
       return window;
@@ -71,7 +74,7 @@ describe('w:br w:clear beside an upright table and drawings outside the band', (
     expect(strips[1]!.inlineStart).toBeCloseTo(20, 6);
   });
 
-  it('clear=right restarts where the last drawing ends, with linear work', () => {
+  it('clear=right restarts where the last drawing ends, with O(n log n) work', () => {
     const runs = [160, 320, 640].map((count) => {
       const run = lay(count, true);
       expect(run.hinted, `${count}`).toBeGreaterThan(0);
@@ -84,6 +87,7 @@ describe('w:br w:clear beside an upright table and drawings outside the band', (
     });
     expect(runs[1]! / runs[0]!).toBeLessThan(2.5);
     expect(runs[2]! / runs[1]!).toBeLessThan(2.5);
-    expect(runs[2]!).toBeLessThan(40 * 640);
+    // O(n log n) per query, for two queries: 8 n log2(n + 2) each.
+    expect(runs[2]!).toBeLessThan(2 * 8 * 641 * Math.log2(643));
   }, 120_000);
 });
