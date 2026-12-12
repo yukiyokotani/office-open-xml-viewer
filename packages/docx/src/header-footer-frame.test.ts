@@ -1765,6 +1765,41 @@ describe('headers and footers taller than the body area before compatibility mod
       expect(paintedTexts(offsetInk(30, 0, cantSplit))).toEqual(texts);
     });
 
+  // Leading is not ink: a glyph on a line taller than its font box, in a
+  // nested table below an outer margin that exhausts the band. Retaking
+  // the fragment brings the line box into the clip; it stands only where
+  // the font box of the glyph (0.8em above and 0.2em below the baseline)
+  // reaches the clip too. Each case is pinned to the renderer before
+  // #2505 where that renderer and this one agree, which the snapshot,
+  // written on its sources, states.
+  const ledPages = (lineSpacing: object | null, fontSize: number, bandMargin: number, cantSplit: boolean) => {
+    const inked = { ...paragraph(''), lineSpacing, runs: [textRun('x', fontSize)] };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: bandMargin, marginBottom: 4,
+      content: [tableOf([exactRow([{ ...cell(''), content: [inked] }])]), paragraph('')],
+    }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const exact20 = { rule: 'exact', value: 20, explicit: true };
+  const ledCases = [exact20, null].flatMap((lineSpacing) => [2, 10].flatMap((fontSize) => (
+    [4, 6].flatMap((bandMargin) => [true, false].map((cantSplit) => (
+      [lineSpacing ? 'exact 20pt' : 'auto', fontSize, bandMargin, cantSplit, lineSpacing] as const))))));
+  // Shown by the retry: a glyph on an auto line, whose font box starts at
+  // the line top. On the exact 20pt line the font box starts 18.4pt (2pt
+  // glyph) or 8pt (10pt glyph) below it, past the 4pt band.
+  const ledShown = (name: string) => name === 'auto';
+  it.each(ledCases.filter(([name]) => !ledShown(name)))(
+    'leaves a glyph that only its leading would reach the clip (%s line, %spt glyph, %spt margin, cantSplit %s)',
+    (_name, fontSize, bandMargin, cantSplit, lineSpacing) => {
+      const pages = ledPages(lineSpacing, fontSize, bandMargin, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(ledCases.filter(([name]) => ledShown(name)))(
+    'recovers a glyph whose font box reaches the clip (%s line, %spt glyph, %spt margin, cantSplit %s)',
+    (_name, fontSize, bandMargin, cantSplit, lineSpacing) => {
+      expect(paintedTexts(ledPages(lineSpacing, fontSize, bandMargin, cantSplit))[0]).toBe('x');
+    });
+
   // A one-row table of "x" inside `depth` splittable one-cell tables, each
   // of a 20pt exact row with a 4pt top margin. A table on a band without
   // height is not retaken, so the fragments taken grow with the depth and

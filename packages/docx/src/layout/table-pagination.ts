@@ -2814,8 +2814,10 @@ function cutClip(clip: ClipEdges, rect: LayoutRect | undefined, dxPt: number, dy
 }
 
 /** Whether some inked placement (lineHasInk) of a table, at any nesting
- * depth, lies inside every clip around it on both axes: across, the box of
- * the placement; down, the box of its line. The clips are those
+ * depth, lies inside every clip around it on both axes: the font box of a
+ * text placement, so that the leading of a taller line is not read as ink
+ * (the box of the placement where no font box is retained), and the own
+ * box of an inline object. The clips are those
  * canvas-table.ts paints under: each table fragment, each exact-height
  * cell (§17.4.80), the content clip of each cell around its paragraphs
  * (WORD_CELL_CONTENT_CLIP) and a paragraph's own. The stricter reading of
@@ -2850,18 +2852,16 @@ function cellShowsInk(cell: FragmentCell, dxPt: number, dyPt: number, clip: Clip
     const paragraph = cutClip(
       cutClip(inside, cell.contentClipBounds, dxPt, dyPt), layout.clipBounds, lineDxPt, lineDyPt,
     );
-    return layout.lines.some((line) => {
-      const topPt = lineDyPt + line.bounds.yPt;
-      if (topPt + EPSILON_PT >= paragraph.bottomPt || topPt + line.bounds.heightPt <= paragraph.topPt + EPSILON_PT) {
-        return false;
-      }
-      return line.placements.some((placement) => {
-        if (placement.kind === 'text' ? placement.text.trim().length === 0 : placement.kind === 'tab') return false;
-        const box = placement.bounds ?? line.bounds;
-        const leftPt = lineDxPt + box.xPt;
-        return leftPt + EPSILON_PT < paragraph.rightPt && leftPt + box.widthPt > paragraph.leftPt + EPSILON_PT;
-      });
-    });
+    return layout.lines.some((line) => line.placements.some((placement) => {
+      if (placement.kind === 'text' ? placement.text.trim().length === 0 : placement.kind === 'tab') return false;
+      // The font box of a text placement, which leaves out the leading of
+      // its line; the own box of every other placement.
+      const box = (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds ?? line.bounds;
+      const leftPt = lineDxPt + box.xPt;
+      const topPt = lineDyPt + box.yPt;
+      return leftPt + EPSILON_PT < paragraph.rightPt && leftPt + box.widthPt > paragraph.leftPt + EPSILON_PT
+        && topPt + EPSILON_PT < paragraph.bottomPt && topPt + box.heightPt > paragraph.topPt + EPSILON_PT;
+    }));
   });
 }
 

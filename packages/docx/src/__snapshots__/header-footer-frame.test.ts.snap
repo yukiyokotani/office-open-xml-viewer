@@ -1953,6 +1953,1010 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 2pt glyph, 4pt margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 2pt glyph, 4pt margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 2pt glyph, 6pt margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                6,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 2pt glyph, 6pt margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                26,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 10pt glyph, 4pt margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 10pt glyph, 4pt margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 10pt glyph, 6pt margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                6,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 10pt glyph, 6pt margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                26,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of a cell beside a cell with a margin as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
 [
   [
