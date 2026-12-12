@@ -1556,6 +1556,22 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 }))[0]).toBe('x');
   });
 
+  it('ignores the bottom rule below the page clip when reclaiming an exact cantSplit row margin', () => {
+    const exact = { rowHeight: 20, rowHeightRule: 'exact' };
+    const inner = tableOf([{ ...row('x'), ...exact }]);
+    const outer = { ...row('', true), ...exact, cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
+    const top = { style: 'single', width: 1, color: null };
+    const borders = { ...noBorders, top, bottom: { ...top, width: 3 } };
+    const table = { ...tableOf([outer]), cellMarginTop: 4, borders };
+    const pages = narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(pages)[0]).toBe('x');
+    const placed = bodyTables(pages)[0]![0]!;
+    const placedCell = placed.rows[0]!.cells[0]!;
+    expect(placedCell.blocks[0]!.offsetPt).toBeCloseTo(1);
+    expect(placedCell.clipBounds?.heightPt).toBeCloseTo(20);
+    expect(placed.clipBounds?.heightPt).toBeCloseTo(4);
+  });
+
   it.each([4, 5])('keeps nested rows visible when a %spt outer margin exhausts the band', (cellMarginTop) => {
     const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
     for (const settings of bothModes) {

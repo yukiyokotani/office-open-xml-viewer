@@ -32,6 +32,7 @@ import {
   projectedMergeRole,
   tablePrefixTracks,
   tableRowBoundaryFootprintsPt,
+  tableRowRuleInsetsPt,
   type TablePrefixTracks,
 } from './table.js';
 import {
@@ -2073,16 +2074,17 @@ function selectCell(
   };
 }
 
-/** Edges of the standalone fragment, including the page-local rules
- * layoutTable adds to an auto-height track. */
-function standaloneRowInsetsPt(source: RetainedTableAcquisition, row: TableRowLayoutInput): number {
+function standaloneRowInsetsPt(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  edges: 'leading' | 'both',
+): number {
   const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
-  const spacingPt = Math.max(0, row.cellSpacingPt) * (separated ? 4 : 2)
-    + 2 * (separated?.borderPt ?? 0);
-  // An exact track includes its top rule, but that rule still offsets
-  // content. Measure both edges as for an auto-height fragment.
-  const track: TableRowLayoutInput = { ...row, heightPt: null, heightRule: 'auto' };
-  return spacingPt + (tableRowBoundaryFootprintsPt({ ...source.input, rows: [track] })[0] ?? 0);
+  const spacingPt = Math.max(0, row.cellSpacingPt) * (separated ? 2 : 1)
+    + (separated?.borderPt ?? 0);
+  const rules = tableRowRuleInsetsPt({ ...source.input, rows: [row] });
+  const leadingPt = spacingPt + (rules.top[0] ?? 0);
+  return edges === 'leading' ? leadingPt : leadingPt + spacingPt + (rules.bottom[0] ?? 0);
 }
 
 /** A nested table can advance even under a zero-height clip. On a fresh
@@ -2122,7 +2124,7 @@ function partialRow(
   next: TableFragmentCursor;
   complete: boolean;
 }> {
-  const edgePt = standaloneRowInsetsPt(source, original);
+  const edgePt = standaloneRowInsetsPt(source, original, 'both');
   const row = freshAvailableHeightPt === context.freshPageHeightPt
     && context.oversizedCellPolicy !== 'overflow-first-unit'
     ? reclaimCellMargins(original, freshAvailableHeightPt - edgePt) : original;
@@ -3230,8 +3232,10 @@ function takeTableFragmentPass(
       })) {
         // This path bypasses partialRow. Try dropping repeats first, and
         // preserve the page clip even when a margin consumes the band.
+        // The whole row extends past the clip, so only its leading edge
+        // displaces content inside the visible band.
         const clipped = selected.length === 0 && context.oversizedCellPolicy !== 'overflow-first-unit'
-          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row)) : row;
+          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row, 'leading')) : row;
         selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;
