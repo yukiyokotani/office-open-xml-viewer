@@ -2521,10 +2521,15 @@ function materializeFragment(
   //   that box and would count the same hidden extent out again on every
   //   page;
   // - no row asked: nothing of the selection continues from the hidden part.
+  // The box is read through tableFragmentPastBandPt, as every over-band
+  // extent of this policy is: a context that keeps an over-band fragment
+  // charges what it charged before.
   // Library policy (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
   const chargesHiddenOverflow = requestedClip && !selected.some((row) => (
     row.clipsAuthoredTrack === true || row.clipsOverBandBox === true
-      || (row.clipAtPageEnd === true && rowMarginsPt(row.input) > context.availableHeightPt + EPSILON_PT)
+      || (row.clipAtPageEnd === true && tableFragmentPastBandPt(
+        context.keepsOverBandFragment, rowMarginsPt(row.input), context.availableHeightPt,
+      ) > EPSILON_PT)
   ));
   const fragment: TableFragmentLayout = Object.freeze({
     ...laidOut,

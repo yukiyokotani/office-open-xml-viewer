@@ -27,6 +27,21 @@ vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
   };
 });
 
+// Every fragment the body, a floating table or a note asks for, with all
+// its metadata (the hidden overflow it charges is not part of a page).
+const taken = vi.hoisted(() => ({ log: [] as string[] }));
+vi.mock('./layout/table-pagination.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table-pagination.js')>();
+  return {
+    ...actual,
+    takeTableFragment: (...args: Parameters<typeof actual.takeTableFragment>) => {
+      const result = actual.takeTableFragment(...args);
+      taken.log.push(JSON.stringify(result));
+      return result;
+    },
+  };
+});
+
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
@@ -386,6 +401,15 @@ const floating = (marginPt: number, framed: boolean) => `${para('ANCHOR')}<w:tbl
     : ''}${table(row(nested(1), top(marginPt)))}${para('INNER')}`)}</w:tbl>${para('AFTER')}`;
 const occurrences = (page: ReturnType<typeof layout>[number], text: string) => textOf(page).split(`"${text}"`).length - 1;
 
+// The generated tables in each context that keeps an over-band fragment:
+// the layout, or the error it ends with, is the one without the policy.
+const FLOATING = '<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="100"/>';
+const outcome = (run: () => ReturnType<typeof layout>, fragments = true): string => {
+  taken.log.length = 0;
+  let pages: string;
+  try { pages = JSON.stringify(run()); } catch (error) { pages = String(error); }
+  return fragments ? `${pages}\n${taken.log.join('\n')}` : pages;
+};
 // A floating table keeps an over-band fragment
 // (TableFragmentContext.keepsOverBandFragment), and the tables in its cell
 // with it: the row under the margin is selected as it was before the
@@ -404,36 +428,46 @@ it.each([undefined, 15 as const].flatMap((mode) => [
   expect(pages.map((page) => [
     occurrences(page, 'FRAMED'), occurrences(page, 'INNER'), occurrences(page, 'AFTER'), tablesOf([page])[0]!.length,
   ].join('/')).join(' ')).toBe(expected);
+  const withPolicy = outcome(() => layout(floating(marginPt, framed), mode));
   policy.disabled = true;
   try {
-    expect(JSON.stringify(layout(floating(marginPt, framed), mode))).toBe(JSON.stringify(pages));
+    expect(outcome(() => layout(floating(marginPt, framed), mode)) === withPolicy).toBe(true);
   } finally { policy.disabled = false; }
 });
 
-// The generated tables in each context that keeps an over-band fragment:
-// the layout, or the error it ends with, is the one without the policy.
-const FLOATING = '<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="100"/>';
-const outcome = (run: () => ReturnType<typeof layout>): string => {
-  try { return JSON.stringify(run()); } catch (error) { return String(error); }
-};
 it.each([
-  ['a floating table', [undefined, 15] as const,
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('charges the hidden overflow of a floating cantSplit row as before the policy (%s)', (_name, mode) => {
+  const body = `${para('ANCHOR')}${gridTable(1, gridRow([{ content: nested(1), margins: top(300) }], '<w:cantSplit/>'), FLOATING)}${para('AFTER')}`;
+  const withPolicy = outcome(() => layout(body, mode));
+  expect(withPolicy).toContain('"unpaintedOverflowPt":210');
+  policy.disabled = true;
+  try {
+    expect(outcome(() => layout(body, mode)) === withPolicy).toBe(true);
+  } finally { policy.disabled = false; }
+});
+
+it.each([
+  ['a floating table', [undefined, 15] as const, true,
     (xml: (properties: string) => string) => ({ body: `${para('ANCHOR')}${xml(FLOATING)}${para('AFTER')}` })],
-  ['tables in the cell of a floating table', [undefined, 15] as const, (xml: (properties: string) => string) => ({
+  ['tables in the cell of a floating table', [undefined, 15] as const, true, (xml: (properties: string) => string) => ({
     body: `${para('ANCHOR')}${gridTable(3, gridRow([{ content: `${xml('')}<w:p/>`, span: 3 }]), FLOATING)}${para('AFTER')}`,
   })],
-  ['tables in a footnote', [undefined, 15] as const, (xml: (properties: string) => string) => ({
+  ['tables in a footnote', [undefined, 15] as const, true, (xml: (properties: string) => string) => ({
     body: '<w:p><w:r><w:t>BEFORE</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>',
     parts: { note: `${xml('')}${para('NOTE')}` },
   })],
   // A header that extends past its margin narrows the body before mode 15:
   // the trial of such a page start and the whole row it places (through the
   // empty-interval context) keep an over-band fragment. In mode 15 the body
-  // is an ordinary band, where the policy applies.
-  ['a story-narrowed page start', [undefined] as const, (xml: (properties: string) => string) => ({
+  // is an ordinary band, where the policy applies. A table that starts below
+  // other content of such a page is asked for in an ordinary context first,
+  // so the pages are compared here and not every fragment asked for.
+  ['a story-narrowed page start', [undefined] as const, false, (xml: (properties: string) => string) => ({
     body: `${xml('')}${para('AFTER')}`, parts: { header: paragraphs(7) },
   })],
-] as const)('lays out %s as without the over-band policy', (_name, modes, document) => {
+] as const)('lays out %s as without the over-band policy', (_name, modes, fragments, document) => {
   const { tables } = generator(0x2606);
   for (let sample = 0; sample < 40; sample += 1) {
     let rows = 0;
@@ -445,10 +479,10 @@ it.each([
     expect(rows).toBeGreaterThan(0);
     for (const mode of modes) {
       const label = `sample ${sample}, mode ${mode ?? 'pre-15'}`;
-      const withPolicy = outcome(() => layout(body, mode, parts));
+      const withPolicy = outcome(() => layout(body, mode, parts), fragments);
       policy.disabled = true;
       let without: string;
-      try { without = outcome(() => layout(body, mode, parts)); } finally { policy.disabled = false; }
+      try { without = outcome(() => layout(body, mode, parts), fragments); } finally { policy.disabled = false; }
       expect(withPolicy === without, label).toBe(true);
     }
   }
