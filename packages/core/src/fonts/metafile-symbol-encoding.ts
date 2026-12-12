@@ -5,22 +5,21 @@
 // A code is converted to Unicode only from the selected family's published
 // repertoire. Unknown glyphs/fonts are never guessed or decoded as ANSI.
 //
-// The repertoires are exactly the tables symbol-font.ts keeps for the
-// symbol-encoded families (Symbol, Wingdings, Wingdings 2, Wingdings 3,
-// Webdings), the one set of symbol encodings every format's text uses, in
-// their text-presentation form (no monochrome proof exists for a metafile).
-// As for every other symbol text, a code converts only when the authored face
-// does not draw it on this host (the players decide per code): an installed
-// symbol face keeps its own glyph and metrics. Any other symbol-charset face
-// keeps its codes font-coded: its glyphs belong to the face, so only the face
-// itself can draw them. No face is substituted for a symbol face the host
-// lacks.
+// Keep installed symbol glyphs when the face draws the record. Otherwise
+// use the shared text-presentation tables or a published metafile encoding.
 
 import { SYMBOL_FONT_KEY_LIST, symbolFontKey, symbolFontTextTable } from './symbol-font.js';
 
+// Design Science's reduced and enhanced MT Extra versions agree on these
+// ellipses but differ elsewhere. Only decode their common equation codes.
+// https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra
+const METAFILE_ENCODINGS = new Map<string, Readonly<Record<number, string>>>([
+  ['mt extra', { 0x20: ' ', 0x4b: '…', 0x4c: '⋯', 0x4d: '⋮', 0x4e: '⋰', 0x4f: '⋱' }],
+]);
+
 function symbolTable(face: string): Readonly<Record<number, string>> | null {
   const key = symbolFontKey(face);
-  return key === undefined ? null : symbolFontTextTable(key);
+  return key === undefined ? METAFILE_ENCODINGS.get(face.trim().toLowerCase()) ?? null : symbolFontTextTable(key);
 }
 
 /** The Unicode character for one symbol-font code (0x00..0xFF) of `face`, or
@@ -33,7 +32,7 @@ export function metafileSymbolCodeToUnicode(code: number, face: string): string 
 
 /** Every face with a repertoire here (its table key), for a caller that must
  *  enumerate each conversion a string may take (font demand). */
-export const METAFILE_SYMBOL_FACES: readonly string[] = SYMBOL_FONT_KEY_LIST;
+export const METAFILE_SYMBOL_FACES: readonly string[] = [...SYMBOL_FONT_KEY_LIST, ...METAFILE_ENCODINGS.keys()];
 
 /** `text` with every code `face`'s repertoire maps converted, the others
  *  kept, or null when the face has no repertoire: the most a player converts

@@ -32,7 +32,7 @@
  * Compressed (`.wmz` / `.emz`) or unrecognised bytes play nothing.
  */
 import { isEmf, isWmf } from '../image/wmf.js';
-import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
+import { decodeWmfTextBytes, parseWmfFont, SYMBOL_MISSING_GLYPH_PROBE, type WmfFont } from '../image/wmf-text.js';
 import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
 
 /** The players' fixed probe and joiner texts: GDI text-metric probes
@@ -115,11 +115,10 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
       probed = true;
       for (const probe of WMF_PROBE_TEXTS) if (!visit(probe)) return false;
     }
-    // A SYMBOL_CHARSET face either draws its font codes itself or, for a
-    // face with a published repertoire, converts the codes it does not draw,
-    // as the host decides at paint time (wmf-text.ts `hostFaceCovers`, which
-    // measures each font-coded character): both decodings, and that probe.
+    // Demand both possible SYMBOL_CHARSET renderings: the font-coded
+    // record (also probed for coverage) and its full Unicode conversion.
     const symbol = font.charset === SYMBOL_CHARSET;
+    if (symbol && !visit(SYMBOL_MISSING_GLYPH_PROBE)) return false;
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
     for (const covers of symbol ? [false, true] : [false]) {
       const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers);
@@ -220,6 +219,7 @@ function visitEmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
         // A SYMBOL_CHARSET font's cmap codes are converted through its
         // published repertoire when the record has no options (emf.ts).
         if (options === 0 && /[\uf000-\uf0ff]/.test(string)) {
+          if (!visit(SYMBOL_MISSING_GLYPH_PROBE)) return;
           for (const face of METAFILE_SYMBOL_FACES) {
             const converted = decodeMetafileSymbolText(string, face, true);
             if (converted !== null && !visit(converted)) return;

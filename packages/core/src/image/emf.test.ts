@@ -879,6 +879,13 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['A', 20, 30]);
     expect(report).not.toHaveBeenCalled();
   });
+  it('rejects a face-specific missing glyph even when it differs from fallback', () => {
+    // The selected face draws the same box for every private code and U+FFFF.
+    const m = makeRecordingCtx((font) => font.includes('"Symbol"'));
+    playEmf(symbolTextFile('Symbol', 2, '\uf03d\uf0ae'), m.ctx, 100, 100);
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('=→');
+  });
+
   it('normalizes private Symbol glyphs only under SYMBOL_CHARSET', () => {
     const m = makeRecordingCtx();
     playEmf(symbolTextFile('Symbol', 2, '\uf0ae'), m.ctx, 100, 100);

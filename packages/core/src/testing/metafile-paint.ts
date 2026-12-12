@@ -14,7 +14,7 @@ export function metafilePaintedTexts(bytes: Uint8Array): string[] {
       // The player compares a face against an absent control family: equal
       // geometry means the host lacks the face.
       const control = /^[^"]*"__ooxml_wmf_missing_face_control_[0-9a-f]+__"/u.test(font);
-      const width = [...text].length * (hostHasFace && !control ? 6 : 5);
+      const width = [...text].length * (hostHasFace && !control && text !== '\uffff' ? 6 : 5);
       return {
         width,
         fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,

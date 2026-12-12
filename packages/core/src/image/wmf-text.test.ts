@@ -100,7 +100,7 @@ function context(installed: readonly string[] = []) {
       const size = px();
       // The pair "AV" kerns by 0.25 em unless kerning is disabled.
       const kerning = state.fontKerning === 'none' ? 0 : (text.match(/AV/g)?.length ?? 0) * size * 0.25;
-      const covered = installed.some((family) => state.font.includes(`"${family}"`));
+      const covered = text !== '\uffff' && installed.some((family) => state.font.includes(`"${family}"`));
       return {
         width: [...text].length * size * 0.5 - kerning,
         fontBoundingBoxAscent: size * 0.9,
@@ -583,6 +583,13 @@ describe('WMF text: SYMBOL_CHARSET', () => {
       extText(0, 50, [0x6c, 0x6d, 0x73, 0x6a, 0x66, 0xd7, 0xf2, 0xe5, 0xa5, 0xb4, 0x2b, 0x2d, 0x3d])));
     expect(run.texts().map((op) => op.args[0])).toEqual(['λμσφϕ⋅∫∑∞×+−=']);
     expect(run.texts()[0].font).toBe('italic 400 20px serif');
+  });
+
+  it('distinguishes the MT Extra baseline, math-axis, vertical and diagonal ellipses', () => {
+    const run = play(picture(font({ charset: 2, face: 'MT Extra' }),
+      extText(0, 50, [0x4b, 0x4c, 0x4d, 0x4e, 0x4f])));
+    expect(run.painted()).toEqual(['…⋯⋮⋰⋱']);
+    expect(run.unsupported).toEqual([]);
   });
 
   it('decodes every symbol-font table family by its table', () => {

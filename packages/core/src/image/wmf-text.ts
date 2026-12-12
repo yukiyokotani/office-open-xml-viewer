@@ -426,6 +426,7 @@ export function cursiveCells(
   return cells;
 }
 
+export const SYMBOL_MISSING_GLYPH_PROBE = '\uffff';
 const MISSING_CONTROL_FAMILY = '__ooxml_wmf_missing_face_control_5b2e__';
 
 /** Whether `face`, at the weight and style the text paints with (`styleWeight`,
@@ -440,34 +441,32 @@ export function symbolCodeCoverage(
   families?: ReadonlyMap<string, string>,
 ): (code: number) => boolean {
   const known = new Map<number, boolean>();
-  return (code) => {
-    let covered = known.get(code);
-    if (covered === undefined) {
-      covered = hostFaceCovers(ctx, face, styleWeight, String.fromCharCode(0xf000 + code), families);
-      known.set(code, covered);
-    }
-    return covered;
-  };
-}
-
-/** Whether Canvas draws `text` from `face` itself on this host: compare its
- *  glyph geometry against a deliberately absent control family (CSS silently
- *  substitutes a missing family, so equal geometry means fallback). */
-function hostFaceCovers(
-  ctx: AnyCtx,
-  face: string,
-  styleWeight: string,
-  text: string,
-  families?: ReadonlyMap<string, string>,
-): boolean {
-  const geometry = (family: string) => {
-    ctx.font = `${styleWeight}${PROBE_EM}px ${family}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
+  const prefix = `${styleWeight}${PROBE_EM}px `;
+  const fallbackStack = `${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
+  const control = prefix + fallbackStack;
+  const selected = `${prefix}${scopeServedFontFamilies(quoteCssFontFamily(face), families)}, ${fallbackStack}`;
+  const geometry = (text: string) => {
     const m = ctx.measureText(text);
     return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
   };
-  const selected = geometry(`${scopeServedFontFamilies(quoteCssFontFamily(face), families)}, `);
-  const missing = geometry('');
-  return !selected.every((value, index) => Object.is(value, missing[index]));
+  let missing: number[] | undefined;
+  return (code) => {
+    const cached = known.get(code);
+    if (cached !== undefined) return cached;
+    const text = String.fromCharCode(0xf000 + code);
+    ctx.font = selected;
+    const glyph = geometry(text);
+    // A face can have its own .notdef box, different from the fallback's.
+    // Reject both the selected stack's noncharacter (U+FFFF) geometry and
+    // the same code drawn without the selected face.
+    missing ??= geometry(SYMBOL_MISSING_GLYPH_PROBE);
+    ctx.font = control;
+    const fallback = geometry(text);
+    const differs = (other: number[]) => glyph.some((value, index) => !Object.is(value, other[index]));
+    const covered = differs(missing) && differs(fallback);
+    known.set(code, covered);
+    return covered;
+  };
 }
 
 /** The DC state text output reads; PlayState in wmf.ts satisfies it. */
@@ -541,7 +540,10 @@ export function drawWmfText(
   const symbol = symbolStack(font);
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
-  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies));
+  const drawsCode = font.charset === SYMBOL_CHARSET
+    ? symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies)
+    : () => false;
+  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, drawsCode);
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
   const metrics = faceMetrics(ctx, css(authored));
