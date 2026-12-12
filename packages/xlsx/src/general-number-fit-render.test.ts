@@ -15,6 +15,10 @@ function paint(opts: {
   onHash?: (x: number, font: string, clipRight: number) => void;
   superscript?: boolean; subscript?: boolean; centerAcross?: boolean;
   onScale?: (x: number) => void;
+  /** Blank side bearing of every text, inside its advance. */
+  bearing?: number;
+  /** A fixed row height in points, and the vertical alignment. */
+  rowHeight?: number; alignV?: 'top' | 'center' | 'bottom';
 }): string[] {
   const texts: string[] = [];
   const noop = () => {};
@@ -24,7 +28,9 @@ function paint(opts: {
     rect: (x: number, _y: number, w: number) => { clipRight = x + w; },
     measureText: (text: string) => {
       const advance = text === '#' && opts.hashWidth ? opts.hashWidth : String(ctx.font).includes('10px') ? 4 : 7;
-      return { width: opts.advance ? [...text].reduce((w, ch) => w + opts.advance!(ch), 0) : text.length * advance };
+      const width = opts.advance ? [...text].reduce((w, ch) => w + opts.advance!(ch), 0) : text.length * advance;
+      return opts.bearing === undefined ? { width }
+        : { width, actualBoundingBoxLeft: -opts.bearing, actualBoundingBoxRight: width - opts.bearing };
     },
     fill: () => opts.onIcon?.(),
     transform: (x: number) => opts.onScale?.(x),
@@ -42,18 +48,18 @@ function paint(opts: {
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
       fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : opts.numFmtId ?? 0, wrapText: opts.wrap === true,
-      shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH, textRotation: opts.rotation,
+      shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH, alignV: opts.alignV, textRotation: opts.rotation,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
   };
   const w = opts.charWidth;
   const ws = {
     name: 'General', rightToLeft: opts.rtl,
-    rows: [{ index: 1, height: null, cells: [
+    rows: [{ index: 1, height: opts.rowHeight ?? null, cells: [
       { row: 1, col: 1, styleIndex: 0, value: typeof opts.value === 'string'
         ? { type: 'text', text: opts.value } : { type: 'number', number: opts.value } },
     ] }],
-    colWidths: { 1: w, 2: w, 3: w }, rowHeights: {},
+    colWidths: { 1: w, 2: w, 3: w }, rowHeights: opts.rowHeight ? { 1: opts.rowHeight } : {},
     defaultColWidth: w, defaultRowHeight: 15,
     mergeCells: opts.verticalMerge ? [{ top: 1, left: 1, bottom: 3, right: 1 }]
       : opts.single || opts.centerAcross ? [] : [{ top: 1, left: 1, bottom: 1, right: 3 }],
@@ -181,6 +187,35 @@ describe('a number that its cell would clip (issue #2592)', () => {
     expect(cell(45, { value: 1234.5, formatCode: '"$"* #,##0' })).toContain('$1,235');
     expect(hashes(cell(13, { value: 7, formatCode: '"*x"0' }))).toEqual(['#']);
     expect(hashes(cell(13, { value: 7, formatCode: '\\*0' }))).toEqual(['#']);
+  });
+
+  // Round 6: the clip cuts ink, not the advance around it.
+  it.each(['right', 'left'] as const)('keeps a %s-aligned number whose ink fits and whose advance does not', alignH => {
+    // 35 px of advance, 2 px of it bearing on each side, against 33 px.
+    const opts = { value: 12345, formatCode: '0', alignH, bearing: 2 };
+    expect(cell(36, opts)).toContain('12345');
+    expect(hashes(cell(36, { ...opts, bearing: 0 }))).toHaveLength(1);
+    expect(hashes(cell(34, opts))).toHaveLength(1);
+  });
+
+  // Round 6: a row too short for the wrapped lines hides whole lines of digits.
+  it.each(['top', 'center', 'bottom'] as const)('does not show some lines of a wrapped number in a short row (%s)', alignV => {
+    const opts = { value: 12345, formatCode: '00" "000', wrap: true, alignV };
+    expect(cell(29, { ...opts, rowHeight: 30 })).toEqual(expect.arrayContaining(['12 ', '345']));
+    const texts = cell(29, { ...opts, rowHeight: 15 });
+    expect(hashes(texts)).toHaveLength(1);
+    expect(texts).not.toContain('345');
+    // A hidden line of literals alone is left to the clip, like text.
+    if (alignV === 'top') expect(cell(29, { ...opts, formatCode: '000" kg"', value: 345, rowHeight: 15 })).toContain('345');
+  });
+
+  // Round 6: hashes report the value from either merge path.
+  it.each(both)('reports the value behind hashes in a merge (anchor offscreen: %s)', anchorOffscreen => {
+    const runs: XlsxTextRunInfo[] = [];
+    const texts = paint({ value: 123456, formatCode: '0', verticalMerge: true, anchorOffscreen, charWidth: 3,
+      onTextRun: (run) => runs.push(run) });
+    expect(hashes(texts)).toHaveLength(1);
+    expect(runs).toEqual([expect.objectContaining({ cellRef: 'A1', text: '123456', width: 24, height: 60 })]);
   });
 
   // Round 5: each drawn line is checked, and hashes keep the reported value.

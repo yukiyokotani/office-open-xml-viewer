@@ -1333,17 +1333,13 @@ function phoneticSlotMeasure(
  *  faces), restoring the context font. */
 function measureCellText(
   ctx: CanvasRenderingContext2D, font: CellFont, text: string, cs: number, cjkFallback?: CjkLang,
-  /** Measure a super/subscript cell font at the reduced size the main loop's
-   *  plain path draws it in (§18.4.14). */
-  drawnVertAlign = false,
 ): number {
   const painted = cellSymbolPaint(ctx, font, text, cs, cjkFallback);
   if (painted.runs) {
     return richRunSegments(ctx, painted.runs, font, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0);
   }
   const previous = ctx.font;
-  const drawFont = drawnVertAlign && painted.font.vertAlign ? { ...painted.font, size: painted.font.size * 0.65 } : painted.font;
-  ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, painted.text);
+  ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
   const width = ctx.measureText(painted.text).width;
   ctx.font = previous;
   return width;
@@ -1840,81 +1836,141 @@ function drawMultiLineRichText(
  *  the gridlines". */
 const COLUMN_TEXT_PADDING_PX = 5;
 
-/** Where a paint path draws a number's text against the clip of its cell:
- *  the horizontal anchor, the clip's extent from that anchor (across it, when
- *  centred), and how that path measures and breaks the text it draws. */
-interface NumberClip {
-  align: 'left' | 'right' | 'center';
-  width: number;
-  /** Absent: as the General shortening measures. */
-  measure?: (text: string) => number;
-  /** The clip's extent for a value painted as runs (symbolRichRuns), where
-   *  that path anchors it elsewhere. */
-  runsWidth?: number;
-  /** The off-screen-anchor pre-pass of a merge: it draws rotated and
-   *  shrink-to-fit text as plain horizontal text, and a hard line break of a
-   *  plain value as one line. */
-  prePass: boolean;
-  /** Width a wrapped value breaks its lines at, and its cell font. */
-  wrap: { width: number; font: CellFont; cs: number; cjkFallback?: CjkLang };
-}
-
-/** The extent of a drawn line from its anchor (across it, when centred) that
- *  holds ink: blank space cut off at the far side hides nothing, and a blank
- *  line has none to cut. */
-function inkWidth(line: string, align: NumberClip['align'], width: (text: string) => number): number {
-  if (!line.trim()) return -Infinity;
-  if (align === 'left') return width(line.trimEnd());
-  if (align === 'right') return width(line.trimStart());
-  const full = width(line);
-  if (line === line.trim()) return full;
-  // Centred: the side with less blank space reaches farther from the anchor.
-  return full - 2 * Math.min(full - width(line.trimStart()), full - width(line.trimEnd()));
-}
-
-/** {@link inkWidth} of each line of an unwrapped value painted as runs,
- *  broken and measured as drawNonWrapRichText paints it. */
-function runsInkWidths(
-  ctx: CanvasRenderingContext2D, runs: Run[], clip: NumberClip,
-): number[] {
-  const { font, cs, cjkFallback } = clip.wrap;
-  const lines = runs.some((run) => run.text.includes('\n'))
-    ? richHardBreakLineMetrics(runs, font, cs).map((line) => line.runs) : [runs];
-  const widthOf = (lineRuns: readonly Run[]): number =>
-    richRunSegments(ctx, lineRuns, font, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0);
-  return lines.map((lineRuns) => {
-    const text = lineRuns.map((run) => run.text).join('');
-    const total = widthOf(lineRuns);
-    // Blank space at an end of the line, measured in the font of its run.
-    const blank = (run: Run | undefined, space: string): number => run && space ? widthOf([{ ...run, text: space }]) : 0;
-    const first = lineRuns[0], last = lineRuns[lineRuns.length - 1];
-    const lead = blank(first, first?.text.slice(0, first.text.length - first.text.trimStart().length) ?? '');
-    const trail = blank(last, last?.text.slice(last.text.trimEnd().length) ?? '');
-    return inkWidth(text, clip.align, (part) => total
-      - (part.length < text.length && part === text.trimStart() ? lead : 0)
-      - (part.length < text.length && part === text.trimEnd() ? trail : 0));
+/** Records the text a cell shows for `onTextRun`, once per frame, in the pane
+ *  that owns its column. */
+function reportCellTextRun(
+  rc: RenderContext, row: number, col: number, text: string,
+  ltrX: number, y: number, width: number, height: number,
+  mirrorX: (x: number, width: number) => number,
+): void {
+  if (!text || !rc.textRuns) return;
+  const owned = col >= rc.textRunPane.first && col <= rc.textRunPane.last;
+  const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
+  const key = `${row}:${col}`;
+  if (runs.has(key)) return;
+  runs.set(key, {
+    sheetName: rc.worksheet.name, cellRef: formatA1(row, col), text,
+    x: mirrorX(owned ? ltrX : ltrX + rc.textRunPane.ownerShiftX, width), y, width, height, row, col,
   });
 }
 
-/** {@link inkWidth} of each line a wrapped value is drawn in, broken as
- *  drawWrappedPlainText does, or drawWrappedRichText for a value painted as
- *  runs (symbolRichRuns; its lines count whole, as drawn). */
-function wrappedInkWidths(ctx: CanvasRenderingContext2D, text: string, clip: NumberClip): number[] {
-  const { width, font, cs, cjkFallback } = clip.wrap;
-  const painted = cellSymbolPaint(ctx, font, text, cs, cjkFallback);
-  const previous = ctx.font;
-  let widths: number[];
-  if (painted.runs) {
-    widths = layoutRichTextLines(ctx, painted.runs, font, cs, width, cjkFallback)
-      .map((line) => inkWidth(line.segments.map((seg) => seg.text).join(''), clip.align,
-        () => line.segments.reduce((sum, seg) => sum + seg.width, 0)));
-  } else {
-    ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
-    widths = wrapTextLines(ctx, painted.text, width)
-      .map((line) => inkWidth(line, clip.align, (value) => ctx.measureText(value).width));
+/** Where a paint path draws a number's text against the clip of its cell. */
+interface NumberClip {
+  /** The horizontal anchor, and the clip's extent from it (across it, when
+   *  centred). */
+  align: 'left' | 'right' | 'center';
+  width: number;
+  /** The clip's extent for a value painted as runs (symbolRichRuns), where
+   *  that path anchors it elsewhere. */
+  runsWidth?: number;
+  /** The clip's height and the vertical alignment lines are stacked by. */
+  height: number;
+  alignV: string;
+  /** The width a wrapped value breaks its lines at. */
+  wrapWidth: number;
+  /** The off-screen-anchor pre-pass of a merge: it draws rotated and
+   *  shrink-to-fit text as plain horizontal text, a hard line break of a
+   *  plain value as one line, and a super/subscript cell font at full size. */
+  prePass: boolean;
+  font: CellFont;
+  cs: number;
+  cjkFallback?: CjkLang;
+}
+
+/** The ink of one drawn line from the left end and the top of its line box
+ *  (`left > right`: blank), with its advance and the box height it stacks by. */
+interface LineInk { text: string; advance: number; left: number; right: number; top: number; bottom: number; height: number }
+
+/** {@link LineInk} of `line` in the current font, measured from the glyph
+ *  bounds: side bearings and blank space show nothing a clip could cut, so
+ *  the advance alone would reject text that shows whole. A canvas without
+ *  glyph bounds reads the advance and the em box. Expects `textAlign` left
+ *  and `textBaseline` top. */
+function textInk(ctx: CanvasRenderingContext2D, line: string, emPx: number, height: number): LineInk {
+  const text = line.trim();
+  const metrics = ctx.measureText(text);
+  const advance = text === line ? metrics.width : ctx.measureText(line).width;
+  const lead = line.trimStart() === line ? 0 : advance - ctx.measureText(line.trimStart()).width;
+  return {
+    text, advance, height,
+    left: text ? lead - (metrics.actualBoundingBoxLeft ?? 0) : Infinity,
+    right: text ? lead + (metrics.actualBoundingBoxRight ?? metrics.width) : -Infinity,
+    top: -(metrics.actualBoundingBoxAscent ?? 0),
+    bottom: metrics.actualBoundingBoxDescent ?? emPx,
+  };
+}
+
+/** {@link LineInk} of a line painted as measured segments (drawResolvedRichLine). */
+function segmentsInk(
+  ctx: CanvasRenderingContext2D, segs: readonly RichSeg[], height: number, cs: number, cjkFallback?: CjkLang,
+): LineInk {
+  const line: LineInk = { text: '', advance: 0, left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity, height };
+  for (const seg of segs) {
+    const drawFont = vertAlignDrawFont(seg.font);
+    ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text);
+    const ink = textInk(ctx, seg.text, vMetricPx(drawFont.size, cs), height);
+    if (ink.text) {
+      line.left = Math.min(line.left, line.advance + ink.left);
+      line.right = Math.max(line.right, line.advance + ink.right);
+      line.top = Math.min(line.top, ink.top);
+      line.bottom = Math.max(line.bottom, ink.bottom);
+    }
+    line.text += seg.text;
+    line.advance += seg.width;
   }
-  ctx.font = previous;
-  return widths;
+  return line;
+}
+
+/** The lines `text` is drawn in on the path of `clip`, broken and measured
+ *  with the helpers that path paints with: drawWrappedRichText /
+ *  drawWrappedPlainText for a wrapped value, drawNonWrapRichText for a value
+ *  painted as runs (only a symbol-encoded face does that to a number), else
+ *  the plain path of the main loop or of the pre-pass. */
+function numberLines(
+  ctx: CanvasRenderingContext2D, text: string, wrapText: boolean, symbolFace: boolean, clip: NumberClip,
+): { lines: LineInk[]; asRuns: boolean } {
+  const { font, cs, cjkFallback } = clip;
+  const painted = symbolFace || wrapText || font.vertAlign ? cellSymbolPaint(ctx, font, text, cs, cjkFallback) : undefined;
+  const runs = painted?.runs as Run[] | undefined;
+  if (runs) {
+    const lines = wrapText
+      ? layoutRichTextLines(ctx, runs, font, cs, clip.wrapWidth, cjkFallback)
+        .map((line) => segmentsInk(ctx, line.segments, vMetricPx(line.maxFontSize, cs, 1.2), cs, cjkFallback))
+      : (runs.some((run) => run.text.includes('\n')) ? richHardBreakLineMetrics(runs, font, cs) : [{ runs, heightPx: 0 }])
+        .map((line) => segmentsInk(ctx, richRunSegments(ctx, line.runs, font, cs, cjkFallback), line.heightPx, cs, cjkFallback));
+    return { lines, asRuns: !wrapText };
+  }
+  // The main loop draws an unwrapped super/subscript cell font reduced (§18.4.14).
+  const drawFont = painted && (wrapText || clip.prePass || !painted.font.vertAlign ? painted.font
+    : { ...painted.font, size: painted.font.size * 0.65 });
+  if (painted && drawFont) ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, painted.text);
+  const paintText = painted?.text ?? text;
+  const emPx = vMetricPx((drawFont ?? font).size, cs);
+  const lines = wrapText ? wrapTextLines(ctx, paintText, clip.wrapWidth) : clip.prePass ? [paintText] : paintText.split('\n');
+  return { lines: lines.map((line) => textInk(ctx, line, emPx, vMetricPx(font.size, cs, 1.2))), asRuns: false };
+}
+
+/** Whether the lines show whole in `clip`. Each must hold its ink within the
+ *  clip's extent from the anchor. Of several stacked lines, one that carries a
+ *  digit must also keep the middle of its ink inside the clip's height: a row
+ *  too short for the block hides whole lines of it, which shows another
+ *  number, while a shaved edge does not. */
+function linesShow(lines: readonly LineInk[], clipWidth: number, clip: NumberClip): boolean {
+  const total = lines.reduce((sum, line) => sum + line.height, 0);
+  const paddingY = 2;
+  let y = clip.alignV === 'top' ? paddingY
+    : clip.alignV === 'center' ? (clip.height - total) / 2 : clip.height - total - paddingY;
+  for (const line of lines) {
+    if (line.left <= line.right) {
+      const reach = clip.align === 'left' ? line.right : clip.align === 'right' ? line.advance - line.left
+        : 2 * Math.max(line.advance / 2 - line.left, line.right - line.advance / 2);
+      if (reach > clipWidth) return false;
+      const middle = y + (line.top + line.bottom) / 2;
+      if (lines.length > 1 && (middle < 0 || middle > clip.height) && /\p{Nd}/u.test(line.text)) return false;
+    }
+    y += line.height;
+  }
+  return true;
 }
 
 /** Shortens a General number to the column's text area (§18.3.1.13, less
@@ -1949,15 +2005,15 @@ function fitNumberToCell(
   const fitted = ownLayout || xf.wrapText ? formatted
     : fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
   if (cell.value.type !== 'number' || fitted.fill || fitted.literal) return fitted;
-  const width = clip.measure ?? measure;
-  const { font, cs, cjkFallback } = clip.wrap;
   const shows = (text: string): boolean => {
-    if (xf.wrapText) return wrappedInkWidths(ctx, text, clip).every((lineWidth) => lineWidth <= clip.width);
-    // Only a symbol-encoded face (cellTextMeasure) paints a number as runs.
-    const runs = symbolMeasure && cellSymbolPaint(ctx, font, text, cs, cjkFallback).runs;
-    if (runs) return runsInkWidths(ctx, runs, clip).every((lineWidth) => lineWidth <= (clip.runsWidth ?? clip.width));
-    return (clip.prePass ? [text] : text.split('\n'))
-      .every((line) => inkWidth(line, clip.align, width) <= clip.width);
+    const { font, textAlign, textBaseline } = ctx;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const { lines, asRuns } = numberLines(ctx, text, !!xf.wrapText, !!symbolMeasure, clip);
+    ctx.font = font;
+    ctx.textAlign = textAlign;
+    ctx.textBaseline = textBaseline;
+    return linesShow(lines, asRuns ? clip.runsWidth ?? clip.width : clip.width, clip);
   };
   return shows(fitted.text) ? fitted : refitClippedNumber(cell, fitted, shows, regionalFormat);
 }
@@ -2511,6 +2567,7 @@ function renderQuadrant(
     if (aCx + cW <= clipX || aCx >= clipX + clipW || aCy + cH <= clipY || aCy >= clipY + clipH) {
       continue;
     }
+    const ltrACx = aCx;
     aCx = mirrorX(aCx, cW);
     const key = `${aRow}:${aCol}`;
     const cell = rc.cellMap.get(key);
@@ -2580,8 +2637,7 @@ function renderQuadrant(
         ...(alignH === 'right' ? { align: 'right', width: cW - paddingX }
           : alignH === 'center' ? { align: 'center', width: cW }
           : { align: 'left', width: cW - leftPad }),
-        prePass: true,
-        wrap: { width: cW - leftPad - paddingX, font: fontForDraw, cs, cjkFallback },
+        height: cH, alignV, wrapWidth: cW - leftPad - paddingX, prePass: true, font: fontForDraw, cs, cjkFallback,
       });
     const text = formatted.text;
     // The value as it paints (symbol-encoded faces, symbol-paint.ts).
@@ -2596,6 +2652,9 @@ function renderQuadrant(
     if (formatted.fill) {
       drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback);
       ctx.restore();
+      // The hashes of a refitted number stand for its formatted text, as in
+      // the main loop.
+      if (!unfitted.fill) reportCellTextRun(rc, aRow, aCol, text, ltrACx, aCy, cW, cH, mirrorX);
       continue;
     }
 
@@ -3002,15 +3061,13 @@ function renderQuadrant(
       // (merged cells use the merged width, centerContinuous its range) rather
       // than being clipped (issue #2179).
       // The anchors and clip a number is drawn with below (a number never
-      // spills into its neighbours), and the reduced size of a super/subscript
-      // cell font (§18.4.14) on the plain path.
-      const fitMeasure = cellTextMeasure(ctx, fontForDraw, cs, cjkFallback);
+      // spills into its neighbours).
       const spreadsFromLeft = alignH === 'distributed'
         || (alignH === 'justify' && !xf.wrapText && !unfitted.text.includes('\n'));
       const formatted = fitNumberToCell(
         ctx, cell, unfitted, xf,
         alignH === 'centerContinuous' ? centerContinuousW : cellW, leftPad - paddingX,
-        fitMeasure,
+        cellTextMeasure(ctx, fontForDraw, cs, cjkFallback),
         rc.regionalFormat,
         {
           ...(alignH === 'right' ? { align: 'right', width: cellW - paddingX }
@@ -3018,10 +3075,8 @@ function renderQuadrant(
             : alignH === 'centerContinuous' ? { align: 'center', width: centerContinuousW }
             // Runs spread from the left padding, the plain path from the inset.
             : { align: 'left', width: cellW - (spreadsFromLeft ? paddingX : leftPad), runsWidth: cellW - leftPad }),
-          measure: fontForDraw.vertAlign
-            ? (value) => measureCellText(ctx, fontForDraw, value, cs, cjkFallback, true) : fitMeasure,
-          prePass: false,
-          wrap: { width: cellW - leftPad - paddingX, font: fontForDraw, cs, cjkFallback },
+          height: cellH, alignV, wrapWidth: cellW - leftPad - paddingX, prePass: false,
+          font: fontForDraw, cs, cjkFallback,
         },
       );
       const text = formatted.text;
@@ -3450,22 +3505,7 @@ function renderQuadrant(
       reportTextRun();
 
       function reportTextRun(): void {
-        if (!text || !rc.textRuns) return;
-        const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
-        const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
-        if (!runs.has(key)) {
-          runs.set(key, {
-            sheetName: rc.worksheet.name,
-            cellRef: formatA1(rowIndex, colIndex),
-            text,
-            x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
-            y: cy,
-            width: cellW,
-            height: cellH,
-            row: rowIndex,
-            col: colIndex,
-          });
-        }
+        reportCellTextRun(rc, rowIndex, colIndex, text, ltrCx, cy, cellW, cellH, mirrorX);
       }
       });
     }
