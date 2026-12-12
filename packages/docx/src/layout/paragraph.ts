@@ -7206,12 +7206,9 @@ function measurementPlacement(
       },
       clearBreak(query) {
         const result = exclusionOracle.clearBreak!(query);
-        observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, false);
-        if (result.kind === 'sameLine') {
-          observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, true);
-        } else {
-          observeBand(result.topYPt, query.nextProbeHeightPt, result.topYPt !== query.nextTopYPt);
-        }
+        // The break's line decides; a `nextLine` restart is a later
+        // lineWindow query, observed there.
+        observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, result === 'sameLine');
         return result;
       },
     } : exclusionOracle,

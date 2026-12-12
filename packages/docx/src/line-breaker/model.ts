@@ -1,7 +1,7 @@
 import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
-  type ClearBreakQuery, type ClearBreakRestart, type FloatRect, type LineWindowAdmission,
+  type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineWindowAdmission,
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
@@ -872,9 +872,9 @@ export interface WrapLayoutCtx {
     xOffsetPt: number;
     maximumWidthPt: number;
   };
-  /** Placement-aware restart of a clearing text-wrapping break (§17.3.3.1
-   *  `w:clear`); see `findClearBreakRestart`. Paired with `lineWindow`. */
-  clearBreak?: (query: ClearBreakQuery) => ClearBreakRestart;
+  /** What a clearing text-wrapping break (§17.3.3.1 `w:clear`) does on its
+   *  own line; see `classifyClearBreak`. Paired with `lineWindow`. */
+  clearBreak?: (query: ClearBreakQuery) => ClearBreakAction;
   /** Page/reference band used by ST_WrapText `largest` (§20.4.3.7). */
   referenceXPt?: number;
   referenceWidthPt?: number;

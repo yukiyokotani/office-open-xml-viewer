@@ -143,29 +143,57 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
   // at its physical edges, whatever indent the line's origin carries.
   // Scenario `before`: an object at the band's start, the break after it.
   // Scenario `after`: the break in the first region, an object after it,
-  // 25 past the start of the region's text (inside a hanging part).
+  // 25 past the start of the region's text (inside a hanging part). A
+  // cleared side is read on the window the text takes, so `right` restarts
+  // in the window after the object, which has none on its right.
+  // Scenario `narrow`: a 5-wide object at the break line's start, and on the
+  // next lines a gap at the band's start too narrow for the word.
   // Right-to-left mirrors the band (x -> 200 - x) and the sides.
   describe.each([['none', 0], ['firstLine', 20], ['hanging', -40]] as const)('%s indent', (_, indent) => {
     const mirror = (rtl: boolean, l: number, r: number, top = 0, bottom = 60) =>
       rtl ? float(200 - r, 200 - l, top, bottom) : float(l, r, top, bottom);
     const bandStart = Math.min(0, indent);
     const afterStart = bandStart + Math.max(0, indent) + 25;
+    // A hanging part lies outside the next line's band: the narrow object
+    // no longer interrupts it.
+    const narrowTop = indent < 0 ? 10 : 60;
     it.each([
       // [scenario, clear in left-to-right terms, second line top, its offset]
       ['before', 'left', 60, 0],
       ['before', 'right', 10, 40],
       ['before', 'all', 60, 0],
       ['after', 'left', 0, afterStart + 40],
-      ['after', 'right', 60, 0],
+      ['after', 'right', 10, afterStart + 40],
       ['after', 'all', 60, 0],
+      ['narrow', 'left', narrowTop, 0],
+      ['narrow', 'right', 10, indent < 0 ? 0 : 5],
+      ['narrow', 'all', narrowTop, 0],
     ] as const)('%s, clear=%s', (scenario, clear, top, offset) => {
       for (const rtl of [false, true]) {
-        const object = scenario === 'before' ? mirror(rtl, bandStart, 40) : mirror(rtl, afterStart, afterStart + 40);
+        const objects = scenario === 'before' ? [mirror(rtl, bandStart, 40)]
+          : scenario === 'after' ? [mirror(rtl, afterStart, afterStart + 40)]
+            : [mirror(rtl, bandStart, bandStart + 5, 0, 20), mirror(rtl, 10, 80, 20, 60)];
         const side = rtl ? ({ left: 'right', right: 'left', all: 'all' } as const)[clear] : clear;
-        const lines = lay([token('AAAA'), br(side), token('BBBB')], [object], rtl, indent);
+        const lines = lay([token('AAAA'), br(side), token('BBBB')], objects, rtl, indent);
         expect.soft(lines[1] && [lines[1].topY, lines[1].xOffset], `${rtl ? 'rtl' : 'ltr'} ${side}`)
           .toEqual([top, rtl ? 0 : offset]);
       }
     });
+  });
+
+  // A line of two fragments: the start-side clear continues on the same
+  // line, and the following `all` is read on that physical line's band (a
+  // hanging part included), not on the band of its later fragment.
+  it.each([['none', 0], ['hanging', -80]] as const)('a second clear on a fragment, %s indent', (_, indent) => {
+    for (const rtl of [false, true]) {
+      const mirror = (l: number, r: number, top: number, bottom: number) =>
+        rtl ? float(200 - r, 200 - l, top, bottom) : float(l, r, top, bottom);
+      const bandStart = Math.min(0, indent);
+      const lines = lay([token('AAAA'), br(rtl ? 'right' : 'left'), token('BBBB'), br('all'), token('CCCC')],
+        [mirror(bandStart + 20, bandStart + 30, 0, 20), mirror(0, 40, 10, 60)], rtl, indent);
+      const label = rtl ? 'rtl' : 'ltr';
+      expect.soft(lines.map((line) => line.topY), label).toEqual([0, 0, 60]);
+      expect.soft(lines[2]?.xOffset, label).toBe(0);
+    }
   });
 });

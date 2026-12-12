@@ -328,9 +328,10 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
-  /** A clearing break (§17.3.3.1 `w:clear`) moved `requestTopY` below
-   * floating objects: the line is float-conditioned. */
-  clearMoved?: true;
+  /** The clear of the previous line's break (§17.3.3.1 `w:clear`): only a
+   * window whose cleared side(s) are free admits this line, which is then
+   * float-conditioned. */
+  clear?: BreakClear;
 }
 
 export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx) {
@@ -393,7 +394,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** §17.3.3.1 `w:clear` of the manual break whose line is being flushed. */
     breakClear: undefined as BreakClear | undefined,
     /** A clearing break moved the next line's top below floating objects. */
-    clearMovedLine: false,
+    /** The clear a closed line's break hands to the next line's window
+     *  search (classifyClearBreak → nextLine). */
+    pendingClear: undefined as BreakClear | undefined,
     /** Picture-bullet marker metric admitted to the current line (pt, px). */
     lineMarkerHeight: 0,
     lineMarkerAscent: 0,
@@ -407,6 +410,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      *  was placed in (undefined while no float window was solved). Unlike
      *  lineXOffset/lineMaxWidth they carry no first-line indent adjustment. */
     lineWindowLeftPt: undefined as number | undefined,
+    /** Absolute band the current physical line was placed on (a hanging
+     *  first line's included), kept across its fragments. */
+    lineBandLeftPt: undefined as number | undefined,
+    lineBandRightPt: undefined as number | undefined,
     lineWindowRightPt: undefined as number | undefined,
     /** Exclusion-free width past the paragraph's trailing indent, up to the
      *  text margin, that an aligned tab cell on this line may allocate. */

@@ -11,7 +11,8 @@ export {
   resolveLineFloatWindow,
   computePreparedLineFloatWindow,
   computePreparedLineFloatWindowWithDiagnostics,
-  findClearBreakRestart,
+  classifyClearBreak,
+  clearSidesFree,
   skipPastTopAndBottom,
 } from './layout/float-wrap.js';
 
@@ -23,7 +24,7 @@ export {
 
 export type {
   ClearBreakQuery,
-  ClearBreakRestart,
+  ClearBreakAction,
   FloatRect,
   Gap,
   LineFloatReference,

@@ -13,11 +13,12 @@ import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedS
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
-  findClearBreakRestart,
-  type ClearBreakRestart,
+  classifyClearBreak,
+  clearSidesFree,
+  type ClearBreakAction,
   type PreparedFloatWrap,
 } from '../float-layout.js';
-import { LINE_SEARCH_Y_LIMIT_PT, lineGridAfter, lineSearchPitch } from '../layout/float-wrap.js';
+import { LINE_SEARCH_Y_LIMIT_PT, lineGridAfter, lineSearchPitch, type LineWindowAdmission } from '../layout/float-wrap.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, sliceTextShapeRequest } from '../layout/text.js';
 import {
   wordSnapToCharsEastAsianCellCount,
@@ -466,6 +467,10 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.gapTransaction = null;
   const cursor = breakerState.fragmentCursor;
   breakerState.fragmentCursor = null;
+  // A clear handed on by the previous line's break applies to this line
+  // only (and not at all without an observed band).
+  const clear = breakerState.pendingClear;
+  breakerState.pendingClear = undefined;
   // Every gap of this physical line uses the same observed band. New gaps
   // are horizontal placements, so they need no additional convergence pass.
   // Without an observed band (first pass), the line is measured unconstrained.
@@ -489,9 +494,8 @@ export function performStartLine(operationState: PassOperationState, requirement
     endsAtExclusion: false,
     snapshot: null,
     stopBefore: null,
-    ...(breakerState.clearMovedLine ? { clearMoved: true as const } : {}),
+    ...(clear ? { clear } : {}),
   };
-  breakerState.clearMovedLine = false;
   breakerState.gapTransaction = transaction;
   if (!cursor) openPhysicalLine(operationState);
   placeLineWindow(operationState, transaction, null);
@@ -657,8 +661,26 @@ function placeLineWindow(
         windowEndsAtExclusion(baseRtl, window, lineBandWidth) ? numberingHead : numberingHangingHead,
         numberedFirstLineTextWidth(operationState, numbering, hangingOffset, window.xOffset, window.maxWidth))
     : undefined;
+  // §17.3.3.1 `w:clear` (classifyClearBreak → nextLine): the line after a
+  // clearing break takes only a window whose cleared side(s) no object
+  // interrupts (clearSidesFree), on this line's band, as one more condition
+  // on each candidate the ordinary search below would accept, so the
+  // restart shares placement's band, fit and fragment rules. Past the usable
+  // block end (pageH) the condition is dropped: no window there holds the
+  // line, which pagination moves on, so the search stops at that end.
+  const clear = transaction.clear;
+  const clearAdmits = clear === undefined ? undefined
+    : (bandX: number, window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>): boolean =>
+      window.topY > wrapCtx.pageH || clearSidesFree(
+        clear, bandX + window.xOffset, bandX + window.xOffset + window.maxWidth,
+        lineBandX, lineBandX + lineBandWidth,
+      );
   const query = (topY: number, x: number, width: number, height: number,
-    requiredWidth = transaction.requirement, admits?: typeof admitsWindow) => {
+    requiredWidth = transaction.requirement, givenAdmits?: LineWindowAdmission, textWindow = true) => {
+    const admits = textWindow && clearAdmits
+      ? (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) =>
+        clearAdmits(x, window) && (givenAdmits === undefined || givenAdmits(window))
+      : givenAdmits;
     // LibreOffice measures the paragraph's indents from the edge of the
     // area beside a float: the window is solved on the column band and the
     // band's indents are applied inside it.
@@ -669,20 +691,21 @@ function placeLineWindow(
       if (insetLeft >= 0 && insetRight >= 0 && (insetLeft > 0 || insetRight > 0)) {
         // A column window seen from the paragraph band (the admission
         // callback judges paragraph-band windows).
-        const onBand = (window: Readonly<{ xOffset: number; maxWidth: number }>) => ({
+        const onBand = (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) => ({
+          topY: window.topY,
           xOffset: wrapCtx.columnXPt + window.xOffset + insetLeft - x,
           maxWidth: Math.max(0, window.maxWidth - insetLeft - insetRight),
         });
         const window = solveWindow(topY, wrapCtx.columnXPt, wrapCtx.columnWidthPt, height,
           requiredWidth + insetLeft + insetRight,
           admits ? (candidate) => admits(onBand(candidate)) : undefined);
-        return { topY: window.topY, ...onBand(window) };
+        return onBand(window);
       }
     }
     return solveWindow(topY, x, width, height, requiredWidth, admits);
   };
   const solveWindow = (topY: number, x: number, width: number, height: number,
-    requiredWidth: number, admits: typeof admitsWindow) => {
+    requiredWidth: number, admits: LineWindowAdmission | undefined) => {
     if (wrapCtx.lineWindow) {
       const win = wrapCtx.lineWindow({
         topYPt: topY, minimumStartWidthPt: requiredWidth,
@@ -787,6 +810,9 @@ function placeLineWindow(
     const win = admitsWindow
       ? query(transaction.requestTopY, lineBandX, lineBandWidth, probeH, transaction.requirement, admitsWindow)
       : lineQuery(transaction.requestTopY, lineBandX, lineBandWidth, probeH);
+    // The band of this physical line, kept for its later fragments.
+    breakerState.lineBandLeftPt = lineBandX;
+    breakerState.lineBandRightPt = lineBandX + lineBandWidth;
     accepted = {
       topY: win.topY,
       xOffset: win.xOffset,
@@ -815,7 +841,7 @@ function placeLineWindow(
   }
   // A window the floats left untouched (same top, whole band) does not make
   // the line float-conditioned; a later fragment of the same line does.
-  if (transaction.cursor || transaction.clearMoved || accepted.topY !== transaction.requestTopY
+  if (transaction.cursor || transaction.clear || accepted.topY !== transaction.requestTopY
     || accepted.xOffset !== 0 || accepted.solverWidth !== lineBandWidth) breakerState.lineWrapAffected = true;
   breakerState.currentLineTopY = accepted.topY;
   breakerState.lineXOffset = accepted.xOffset;
@@ -832,7 +858,8 @@ function placeLineWindow(
   } else if (extensionProbeH === undefined) {
     breakerState.lineMarginExtension = extension;
   } else {
-    const free = query(accepted.topY, wrapCtx.paraX + maxWidth, extension, extensionProbeH, extension);
+    const free = query(accepted.topY, wrapCtx.paraX + maxWidth, extension, extensionProbeH, extension,
+      undefined, false);
     breakerState.lineMarginExtension = free.topY === accepted.topY && free.xOffset === 0
       && free.maxWidth >= extension ? extension : 0;
   }
@@ -1418,61 +1445,58 @@ export function performFlush(
 }
 
 /** ECMA-376 §17.3.3.1 `w:clear`: once the line a clearing text-wrapping
- * break ends is closed, move the next line's top below the floating objects
- * the break clears, or continue in the next text region of the same line
- * (`findClearBreakRestart` holds the rule). Like line windows, it needs
+ * break ends is closed, decide on that line what the break does
+ * (`classifyClearBreak` holds the rule): continue in the next text region
+ * of the same line, or have the next line's window search require its
+ * cleared side(s) to be free. Like line windows, it needs
  * the observed probe bands: the first, unconstrained pass leaves it out. */
 function applyClearBreak(operationState: PassOperationState, clear: BreakClear): void {
   const { breakerState, wrapCtx, maxWidth, baseRtl, preparedFloatWrap } = operationState;
   if (!wrapCtx) return;
   const lineIndex = breakerState.physicalLineIndex;
   const breakProbe = windowProbeHeight(operationState, lineIndex);
-  const nextProbe = windowProbeHeight(operationState, lineIndex + 1);
-  if (breakProbe === undefined || nextProbe === undefined) return;
+  if (breakProbe === undefined) return;
   const line = breakerState.lines.at(-1)!;
-  // The physical edges of the window the break's region was placed in.
-  // lineXOffset/lineMaxWidth are first-line-indent relative and do not give
-  // them on a hanging first line.
+  // The physical edges of the window the break's region was placed in, and
+  // of the band its physical line was placed on (kept across the line's
+  // fragments). lineXOffset/lineMaxWidth are first-line-indent relative and
+  // the current band depends on isFirst, which a fragment has cleared.
   const regionLeft = breakerState.lineWindowLeftPt;
   const regionRight = breakerState.lineWindowRightPt;
-  if (regionLeft === undefined || regionRight === undefined) return;
-  const breakBand = lineBand(operationState);
+  const bandLeft = breakerState.lineBandLeftPt;
+  const bandRight = breakerState.lineBandRightPt;
+  if (regionLeft === undefined || regionRight === undefined
+    || bandLeft === undefined || bandRight === undefined) return;
   const query = {
     clear,
     breakLineTopYPt: line.topY ?? breakerState.currentLineTopY,
     breakLineProbeHeightPt: breakProbe,
-    // Read before performFlush clears isFirst: the band the line was placed on.
-    breakLineXPt: breakBand.lineBandX,
-    breakLineWidthPt: breakBand.lineBandWidth,
+    breakLineXPt: bandLeft,
+    breakLineWidthPt: bandRight - bandLeft,
     breakRegionLeftPt: regionLeft,
     breakRegionRightPt: regionRight,
     firstRegion: breakerState.lines.at(-2)?.physicalLineIndex !== lineIndex,
-    nextTopYPt: breakerState.currentLineTopY,
-    nextProbeHeightPt: nextProbe,
-    paragraphXPt: wrapCtx.paraX,
-    maximumWidthPt: maxWidth,
     columnXPt: wrapCtx.columnXPt,
     columnWidthPt: wrapCtx.columnWidthPt,
-    ...(Number.isFinite(wrapCtx.pageH) ? { limitYPt: wrapCtx.pageH } : {}),
   } as const;
-  let restart: ClearBreakRestart;
+  let action: ClearBreakAction;
   if (wrapCtx.lineWindow) {
     if (!wrapCtx.clearBreak) return;
-    restart = wrapCtx.clearBreak(query);
+    action = wrapCtx.clearBreak(query);
   } else {
-    restart = findClearBreakRestart(preparedFloatWrap ?? prepareFloatWrap(wrapCtx.floats), query, {
+    action = classifyClearBreak(preparedFloatWrap ?? prepareFloatWrap(wrapCtx.floats), query, {
       xLeftPt: wrapCtx.referenceXPt ?? wrapCtx.paraX,
       xRightPt: (wrapCtx.referenceXPt ?? wrapCtx.paraX) + (wrapCtx.referenceWidthPt ?? maxWidth),
       readingDirection: wrapCtx.readingDirection ?? (baseRtl ? 'rtl' : 'ltr'),
     });
   }
-  if (restart.kind === 'sameLine') {
+  if (action === 'sameLine') {
     // The next region of the break's line, as after a soft wrap at the
     // region's end.
     breakerState.fragmentCursor = { topY: query.breakLineTopYPt, left: regionLeft, right: regionRight };
-  } else if (restart.topYPt !== breakerState.currentLineTopY) {
-    breakerState.currentLineTopY = restart.topYPt;
-    breakerState.clearMovedLine = true;
+  } else if (action === 'nextLine') {
+    // The next line's window search applies the clear (placeLineWindow).
+    breakerState.pendingClear = clear;
   }
 }
 
