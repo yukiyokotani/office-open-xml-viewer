@@ -857,9 +857,10 @@ export function measureParagraphIntrinsicWidths(
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
   });
-  // A VML horizontal rule whose length is a share of its column
-  // (horizontalRuleBox) follows the width it is given and asks for none, like
-  // a percentage-width HTML `<hr>`; a rule of its own width keeps that width.
+  // A VML horizontal rule whose length is a share of the page width
+  // (WORD_VML_HORIZONTAL_RULE_PERCENT) asks the cell for no width and may
+  // overflow it (WORD_VML_HORIZONTAL_RULE_LINE); a rule of its own width
+  // keeps that width.
   for (const segment of builtSegments) {
     if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
     const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;

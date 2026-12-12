@@ -271,10 +271,9 @@ export type ParagraphShapeRun = DeepReadonly<Extract<DocRun, { type: 'shape' }> 
 }>;
 
 /** A VML horizontal rule (Part 4 §19.1.2 `o:hr`). `widthFraction` is
- * `o:hrpct` / 1000 of the page width without margins, less the paragraph indents ([MS-OI29500]
- * §2.1.1790); null when `o:hrpct` is 0 and the shape's own width applies.
- * `align` is ST_HrAlign (§19.2.3.16). `noShade` is `o:hrnoshade`; a shaded
- * rule also paints `horizontalRuleShading`. */
+ * `o:hrpct` / 1000 (WORD_VML_HORIZONTAL_RULE_PERCENT); null when `o:hrpct` is
+ * 0 and the shape's own width applies. `align` is ST_HrAlign (§19.2.3.16).
+ * `noShade` is `o:hrnoshade` (WORD_VML_HORIZONTAL_RULE_SHADING). */
 export interface VmlHorizontalRuleInput {
   readonly widthFraction: number | null;
   readonly noShade: boolean;

@@ -8,6 +8,9 @@ import { normalizeInternalDocumentModel } from './parser-model.js';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayout } from './layout/types.js';
+import { expandHorizontalRuleLines } from './paragraph-measure.js';
+import type { LayoutSeg } from './line-layout.js';
+import type { ParagraphLayoutSource } from './layout/text.js';
 
 beforeAll(async () => {
   await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
@@ -177,5 +180,30 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     // Longer than the narrow cell: kept at its length, from the cell start.
     expect(half!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
     expect(half!.xPt).toBeCloseTo(0, 6);
+  });
+
+  it('gives rules their own lines in a pass linear in the segments', () => {
+    // Counts the element writes of the rebuilt array: a pass that shifts the
+    // array for each inserted break grows with the square of the rules.
+    const writes = (rules: number) => {
+      const runs = Array.from({ length: rules * 2 }, (_, index) => index % 2 === 0
+        ? { type: 'text', text: 'x' }
+        : { type: 'shape', inline: true, horizontalRule: { widthFraction: 0.5, noShade: true, align: 'left' } });
+      const segments: LayoutSeg[] = runs.map((run, index) => (run.type === 'text'
+        ? { text: 'x', fontSize: 10, measuredWidth: 5, sourceRunIndex: index }
+        : { imagePath: '', mimeType: '', widthPt: 0, heightPt: 3, fontSize: 10, measuredWidth: 0, inlineShape: true, sourceRunIndex: index }) as unknown as LayoutSeg);
+      let count = 0;
+      const counted = new Proxy(segments, {
+        set(target, property, value) { count += 1; return Reflect.set(target, property, value); },
+      });
+      expandHorizontalRuleLines(counted, { runs } as unknown as ParagraphLayoutSource, {
+        continuation: false, paragraphWidthPt: 400, firstIndentPt: 0, referenceWidthPt: 400,
+      });
+      // A break between each text and rule, and after each rule but the last.
+      expect(segments).toHaveLength(rules * 4 - 1);
+      return count;
+    };
+    const small = writes(1_000);
+    expect(writes(4_000)).toBeLessThanOrEqual(small * 4 + 8);
   });
 });

@@ -5111,11 +5111,9 @@ function resolvedShapeLayoutRect(
 }
 
 /** The 3-D shading of a VML horizontal rule (Part 4 §19.1.2, `o:hrnoshade`
- * false), which the specification leaves unspecified. Word for Windows
- * (#2579 controls) paints the rule's fill and then a one-device-pixel groove
- * inside its edges, whatever the fill: top and left in A0A0A0, bottom and
- * right in E3E3E3 (the Windows default 3-D shadow and 3-D light colours), the
- * top-right corner dark and the bottom-left corner light. */
+ * false), WORD_VML_HORIZONTAL_RULE_SHADING: after the fill, a one-device-pixel
+ * groove inside the edges, top and left #A0A0A0, bottom and right #E3E3E3,
+ * painted so that the top-right corner is dark and the bottom-left light. */
 function horizontalRuleShading(rect: LayoutRect): DrawingPaintCommand[] {
   const shadow = '#a0a0a0';
   const light = '#e3e3e3';
@@ -7842,8 +7840,8 @@ function paragraphAcquisitionKey(
       context.mathDefJc ?? null,
       ...(lineOnly ? [context.characterGrid.pitchPt] : []),
       // A percentage horizontal rule takes its length from the page width
-      // without margins (`horizontalRuleBox`), which reusable lines (keyed
-      // without the anchor frames) would otherwise not see.
+      // without margins (WORD_VML_HORIZONTAL_RULE_PERCENT), which reusable
+      // lines (keyed without the anchor frames) would otherwise not see.
       paragraph.runs.some(percentageHorizontalRuleRun)
         ? ['hr-reference', options.anchorFrames?.margin?.widthPt ?? null] : null,
     ],

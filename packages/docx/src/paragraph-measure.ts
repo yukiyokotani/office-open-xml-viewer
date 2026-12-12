@@ -51,9 +51,9 @@ export type { WrapOracle } from './layout/float-wrap-oracle.js';
 
 export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   /** Page width without the left and right margins of the paragraph's
-   * section (section-logical), the reference of a horizontal rule's
-   * `o:hrpct` (`horizontalRuleBox`). Absent where no page frame is known;
-   * the paragraph's own column then stands in. */
+   * section (section-logical), the base of a horizontal rule's `o:hrpct`
+   * (WORD_VML_HORIZONTAL_RULE_PERCENT). Absent where no page frame is known;
+   * the paragraph's own width then stands in. */
   readonly horizontalRuleReferenceWidthPt?: number;
   /** Recovery windows need source-run cuts independent of field display width. */
   readonly retainSourceRunBoundaries?: boolean;
@@ -419,36 +419,16 @@ export function measureParagraph(
     autoSpaceDN: paragraph.autoSpaceDN,
   });
   if (segments.length === 0) return measureMarkOnly(true);
-  // Backwards, so the breaks inserted after a rule keep earlier indices.
-  for (let segmentIndex = segments.length - 1; segmentIndex >= 0; segmentIndex--) {
-    const segment = segments[segmentIndex]!;
-    if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
-    const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
-    if (!rule) continue;
-    // The rule stands on a line of its own (`horizontalRuleBox`): a forced
-    // break on each side that content stands on, independent of the rule's
-    // width. A rule that opens the paragraph is on its first line, which the
-    // first-line or hanging indent (§17.3.1.12) narrows or widens; any other
-    // rule is on a continuation line.
-    const lineWidthPt = segmentIndex === 0 && !continuation
-      ? Math.max(1, paragraphWidthPt - context.firstIndentPt) : paragraphWidthPt;
-    const indentsPt = context.physicalIndentLeftPt + context.physicalIndentRightPt;
-    const box = horizontalRuleBox(
-      rule, segment.widthPt, segment.heightPt,
-      environment.horizontalRuleReferenceWidthPt === undefined
-        ? paragraphWidthPt : Math.max(0, environment.horizontalRuleReferenceWidthPt - indentsPt),
+  if (segments.some((segment) => horizontalRuleOf(paragraph, segment) !== undefined)) {
+    expandHorizontalRuleLines(segments, paragraph, {
+      continuation: continuation !== undefined,
       paragraphWidthPt,
-      lineWidthPt,
-    );
-    segment.widthPt = box.widthPt;
-    segment.objectSizePt = box.objectSizePt;
-    // A position:relative offset still moves the painted rule (§19.1.2.19).
-    const offsetPt = (segment.inlineOffsetXPt ?? 0) + box.alignOffsetPt;
-    if (offsetPt) segment.inlineOffsetXPt = offsetPt;
-    const next = segments[segmentIndex + 1];
-    if (next && !('lineBreak' in next)) segments.splice(segmentIndex + 1, 0, ruleBreak(segment, next));
-    const previous = segments[segmentIndex - 1];
-    if (previous && !('lineBreak' in previous)) segments.splice(segmentIndex, 0, ruleBreak(previous, segment));
+      firstIndentPt: context.firstIndentPt,
+      referenceWidthPt: environment.horizontalRuleReferenceWidthPt === undefined
+        ? paragraphWidthPt
+        : Math.max(0, environment.horizontalRuleReferenceWidthPt
+          - context.physicalIndentLeftPt - context.physicalIndentRightPt),
+    });
   }
   const pictureMarkerHeightPt = firstLinePictureMarkerHeightPt;
   if (pictureMarkerSegmentHeightPt !== undefined) {
@@ -925,26 +905,64 @@ export function measureParagraph(
   };
 }
 
-/** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`).
- *
- * Length: `o:hrpct` is a share of the page width without the margins
- * ([MS-OI29500] §2.1.1790 note ss) less the paragraph's own left and right
- * indents, `referenceWidthPt`, wherever the rule stands; with `o:hrpct="0"`
- * the shape's own `width` applies. Word for Windows controls (#2579): 50% of
- * a 451.3pt text width is 225.6pt in the body, in a 200pt and in a 100pt
- * table cell (overflowing it); with 72pt indents 50% is 189.6pt and 100% is
- * 307.3pt.
- *
- * Placement, from the same controls: the rule stands on a line of its own
- * (text before and after it moves to separate lines, `ruleBreak`), and
- * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places it in a box as
- * wide as the paragraph between its indents, `alignWidthPt`, that starts
- * where the line starts. The first-line indent moves that box and does not
- * narrow it (a right-aligned rule under a 36pt first-line indent ends 36pt
- * past the right margin), and `w:jc` does not move the rule (`jc=right` with
- * `hralign=left` stays left). The segment is exactly the line it sits on,
- * `lineWidthPt`, so paragraph alignment finds no free space; the rule may
- * paint past it, like any oversized inline object. */
+function horizontalRuleOf(
+  paragraph: ParagraphLayoutSource,
+  segment: LayoutSeg,
+): ParagraphShapeRun['horizontalRule'] {
+  if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) return undefined;
+  return (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
+}
+
+/** Sizes every VML horizontal rule (Part 4 §19.1.2 `o:hr`) in `segments` and
+ * gives it a line of its own (WORD_VML_HORIZONTAL_RULE_LINE), in one forward
+ * pass that rebuilds the array in place. `referenceWidthPt` is the base of
+ * `o:hrpct` (WORD_VML_HORIZONTAL_RULE_PERCENT, less the paragraph indents);
+ * where no page frame is known the paragraph's own width stands in. */
+export function expandHorizontalRuleLines(
+  segments: LayoutSeg[],
+  paragraph: ParagraphLayoutSource,
+  input: Readonly<{ continuation: boolean; paragraphWidthPt: number; firstIndentPt: number; referenceWidthPt: number }>,
+): void {
+  const expanded: LayoutSeg[] = [];
+  for (const [segmentIndex, segment] of segments.entries()) {
+    const rule = horizontalRuleOf(paragraph, segment);
+    if (!rule) {
+      const previous = expanded.at(-1);
+      if (previous && !('lineBreak' in segment) && !('lineBreak' in previous)
+        && horizontalRuleOf(paragraph, previous) !== undefined) expanded.push(ruleBreak(previous, segment));
+      expanded.push(segment);
+      continue;
+    }
+    const image = segment as LayoutImageSeg;
+    // A rule that opens the paragraph is on its first line, which the
+    // first-line or hanging indent (§17.3.1.12) narrows or widens; any other
+    // rule is on a continuation line.
+    const lineWidthPt = segmentIndex === 0 && !input.continuation
+      ? Math.max(1, input.paragraphWidthPt - input.firstIndentPt) : input.paragraphWidthPt;
+    const box = horizontalRuleBox(
+      rule, image.widthPt, image.heightPt, input.referenceWidthPt, input.paragraphWidthPt, lineWidthPt,
+    );
+    image.widthPt = box.widthPt;
+    image.objectSizePt = box.objectSizePt;
+    // A position:relative offset still moves the painted rule (§19.1.2.19).
+    const offsetPt = (image.inlineOffsetXPt ?? 0) + box.alignOffsetPt;
+    if (offsetPt) image.inlineOffsetXPt = offsetPt;
+    const previous = expanded.at(-1);
+    if (previous && !('lineBreak' in previous)) expanded.push(ruleBreak(previous, segment));
+    expanded.push(segment);
+  }
+  segments.length = 0;
+  for (const segment of expanded) segments.push(segment);
+}
+
+/** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`). Length:
+ * `o:hrpct` of `referenceWidthPt` (WORD_VML_HORIZONTAL_RULE_PERCENT and
+ * WORD_VML_HORIZONTAL_RULE_LINE); with `o:hrpct="0"` the shape's own `width`.
+ * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places it in a box
+ * `alignWidthPt` wide from the line start (WORD_VML_HORIZONTAL_RULE_LINE). The
+ * segment is exactly the line it sits on, `lineWidthPt`, so paragraph
+ * alignment finds no free space; the rule may paint past it, like any
+ * oversized inline object. */
 export function horizontalRuleBox(
   rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
   authoredWidthPt: number,
@@ -962,9 +980,9 @@ export function horizontalRuleBox(
   };
 }
 
-/** The forced break `horizontalRuleBox` puts between a rule and the content
- * beside it. It never ends an empty line; its size is the text's for the
- * empty-line fallback only. */
+/** The forced break between a rule and the content beside it
+ * (WORD_VML_HORIZONTAL_RULE_LINE). It never ends an empty line; its size is
+ * the text's for the empty-line fallback only. */
 function ruleBreak(before: LayoutSeg, after: LayoutSeg): LayoutLineBreak {
   const fontSize = 'fontSize' in before ? before.fontSize : 'fontSize' in after ? after.fontSize : 0;
   return { lineBreak: true, fontSize, measuredWidth: 0 };
