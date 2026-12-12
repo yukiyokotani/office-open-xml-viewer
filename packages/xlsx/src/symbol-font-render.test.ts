@@ -77,6 +77,53 @@ describe('XLSX symbol-font cell text', () => {
     expect(checks[0]!.x).toBeGreaterThan(j.x);
   });
 
+  // Issue #2592: a number painted as runs is checked against its clip as
+  // drawNonWrapRichText lays it out. `-J` is 26.25 px at 15 px and 17.5 px
+  // at the 10 px super/subscript size; the digit is 7.5 px and 5 px.
+  const numberRuns = (opts: { numFmt: string; colWidth: number; xf?: Partial<CellXf>; vertAlign?: 'superscript';
+    merged?: boolean; anchorOffscreen?: boolean; icon?: boolean }) => {
+    const realm = symbolRealm({ wingdings: ch => 'J'.includes(ch) });
+    const { worksheet, styles } = sheet([{ font: { ...font('Wingdings'), vertAlign: opts.vertAlign },
+      value: { type: 'number', number: -7 }, numFmt: opts.numFmt, xf: opts.xf }], opts.colWidth);
+    if (opts.merged) worksheet.mergeCells = [{ top: 1, left: 1, bottom: 1, right: 3 }];
+    if (opts.icon) {
+      worksheet.conditionalFormats = [{ sqref: [{ top: 0, left: 0, bottom: 10, right: 10 }], rules: [{
+        type: 'iconSet', iconSet: '3Arrows', reverse: false, priority: 1,
+        cfvos: [{ kind: 'percent', value: '0' }, { kind: 'percent', value: '33' }, { kind: 'percent', value: '67' }],
+      }] }] as unknown as Worksheet['conditionalFormats'];
+    }
+    renderViewport(realm.ctx, worksheet, styles, opts.anchorOffscreen
+      ? { row: 1, col: 2, rows: 1, cols: 2 } : { row: 1, col: 1, rows: 1, cols: 3 }, { dpr: 1 });
+    return realm.fills.filter((fill) => !/^[A-C1]$/u.test(fill.text));
+  };
+
+  it.each([false, true])('checks each hard-break line of a number painted as runs (anchor offscreen: %s)', anchorOffscreen => {
+    const merged = { numFmt: '"J\n"0', merged: true, anchorOffscreen };
+    // 30 px: both lines fit the 27 px before the right anchor.
+    expect(numberRuns({ ...merged, colWidth: 1.25 }).map((fill) => fill.text)).toContain('J');
+    // 24 px: the first line fits only at the reduced size, as it is painted.
+    const reduced = numberRuns({ ...merged, colWidth: 1, vertAlign: 'superscript' });
+    expect(reduced.find((fill) => fill.text === 'J')?.font).toMatch(/^10px "Wingdings"/u);
+    expect(numberRuns({ ...merged, colWidth: 1 }).map((fill) => fill.text)).not.toContain('J');
+  });
+
+  it.each([false, true])('measures a line without a second face at the size its runs are painted in (anchor offscreen: %s)', anchorOffscreen => {
+    // `-0007` is one face on its own: 25 px at the reduced size, 37.5 px at
+    // full size, before a right anchor 29 px into the 32 px merge.
+    const merged = { numFmt: '0000"\nJ"', merged: true, anchorOffscreen, colWidth: 4 / 3 };
+    expect(numberRuns({ ...merged, vertAlign: 'superscript' }).find((fill) => fill.text === 'J')?.font)
+      .toMatch(/^10px "Wingdings"/u);
+    expect(numberRuns(merged).map((fill) => fill.text)).not.toContain('J');
+  });
+
+  it('fits a distributed number painted as runs after its conditional icon', () => {
+    const cell = { numFmt: '"J"0', xf: { alignH: 'distributed' } as Partial<CellXf> };
+    // The runs take 33.75 px. They start at the 3 px inset, or past a 15 px icon.
+    expect(numberRuns({ ...cell, colWidth: 5 }).map((fill) => fill.text)).toContain('J');
+    expect(numberRuns({ ...cell, colWidth: 7, icon: true }).find((fill) => fill.text === 'J')?.x).toBe(83);
+    expect(numberRuns({ ...cell, colWidth: 6, icon: true }).map((fill) => fill.text)).not.toContain('J');
+  });
+
   it('paints rotated and stacked rich runs in their own faces', () => {
     const run = (value: string, name: string) => ({ text: value,
       font: { bold: false, italic: false, underline: false, strike: false, name } });

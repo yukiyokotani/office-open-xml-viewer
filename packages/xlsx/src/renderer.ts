@@ -1852,8 +1852,8 @@ interface NumberClip {
    *  that path anchors it elsewhere. */
   runsWidth?: number;
   /** The off-screen-anchor pre-pass of a merge: it draws rotated and
-   *  shrink-to-fit text as plain horizontal text, and a hard line break as
-   *  one line unless the value is painted as runs. */
+   *  shrink-to-fit text as plain horizontal text, and a hard line break of a
+   *  plain value as one line. */
   prePass: boolean;
   /** Width a wrapped value breaks its lines at, and its cell font. */
   wrap: { width: number; font: CellFont; cs: number; cjkFallback?: CjkLang };
@@ -1870,6 +1870,30 @@ function inkWidth(line: string, align: NumberClip['align'], width: (text: string
   if (line === line.trim()) return full;
   // Centred: the side with less blank space reaches farther from the anchor.
   return full - 2 * Math.min(full - width(line.trimStart()), full - width(line.trimEnd()));
+}
+
+/** {@link inkWidth} of each line of an unwrapped value painted as runs,
+ *  broken and measured as drawNonWrapRichText paints it. */
+function runsInkWidths(
+  ctx: CanvasRenderingContext2D, runs: Run[], clip: NumberClip,
+): number[] {
+  const { font, cs, cjkFallback } = clip.wrap;
+  const lines = runs.some((run) => run.text.includes('\n'))
+    ? richHardBreakLineMetrics(runs, font, cs).map((line) => line.runs) : [runs];
+  const widthOf = (lineRuns: readonly Run[]): number =>
+    richRunSegments(ctx, lineRuns, font, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0);
+  return lines.map((lineRuns) => {
+    const text = lineRuns.map((run) => run.text).join('');
+    const total = widthOf(lineRuns);
+    // Blank space at an end of the line, measured in the font of its run.
+    const blank = (run: Run | undefined, space: string): number => run && space ? widthOf([{ ...run, text: space }]) : 0;
+    const first = lineRuns[0], last = lineRuns[lineRuns.length - 1];
+    const lead = blank(first, first?.text.slice(0, first.text.length - first.text.trimStart().length) ?? '');
+    const trail = blank(last, last?.text.slice(last.text.trimEnd().length) ?? '');
+    return inkWidth(text, clip.align, (part) => total
+      - (part.length < text.length && part === text.trimStart() ? lead : 0)
+      - (part.length < text.length && part === text.trimEnd() ? trail : 0));
+  });
 }
 
 /** {@link inkWidth} of each line a wrapped value is drawn in, broken as
@@ -1914,10 +1938,11 @@ function fitNumberToCell(
   xf: CellXf,
   cellW: number,
   reservedW: number,
-  measure: (text: string) => number = (text) => ctx.measureText(text).width,
+  symbolMeasure: ((text: string) => number) | undefined,
   regionalFormat: string | undefined,
   clip: NumberClip,
 ): FormattedCell {
+  const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
   const ownLayout = !!(xf.shrinkToFit || xf.textRotation);
   if (ownLayout && !clip.prePass) return formatted;
   const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
@@ -1927,13 +1952,12 @@ function fitNumberToCell(
   const width = clip.measure ?? measure;
   const { font, cs, cjkFallback } = clip.wrap;
   const shows = (text: string): boolean => {
-    // Only these two cases depend on whether the value paints as runs.
-    const asRuns = ((clip.prePass && text.includes('\n')) || clip.runsWidth !== undefined)
-      && !!cellSymbolPaint(ctx, font, text, cs, cjkFallback).runs;
-    const clipWidth = asRuns ? clip.runsWidth ?? clip.width : clip.width;
-    return (xf.wrapText ? wrappedInkWidths(ctx, text, clip)
-      : (clip.prePass && !asRuns ? [text] : text.split('\n')).map((line) => inkWidth(line, clip.align, width))
-    ).every((lineWidth) => lineWidth <= clipWidth);
+    if (xf.wrapText) return wrappedInkWidths(ctx, text, clip).every((lineWidth) => lineWidth <= clip.width);
+    // Only a symbol-encoded face (cellTextMeasure) paints a number as runs.
+    const runs = symbolMeasure && cellSymbolPaint(ctx, font, text, cs, cjkFallback).runs;
+    if (runs) return runsInkWidths(ctx, runs, clip).every((lineWidth) => lineWidth <= (clip.runsWidth ?? clip.width));
+    return (clip.prePass ? [text] : text.split('\n'))
+      .every((line) => inkWidth(line, clip.align, width) <= clip.width);
   };
   return shows(fitted.text) ? fitted : refitClippedNumber(cell, fitted, shows, regionalFormat);
 }
