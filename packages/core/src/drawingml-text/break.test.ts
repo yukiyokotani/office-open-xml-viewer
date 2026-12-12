@@ -238,3 +238,52 @@ describe('segment sources', () => {
     ]);
   });
 });
+
+describe('grapheme clusters across input-run seams (UAX #29)', () => {
+  const broken = (runs: DrawingMlInputRun<string>[], width: number) => breakDrawingMlText(runs, {
+    maxWidth: width, measureText: measure, sameStyle: (a, b) => a === b,
+  });
+  const text = (result: ReturnType<typeof broken>) => result.map((line) => line.segments
+    .map((segment) => segment.type === 'text' ? segment.text : '').join(''));
+
+  it('keeps a cluster split over same-style runs whole, as in one run, with each run as a source', () => {
+    // GB9: U+0301 extends the e of the previous run. An overwide word falls
+    // back to grapheme breaks; the seam inside the cluster is not one.
+    expect(lines(['abce', '\u0301f'], 45)).toEqual(lines(['abce\u0301f'], 45));
+    expect(lines(['abce', '\u0301f'], 45)).toEqual(['abc', 'e\u0301f']);
+    // A kana and U+3099 at an ideographic opportunity, and a ZWJ sequence (GB11).
+    expect(lines(['かか', '\u3099か'], 25)).toEqual(lines(['かか\u3099か'], 25));
+    expect(lines(['ab\u{1F469}\u200d', '\u{1F469}cd'], 35)).toEqual(lines(['ab\u{1F469}\u200d\u{1F469}cd'], 35));
+    const result = broken([
+      { type: 'text', text: 'abce', style: 's' }, { type: 'text', text: '\u0301', style: 's' },
+      { type: 'text', text: '', style: 's' }, { type: 'text', text: 'f', style: 's' },
+    ], 45);
+    expect(result.map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.sources : undefined)))
+      .toEqual([
+        [[{ run: 0, start: 0, end: 3 }]],
+        [[{ run: 0, start: 0, end: 1 }, { run: 1, start: 1, end: 2 }, { run: 3, start: 2, end: 3 }]],
+      ]);
+    // The empty run paints nothing and sits with the line of the atom before it.
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, [2]]);
+  });
+
+  it('never breaks inside a cluster that crosses a style seam', () => {
+    const runs: DrawingMlInputRun<string>[] = [
+      { type: 'text', text: 'abce', style: 's' }, { type: 'text', text: '\u0301f', style: 't' },
+    ];
+    expect(text(broken(runs, 45))).toEqual(['abc', 'e\u0301f']);
+    // A cluster wider than the box stays whole when it opens the line.
+    expect(text(broken(runs, 5))).toEqual(['a', 'b', 'c', 'e\u0301', 'f']);
+    // A space that a mark of another style extends is no break opportunity.
+    expect(text(broken([
+      { type: 'text', text: 'ab ', style: 's' }, { type: 'text', text: '\u0301cd', style: 't' },
+    ], 35))).toEqual(lines(['ab \u0301cd'], 35));
+    expect(lines(['ab \u0301cd'], 35)).toEqual(['ab', ' \u0301c', 'd']);
+  });
+
+  it('keeps CR LF split over runs as two line-ending characters', () => {
+    expect(text(broken([
+      { type: 'text', text: 'ab\r', style: 's' }, { type: 'text', text: '\ncd', style: 's' },
+    ], Infinity))).toEqual(['ab', 'cd']);
+  });
+});

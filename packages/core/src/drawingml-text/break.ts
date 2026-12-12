@@ -89,22 +89,48 @@ export interface DrawingMlBreakOptions<T> {
   loneTabAtLeftStop?: boolean;
 }
 
+/** A text atom is one grapheme cluster (UAX #29) of one style. */
+interface TextAtom<T> {
+  type: 'text';
+  text: string;
+  style: T;
+  /** Input run of the atom's first code unit. */
+  run: number;
+  /**
+   * Set when the cluster spans same-style input runs: each run's UTF-16
+   * length within `text`, in order. Absent when one run supplies it all.
+   */
+  pieces?: { run: number; length: number }[];
+  /** The cluster continues from the previous atom across a style seam:
+   * never a break before this atom. */
+  glued?: true;
+  /** The next atom is glued to this one (the cluster continues). */
+  gluedNext?: true;
+}
 type Atom<T> =
-  | { type: 'text'; text: string; style: T; run: number }
+  | TextAtom<T>
   | { type: 'tab'; style: T; run: number }
   | { type: 'object'; style: T; run: number; width: number; payload?: unknown };
 
 const latin = /^\p{Script_Extensions=Latin}$/u;
-const isSpace = <T>(atom: Atom<T>): boolean => atom.type === 'text' && atom.text === ' ';
+/** An ordinary space that is a cluster of its own (a space followed by a
+ * combining mark from another style is one cluster, not a space). */
+const isSpace = <T>(atom: Atom<T>): boolean => atom.type === 'text' && atom.text === ' ' && !atom.gluedNext;
+const isGlued = <T>(atom: Atom<T> | undefined): boolean => atom?.type === 'text' && atom.glued === true;
+/** Input run of an atom's last code unit. */
+const lastRun = <T>(atom: Atom<T>): number =>
+  atom.type === 'text' && atom.pieces ? atom.pieces.at(-1)!.run : atom.run;
 /** Append a text atom's stretch to a text segment's sources (contiguous:
  * the stretch starts where the previous one ends). */
 function addSource<T>(segment: DrawingMlLineSegment<T>, atom: Atom<T>): void {
   if (segment.type !== 'text' || atom.type !== 'text') return;
   const sources = segment.sources ??= [];
-  const last = sources.at(-1);
-  const start = last?.end ?? 0;
-  if (last?.run === atom.run) last.end += atom.text.length;
-  else sources.push({ run: atom.run, start, end: start + atom.text.length });
+  for (const { run, length } of atom.pieces ?? [{ run: atom.run, length: atom.text.length }]) {
+    const last = sources.at(-1);
+    const start = last?.end ?? 0;
+    if (last?.run === run) last.end += length;
+    else sources.push({ run, start, end: start + length });
+  }
 }
 const isCjk = <T>(atom: Atom<T>): boolean =>
   atom.type === 'text' && isCjkBreakChar(atom.text.codePointAt(0) ?? 0);
@@ -137,8 +163,83 @@ export function breakDrawingMlText<T>(
   /** Input run whose line feed opened each region, else -1. */
   const regionLineFeedRun: number[] = [-1];
   const regionEndBreakRun: number[] = [];
+  // UAX #29 clusters are segmented over each stretch of adjacent text runs,
+  // not per run: an extender (combining mark, variation selector, ZWJ
+  // sequence, Hangul jamo) that opens a run continues the previous run's last
+  // cluster (GB9–GB9b, GB11–GB13), so the seam is no break opportunity. A
+  // cluster over same-style runs becomes one atom that records each run's
+  // share; across a style seam the atoms stay apart (the breaker never
+  // changes a run's style) but are glued. An a:br or object ends a stretch.
+  let pending: { run: number; text: string; style: T }[] = [];
+  const pushCluster = (text: string, style: T, run: number): TextAtom<T> | null => {
+    if (text === '\n') {
+      regions.push([]);
+      regionLineFeedRun.push(run);
+    } else if (text === '\t') regions.at(-1)!.push({ type: 'tab', style, run });
+    else if (text !== '\r') {
+      const atom: TextAtom<T> = { type: 'text', text, style, run };
+      regions.at(-1)!.push(atom);
+      return atom;
+    }
+    return null;
+  };
+  const flushText = (): void => {
+    if (pending.length === 0) return;
+    const runStart: number[] = [];
+    let joined = '';
+    for (const item of pending) {
+      runStart.push(joined.length);
+      joined += item.text;
+    }
+    const bounds = [0, ...graphemeClusterOffsets(joined), joined.length];
+    let next = 0;
+    for (let b = 0; b + 1 < bounds.length; b++) {
+      const from = bounds[b];
+      const to = bounds[b + 1];
+      // A run starts in the region that holds the cluster at its start.
+      while (next < pending.length && runStart[next] <= from) runRegion[pending[next++].run] = regions.length - 1;
+      // The last run starting at or before `from` is non-empty and holds it.
+      const first = next - 1;
+      const pieces: { index: number; text: string }[] = [];
+      for (let i = first; i < pending.length && runStart[i] < to; i++) {
+        const text = joined.slice(Math.max(from, runStart[i]), Math.min(to, runStart[i] + pending[i].text.length));
+        if (text.length > 0) pieces.push({ index: i, text });
+      }
+      while (next < pending.length && runStart[next] < to) runRegion[pending[next++].run] = regions.length - 1;
+      if (pieces.length === 1 || /[\r\n]/u.test(joined.slice(from, to))) {
+        // One run, or CR LF (GB3) split over runs: each run's line ending
+        // keeps its own (unchanged) treatment.
+        for (const { index, text } of pieces) pushCluster(text, pending[index].style, pending[index].run);
+        continue;
+      }
+      let previous: TextAtom<T> | null = null;
+      for (const { index, text } of pieces) {
+        const { run, style } = pending[index];
+        if (previous && sameStyle(previous.style, style)) {
+          (previous.pieces ??= [{ run: previous.run, length: previous.text.length }]).push({ run, length: text.length });
+          previous.text += text;
+          continue;
+        }
+        const atom = pushCluster(text, style, run)!;
+        if (previous) {
+          previous.gluedNext = true;
+          atom.glued = true;
+        }
+        previous = atom;
+      }
+    }
+    while (next < pending.length) runRegion[pending[next++].run] = regions.length - 1;
+    pending = [];
+  };
   let runIndex = 0;
   for (const run of runs) {
+    if (run.type === 'text') {
+      runRegion.push(-1);
+      pending.push({ run: runIndex, text: run.text, style: run.style });
+      runIndex++;
+      continue;
+    }
+    flushText();
     runRegion.push(regions.length - 1);
     if (run.type === 'break') {
       regionEndBreakRun[regions.length - 1] = runIndex;
@@ -163,18 +264,8 @@ export function breakDrawingMlText<T>(
       runIndex++;
       continue;
     }
-    const offsets = [0, ...graphemeClusterOffsets(run.text), run.text.length];
-    for (let i = 0; i + 1 < offsets.length; i++) {
-      const text = run.text.slice(offsets[i], offsets[i + 1]);
-      if (text === '\n') {
-        regions.push([]);
-        regionLineFeedRun.push(runIndex);
-      }
-      else if (text === '\t') regions.at(-1)!.push({ type: 'tab', style: run.style, run: runIndex });
-      else if (text !== '\r') regions.at(-1)!.push({ type: 'text', text, style: run.style, run: runIndex });
-    }
-    runIndex++;
   }
+  flushText();
 
   const lines: DrawingMlBrokenLine<T>[] = [];
   const regionFirstLine: number[] = [];
@@ -214,6 +305,8 @@ export function breakDrawingMlText<T>(
       if (index <= 0 || index >= end) return false;
       const prev = atoms[index - 1];
       const next = atoms[index];
+      // UAX #29: no break inside a grapheme cluster, even at a style seam.
+      if (isGlued(next)) return false;
       // A tab is a break-before opportunity, not break-after: C11 carries
       // the tab to the next line and seats its first glyph at the 1-inch stop.
       if (next.type === 'tab') return true;
@@ -331,7 +424,7 @@ export function breakDrawingMlText<T>(
           const left = atoms[i - 1];
           const right = atoms[i];
           if (left.type !== 'text' || right.type !== 'text'
-              || (left.run !== right.run && !admittedKinsokuSeam(left, right))) floor = i;
+              || (lastRun(left) !== right.run && !admittedKinsokuSeam(left, right))) floor = i;
           kinsokuSeamFloors[i - kinsokuSeamFloorsStart] = floor;
         }
       }
@@ -346,10 +439,9 @@ export function breakDrawingMlText<T>(
           last.text += atom.text;
           return;
         }
-        segments.push({
-          type: 'text', text: atom.text, style: atom.style, width: 0,
-          ...(track ? { sources: [{ run: atom.run, start: 0, end: atom.text.length }] } : {}),
-        });
+        const segment: DrawingMlLineSegment<T> = { type: 'text', text: atom.text, style: atom.style, width: 0 };
+        if (track) addSource(segment, atom);
+        segments.push(segment);
       } else if (atom.type === 'tab') {
         segments.push({ type: 'tab', style: atom.style, width: 0 });
       } else {
@@ -754,7 +846,9 @@ export function breakDrawingMlText<T>(
     const markLine = (from: number, to: number): void => {
       for (let i = from; i < to; i++) {
         atomLine[i] = lines.length - 1;
-        emitted[atoms[i].run] = 1;
+        const atom = atoms[i];
+        if (atom.type === 'text' && atom.pieces) for (const piece of atom.pieces) emitted[piece.run] = 1;
+        else emitted[atom.run] = 1;
       }
     };
     let start = 0;
@@ -871,12 +965,12 @@ export function breakDrawingMlText<T>(
       const prev = atoms[split - 1];
       const next = split < end ? atoms[split] : undefined;
       if (eastAsianRules && next && (isCjk(prev) || isCjk(next))
-          && (prev.run === next.run || admittedKinsokuSeam(prev, next))) {
+          && (lastRun(prev) === next.run || admittedKinsokuSeam(prev, next))) {
         const { chars, offsets } = kinsokuCodePoints();
         const codeStart = offsets[start - kinsokuTextStart];
         const codeSplit = offsets[split - kinsokuTextStart];
         if (codeSplit - codeStart > 1 && codeSplit < chars.length) {
-          const crossRun = prev.run !== next.run;
+          const crossRun = lastRun(prev) !== next.run;
           const floor = crossRun ? kinsokuSeamFloor(split) : start + 1;
           const adjusted = kinsokuAdjustedSplit(chars, codeSplit, DEFAULT_KINSOKU_RULES,
             crossRun ? offsets[floor - kinsokuTextStart] : codeStart + 1);
@@ -895,6 +989,16 @@ export function breakDrawingMlText<T>(
             } else if (split - retract > start) split -= retract;
           }
         }
+      }
+
+      // Every path above (emergency, tab cell, kinsoku retraction) may stop
+      // inside a cluster that crosses a style seam: move the split to the
+      // cluster's start, or past its end when the cluster opens the line.
+      if (isGlued(atoms[split])) {
+        let back = split;
+        while (back > start + 1 && isGlued(atoms[back])) back--;
+        if (!isGlued(atoms[back])) split = back;
+        else while (split < end && isGlued(atoms[split])) split++;
       }
 
       // Keep authored spaces on the closed line. The controlled PDFs establish
