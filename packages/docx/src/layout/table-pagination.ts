@@ -45,6 +45,7 @@ import {
 import { composeAffine, mapAffinePoint, translationAffine } from './affine.js';
 import { unionLayoutRects } from './rect-union.js';
 import type {
+  BorderSegment,
   FlowBlockPlacement,
   FloatRegistryDeltaPt,
   FloatRegistryEntryPt,
@@ -2693,8 +2694,9 @@ export function takeTableFragment(
   // same. Every other fragment is left as it was; so is a cell that shows
   // anything a block of it paints: a fill or a border without text, a
   // nested header row or one nested cell included. Nor may the answer
-  // change what the fragment itself shows inside the band, the fills of
-  // its cells and its borders (shownOwnPaint); and where a fill or an
+  // move or remove what the fragment itself shows inside the band, the
+  // fills of its cells and its borders, read as widely as the painter may
+  // paint them (shownOwnPaint); and where a fill or an
   // upright rule is shown there, which paints the extent of its row on
   // this page and the next ones, the rows keep their geometry as well: a
   // row is recovered inside the geometry its shown paint has, or not at
@@ -2710,10 +2712,11 @@ export function takeTableFragment(
   const recovered = takeSettledTableFragment(source, cursor, Object.freeze({
     ...context, recoversExhaustedBand: recovery,
   }));
-  return recovered.fragment !== null && showsRecoveredCells(recovered.fragment, recovery)
-    && shownOwnPaint(result.fragment, context.availableHeightPt).paint
-      === shownOwnPaint(recovered.fragment, context.availableHeightPt).paint
-    && ((recovery.wholeRow && !shownOwnPaint(result.fragment, context.availableHeightPt).spansRows)
+  if (recovered.fragment === null || !showsRecoveredCells(recovered.fragment, recovery)) return result;
+  const shown = shownOwnPaint(result.fragment, context.availableHeightPt);
+  const kept = new Set(shownOwnPaint(recovered.fragment, context.availableHeightPt).paint);
+  return shown.paint.every((paint) => kept.has(paint))
+    && ((recovery.wholeRow && !shown.spansRows)
       || recoversOnlyCells(result.fragment, result, recovered.fragment, recovered, recovery))
     ? recovered : result;
 }
@@ -2728,10 +2731,39 @@ function tableHasInk(table: TableLayout): boolean {
     block.layout.kind === 'table' ? tableHasInk(block.layout) : block.layout.lines.some(lineHasInk)))));
 }
 
+/** How far past its stored box the painter may paint a rule, for deciding
+ * what is shown: canvas-border.ts snaps rules to device pixels, widens a
+ * hairline to one, and floors every rail and gap of a compound, double or
+ * wavy rule at one, so the painted rule can start above the stored one. A
+ * device pixel is taken as at most one point (a scale of one pixel per
+ * point or finer at any pixel ratio; layout cannot know a coarser zoom):
+ * one for the snap and the hairline of a plain rule, three for a rule of
+ * up to five floored bands (half of them, and the snap). Generous on
+ * purpose: a rule wrongly read as shown only keeps the fragment as it
+ * was. */
+function rulePaintOutsetPt(style: BorderSegment['style']): number {
+  return style === 'solid' || style === 'dotted' || style === 'dashed' ? 1 : 3;
+}
+
+/** The largest rulePaintOutsetPt of the rules a block paints, at any
+ * nesting depth: table borders and compound frames, paragraph borders. */
+function blockRuleOutsetPt(layout: ParagraphLayout | TableLayout): number {
+  let outsetPt = Math.max(0, ...layout.borders.map((segment) => rulePaintOutsetPt(segment.style)));
+  if (layout.kind !== 'table') return outsetPt;
+  if ((layout.compoundBorderFrames ?? []).length > 0) outsetPt = 3;
+  for (const row of layout.rows) {
+    for (const cell of row.cells) {
+      for (const block of cell.blocks) outsetPt = Math.max(outsetPt, blockRuleOutsetPt(block.layout));
+    }
+  }
+  return outsetPt;
+}
+
 /** Whether the clips around a cell show anything its blocks paint. The
  * test is the box of every block, inked or not (a paragraph's flow and
  * ink boxes; a nested table's rows and ink box, cut to the clips of its
- * content and border passes): `visible` when one box reaches into the
+ * content and border passes), widened by what the painter may add to a
+ * rule in it (blockRuleOutsetPt): `visible` when one box reaches into the
  * clip interval, so whatever canvas-table.ts paints from that block there
  * (a glyph, a cell fill, a border, an image, a nested header row, one
  * nested cell) is counted without being told apart, and so is a nested
@@ -2776,8 +2808,11 @@ function cellPaintVisibility(
     if (layout.kind === 'table') {
       if ((layout.resolvedFloatingTables ?? layout.floatingTables ?? []).length > 0) return 'visible';
       // Its rows too, not only its boxes, which a band-end clip has cut.
-      box = unionLayoutRects([layout.inkBounds, layout.flowBounds, ...layout.rows.map((row) => row.flowBounds)])
-        ?? layout.inkBounds;
+      box = outsetRect(
+        unionLayoutRects([layout.inkBounds, layout.flowBounds, ...layout.rows.map((row) => row.flowBounds)])
+          ?? layout.inkBounds,
+        blockRuleOutsetPt(layout),
+      );
       const content = layout.clipBounds;
       if (pageClips && content !== undefined) {
         const clips = edgesOf(unionLayoutRects([content, layout.borderClipBounds ?? content]) ?? content);
@@ -2792,7 +2827,7 @@ function cellPaintVisibility(
         && layout.lines.every((line) => line.placements.length === 0 && (line.barTabRules ?? []).length === 0)) {
         continue;
       }
-      box = unionLayoutRects([layout.flowBounds, layout.inkBounds]) ?? layout.flowBounds;
+      box = outsetRect(unionLayoutRects([layout.flowBounds, layout.inkBounds]) ?? layout.flowBounds, blockRuleOutsetPt(layout));
     }
     if (box.widthPt < 0 || box.heightPt < 0) continue;
     if (shows(mapClip(cellBlockFrame(cell, block), box))) return 'visible';
@@ -2802,6 +2837,13 @@ function cellPaintVisibility(
 
 /** A rectangle as its edges, in the coordinates of a fragment. */
 type ClipEdges = Readonly<{ leftPt: number; topPt: number; rightPt: number; bottomPt: number }>;
+
+function outsetRect(rect: LayoutRect, outsetPt: number): LayoutRect {
+  return outsetPt === 0 ? rect : {
+    xPt: rect.xPt - outsetPt, yPt: rect.yPt - outsetPt,
+    widthPt: rect.widthPt + 2 * outsetPt, heightPt: rect.heightPt + 2 * outsetPt,
+  };
+}
 
 function edgesOf(rect: LayoutRect): ClipEdges {
   return { leftPt: rect.xPt, topPt: rect.yPt, rightPt: rect.xPt + rect.widthPt, bottomPt: rect.yPt + rect.heightPt };
@@ -2934,15 +2976,21 @@ function hiddenCellsOfFirstSourceRow(fragment: TableFragmentLayout): ExhaustedBa
 
 /** What a fragment itself paints inside its clips and its band, as
  * canvas-table.ts paints it: the fill of each cell under the content
- * clip, and each border segment and compound border frame under the
- * border clip, cut to what the clip and the band of `bandPt` from the
+ * clip, and each border segment and compound border frame, widened by
+ * what the painter may add to it (rulePaintOutsetPt), under the border
+ * clip, cut to what the clip and the band of `bandPt` from the
  * fragment start show. Paint they hide whole is left out, so two
  * fragments that differ only there read the same; so is paint past the
  * band end, which the recovery clips with the trailing edge of its row.
+ * One entry per shown paint: a recovery must keep every entry of the
+ * fragment it replaces.
  * `spansRows`: some shown paint follows the extent of its row, a cell fill
  * or a rule that is not horizontal, so that the height of the row is part
  * of what is painted, here and where the row continues. */
-function shownOwnPaint(fragment: TableFragmentLayout, bandPt: number): Readonly<{ paint: string; spansRows: boolean }> {
+function shownOwnPaint(
+  fragment: TableFragmentLayout,
+  bandPt: number,
+): Readonly<{ paint: readonly string[]; spansRows: boolean }> {
   const everything: ClipEdges = {
     leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
     rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
@@ -2951,13 +2999,17 @@ function shownOwnPaint(fragment: TableFragmentLayout, bandPt: number): Readonly<
   const content = cutClip(band, fragment.clipBounds && edgesOf(fragment.clipBounds));
   const borderClip = fragment.borderClipBounds ?? fragment.clipBounds;
   const border = cutClip(band, borderClip && edgesOf(borderClip));
-  const shown: unknown[] = [];
+  const shown: string[] = [];
   let spansRows = false;
   const add = (paint: unknown, box: ClipEdges, clip: ClipEdges, spans: boolean) => {
     const cut = cutClip(box, clip);
     if (cut.leftPt + EPSILON_PT < cut.rightPt && cut.topPt + EPSILON_PT < cut.bottomPt) {
       spansRows ||= spans;
-      shown.push([paint, ...[cut.leftPt, cut.topPt, cut.rightPt, cut.bottomPt].map((edge) => Math.round(edge * 1e6))]);
+      // Named by its box inside the band, not by the clips of this
+      // fragment, which a recovery sets anew.
+      shown.push(JSON.stringify([paint, ...[
+        box.leftPt, box.topPt, box.rightPt, Math.min(box.bottomPt, band.bottomPt),
+      ].map((edge) => Math.round(edge * 1e6))]));
     }
   };
   for (const row of fragment.rows) {
@@ -2967,14 +3019,14 @@ function shownOwnPaint(fragment: TableFragmentLayout, bandPt: number): Readonly<
     }
   }
   for (const segment of fragment.borders) {
-    const half = segment.widthPt / 2;
+    const half = segment.widthPt / 2 + rulePaintOutsetPt(segment.style);
     add([segment.color, segment.widthPt, segment.style, segment.authoredStyle], {
       leftPt: Math.min(segment.from.xPt, segment.to.xPt) - half, topPt: Math.min(segment.from.yPt, segment.to.yPt) - half,
       rightPt: Math.max(segment.from.xPt, segment.to.xPt) + half, bottomPt: Math.max(segment.from.yPt, segment.to.yPt) + half,
     }, border, Math.abs(segment.from.yPt - segment.to.yPt) > EPSILON_PT);
   }
-  for (const frame of fragment.compoundBorderFrames ?? []) add(frame.border, edgesOf(frame.bounds), border, true);
-  return { paint: JSON.stringify(shown), spansRows };
+  for (const frame of fragment.compoundBorderFrames ?? []) add(frame.border, edgesOf(outsetRect(frame.bounds, 3)), border, true);
+  return { paint: shown, spansRows };
 }
 
 /** Whether a recovered fragment differs from the one it replaces in the

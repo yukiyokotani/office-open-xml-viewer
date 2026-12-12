@@ -11117,3 +11117,1859 @@ exports[`headers and footers taller than the body area before compatibility mode
   ],
 ]
 `;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 1pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 1pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 1pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 2pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 2pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 2pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 3pt where it was (2.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 3pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 3pt where it was (3.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 3pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 3pt where it was (3pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 3pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 1pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 1pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 1pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 2pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 2pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 2pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 3pt where it was (2.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 3pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 3pt where it was (3.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 3pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 3pt where it was (3pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested single rule of 3pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 1pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 1pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 1pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 2pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 2pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 2pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 3pt where it was (2.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 3pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 3pt where it was (3.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 3pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 3pt where it was (3pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested thick rule of 3pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 1pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        78,
+      ],
+      [
+        79,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 1pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 1pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        78,
+      ],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 2pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        78,
+      ],
+      [
+        79.5,
+      ],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 2pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 2pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 3pt where it was (2.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 3pt where it was (2.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 3pt where it was (3.5pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 3pt where it was (3.5pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 3pt where it was (3pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested triple rule of 3pt where it was (3pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        79,
+      ],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+    [
+      [],
+      [],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;

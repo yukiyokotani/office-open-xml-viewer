@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Canvas } from 'skia-canvas';
+import { paintTableLayout } from './paint/canvas-table.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { PaintNode } from './layout/types.js';
@@ -1830,6 +1832,62 @@ describe('headers and footers taller than the body area before compatibility mod
     'still fails to paginate a split auto row beside a cell of %s', (name, cantSplit, heightRule) => {
       expect(() => besideOwnPaint(name, cantSplit, heightRule)).toThrow('did not converge');
     });
+
+  // The painter snaps rules to device pixels (canvas-border.ts), so a rule
+  // of a nested table stored just below the band can paint inside it. A
+  // nested 20pt exact row of a 1pt "x" under a blue top rule, in a 20pt
+  // exact row with 1pt top and 3pt bottom rules and a top margin that puts
+  // the nested table half a point above the band end, at it, or half a
+  // point below. What the production painter draws in blue on every page,
+  // at one and two device pixels per point, is compared with the renderer
+  // before #2505 (snapshots written on its sources) wherever that renderer
+  // shows any of the rule in the band of the first page.
+  const ruledNested = (style: string, width: number, marginTop: number, cantSplit: boolean) => {
+    const inner = { ...(tableOf([exactRow([{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('x', 1)] }] }])]) as object),
+      borders: { ...noBorders, top: { style, width, color: '0000FF' } } };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop, marginBottom: 4, content: [inner, paragraph('')] }] };
+    const top = { style: 'single', width: 1, color: null };
+    const table = { ...(tableOf([outer]) as object), borders: { ...noBorders, top, bottom: { ...top, width: 3 } } } as unknown as BodyElement;
+    return narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const bluePixelRows = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => [1, 2].map((dpr) => {
+    const canvas = new Canvas(200 * dpr, 140 * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    for (const node of page.layers.body) {
+      if (node.kind === 'table') {
+        paintTableLayout(node, { ctx: ctx as unknown as CanvasRenderingContext2D, scale: 1, dpr, resources: { paint() {} } } as never);
+      }
+    }
+    const data = ctx.getImageData(50 * dpr, 0, 1, 140 * dpr).data;
+    const rows: number[] = [];
+    for (let index = 0; index < data.length; index += 4) {
+      if (data[index + 2]! > 200 && data[index]! < 80 && data[index + 3]! > 20) rows.push(index / 4 / dpr);
+    }
+    return rows;
+  }));
+  const ruledCases = ['single', 'thick', 'double', 'triple'].flatMap((style) => [1, 2, 3].flatMap((width) => (
+    [2.5, 3, 3.5].flatMap((marginTop) => [true, false].map((cantSplit) => [style, width, marginTop, cantSplit] as const)))));
+  // Recovered: a split row under a 1pt or 2pt rule, of which the renderer
+  // before #2505 shows no pixel in the band at either ratio (its nested
+  // fragment is clipped to nothing). Every other case is left as it was.
+  const ruledRecovered = (width: number, cantSplit: boolean) => !cantSplit && width < 3;
+  it.each(ruledCases.filter(([, width, , cantSplit]) => !ruledRecovered(width, cantSplit)))(
+    'paints a nested %s rule of %spt where it was (%spt top margin, cantSplit %s)', (style, width, marginTop, cantSplit) => {
+      const pages = ruledNested(style, width, marginTop, cantSplit);
+      expect([bluePixelRows(pages), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(ruledCases.filter(([, width, , cantSplit]) => ruledRecovered(width, cantSplit)))(
+    'recovers a split row under a nested %s rule of %spt (%spt top margin, cantSplit %s)', (style, width, marginTop, cantSplit) => {
+      expect(paintedTexts(ruledNested(style, width, marginTop, cantSplit))).toEqual(['x', 'p']);
+    });
+  // The review case: a 2pt triple rule at the band end paints a rail one
+  // pixel above its stored box at one device pixel per point.
+  it('keeps the rail a snapped triple rule paints inside the band', () => {
+    const rows = bluePixelRows(ruledNested('triple', 2, 3, true));
+    expect(rows[0]).toEqual([[79], []]);
+  });
 
   // Leading is not ink: a glyph on a line taller than its font box, in a
   // nested table below an outer margin that exhausts the band. Retaking
