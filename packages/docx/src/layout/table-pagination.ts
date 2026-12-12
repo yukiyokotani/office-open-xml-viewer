@@ -2077,14 +2077,13 @@ function selectCell(
 function standaloneRowInsetsPt(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
-  edges: 'leading' | 'both',
-): number {
+): Readonly<{ leadingPt: number; bothPt: number }> {
   const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
   const spacingPt = Math.max(0, row.cellSpacingPt) * (separated ? 2 : 1)
     + (separated?.borderPt ?? 0);
   const rules = tableRowRuleInsetsPt({ ...source.input, rows: [row] });
   const leadingPt = spacingPt + (rules.top[0] ?? 0);
-  return edges === 'leading' ? leadingPt : leadingPt + spacingPt + (rules.bottom[0] ?? 0);
+  return { leadingPt, bothPt: leadingPt + spacingPt + (rules.bottom[0] ?? 0) };
 }
 
 /** A nested table can advance even under a zero-height clip. On a fresh
@@ -2116,7 +2115,7 @@ function partialRow(
     current: (row: TableRowLayoutInput) => TableRowLayout | null;
     fresh: (row: TableRowLayoutInput) => TableRowLayout | null;
   }>,
-  /** The authored exact or atLeast height of the row (§17.4.81) exceeds the
+  /** The authored exact or atLeast height of the row (§17.4.80) exceeds the
    * band offered. */
   authoredTrackExceedsBand = false,
 ): Readonly<{
@@ -2124,7 +2123,19 @@ function partialRow(
   next: TableFragmentCursor;
   complete: boolean;
 }> {
-  const edgePt = standaloneRowInsetsPt(source, original, 'both');
+  const canClipTrack = context.clipsOverBandTrack === true
+    && context.oversizedCellPolicy !== 'overflow-first-unit';
+  const { leadingPt, bothPt } = standaloneRowInsetsPt(source, original);
+  // We reserve both edges on splits allowed by §17.4.6. If they consume the
+  // entire fresh band, assume the exact track (§17.4.80) keeps its trailing
+  // edge below the page clip, as for cantSplit. This visibility fallback
+  // is library policy, unverified in Word. Clip even a continuing fragment
+  // since its auto-height box still includes the trailing edge.
+  const clipTrailingEdge = canClipTrack && original.heightRule === 'exact'
+    && (authoredTrackExceedsBand || cursor.rowFragmentIndex > 0) && !canGainPageSpace
+    && freshAvailableHeightPt === context.freshPageHeightPt
+    && leadingPt < freshAvailableHeightPt && bothPt >= freshAvailableHeightPt;
+  const edgePt = clipTrailingEdge ? leadingPt : bothPt;
   const row = freshAvailableHeightPt === context.freshPageHeightPt
     && context.oversizedCellPolicy !== 'overflow-first-unit'
     ? reclaimCellMargins(original, freshAvailableHeightPt - edgePt) : original;
@@ -2222,9 +2233,7 @@ function partialRow(
   // (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), as a cell unit taller than the
   // band is. Kept whole, it would charge more than any band and admission
   // could never place it (#2495).
-  const overBandTrack = context.clipsOverBandTrack === true
-    && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
-    && context.oversizedCellPolicy !== 'overflow-first-unit';
+  const overBandTrack = canClipTrack && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0;
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   // A fragment clipped at the band end must place each admitted unit where
   // admission charged it, or a line admitted inside the band would be
@@ -2313,7 +2322,7 @@ function partialRow(
       ownership: 'source',
       ranges: selectedCells.map((cell) => cell.range),
       // A recovered unit can still exceed the band; keep it inside the band.
-      ...(recoversBlockedUnits ? { clipAtPageEnd: true } : {}),
+      ...(recoversBlockedUnits || clipTrailingEdge ? { clipAtPageEnd: true } : {}),
       ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
         ? { clipsAuthoredTrack: true as const } : {}),
     },
@@ -3235,7 +3244,7 @@ function takeTableFragmentPass(
         // The whole row extends past the clip, so only its leading edge
         // displaces content inside the visible band.
         const clipped = selected.length === 0 && context.oversizedCellPolicy !== 'overflow-first-unit'
-          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row, 'leading')) : row;
+          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt) : row;
         selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;

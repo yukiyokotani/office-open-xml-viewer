@@ -1556,20 +1556,29 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 }))[0]).toBe('x');
   });
 
-  it('ignores the bottom rule below the page clip when reclaiming an exact cantSplit row margin', () => {
+  const clippedExactPages = (cantSplit: boolean, labels: string[]) => {
     const exact = { rowHeight: 20, rowHeightRule: 'exact' };
-    const inner = tableOf([{ ...row('x'), ...exact }]);
-    const outer = { ...row('', true), ...exact, cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
+    const inner = tableOf(labels.map(label => ({ ...row(label), ...exact })));
+    const outer = { ...row('', cantSplit), ...exact, cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
     const top = { style: 'single', width: 1, color: null };
     const borders = { ...noBorders, top, bottom: { ...top, width: 3 } };
     const table = { ...tableOf([outer]), cellMarginTop: 4, borders };
-    const pages = narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+    return narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+  };
+
+  it.each([false, true])('ignores the bottom rule below the page clip for an exact row (cantSplit %s)', (cantSplit) => {
+    const pages = clippedExactPages(cantSplit, ['x']);
     expect(paintedTexts(pages)[0]).toBe('x');
     const placed = bodyTables(pages)[0]![0]!;
     const placedCell = placed.rows[0]!.cells[0]!;
     expect(placedCell.blocks[0]!.offsetPt).toBeCloseTo(1);
     expect(placedCell.clipBounds?.heightPt).toBeCloseTo(20);
     expect(placed.clipBounds?.heightPt).toBeCloseTo(4);
+  });
+
+  it('keeps the trailing border outside the clip as nested rows continue', () => {
+    const pages = clippedExactPages(false, ['x', 'y']);
+    expect(paintedTexts(pages)).toEqual(['x', 'y', 'p']);
   });
 
   it.each([4, 5])('keeps nested rows visible when a %spt outer margin exhausts the band', (cellMarginTop) => {
