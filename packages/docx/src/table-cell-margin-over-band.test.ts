@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { storedZip } from '@silurus/ooxml-core/testing';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { TableLayout } from './layout/types.js';
@@ -12,6 +12,20 @@ import { initSync, parse_docx } from './wasm/docx_parser.js';
 // content band, so the row progressed and nothing bounded its own box: the
 // fragment charged more than the band on every page and layout ended with
 // "Table footnote admission did not converge".
+
+// The over-band policy can be switched off for a comparison layout: a
+// context that keeps an over-band fragment must lay out exactly as it does
+// without the policy.
+const policy = vi.hoisted(() => ({ disabled: false }));
+vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table-compatibility.js')>();
+  return {
+    ...actual,
+    tableFragmentPastBandPt: (...args: Parameters<typeof actual.tableFragmentPastBandPt>) => (
+      policy.disabled ? 0 : actual.tableFragmentPastBandPt(...args)
+    ),
+  };
+});
 
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -33,15 +47,17 @@ const row = (content: string, margins = '') => `<w:tr><w:tc><w:tcPr><w:tcW w:w="
   margins ? `<w:tcMar>${margins}</w:tcMar>` : ''}</w:tcPr>${content}</w:tc></w:tr>`;
 const nested = (rows: number) => `${table(Array.from({ length: rows }, (_, i) => row(para(`N${i + 1}`))).join(''))}<w:p/>`;
 
-function layout(body: string, compatibilityMode?: 15) {
+function layout(body: string, compatibilityMode?: 15, parts: { note?: string; header?: string } = {}) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       <Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>
+      ${parts.header ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/>` : ''}
       ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}<w:sectPr>
+      ${parts.header ? `<w:headerReference w:type="default" r:id="header" xmlns:r="${rel}"/>` : ''}
       <w:pgSz w:w="4000" w:h="2800"/>
       <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
     </w:sectPr></w:body></w:document>`],
@@ -52,7 +68,8 @@ function layout(body: string, compatibilityMode?: 15) {
     ['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">
       <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
       <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
-      <w:footnote w:id="1">${para('NOTE')}</w:footnote></w:footnotes>`],
+      <w:footnote w:id="1">${parts.note ?? para('NOTE')}</w:footnote></w:footnotes>`],
+    ...(parts.header ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${parts.header}</w:hdr>`] as [string, string]] : []),
     ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
     </w:compat></w:settings>`] as [string, string]] : []),
@@ -233,7 +250,7 @@ const gridRow = (rowCells: readonly GridCell[], properties = '') => `<w:tr>${
     <w:tcW w:w="${1000 * (cell.span ?? 1)}" w:type="dxa"/>${cell.span ? `<w:gridSpan w:val="${cell.span}"/>` : ''}${
   cell.merge ? `<w:vMerge w:val="${cell.merge}"/>` : ''}${
   cell.margins ? `<w:tcMar>${cell.margins}</w:tcMar>` : ''}</w:tcPr>${cell.content}</w:tc>`).join('')}</w:tr>`;
-const gridTable = (columns: number, rows: string, styled = false) => `<w:tbl><w:tblPr>${styled ? STYLE : ''}<w:tblW w:w="${1000 * columns}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+const gridTable = (columns: number, rows: string, properties = '') => `<w:tbl><w:tblPr>${properties}<w:tblW w:w="${1000 * columns}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
   <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
   </w:tblPr><w:tblGrid>${'<w:gridCol w:w="1000"/>'.repeat(columns)}</w:tblGrid>${rows}</w:tbl>`;
 const height = (pt: number, rule: 'exact' | 'atLeast') => `<w:trHeight w:val="${pt * 20}" w:hRule="${rule}"/>`;
@@ -265,14 +282,15 @@ it('keeps a vertically merged cell whose margins exactly fill the band unclipped
   for (const fragment of tablesOf(pages).flat()) expect(fragment.clipBounds).toBeUndefined();
 });
 
-it('keeps the page count within the units of the table for any row and cell geometry', () => {
-  // Deterministic pseudo-random three-column tables (mulberry32): one to four
-  // rows of auto, atLeast or exact height, splittable or cantSplit, with
-  // horizontally spanned cells and vertical merge chains in the first
-  // column, cells empty, of paragraphs or of a nested table under top and
-  // bottom margins from 0 to 10000 pt, alone or below a paragraph, in both
-  // modes. Whatever the selection path, no fragment leaves the band.
-  let seed = 0x2605;
+// Deterministic pseudo-random three-column tables (mulberry32): one to four
+// rows of auto, atLeast or exact height, splittable or cantSplit, with
+// horizontally spanned cells and vertical merge chains in the first column,
+// cells empty, of paragraphs or of a nested table under top and bottom
+// margins from 0 to 10000 pt. The rows form one table, or adjacent tables
+// with or without a paragraph between them; `properties` are the table
+// properties of each.
+function generator(start: number) {
+  let seed = start;
   const random = () => {
     seed = (seed + 0x6D2B79F5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -282,7 +300,7 @@ it('keeps the page count within the units of the table for any row and cell geom
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const MARGINS_PT = [0, 0, 0, 5, 45, 95, 99, 100, 101, 150, 1500, 10000];
   const HEIGHTS_PT = [10, 40, 71, 100, 101, 150];
-  for (let sample = 0; sample < 120; sample += 1) {
+  const tables = (properties: string) => {
     let units = 0;
     const content = (): string => {
       const count = 1 + Math.floor(random() * 3);
@@ -313,19 +331,28 @@ it('keeps the page count within the units of the table for any row and cell geom
       return gridRow(rowCells, `${random() < 0.3 ? '<w:cantSplit/>' : ''}${
         rule === 'auto' ? '' : height(pick(HEIGHTS_PT), rule)}`);
     });
-    // The rows form one table, or adjacent tables (of one table style, laid
-    // out as one group, or of none) with or without a paragraph between them.
-    const styled = random() < 0.6;
     const parts: string[] = [];
     let open = '';
     rows.forEach((xml, index) => {
       if (index > 0 && random() < 0.4) {
-        parts.push(gridTable(3, open, styled), pick(['', para('BETWEEN')]));
+        parts.push(gridTable(3, open, properties), pick(['', para('BETWEEN')]));
         open = '';
       }
       open += xml;
     });
-    const body = `${random() < 0.5 ? para('BEFORE') : ''}${parts.join('')}${gridTable(3, open, styled)}${para('AFTER')}`;
+    return { xml: `${parts.join('')}${gridTable(3, open, properties)}`, units, rowCount };
+  };
+  return { random, tables };
+}
+
+it('keeps the page count within the units of the table for any row and cell geometry', () => {
+  // The generated tables alone or below a paragraph, of one table style
+  // (adjacent ones are then laid out as one group) or of none, in both
+  // modes. Whatever the selection path, no fragment leaves the band.
+  const { random, tables } = generator(0x2605);
+  for (let sample = 0; sample < 120; sample += 1) {
+    const { xml, units, rowCount } = tables(random() < 0.6 ? STYLE : '');
+    const body = `${random() < 0.5 ? para('BEFORE') : ''}${xml}${para('AFTER')}`;
     for (const mode of [undefined, 15 as const]) {
       const label = `sample ${sample}, mode ${mode ?? 'pre-15'}`;
       const pages = layout(body, mode);
@@ -346,3 +373,83 @@ it.each([
   expect(pages.length).toBeLessThanOrEqual(3);
   expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });
+
+// A floating table (§17.4.58) 5 pt below its anchor paragraph, whose cell
+// holds an optional framed paragraph, an in-flow table whose cell has
+// `marginPt` of top margin over a nested table, and a closing paragraph.
+const floating = (marginPt: number, framed: boolean) => `${para('ANCHOR')}<w:tbl><w:tblPr>
+  <w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="100"/>
+  <w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${row(`${framed
+    ? '<w:p><w:pPr><w:framePr w:w="3200" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="400" w:y="400"/></w:pPr><w:r><w:t>FRAMED</w:t></w:r></w:p>'
+    : ''}${table(row(nested(1), top(marginPt)))}${para('INNER')}`)}</w:tbl>${para('AFTER')}`;
+const occurrences = (page: ReturnType<typeof layout>[number], text: string) => textOf(page).split(`"${text}"`).length - 1;
+
+// A floating table keeps an over-band fragment
+// (TableFragmentContext.keepsOverBandFragment), and the tables in its cell
+// with it: the row under the margin is selected as it was before the
+// over-band policy, not deferred to a page with more room. The numbers of
+// each page are the occurrences of FRAMED, INNER and AFTER and the count of
+// in-flow tables, as laid out before the policy existed.
+it.each([undefined, 15 as const].flatMap((mode) => [
+  [mode, true, 86, '3/0/0/1 3/3/0/1 0/0/3/0'],
+  [mode, true, 100, '0/0/0/0 3/3/0/1 0/0/3/0'],
+  [mode, true, 150, '0/0/0/0 3/3/0/1 0/0/3/0'],
+  [mode, false, 86, '0/0/0/0 0/3/0/1 0/0/3/0'],
+  [mode, false, 100, '0/0/0/0 0/3/0/1 0/0/3/0'],
+  [mode, false, 150, '0/0/0/0 0/3/0/1 0/0/3/0'],
+] as const))('lays a floating table out as before the policy (mode %s, framed %s, %i pt margin)', (mode, framed, marginPt, expected) => {
+  const pages = layout(floating(marginPt, framed), mode);
+  expect(pages.map((page) => [
+    occurrences(page, 'FRAMED'), occurrences(page, 'INNER'), occurrences(page, 'AFTER'), tablesOf([page])[0]!.length,
+  ].join('/')).join(' ')).toBe(expected);
+  policy.disabled = true;
+  try {
+    expect(JSON.stringify(layout(floating(marginPt, framed), mode))).toBe(JSON.stringify(pages));
+  } finally { policy.disabled = false; }
+});
+
+// The generated tables in each context that keeps an over-band fragment:
+// the layout, or the error it ends with, is the one without the policy.
+const FLOATING = '<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="100"/>';
+const outcome = (run: () => ReturnType<typeof layout>): string => {
+  try { return JSON.stringify(run()); } catch (error) { return String(error); }
+};
+it.each([
+  ['a floating table', [undefined, 15] as const,
+    (xml: (properties: string) => string) => ({ body: `${para('ANCHOR')}${xml(FLOATING)}${para('AFTER')}` })],
+  ['tables in the cell of a floating table', [undefined, 15] as const, (xml: (properties: string) => string) => ({
+    body: `${para('ANCHOR')}${gridTable(3, gridRow([{ content: `${xml('')}<w:p/>`, span: 3 }]), FLOATING)}${para('AFTER')}`,
+  })],
+  ['tables in a footnote', [undefined, 15] as const, (xml: (properties: string) => string) => ({
+    body: '<w:p><w:r><w:t>BEFORE</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>',
+    parts: { note: `${xml('')}${para('NOTE')}` },
+  })],
+  // A header that extends past its margin narrows the body before mode 15:
+  // the trial of such a page start and the whole row it places (through the
+  // empty-interval context) keep an over-band fragment. In mode 15 the body
+  // is an ordinary band, where the policy applies.
+  ['a story-narrowed page start', [undefined] as const, (xml: (properties: string) => string) => ({
+    body: `${xml('')}${para('AFTER')}`, parts: { header: paragraphs(7) },
+  })],
+] as const)('lays out %s as without the over-band policy', (_name, modes, document) => {
+  const { tables } = generator(0x2606);
+  for (let sample = 0; sample < 40; sample += 1) {
+    let rows = 0;
+    const { body, parts } = document((properties) => {
+      const generated = tables(properties);
+      rows = generated.rowCount;
+      return generated.xml;
+    }) as { body: string; parts?: { note?: string; header?: string } };
+    expect(rows).toBeGreaterThan(0);
+    for (const mode of modes) {
+      const label = `sample ${sample}, mode ${mode ?? 'pre-15'}`;
+      const withPolicy = outcome(() => layout(body, mode, parts));
+      policy.disabled = true;
+      let without: string;
+      try { without = outcome(() => layout(body, mode, parts)); } finally { policy.disabled = false; }
+      expect(withPolicy === without, label).toBe(true);
+    }
+  }
+}, 120_000);

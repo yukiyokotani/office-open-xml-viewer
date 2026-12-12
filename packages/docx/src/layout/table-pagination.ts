@@ -35,6 +35,7 @@ import {
   type TablePrefixTracks,
 } from './table.js';
 import {
+  tableFragmentPastBandPt,
   wordClipsOverPageCantSplitRow,
   wordDefersCellOwnedAnchorPastPageBand,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
@@ -2228,8 +2229,11 @@ function partialRow(
   // fresh band while one can give it more room, as a row with no progress
   // does; in a band no fresh page enlarges it is placed, and the one clip of
   // materializeFragment keeps it inside the band.
-  const boxOverBand = context.oversizedCellPolicy !== 'overflow-first-unit'
-    && contentBandPt < -EPSILON_PT;
+  // tableFragmentPastBandPt: not in a context that keeps an over-band
+  // fragment, where the row is selected as before.
+  const boxOverBand = tableFragmentPastBandPt(
+    context.keepsOverBandFragment, context.availableHeightPt - contentBandPt, context.availableHeightPt,
+  ) > EPSILON_PT;
   if (boxOverBand && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   // Whether its units were recovered or not: the flag states the box alone.
   const boxExceedsBand = boxOverBand;
@@ -2495,9 +2499,8 @@ function materializeFragment(
   // trailing whole rows back before accepting it.
   const requestedClip = selected.some((row) => row.clipAtPageEnd === true);
   const pastBandPt = !emptyBand && !requestedClip
-    && context.keepsOverBandFragment === undefined
     && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
-    ? Math.max(0, laidOut.advancePt - context.availableHeightPt) : 0;
+    ? tableFragmentPastBandPt(context.keepsOverBandFragment, laidOut.advancePt, context.availableHeightPt) : 0;
   const clipAtPageEnd = !emptyBand && (requestedClip || pastBandPt > EPSILON_PT);
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)

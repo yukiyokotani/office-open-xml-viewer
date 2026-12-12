@@ -854,6 +854,22 @@ export function wordExactRowVerticalClipBounds(
   });
 }
 
+/** How far a table fragment of `extentPt` runs past a band of `bandPt`
+ * that it may not exceed: 0 in a context that keeps an over-band fragment
+ * (TableFragmentContext.keepsOverBandFragment, which names them).
+ * {@link LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP}. The one statement of that
+ * policy: row selection (table-pagination.ts partialRow, which defers or
+ * places the row) and the clip of the materialized fragment
+ * (materializeFragment) both read it, so they cannot disagree about which
+ * fragments it governs. */
+export function tableFragmentPastBandPt(
+  keepsOverBandFragment: string | undefined,
+  extentPt: number,
+  bandPt: number,
+): number {
+  return keepsOverBandFragment === undefined ? Math.max(0, extentPt - bandPt) : 0;
+}
+
 export function wordClipsOverPageCantSplitRow(input: Readonly<{
   compatibility: 'word' | 'standard';
   availableHeightPt: number;
