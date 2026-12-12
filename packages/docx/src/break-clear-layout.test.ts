@@ -10,8 +10,10 @@ import { layoutDocument } from './document-layout.js';
 import { storeZip } from './conformance/generate.js';
 import { anchoredRectangle } from './test-support/vertical-section-upright.test-support.js';
 
-/** Every line-window query the layout makes: its top and the top it returns. */
-const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number }> = [];
+/** Every line-window query the layout makes: its top, the top it returns,
+ * and its work (`visits`: objects read plus contour spans and events read;
+ * `contourReads`: the latter alone). */
+const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number; contourReads: number }> = [];
 /** `on`: a clearing break's search runs without its cleared edges, so it
  * tests every candidate (the search the refusal cover must never cost
  * more than a constant times). */
@@ -31,7 +33,9 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       const { window, diagnostics } = actual.computePreparedLineFloatWindowWithDiagnostics(...args);
       lineQueries.push({
         topYPt: args[0], resultYPt: window.topY, hinted: args[11] !== undefined,
-        visits: diagnostics.activeFloatVisitCount,
+        // The search's work: objects read, and contour spans and events read.
+        visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount,
+        contourReads: diagnostics.contourReadCount,
       });
       return window;
     },
@@ -79,12 +83,14 @@ interface Placement {
   readonly extra?: string;
   /** The exact line height (pt; default 24). */
   readonly linePt?: number;
+  /** The bottom page margin (pt; default 72). */
+  readonly bottomPt?: number;
 }
 
 function docx(
   clear: string | null,
   { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96, widthPt = 96, extra = '',
-    before = 'A', after = 'B', linePt = 24 }: Placement = {},
+    before = 'A', after = 'B', linePt = 24, bottomPt = 72 }: Placement = {},
 ): Uint8Array {
   const size = widthPt * EMU;
   const height = heightPt * EMU;
@@ -104,7 +110,7 @@ function docx(
     + `<w:body><w:p><w:pPr>${pPr}<w:spacing w:before="0" w:after="0" w:line="${linePt * 20}" w:lineRule="exact"/></w:pPr>`
     + `${picture}${extra}<w:r><w:t>${before}</w:t></w:r><w:r>${brk}<w:t>${after}</w:t></w:r></w:p>`
     + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
-    + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    + `<w:pgMar w:top="1440" w:right="1440" w:bottom="${bottomPt * 20}" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`
     + '</w:sectPr></w:body></w:document>';
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   return storeZip(new Map([
@@ -497,38 +503,66 @@ describe('w:br w:clear above contours its line does not reach', () => {
   // zigzag can matter. The search projects none of them: its reads do not
   // grow with the segments. To 400: every band from 400 meets the zigzags,
   // so the line restarts on the next page, and the search reads at most
-  // twice what the search that tests every candidate reads (the cover is
-  // built only within what the tests have read), plus one contour slab.
+  // twice what the search that tests every candidate reads, in objects and
+  // in contour spans and events (the cover is built only within what the
+  // tests have read).
   const zigzag = (segments: number) => '<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="1"><wp:start x="0" y="0"/>'
     + Array.from({ length: segments + 1 }, (_, index) =>
       `<wp:lineTo x="${index % 2 === 0 ? 16200 : 21600}" y="${Math.round(index * 21600 / segments)}"/>`).join('')
     + '<wp:lineTo x="0" y="21600"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>';
-  const stackedZigzags = (segments: number) => {
-    const picture = (index: number) => '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
-      + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
-      + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${48 * (index + 1) * EMU}</wp:posOffset></wp:positionH>`
-      + `<wp:positionV relativeFrom="page"><wp:posOffset>${620 * EMU}</wp:posOffset></wp:positionV>`
-      + `<wp:extent cx="${40 * EMU}" cy="${64 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
-      + `${zigzag(segments)}<wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
-      + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
-      + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
-      + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${40 * EMU}" cy="${64 * EMU}"/></a:xfrm>`
-      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
-      + '</wp:anchor></w:drawing></w:r>';
-    return Array.from({ length: 8 }, (_, index) => picture(index)).join('');
-  };
-  const restart = (segments: number, heightPt: number, every: boolean) => {
+  const picture = (index: number, wrap: string, leftPt: number, topPt: number, heightPt: number) =>
+    '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+    + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${leftPt * EMU}</wp:posOffset></wp:positionH>`
+    + `<wp:positionV relativeFrom="page"><wp:posOffset>${topPt * EMU}</wp:posOffset></wp:positionV>`
+    + `<wp:extent cx="${40 * EMU}" cy="${heightPt * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + `${wrap}<wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${40 * EMU}" cy="${heightPt * EMU}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:anchor></w:drawing></w:r>';
+  const stackedZigzags = (segments: number) =>
+    Array.from({ length: 8 }, (_, index) => picture(index, zigzag(segments), 48 * (index + 1), 620, 64)).join('');
+  const restart = (segments: number, heightPt: number, every: boolean, bottomPt = 72, extra = stackedZigzags(segments)) => {
     everyCandidate.on = every;
     lineQueries.length = 0;
     try {
-      const placed = layoutPages('all', { widthPt: 10, heightPt, linePt: 240, extra: stackedZigzags(segments) })
-        .flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'paragraph' ? node.lines : []));
-      const line = placed.find((candidate) => candidate.placements.some((piece) => piece.kind === 'text' && piece.text === 'B'));
-      return { yPt: line?.bounds.yPt, visits: lineQueries.filter((query) => query.hinted).reduce((sum, query) => sum + query.visits, 0) };
+      const placed = layoutPages('all', { widthPt: 10, heightPt, linePt: 240, bottomPt, extra })
+        .map((page) => page.layers.body.flatMap((node) => node.kind === 'paragraph' ? node.lines : []));
+      const page = placed.findIndex((lines) => lines.some((candidate) =>
+        candidate.placements.some((piece) => piece.kind === 'text' && piece.text === 'B')));
+      const line = placed[page]?.find((candidate) => candidate.placements.some((piece) => piece.kind === 'text' && piece.text === 'B'));
+      const hinted = lineQueries.filter((query) => query.hinted);
+      return {
+        page,
+        yPt: line?.bounds.yPt,
+        visits: hinted.reduce((sum, query) => sum + query.visits, 0),
+        contourReads: hinted.reduce((sum, query) => sum + query.contourReads, 0),
+      };
     } finally {
       everyCandidate.on = false;
     }
   };
+
+  it('reads no contour that a topAndBottom picture and the body end keep the line from', () => {
+    // The body ends at 313. A topAndBottom picture from 314 to 800 and 64
+    // zigzags from 315 to 379 stand below it: every band the search can
+    // test before the body's end meets the topAndBottom picture, where a
+    // line test ends without reading a contour. The search with a cover
+    // reads none either, and B starts the next page in both.
+    for (const segments of [64, 128, 252]) {
+      const extra = picture(9997, '<wp:wrapTopAndBottom/>', 0, 314, 486)
+        + Array.from({ length: 64 }, (_, index) => picture(index, zigzag(segments), 30 + index % 90, 315, 64)).join('');
+      const covered = restart(segments, 100, false, 479, extra);
+      const every = restart(segments, 100, true, 479, extra);
+      expect([covered.page, covered.yPt], `${segments}`).toEqual([1, 72]);
+      expect([every.page, every.yPt], `${segments}`).toEqual([1, 72]);
+      expect(every.contourReads, `${segments}`).toBe(0);
+      expect(covered.contourReads, `${segments}`).toBe(0);
+      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits);
+    }
+  }, 120_000);
 
   it('projects no contour below the line that fits', () => {
     const runs = [64, 128, 252].map((segments) => {
@@ -536,7 +570,8 @@ describe('w:br w:clear above contours its line does not reach', () => {
       const every = restart(segments, 258, true);
       expect(covered.yPt, `${segments}`).toBeCloseTo(330, 1);
       expect(every.yPt, `${segments}`).toBeCloseTo(330, 1);
-      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits + 8);
+      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits);
+      expect(covered.contourReads, `${segments}`).toBe(0);
       return covered.visits;
     });
     expect(runs[1]).toBe(runs[0]);
@@ -550,8 +585,8 @@ describe('w:br w:clear above contours its line does not reach', () => {
       const every = restart(segments, 328, true);
       expect(covered.yPt, `${segments}`).toBeDefined();
       expect(covered.yPt, `${segments}`).toBe(every.yPt);
-      // One slab of one zigzag projects at most its segments.
-      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits + 2 * (segments + 4));
+      expect(covered.visits, `${segments}`).toBeLessThanOrEqual(2 * every.visits);
+      expect(covered.contourReads, `${segments}`).toBeLessThanOrEqual(2 * every.contourReads);
     }
   }, 120_000);
 });

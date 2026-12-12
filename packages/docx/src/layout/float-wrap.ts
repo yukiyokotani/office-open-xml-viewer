@@ -11,7 +11,9 @@
 import {
   assertValidPolygonCompileInput,
   compilePolygonWrap,
+  contourReadCount,
   polygonBandExactIntervalFunctions,
+  polygonLineTopEventReadBound,
   polygonLineTopEventYPts,
   projectPolygonExactLineIntervals,
   type CompiledPolygonWrap,
@@ -1235,16 +1237,21 @@ interface ObjectTopPiece {
  *   by itself, §20.4.2.19 one interval between the extremes, one wrap side
  *   to the band edge). A step projects the contour on one band, as one
  *   line window does; nothing of the contour is read before its first
- *   step, which starts at the slab holding `fromY`.
+ *   step.
  */
 interface ObjectPieceStream {
-  /** Where the next step's pieces start; null when none is left. */
+  /** Where the next step's pieces start; null when none is left. Before a
+   * contour's first step, where its first piece can start. */
   next: TopKey | null;
-  /** An upper bound of the next step's cost. */
-  readonly costBound: number;
-  /** The next step: its pieces and what reading them cost (one per
-   * rectangle or event, one per contour span of a slab). */
-  take(): { pieces: readonly ObjectTopPiece[]; cost: number };
+  /** An upper bound of what the next step reads: its own unit and the
+   * contour spans and events it reads (`contourReadCount`). */
+  costBound(): number;
+  /** The next step's pieces. It reads one unit besides the contour spans
+   * and events `contourReadCount` counts. */
+  take(): readonly ObjectTopPiece[];
+  /** Leave out the steps all of whose tops are below `y`, without reading
+   * them. Whether `next` changed. */
+  advance(y: number): boolean;
 }
 
 function objectPieceStream(
@@ -1277,7 +1284,7 @@ function objectPieceStream(
     const extent: TopInterval = { ...lower, hi: rect.yBottom, hiClosed: false };
     const stream: ObjectPieceStream = {
       next: [extent.lo, extent.loClosed ? 0 : 1],
-      costBound: 1,
+      costBound: () => 1,
       take: () => {
         stream.next = null;
         const intervals = constant(floatBlockedIntervals(
@@ -1287,7 +1294,12 @@ function objectPieceStream(
           : exempt === undefined || Number.isNaN(exempt)
             ? [extent]
             : topsOutside(extent, intersectTopLists([extent], [{ lo: exempt, loClosed: true, hi: exempt, hiClosed: true }]));
-        return { pieces: domains.map((domain) => ({ domain, intervals })), cost: 1 };
+        return domains.map((domain) => ({ domain, intervals }));
+      },
+      advance: (y) => {
+        if (stream.next === null || !(rect.yBottom <= y)) return false;
+        stream.next = null;
+        return true;
       },
     };
     return stream;
@@ -1297,9 +1309,29 @@ function objectPieceStream(
   let events: number[] | null = null;
   // Step 2i is the event i, step 2i + 1 the open slab above it.
   let step = 0;
+  // No top below it is asked for.
+  let from = fromY;
+  const settle = (): void => {
+    stream.next = step >= 2 * events!.length - 1 ? null : [events![step >>> 1]!, (step & 1) as 0 | 1];
+  };
+  /** Move on to the step holding `y`: the event at it, or the slab it lies in. */
+  const seek = (y: number): void => {
+    let low = 0;
+    let high = events!.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (events![middle]! <= y) low = middle + 1;
+      else high = middle;
+    }
+    if (low === 0) return;
+    step = Math.max(step, events![low - 1] === y ? 2 * (low - 1) : 2 * (low - 1) + 1);
+  };
+  const spans = polygon.contourSpans.length;
   const stream: ObjectPieceStream = {
     next: [strict.lo, 0],
-    costBound: polygon.contourSpans.length + 1,
+    // The first step also lists the contour's events; every step projects
+    // at most all its spans.
+    costBound: () => 1 + spans + (events === null ? polygonLineTopEventReadBound(polygon) : 0),
     take: () => {
       if (events === null) {
         events = [...new Set([
@@ -1309,60 +1341,57 @@ function objectPieceStream(
           ...polygonLineTopEventYPts(polygon, probeH),
         ])].filter((y) => Number.isFinite(y) && y >= strict.lo && y <= rect.yBottom)
           .sort((left, right) => left - right);
-        // The last event at or below `fromY`: no earlier top is asked for.
-        let low = 0;
-        let high = events.length;
-        while (low < high) {
-          const middle = (low + high) >>> 1;
-          if (events[middle]! <= fromY) low = middle + 1;
-          else high = middle;
-        }
-        step = 2 * Math.max(0, low - 1);
+        seek(from);
       }
       const index = step >>> 1;
       const slab = (step & 1) === 1;
       step += 1;
-      const following = step >>> 1;
-      stream.next = following >= events.length || ((step & 1) === 1 && following + 1 >= events.length)
-        ? null : [events[following]!, (step & 1) as 0 | 1];
-      if (index >= events.length) return { pieces: [], cost: 0 };
+      settle();
+      if (index >= events.length) return [];
       if (!slab) {
         const y = events[index]!;
         const exactTop = unreducedExactFromNumber(y);
         const gaps = objectIntervalsAtTop(
           float, y, exactTop, addUnreducedExact(exactTop, unreducedExactFromNumber(probeH)),
           probeH, paraXLeft, paraXRight, reference, ownExtent);
-        return {
-          pieces: gaps.length === 0 ? []
-            : [{ domain: { lo: y, loClosed: true, hi: y, hiClosed: true }, intervals: constant(gaps) }],
-          cost: 1,
-        };
+        return gaps.length === 0 ? []
+          : [{ domain: { lo: y, loClosed: true, hi: y, hiClosed: true }, intervals: constant(gaps) }];
       }
+      if (index + 1 >= events.length) return [];
       const domain: TopInterval = { lo: events[index]!, loClosed: false, hi: events[index + 1]!, hiClosed: false };
       const midpoint = exactBinary64Midpoint(domain.lo, domain.hi);
-      if (!(midpoint > domain.lo && midpoint < domain.hi)) return { pieces: [], cost: 0 };
+      if (!(midpoint > domain.lo && midpoint < domain.hi)) return [];
       const functions = polygonBandExactIntervalFunctions(polygon, probeH, domain.lo, domain.hi);
-      const cost = Math.max(1, functions.length);
-      if (functions.length === 0) return { pieces: [], cost };
+      if (functions.length === 0) return [];
       const lefts = functions.map(({ left }) => left);
       const rights = functions.map(({ right }) => right);
-      return {
-        cost,
-        pieces: [{
-          domain,
-          intervals: side === 'left'
-            ? [{ lefts, rights: [constantAffine(unreducedExactFromNumber(paraXRight))],
-                leftLeastGapPt: leastGapPt, rightLeastGapPt: 0 }]
-            : side === 'right'
-              ? [{ lefts: [constantAffine(unreducedExactFromNumber(paraXLeft))], rights,
-                  leftLeastGapPt: 0, rightLeastGapPt: leastGapPt }]
-              : polygon.kind === 'tight'
-                ? [{ lefts, rights, leftLeastGapPt: leastGapPt, rightLeastGapPt: leastGapPt }]
-                : functions.map(({ left, right }) => ({
-                    lefts: [left], rights: [right], leftLeastGapPt: leastGapPt, rightLeastGapPt: leastGapPt,
-                  })),
-        }],
-      };
+      return [{
+        domain,
+        intervals: side === 'left'
+          ? [{ lefts, rights: [constantAffine(unreducedExactFromNumber(paraXRight))],
+              leftLeastGapPt: leastGapPt, rightLeastGapPt: 0 }]
+          : side === 'right'
+            ? [{ lefts: [constantAffine(unreducedExactFromNumber(paraXLeft))], rights,
+                leftLeastGapPt: 0, rightLeastGapPt: leastGapPt }]
+            : polygon.kind === 'tight'
+              ? [{ lefts, rights, leftLeastGapPt: leastGapPt, rightLeastGapPt: leastGapPt }]
+              : functions.map(({ left, right }) => ({
+                  lefts: [left], rights: [right], leftLeastGapPt: leastGapPt, rightLeastGapPt: leastGapPt,
+                })),
+      }];
+    },
+    advance: (y) => {
+      if (stream.next === null) return false;
+      if (rect.yBottom < y) {
+        stream.next = null;
+        return true;
+      }
+      from = Math.max(from, y);
+      if (events === null) return false;
+      const before = step;
+      seek(y);
+      settle();
+      return step !== before;
     },
   };
   return stream;
@@ -1565,25 +1594,29 @@ interface ClearRefusalCover {
  * The intervals hold exactly the binary64 tops at which the stated exact
  * inequalities hold: nothing is sampled and no margin is added.
  *
- * Nothing is read ahead of the search. The objects' pieces are taken in
- * top order, and only
+ * Nothing is read ahead of the search, and all the cover does is counted
+ * in the unit the search's own tests are counted in (`work`: one per
+ * object a test reads, per piece or boundary the cover handles, and per
+ * contour span or event either reads, `contourReadCount`). The objects'
+ * pieces are taken in top order, the rectangles' (one unit each) before
+ * the contours', and only
  *   - those starting at or below a top the search asks about (its cursor,
- *     its next candidate, the end of the refused stretch it stands in):
- *     tops whose bands the search without a cover reads too; and
- *   - beyond them, at most as many again as were taken before, so that a
- *     stretch refused piece after piece takes O(log N) rounds,
- * and each only while the cover's whole cost so far (`charge`, in the
- * unit of `activeFloatVisitCount`: one per object or contour span read,
- * one per boundary an envelope is rebuilt from) is below `spent()`, the
- * reads the search's own tests have made. A piece read ahead must fit
- * that budget by its cost bound; one the search asks about may exceed it
- * by its own cost, the cost of the line window the search would compute
- * on the same band. So a search with a cover reads at most twice what its
- * tests read (plus that one piece), and its tests are a subset of those
- * of the search without one: a contour below the line that fits is never
- * projected. A least-width refusal is known only at the tops all of whose
- * pieces were taken. Null when an extent is not finite (the search then
- * tests every top).
+ *     its next candidate, the end of the refused stretch it stands in),
+ *     never past `toY`, where the search stops; and
+ *   - where a least width is to be measured, as many again as were taken
+ *     before, so that a stretch refused piece after piece takes O(log N)
+ *     rounds,
+ * and each step only when the cover's whole work so far and an upper
+ * bound of the step's (`ObjectPieceStream.costBound`) fit in what the
+ * search's tests have done. A contour all of whose remaining tops are
+ * already refused (by a topAndBottom object, a rectangle, the pieces
+ * taken) or behind the search is left out unread
+ * (`ObjectPieceStream.advance`). So the cover never does more than the
+ * tests have done, the tests are a subset of those of the search without
+ * a cover, and a search with one does at most twice the work of the
+ * search without. A least-width refusal is known only at the tops all of
+ * whose pieces were taken. Null when an extent is not finite (the search
+ * then tests every top).
  */
 function clearRefusalCover(
   scope: PreparedFloatWrap,
@@ -1595,44 +1628,41 @@ function clearRefusalCover(
   reference: LineFloatReference,
   span: Readonly<{ left: ExactRational; right: ExactRational }>,
   fromY: number,
+  toY: number,
   leastGaps: boolean,
-  spent: () => number,
-  charge: (cost: number) => void,
+  work: () => number,
+  charge: (units: number) => void,
 ): ClearRefusalCover | null {
   if (!Number.isFinite(probeH)) return null;
   const exactLeft = unreducedExactFromNumber(paraXLeft);
   const exactRight = unreducedExactFromNumber(paraXRight);
-  // The objects' piece streams as a heap on where their next piece starts.
+  // The objects' piece streams as heaps on where their next piece starts.
   type Pending = { stream: ObjectPieceStream; role: 'column' | 'band' | 'outside' };
-  const heap: Pending[] = [];
   const before = (one: Pending, other: Pending): boolean => compareTopKeys(one.stream.next!, other.stream.next!) < 0;
-  const push = (entry: Pending): void => {
-    let index = heap.push(entry) - 1;
-    while (index > 0) {
-      const parent = (index - 1) >>> 1;
-      if (!before(heap[index]!, heap[parent]!)) break;
-      [heap[index], heap[parent]] = [heap[parent]!, heap[index]!];
-      index = parent;
-    }
-  };
-  const pop = (): Pending => {
-    const first = heap[0]!;
-    const last = heap.pop()!;
-    if (heap.length > 0) {
-      heap[0] = last;
-      let index = 0;
-      for (;;) {
-        let least = index;
-        for (const child of [2 * index + 1, 2 * index + 2]) {
-          if (child < heap.length && before(heap[child]!, heap[least]!)) least = child;
-        }
-        if (least === index) break;
-        [heap[index], heap[least]] = [heap[least]!, heap[index]!];
-        index = least;
+  const sink = (heap: Pending[], from: number): void => {
+    let index = from;
+    for (;;) {
+      let least = index;
+      for (const child of [2 * index + 1, 2 * index + 2]) {
+        if (child < heap.length && before(heap[child]!, heap[least]!)) least = child;
       }
+      if (least === index) return;
+      [heap[index], heap[least]] = [heap[least]!, heap[index]!];
+      index = least;
     }
-    return first;
   };
+  /** Put the first entry back where its `next` belongs, or drop it. */
+  const settleFirst = (heap: Pending[]): void => {
+    if (heap[0]!.stream.next === null) {
+      const last = heap.pop()!;
+      if (heap.length === 0) return;
+      heap[0] = last;
+    }
+    sink(heap, 0);
+  };
+  // Rectangles (one unit each) and contours.
+  const flat: Pending[] = [];
+  const contours: Pending[] = [];
   for (const float of scope.floats) {
     const { rect } = float;
     if (!Number.isFinite(rect.yTop) || !Number.isFinite(rect.yBottom)) return null;
@@ -1642,25 +1672,33 @@ function clearRefusalCover(
       const domain: TopInterval = { ...lower, hi: rect.yBottom, hiClosed: false };
       const stream: ObjectPieceStream = {
         next: [domain.lo, domain.loClosed ? 0 : 1],
-        costBound: 1,
+        costBound: () => 1,
         take: () => {
           stream.next = null;
-          return { pieces: [{ domain, intervals: [] }], cost: 1 };
+          return [{ domain, intervals: [] }];
         },
+        advance: () => false,
       };
-      push({ stream, role: 'column' });
+      flat.push({ stream, role: 'column' });
       continue;
     }
     const role = lineObjectRole(scope, rect, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt);
     if (role === null || (role === 'outside' && !leastGaps)) continue;
     const stream = objectPieceStream(float, probeH, paraXLeft, paraXRight, reference, role === 'outside', fromY);
-    if (stream !== null) push({ stream, role });
+    if (stream !== null) (float.polygon ? contours : flat).push({ stream, role });
   }
-  // Tops refused whatever else stands on the band, and those refused by a
-  // least width (known only below the first piece not taken yet).
+  for (const heap of [flat, contours]) {
+    for (let index = (heap.length >>> 1) - 1; index >= 0; index -= 1) sink(heap, index);
+  }
+  // Tops refused whatever else stands on the band (`refused`, merged up to
+  // its first `settled` entries), and those refused by a least width
+  // (known only below the first piece not taken yet).
   let refused: TopInterval[] = [];
+  let settled = 0;
   let narrow: TopInterval[] = [];
   let merged: TopInterval[] = [];
+  // Whether pieces were taken or least widths computed since `merged` was made.
+  let unmerged = false;
   // Boundaries on the left of the cleared gap (greatest wins) and, negated,
   // on its right (least wins).
   let leftBounds: GapBoundPiece[] = [];
@@ -1683,16 +1721,24 @@ function clearRefusalCover(
       for (const domain of domains) pieces.push({ ...domain, source });
     }
   };
+  // The cover's own work so far, and the pieces it took.
   let cost = 0;
   let taken = 0;
-  const take = (): void => {
-    const entry = pop();
-    const step = entry.stream.take();
-    cost += step.cost;
-    charge(step.cost);
+  /** What the search's tests have done. */
+  const spent = (): number => work() - cost;
+  /** Do `action`, counting `units` and the contour reads it makes. */
+  const working = (units: number, action: () => void): void => {
+    const start = work();
+    charge(units);
+    action();
+    cost += work() - start;
+  };
+  const take = (heap: Pending[]): void => working(1, () => {
+    const entry = heap[0]!;
+    const pieces = entry.stream.take();
     taken += 1;
-    if (entry.stream.next !== null) push(entry);
-    for (const { domain, intervals } of step.pieces) {
+    settleFirst(heap);
+    for (const { domain, intervals } of pieces) {
       if (entry.role === 'column') {
         refused.push(domain);
         continue;
@@ -1722,7 +1768,37 @@ function clearRefusalCover(
           interval.lefts, interval.leftLeastGapPt, 1, true);
       }
     }
+  });
+  // The last of `intervals` (disjoint, in top order) starting at or below `y`.
+  const startingAtOrBelow = (
+    intervals: readonly TopInterval[], y: number, length = intervals.length,
+  ): TopInterval | null => {
+    let low = 0;
+    let high = length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (intervals[middle]!.lo <= y) low = middle + 1;
+      else high = middle;
+    }
+    return low > 0 ? intervals[low - 1]! : null;
   };
+  const holds = (interval: TopInterval | null, y: number): boolean => interval !== null
+    && (y > interval.lo || interval.loClosed) && (y < interval.hi || (interval.hiClosed && y === interval.hi));
+  // No top below it is asked about again.
+  let floor = fromY;
+  const live = (interval: TopInterval): boolean => interval.hi >= floor;
+  /** Merge the refused tops, one unit per interval, when that fits. */
+  const settle = (): boolean => {
+    if (settled === refused.length) return true;
+    if (!(cost + refused.length <= spent())) return false;
+    working(refused.length, () => {
+      refused = mergeTopIntervals(refused.filter(live));
+      settled = refused.length;
+    });
+    return true;
+  };
+  const first = (): Pending | null => flat.length === 0 ? contours[0] ?? null
+    : contours.length === 0 || !before(contours[0]!, flat[0]!) ? flat[0]! : contours[0]!;
   // Below this position every piece was taken when the least-width
   // refusals were last computed: they are known there and nowhere else.
   let knownBelow: TopKey = [Number.NEGATIVE_INFINITY, 0];
@@ -1731,85 +1807,98 @@ function clearRefusalCover(
   // after piece is computed O(log N) times, each time from all its live
   // boundaries.
   let goal = 0;
-  /** Take the pieces starting at or below `need`, within the budget.
-   * Where the least-width refusals do not reach `need`, read ahead up to
-   * `goal` pieces and compute them again, when the budget covers both (a
-   * piece read ahead by its cost bound, the envelopes by one per live
-   * boundary). `floor`: no top below it is asked about again. Whether
-   * anything changed. */
-  const extend = (need: number, floor: number): boolean => {
-    const due = (): boolean => heap.length > 0 && compareTopKeys(heap[0]!.stream.next!, [need, 1]) <= 0;
-    const live = (interval: TopInterval): boolean => interval.hi >= floor;
+  /** Take the pieces starting at or below `need`, within what the tests
+   * have done. Where the least-width refusals do not reach `need`, read
+   * ahead up to `goal` pieces and compute them again, when that fits too
+   * (the envelopes: one unit per live boundary). Whether anything changed. */
+  const extend = (asked: number): boolean => {
+    const need = Math.min(asked, toY);
+    const due = (heap: Pending[], to: number): boolean =>
+      heap.length > 0 && compareTopKeys(heap[0]!.stream.next!, [to, 1]) <= 0;
+    const affordable = (heap: Pending[]): boolean => cost + heap[0]!.stream.costBound() <= spent();
+    const start = taken;
+    while (due(flat, need) && affordable(flat)) take(flat);
+    settle();
+    while (due(contours, need)) {
+      const { stream } = contours[0]!;
+      // The contour matters from the search's cursor, and where those tops
+      // are refused already, from the end of that stretch.
+      const from = Math.max(floor, stream.next![0]);
+      const stretch = startingAtOrBelow(refused, from, settled);
+      if (stream.advance(holds(stretch, from) ? stretch!.hi : from)) {
+        settleFirst(contours);
+        continue;
+      }
+      if (!affordable(contours)) break;
+      take(contours);
+    }
     const bounds = (): number => leftBounds.length + rightBounds.length;
-    const before = taken;
-    while (due() && cost < spent()) take();
-    const stale = leastGaps && !due() && compareTopKeys([need, 1], knownBelow) >= 0;
-    if (taken === before && !stale) return false;
+    const pending = (): boolean => due(flat, need) || due(contours, need);
+    const stale = leastGaps && !pending() && compareTopKeys([need, 1], knownBelow) >= 0;
     if (stale) {
       leftBounds = leftBounds.filter(live);
       rightBounds = rightBounds.filter(live);
-      while (taken < goal && heap.length > 0
-        && cost + bounds() + 3 * heap[0]!.stream.costBound < spent()) take();
+      for (;;) {
+        if (taken >= goal) break;
+        const heap = flat.length > 0 && first() === flat[0] ? flat : contours;
+        if (heap.length === 0 || !(heap[0]!.stream.next![0] <= toY)
+          || !(cost + bounds() + 3 * heap[0]!.stream.costBound() <= spent())) break;
+        take(heap);
+      }
     }
-    if (taken > before) refused = mergeTopIntervals(refused.filter(live));
     let rebuilt = false;
-    if (stale && (taken >= goal || heap.length === 0) && cost + bounds() <= spent()) {
+    const ahead = first();
+    if (stale && (taken >= goal || ahead === null || !(ahead.stream.next![0] <= toY))
+      && cost + 2 * bounds() + 2 <= spent()) {
       rebuilt = true;
       goal = 2 * taken;
-      cost += bounds();
-      charge(bounds());
-      knownBelow = heap.length === 0 ? [Number.POSITIVE_INFINITY, 1] : heap[0]!.stream.next!;
+      knownBelow = ahead === null ? [Number.POSITIVE_INFINITY, 1] : ahead.stream.next!;
       const known: TopInterval = {
         lo: Number.NEGATIVE_INFINITY, loClosed: false, hi: knownBelow[0], hiClosed: knownBelow[1] === 1,
       };
-      narrow = [];
-      sweepTopIntervals(
-        gapBoundEnvelope([columnLeft, ...leftBounds]), gapBoundEnvelope([columnRight, ...rightBounds]),
-        (domain, left, right) => {
-          if (left === null || right === null) return;
-          const leastGapPt = Math.max(left.source.leastGapPt, right.source.leastGapPt);
-          if (!(leastGapPt > 0) || !Number.isFinite(leastGapPt)) return;
-          // The gap's width: its right boundary less its left one.
-          const tops = affineSideTops(
-            subtractAffine(negateAffine(right.source.fn), left.source.fn),
-            unreducedExactFromNumber(leastGapPt), true, domain);
-          const kept = tops && intersectTopIntervals(tops, known);
-          if (kept) narrow.push(kept);
-        });
+      working(bounds(), () => {
+        narrow = [];
+        sweepTopIntervals(
+          gapBoundEnvelope([columnLeft, ...leftBounds]), gapBoundEnvelope([columnRight, ...rightBounds]),
+          (domain, left, right) => {
+            if (left === null || right === null) return;
+            const leastGapPt = Math.max(left.source.leastGapPt, right.source.leastGapPt);
+            if (!(leastGapPt > 0) || !Number.isFinite(leastGapPt)) return;
+            // The gap's width: its right boundary less its left one.
+            const tops = affineSideTops(
+              subtractAffine(negateAffine(right.source.fn), left.source.fn),
+              unreducedExactFromNumber(leastGapPt), true, domain);
+            const kept = tops && intersectTopIntervals(tops, known);
+            if (kept) narrow.push(kept);
+          });
+      });
     }
-    if (taken === before && !rebuilt) return false;
-    merged = mergeTopIntervals([...refused, ...narrow.filter(live)]);
+    settle();
+    if (taken > start || rebuilt) unmerged = true;
+    // The tops known to be refused, when all that was taken is merged.
+    if (!unmerged || settled !== refused.length || !(cost + refused.length + narrow.length <= spent())) return false;
+    working(refused.length + narrow.length, () => {
+      narrow = narrow.filter(live);
+      merged = mergeTopIntervals([...refused, ...narrow]);
+    });
+    unmerged = false;
     return true;
   };
-  // The last interval starting at or below `y` (their starts are distinct).
-  const startingAtOrBelow = (y: number): TopInterval | null => {
-    let low = 0;
-    let high = merged.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (merged[middle]!.lo <= y) low = middle + 1;
-      else high = middle;
-    }
-    return low > 0 ? merged[low - 1]! : null;
-  };
-  const stretch = (y: number): number => {
-    const interval = startingAtOrBelow(y);
+  const stretchEnd = (y: number): number => {
+    const interval = startingAtOrBelow(merged, y);
     return interval !== null && interval.hi > y ? interval.hi : y;
   };
-  let floor = fromY;
   return {
     refuses: (y) => {
-      extend(y, floor);
-      const interval = startingAtOrBelow(y);
-      return interval !== null && (y > interval.lo || interval.loClosed)
-        && (y < interval.hi || (interval.hiClosed && y === interval.hi));
+      extend(y);
+      return holds(startingAtOrBelow(merged, y), y);
     },
     until: (y) => {
       floor = y;
-      extend(y, floor);
-      let end = stretch(y);
+      extend(y);
+      let end = stretchEnd(y);
       // The pieces starting within the stretch may carry it on.
-      while (end > y && extend(end, floor)) end = stretch(y);
+      while (end > y && end < toY && extend(end)) end = stretchEnd(y);
       return end;
     },
   };
@@ -2065,10 +2154,13 @@ export interface LineFloatSweepDiagnostics {
   readonly evaluatedYCount: number;
   /** Objects read by a hinted (clearing break) search: those handed to its
    *  per-candidate scans (the active sets of `activeFloats`) and, with
-   *  cleared edges, what `clearRefusalCover` reads and rebuilds, which
-   *  never exceeds the scans' own reads by more than one contour slab.
+   *  cleared edges, the pieces and boundaries `clearRefusalCover` handles.
    *  Zero for an ordinary query, which reads the whole preparation. */
   readonly activeFloatVisitCount: number;
+  /** Contour spans and events the query read (`contourReadCount`), its
+   *  cover's included: with `activeFloatVisitCount`, the work a hinted
+   *  search does. */
+  readonly contourReadCount: number;
 }
 
 interface MutableLineFloatSweepDiagnostics {
@@ -2081,6 +2173,7 @@ interface MutableLineFloatSweepDiagnostics {
   localRootEventCount: number;
   evaluatedYCount: number;
   activeFloatVisitCount: number;
+  contourReadCount: number;
 }
 
 function emptyLineFloatSweepDiagnostics(): MutableLineFloatSweepDiagnostics {
@@ -2094,6 +2187,7 @@ function emptyLineFloatSweepDiagnostics(): MutableLineFloatSweepDiagnostics {
     localRootEventCount: 0,
     evaluatedYCount: 0,
     activeFloatVisitCount: 0,
+    contourReadCount: 0,
   };
 }
 
@@ -2852,12 +2946,12 @@ function computePreparedLineFloatWindowCore(
   // and the moves, plus one ordinary test (`evaluate`, which reads the
   // objects whose block extent meets the band) per top the cover does not
   // refuse, plus the cover, which is built as the walk goes and only
-  // within what those tests have read (`clearRefusalCover`): the search
-  // tests a subset of the tops of the search without cleared edges and
-  // reads at most twice what its own tests read, so a contour its line
-  // never reaches costs it nothing. Once built that far, the cover holds
-  // every top at which an interval
-  // overlaps the required span or the gap at the cleared edge is narrower
+  // within the work those tests have done (`clearRefusalCover`): the
+  // search tests a subset of the tops of the search without cleared edges
+  // and does at most twice the work of its own tests, in objects and in
+  // contour spans read, so a contour its line never reaches, or one its
+  // tests never read, costs it nothing. Once built that far, the cover
+  // holds every top at which an interval overlaps the required span or the gap at the cleared edge is narrower
   // than a least width (FloatRect.leastBoundedGapPt) its bounding objects
   // ask for, so such a top restarts the text unless one of these refuses
   // it: a caller's admission beyond the cleared edges, a square
@@ -2872,14 +2966,16 @@ function computePreparedLineFloatWindowCore(
     : pitch === null
       ? { lowestMetBottom: () => null, holdsAbove: () => false, onsetAfter: () => Number.POSITIVE_INFINITY }
       : lineSteppingIndex(scope, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
-  let coverCost = 0;
+  // The search's work: the objects its tests and its cover read, and the
+  // contour spans and events they read.
+  const contourReadsBefore = contourReadCount();
   const refusals = span === null || stepping === null ? null : clearRefusalCover(
     scope, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference, span, topY,
+    stop ?? Number.POSITIVE_INFINITY,
     hasLeastBoundedGap(scope) && polygonRequiredWidth === squareRequiredWidth,
-    () => counters.activeFloatVisitCount - coverCost,
-    (cost) => {
-      coverCost += cost;
-      counters.activeFloatVisitCount += cost;
+    () => counters.activeFloatVisitCount + (contourReadCount() - contourReadsBefore),
+    (units) => {
+      counters.activeFloatVisitCount += units;
     });
   // The first structural event of the whole preparation above `y`, or null.
   const wholeEventAfter = (y: number): number | null => {
@@ -3033,10 +3129,12 @@ export function computePreparedLineFloatWindowWithDiagnostics(
   diagnostics: LineFloatSweepDiagnostics;
 }> {
   const diagnostics = emptyLineFloatSweepDiagnostics();
+  const contourReadsBefore = contourReadCount();
   const window = computePreparedLineFloatWindowCore(
     topY, polygonRequiredWidth, probeH, paraX, maxWidth, prepared,
     columnXLeftPt, columnXRightPt, reference, squareRequiredWidth, diagnostics, admitsWindow, hints,
   );
+  diagnostics.contourReadCount = contourReadCount() - contourReadsBefore;
   return Object.freeze({ window, diagnostics: Object.freeze({ ...diagnostics }) });
 }
 

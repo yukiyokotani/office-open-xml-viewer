@@ -410,6 +410,27 @@ function buildExactContourSpanIndex(
       || compareExactRational(left.yBottom, right.yBottom)));
 }
 
+// Contour spans and structural events read by the queries of this module
+// since it was loaded: the unit of contour work a search reads its own
+// cost in (`contourReadCount`).
+let contourReads = 0;
+
+/** How many contour spans (one per span a band projection reads) and
+ * structural events (one per event a line-top event list is made from)
+ * the queries of this module have read so far. A search takes the
+ * difference between two readings as the contour work done between them. */
+export function contourReadCount(): number {
+  return contourReads;
+}
+
+/** An upper bound of what reading a contour's line-top events
+ * (`polygonLineTopEventYPts`) adds to `contourReadCount`. */
+export function polygonLineTopEventReadBound(polygon: CompiledPolygonWrap): number {
+  const exact = exactCompiledPolygons.get(polygon);
+  if (!exact) throw new Error('Compiled polygon omitted its exact geometry authority');
+  return exact.eventYs.length;
+}
+
 function queryExactContourSpans(
   node: ExactContourSpanIndex | null,
   queryTop: ExactRational,
@@ -893,6 +914,7 @@ function projectPolygonLatticeIntervals(
   const projected: ExactInterval[] = [];
   const spans: ExactContourSpan[] = [];
   queryExactContourSpans(exact.spanIndex, queryTop, queryBottom, spans);
+  contourReads += spans.length;
   for (const span of spans) {
     const slabTop = compareExactRational(queryTop, span.yTop) >= 0
       ? queryTop
@@ -1026,6 +1048,7 @@ export function polygonLineTopEventYPts(
   if (!exact) throw new Error('Compiled polygon omitted its exact geometry authority');
   const probeHeight = exactLatticeValue(probeHeightPt, exact.scaleExponent);
   const events = new Set<number>();
+  contourReads += exact.eventYs.length;
   for (const eventY of exact.eventYs) {
     events.add(exactLatticeToNumberUp(
       addUnreducedExactRational(eventY, exact.padBottom),
@@ -1086,6 +1109,7 @@ export function polygonBandExactIntervalFunctions(
     queryBottomAtMidpoint,
     spans,
   );
+  contourReads += spans.length;
   for (const span of spans) {
     const overlapTop =
       compareExactRational(queryTopAtMidpoint, span.yTop) >= 0

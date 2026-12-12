@@ -46,6 +46,11 @@ function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false, firstIndent = 
 }
 const placed = (lines: ReturnType<typeof lay>) => lines.map((line) => [line.topY, line.xOffset]);
 
+/** The work of a hinted search: the objects it read, and the contour spans
+ * and events it read (its tests and its refusal cover alike). */
+const workOf = (diagnostics: { activeFloatVisitCount: number; contourReadCount: number }): number =>
+  diagnostics.activeFloatVisitCount + diagnostics.contourReadCount;
+
 describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
   it('all restarts on the next line no object interrupts', () => {
     const lines = lay([token('AAAA'), br('all'), token('BBBB')], [float(0, 40)]);
@@ -241,7 +246,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         (candidate) => candidate.xOffset === 0 && candidate.maxWidth === 200, { edgeXPts: [0, 200] },
       );
       expect(window).toEqual({ topY: 5 * count, xOffset: 0, maxWidth: 200 });
-      return diagnostics.activeFloatVisitCount;
+      return workOf(diagnostics);
     });
     expect(visits[0]!).toBeLessThanOrEqual(160 * 20);
     expect(visits[1]! / visits[0]!).toBeLessThan(2.2);
@@ -297,7 +302,9 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       // A hinted search schedules only the events of objects its band can
       // meet (`bandScopedPreparation`): never more than the ordinary one.
       expect(hinted.diagnostics.structuralEventCount).toBeLessThanOrEqual(ordinary.diagnostics.structuralEventCount);
-      expect({ ...hinted.diagnostics, activeFloatVisitCount: 0, structuralEventCount: 0 })
+      expect(hinted.diagnostics.contourReadCount).toBeLessThanOrEqual(ordinary.diagnostics.contourReadCount);
+      expect({ ...hinted.diagnostics, activeFloatVisitCount: 0, structuralEventCount: 0,
+        contourReadCount: ordinary.diagnostics.contourReadCount })
         .toEqual({ ...ordinary.diagnostics, structuralEventCount: 0 });
     }
     const [example] = cases;
@@ -443,7 +450,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
                 edge: float(0, 5, 0, 8 * count) };
               const floats = withContour(
                 cover === 'none' ? stack(pattern, count, place) : [long[cover], ...stack(pattern, count, place)], kind);
-              return [search(floats, clear, false, true).result.diagnostics.activeFloatVisitCount, floats.length] as const;
+              return [workOf(search(floats, clear, false, true).result.diagnostics), floats.length] as const;
             });
             // A bound in the objects themselves (a ratio between sizes
             // would also move with where each random stack lets the line in).
@@ -538,13 +545,15 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // What the search reads beyond its own tests, it reads for its refusal
     // cover (`clearRefusalCover`), built only within what those tests have
     // read, and the tests are among those of the search that tests every
-    // candidate. So on any input, with n objects and E contour vertices:
-    //   reads(with cover) <= 2 reads(every candidate) + one contour slab,
+    // candidate. Reads are objects read plus contour spans and events read
+    // (`workOf`), by the tests and the cover alike. So on any input, with n
+    // objects and E contour vertices:
+    //   reads(with cover) <= 2 reads(every candidate),
     //   reads(with cover) <= reads(every candidate) + c (n + E) log (n + E).
     const expectCoverPaysForItself = (floats: readonly FloatRect[], covered: number, every: number, label: string) => {
       const vertices = floats.reduce((sum, { wrapPolygon }) => sum + (wrapPolygon?.length ?? 0), 0);
       const size = floats.length + vertices;
-      expect(covered, label).toBeLessThanOrEqual(2 * every + 16);
+      expect(covered, label).toBeLessThanOrEqual(2 * every);
       expect(covered, label).toBeLessThanOrEqual(every + 4 * size * Math.log2(size + 2));
     };
 
@@ -581,8 +590,8 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
           }
           expect(skipping.window, label).toEqual(every.window);
           expect(skipping.diagnostics.evaluatedYCount, label).toBeLessThanOrEqual(every.diagnostics.evaluatedYCount);
-          expectCoverPaysForItself(floats, skipping.diagnostics.activeFloatVisitCount,
-            every.diagnostics.activeFloatVisitCount, label);
+          expectCoverPaysForItself(floats, workOf(skipping.diagnostics),
+            workOf(every.diagnostics), label);
         }
       }
     }, 120_000);
@@ -632,10 +641,10 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
                 const every = search(floats, clear, false, step, 10, 10, false);
                 if (typeof every === 'string') throw new Error(every);
                 expect(every.window, `${pattern} ${kind} ${clear} ${step}`).toEqual(result.window);
-                expectCoverPaysForItself(floats, result.diagnostics.activeFloatVisitCount,
-                  every.diagnostics.activeFloatVisitCount, `${pattern} ${kind} ${clear} ${step}`);
+                expectCoverPaysForItself(floats, workOf(result.diagnostics),
+                  workOf(every.diagnostics), `${pattern} ${kind} ${clear} ${step}`);
               }
-              return { visits: result.diagnostics.activeFloatVisitCount, objects: floats.length };
+              return { visits: workOf(result.diagnostics), objects: floats.length };
             });
             for (const { visits, objects } of runs) {
               expect(visits, `${pattern} ${kind} ${clear} ${step} ${objects}`).toBeLessThanOrEqual(8 * objects + 64);
@@ -665,7 +674,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         { edgeXPts: [0, 200], reachLeftPt: 0, reachRightPt: 200 },
       );
       expect(window).toEqual({ topY: count + 10, xOffset: 0, maxWidth: 200 });
-      return diagnostics.activeFloatVisitCount;
+      return workOf(diagnostics);
     });
     expect(runs[0]!).toBeLessThanOrEqual(8 * 162 + 64);
     expect(runs[1]!).toBeLessThanOrEqual(8 * 322 + 64);
@@ -728,11 +737,50 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
           if (kind === 'square hidden') expect(window.topY).toBeLessThan(40);
           // The cover is built within what the tests have read, so it
           // follows them in rounds that double: O(log n) tests.
-          expect(diagnostics.evaluatedYCount, `${count}`).toBeLessThanOrEqual(12);
-          return { visits: diagnostics.activeFloatVisitCount, objects: floats.length };
+          expect(diagnostics.evaluatedYCount, `${count}`).toBeLessThanOrEqual(3 * Math.log2(count));
+          return { visits: workOf(diagnostics), objects: floats.length };
         });
-        for (const { visits, objects } of runs) expect(visits, `${objects}`).toBeLessThanOrEqual(24 * objects + 64);
+        // In objects and contour spans and events read (a contour here has
+        // four vertices).
+        for (const { visits, objects } of runs) expect(visits, `${objects}`).toBeLessThanOrEqual(48 * objects + 64);
       }, 60_000);
+  });
+
+  it('reads no contour that a topAndBottom object or the stop line keeps the line from', () => {
+    // The search starts at 312 and stops at 313 (the body's end), on a
+    // 240-high band. A topAndBottom object from 314 to 800 refuses every
+    // top the search can test, and 64 or 256 through contours from 315 to
+    // 379, zigzags of 64, 128 or 252 segments, lie on the same bands. The
+    // search that tests every candidate reads none of them: its test ends
+    // at the topAndBottom object. Neither does the cover: a contour all of
+    // whose tops an object already refuses is left out unread, and nothing
+    // starting past the stop line is taken.
+    for (const count of [64, 256]) for (const segments of [64, 128, 252]) {
+      const contours = Array.from({ length: count }, (_, index) => {
+        const x = 30 + index % 90;
+        return contour('through', [[x, 315],
+          ...Array.from({ length: segments + 1 }, (_, vertex) =>
+            [x + (vertex % 2 === 1 ? 5 : 3.75), 315 + 64 * vertex / segments] as const),
+          [x, 379]]);
+      });
+      const prepared = prepareFloatWrap([
+        { ...float(0, 10, 314, 800), mode: 'topAndBottom', authoredWrap: 'topAndBottom' }, ...contours]);
+      const query = (cover: boolean) => computePreparedLineFloatWindowWithDiagnostics(
+        312, 1, 240, 0, 468, prepared, 0, 468, undefined, 1,
+        (candidate) => clearSidesFree('all', candidate.xOffset, candidate.xOffset + candidate.maxWidth, 0, 468),
+        { stopYPt: 313, edgeXPts: [0, 468], ...(cover ? { reachLeftPt: 0, reachRightPt: 468 } : {}) });
+      const every = query(false);
+      const covered = query(true);
+      const label = `${count} ${segments}`;
+      expect(covered.window, label).toEqual(every.window);
+      expect(covered.window.topY, label).toBe(313);
+      // That search lists each contour's events once, for its walk's
+      // schedule (64, 128 or 252 segments have 65, 129 or 253 events), and
+      // projects none; the search with a cover reads nothing of a contour.
+      expect(every.diagnostics.contourReadCount, label).toBe(count * (segments + 1));
+      expect(covered.diagnostics.contourReadCount, label).toBe(0);
+      expect(workOf(covered.diagnostics), label).toBeLessThanOrEqual(2 * workOf(every.diagnostics));
+    }
   });
 
   it('makes no float query in the region after a clear reached its end', () => {

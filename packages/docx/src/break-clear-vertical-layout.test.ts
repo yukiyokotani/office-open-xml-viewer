@@ -19,7 +19,8 @@ vi.mock('./layout/float-wrap.js', async (importOriginal) => {
       const { window, diagnostics } = actual.computePreparedLineFloatWindowWithDiagnostics(...args);
       lineQueries.push({
         hinted: args[11] !== undefined,
-        visits: diagnostics.activeFloatVisitCount,
+        // The search's work: objects read, and contour spans and events read.
+        visits: diagnostics.activeFloatVisitCount + diagnostics.contourReadCount,
         candidates: diagnostics.evaluatedYCount,
       });
       return window;
