@@ -2683,13 +2683,18 @@ export function takeTableFragment(
   // painted. The fragment is taken once more with those cells giving up
   // the margins that exhaust the band
   // (TableFragmentContext.recoversExhaustedBand), and that answer stands
-  // only if it shows an inked line of each such cell (showsRecoveredCells)
-  // and, where something else in the fragment already showed content,
-  // changes nothing else: every other cell, every
+  // only if it shows ink of each such cell inside every clip, on both axes
+  // (showsRecoveredCells), and, where something else in the fragment
+  // already showed content, changes nothing else: every other cell, every
   // row, the extent of the fragment and where the table continues are the
   // same. Every other fragment is left as it was; so is a cell that shows
-  // any of its content, a nested header row or one nested cell included.
-  if (context.emptyBodyBand === true || result.fragment === null
+  // anything a block of it paints: a fill or a border without text, a
+  // nested header row or one nested cell included.
+  // A band without height shows nothing however it is retaken, and a
+  // nested table on one is retaken whenever the table around it is: it is
+  // left before its fragment is read, so that nesting does not multiply
+  // the retries.
+  if (context.emptyBodyBand === true || result.fragment === null || context.availableHeightPt <= EPSILON_PT
     || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return result;
   const recovery = hiddenCellsOfFirstSourceRow(result.fragment);
   if (!recovery) return result;
@@ -2702,6 +2707,7 @@ export function takeTableFragment(
 }
 
 type PaintVisibility = 'visible' | 'hidden' | 'none';
+type FragmentCell = TableLayout['rows'][number]['cells'][number];
 
 /** Whether a table has an inked line (lineHasInk) at any nesting depth, in
  * any row and cell, header rows and their repeats included. */
@@ -2710,20 +2716,27 @@ function tableHasInk(table: TableLayout): boolean {
     block.layout.kind === 'table' ? tableHasInk(block.layout) : block.layout.lines.some(lineHasInk)))));
 }
 
-/** Whether the clips around a cell show any of its content. The test is
- * the box of each block that holds an inked line (a paragraph's flow and
- * ink boxes; a nested table's rows, cut to its own clip), not the
- * lines or the glyphs in it: `visible` when one such box reaches into the
- * clip interval, so whatever the block paints there (a line, a border, a
- * fill, a nested header row, one nested cell) is counted without being
- * told apart; `hidden` when the cell has such blocks and every one lies
- * outside the interval; `none` without any. A rotated cell (§17.4.72) is
+/** Whether the clips around a cell show anything its blocks paint. The
+ * test is the box of every block, inked or not (a paragraph's flow and
+ * ink boxes; a nested table's rows and ink box, cut to the clips of its
+ * content and border passes): `visible` when one box reaches into the
+ * clip interval, so whatever canvas-table.ts paints from that block there
+ * (a glyph, a cell fill, a border, an image, a nested header row, one
+ * nested cell) is counted without being told apart, and so is a nested
+ * table that paints nothing; a paragraph is left out only when it holds
+ * nothing to paint (no line placement or bar tab rule, fill, border, line
+ * number or object), and one with an anchored object, like a nested table
+ * that places floating tables, counts wherever its boxes are. Otherwise
+ * `hidden` when a block holds an inked line (lineHasInk), `none` when
+ * none does. Only the vertical axis is read: a
+ * box beside the clip counts as reaching it. A rotated cell (§17.4.72) is
  * read by its content box. `dyPt` places the table's coordinates in those
  * of the clip interval, as canvas-table.ts paints it. Without `pageClips`
  * only the authored clip of an exact-height cell (§17.4.80) is applied,
- * not the clip of a table fragment at a band end. */
+ * not the clip of a table fragment at a band end. The fill and borders of
+ * the cell itself are not its content and are not read. */
 function cellPaintVisibility(
-  cell: TableLayout['rows'][number]['cells'][number],
+  cell: FragmentCell,
   dyPt: number,
   clipStartPt: number,
   clipEndPt: number,
@@ -2733,92 +2746,137 @@ function cellPaintVisibility(
   // A box that a clip has cut to nothing shows nothing.
   const shows = (topPt: number, bottomPt: number) => bottomPt > topPt + EPSILON_PT
     && topPt + EPSILON_PT < clipEndPt && bottomPt > clipStartPt + EPSILON_PT;
+  const inked = cell.blocks.some(({ layout }) => (
+    layout.kind === 'table' ? tableHasInk(layout) : layout.lines.some(lineHasInk)));
+  const hidden = inked ? 'hidden' : 'none';
   if (cell.verticalText) {
-    if (!cell.blocks.some((block) => block.layout.kind === 'table' || block.layout.lines.some(lineHasInk))) return 'none';
+    if (cell.blocks.length === 0) return 'none';
     const m = cell.verticalText.transform;
     const box = cell.contentBounds;
     const ys = [box.xPt, box.xPt + box.widthPt].flatMap((xPt) => (
       [box.yPt, box.yPt + box.heightPt].map((yPt) => dyPt + m.b * xPt + m.d * yPt + m.f)
     ));
-    return shows(Math.min(...ys), Math.max(...ys)) ? 'visible' : 'hidden';
+    return shows(Math.min(...ys), Math.max(...ys)) ? 'visible' : hidden;
   }
   // An exact-height cell clips its own content (canvas-table.ts).
   if (cell.clipBounds !== undefined) {
     clipStartPt = Math.max(clipStartPt, dyPt + cell.clipBounds.yPt);
     clipEndPt = Math.min(clipEndPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
   }
-  let state: PaintVisibility = 'none';
   for (const { layout, offsetPt } of cell.blocks) {
     const blockDyPt = dyPt + cell.flowBounds.yPt + offsetPt;
     let topPt: number;
     let bottomPt: number;
     if (layout.kind === 'table') {
-      if (!tableHasInk(layout)) continue;
-      // Its rows, not its flow box, which a band-end clip has cut.
-      topPt = blockDyPt + Math.min(...layout.rows.map((row) => row.flowBounds.yPt));
-      bottomPt = blockDyPt + Math.max(...layout.rows.map((row) => row.flowBounds.yPt + row.flowBounds.heightPt));
-      if (pageClips && layout.clipBounds !== undefined) {
-        topPt = Math.max(topPt, blockDyPt + layout.clipBounds.yPt);
-        bottomPt = Math.min(bottomPt, blockDyPt + layout.clipBounds.yPt + layout.clipBounds.heightPt);
+      if ((layout.resolvedFloatingTables ?? layout.floatingTables ?? []).length > 0) return 'visible';
+      // Its rows too, not only its boxes, which a band-end clip has cut.
+      topPt = blockDyPt + Math.min(layout.inkBounds.yPt, ...layout.rows.map((row) => row.flowBounds.yPt));
+      bottomPt = blockDyPt + Math.max(
+        layout.inkBounds.yPt + layout.inkBounds.heightPt,
+        ...layout.rows.map((row) => row.flowBounds.yPt + row.flowBounds.heightPt),
+      );
+      const content = layout.clipBounds;
+      if (pageClips && content !== undefined) {
+        const border = layout.borderClipBounds ?? content;
+        topPt = Math.max(topPt, blockDyPt + Math.min(content.yPt, border.yPt));
+        bottomPt = Math.min(bottomPt, blockDyPt + Math.max(
+          content.yPt + content.heightPt, border.yPt + border.heightPt,
+        ));
       }
     } else {
-      if (!layout.lines.some(lineHasInk)) continue;
+      // What canvas-text.ts paintParagraphContents paints from; an anchored
+      // object is placed apart from the boxes of its paragraph.
+      if (layout.drawings.length > 0 || layout.textBoxes.length > 0) return 'visible';
+      if (layout.shading === undefined && layout.borders.length === 0 && (layout.lineNumbers ?? []).length === 0
+        && layout.lines.every((line) => line.placements.length === 0 && (line.barTabRules ?? []).length === 0)) {
+        continue;
+      }
       const inkTopPt = blockDyPt - layout.flowBounds.yPt + layout.inkBounds.yPt;
       topPt = Math.min(blockDyPt, inkTopPt);
       bottomPt = Math.max(blockDyPt + layout.flowBounds.heightPt, inkTopPt + layout.inkBounds.heightPt);
     }
     if (shows(topPt, bottomPt)) return 'visible';
-    state = 'hidden';
   }
-  return state;
+  return hidden;
 }
 
-/** Whether some inked line (lineHasInk) of a table, at any nesting depth,
- * has its line box inside every clip around it. The stricter reading of
+/** A clip rectangle as its edges, in the coordinates of a fragment. */
+type ClipEdges = Readonly<{ leftPt: number; topPt: number; rightPt: number; bottomPt: number }>;
+
+/** `clip` cut by `rect`, which `dxPt` and `dyPt` place in its coordinates. */
+function cutClip(clip: ClipEdges, rect: LayoutRect | undefined, dxPt: number, dyPt: number): ClipEdges {
+  return rect === undefined ? clip : {
+    leftPt: Math.max(clip.leftPt, dxPt + rect.xPt),
+    topPt: Math.max(clip.topPt, dyPt + rect.yPt),
+    rightPt: Math.min(clip.rightPt, dxPt + rect.xPt + rect.widthPt),
+    bottomPt: Math.min(clip.bottomPt, dyPt + rect.yPt + rect.heightPt),
+  };
+}
+
+/** Whether some inked placement (lineHasInk) of a table, at any nesting
+ * depth, lies inside every clip around it on both axes: across, the box of
+ * the placement; down, the box of its line. The clips are those
+ * canvas-table.ts paints under: each table fragment, each exact-height
+ * cell (§17.4.80), the content clip of each cell around its paragraphs
+ * (WORD_CELL_CONTENT_CLIP) and a paragraph's own. The stricter reading of
  * cellPaintVisibility, for what a recovery must achieve: a block reaching
- * into the clip without a line in it shows no content. */
-function tableShowsInkedLine(table: TableLayout, dyPt: number, clipStartPt: number, clipEndPt: number): boolean {
-  if (table.clipBounds !== undefined) {
-    clipStartPt = Math.max(clipStartPt, dyPt + table.clipBounds.yPt);
-    clipEndPt = Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
-  }
-  return table.rows.some((row) => row.cells.some((cell) => cellShowsInkedLine(cell, dyPt, clipStartPt, clipEndPt)));
+ * into the clip without ink in it shows no content, and neither does ink
+ * that an indent or an offset leaves beside the clip. `dxPt` and `dyPt`
+ * place the table's coordinates in those of `clip`. */
+function tableShowsInk(table: TableLayout, dxPt: number, dyPt: number, clip: ClipEdges): boolean {
+  const inside = cutClip(clip, table.clipBounds, dxPt, dyPt);
+  return table.rows.some((row) => row.cells.some((cell) => cellShowsInk(cell, dxPt, dyPt, inside)));
 }
 
-function cellShowsInkedLine(
-  cell: TableLayout['rows'][number]['cells'][number],
-  dyPt: number,
-  clipStartPt: number,
-  clipEndPt: number,
-): boolean {
-  if (cell.verticalText) return cellPaintVisibility(cell, dyPt, clipStartPt, clipEndPt, true) === 'visible';
+function cellShowsInk(cell: FragmentCell, dxPt: number, dyPt: number, clip: ClipEdges): boolean {
   if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return false;
-  if (cell.clipBounds !== undefined) {
-    clipStartPt = Math.max(clipStartPt, dyPt + cell.clipBounds.yPt);
-    clipEndPt = Math.min(clipEndPt, dyPt + cell.clipBounds.yPt + cell.clipBounds.heightPt);
+  const inside = cutClip(clip, cell.clipBounds, dxPt, dyPt);
+  const shows = (leftPt: number, topPt: number, rightPt: number, bottomPt: number) => (
+    leftPt + EPSILON_PT < inside.rightPt && rightPt > inside.leftPt + EPSILON_PT
+    && topPt + EPSILON_PT < inside.bottomPt && bottomPt > inside.topPt + EPSILON_PT);
+  if (cell.verticalText) {
+    // Rotated text: the cell box across, the content box down.
+    return cellPaintVisibility(cell, dyPt, inside.topPt, inside.bottomPt, true) === 'visible'
+      && cell.blocks.some(({ layout }) => (
+        layout.kind === 'table' ? tableHasInk(layout) : layout.lines.some(lineHasInk)))
+      && shows(dxPt + cell.flowBounds.xPt, inside.topPt, dxPt + cell.flowBounds.xPt + cell.flowBounds.widthPt,
+        inside.bottomPt);
   }
   return cell.blocks.some(({ layout, offsetPt }) => {
     const blockDyPt = dyPt + cell.flowBounds.yPt + offsetPt;
-    if (layout.kind === 'table') return tableShowsInkedLine(layout, blockDyPt, clipStartPt, clipEndPt);
+    if (layout.kind === 'table') return tableShowsInk(layout, dxPt + cell.contentBounds.xPt, blockDyPt, inside);
+    const lineDxPt = dxPt + cell.contentBounds.xPt - layout.flowBounds.xPt;
+    const lineDyPt = blockDyPt - layout.flowBounds.yPt;
+    const paragraph = cutClip(
+      cutClip(inside, cell.contentClipBounds, dxPt, dyPt), layout.clipBounds, lineDxPt, lineDyPt,
+    );
     return layout.lines.some((line) => {
-      const topPt = blockDyPt - layout.flowBounds.yPt + line.bounds.yPt;
-      return lineHasInk(line) && topPt + EPSILON_PT < clipEndPt
-        && topPt + line.bounds.heightPt > clipStartPt + EPSILON_PT;
+      const topPt = lineDyPt + line.bounds.yPt;
+      if (topPt + EPSILON_PT >= paragraph.bottomPt || topPt + line.bounds.heightPt <= paragraph.topPt + EPSILON_PT) {
+        return false;
+      }
+      return line.placements.some((placement) => {
+        if (placement.kind === 'text' ? placement.text.trim().length === 0 : placement.kind === 'tab') return false;
+        const box = placement.bounds ?? line.bounds;
+        const leftPt = lineDxPt + box.xPt;
+        return leftPt + EPSILON_PT < paragraph.rightPt && leftPt + box.widthPt > paragraph.leftPt + EPSILON_PT;
+      });
     });
   });
 }
 
-/** Whether a recovered fragment shows an inked line of every cell it was
- * taken to recover. */
+/** Whether a recovered fragment shows ink of every cell it was taken to
+ * recover. */
 function showsRecoveredCells(fragment: TableFragmentLayout, recovery: ExhaustedBandRecovery): boolean {
   const row = fragment.rows.find((candidate) => candidate.ownership === 'source');
   if (!row || row.logicalRowIndex !== recovery.logicalRowIndex) return false;
-  const clip = fragment.clipBounds;
+  const clip = cutClip({
+    leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
+    rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
+  }, fragment.clipBounds, 0, 0);
   return [...recovery.cells].every((index) => {
     const cell = row.cells[index];
-    return cell !== undefined && cellShowsInkedLine(
-      cell, 0, clip?.yPt ?? Number.NEGATIVE_INFINITY, clip ? clip.yPt + clip.heightPt : Number.POSITIVE_INFINITY,
-    );
+    return cell !== undefined && cellShowsInk(cell, 0, 0, clip);
   });
 }
 
@@ -2833,7 +2891,7 @@ function hiddenCellsOfFirstSourceRow(fragment: TableFragmentLayout): ExhaustedBa
   const clip = fragment.clipBounds;
   const startPt = clip?.yPt ?? Number.NEGATIVE_INFINITY;
   const endPt = clip ? clip.yPt + clip.heightPt : Number.POSITIVE_INFINITY;
-  const shown = (cell: TableFragmentLayout['rows'][number]['cells'][number]) => (
+  const shown = (cell: FragmentCell) => (
     cellPaintVisibility(cell, 0, startPt, endPt, true));
   const cells = new Set<number>();
   first.cells.forEach((cell, index) => {

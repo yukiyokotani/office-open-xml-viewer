@@ -1,5 +1,1259 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit false) > leaves a bordered paragraph and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                3,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+              [
+                14,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                14,
+                [
+                  "paragraph",
+                  12,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit false) > leaves a nested table of a bordered cell and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 3,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 3,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 1,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 1,
+                      },
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          1,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                2,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit false) > leaves a nested table of a shaded cell and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 2,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                2,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit false) > leaves a shaded paragraph and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+              [
+                12,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                12,
+                [
+                  "paragraph",
+                  10,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit true) > leaves a bordered paragraph and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                3,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+              [
+                14,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                34,
+                [
+                  "paragraph",
+                  12,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit true) > leaves a nested table of a bordered cell and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 3,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 3,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 3,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 1,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 1,
+                      },
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          1,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                5,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                25,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit true) > leaves a nested table of a shaded cell and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 2,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 2,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 2,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > below a block that paints without ink (cantSplit true) > leaves a shaded paragraph and the row as they were 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+              [
+                12,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                32,
+                [
+                  "paragraph",
+                  10,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a visible cell with a 1pt top and a 4pt bottom margin as it was 1`] = `
 [
   [
@@ -2679,6 +3933,508 @@ exports[`headers and footers taller than the body area before compatibility mode
   [
     "hd",
     "hd,b1,b2",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink beside the clip as it was (indent 0pt, table offset 100pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 100,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 100,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 100,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 100,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 100,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 140,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink beside the clip as it was (indent 0pt, table offset 100pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 100,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 100,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 100,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 100,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 140,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink beside the clip as it was (indent 50pt, table offset 0pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink beside the clip as it was (indent 50pt, table offset 0pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
     "p",
   ],
 ]

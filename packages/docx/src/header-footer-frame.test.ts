@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { PaintNode } from './layout/types.js';
@@ -18,6 +18,21 @@ import type {
 // hAnchor="margin" xAlign="right"` followed by an empty paragraph.
 //
 // Stub metrics: glyph advance = charCount × fontPx, font box = 0.8/0.2 em.
+
+// Table fragments taken, observed as nested-whole-table-work.test.ts observes
+// table work: a passthrough around the table layout engine, which every
+// materialized fragment calls once. Every call still runs the real layout.
+const tableWork = vi.hoisted(() => ({ layouts: 0 }));
+vi.mock('./layout/table.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table.js')>();
+  return {
+    ...actual,
+    layoutTable: (...args: Parameters<typeof actual.layoutTable>) => {
+      tableWork.layouts += 1;
+      return actual.layoutTable(...args);
+    },
+  };
+});
 
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -1696,6 +1711,84 @@ describe('headers and footers taller than the body area before compatibility mod
     });
   it.each([2, 4])('still fails to paginate a split nested header row two levels down (%spt top margin)', (marginTop) => {
     expect(() => insideNested('a header row above a row', 2, marginTop, false)).toThrow('did not converge');
+  });
+
+  // A block that paints without ink (a fill, a border) above a nested
+  // table that the clip hides, in a cell with a 2pt top and a 4pt bottom
+  // margin: the block is shown at y=78..80, so the cell is left as it was,
+  // and the block does not move. The split row recovers "x" only where the
+  // renderer before #2505 leaves the painted block where it was.
+  const rule = { width: 1, color: '000000', style: 'single' };
+  const inklessAbove = {
+    'a nested table of a shaded cell': tableOf([exactRow([{ ...cell(''), background: 'FFFF00' }], 2)]),
+    'a nested table of a bordered cell': {
+      ...(tableOf([exactRow([cell('')], 2)]) as object),
+      borders: { top: rule, bottom: rule, left: rule, right: rule, insideH: null, insideV: null },
+    },
+    'a shaded paragraph': { ...paragraph(''), shading: 'FFFF00' },
+    'a bordered paragraph': { ...paragraph(''), borders: { top: rule, bottom: rule, left: null, right: null, between: null } },
+  } as const;
+  const belowInkless = (name: keyof typeof inklessAbove, cantSplit: boolean) => {
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: 2, marginBottom: 4,
+      content: [inklessAbove[name], tableOf([exactRow([cell('x')])]), paragraph('')],
+    }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  describe.each([true, false])('below a block that paints without ink (cantSplit %s)', (cantSplit) => {
+    it.each(Object.keys(inklessAbove) as (keyof typeof inklessAbove)[])('leaves %s and the row as they were', (name) => {
+      const pages = belowInkless(name, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  });
+
+  // Ink that an indent or a table offset leaves beside the clip is not
+  // shown: a 2pt "x" in a 40pt nested cell below a 4pt top margin. Indented
+  // 50pt it lies past the content clip of its cell, and in a nested table
+  // offset by 100pt past the clip of the 80pt exact-height cell around it;
+  // retaking the fragment would show nothing, so it is left as it was. An
+  // indent of 30pt keeps the glyph inside the clip, and it is recovered.
+  const offsetInk = (indentLeft: number, tblInd: number, cantSplit: boolean) => {
+    const inked = { ...paragraph(''), indentLeft, runs: [textRun('x', 2)] };
+    const inner = { ...(tableOf([exactRow([{ ...cell(''), widthPt: 40, content: [inked] }])]) as object), colWidths: [40], tblInd };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop: 4, marginBottom: 4, content: [inner, paragraph('')] }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  it.each([[50, 0, true], [50, 0, false], [0, 100, true], [0, 100, false]])(
+    'leaves ink beside the clip as it was (indent %spt, table offset %spt, cantSplit %s)', (indentLeft, tblInd, cantSplit) => {
+      const pages = offsetInk(indentLeft, tblInd, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each([[true, ['x', '', '', '', 'p']], [false, ['x', 'p']]])(
+    'recovers ink that an indent keeps inside the clip (cantSplit %s)', (cantSplit, texts) => {
+      expect(paintedTexts(offsetInk(30, 0, cantSplit))).toEqual(texts);
+    });
+
+  // A one-row table of "x" inside `depth` splittable one-cell tables, each
+  // of a 20pt exact row with a 4pt top margin. A table on a band without
+  // height is not retaken, so the fragments taken grow with the depth and
+  // at most with its square, not with a power of two: before #2505 the
+  // count at depth 10 was `DEPTH_10_BEFORE` table layouts, and each level
+  // now adds one retry, which takes the levels below it once more.
+  const DEPTH_10_BEFORE = 56;
+  const deepChain = (depth: number) => {
+    let chain = tableOf([exactRow([tiny('x')])]);
+    for (let level = 0; level < depth; level += 1) {
+      chain = tableOf([exactRow([{ ...cell(''), marginTop: 4, content: [chain, paragraph('')] }])]);
+    }
+    tableWork.layouts = 0;
+    const pages = narrowPages({ body: [chain, paragraph('p')] }, { compatibilityMode: 15 });
+    return { texts: paintedTexts(pages), layouts: tableWork.layouts };
+  };
+  it.each([1, 2, 3, 5, 10])('recovers a table nested %s levels deep', (depth) => {
+    expect(deepChain(depth).texts).toEqual(['x', 'p']);
+  });
+  it('bounds the fragments taken for ten nested levels', () => {
+    const [five, ten] = [deepChain(5).layouts, deepChain(10).layouts];
+    expect(ten).toBeLessThanOrEqual(DEPTH_10_BEFORE * 4);
+    // Doubling the depth: at most the square, not the 32 times of 2^5.
+    expect(ten).toBeLessThanOrEqual(five * 4);
   });
 
   // A paragraph below a 3pt space before, in a cell with a 2pt top and a
