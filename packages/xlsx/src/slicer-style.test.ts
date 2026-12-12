@@ -72,8 +72,8 @@ describe('custom slicer styles', () => {
     expect(roundedCorners).toBe(4);
     expect(strokes).toEqual(['#5C7D21']);
     expect(texts).toEqual([
-      { text: 'Recipient', fill: '#5C7D21', font: '12px "Meiryo UI", "Noto Sans", sans-serif, "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"' },
-      { text: 'Name 1', fill: '#5C7D21', font: '11px "Meiryo UI", "Noto Sans", sans-serif, "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"' },
+      { text: 'Recipient', fill: '#5C7D21', font: '12px "Meiryo UI", sans-serif, "Noto Sans", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"' },
+      { text: 'Name 1', fill: '#5C7D21', font: '11px "Meiryo UI", sans-serif, "Noto Sans", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"' },
     ]);
   });
 });
@@ -101,7 +101,7 @@ describe('slicer text and font sources', () => {
     });
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, style);
     expect(fonts.length).toBeGreaterThan(1);
-    for (const font of fonts) expect(font).toContain(`"Custom UI", "ooxml-font-source-1-0", "Served UI", "Noto Sans", sans-serif`);
+    for (const font of fonts) expect(font).toContain(`"Custom UI", "ooxml-font-source-1-0", "Served UI", sans-serif, "Noto Sans"`);
     for (const font of fonts) expect(font).not.toMatch(/Segoe|Meiryo/u);
 
     // Unstyled slicer text paints in the workbook default font, <fonts>[0],
@@ -113,13 +113,13 @@ describe('slicer text and font sources', () => {
     });
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, undefined);
     expect(fonts.length).toBeGreaterThan(1);
-    expect(fonts[0]).toMatch(/^600 12px "ooxml-font-source-1-1", "Workbook Face", "Noto Serif", serif/u);
-    expect(fonts[1]).toMatch(/^11px "ooxml-font-source-1-1", "Workbook Face", "Noto Serif", serif/u);
+    expect(fonts[0]).toMatch(/^600 12px "ooxml-font-source-1-1", "Workbook Face", serif, "Noto Serif"/u);
+    expect(fonts[1]).toMatch(/^11px "ooxml-font-source-1-1", "Workbook Face", serif, "Noto Serif"/u);
 
     // A workbook whose default font names no face keeps the generic chain.
     fonts.length = 0;
     bindXlsxCanvasFonts(ctx, { rows: [] } as never, undefined, undefined);
     drawSlicerFrame(ctx, 'Region', [{ name: 'North', selected: true }], 0, 0, 200, 150, 1, undefined);
-    for (const font of fonts) expect(font).toMatch(/px "Noto Sans", sans-serif/u);
+    for (const font of fonts) expect(font).toMatch(/px sans-serif, "Noto Sans"/u);
   });
 });

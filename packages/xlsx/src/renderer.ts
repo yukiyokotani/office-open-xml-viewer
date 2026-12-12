@@ -224,19 +224,11 @@ export function imagePixelTransform(image: {
 // appended here — shared Han glyphs differ in shape per language, so the
 // correct Noto CJK is chosen per cell from the cell's font name; see
 // fontStackFor() / cssTailFor().
-// Only the Latin Noto precedes the keyword; the other scripts' Notos follow it
-// so none of them becomes the first available face (see cssTailFor).
+// Viewer labels and standalone Unicode symbols keep their own sans stack.
+// They do not use the workbook's column metrics.
 const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", sans-serif, ${
   NON_CJK_SANS_FALLBACKS.slice(1).map((n) => `"${n}"`).join(', ')}`;
-// The authored face is prepended by fontStackFor. Only the authored face's own
-// loaded substitute precedes the generic chain for its font class; the chain
-// names library fallback families only, never a platform face, so every
-// authored face degrades the same way. This is font-resource routing policy,
-// not a claim that the substitutes reproduce every Excel line break.
-const NAMED_SANS_TAIL = NON_CJK_SANS_TAIL;
-/** A cell font that names no face (and the grid headers, which are viewer
- * chrome): the generic sans chain. */
-const DEFAULT_FONT_FAMILY = NAMED_SANS_TAIL;
+const DEFAULT_FONT_FAMILY = NON_CJK_SANS_TAIL;
 /** Shape-text families proven present in a canvas's realm
  * (RenderViewportOptions.installedFontFamilies). */
 const installedFamiliesByContext = new WeakMap<object, ReadonlySet<string>>();
@@ -477,24 +469,21 @@ export function cssTailFor(
   const classGroups = generic === 'mono' && !cjk ? [] : nonCjkFallbackGroups(serif ? 'serif' : 'sans');
   const arabic: ScriptFallbackGroup[] = containsArabicFallbackText(text) ? [arabicFallbackGroup(serif)] : [];
   const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
-  // The keyword follows the families that may draw the face's own text (its
-  // substitute, its CJK chain, or the Latin Noto of a non-CJK face); every
-  // other script's fallback follows the keyword. Per-glyph fallback still
-  // reaches them (CSS Fonts 4 §5.1), but none can become the first available
-  // face, which draws the Latin text and sizes the line box: an Arabic or CJK
-  // Noto a host provides must not draw a Latin face's text. The fallbacks of
-  // the scripts this text holds then move ahead of the keyword again (core
-  // fallbackFamilyList), so a browser's generic family never paints those
-  // glyphs in place of the library face.
-  const [latin, ...otherScripts] = classGroups;
+  // Use the host generic for the recorded class after the authored face
+  // and any loaded substitute. A script fallback installed for coverage
+  // can have wider digits, changing both the default font’s maximum digit width and
+  // which values fit in fixed columns. Promote only scripts in this cell.
   const regionalGroup: ScriptFallbackGroup[] = regional.length ? [{ script: 'cjk', families: regional }] : [];
-  const lead = cjk || !latin ? families : [...families, ...latin.families];
-  const rest = cjk || !latin ? [...classGroups, ...regionalGroup, ...arabic] : [...otherScripts, ...regionalGroup, ...arabic];
+  // The first group is also the Greek and Cyrillic coverage requested
+  // by ScriptPreloadAccumulator. Retain it ahead of the generic there.
+  const promote = !cjk && classGroups.length > 0 && /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(text);
+  if (promote) families.push(...classGroups[0]!.families);
+  const rest = [...(promote ? classGroups.slice(1) : classGroups), ...regionalGroup, ...arabic];
   // Each family appears once, at its first place.
   const seen = new Set<string>();
   const once = (names: readonly string[]) => names.filter((name) => !seen.has(name) && !!seen.add(name));
   return fallbackFamilyList({
-    lead: once(lead),
+    lead: once(families),
     generic: keyword,
     after: rest.map((group) => ({ script: group.script, families: once(group.families) })),
   }, fallbackScriptsOf(text));
@@ -1156,7 +1145,7 @@ type SymbolRun = Run & {
 /** The Unicode fallback face of converted symbol text: the sans class tail
  *  without the authored symbol family or its substitute (a symbol cmap would
  *  re-read a converted U+0020..U+00FF target as its own code). */
-const SYMBOL_UNICODE_FAMILIES = NAMED_SANS_TAIL;
+const SYMBOL_UNICODE_FAMILIES = DEFAULT_FONT_FAMILY;
 
 /** A cell value (or any text authored in one cell font) as it paints
  *  (symbol-paint.ts). In one face: `text` in `font`, and `paint` gives the

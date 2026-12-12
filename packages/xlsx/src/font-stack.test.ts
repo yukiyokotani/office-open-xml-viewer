@@ -40,13 +40,13 @@ describe('XLSX shape-line face probes', () => {
 
 describe('fontStackFor — default Latin chain (regression)', () => {
   it('uses a loaded same-family regular face after its authored full name', () => {
-    expect(fontStackFor('Lato Regular', undefined, '', LOADED, 'Lato').startsWith('"Lato Regular", "Lato", "Noto Sans"')).toBe(true);
-    expect(fontStackFor('Lato Regular').startsWith('"Lato Regular", "Noto Sans"')).toBe(true);
+    expect(fontStackFor('Lato Regular', undefined, '', LOADED, 'Lato').startsWith('"Lato Regular", "Lato", sans-serif, "Noto Sans"')).toBe(true);
+    expect(fontStackFor('Lato Regular').startsWith('"Lato Regular", sans-serif, "Noto Sans"')).toBe(true);
   });
 
   it('names no face for an unnamed cell font and substitutes nothing by default', () => {
     const stack = fontStackFor(null);
-    expect(stack.startsWith('"Noto Sans"')).toBe(true);
+    expect(stack.startsWith('sans-serif, "Noto Sans"')).toBe(true);
     expect(stack).not.toContain('"Carlito"');
     expect(stack).not.toContain('"Caladea"');
     // Only script-appropriate fallbacks precede the generic.
@@ -58,20 +58,29 @@ describe('fontStackFor — default Latin chain (regression)', () => {
     expect(keyword(stack)).toBe('sans-serif');
   });
 
+  it('keeps the digit stack on the host generic while promoting script coverage', () => {
+    for (const text of ['', '12/31/2026']) {
+      expect(fontStackFor('Absent', undefined, text)).toMatch(/^"Absent", sans-serif, /);
+    }
+    for (const text of ['Ω', 'Ж']) {
+      expect(fontStackFor('Absent', undefined, text)).toMatch(/^"Absent", "Noto Sans", sans-serif/);
+    }
+  });
+
   it('leads with a named Latin face, then its generic fallback', () => {
     const stack = fontStackFor('Arial');
-    expect(stack.startsWith('"Arial", "Noto Sans"')).toBe(true);
+    expect(stack.startsWith('"Arial", sans-serif, "Noto Sans"')).toBe(true);
     expect(keyword(stack)).toBe('sans-serif');
     expect(stack).not.toContain('"Carlito"');
     expect(stack).not.toContain('"Caladea"');
   });
 
   it('keeps same-class generics by default and inserts only loaded substitutes', () => {
-    expect(fontStackFor('Calibri').startsWith('"Calibri", "Noto Sans"')).toBe(true);
+    expect(fontStackFor('Calibri').startsWith('"Calibri", sans-serif, "Noto Sans"')).toBe(true);
     expect(fontStackFor('Calibri')).not.toContain('"Carlito"');
     const cambria = (subs?: typeof LOADED) =>
       fontStackFor('Cambria', undefined, 'text', subs, undefined, ROMAN);
-    expect(cambria().startsWith('"Cambria", "Noto Serif"')).toBe(true);
+    expect(cambria().startsWith('"Cambria", serif, "Noto Serif"')).toBe(true);
     expect(cambria()).not.toContain('"Caladea"');
     expect(fontStackFor('Calibri', undefined, 'text', LOADED))
       .toBe(`"Calibri", "Carlito", ${cssTailFor(null)}`);
@@ -104,7 +113,7 @@ describe('fontStackFor — default Latin chain (regression)', () => {
     // face never draws or sizes Latin text (docx-034 regression).
     expect(serif.indexOf('"Noto Naskh Arabic"')).toBeLessThan(serif.indexOf(', serif'));
     const latin = fontStackFor('Cambria', 'jp', 'Latin', undefined, undefined, ROMAN);
-    expect(latin.startsWith('"Cambria", "Noto Serif", serif')).toBe(true);
+    expect(latin.startsWith('"Cambria", serif')).toBe(true);
     const han = fontStackFor('Cambria', 'jp', 'A一', undefined, undefined, ROMAN);
     expect(han.indexOf('"Noto Serif JP"')).toBeLessThan(han.indexOf(', serif'));
     for (const text of ['Aあ', 'A한']) {
@@ -187,7 +196,7 @@ describe('cssTailFor / fontStackFor — Latin serif & mono (bug fix)', () => {
   it('fontStackFor leads with the named serif face then a generic serif tail', () => {
     const stack = fontStackFor('Century', undefined, '', undefined, undefined, ROMAN);
     expect(stack).toBe(`"Century", ${cssTailFor('Century', undefined, undefined, '', ROMAN)}`);
-    expect(stack.startsWith('"Century", "Noto Serif"')).toBe(true);
+    expect(stack.startsWith('"Century", serif, "Noto Serif"')).toBe(true);
   });
 
   it('a Swiss family ends in sans-serif', () => {
