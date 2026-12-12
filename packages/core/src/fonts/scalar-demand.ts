@@ -265,10 +265,6 @@ export class FontDemandScalarCollector {
    */
   addSymbolText(text: string, fontFamilies: Iterable<string | null | undefined>, complete = false): boolean {
     if (this.declined) return false;
-    // The metafile missing-glyph probe is measured alone. U+FFFF is a
-    // permanent noncharacter, outside the assigned-scalar normalization
-    // tables. Demand that literal measurement within the usual budgets.
-    if (complete && text === '\uffff') return this.admitScalar(0xffff) || this.decline();
     const keys = new Set<SymbolFontKey>();
     for (const family of fontFamilies) {
       const key = symbolFontKey(family);

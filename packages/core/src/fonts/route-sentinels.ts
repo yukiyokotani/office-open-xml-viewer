@@ -206,12 +206,14 @@ export function withProbeTextState<T>(context: CanvasFontBoxProbeContext, probe:
   }
 }
 
+export const SENTINEL_PROBE_TEXT = 'A';
+
 export function sentinelsWork(context: CanvasFontBoxProbeContext): boolean {
   return withProbeTextState(context, () => {
     try {
       return SENTINELS.every((sentinel) => {
         context.font = `${PROBE_EM}px ${quoteCssFontFamily(sentinel.family)}`;
-        const measured = context.measureText('A');
+        const measured = context.measureText(SENTINEL_PROBE_TEXT);
         const scale = PROBE_EM / SENTINEL_UPM;
         return Math.abs(measured.width - sentinel.advance * scale) < 0.01
           && Math.abs(measured.actualBoundingBoxAscent - sentinel.inkUp * scale) < 1

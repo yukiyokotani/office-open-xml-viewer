@@ -100,7 +100,7 @@ function context(installed: readonly string[] = []) {
       const size = px();
       // The pair "AV" kerns by 0.25 em unless kerning is disabled.
       const kerning = state.fontKerning === 'none' ? 0 : (text.match(/AV/g)?.length ?? 0) * size * 0.25;
-      const covered = text !== '\uffff' && installed.some((family) => state.font.includes(`"${family}"`));
+      const covered = installed.some((family) => state.font.includes(`"${family}"`));
       return {
         width: [...text].length * size * 0.5 - kerning,
         fontBoundingBoxAscent: size * 0.9,

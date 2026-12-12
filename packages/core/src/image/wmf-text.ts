@@ -38,6 +38,7 @@
 // code page is the playback system's locale), JOHAB (no decoder available),
 // bytes undefined in the selected code page, and malformed records.
 
+import { fontDrawsText } from '../fonts/route-sentinels.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
 import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
@@ -426,7 +427,6 @@ export function cursiveCells(
   return cells;
 }
 
-export const SYMBOL_MISSING_GLYPH_PROBE = '\uffff';
 const MISSING_CONTROL_FAMILY = '__ooxml_wmf_missing_face_control_5b2e__';
 
 /** Whether `face`, at the weight and style the text paints with (`styleWeight`,
@@ -441,32 +441,39 @@ export function symbolCodeCoverage(
   families?: ReadonlyMap<string, string>,
 ): (code: number) => boolean {
   const known = new Map<number, boolean>();
-  const prefix = `${styleWeight}${PROBE_EM}px `;
-  const fallbackStack = `${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
-  const control = prefix + fallbackStack;
-  const selected = `${prefix}${scopeServedFontFamilies(quoteCssFontFamily(face), families)}, ${fallbackStack}`;
-  const geometry = (text: string) => {
+  return (code) => {
+    let covered = known.get(code);
+    if (covered === undefined) {
+      covered = hostFaceCovers(ctx, face, styleWeight, String.fromCharCode(0xf000 + code), families);
+      known.set(code, covered);
+    }
+    return covered;
+  };
+}
+
+/** Probe the selected face alone: its missing glyph can differ from the
+ *  fallback's, and a real glyph can share a missing glyph's metrics. */
+function hostFaceCovers(
+  ctx: AnyCtx,
+  face: string,
+  styleWeight: string,
+  text: string,
+  families?: ReadonlyMap<string, string>,
+): boolean {
+  const family = scopeServedFontFamilies(quoteCssFontFamily(face), families);
+  const draws = fontDrawsText(ctx, `${styleWeight}${PROBE_EM}px ${family}`, text);
+  if (draws !== undefined) return draws;
+
+  // Without a conclusive route, retain the original same-code comparison
+  // against a deliberately absent family.
+  const geometry = (prefix: string) => {
+    ctx.font = `${styleWeight}${PROBE_EM}px ${prefix}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
     const m = ctx.measureText(text);
     return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
   };
-  let missing: number[] | undefined;
-  return (code) => {
-    const cached = known.get(code);
-    if (cached !== undefined) return cached;
-    const text = String.fromCharCode(0xf000 + code);
-    ctx.font = selected;
-    const glyph = geometry(text);
-    // A face can have its own .notdef box, different from the fallback's.
-    // Reject both the selected stack's noncharacter (U+FFFF) geometry and
-    // the same code drawn without the selected face.
-    missing ??= geometry(SYMBOL_MISSING_GLYPH_PROBE);
-    ctx.font = control;
-    const fallback = geometry(text);
-    const differs = (other: number[]) => glyph.some((value, index) => !Object.is(value, other[index]));
-    const covered = differs(missing) && differs(fallback);
-    known.set(code, covered);
-    return covered;
-  };
+  const selected = geometry(`${family}, `);
+  const missing = geometry('');
+  return !selected.every((value, index) => Object.is(value, missing[index]));
 }
 
 /** The DC state text output reads; PlayState in wmf.ts satisfies it. */
@@ -540,10 +547,7 @@ export function drawWmfText(
   const symbol = symbolStack(font);
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
-  const drawsCode = font.charset === SYMBOL_CHARSET
-    ? symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies)
-    : () => false;
-  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, drawsCode);
+  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies));
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
   const metrics = faceMetrics(ctx, css(authored));

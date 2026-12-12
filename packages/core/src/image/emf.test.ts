@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { SENTINELS } from '../fonts/route-sentinels.js';
 import { isEmf } from './wmf.js';
 import { playEmf, renderEmfToBitmap } from './emf.js';
 import { EmfPlusPlayer, scanEmfPlus } from './emf-plus.js';
@@ -879,9 +880,26 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['A', 20, 30]);
     expect(report).not.toHaveBeenCalled();
   });
-  it('rejects a face-specific missing glyph even when it differs from fallback', () => {
-    // The selected face draws the same box for every private code and U+FFFF.
+
+  it('keeps a custom glyph even when its metrics match U+FFFF and routes are unavailable', () => {
+    const m = makeRecordingCtx((font) => font.includes('"Custom"'));
+    const report = vi.fn();
+    playEmf(symbolTextFile('Custom', 2, '\uf041'), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf041');
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('converts missing codes routed to sentinels even when the selected box differs from fallback', () => {
     const m = makeRecordingCtx((font) => font.includes('"Symbol"'));
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (text) => {
+      const sentinel = SENTINELS.find(({ family }) => m.ctx.font.includes(family));
+      if (!sentinel) return measure(text);
+      return {
+        ...measure(text), width: sentinel.advance, actualBoundingBoxAscent: sentinel.inkUp,
+        fontBoundingBoxAscent: sentinel.ascent, fontBoundingBoxDescent: sentinel.descent,
+      };
+    };
     playEmf(symbolTextFile('Symbol', 2, '\uf03d\uf0ae'), m.ctx, 100, 100);
     expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('=→');
   });

@@ -10,8 +10,7 @@
 
 import { SYMBOL_FONT_KEY_LIST, symbolFontKey, symbolFontTextTable } from './symbol-font.js';
 
-// Design Science's reduced and enhanced MT Extra versions agree on these
-// ellipses but differ elsewhere. Only decode their common equation codes.
+// Space and ellipses from the published encoding of reduced MT Extra.
 // https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra
 const METAFILE_ENCODINGS = new Map<string, Readonly<Record<number, string>>>([
   ['mt extra', { 0x20: ' ', 0x4b: '…', 0x4c: '⋯', 0x4d: '⋮', 0x4e: '⋰', 0x4f: '⋱' }],
