@@ -1,0 +1,521 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a 76pt header above a line cut only in its spacing as it was > a 76pt header above a line cut only in its spacing, mode 15 1`] = `
+[
+  [
+    [
+      [
+        null,
+        76,
+        [
+          "source",
+          20,
+          76,
+          [
+            20,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        100,
+        100,
+        [
+          "repeated-header",
+          20,
+          76,
+          [
+            20,
+          ],
+        ],
+        [
+          "source",
+          96,
+          25,
+          [
+            96,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "hd",
+    "hd,x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a 76pt header above a line cut only in its spacing as it was > a 76pt header above a line cut only in its spacing, mode none 1`] = `
+[
+  [
+    [
+      [
+        null,
+        76,
+        [
+          "source",
+          20,
+          76,
+          [
+            20,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        100,
+        100,
+        [
+          "repeated-header",
+          20,
+          76,
+          [
+            20,
+          ],
+        ],
+        [
+          "source",
+          96,
+          25,
+          [
+            96,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "hd",
+    "hd,x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a 120pt cantSplit row with 10pt and 90pt cell margins as it was > a 120pt cantSplit row with 10pt and 90pt cell margins, mode 15 1`] = `
+[
+  [
+    [
+      [
+        100,
+        100,
+        [
+          "source",
+          20,
+          210,
+          [
+            30,
+          ],
+        ],
+      ],
+    ],
+    [],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a 120pt cantSplit row with 10pt and 90pt cell margins as it was > a 120pt cantSplit row with 10pt and 90pt cell margins, mode none 1`] = `
+[
+  [
+    [
+      [
+        100,
+        100,
+        [
+          "source",
+          20,
+          210,
+          [
+            30,
+          ],
+        ],
+      ],
+    ],
+    [],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a bottom-aligned line of a 105pt cantSplit row, cut by 5pt as it was > a bottom-aligned line of a 105pt cantSplit row, cut by 5pt, mode 15 1`] = `
+[
+  [
+    [
+      [
+        100,
+        100,
+        [
+          "source",
+          20,
+          105,
+          [
+            115,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a bottom-aligned line of a 105pt cantSplit row, cut by 5pt as it was > a bottom-aligned line of a 105pt cantSplit row, cut by 5pt, mode none 1`] = `
+[
+  [
+    [
+      [
+        100,
+        100,
+        [
+          "source",
+          20,
+          105,
+          [
+            115,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a centered line of a 105pt cantSplit row as it was > a centered line of a 105pt cantSplit row, mode 15 1`] = `
+[
+  [
+    [
+      [
+        100,
+        100,
+        [
+          "source",
+          20,
+          105,
+          [
+            67.5,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a centered line of a 105pt cantSplit row as it was > a centered line of a 105pt cantSplit row, mode none 1`] = `
+[
+  [
+    [
+      [
+        100,
+        100,
+        [
+          "source",
+          20,
+          105,
+          [
+            67.5,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves an 80pt header above a 110pt run and a 10pt run on one line as it was > an 80pt header above a 110pt run and a 10pt run on one line, mode 15 1`] = `
+[
+  [
+    [
+      [
+        null,
+        80,
+        [
+          "source",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        100,
+        100,
+        [
+          "repeated-header",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+        [
+          "source",
+          100,
+          110,
+          [
+            100,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "hd",
+    "hd,Xy",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves an 80pt header above a 110pt run and a 10pt run on one line as it was > an 80pt header above a 110pt run and a 10pt run on one line, mode none 1`] = `
+[
+  [
+    [
+      [
+        null,
+        80,
+        [
+          "source",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        100,
+        100,
+        [
+          "repeated-header",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+        [
+          "source",
+          100,
+          110,
+          [
+            100,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "hd",
+    "hd,Xy",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves an 80pt header above four lines of a cantSplit row as it was > an 80pt header above four lines of a cantSplit row, mode 15 1`] = `
+[
+  [
+    [
+      [
+        null,
+        80,
+        [
+          "source",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        100,
+        100,
+        [
+          "repeated-header",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+        [
+          "source",
+          100,
+          40,
+          [
+            100,
+            110,
+            120,
+            130,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "hd",
+    "hd,b1,b2",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves an 80pt header above four lines of a cantSplit row as it was > an 80pt header above four lines of a cantSplit row, mode none 1`] = `
+[
+  [
+    [
+      [
+        null,
+        80,
+        [
+          "source",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        100,
+        100,
+        [
+          "repeated-header",
+          20,
+          80,
+          [
+            20,
+          ],
+        ],
+        [
+          "source",
+          100,
+          40,
+          [
+            100,
+            110,
+            120,
+            130,
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        20,
+      ],
+    ],
+  ],
+  [
+    "hd",
+    "hd,b1,b2",
+    "p",
+  ],
+]
+`;

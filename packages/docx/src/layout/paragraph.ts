@@ -358,7 +358,6 @@ export interface MeasuredTabPlanSegment {
     readonly probe: RetainedInkMetric;
   }>;
   readonly leaderShape?: Readonly<{
-    inkBounds?: RetainedGlyphPaintOperation['inkBounds'];
     glyph: string;
     advancePt: number;
     fontRoute: import('@silurus/ooxml-core').CanvasFontRoute;
@@ -3308,7 +3307,6 @@ function numberingMarkerPlacements(
       },
       advancePt: span.advancePt, clusters,
       paintOps: [{
-        ...(span.inkBounds ? { inkBounds: span.inkBounds } : {}),
         text: span.text,
         range: { start: rangeBase + span.start, end: rangeBase + span.end },
         offset: { xPt: 0, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
@@ -4634,7 +4632,6 @@ function planMeasuredLines(
           }
           leaderShape = {
             glyph,
-            inkBounds: completeInkBounds(shape),
             advancePt: shape.advancePt,
             fontRoute: span.fontRoute,
             fontSizePt: tab.fontSize,

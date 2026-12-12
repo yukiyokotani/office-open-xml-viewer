@@ -1592,22 +1592,6 @@ describe('retained table pagination', () => {
     expect(source.input.rows[0]).toMatchObject({ heightPt: 120, heightRule: 'exact' });
   });
 
-  it('reserves the bottom border when an over-page exact row continues', () => {
-    const exact = row(0, 120, {
-      heightRule: 'exact',
-      paragraph: paragraph('over-page-exact', [50, 50, 20]),
-    });
-    const bottom = { widthPt: 3, color: '000000', authoredStyle: 'single' } as const;
-    const source = acquisition([{
-      ...exact, cells: exact.cells.map(cell => ({ ...cell, borders: { ...noBorders, bottom } })),
-    }]);
-    const first = take(source, 100, undefined, { clipsOverBandTrack: true });
-    expect(first.fragment?.advancePt).toBe(53);
-    expect(first.fragment?.rows[0]?.cells[0]?.contentRanges).toEqual([
-      { kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 1 },
-    ]);
-  });
-
   it('keeps the largest fitting exact-row prefix before considering a fresh page', () => {
     const source = acquisition([
       row(0, 50, { heightRule: 'exact', paragraph: paragraph('first', [20]) }),
