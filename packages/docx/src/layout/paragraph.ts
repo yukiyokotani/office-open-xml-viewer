@@ -9015,19 +9015,30 @@ function projectAcquiredParagraph(
   // drawing would be quadratic in a paragraph of many (horizontal rules).
   // The anchored resource placements added to `lines` below have ids of
   // their own that are never looked up here.
-  let drawingPlacements: Map<string, Extract<ParagraphPlacement, { kind: 'drawing' }>> | undefined;
-  const drawingPlacement = (drawingId: string) => {
+  let drawingPlacements: Map<string, Readonly<{
+    placement: Extract<ParagraphPlacement, { kind: 'drawing' }>;
+    lineTopPt: number;
+  }>> | undefined;
+  const drawingPlacementEntry = (drawingId: string) => {
     if (!drawingPlacements) {
       drawingPlacements = new Map();
       for (const line of lines) {
         for (const placement of line.placements) {
           if (placement.kind === 'drawing' && !drawingPlacements.has(placement.drawingId)) {
-            drawingPlacements.set(placement.drawingId, placement);
+            drawingPlacements.set(placement.drawingId, { placement, lineTopPt: line.bounds.yPt });
           }
         }
       }
     }
     return drawingPlacements.get(drawingId);
+  };
+  const drawingPlacement = (drawingId: string) => drawingPlacementEntry(drawingId)?.placement;
+  // A continuation is measured to the paragraph end but keeps only lines that
+  // start above its page bottom; the next page acquires the rest again, so
+  // drawings of later lines would be acquired once per page for nothing.
+  const continuationOwnsInlineDrawing = (drawingId: string) => {
+    const entry = drawingPlacementEntry(drawingId);
+    return entry !== undefined && entry.lineTopPt < options.placement.maximumYPt;
   };
   paragraph.runs.forEach((run, runIndex) => {
     const source = runSource(options.source, runIndex);
@@ -9095,7 +9106,11 @@ function projectAcquiredParagraph(
         }, ...lines.slice(1)];
       }
     }
-    if (run.type === 'shape' && !run.anchorAcquisitionInput && !options.continuesFromPrevious) {
+    // A continuation fragment (its lines begin after the source start) owns
+    // the inline shapes placed on the lines it can keep; a shape that is not
+    // inline stays with the fragment that starts the paragraph.
+    if (run.type === 'shape' && !run.anchorAcquisitionInput && (!options.continuesFromPrevious
+      || (run.inline === true && continuationOwnsInlineDrawing(`${options.id}:drawing:${runIndex}`)))) {
       // Resolve the point-space box once. Shape panel paint, retained textbox
       // flow, and the line's drawing placement must own identical geometry.
       const drawingId = `${options.id}:drawing:${runIndex}`;

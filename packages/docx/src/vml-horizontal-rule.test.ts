@@ -9,6 +9,7 @@ import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayout } from './layout/types.js';
 import { expandHorizontalRuleLines } from './paragraph-measure.js';
+import { paintLayoutPageContent } from './paint/canvas-page.js';
 import type { LayoutSeg } from './line-layout.js';
 import type { ParagraphLayoutSource } from './layout/text.js';
 
@@ -31,6 +32,10 @@ const paragraph = (content: string, pPr = '') =>
   `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>${pPr}</w:pPr>${content}</w:p>`;
 
 function layout(body: string) {
+  return layoutPages(body)[0]!;
+}
+
+function layoutPages(body: string) {
   const document = `<w:document ${NS}><w:body>${body}`
     + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>';
   const archive = new DocxArchive(storeZip(new Map([
@@ -47,7 +52,18 @@ function layout(body: string) {
     parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse())));
   } finally { archive.free(); }
   const model = parsed.document;
-  return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(5) }), { currentDateMs: 0 }).pages[0]!;
+  return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(5) }), { currentDateMs: 0 }).pages;
+}
+
+/** Per page, the inline drawing placements of its paragraphs and how many of
+ * them have a retained drawing (which is what paint draws). */
+function retainedRules(pages: ReturnType<typeof layoutPages>) {
+  return pages.map((page) => bodyParagraphs(page).reduce((total, block) => {
+    const drawn = new Set(block.drawings.map((drawing) => drawing.id));
+    const placed = block.lines.flatMap((line) => line.placements.flatMap((placement) =>
+      placement.kind === 'drawing' ? [placement.drawingId] : []));
+    return { placed: total.placed + placed.length, drawn: total.drawn + placed.filter((id) => drawn.has(id)).length };
+  }, { placed: 0, drawn: 0 }));
 }
 
 /** The painted rectangle of every drawing and the line each sits on. */
@@ -234,14 +250,45 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
         count += this.length;
         return flatMap.apply(this, args);
       } as typeof flatMap;
-      try { layout(body); } finally {
+      let pages: ReturnType<typeof layoutPages>;
+      try { pages = layoutPages(body); } finally {
         Array.prototype.find = find;
         Array.prototype.flatMap = flatMap;
       }
+      // Every rule keeps a retained drawing on the page that places it.
+      const perPage = retainedRules(pages);
+      expect(perPage.length).toBeGreaterThan(1);
+      expect(perPage.every(({ placed, drawn }) => placed > 0 && drawn === placed)).toBe(true);
+      expect(perPage.reduce((sum, { drawn }) => sum + drawn, 0)).toBe(rules);
       return count;
     };
     // Both sizes span several pages, so each pays for pagination alike.
     const small = visits(200);
     expect(visits(800)).toBeLessThan(small * 5);
+  });
+
+  it('paints the rules of a paragraph continued on the next page', () => {
+    // Shaded rules: each paints its groove as filled #a0a0a0 rectangles.
+    const pages = layoutPages(paragraph(Array.from({ length: 100 }, () => text('x') + rule('')).join('')));
+    const [, second] = pages;
+    const placed = retainedRules([second!])[0]!.placed;
+    let fillStyle = '';
+    let grooves = 0;
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, key: string) => key === 'fillRect'
+        ? () => { if (fillStyle === '#a0a0a0') grooves += 1; }
+        : key === 'measureText'
+          ? () => ({ width: 0, actualBoundingBoxAscent: 0, actualBoundingBoxDescent: 0, fontBoundingBoxAscent: 0, fontBoundingBoxDescent: 0 })
+          : target[key] ?? (() => undefined),
+      set: (target, key: string, value) => {
+        if (key === 'fillStyle') fillStyle = String(value);
+        target[key] = value;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    paintLayoutPageContent(second!, { ctx, scale: 1, dpr: 1, resources: { paint: () => {} } });
+    expect(placed).toBeGreaterThan(0);
+    // Two dark strips (top and left) per rule placed on the page.
+    expect(grooves).toBe(placed * 2);
   });
 });
