@@ -4,7 +4,7 @@ import { docxPackage, header } from '../lib/docx.mjs';
 import { esc } from '../lib/xml.mjs';
 
 // Text boxes whose body is not wrapped: wps:bodyPr wrap="none" (ECMA-376
-// §21.1.2.1.1, ST_TextWrappingType §20.1.10.84: words spill out of the
+// §21.1.2.1.1, ST_TextWrappingType §20.1.10.85: words spill out of the
 // bounding rectangle). Every box is one grid column wide in column 2 with a
 // 1 pt outline and one-gutter side insets; each paragraph is one line longer
 // than the box.
@@ -47,9 +47,9 @@ const parts = () => {
       id: 'docx-105',
       title: 'Text box without wrapping',
       verify: [
-        'Verify: A, B and D keep each paragraph on one line;',
-        'A, B lines start, centre and end on the inset box;',
-        'C wraps the same lines inside its box.',
+        'Verify: A, B and D keep each paragraph on one line',
+        '(left, centred, right in A and B); C wraps the same',
+        'lines inside its box.',
       ],
     }),
     caption('A. wrap="none", noAutofit', { at: DOCX.rowLine(2), before: 0 }),

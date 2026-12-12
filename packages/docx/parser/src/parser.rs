@@ -16310,7 +16310,7 @@ fn parse_vml_shape(
         text_vert,
         // Part 4 §19.1.2.19 style `mso-wrap-style`: the wrapping of the text
         // in the shape, square by default; `none` is the VML spelling of
-        // DrawingML bodyPr wrap="none" (§20.1.10.84) and shares its layout.
+        // DrawingML bodyPr wrap="none" (§20.1.10.85) and shares its layout.
         text_wrap: (text_box_node.is_some()
             && vml_css_str(style, "mso-wrap-style")
                 .is_some_and(|value| value.eq_ignore_ascii_case("none")))

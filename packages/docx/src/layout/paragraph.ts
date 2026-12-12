@@ -6531,13 +6531,18 @@ export function acquireShapeTextBoxLayout(
   }
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   const verticalMode = retainedTextBoxVerticalMode(shape.textVert);
-  // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.84 ST_TextWrappingType: `none`
+  // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.85 ST_TextWrappingType: `none`
   // keeps every line unbroken except at an explicit break, so lines may run
-  // past the text rectangle, in any text direction. The inset rectangle
-  // remains the band paragraph alignment and indents are measured against
-  // (placement noWrap); anchoring, autofit and clipping then apply to the
-  // resulting lines as for a wrapped body. An absent or `square` wrap wraps
-  // at the inset rectangle.
+  // past the text rectangle, in any text direction ("words spill out"). An
+  // absent or `square` wrap wraps at the inset rectangle.
+  // Library policy, not yet measured against Word (public specimen docx-105
+  // awaits its Office PDFs): the inset rectangle stays the band paragraph
+  // alignment and indents use (placement noWrap), so an overflowing line keeps
+  // its start, centre or end on it; spAutoFit still grows only the block axis
+  // and the saved inline extent is kept; the noAutofit clip is the one
+  // measured for wrapped bodies (WORD_TEXT_BOX_CONTENT_CLIP). Pictures in the
+  // compatibility path still scale to the box, and paragraphs in a table cell
+  // of the box keep wrapping at their cell.
   const unwrapped = shape.textWrap === 'none';
   // The vert2 line-box controls cover vert/vert270/eaVert/mongolianVert.
   // Stacked WordArt (§20.1.10.83) uses the turned frame for projection.

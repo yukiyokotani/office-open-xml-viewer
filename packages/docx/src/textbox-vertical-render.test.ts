@@ -383,16 +383,18 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(clips).toEqual([]);
   });
 
-  // Issue #2563: ECMA-376 §21.1.2.1.1 bodyPr@wrap / §20.1.10.84 — `none`
+  // Issue #2563: ECMA-376 §21.1.2.1.1 bodyPr@wrap / §20.1.10.85 — `none`
   // keeps every text body unwrapped, not only stacked WordArt. The inset
-  // rectangle stays the alignment band, so an overflowing line keeps its
-  // start (left), centre (ctr) or end (right) on that band.
+  // rectangle stays the alignment band (library policy, unmeasured), so an
+  // overflowing line keeps its start (left), centre or end (right) on it.
+  // Fixed (noAutofit) boxes keep the inline-axis question of spAutoFit out of
+  // these tests; the recorder sees glyph draws whatever the clip.
   describe('bodyPr wrap="none" in ordinary text boxes (#2563)', () => {
     const TEXT = 'ABCDE FGHIJ KLMNO';
     const draw = (textWrap: string | null, alignment = 'left', textVert: string | null = null) => {
       const { ctx, glyphs } = makeMatrixCtx();
       const shape = Object.assign(richTextbox([run(TEXT)], textVert, alignment), {
-        textWrap, textAutofit: 'sp',
+        textWrap, textAutofit: 'none',
       });
       acquireAndPaintShapeTextBox(shape, 0, 0, 60, 100, ctx, 1, {});
       return glyphs.filter((g) => g.text.trim() !== '');
@@ -1074,7 +1076,7 @@ it.each([null, 'vert'] as const)('keeps a %s complete text-box story unwrapped u
   const lineCount = (textWrap: string | null) => {
     const shape = {
       ...richTextbox([{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], mode),
-      widthPt: 60, heightPt: 60, textWrap, textAutofit: 'sp',
+      widthPt: 60, heightPt: 60, textWrap, textAutofit: 'none',
       textBoxContent: [para([{
         type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
         bold: false, italic: false, underline: false, strikethrough: false,
