@@ -216,7 +216,7 @@ export {
   prepareBodyFrameMetadata,
 } from './frame.js';
 export type { BodyFrameGroup } from './frame.js';
-import type { ParagraphAcquisitionInput, ParagraphImageRun, ParagraphLayoutSource } from './text.js';
+import type { ParagraphAcquisitionInput, ParagraphImageRun, ParagraphLayoutSource, ParagraphShapeRun } from './text.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { uprightDrawingMovePt, type UprightBlockPageIndex } from './upright-block-index.js';
 import { drawingMLCollisionEntriesVersion } from './drawingml-collision-registry.js';
@@ -7320,6 +7320,10 @@ function ownAnchorFramesKey(
  */
 const NO_ANCHOR_COLLISIONS: readonly DrawingMLCollisionEntryPt[] = Object.freeze([]);
 
+function percentageHorizontalRuleRun(run: ParagraphAcquisitionInput['runs'][number]): boolean {
+  return run.type === 'shape' && ((run as Partial<ParagraphShapeRun>).horizontalRule?.widthFraction ?? null) !== null;
+}
+
 function paragraphAcquisitionKey(
   cache: ParagraphAcquisitionRuntimeCache,
   paragraph: ParagraphAcquisitionInput,
@@ -7447,6 +7451,11 @@ function paragraphAcquisitionKey(
         : null,
       context.mathDefJc ?? null,
       ...(lineOnly ? [context.characterGrid.pitchPt] : []),
+      // A percentage horizontal rule takes its length from the page width
+      // without margins (`horizontalRuleBox`), which reusable lines (keyed
+      // without the anchor frames) would otherwise not see.
+      paragraph.runs.some(percentageHorizontalRuleRun)
+        ? ['hr-reference', options.anchorFrames?.margin?.widthPt ?? null] : null,
     ],
     measurementIdentities,
     [

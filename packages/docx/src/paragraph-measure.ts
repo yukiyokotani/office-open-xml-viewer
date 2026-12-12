@@ -20,6 +20,8 @@ import {
   type LineBoundary,
   type LayoutLine,
   type LayoutImageSeg,
+  type LayoutLineBreak,
+  type LayoutSeg,
   type LineLayoutEnvironment,
   type WrapLayoutCtx,
 } from './line-layout.js';
@@ -412,27 +414,33 @@ export function measureParagraph(
     autoSpaceDN: paragraph.autoSpaceDN,
   });
   if (segments.length === 0) return measureMarkOnly(true);
-  for (const [segmentIndex, segment] of segments.entries()) {
+  // Backwards, so the breaks inserted after a rule keep earlier indices.
+  for (let segmentIndex = segments.length - 1; segmentIndex >= 0; segmentIndex--) {
+    const segment = segments[segmentIndex]!;
     if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
     const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
     if (!rule) continue;
-    // The line the rule sits on: a rule that opens the paragraph is on its
-    // first line, which the first-line or hanging indent (§17.3.1.12) narrows
-    // or widens. Any other rule must not share the first line, so it reserves
-    // at least that line's width and is aligned on a later, full-width line.
-    const firstLineWidthPt = continuation ? paragraphWidthPt : Math.max(1, paragraphWidthPt - context.firstIndentPt);
-    const opensParagraph = segmentIndex === 0;
+    // The rule stands on a line of its own (`horizontalRuleBox`): a forced
+    // break on each side that content stands on, independent of the rule's
+    // width. A rule that opens the paragraph is on its first line, which the
+    // first-line or hanging indent (§17.3.1.12) narrows or widens; any other
+    // rule is on a continuation line.
+    const lineWidthPt = segmentIndex === 0 && !continuation
+      ? Math.max(1, paragraphWidthPt - context.firstIndentPt) : paragraphWidthPt;
     const box = horizontalRuleBox(
       rule, segment.widthPt, segment.heightPt,
       environment.horizontalRuleReferenceWidthPt ?? placement.availableWidthPt,
-      opensParagraph ? firstLineWidthPt : paragraphWidthPt,
-      opensParagraph ? firstLineWidthPt : Math.max(paragraphWidthPt, firstLineWidthPt),
+      lineWidthPt,
     );
     segment.widthPt = box.widthPt;
     segment.objectSizePt = box.objectSizePt;
     // A position:relative offset still moves the painted rule (§19.1.2.19).
     const offsetPt = (segment.inlineOffsetXPt ?? 0) + box.alignOffsetPt;
     if (offsetPt) segment.inlineOffsetXPt = offsetPt;
+    const next = segments[segmentIndex + 1];
+    if (next && !('lineBreak' in next)) segments.splice(segmentIndex + 1, 0, ruleBreak(segment, next));
+    const previous = segments[segmentIndex - 1];
+    if (previous && !('lineBreak' in previous)) segments.splice(segmentIndex, 0, ruleBreak(previous, segment));
   }
   const pictureMarkerHeightPt = firstLinePictureMarkerHeightPt;
   if (pictureMarkerSegmentHeightPt !== undefined) {
@@ -917,26 +925,34 @@ export function measureParagraph(
  * shape's own `width` applies.
  *
  * Placement is library policy, not measured against Word (#2579), after the
- * HTML `<hr>` that Word maps the rule to: the rule reserves the whole line it
- * sits on (`lineWidthPt`; at least `reserveWidthPt`), so text before or after
- * it wraps to its own line, and `o:hralign` (ST_HrAlign §19.2.3.16, default
- * left) places it inside `lineWidthPt`. A rule longer than its line keeps its
- * length and overflows it like any oversized inline object. */
+ * HTML `<hr>` that Word maps the rule to: measurement gives the rule a line of
+ * its own with forced breaks (`ruleBreak`), and its box is exactly that line,
+ * `lineWidthPt`, so paragraph alignment (`w:jc`) has no free space to move it.
+ * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places the rule's own
+ * extent inside the line. A rule longer than its line keeps its length and
+ * overflows it like any oversized inline object. */
 export function horizontalRuleBox(
   rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
   authoredWidthPt: number,
   heightPt: number,
   referenceWidthPt: number,
   lineWidthPt: number,
-  reserveWidthPt: number,
 ): { widthPt: number; objectSizePt: readonly [number, number]; alignOffsetPt: number } {
   const ruleWidthPt = Math.max(0, rule.widthFraction === null ? authoredWidthPt : referenceWidthPt * rule.widthFraction);
   const freePt = Math.max(0, lineWidthPt - ruleWidthPt);
   return {
-    widthPt: Math.max(ruleWidthPt, lineWidthPt, reserveWidthPt),
+    widthPt: Math.max(ruleWidthPt, lineWidthPt),
     objectSizePt: [ruleWidthPt, heightPt],
     alignOffsetPt: rule.align === 'center' ? freePt / 2 : rule.align === 'right' ? freePt : 0,
   };
+}
+
+/** The forced break `horizontalRuleBox` puts between a rule and the content
+ * beside it. It never ends an empty line; its size is the text's for the
+ * empty-line fallback only. */
+function ruleBreak(before: LayoutSeg, after: LayoutSeg): LayoutLineBreak {
+  const fontSize = 'fontSize' in before ? before.fontSize : 'fontSize' in after ? after.fontSize : 0;
+  return { lineBreak: true, fontSize, measuredWidth: 0 };
 }
 
 /** A model source's paragraph that compresses justified spaces as Word's

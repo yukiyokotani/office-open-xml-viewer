@@ -129,6 +129,20 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     expect(placed!.xPt).toBeCloseTo(LEFT_PT + 36 + (COLUMN_PT - 36 - COLUMN_PT / 2) / 2, 6);
   });
 
+  it('lets paragraph alignment leave a rule on its own line where o:hralign put it', () => {
+    const page = layout(paragraph(
+      text('A') + rule('o:hrpct="500" o:hralign="right"') + text('Z'),
+      '<w:ind w:left="720" w:hanging="720"/><w:jc w:val="right"/>',
+    ));
+    const [block] = bodyParagraphs(page);
+    const [placed] = rules(block!);
+    expect(block!.lines).toHaveLength(3);
+    expect(placed!.lineIndex).toBe(1);
+    // Ends at the right margin, the edge of its continuation line.
+    expect(placed!.xPt + placed!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
+    expect(placed!.widthPt).toBeCloseTo(COLUMN_PT / 2, 6);
+  });
+
   it('takes o:hrpct of the page width without margins in a table cell', () => {
     const cellPt = 200;
     const page = layout(
