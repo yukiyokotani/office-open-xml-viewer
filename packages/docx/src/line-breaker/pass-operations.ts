@@ -684,6 +684,9 @@ function placeLineWindow(
     edgeXPts: clear === 'left' ? [lineBandX]
       : clear === 'right' ? [lineBandX + lineBandWidth] : [lineBandX, lineBandX + lineBandWidth],
     ...(Number.isFinite(wrapCtx.pageH) ? { stopYPt: wrapCtx.pageH } : {}),
+    // clearAdmits holds only for windows reaching these band edges.
+    ...(clear === 'right' ? {} : { reachLeftPt: lineBandX }),
+    ...(clear === 'left' ? {} : { reachRightPt: lineBandX + lineBandWidth }),
   };
   // A query of one baseline only: its stop line lies just below `topY`, so
   // a window there is returned as found and anything else comes back on a
@@ -1507,7 +1510,6 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
     breakLineWidthPt: bandRight - bandLeft,
     breakRegionLeftPt: regionLeft,
     breakRegionRightPt: regionRight,
-    firstRegion: breakerState.lines.at(-2)?.physicalLineIndex !== lineIndex,
     columnXPt: wrapCtx.columnXPt,
     columnWidthPt: wrapCtx.columnWidthPt,
   } as const;

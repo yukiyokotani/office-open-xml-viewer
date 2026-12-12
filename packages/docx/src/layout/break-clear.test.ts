@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { layoutLines, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
 import type { BreakClear } from '../types.js';
 import {
-  classifyClearBreak, computePreparedLineFloatWindow, computePreparedLineFloatWindowWithDiagnostics,
-  prepareFloatWrap, type FloatRect,
+  classifyClearBreak, clearSidesFree, computePreparedLineFloatWindow, computePreparedLineFloatWindowWithDiagnostics,
+  prepareFloatWrap, type FloatRect, type LineSweepHints,
 } from './float-wrap.js';
 
 // ECMA-376 §17.3.3.1 br@clear / §17.18.3 ST_BrClear. A 200-wide paragraph
@@ -342,6 +342,82 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       }
       expect(new Set(results.map(({ evaluated }) => evaluated)).size, `rtl ${rtl}`).toBe(1);
     }
+  });
+
+  describe('clear search over random object stacks', () => {
+    // Square objects on integer coordinates (with some topAndBottom ones)
+    // stacked disjoint, nested, overlapping or staggered, on either side or
+    // across the band, read left to right and right to left, for each
+    // cleared side. The search (sweep hints with the cleared edges) returns
+    // the first top whose window reaches the cleared edges: no top on a
+    // 0.5 pt grid before it is admitted, it is admitted itself, and it is
+    // the top the search finds without skipping covered edges.
+    type Pattern = 'disjoint' | 'nested' | 'overlapping' | 'staggered';
+    let seed = 92;
+    const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const stack = (pattern: Pattern, count: number): FloatRect[] => Array.from({ length: count }, (_, index) => {
+      const side = Math.floor(random() * 3);
+      const width = 5 + Math.floor(random() * 60);
+      const [left, right] = side === 0 ? [0, width] : side === 1 ? [200 - width, 200] : [60, 140];
+      const [top, bottom] = pattern === 'disjoint' ? [4 * index, 4 * index + 3]
+        : pattern === 'nested' ? [index, 4 * count - index]
+          : pattern === 'overlapping' ? [10, 11 + index]
+            : [2 * index, 2 * index + 7];
+      const rect = float(left, right, top, bottom);
+      return random() < 0.05 ? { ...rect, mode: 'topAndBottom', authoredWrap: 'topAndBottom' } : rect;
+    });
+    const search = (floats: FloatRect[], clear: BreakClear, rtl: boolean, reach: boolean) => {
+      const reference = { xLeftPt: 0, xRightPt: 200, readingDirection: rtl ? 'rtl' : 'ltr' } as const;
+      const admits = (window: { xOffset: number; maxWidth: number }) =>
+        clearSidesFree(clear, window.xOffset, window.xOffset + window.maxWidth, 0, 200);
+      const hints: LineSweepHints = {
+        edgeXPts: clear === 'left' ? [0] : clear === 'right' ? [200] : [0, 200],
+        ...(reach && clear !== 'right' ? { reachLeftPt: 0 } : {}),
+        ...(reach && clear !== 'left' ? { reachRightPt: 200 } : {}),
+      };
+      const prepared = prepareFloatWrap(floats);
+      const query = (top: number, given: LineSweepHints) => computePreparedLineFloatWindowWithDiagnostics(
+        top, 10, 10, 0, 200, prepared, 0, 200, reference, 10, admits, given);
+      return { query, result: query(0, hints) };
+    };
+    it('finds the first admitted top', () => {
+      for (const pattern of ['disjoint', 'nested', 'overlapping', 'staggered'] as const) {
+        for (let trial = 0; trial < 12; trial += 1) {
+          const floats = stack(pattern, 2 + Math.floor(random() * 10));
+          for (const clear of ['left', 'right', 'all'] as const) {
+            for (const rtl of [false, true]) {
+              const label = JSON.stringify({ pattern, clear, rtl, floats: floats.map(({ xLeft, xRight, yTop, yBottom, mode }) =>
+                [xLeft, xRight, yTop, yBottom, mode]) });
+              const { query, result } = search(floats, clear, rtl, true);
+              expect(result.window, label).toEqual(search(floats, clear, rtl, false).result.window);
+              const top = result.window.topY;
+              const at = (y: number) => query(y, { stopYPt: y + Math.max(Math.abs(y) * Number.EPSILON, Number.MIN_VALUE) })
+                .window.topY === y;
+              expect(at(top), label).toBe(true);
+              for (let y = 0; y < top; y += 0.5) expect(at(y), `${label} ${y}`).toBe(false);
+            }
+          }
+        }
+      }
+    });
+    it('does work near-linear in the objects', () => {
+      // Each stack alone, and inside one object that covers both edges down
+      // the whole stack (every cleared side stays blocked to its bottom).
+      for (const pattern of ['disjoint', 'nested', 'overlapping', 'staggered'] as const) {
+        for (const clear of ['left', 'right', 'all'] as const) {
+          for (const covered of [false, true]) {
+            const visits = [160, 320, 640].map((count) => {
+              seed = 7;
+              const floats = covered ? [float(0, 200, 0, 8 * count), ...stack(pattern, count)] : stack(pattern, count);
+              return search(floats, clear, false, true).result.diagnostics.activeFloatVisitCount;
+            });
+            const label = `${pattern} ${clear} ${covered}`;
+            expect(visits[1]! / Math.max(1, visits[0]!), label).toBeLessThan(2.5);
+            expect(visits[2]! / Math.max(1, visits[1]!), label).toBeLessThan(2.5);
+          }
+        }
+      }
+    });
   });
 
   it('makes no float query in the region after a clear reached its end', () => {
