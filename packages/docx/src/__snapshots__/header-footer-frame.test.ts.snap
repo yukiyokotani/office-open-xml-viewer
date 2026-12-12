@@ -1254,6 +1254,1286 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with a 1pt top and a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 19,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 77,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                1,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with a 2pt top margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                0,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with a 4pt top and a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with a 4pt top margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with a 6pt top margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with no content and margins as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a glyph the band would cut beside a cell with no margins as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                0,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a visible cell with a 1pt top and a 4pt bottom margin as it was 1`] = `
 [
   [
@@ -1408,6 +2688,1246 @@ exports[`headers and footers taller than the body area before compatibility mode
       "paragraph",
       76,
     ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with a 1pt top and a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 19,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 77,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                1,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with a 2pt top margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                0,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with a 4pt top and a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with a 4pt top margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with a 6pt top margin as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with no content and margins as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a glyph the band would cut beside a cell with no margins as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 40,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 40,
+              "xPt": 60,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                0,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "V",
+    "",
+    "",
+    "",
+    "p",
   ],
 ]
 `;
@@ -3611,6 +6131,850 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a footnoted nested row below a 4pt margin as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a footnoted nested row below a 4pt margin, before mode 15 as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a footnoted nested row of 2pt glyphs below a 4pt margin, before mode 15 as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (auto line, 10pt glyph, 4pt margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (auto line, 10pt glyph, 4pt margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (auto line, 10pt glyph, 6pt margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                6,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (auto line, 10pt glyph, 6pt margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 14,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 82,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                6,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                26,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a glyph that only its leading would reach the clip (exact 20pt line, 2pt glyph, 4pt margin, cantSplit false) 1`] = `
 [
   [
@@ -4615,6 +7979,741 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row below a margin of a cantSplit row as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row below a top border (cantSplit false) as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row below a top border (cantSplit true) as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 20,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 20,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row below cell spacing as it was where the band would cut the glyph 1`] = `"Error: Table footnote admission did not converge"`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row between two rules (atLeast) as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 81,
+            },
+            null,
+            [
+              [
+                5,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                5,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row between two rules (auto) as it was where the band would cut the glyph 1`] = `"Error: Table footnote admission did not converge"`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row between two rules (exact, cantSplit false) as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 23,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 23,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 15,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 81,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                5,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                5,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested row between two rules (exact, cantSplit true) as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 23,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 23,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 15,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 81,
+            },
+            {
+              "heightPt": 20,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                5,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                25,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of a cell beside a cell with a margin as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
 [
   [
@@ -5353,6 +9452,130 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 1, 2pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
 [
   [
@@ -5480,7 +9703,1093 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 1, 4pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 1, 4pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 2, 2pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            {
+                              "heightPt": 0,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            {
+                              "heightPt": 0,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 2, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 20,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          20,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 2, 4pt top margin, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            {
+                              "heightPt": 0,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            {
+                              "heightPt": 0,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row as it was (depth 2, 4pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            null,
+                            {
+                              "heightPt": 20,
+                              "widthPt": 80,
+                              "xPt": 0,
+                              "yPt": 0,
+                            },
+                            [
+                              {
+                                "heightPt": 20,
+                                "widthPt": 80,
+                                "xPt": 0,
+                                "yPt": 0,
+                              },
+                              [
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                {
+                                  "heightPt": 20,
+                                  "widthPt": 80,
+                                  "xPt": 0,
+                                  "yPt": 0,
+                                },
+                                [
+                                  [
+                                    0,
+                                    [
+                                      "paragraph",
+                                      0,
+                                    ],
+                                  ],
+                                ],
+                              ],
+                            ],
+                          ],
+                        ],
+                        [
+                          20,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row of a 2pt glyph as it was (depth 1, 2pt top margin, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 18,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                2,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                22,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "x",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a nested table of one row of a 2pt glyph as it was (depth 2, 2pt top margin, cantSplit true) 1`] = `
 [
   [
     [
@@ -6378,6 +11687,126 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a split row whose paragraph the band would cut as it was 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 16,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 10,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            null,
+            [
+              [
+                2,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 11,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 11,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 5,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 78,
+            },
+            null,
+            [
+              [
+                5,
+                [
+                  "paragraph",
+                  10,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves an 80pt header above a 110pt run and a 10pt run on one line as it was > an 80pt header above a 110pt run and a 10pt run on one line, mode 15 1`] = `
 [
   [
@@ -7227,6 +12656,257 @@ exports[`headers and footers taller than the body area before compatibility mode
 `;
 
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 70pt, indent -4pt, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 40,
+                    "xPt": 70,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 70,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 70,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 70,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 110,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 70pt, indent 0pt, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 70,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 40,
+                    "xPt": 70,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 40,
+                      "xPt": 70,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 70,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 40,
+                        "xPt": 70,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 110,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves ink between clips that do not meet (table offset 70pt, indent 0pt, cantSplit true) 1`] = `
 [
   [
     [
@@ -9863,6 +15543,508 @@ exports[`headers and footers taller than the body area before compatibility mode
 ]
 `;
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (btLr, 17pt indent, 6pt glyph, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 80,
+                        "widthPt": 20,
+                        "xPt": 0,
+                        "yPt": -0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (btLr, 17pt indent, 6pt glyph, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 80,
+                        "widthPt": 20,
+                        "xPt": 0,
+                        "yPt": -0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (tbRl, 0pt indent, 6pt glyph, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 80,
+                        "widthPt": 20,
+                        "xPt": 0,
+                        "yPt": -0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (tbRl, 0pt indent, 6pt glyph, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 80,
+                        "widthPt": 20,
+                        "xPt": 0,
+                        "yPt": -0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (tbRl, 10pt indent, 2pt glyph, cantSplit false) 1`] = `
 [
   [
@@ -10741,6 +16923,257 @@ exports[`headers and footers taller than the body area before compatibility mode
 `;
 
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (tbRl, 17pt indent, 6pt glyph, cantSplit true) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  null,
+                  {
+                    "heightPt": 20,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 80,
+                        "widthPt": 20,
+                        "xPt": 0,
+                        "yPt": -0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                24,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (tbRlV, 0pt indent, 2pt glyph, cantSplit false) 1`] = `
+[
+  [
+    [
+      [
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 24,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 24,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 16,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            {
+              "heightPt": 24,
+              "widthPt": 160,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 80,
+                        "widthPt": 20,
+                        "xPt": 0,
+                        "yPt": -0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves rotated text that stays outside the clip (tbRlV, 0pt indent, 2pt glyph, cantSplit true) 1`] = `
 [
   [
     [
@@ -12121,6 +18554,410 @@ exports[`headers and footers taller than the body area before compatibility mode
   ],
 ]
 `;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves two nested rows below a 4pt margin as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 10,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 10,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 10,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      null,
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves two nested rows below a 4pt margin, before mode 15 as it was where the band would cut the glyph 1`] = `
+[
+  [
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 20,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 20,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        null,
+        {
+          "heightPt": 4,
+          "widthPt": 80,
+          "xPt": 20,
+          "yPt": 76,
+        },
+        [
+          {
+            "heightPt": 4,
+            "widthPt": 80,
+            "xPt": 20,
+            "yPt": 76,
+          },
+          [
+            {
+              "heightPt": 4,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 76,
+            },
+            {
+              "heightPt": 0,
+              "widthPt": 80,
+              "xPt": 20,
+              "yPt": 80,
+            },
+            null,
+            [
+              [
+                4,
+                [
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  {
+                    "heightPt": 0,
+                    "widthPt": 80,
+                    "xPt": 0,
+                    "yPt": 0,
+                  },
+                  [
+                    {
+                      "heightPt": 10,
+                      "widthPt": 80,
+                      "xPt": 0,
+                      "yPt": 0,
+                    },
+                    [
+                      {
+                        "heightPt": 10,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      {
+                        "heightPt": 10,
+                        "widthPt": 80,
+                        "xPt": 0,
+                        "yPt": 0,
+                      },
+                      null,
+                      [
+                        [
+                          0,
+                          [
+                            "paragraph",
+                            0,
+                          ],
+                        ],
+                      ],
+                    ],
+                  ],
+                ],
+              ],
+              [
+                4,
+                [
+                  "paragraph",
+                  0,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+    ],
+    [
+      [
+        "paragraph",
+        76,
+      ],
+    ],
+  ],
+  [
+    "",
+    "",
+    "p",
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves two nested rows below a 5pt margin as it was where the band would cut the glyph 1`] = `"Error: Table footnote admission did not converge"`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > leaves two nested rows between two rules as it was where the band would cut the glyph 1`] = `"Error: Table footnote admission did not converge"`;
 
 exports[`headers and footers taller than the body area before compatibility mode 15 > paints a nested double rule of 1pt where it was (2.5pt top margin, cantSplit true) 1`] = `
 [

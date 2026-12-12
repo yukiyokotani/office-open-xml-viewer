@@ -2706,6 +2706,10 @@ export function takeTableFragment(
   // this page and the next ones, the rows keep their geometry as well: a
   // row is recovered inside the geometry its shown paint has, or not at
   // all.
+  // Nor may the answer be taller than the fragment it replaces: the page
+  // is charged the extent of the fragment (footnote admission weighs it
+  // and the notes against a fresh page), so a taller one could fail where
+  // the fragment as it was paginated.
   // A band without height shows nothing however it is retaken, and a
   // nested table on one is retaken whenever the table around it is: it is
   // left before its fragment is read, so that nesting does not multiply
@@ -2717,7 +2721,9 @@ export function takeTableFragment(
   const recovered = takeSettledTableFragment(source, cursor, Object.freeze({
     ...context, recoversExhaustedBand: recovery,
   }));
-  if (recovered.fragment === null || !showsRecoveredCells(recovered.fragment, recovery, context)) return result;
+  if (recovered.fragment === null
+    || recovered.fragment.flowBounds.heightPt > result.fragment.flowBounds.heightPt + EPSILON_PT
+    || !showsRecoveredCells(recovered.fragment, recovery, context)) return result;
   const shown = shownOwnPaint(result.fragment, context.availableHeightPt);
   const kept = new Set(shownOwnPaint(recovered.fragment, context.availableHeightPt).paint);
   return shown.paint.every((paint) => kept.has(paint))
@@ -2895,9 +2901,12 @@ function cellBlockFrame(cell: FragmentCell, block: FragmentCell['blocks'][number
 /** Whether some inked placement (lineHasInk) of a table, at any nesting
  * depth, lies inside every clip around it on both axes: the retained ink
  * of each placement (placementInkBoxes), so that neither the leading of a
- * taller line nor the empty part of a font box is read as ink, by at
- * least MIN_SHOWN_INK_PT on each axis and whole on one of them, each mapped through the frames of the cells
- * around it (cellBlockFrame), a rotated cell's transform included. The
+ * taller line nor the empty part of a font box is read as ink, and the
+ * whole of it: a box that a clip cuts proves nothing, since the part left
+ * may be a gap of the glyph (between the dots of a colon), while a box
+ * that is not empty and lies whole inside the clips always paints its
+ * ink. Each box is mapped through the frames of the cells around it
+ * (cellBlockFrame), a rotated cell's transform included. The
  * clips are those canvas-table.ts paints under: each table fragment, each
  * exact-height cell (§17.4.80) and each rotated cell, the content clip of
  * each upright cell around its paragraphs (WORD_CELL_CONTENT_CLIP) and a
@@ -2905,8 +2914,8 @@ function cellBlockFrame(cell: FragmentCell, block: FragmentCell['blocks'][number
  * a recovery must achieve: a block reaching into the clip without ink in
  * it shows no content, and neither does ink that an indent, an offset or
  * a rotation leaves beside the clip. The clips are intersected on the way
- * down and the box is cut by the result, so two clips that each overlap
- * the box and do not meet show nothing. `frame` places the table's
+ * down and the box must lie inside the result, so two clips that each
+ * overlap the box and do not meet show nothing. `frame` places the table's
  * coordinates in those of `clip`. */
 function tableShowsInk(table: TableLayout, frame: Matrix2DData, clip: ClipEdges): boolean {
   const inside = cutClip(clip, table.clipBounds && mapClip(frame, table.clipBounds));
@@ -2924,68 +2933,42 @@ function cellShowsInk(cell: FragmentCell, frame: Matrix2DData, clip: ClipEdges):
     const local = composeAffine(frame, cellBlockFrame(cell, block));
     if (layout.kind === 'table') return tableShowsInk(layout, local, inside);
     const paragraph = cutClip(content, layout.clipBounds && mapClip(local, layout.clipBounds));
-    const turned = local.b !== 0;
     return layout.lines.some((line) => line.placements.some((placement) => (
       placementInkBoxes(placement).some((ink) => {
-        const box = mapClip(local, ink.box);
-        // The box cut by the intersection of every clip on the way down,
-        // which is empty where two of them do not meet.
-        const shown = cutClip(box, paragraph);
-        const across = shown.rightPt - shown.leftPt;
-        const down = shown.bottomPt - shown.topPt;
-        if (across < MIN_SHOWN_INK_PT || down < MIN_SHOWN_INK_PT) return false;
-        const wholeAcross = across + EPSILON_PT >= box.rightPt - box.leftPt;
-        const wholeDown = down + EPSILON_PT >= box.bottomPt - box.topPt;
-        // A font box is shown only whole, since the glyph may lie anywhere
-        // in it; and ink cut on both axes may be cut to an empty corner.
-        return ((turned ? ink.tightDown : ink.tightAcross) || wholeAcross)
-          && ((turned ? ink.tightAcross : ink.tightDown) || wholeDown)
-          && (wholeAcross || wholeDown);
+        if (ink.widthPt <= EPSILON_PT || ink.heightPt <= EPSILON_PT) return false;
+        const box = mapClip(local, ink);
+        // Inside the intersection of every clip on the way down, which is
+        // empty where two of them do not meet.
+        return box.leftPt + EPSILON_PT >= paragraph.leftPt && box.rightPt <= paragraph.rightPt + EPSILON_PT
+          && box.topPt + EPSILON_PT >= paragraph.topPt && box.bottomPt <= paragraph.bottomPt + EPSILON_PT;
       }))));
   });
 }
 
-/** The least extent of ink, on each axis, that counts as shown: half a
- * device pixel at one pixel per point, below which it covers no pixel
- * centre. */
-const MIN_SHOWN_INK_PT = 0.5;
-
-/** A box of what a line placement paints, in the coordinates of its
- * paragraph, and on which axes it is the retained ink of the paint and
- * not a looser box around it. */
-type InkBox = Readonly<{ box: LayoutRect; tightAcross: boolean; tightDown: boolean }>;
-
-/** The ink of a line placement, from what layout retains for the painter:
- * for text, each paint operation that draws something, by its glyph ink
- * (GlyphInkBounds across, the block-axis ink or the glyph ink down), and
- * by the font box of the placement on an axis without retained ink; for an
- * inline object its own box, which a line clip or a rotation makes a
- * looser one. A tab, blank text and an anchor host paint nothing here.
- * Marks drawn around the text (emphasis, ruby, effects) are left out: ink
- * that is not read can only keep a fragment as it was. */
-function placementInkBoxes(placement: ParagraphLayout['lines'][number]['placements'][number]): readonly InkBox[] {
-  if (placement.kind === 'tab' || placement.kind === 'anchor-host') return [];
-  if (placement.kind !== 'text') {
-    const tight = placement.lineClip === undefined && !(placement.kind === 'resource' && placement.rotationDeg);
-    return [{ box: placement.bounds, tightAcross: tight, tightDown: tight }];
-  }
-  const font = placement.highlightBounds ?? placement.bounds;
-  return placement.paintOps.filter((op) => /[^\s\u00ad]/u.test(op.text)).map((op) => {
+/** The ink boxes of a line placement, in the coordinates of its
+ * paragraph, from what layout retains for the painter: each text paint
+ * operation that draws something, by its glyph ink (GlyphInkBounds
+ * across, the block-axis ink or the glyph ink down). Only boxes known on
+ * both axes: text without retained glyph ink gives none, since a font box
+ * says nothing of where the glyph lies in it. Neither does anything else
+ * a line holds: an inline picture or shape has a box, and layout does not
+ * know whether it paints in it (a shape without fill or line, a picture
+ * of transparent pixels). Marks drawn around the text (emphasis, ruby,
+ * effects) are left out too. Ink that is not read can only keep a
+ * fragment as it was. */
+function placementInkBoxes(placement: ParagraphLayout['lines'][number]['placements'][number]): readonly LayoutRect[] {
+  if (placement.kind !== 'text') return [];
+  return placement.paintOps.flatMap((op) => {
     const ink = op.glyphOrientation ? undefined : op.inkBounds;
-    const baseXPt = placement.origin.xPt + op.offset.xPt;
+    if (!ink || !/[^\s\u00ad]/u.test(op.text)) return [];
     const baseYPt = placement.origin.yPt + op.offset.yPt;
-    const penXPt = baseXPt + (op.glyphOffsetPt?.xPt ?? 0);
+    const penXPt = placement.origin.xPt + op.offset.xPt + (op.glyphOffsetPt?.xPt ?? 0);
     const penYPt = baseYPt + (op.glyphOffsetPt?.yPt ?? 0);
-    const leftPt = ink ? penXPt + ink.xMinPt * op.scaleX : font.xPt;
-    const rightPt = ink ? penXPt + ink.xMaxPt * op.scaleX : font.xPt + font.widthPt;
     const block = op.blockAxisInkBounds;
-    const topPt = block ? baseYPt + block.startPt : ink ? penYPt - ink.ascentPt : font.yPt;
-    const bottomPt = block ? baseYPt + block.endPt : ink ? penYPt + ink.descentPt : font.yPt + font.heightPt;
-    return {
-      box: { xPt: leftPt, yPt: topPt, widthPt: rightPt - leftPt, heightPt: bottomPt - topPt },
-      tightAcross: ink !== undefined,
-      tightDown: block !== undefined || ink !== undefined,
-    };
+    const topPt = block ? baseYPt + block.startPt : penYPt - ink.ascentPt;
+    const bottomPt = block ? baseYPt + block.endPt : penYPt + ink.descentPt;
+    const leftPt = penXPt + ink.xMinPt * op.scaleX;
+    return [{ xPt: leftPt, yPt: topPt, widthPt: ink.xMaxPt * op.scaleX - ink.xMinPt * op.scaleX, heightPt: bottomPt - topPt }];
   });
 }
 
