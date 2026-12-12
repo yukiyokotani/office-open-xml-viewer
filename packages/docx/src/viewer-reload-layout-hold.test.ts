@@ -181,3 +181,43 @@ describe.each(viewers)('%s reload holds the outgoing background layout (#2544)',
     viewer.destroy();
   });
 });
+
+// A superseded acquisition may never settle: the scroll viewer must not keep
+// its per-load record (controller and cleanup) past the load's abort.
+describe('DocxScrollViewer per-load hold records', () => {
+  const retained = (viewer: Viewer) =>
+    (viewer as unknown as { _outgoingLayoutHolds: Map<unknown, unknown> })._outgoingLayoutHolds.size;
+
+  it('retains no record of a stuck superseded reload, nor any after destroy()', async () => {
+    const viewer = viewers[1]![1]();
+    const first = engineWithBackgroundLayout();
+    const latest = controllable();
+    vi.spyOn(DocxDocument, 'load')
+      .mockResolvedValueOnce(first.engine.asDoc())
+      .mockImplementationOnce(() => new Promise<DocxDocument>(() => {}))
+      .mockImplementationOnce(() => latest.promise);
+    await viewer.load('one.docx');
+
+    void viewer.load('stuck.docx');
+    await settle();
+    expect(retained(viewer)).toBe(1);
+    const current = viewer.load('three.docx');
+    await settle();
+    // Only the newest load's record remains.
+    expect(retained(viewer)).toBe(1);
+    latest.reject(new Error('boom'));
+    await expect(current).rejects.toThrow('boom');
+    expect(retained(viewer)).toBe(0);
+
+    // A load still pending at teardown leaves nothing behind either.
+    vi.mocked(DocxDocument.load).mockImplementationOnce(() => new Promise<DocxDocument>(() => {}));
+    void viewer.load('stuck-again.docx').catch(() => undefined);
+    await settle();
+    expect(retained(viewer)).toBe(1);
+    expect(first.suspension.suspended).toBe(true);
+    viewer.destroy();
+    expect(retained(viewer)).toBe(0);
+    expect(first.suspension.suspended).toBe(false);
+    await first.finish();
+  });
+});

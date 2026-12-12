@@ -311,20 +311,26 @@ export class DocxScrollViewer implements ZoomableViewer {
       this._pendingRequestedView = inheritedRequestedView;
       // The outgoing document stays installed until the replacement commits,
       // but its main-mode background pagination must not share the thread
-      // with this load (#2544). The hold ends when this load is aborted
-      // (superseded or destroyed) or reaches finishLoad(), whichever is first:
-      // a committed replacement has destroyed the outgoing document by then,
-      // and a failed one lets it finish its layout.
-      this._outgoingLayoutHolds.set(
-        loadAbort,
-        holdOutgoingLayoutUntilAbort(this._documentOwner.current, loadAbort.signal),
-      );
+      // with this load (#2544). The hold, and this viewer's record of it, end
+      // when this load is aborted (superseded or destroyed) or reaches
+      // finishLoad(), whichever is first: a superseded acquisition may never
+      // settle. A committed replacement has destroyed the outgoing document
+      // by then, and a failed one lets it finish its layout.
+      const release = holdOutgoingLayoutUntilAbort(this._documentOwner.current, loadAbort.signal);
+      const cleanup = () => {
+        loadAbort.signal.removeEventListener('abort', cleanup);
+        this._outgoingLayoutHolds.delete(loadAbort);
+        release();
+      };
+      if (!loadAbort.signal.aborted) {
+        loadAbort.signal.addEventListener('abort', cleanup, { once: true });
+        this._outgoingLayoutHolds.set(loadAbort, cleanup);
+      }
       return loadAbort;
     },
     isCurrentLoad: (loadAbort) => this._pendingLoadAbort === loadAbort,
     finishLoad: (loadAbort) => {
       this._outgoingLayoutHolds.get(loadAbort)?.();
-      this._outgoingLayoutHolds.delete(loadAbort);
       if (this._pendingLoadAbort !== loadAbort) return;
       this._pendingLoadAbort = null;
       this._pendingRequestedView = undefined;
@@ -1339,6 +1345,8 @@ export class DocxScrollViewer implements ZoomableViewer {
     this._destroyed = true;
     this._pendingLoadAbort?.abort();
     this._pendingLoadAbort = null;
+    // Superseded loads were aborted already; whatever is left is released here.
+    for (const cleanup of [...this._outgoingLayoutHolds.values()]) cleanup();
     this._pendingViewChanged = null;
     this._findRequestGeneration++;
     this._errorRouter.close();
