@@ -206,14 +206,12 @@ export function withProbeTextState<T>(context: CanvasFontBoxProbeContext, probe:
   }
 }
 
-export const SENTINEL_PROBE_TEXT = 'A';
-
 export function sentinelsWork(context: CanvasFontBoxProbeContext): boolean {
   return withProbeTextState(context, () => {
     try {
       return SENTINELS.every((sentinel) => {
         context.font = `${PROBE_EM}px ${quoteCssFontFamily(sentinel.family)}`;
-        const measured = context.measureText(SENTINEL_PROBE_TEXT);
+        const measured = context.measureText('A');
         const scale = PROBE_EM / SENTINEL_UPM;
         return Math.abs(measured.width - sentinel.advance * scale) < 0.01
           && Math.abs(measured.actualBoundingBoxAscent - sentinel.inkUp * scale) < 1
@@ -268,8 +266,11 @@ function drawnGeometry(context: CanvasFontBoxProbeContext, font: string, text: s
     m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
 }
 
-const sameDrawn = (a: readonly number[], b: readonly number[]) =>
-  a.every((value, index) => Number.isFinite(value) && Object.is(value, b[index]));
+function sameDrawn(a: readonly number[], b: readonly number[]): boolean | undefined {
+  // A partial ink box proves neither a different control nor a missing glyph.
+  if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) return undefined;
+  return a.every((value, index) => Object.is(value, b[index]));
+}
 
 /**
  * Whether the faces of the Canvas font `font` (a CSS font shorthand whose
@@ -278,8 +279,8 @@ const sameDrawn = (a: readonly number[], b: readonly number[]) =>
  * appending a sentinel to the family list ends font fallback there, so
  * `list, A` and `list, B` measure `text` alike exactly when no sentinel glyph
  * was needed. A control first shows that a sentinel alone draws `text` at
- * all. Undefined when the realm's sentinels do not work (not loaded or not
- * applied) or the font cannot be split: callers then decline whatever the
+ * all. Undefined for incomplete metrics, unavailable sentinels or a font
+ * that cannot be split: callers then decline whatever the
  * proof would admit. The context's font is restored.
  */
 export function fontDrawsText(
@@ -308,7 +309,7 @@ export function createFontDrawsTextProbe(
     if (!available) return undefined;
     return withProbeTextState(context, () => {
       try {
-        if (sameDrawn(drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text))) {
+        if (sameDrawn(drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text)) !== false) {
           return undefined;
         }
         return sameDrawn(drawnGeometry(context, `${prefix}${split[2]}, ${a}`, text),

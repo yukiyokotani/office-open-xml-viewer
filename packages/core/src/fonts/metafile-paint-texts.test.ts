@@ -87,6 +87,12 @@ describe('metafile text demand covers what the players measure and paint', () =>
     expect(missing(symbol)).toEqual([]);
   });
 
+  it('excludes sentinel-only text from ANSI EMF font demand', () => {
+    const demand = scalarsOf(emfTextFixture('Arial', ['\uf001'], { charset: 0 }));
+    expect(demand).toContain(0xf001);
+    expect(demand).not.toContain(0x0041);
+  });
+
   it('streams record by record and stops when the visitor does', () => {
     // A large picture of repeated symbol-charset text: each record's texts
     // are visited as it is walked, never accumulated.

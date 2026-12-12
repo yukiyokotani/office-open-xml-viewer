@@ -901,6 +901,21 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     };
   }
 
+  it('keeps drawable symbol codes when Canvas omits actualBoundingBoxRight', () => {
+    const m = makeRecordingCtx((font) => font.includes('"Custom"'));
+    useSentinels(m, '"Custom"');
+    const measure = m.ctx.measureText.bind(m.ctx);
+    m.ctx.measureText = (text) => {
+      const metrics = measure(text);
+      Reflect.deleteProperty(metrics, 'actualBoundingBoxRight');
+      return metrics;
+    };
+    const report = vi.fn();
+    playEmf(symbolTextFile('Custom', 2, '\uf041'), m.ctx, 100, 100, { onUnsupported: report });
+    expect(report).not.toHaveBeenCalled();
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf041');
+  });
+
   it('converts missing codes routed to sentinels even when the selected box differs from fallback', () => {
     const m = makeRecordingCtx((font) => font.includes('"Symbol"'));
     useSentinels(m);

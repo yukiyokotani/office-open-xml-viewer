@@ -8,8 +8,8 @@
  * stream the way the players do, without drawing: it tracks only what decides
  * the painted text (the WMF object table, the selected font and the saved DC
  * levels that restore it) and decodes each text record exactly as its player
- * does. Everything a player may paint or measure for a record is returned,
- * which is a superset of what one playback paints:
+ * does. Everything a player may paint or measure with document
+ * fonts is returned, a superset of what one playback paints:
  *
  * - WMF META_TEXTOUT / META_EXTTEXTOUT (MS-WMF 2.3.3.20 / 2.3.3.5): the
  *   String decoded under the selected font's CharacterSet (the player's own
@@ -31,7 +31,6 @@
  * conversion), so private-use codes in it are demanded as themselves.
  * Compressed (`.wmz` / `.emz`) or unrecognised bytes play nothing.
  */
-import { SENTINEL_PROBE_TEXT } from './route-sentinels.js';
 import { isEmf, isWmf } from '../image/wmf.js';
 import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
 import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
@@ -118,9 +117,8 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
     }
     // WMF symbolCodeCoverage decides at paint time whether the face draws
     // every code. Otherwise the whole record can convert if every code maps.
-    // Include both decodings and the sentinel validation text.
+    // Include both decodings. Sentinel validation uses only generated faces.
     const symbol = font.charset === SYMBOL_CHARSET;
-    if (symbol && !visit(SENTINEL_PROBE_TEXT)) return false;
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
     for (const covers of symbol ? [false, true] : [false]) {
       const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers);
@@ -221,7 +219,6 @@ function visitEmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
         // A SYMBOL_CHARSET font's cmap codes are converted through its
         // published repertoire when the record has no options (emf.ts).
         if (options === 0 && /[\uf000-\uf0ff]/.test(string)) {
-          if (!visit(SENTINEL_PROBE_TEXT)) return;
           for (const face of METAFILE_SYMBOL_FACES) {
             const converted = decodeMetafileSymbolText(string, face, true);
             if (converted !== null && !visit(converted)) return;
