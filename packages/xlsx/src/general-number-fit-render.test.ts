@@ -8,7 +8,7 @@ import type { Styles, Worksheet, XlsxTextRunInfo } from './types.js';
 function paint(opts: {
   value: number | string; anchorOffscreen: boolean; charWidth: number; single?: boolean;
   indent?: number; alignH?: 'left' | 'center' | 'distributed'; rtl?: boolean;
-  hashWidth?: number;
+  hashWidth?: number; verticalMerge?: boolean; onIcon?: () => void;
   onPaint?: (text: string, font: string, x: number) => void;
   icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
   onTextRun?: (run: XlsxTextRunInfo) => void;
@@ -26,6 +26,7 @@ function paint(opts: {
       const advance = text === '#' && opts.hashWidth ? opts.hashWidth : String(ctx.font).includes('10px') ? 4 : 7;
       return { width: text.length * advance };
     },
+    fill: () => opts.onIcon?.(),
     transform: (x: number) => opts.onScale?.(x),
     fillText: (text: string, x: number) => {
       if (/^#+$/u.test(text)) opts.onHash?.(x, ctx.font, clipRight);
@@ -54,7 +55,8 @@ function paint(opts: {
     ] }],
     colWidths: { 1: w, 2: w, 3: w }, rowHeights: {},
     defaultColWidth: w, defaultRowHeight: 15,
-    mergeCells: opts.single || opts.centerAcross ? [] : [{ top: 1, left: 1, bottom: 1, right: 3 }],
+    mergeCells: opts.verticalMerge ? [{ top: 1, left: 1, bottom: 3, right: 1 }]
+      : opts.single || opts.centerAcross ? [] : [{ top: 1, left: 1, bottom: 1, right: 3 }],
     freezeRows: 0, freezeCols: 0, images: [], charts: [],
     conditionalFormats: opts.icon ? [{
       sqref: [{ top: 0, left: 0, bottom: 10, right: 10 }],
@@ -64,8 +66,9 @@ function paint(opts: {
       }],
     }] : [],
   } as unknown as Worksheet;
-  renderViewport(ctx, ws, styles, opts.anchorOffscreen
-    ? { row: 1, col: 2, rows: 1, cols: 2 }
+  renderViewport(ctx, ws, styles, opts.verticalMerge
+    ? { row: opts.anchorOffscreen ? 2 : 1, col: 1, rows: 2, cols: 1 }
+    : opts.anchorOffscreen ? { row: 1, col: 2, rows: 1, cols: 2 }
     : { row: 1, col: 1, rows: 1, cols: 3 }, { onTextRun: opts.onTextRun });
   return texts;
 }
@@ -110,10 +113,21 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect(runs).toMatchObject([{ text: '789', width: 8 }]);
   });
 
-  it('fits comma-scaled General with its literals', () => {
-    const opts = { value: 12345.678, anchorOffscreen: false, single: true, charWidth: 6 };
-    expect(paint({ ...opts, formatCode: 'General,' })).toContain('12.346');
-    expect(paint({ ...opts, formatCode: 'General," k"' })).toContain('12.3 k');
+  it.each(both)('paints the icon that forces overflow in a 16px A1:A3 merge (anchor offscreen: %s)', anchorOffscreen => {
+    const opts = { value: 1, formatCode: '0', verticalMerge: true, anchorOffscreen, charWidth: 2 };
+    const runs: XlsxTextRunInfo[] = [];
+    expect(hashes(paint({ ...opts, onTextRun: run => runs.push(run) }))).toEqual([]);
+    expect(runs).toMatchObject([{ cellRef: 'A1', text: '1', width: 16 }]);
+    let icons = 0;
+    expect(hashes(paint({ ...opts, icon: true, onIcon: () => icons++ }))).toEqual(['#']);
+    expect(icons).toBe(1);
+  });
+
+  it('keeps the most precise complete General suffix that fits before the right anchor', () => {
+    const opts = { value: 12.345678, formatCode: 'General" k"', anchorOffscreen: false, single: true };
+    // Six 7px advances fit exactly before the 3px right inset.
+    expect(paint({ ...opts, charWidth: 45 / 8 })).toContain('12.3 k');
+    expect(paint({ ...opts, charWidth: 44 / 8 })).toContain('12 k');
   });
 
   it('uses the aligned clip for a digit that misses the General padding budget', () => {

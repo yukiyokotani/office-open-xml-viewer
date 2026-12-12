@@ -67,6 +67,13 @@ describe('the General keyword beside literal text', () => {
     expect(generalSectionAffixes('\\(General\\)')).toEqual({ prefix: '(', suffix: ')', percent: false });
   });
 
+  it('keeps comma scaling specific to digit placeholders (§18.8.30)', () => {
+    for (const body of ['General,', 'General," k"', 'General,," M"', 'General,%']) {
+      expect(generalSectionAffixes(body), body).toBeNull();
+    }
+    expect(generalSectionAffixes('General","')?.suffix).toBe(',');
+  });
+
   it('is not a General section with any other token', () => {
     for (const body of ['0.00', '"General"', 'General0', 'yyyy General', 'General General', '@General', '']) {
       expect(generalSectionAffixes(body), body).toBeNull();

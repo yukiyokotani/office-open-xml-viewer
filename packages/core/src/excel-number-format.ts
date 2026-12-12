@@ -167,8 +167,6 @@ export interface GeneralSectionAffixes {
   suffix: string;
   /** An unquoted `%` scales the value by 100 (§18.8.30). */
   percent: boolean;
-  /** Apply §18.8.30 placeholder scaling to General too (#2592). */
-  commaScale?: number;
 }
 
 /**
@@ -185,7 +183,6 @@ export function generalSectionAffixes(body: string): GeneralSectionAffixes | nul
   let suffix = '';
   let seen = false;
   let percent = false;
-  let commaScale = 0;
   const add = (text: string): void => {
     if (seen) suffix += text; else prefix += text;
   };
@@ -214,10 +211,6 @@ export function generalSectionAffixes(body: string): GeneralSectionAffixes | nul
       if (seen) return null;
       seen = true;
       i += 7;
-      while (body[i] === ',') {
-        commaScale++;
-        i++;
-      }
     } else if (ch === '%') {
       percent = true;
       add(ch);
@@ -229,7 +222,7 @@ export function generalSectionAffixes(body: string): GeneralSectionAffixes | nul
       return null;
     }
   }
-  return seen ? { prefix, suffix, percent, ...(commaScale ? { commaScale } : {}) } : null;
+  return seen ? { prefix, suffix, percent } : null;
 }
 
 /** Index of the text section (§18.8.30), or -1: the fourth section when

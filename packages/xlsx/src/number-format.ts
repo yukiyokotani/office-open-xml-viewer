@@ -432,7 +432,7 @@ function generalNumberWithDecimal(
   }
   const value = decimalDigits(Math.abs(num));
   // Shift decimal digits so percent scaling cannot overflow a finite value.
-  value.exp += (affixes?.percent ? 2 : 0) - 3 * (affixes?.commaScale ?? 0);
+  if (affixes?.percent) value.exp += 2;
   let previous: string | null = null;
   for (let budget = GENERAL_MAX_CHARS; budget >= 1; budget--) {
     const body = generalForBudget(value, budget);

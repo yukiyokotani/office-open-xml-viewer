@@ -1797,11 +1797,6 @@ function drawMultiLineRichText(
   }
 }
 
-/** ECMA-376 §18.3.1.13 col@width: a column's pixel width is its text area plus
- *  "4 pixels of margin padding (two on each side), plus 1 pixel padding for
- *  the gridlines". */
-const COLUMN_TEXT_PADDING_PX = 5;
-
 function baselineShift(font: CellFont, cs: number): number {
   const size = vMetricPx(font.size, cs);
   if (font.vertAlign === 'superscript') return -Math.round(size * 0.35);
@@ -1853,22 +1848,7 @@ function fitNumberToCell(
   const { clipWidth } = area;
   if (clipWidth <= 0) return { ...formatted, fill: true };
   if (formatted.general) {
-    // Keep General's §18.3.1.13 padding budget for choosing precision.
-    // Before painting hashes, allow the narrowest measured form to use
-    // the actual aligned clip, just like a fixed representation.
-    const availableW = Math.min(clipWidth, area.width - COLUMN_TEXT_PADDING_PX);
-    let narrowest: string | undefined;
-    let minWidth = Infinity;
-    const fitted = fitGeneralNumber(cell, formatted, (text) => {
-      const width = measure(text);
-      if (width < minWidth) {
-        minWidth = width;
-        narrowest = text;
-      }
-      return width <= availableW;
-    }, regionalFormat);
-    return fitted.fill && narrowest !== undefined && minWidth <= clipWidth
-      ? { ...formatted, text: narrowest } : fitted;
+    return fitGeneralNumber(cell, formatted, text => measure(text) <= clipWidth, regionalFormat);
   }
   return measure(formatted.text) > clipWidth ? { ...formatted, fill: true } : formatted;
 }
@@ -2177,6 +2157,27 @@ interface RenderContext {
 // ────────────────────────────────────────────────────────────────
 // Icon Set drawing
 // ────────────────────────────────────────────────────────────────
+function cellIconPadding(icon: CfResult['iconSet'], width: number, height: number): number {
+  return icon && icon.name !== 'NoIcons' ? Math.max(8, Math.round(Math.min(width, height) * 0.55)) + 4 : 0;
+}
+
+/** Reserve exactly the painted icon and its two-pixel margins, including
+ * when a merged cell's anchor has scrolled outside the viewport. */
+function paintCellIcon(
+  ctx: CanvasRenderingContext2D, icon: CfResult['iconSet'], x: number, y: number, width: number, height: number,
+): number {
+  const pad = cellIconPadding(icon, width, height);
+  if (!icon || !pad) return 0;
+  const size = pad - 4;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
+  drawCfIcon(ctx, icon.name, icon.index, x + 2, y + (height - size) / 2, size);
+  ctx.restore();
+  return pad;
+}
+
 const ICON_COLORS_3 = ['#FF0000', '#FFFF00', '#00B050'];
 const ICON_COLORS_4 = ['#FF0000', '#FF6600', '#FFFF00', '#00B050'];
 const ICON_COLORS_5 = ['#FF0000', '#FF6600', '#FFFF00', '#92D050', '#00B050'];
@@ -2501,7 +2502,7 @@ function renderQuadrant(
     // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
     // character widths (MDW) of the workbook's normal-style font.
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
-    const iconReserve = cf.iconSet ? Math.max(8, Math.round(Math.min(cW, cH) * 0.55)) + 4 : 0;
+    const iconReserve = paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconReserve;
     const area = numberArea(aCx, cW, alignH, paddingX, leftPad, iconReserve, aCx);
     const numeric = cell.value.type === 'number' && !xf.wrapText && !xf.textRotation;
@@ -2899,9 +2900,7 @@ function renderQuadrant(
       // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
       // character widths (MDW) of the workbook's normal-style font.
       const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
-      // IconSet: reserve space on the left for the icon
-      const iconSz = cf.iconSet ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) : 0;
-      const iconPad = iconSz > 0 ? iconSz + 4 : 0;
+      const iconPad = paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH);
       const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
 
       // ECMA-376 §18.18.40 ST_HorizontalAlignment value `centerContinuous`:
@@ -3097,16 +3096,6 @@ function renderQuadrant(
       const rotation = xf.textRotation ?? 0;
       const isStacked = rotation === 255;
       const isRotated = rotation > 0 && rotation !== 255;
-
-      // Draw icon set icon (before text clip block)
-      if (cf.iconSet && iconSz > 0) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(cx, cy, cellW, cellH);
-        ctx.clip();
-        drawCfIcon(ctx, cf.iconSet.name, cf.iconSet.index, cx + 2, cy + (cellH - iconSz) / 2, iconSz);
-        ctx.restore();
-      }
 
       ctx.save();
       ctx.beginPath();
@@ -3665,10 +3654,7 @@ function requiredAutoCellHeightPx(
   // Keep the wrapping width identical to paint: icon-set cells reserve their
   // current icon square plus 4px. The icon itself scales with the row height,
   // so the row solver below iterates this monotonic dependency to a fixed point.
-  const iconSize = iconSet
-    ? Math.max(8, Math.round(Math.min(cellWidthPx, currentRowHeightPx) * 0.55))
-    : 0;
-  const iconPad = iconSize > 0 ? iconSize + 4 : 0;
+  const iconPad = cellIconPadding(iconSet, cellWidthPx, currentRowHeightPx);
   const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
   const availableWidth = Math.max(1, cellWidthPx - leftPad - paddingX);
   const rawRuns = cell.value.type === 'text' ? cell.value.runs : undefined;
@@ -4138,8 +4124,7 @@ function virtualizedTextOverflowOverscan(
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
-    const iconSize = cf.iconSet ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) : 0;
-    const iconPad = iconSize > 0 ? iconSize + 4 : 0;
+    const iconPad = cellIconPadding(cf.iconSet, cellW, cellH);
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
     const symbolRuns = symbolRichRuns(ctx, cell.value.type === 'text' ? cell.value.runs : undefined,
       effectiveFont, cs, cjkFallback, painted);
