@@ -1,13 +1,29 @@
 /// <reference types="node" />
 
 import { readFile } from 'node:fs/promises';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 import type { DocxDocumentModel } from './types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import { storeZip } from './conformance/generate.js';
+
+/** Every line-window query the layout makes: its top and the top it returns. */
+const lineQueries: Array<{ topYPt: number; resultYPt: number }> = [];
+vi.mock('./layout/float-wrap.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/float-wrap.js')>();
+  return {
+    ...actual,
+    computePreparedLineFloatWindow: (
+      ...args: Parameters<typeof actual.computePreparedLineFloatWindow>
+    ) => {
+      const window = actual.computePreparedLineFloatWindow(...args);
+      lineQueries.push({ topYPt: args[0], resultYPt: window.topY });
+      return window;
+    },
+  };
+});
 
 // ECMA-376 §17.3.3.1 br@clear through the parser and the production
 // paragraph layout: a 96 x 96 pt square-wrapped picture at the left margin,
@@ -41,11 +57,13 @@ interface Placement {
   readonly wrap?: string;
   /** Picture height (pt). */
   readonly heightPt?: number;
+  /** Further anchor runs before "A". */
+  readonly extra?: string;
 }
 
 function docx(
   clear: string | null,
-  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96 }: Placement = {},
+  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96, extra = '' }: Placement = {},
 ): Uint8Array {
   const size = 96 * EMU;
   const height = heightPt * EMU;
@@ -63,7 +81,7 @@ function docx(
   const brk = clear === null ? '<w:br/>' : `<w:br w:type="textWrapping" w:clear="${clear}"/>`;
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
     + `<w:body><w:p><w:pPr>${pPr}<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>`
-    + `${picture}<w:r><w:t>A</w:t></w:r><w:r>${brk}<w:t>B</w:t></w:r></w:p>`
+    + `${picture}${extra}<w:r><w:t>A</w:t></w:r><w:r>${brk}<w:t>B</w:t></w:r></w:p>`
     + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
     + '</w:sectPr></w:body></w:document>';
@@ -227,5 +245,46 @@ describe('w:br w:clear beside a picture that runs past the page', () => {
     // B starts the next page's body (its 72 pt top margin).
     const first = pages[1]!.layers.body.find((node) => node.kind === 'paragraph');
     expect(first?.kind === 'paragraph' ? first.lines[0]!.bounds.yPt : null).toBeCloseTo(72, 1);
+  });
+});
+
+describe('w:br w:clear at the end of the body', () => {
+  // Letter page, 1 in margins: the body ends at 720 pt. A picture from the
+  // paragraph's top (72) down to that end interrupts every line, and 20, 40
+  // or 80 full-width pictures fill the bottom margin below it. The line
+  // after clear=all reaches the body's end: B moves to the next page, and no
+  // line query looks below 720 pt.
+  const bottomMargin = (count: number) => Array.from({ length: count }, (_, index) => {
+    const height = 72 / count;
+    return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+      + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+      + `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round((720 + index * height) * EMU)}</wp:posOffset></wp:positionV>`
+      + `<wp:extent cx="${468 * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+      + `<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
+      + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
+      + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+      + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${468 * EMU}" cy="${Math.round(height * EMU)}"/></a:xfrm>`
+      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+      + '</wp:anchor></w:drawing></w:r>';
+  }).join('');
+  it('stops the clear at 720 pt and moves B to the next page', () => {
+    for (const count of [20, 40, 80]) {
+      lineQueries.length = 0;
+      const pages = layoutPages('all', { heightPt: 648, extra: bottomMargin(count) });
+      const text = (page: (typeof pages)[number] | undefined) => (page?.layers.body ?? [])
+        .flatMap((node) => node.kind === 'paragraph' ? node.lines : [])
+        .flatMap((line) => line.placements)
+        .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []);
+      expect(text(pages[0]), `${count}`).toEqual(['A']);
+      expect(text(pages[1]), `${count}`).toEqual(['B']);
+      const first = pages[1]!.layers.body.find((node) => node.kind === 'paragraph');
+      expect(first?.kind === 'paragraph' ? first.lines[0]!.bounds.yPt : null).toBeCloseTo(72, 1);
+      // A query's candidate tops strictly increase up to the top it
+      // returns, so no query returning at most 720 tested a top below it.
+      expect(lineQueries.length, `${count}`).toBeGreaterThan(0);
+      expect(Math.max(...lineQueries.map(({ resultYPt }) => resultYPt)), `${count}`).toBeLessThanOrEqual(720);
+      expect(lineQueries.some(({ resultYPt }) => resultYPt === 720), `${count}`).toBe(true);
+    }
   });
 });

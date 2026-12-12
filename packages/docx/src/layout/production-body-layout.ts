@@ -392,7 +392,9 @@ function buildMeasureState(
               startYPt: cellState.y,
               paragraphXPt: 0,
               availableWidthPt: paragraphWidthPt,
-              maximumYPt: cellState.pageH,
+              // A cell's content has no block end while it is measured: the
+              // row grows to hold it and pagination splits the row later.
+              maximumYPt: Number.POSITIVE_INFINITY,
               suppressSpaceBefore: topBorder.suppressSpaceBefore,
             },
             measurer: {
@@ -690,7 +692,9 @@ function acquireBodyParagraphAtLocation(
         startYPt: state.y,
         paragraphXPt: location.availableBounds.xPt,
         availableWidthPt: availableInlineExtentPt,
-        maximumYPt: state.pageH,
+        // The active body/column region's usable end, as the paginator
+        // computes it (block end less the footnote reserve).
+        maximumYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
       },
       measurer: { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },

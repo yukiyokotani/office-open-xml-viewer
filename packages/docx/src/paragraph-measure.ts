@@ -85,6 +85,10 @@ export interface ParagraphPlacement {
   readonly startYPt: number;
   readonly paragraphXPt: number;
   readonly availableWidthPt: number;
+  /** The usable block end of the region the paragraph is placed in (the
+   *  body/column end the paginator uses, a story's or text box's content
+   *  end; unbounded in a table cell). A clearing break's line search stops
+   *  there (WrapLayoutCtx.pageH). */
   readonly maximumYPt: number;
   readonly suppressSpaceBefore: boolean;
   readonly wrap?: WrapOracle;

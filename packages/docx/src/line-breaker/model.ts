@@ -889,7 +889,9 @@ export interface WrapLayoutCtx {
    * measurement supplies resolveLineAdvances so origins and probes include its
    * paragraph-wide allocation rather than only this fragment's metrics. */
   lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, uniformPositionAuto?: LayoutLine['uniformPositionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
-  /** Hard cap on Y to keep layout from running past the page. */
+  /** The usable block end of the region (ParagraphPlacement.maximumYPt):
+   *  a clearing break's line search stops there and a line it places there
+   *  ends the region (breakerState.regionExhausted). */
   pageH: number;
   /** Numbered paragraph whose first line may be narrowed by a float. The
    * marker occupies the authored first-line position, so the first-line
