@@ -31,8 +31,8 @@ function makeCtx(): CanvasRenderingContext2D {
 
 describe('xlsx Latin line-start-forbidden wrap (UAX#14 LB13)', () => {
   it('keeps "system," together — never orphans the comma nor tears the word', () => {
-    // Mock metrics = 11pt × 96/72 per character. maxWidth=247 lands in the
-    // band [234⅔,249⅓) where "aaaa bbbb system" fits on line 1 but the comma
+    // Mock metrics = 15px/char (round(11pt × 96/72)). maxWidth=247 lands in the
+    // band [240,255) where "aaaa bbbb system" fits on line 1 but the comma
     // overflows: the char-level kinsoku retract used to tear the word into
     // "aaaa bbbb syste" + "m," (verified empirically). The fix moves the whole
     // word + comma down together → "aaaa bbbb " / "system, cc".
