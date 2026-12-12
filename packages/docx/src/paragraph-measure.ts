@@ -407,11 +407,16 @@ export function measureParagraph(
     autoSpaceDN: paragraph.autoSpaceDN,
   });
   if (segments.length === 0) return measureMarkOnly(true);
-  for (const segment of segments) {
+  for (const [segmentIndex, segment] of segments.entries()) {
     if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
     const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
     if (!rule) continue;
-    const box = horizontalRuleBox(rule, segment.widthPt, segment.heightPt, placement.availableWidthPt, paragraphWidthPt);
+    // A rule that opens the paragraph sits on its first line, which the
+    // first-line or hanging indent (§17.3.1.12) narrows or widens; any other
+    // rule wraps onto a later line of the full indented width.
+    const lineWidthPt = segmentIndex === 0 && !continuation
+      ? Math.max(1, paragraphWidthPt - context.firstIndentPt) : paragraphWidthPt;
+    const box = horizontalRuleBox(rule, segment.widthPt, segment.heightPt, placement.availableWidthPt, lineWidthPt);
     segment.widthPt = box.widthPt;
     segment.objectSizePt = box.objectSizePt;
     // A position:relative offset still moves the painted rule (§19.1.2.19).
@@ -893,23 +898,21 @@ export function measureParagraph(
   };
 }
 
-/** A model source's paragraph that compresses justified spaces as Word's
- * mode 15 does (`__justifiedCompression`, set by a model source for
- * LibreOffice's JustifyLinesWithShrinking); DOCX never sets it. */
 /** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`).
  *
  * Length: `o:hrpct` is a share of "the page width without the margins"
- * ([MS-OI29500] notes on Part 4 §19.1.2.1), i.e. the text column or table
- * cell the paragraph is laid out in (`columnWidthPt`); with `o:hrpct="0"` the
- * shape's own `width` applies.
+ * ([MS-OI29500] notes on Part 4 §19.1.2.1); with `o:hrpct="0"` the shape's own
+ * `width` applies. Library policy, not measured against Word: the share is
+ * taken of the text column or table cell the paragraph is laid out in
+ * (`columnWidthPt`), which equals the specified width in a single-column body.
  *
- * Placement is library policy, after the HTML `<hr>` that Word maps the rule
- * to: the rule takes the whole line between the paragraph indents
- * (`lineWidthPt`), so text before or after it wraps to its own line, and
- * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places it inside that
- * line. A rule longer than the line keeps its length and overflows it like
- * any oversized inline object. Word's own placement beside text, in cells
- * and under indents has not been measured against Word controls yet. */
+ * Placement is library policy too, after the HTML `<hr>` that Word maps the
+ * rule to: the rule takes the whole line it is placed on (`lineWidthPt`), so
+ * text before or after it wraps to its own line, and `o:hralign` (ST_HrAlign
+ * §19.2.3.16, default left) places it inside that line. A rule longer than
+ * the line keeps its length and overflows it like any oversized inline
+ * object. Word's own placement beside text, in columns, cells and under
+ * indents has not been measured against Word controls yet. */
 export function horizontalRuleBox(
   rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
   authoredWidthPt: number,
@@ -927,6 +930,9 @@ export function horizontalRuleBox(
   };
 }
 
+/** A model source's paragraph that compresses justified spaces as Word's
+ * mode 15 does (`__justifiedCompression`, set by a model source for
+ * LibreOffice's JustifyLinesWithShrinking); DOCX never sets it. */
 function producerJustifiedCompression(paragraph: Readonly<{ alignment?: string | null }>): boolean {
   const alignment = paragraph.alignment;
   return (paragraph as { readonly __justifiedCompression?: boolean }).__justifiedCompression === true

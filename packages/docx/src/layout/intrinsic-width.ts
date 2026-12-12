@@ -34,7 +34,7 @@ import { paragraphCharacterGrid } from '../paragraph-measure.js';
 import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
 import { wordCharacterSpacingKeepsPunctuationCells, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
-import type { ParagraphLayoutSource, TextFontSlots } from './text.js';
+import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
 import type { DeepReadonly, TablePreferredWidthConstraint } from './types.js';
 import {
@@ -857,6 +857,14 @@ export function measureParagraphIntrinsicWidths(
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
   });
+  // A VML horizontal rule whose length is a share of its column
+  // (horizontalRuleBox) follows the width it is given and asks for none, like
+  // a percentage-width HTML `<hr>`; a rule of its own width keeps that width.
+  for (const segment of builtSegments) {
+    if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) continue;
+    const rule = (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
+    if (rule && rule.widthFraction !== null) segment.widthPt = 0;
+  }
   const segments = mergeCompatibleTextSegments(builtSegments, paragraphCharacterGrid(context));
   const glueWidthsPt = tabGlueWidthsPt(builtSegments, segments, context, measurer);
   const paragraphWidthPt = Math.max(

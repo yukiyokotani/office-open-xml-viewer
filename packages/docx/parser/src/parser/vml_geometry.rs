@@ -890,6 +890,12 @@ pub(super) fn arrows_enabled(shape: roxmltree::Node, definition: Option<roxmltre
 /// notes on Part 4 §19.1.2.1: `o:hrpct` is in tenths of a percent of the text
 /// width, clamped to 0..=1000 and 1000 when absent or unreadable; 0 means the
 /// shape's own width applies. ST_HrAlign (§19.2.3.16) defaults to left.
+///
+/// `o:hrnoshade` and `o:hrstd` are accepted without a fact of their own: every
+/// rule paints as its shape (fill and stroke), so the default shaded rule
+/// (`o:hrnoshade` false, "3-D shading") is drawn as a solid bar in its
+/// authored `fillcolor`. That is library policy pending Word controls; Word's
+/// shaded appearance has not been measured (#2579).
 pub(super) fn horizontal_rule(
     shape: roxmltree::Node,
     definition: Option<roxmltree::Node>,

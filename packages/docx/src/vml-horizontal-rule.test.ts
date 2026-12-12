@@ -100,6 +100,22 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     expect(block!.lines).toHaveLength(3);
   });
 
+  it('aligns a rule that opens a paragraph inside its first line', () => {
+    // firstLine 36pt narrows the first line to 451.3 - 36pt; a hanging 36pt
+    // under a 36pt left indent widens it back to the left indent.
+    const page = layout([
+      paragraph(rule('o:hrpct="500" o:hralign="right"'), '<w:ind w:firstLine="720"/>'),
+      paragraph(rule('o:hrpct="500" o:hralign="center"'), '<w:ind w:firstLine="720"/>'),
+      paragraph(rule('o:hrpct="500" o:hralign="right"'), '<w:ind w:left="720" w:hanging="720"/>'),
+    ].join(''));
+    const placed = bodyParagraphs(page).map((block) => rules(block)[0]!);
+    const half = COLUMN_PT / 2;
+    expect(placed[0]!.xPt + placed[0]!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
+    expect(placed[1]!.xPt).toBeCloseTo(LEFT_PT + 36 + (COLUMN_PT - 36 - half) / 2, 6);
+    expect(placed[2]!.xPt + placed[2]!.widthPt).toBeCloseTo(LEFT_PT + COLUMN_PT, 6);
+    expect(placed.every((entry) => entry.lineIndex === 0)).toBe(true);
+  });
+
   it('sizes a rule in a table cell from the cell', () => {
     const cellPt = 200;
     const page = layout(

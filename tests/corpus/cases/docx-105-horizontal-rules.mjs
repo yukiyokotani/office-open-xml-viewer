@@ -53,7 +53,7 @@ const parts = () => {
     ruleLine({ pct: 500, align: 'center' }),
     ruleLine({ pct: 500, align: 'right' }),
     caption('D. hrpct 0: one column (37.5 mm) wide, right'),
-    ruleLine({ pct: 0, align: 'right', widthPt: span(1, 1) / PT, std: false }),
+    ruleLine({ pct: 0, align: 'right', widthPt: span(1, 1) / PT }),
     caption('E. 100% rule in a two-column table cell'),
     raw(cellTable(p(EXACT, rule({ pct: 1000 })))),
     caption('F. Text before and after a 50% centred rule'),
