@@ -1215,19 +1215,17 @@ describe('headers and footers taller than the body area before compatibility mod
   });
 
   // An 84pt exact repeated header row, then a row of one 110pt line with a
-  // footnote reserving 16pt. Before mode 15 the header rows fit the band, so
-  // page 2 repeats them and paints the first 16pt of the row below, with its
-  // footnote. In mode 15 the line does not fit below them
-  // (word-repeated-header-row-admission): page 2 is laid out without them.
-  it('repeats the header above a clipped footnoted row on an ordinary page by mode', () => {
-    const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
-    const before = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], undefined);
-    expect(bodyTops(before)).toEqual([[['hd', 20]], [['hd', 20], ['r1', 104]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
-    expect(bodyTables(before).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 100, undefined]);
-    expect(before.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
-    const mode15Pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], { compatibilityMode: 15 });
-    expect(bodyTops(mode15Pages)).toEqual([[['hd', 20]], [['r1', 20]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
-    expect(mode15Pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+  // footnote reserving 16pt: page 2 repeats the header and paints the first
+  // 16pt of the row below it, with its footnote. A fragment that refers to
+  // footnotes is outside word-repeated-header-row-admission (unmeasured).
+  it('repeats the header above a clipped footnoted row on an ordinary page', () => {
+    for (const settings of bothModes) {
+      const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
+      const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], settings);
+      expect(bodyTops(pages)).toEqual([[['hd', 20]], [['hd', 20], ['r1', 104]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
+      expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 100, undefined]);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+    }
   });
 
   // #2495, ordinary pages in every mode. An exact row holding one 10pt line

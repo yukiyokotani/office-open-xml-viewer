@@ -3,6 +3,7 @@ import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
+import type { TableFragmentLayout } from './layout/table-pagination.js';
 import type { TableLayout } from './layout/types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
@@ -29,16 +30,24 @@ const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"
   </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
 const CANT_SPLIT = '<w:cantSplit/>';
 
-function layout(body: string, compatibilityMode?: 15) {
+/** `narrowed`: a five-line header from 26pt and a five-line footer ending
+ * 10pt above the page edge leave the body 4pt (76pt to 80pt) of its band. */
+function layout(body: string, compatibilityMode?: 15, narrowed = false) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${narrowed ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/><Relationship Id="footer" Type="${rel}/footer" Target="footer1.xml"/>` : ''}
     </Relationships>`],
-    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}<w:sectPr>
+    ...(narrowed ? [
+      ['word/header1.xml', `<w:hdr xmlns:w="${w}">${lines('HD', 5)}</w:hdr>`] as [string, string],
+      ['word/footer1.xml', `<w:ftr xmlns:w="${w}">${lines('FT', 5)}</w:ftr>`] as [string, string],
+    ] : []),
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
+      ${narrowed ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>' : ''}
       <w:pgSz w:w="4000" w:h="2800"/>
-      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="${narrowed ? 520 : 0}" w:footer="${narrowed ? 200 : 0}" w:gutter="0"/>
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
@@ -186,5 +195,60 @@ describe('repeated header rows', () => {
     const fragment = tableOf(pages[1]!)!;
     expect(fragment.clipBounds).toBeUndefined();
     expect(fragment.flowBounds.heightPt).toBe(BAND_PT);
+  });
+});
+
+// Limits of the two rules.
+describe('unmeasured or excluded inputs', () => {
+  const HEADER = '<w:tblHeader/>';
+  const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+  const tall = (text: string, pt: number) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${pt * 20}" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+
+  it('mode 15: a fragmented cantSplit row spends no page on what runs past the band', () => {
+    // Three 250pt lines in a 100pt band: one line a page, each running past
+    // the band, and the next row on the page after the last.
+    const body = `${table(row(tall('T1', 250) + tall('T2', 250) + tall('T3', 250), CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`;
+    expect(textsOf(layout(body, 15))).toEqual(['T1', 'T2', 'T3', 'R2,AFTER']);
+  });
+
+  it.each([3, 5])('mode 15: a fragmented %i-line cantSplit row in a 4pt band takes one page a line', (count) => {
+    // The body is narrowed to 4pt by the header and footer stories: each
+    // 10pt line of the row is clipped on a page of its own, with no page
+    // between them, and the row after it starts on the page after the last.
+    const pages = layout(`${table(row(lines('L', count), CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`, 15, true);
+    expect(textsOf(pages).slice(0, count + 1)).toEqual([
+      ...Array.from({ length: count }, (_, index) => `L0${index + 1}`), 'R2',
+    ]);
+    expect(pages.slice(0, count).map((page) => (tableOf(page) as TableFragmentLayout).unpaintedOverflowPt)).toEqual(Array(count).fill(0));
+  });
+
+  it('before mode 15: a header row as tall as the band is laid out as before', () => {
+    const header = row(para('H'), HEADER + exact(100));
+    const pages = layout(`${table(header + row(para('R'), CANT_SPLIT))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H', 'R,AFTER']);
+  });
+
+  it('keeps an exact row that holds a nested cantSplit row as an exact row', () => {
+    const body = (trPr: string) => {
+      const nested = `${table(row(lines('N', 12), trPr))}<w:p/>`;
+      return `${table(row(nested, exact(120)) + row(para('R2')))}${para('AFTER')}`;
+    };
+    // Before mode 15 the nested row does not make the exact row whole: it
+    // keeps the clip of its authored track at the band end.
+    const before = layout(body(CANT_SPLIT));
+    expect(tableOf(before[0]!)!.clipBounds?.heightPt).toBe(BAND_PT);
+    expect(textsOf(before).at(-1)).toContain('AFTER');
+    // In mode 15 the nested row is a row without cantSplit.
+    expect(JSON.stringify(layout(body(CANT_SPLIT), 15))).toBe(JSON.stringify(layout(body(''), 15)));
+  });
+
+  it('mode 15: leaves the header rows out above a nested row that does not fit below them', () => {
+    // A 95pt header row and a cantSplit row holding one nested 10pt row: the
+    // nested row is the unit, and it needs 10pt of the 5pt left.
+    const header = row(para('H'), HEADER + exact(95));
+    const nested = `${table(row(para('N1')))}<w:p/>`;
+    const pages = layout(`${table(header + row(nested, CANT_SPLIT))}${para('AFTER')}`, 15);
+    expect(textsOf(pages)[0]).toBe('H');
+    expect(textsOf(pages)[1]!.startsWith('N1')).toBe(true);
   });
 });

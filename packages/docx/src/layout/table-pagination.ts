@@ -34,6 +34,7 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
+import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
   wordOverPageCantSplitRow,
@@ -2245,8 +2246,15 @@ function partialRow(
   // whole fragment too, with everything in its cells laid out as on a page
   // with room and no continuation. Measured for a row that starts here; a
   // row already continued from an earlier page keeps its selection.
+  // An exact row keeps its authored track and the clip of it, and the row
+  // is whole only where the over-band policy governs the fragment and the
+  // row itself exceeds the band (tableFragmentPastBandPt).
   if (cursor.rowFragmentIndex === 0 && cursor.cells.length === 0
-    && selectedCells.some((cell) => cell.wholePastBand === true)) {
+    && row.heightRule !== 'exact'
+    && selectedCells.some((cell) => cell.wholePastBand === true)
+    && tableFragmentPastBandPt(
+      context.keepsOverBandFragment, paginationRowHeight(source, cursor.rowIndex), availableHeightPt,
+    ) > EPSILON_PT) {
     return {
       selected: { ...selectedWholeRow(row, 'source'), wholeSource: false, wholePastBand: true as const },
       next: Object.freeze({ rowIndex: cursor.rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) }),
@@ -2581,8 +2589,17 @@ function materializeFragment(
   // extent of this policy is: a context that keeps an over-band fragment
   // charges what it charged before.
   // Library policy (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP).
+  // - the row is a cantSplit row fragmented as a row without the property
+  //   (`word-over-page-cant-split-clip`, mode 15): measured, each unit that
+  //   runs past the band is followed by the next one on the next page.
+  //   Measured on bands as tall as a fresh page's; a band taller than the
+  //   one a fresh page would offer (its notes reserve more there) is
+  //   unmeasured and charges as before.
   const chargesHiddenOverflow = requestedClip && !selected.some((row) => (
     row.clipsAuthoredTrack === true || row.clipsOverBandBox === true
+      || (context.overBandCantSplitRow === 'continue' && row.ownership === 'source'
+        && context.availableHeightPt <= context.freshPageHeightPt + EPSILON_PT
+        && cantSplitRowContinues(sourceRowFor(source, row.logicalRowIndex)))
       || (row.clipAtPageEnd === true && tableFragmentPastBandPt(
         keepsOverBand, rowMarginsPt(row.input), context.availableHeightPt,
       ) > EPSILON_PT)
@@ -2970,9 +2987,28 @@ function repeatedHeadersLeaveNextUnitOut(
   const first = fragment.rows.find((row) => row.ownership === 'source');
   const firstSource = first && sourceRowFor(source, first.logicalRowIndex);
   if (!first || !firstSource || firstSource.heightRule === 'exact') return false;
-  if (fragment.clipBounds !== undefined || fragment.advancePt > context.availableHeightPt + EPSILON_PT) return true;
-  return firstSource.cantSplit === true && result.nextCursor !== null
-    && result.nextCursor.rowIndex === inputRowIndexOf(source, first.logicalRowIndex);
+  // The extent the next unit needs, not the one a clip leaves it: a table
+  // nested in the row is clipped in its own band, inside a row that reports
+  // no clip of its own.
+  const short = fragment.clipBounds !== undefined
+    || fragment.advancePt > context.availableHeightPt + EPSILON_PT
+    || holdsClippedTable(first)
+    || (firstSource.cantSplit === true && result.nextCursor !== null
+      && result.nextCursor.rowIndex === inputRowIndexOf(source, first.logicalRowIndex));
+  // A fragment that refers to footnotes is unmeasured and decided as before.
+  return short && footnoteIdsInRetainedSlice(fragment).length === 0;
+}
+
+/** A cantSplit row that `word-over-page-cant-split-clip` fragments: an exact
+ * row is one fragment in every mode and is decided with the exact rows. */
+function cantSplitRowContinues(row: TableRowLayoutInput | undefined): boolean {
+  return row?.cantSplit === true && row.heightRule !== 'exact';
+}
+
+/** Whether a table nested in the row, at any depth, is clipped. */
+function holdsClippedTable(row: TableRowLayout): boolean {
+  return row.cells.some((cell) => cell.blocks.some((block) => block.layout.kind === 'table'
+    && (block.layout.clipBounds !== undefined || block.layout.rows.some(holdsClippedTable))));
 }
 
 function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
@@ -3414,8 +3450,12 @@ function takeTableFragmentPass(
         heightRule: row.heightRule,
         policy: context.overBandCantSplitRow,
       });
+      // Repeated header rows that leave the row no room at all (a header as
+      // tall as the band) are unmeasured: the row keeps the clip, and the
+      // header rows are decided as before (headersCrowdOutSource).
+      const placesWhole = overBand === 'whole' && availablePt > EPSILON_PT;
       if (overBand === 'clip' || overBand === 'whole') {
-        selected.push(overBand === 'whole'
+        selected.push(placesWhole
           ? {
               ...selectedWholeRow(row, 'source', 0, false, preparedRow.resolved),
               wholeSource: false,
