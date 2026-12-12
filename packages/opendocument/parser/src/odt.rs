@@ -338,6 +338,10 @@ fn read_documents<'a>(
         // (LIBREOFFICE_FONT_LINE_BOX).
         libre_office_ms_word_grid_metrics: reader.settings.word_grid_metrics,
         libre_office_no_external_leading: reader.settings.no_external_leading,
+        // fo:keep-together on a row maps to cantSplit; what Word does with
+        // such a row past the page, and with header rows above it, was
+        // measured in Word documents only.
+        plain_table_row_pagination: true,
         ..DocumentSettings::default()
     });
     document.footnotes = std::mem::take(&mut reader.footnotes);

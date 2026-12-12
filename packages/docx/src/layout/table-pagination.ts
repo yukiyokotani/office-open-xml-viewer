@@ -2816,7 +2816,7 @@ export function takeTableFragment(
     }));
     if (repeatedHeadersExceedFreshBand.has(result)) return withoutHeaders();
     // WORD_REPEATED_HEADER_ROW_ADMISSION: all or nothing, by the next unit.
-    if (repeatedHeadersLeaveNextUnitOut(source, result, context)) {
+    if (repeatedHeadersLeaveNextUnitOut(source, cursor, result, context)) {
       const retried = withoutHeaders();
       return retried.fragment === null ? result : retried;
     }
@@ -3004,6 +3004,7 @@ function firstSourceContentPastClip(result: TableFragmentResult): boolean {
  * (headersCrowdOutSource). */
 function repeatedHeadersLeaveNextUnitOut(
   source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
   result: TableFragmentResult,
   context: TableFragmentContext,
 ): boolean {
@@ -3011,21 +3012,51 @@ function repeatedHeadersLeaveNextUnitOut(
   const fragment = result.fragment;
   if (!fragment || fragment.rows[0]?.ownership !== 'repeated-header') return false;
   if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
-  const first = fragment.rows.find((row) => row.ownership === 'source');
-  const firstSource = first && sourceRowFor(source, first.logicalRowIndex);
-  if (!first || !firstSource || firstSource.heightRule === 'exact') return false;
-  // The extent the next unit needs, not the one a clip leaves it: a table
-  // nested in the row is clipped in its own band, inside a row that reports
-  // no clip of its own.
+  if (source.input.rows[cursor.rowIndex]?.heightRule === 'exact') return false;
+  // The extent the next unit needs, not the one a clip leaves it.
   const short = fragment.clipBounds !== undefined
     || fragment.advancePt > context.availableHeightPt + EPSILON_PT
-    || holdsClippedTable(first)
-    || (result.nextCursor !== null
-      && result.nextCursor.rowIndex === inputRowIndexOf(source, first.logicalRowIndex)
-      && (firstSource.cantSplit === true
-        || leadingCantSplitRowContinues(source, firstSource, result.nextCursor)));
+    || nextUnitLeftOut(source, cursor, result.nextCursor, fragment, true);
   // A fragment that refers to footnotes is unmeasured and decided as before.
   return short && footnoteIdsInRetainedSlice(fragment).length === 0;
+}
+
+/** Whether `table`, the fragment taken from `start`, leaves out part of the
+ * next unit of the table: the rest of the row at `start` when it is a
+ * cantSplit row, else the unit its cells continue with, which is the next
+ * unit of a table nested there, at any depth (measured: nested rows are
+ * units). A nested fragment clipped in its own band left its unit out
+ * inside a row that reports no clip of its own. An exact row is outside the
+ * rule (unmeasured), at every depth. */
+function nextUnitLeftOut(
+  source: RetainedTableAcquisition,
+  start: TableFragmentCursor,
+  next: TableFragmentCursor | null,
+  table: TableLayout,
+  outermost: boolean,
+): boolean {
+  const row = source.input.rows[start.rowIndex];
+  if (!row || row.heightRule === 'exact') return false;
+  if (!outermost && table.clipBounds !== undefined) return true;
+  const continues = next !== null && next.rowIndex === start.rowIndex;
+  if (row.cantSplit === true && continues) return true;
+  const rowLayout = table.rows.find((candidate) => (
+    (candidate as Partial<TableRowFragmentLayout>).ownership !== 'repeated-header'
+  ));
+  return row.cells.some((cell, index) => {
+    const cellStart = start.cells[index] ?? emptyCellCursor();
+    const block = nextFlowBlockAt(cell, cellStart);
+    const nested = block && source.nestedById[block.layout.id];
+    const nestedLayout = nested
+      && rowLayout?.cells[index]?.blocks.find((candidate) => candidate.layout.kind === 'table')?.layout;
+    if (!nested || nestedLayout?.kind !== 'table') return false;
+    const cellNext = continues ? next.cells[index] : undefined;
+    const nestedNext = cellNext && cellNext.nestedCursor !== null && nextFlowBlockAt(cell, cellNext) === block
+      ? cellNext.nestedCursor : null;
+    return nextUnitLeftOut(
+      nested, cellStart.nestedCursor ?? startTableFragmentCursor(), nestedNext, nestedLayout, false,
+    );
+  });
 }
 
 /** Whether the row can be fragmented unit by unit: a cell of its own starts
@@ -3055,32 +3086,6 @@ export function tableRowHasSelectableUnits(
 }
 const rowsWithSelectableUnits = new WeakMap<TableRowLayoutInput, boolean>();
 
-/** Whether the first unit of `row`, which `next` continues, is a cantSplit
- * row of a table nested at the start of one of its cells, at any depth, that
- * the fragment left unfinished: the unit is that whole row (measured for
- * nested rows), and the band below the header rows did not hold it. */
-function leadingCantSplitRowContinues(
-  source: RetainedTableAcquisition,
-  row: TableRowLayoutInput,
-  next: TableFragmentCursor,
-): boolean {
-  return row.cells.some((cell, index) => {
-    const cursor = next.cells[index];
-    const leading = nextFlowBlockAt(cell, emptyCellCursor());
-    const nested = leading && source.nestedById[leading.layout.id];
-    if (!cursor || !nested || cursor.nestedCursor === null
-      || cell.blocks[cursor.blockIndex] !== leading || cursor.nestedCursor.rowIndex !== 0) return false;
-    const nestedRow = nested.input.rows[0];
-    return nestedRow !== undefined && nestedRow.heightRule !== 'exact'
-      && (nestedRow.cantSplit === true || leadingCantSplitRowContinues(nested, nestedRow, cursor.nestedCursor));
-  });
-}
-
-/** Whether a table nested in the row, at any depth, is clipped. */
-function holdsClippedTable(row: TableRowLayout): boolean {
-  return row.cells.some((cell) => cell.blocks.some((block) => block.layout.kind === 'table'
-    && (block.layout.clipBounds !== undefined || block.layout.rows.some(holdsClippedTable))));
-}
 
 function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
   const fragment = result.fragment;

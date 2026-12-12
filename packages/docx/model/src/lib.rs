@@ -768,6 +768,16 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub libre_office_no_external_leading: bool,
+    /// Private producer flag (never set by the DOCX parsers): Word's measured
+    /// table row rules (word-over-page-cant-split-clip,
+    /// word-repeated-header-row-admission) do not apply. A row that may not
+    /// split and that no page band holds keeps the band-end clip, and header
+    /// rows repeat wherever they fit.
+    #[serde(
+        rename = "__plainTableRowPagination",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub plain_table_row_pagination: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.

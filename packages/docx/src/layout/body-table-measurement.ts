@@ -1891,7 +1891,8 @@ function takeInFlowTableFragment(
     clipsNestedOverBandTrack: true,
     // WORD_OVER_PAGE_CANT_SPLIT_CLIP: by compatibility mode, for this table
     // and the tables nested in it.
-    overBandCantSplitRow: state.layoutSettings.compat.overBandCantSplitRow,
+    overBandCantSplitRow: state.layoutSettings.compat.overBandCantSplitRow === 'clip'
+      ? undefined : state.layoutSettings.compat.overBandCantSplitRow,
     // WORD_REPEATED_HEADER_ROW_ADMISSION, likewise.
     repeatedHeaderRowAdmission: state.layoutSettings.compat.repeatedHeaderRowAdmission,
     // No page of the section offers a body band taller than its margins

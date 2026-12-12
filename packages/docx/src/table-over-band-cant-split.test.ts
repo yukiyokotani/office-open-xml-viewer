@@ -252,6 +252,33 @@ describe('unmeasured or excluded inputs', () => {
     expect(textsOf(pages).find((text) => text.includes('N01'))).toMatch(/^N01,N02,N03,N04,N05,N06,N07,N08,N09/);
   });
 
+  it.each([
+    ['the first row', ''],
+    ['the second row', row(para('N0'))],
+  ])('mode 15: leaves the header rows out where a continuation starts with a nested cantSplit row (%s of its table)', (_name, firstNestedRow) => {
+    // A 20pt header row, an 80pt filler row, then a row of eight lines
+    // followed by a nested table whose cantSplit row of nine lines is the
+    // next unit at a page start: 80pt below the header rows does not hold
+    // it, a band without them does.
+    const header = row(para('H'), HEADER + exact(20));
+    const nested = `${table(firstNestedRow + row(lines('N', 9), CANT_SPLIT))}<w:p/>`;
+    const pages = layout(`${table(header + row(para('F'), exact(80)) + row(lines('A', firstNestedRow ? 7 : 8) + nested))}${para('AFTER')}`, 15);
+    const page = textsOf(pages).find((text) => text.includes('N01'))!;
+    expect(page).toMatch(/^N01,N02,N03,N04,N05,N06,N07,N08,N09/);
+    expect(textsOf(pages).filter((text) => /N0[1-9]/.test(text))).toHaveLength(1);
+  });
+
+  it('mode 15: keeps the header rows above a nested exact cantSplit row, clipped below them', () => {
+    // Exact rows are outside the rule at every depth: the 90pt exact nested
+    // row is clipped at the 80pt the header row leaves.
+    const header = row(para('H'), HEADER + exact(20));
+    const nested = `${table(row(lines('N', 9), CANT_SPLIT + exact(90)))}<w:p/>`;
+    const pages = layout(`${para('BEFORE')}${table(header + row(lines('A', 9)) + row(nested))}${para('AFTER')}`, 15);
+    const index = textsOf(pages).findIndex((text) => text.includes('N01'));
+    expect(textsOf(pages)[index]).toMatch(/^H,N01/);
+    expect(JSON.stringify(tableOf(pages[index]!))).toMatch(/"clipBounds":\{[^}]*"heightPt":80[,}]/);
+  });
+
   it('mode 15: leaves the header rows out above a nested row that does not fit below them', () => {
     // A 95pt header row and a cantSplit row holding one nested 10pt row: the
     // nested row is the unit, and it needs 10pt of the 5pt left.

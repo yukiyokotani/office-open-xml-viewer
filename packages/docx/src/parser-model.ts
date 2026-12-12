@@ -341,6 +341,10 @@ export interface ProducerDocumentSettings {
   readonly __libreOfficeMsWordGridMetrics?: boolean;
   /** With `__libreOfficeLineBoxes`: AddExternalLeading off (no line gap). */
   readonly __libreOfficeNoExternalLeading?: boolean;
+  /** A cantSplit row no band holds keeps the band-end clip, and header rows
+   *  repeat wherever they fit, without word-over-page-cant-split-clip and
+   *  word-repeated-header-row-admission. */
+  readonly __plainTableRowPagination?: boolean;
 }
 
 /** The producer settings of a model; none is set for a DOCX document. */
