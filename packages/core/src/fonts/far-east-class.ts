@@ -16,8 +16,8 @@
  *   the class.
  *
  * A face with neither record is outside the class, the same for every name.
- * The class belongs to the authored face: it decides the line box whichever
- * face the host paints the text with.
+ * The record describes the authored face and does not identify the class
+ * of a substitute.
  */
 
 const FAR_EAST_CODE_PAGE_BITS = 0x001e0000;

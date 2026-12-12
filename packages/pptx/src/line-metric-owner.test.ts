@@ -6,7 +6,7 @@ import type { Paragraph } from './types.js';
 
 // The line metric of a run is the box of the face that paints its text in the
 // stack the renderer builds, proven with the route sentinels; the Far East
-// class comes from the authored face's DrawingML charset.
+// class applies only to the face recorded by the DrawingML charset.
 
 const SENTINEL_NAMES: readonly string[] = SENTINELS.map((s) => s.family);
 const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui']);
@@ -101,8 +101,9 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(latin?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
     // The installed Latin face lacks the ideograph: a library face of the
     // stack paints it, and its box is the cluster's line metric.
-    const cjk = metricOf(ctx, paragraph('一', 'Latin Face'), rc, '一');
+    const cjk = metricOf(ctx, paragraph('一', 'Latin Face', '-128'), rc, '一');
     expect(cjk?.glyph).toEqual({ ascent: 1, descent: 0.25 });
+    expect(cjk?.excel).toEqual(cjk?.glyph);
   });
 
   it('measures a served face of an absent family and applies the authored Far East class', () => {
@@ -177,7 +178,9 @@ describe('PowerPoint line metric of the painting face', () => {
     const ctx = realm('Latin Face', '__served', false);
     const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
     for (const family of ['sans-serif', 'Absent Face']) {
-      expect(metricOf(ctx, paragraph('Ab', family), rc, 'A')?.share).toBeCloseTo(0.7);
+      const metric = metricOf(ctx, paragraph('Ab', family, '-128'), rc, 'A');
+      expect(metric?.share).toBeCloseTo(0.7);
+      expect(metric?.excel).toEqual({ ascent: 0.7, descent: 0.3 });
     }
   });
 });

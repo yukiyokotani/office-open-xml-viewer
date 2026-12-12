@@ -78,7 +78,7 @@ export type PowerPointFaceMetricsCache = Map<string, PowerPointFaceMetrics | nul
  * font shorthand at {@link FACE_METRICS_PROBE_PX}), or undefined when the
  * engine reports no usable font box or the box is ambiguous (the caller then
  * keeps the ordinary line model). `farEast` is the Far East class of the
- * authored face from the document's record of it (core far-east-class.ts); it
+ * painting face from the document's record of it (core far-east-class.ts); it
  * selects the #1604 Far East leading of the compatLnSpc="0" box only.
  * `cache` is the render's own cache.
  */

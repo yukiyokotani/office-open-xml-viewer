@@ -1676,7 +1676,7 @@ function atProbeSize(font: string): string {
  *
  * `fontData` is the slot's DrawingML record of the AUTHORED face
  * (run-font-data.ts); its charset gives the #1604 Far East class (core
- * far-east-class.ts), applied to the measured box whichever face paints.
+ * far-east-class.ts), only when that face paints.
  */
 function lineMetricFor(
   family: string,
@@ -1695,8 +1695,13 @@ function lineMetricFor(
   const owner = owningFace(ctx, font, text || ' ', rc);
   const cache = renderLineFaces(rc).metrics;
   if (owner !== undefined) {
-    return owner
-      ? powerPointFaceMetrics(ctx, atProbeSize(owner.font), farEast, cache) : undefined;
+    if (!owner) return undefined;
+    // A served or embedded alias identifies the same face. A generic or
+    // substitute owns its measured box but has no claim to this charset.
+    const key = fontFamilyKey(normalizeFontFamily(family, rc));
+    const ownerFarEast = farEast && !owner.generic
+      && (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key));
+    return powerPointFaceMetrics(ctx, atProbeSize(owner.font), ownerFarEast, cache);
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
