@@ -29,7 +29,12 @@ import { CommentMarginController } from '@silurus/ooxml-core/internal/comment-ma
 import { ScrollZoomController } from '@silurus/ooxml-core/internal/scroll-zoom-controller';
 import { SelectionContextController } from '@silurus/ooxml-core/internal/selection-context-controller';
 import { CommentOverlayController } from '@silurus/ooxml-core/internal/comment-overlay-controller';
-import { DocxDocument, docxModelSourcesConfigured, docxViewerLoadSignal } from './document';
+import {
+  DocxDocument,
+  docxModelSourcesConfigured,
+  docxViewerLoadSignal,
+  suspendDocxBackgroundLayout,
+} from './document';
 import type { DocxViewerLoadControl, LoadOptions } from './document';
 import {
   activeDocxLayoutViewOf,
@@ -289,6 +294,8 @@ export class DocxScrollViewer implements ZoomableViewer {
   private readonly _visibleEvents = new VisibleUnitEvents(
     (index, total, complete) => this._opts.onVisiblePageChange?.(index, total, complete),
   );
+  /** Per-load holds on the outgoing document's background layout. */
+  private readonly _outgoingLayoutHolds = new Map<AbortController, () => void>();
   private readonly _loader = new ScrollLoadController<DocxDocument, AbortController>({
     name: () => 'DocxScrollViewer',
     borrowed: () => this._borrowed,
@@ -302,10 +309,19 @@ export class DocxScrollViewer implements ZoomableViewer {
       const loadAbort = new AbortController();
       this._pendingLoadAbort = loadAbort;
       this._pendingRequestedView = inheritedRequestedView;
+      // The outgoing document stays installed until the replacement commits,
+      // but its main-mode background pagination must not share the thread
+      // with this load (#2544). finishLoad() releases the hold for every load,
+      // current or superseded: a committed replacement has destroyed the
+      // outgoing document by then, and a failed one lets it finish its layout.
+      const outgoing = this._documentOwner.current;
+      if (outgoing) this._outgoingLayoutHolds.set(loadAbort, suspendDocxBackgroundLayout(outgoing));
       return loadAbort;
     },
     isCurrentLoad: (loadAbort) => this._pendingLoadAbort === loadAbort,
     finishLoad: (loadAbort) => {
+      this._outgoingLayoutHolds.get(loadAbort)?.();
+      this._outgoingLayoutHolds.delete(loadAbort);
       if (this._pendingLoadAbort !== loadAbort) return;
       this._pendingLoadAbort = null;
       this._pendingRequestedView = undefined;

@@ -110,7 +110,7 @@ import {
 import { layoutDocumentInputAsync } from './layout/document.js';
 import { isProvisionalLayout, markProvisionalLayout } from './review-projection.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
-import { PaginationAbortError } from './layout/pagination-scheduler.js';
+import { PaginationAbortError, PaginationSuspension } from './layout/pagination-scheduler.js';
 import { normalizeLayoutOptions, type LayoutOptions } from './layout/options.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { publishDocxLayout } from './document-layout-events.js';
@@ -313,6 +313,18 @@ export interface DocxViewerLoadControl {
   readonly subscribeViewChange: (listener: () => void) => () => void;
 }
 
+/**
+ * Hold `doc`'s main-thread background pagination while a viewer loads its
+ * replacement (#2544); the returned release resumes it. Internal to the viewers,
+ * not part of the public document contract. Worker-mode pagination runs on its
+ * own thread and is not held.
+ */
+export function suspendDocxBackgroundLayout(doc: DocxDocument): () => void {
+  // Optional only for the viewers' test doubles, which have no layout to hold.
+  const suspension = (doc as unknown as { _layoutSuspension?: PaginationSuspension })._layoutSuspension;
+  return suspension ? suspension.suspend() : () => {};
+}
+
 /** Options for {@link DocxDocument.collectPageRuns}. */
 export type CollectPageRunsOptions = Pick<
   RenderPageOptions,
@@ -469,6 +481,9 @@ export class DocxDocument {
   private _layoutCompletion: Promise<void> | null = null;
   /** Cancels background layout when the document is destroyed or replaced. */
   private _layoutAbort: AbortController | null = null;
+  /** Holds main-thread background layout while a viewer loads a replacement
+   *  ({@link suspendDocxBackgroundLayout}). */
+  private readonly _layoutSuspension = new PaginationSuspension();
   /** Lazily-built `bookmarkName → 0-based page index` map for internal hyperlink
    *  anchors (IX-nav). Built on first {@link getBookmarkPage} from the paginated
    *  pages (main) or the worker meta's `bookmarkPages` (worker). Nulled by
@@ -908,6 +923,7 @@ export class DocxDocument {
         const layoutOptions = runtime.activeLayoutOptions;
         if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
         const scheduler = {
+          suspension: layoutDocument._layoutSuspension,
           onProgress: opts.onLayoutProgress
             ? (committedPages: number) => layoutDocument._layoutObservers.notify(
               'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },

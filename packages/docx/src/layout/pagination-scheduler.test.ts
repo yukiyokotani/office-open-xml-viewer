@@ -10,7 +10,11 @@ import {
 import { layoutDocumentInputAsync } from './document.js';
 import { layoutFingerprint } from './invariants.js';
 import { normalizeLayoutOptions } from './options.js';
-import { drainPaginationAsync, PaginationAbortError } from './pagination-scheduler.js';
+import {
+  drainPaginationAsync,
+  PaginationAbortError,
+  PaginationSuspension,
+} from './pagination-scheduler.js';
 import { setDocumentLayoutValidation } from '../testing/validation-policy.js';
 import type { DocumentLayout } from './types.js';
 
@@ -147,6 +151,79 @@ describe('pagination scheduler', () => {
       yieldToHost: async () => { controller.abort(); },
       onProgress,
     })).rejects.toBeInstanceOf(PaginationAbortError);
+  });
+});
+
+// #2544: a viewer holds the outgoing document's background pagination while
+// its replacement loads, and releases it when the replacement settles.
+describe('pagination suspension', () => {
+  /** Counts executed steps; `finished` records the generator's cleanup. */
+  function countingSteps(total: number) {
+    const state = { steps: 0, finished: false };
+    function* run(): Generator<number, string, void> {
+      try {
+        for (let i = 0; i < total; i++) {
+          state.steps++;
+          yield i;
+        }
+        return 'done';
+      } finally {
+        state.finished = true;
+      }
+    }
+    return { state, steps: run() };
+  }
+  /** Lets every queued host yield and promise continuation run. */
+  const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+  const everyStep = { sliceMs: 0, now: () => 1, yieldToHost: () => Promise.resolve() };
+
+  it('runs no step while any overlapping hold remains, then finishes the same drain', async () => {
+    const suspension = new PaginationSuspension();
+    const { state, steps } = countingSteps(5);
+    const releaseFirst = suspension.suspend();
+    const result = drainPaginationAsync(steps, { ...everyStep, suspension });
+    await settle();
+    // The first step runs before the first thread release; none after it.
+    expect(state.steps).toBe(1);
+    // A superseding reload takes its own hold before the first one releases.
+    const releaseSecond = suspension.suspend();
+    releaseFirst();
+    releaseFirst(); // idempotent: must not drop the second load's hold
+    await settle();
+    expect(state.steps).toBe(1);
+    releaseSecond();
+    await expect(result).resolves.toBe('done');
+    expect(state.steps).toBe(5);
+  });
+
+  it('stays held when a new hold is taken in the turn the last one is released', async () => {
+    const suspension = new PaginationSuspension();
+    const { state, steps } = countingSteps(5);
+    const release = suspension.suspend();
+    const result = drainPaginationAsync(steps, { ...everyStep, suspension });
+    await settle();
+    release();
+    const next = suspension.suspend();
+    await settle();
+    expect(state.steps).toBe(1);
+    next();
+    await expect(result).resolves.toBe('done');
+  });
+
+  it('ends a held drain on abort without a release and closes the generator', async () => {
+    const suspension = new PaginationSuspension();
+    const controller = new AbortController();
+    const { state, steps } = countingSteps(5);
+    const release = suspension.suspend();
+    const result = drainPaginationAsync(steps, { ...everyStep, suspension, signal: controller.signal });
+    await settle();
+    controller.abort();
+    await expect(result).rejects.toBeInstanceOf(PaginationAbortError);
+    expect(state.steps).toBe(1);
+    expect(state.finished).toBe(true);
+    // The late release (after the replacement committed) is harmless.
+    release();
+    expect(suspension.suspended).toBe(false);
   });
 });
 

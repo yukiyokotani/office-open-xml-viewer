@@ -1,6 +1,11 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
-import { DocxDocument, docxModelSourcesConfigured, docxViewerLoadSignal } from './document';
+import {
+  DocxDocument,
+  docxModelSourcesConfigured,
+  docxViewerLoadSignal,
+  suspendDocxBackgroundLayout,
+} from './document';
 import type { DocxViewerLoadControl, LoadOptions } from './document';
 import {
   activeDocxLayoutViewOf,
@@ -308,6 +313,13 @@ export class DocxViewer implements ZoomableViewer {
     const loadAbort = new AbortController();
     this._pendingLoadAbort = loadAbort;
     this._pendingRequestedView = inheritedRequestedView;
+    // The outgoing document stays installed until the replacement commits (the
+    // rollback above), but its main-mode background pagination must not share
+    // the thread with this load (#2544): hold it until this load settles. A
+    // committed replacement has destroyed it by then; a failed or superseded
+    // one lets it finish its own layout.
+    const outgoing = this._documentOwner.current;
+    const releaseOutgoingLayout = outgoing ? suspendDocxBackgroundLayout(outgoing) : undefined;
     try {
       const doc = await this._documentOwner.replace(async () => {
         const loaded = await DocxDocument.load(source, {
@@ -401,6 +413,7 @@ export class DocxViewer implements ZoomableViewer {
       if (this._pendingLoadAbort !== loadAbort) return;
       throw err instanceof Error ? err : new Error(String(err));
     } finally {
+      releaseOutgoingLayout?.();
       if (this._pendingLoadAbort === loadAbort) {
         this._pendingLoadAbort = null;
         this._pendingRequestedView = undefined;
