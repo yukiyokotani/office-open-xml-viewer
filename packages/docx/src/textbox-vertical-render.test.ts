@@ -2,6 +2,7 @@ import { layoutDocument } from './document-layout.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { paintTextBoxLayout } from './paint/canvas-text.js';
+import { noWrapMaximumWork } from './layout/paragraph.js';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { rasterizeMathSvg } from '@silurus/ooxml-core';
 import { createPaintResourceRegistry } from './layout/paint-resources.js';
@@ -652,6 +653,31 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       }
       // A hanging first line starts at the band's edge: 100pt still fits.
       expect(place({ indentLeft: 30, indentFirst: -30 })).toHaveLength(1);
+    });
+
+    // A paragraph that surely fits the container is laid out once: the
+    // wrapped layout runs only when a line may pass the limit.
+    it('lays out a paragraph that fits the container once', () => {
+      const { ctx } = makeMatrixCtx();
+      const wrappedLayouts = (text: string, extra: object) => {
+        const shape = Object.assign(richTextbox([run('AB')], null), { textWrap: 'none', textAutofit: 'none' });
+        shape.textBlocks = [{ text, fontSizePt: 10, alignment: 'left', runs: [run(text)], ...extra }];
+        const state = { ...shapeAcquisitionState(ctx, {}), parentContainer: { widthPt: 120, heightPt: 400 } };
+        const before = noWrapMaximumWork.wrappedLayouts;
+        acquireShapeTextBoxForTest(shape, 0, 0, 300, 100, ctx, 1, {}, state);
+        return noWrapMaximumWork.wrappedLayouts - before;
+      };
+      expect(wrappedLayouts('AB', {})).toBe(0);
+      expect(wrappedLayouts('AB', { indentLeft: 30 })).toBe(0);
+      expect(wrappedLayouts('AB', { indentLeft: 30, indentRight: 30, indentFirst: 20 })).toBe(0);
+      expect(wrappedLayouts('AB', { indentLeft: 30, indentFirst: -30 })).toBe(0);
+      expect(wrappedLayouts('AB\tCD', { indentLeft: 10 })).toBe(0);
+      for (const alignment of ['center', 'right']) {
+        expect(wrappedLayouts('AB', { alignment, indentLeft: 30, indentRight: 30 })).toBe(0);
+      }
+      // 100pt with a 30pt indent may pass the 120pt column: the breaker decides.
+      expect(wrappedLayouts('ABCD EFGHI', { indentLeft: 30 })).toBe(1);
+      expect(wrappedLayouts('ABCD EFGHI', { alignment: 'right', indentRight: 30 })).toBe(1);
     });
 
     it('breaks a vertical unwrapped body at its column height (library policy)', () => {
@@ -1375,6 +1401,100 @@ it.each([
     expect(drawing.flowBounds.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
     expect(placed.bounds!.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
     expect(placed.bounds!.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+  }
+});
+
+// Issue #2563: a short numbered paragraph of a complete text-box story fits
+// its column without the wrapped layout; a long one asks the line breaker.
+it('lays out a fitting numbered paragraph of an unwrapped text box once', () => {
+  const { ctx } = makeMatrixCtx();
+  const para = (runs: unknown[], extra: object = {}) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs, ...extra,
+  });
+  const wrappedLayouts = (text: string) => {
+    const shape = {
+      ...richTextbox([{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], null),
+      inline: true, widthPt: 300, heightPt: 60, textWrap: 'none', textAutofit: 'none',
+      textBoxContent: [para([{
+        type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+        bold: false, italic: false, underline: false, strikethrough: false,
+      }], { indentLeft: 30, indentFirst: -30,
+        numbering: { numId: 1, level: 0, format: 'bullet', text: '*', indentLeft: 30, tab: 30, suff: 'tab' } })],
+    };
+    const { document } = normalizeInternalDocumentModel({
+      section: { pageWidth: 120, pageHeight: 400, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [para([shape])],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as unknown as import('./types.js').DocxDocumentModel);
+    const before = noWrapMaximumWork.wrappedLayouts;
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+    const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+    const lineCount = host.textBoxes[0]!.story.blocks
+      .flatMap((block) => block.kind === 'paragraph' ? block.lines : []).length;
+    return { wrapped: noWrapMaximumWork.wrappedLayouts - before, lineCount };
+  };
+  expect(wrappedLayouts('AB')).toEqual({ wrapped: 0, lineCount: 1 });
+  const long = wrappedLayouts('ABCD EFGHI');
+  expect(long.wrapped).toBeGreaterThan(0);
+  expect(long.lineCount).toBe(2);
+});
+
+// Issue #2563: fitting a fitted box changes nothing. A negative indent leaves
+// a line past the box's fixed start edge, which growing the box does not
+// cure, so it asks for no growth; a centred or end-aligned line does move
+// with the growing band.
+it.each([
+  ['left', -10, 0, 'AB', 60],
+  ['left', -10, 0, 'ABCDEFGHIJ', 90], // -10..90: the end passes the 60pt band by 30pt
+  ['center', 0, 0, 'ABCDEFGHIJ', 100],
+  ['right', 0, 0, 'ABCDEFGHIJ', 100],
+  ['right', 0, -10, 'AB', 60],
+  ['center', -10, 0, 'ABCDEFGHIJ', 110], // centred 5pt left of the band's centre
+] as const)('fits an inline unwrapped spAutoFit box once (%s, indents %d/%d, %s)', (
+  alignment, indentLeft, indentRight, text, widthPt,
+) => {
+  const { ctx } = makeMatrixCtx();
+  const para = (runs: unknown[], extra: object = {}) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs, ...extra,
+  });
+  const indent = { alignment, indentLeft, indentRight };
+  for (const complete of [false, true]) {
+    const fit = (boxWidthPt: number) => {
+      const shape = {
+        ...richTextbox([], null),
+        inline: true, widthPt: boxWidthPt, heightPt: 30, textWrap: 'none', textAutofit: 'sp',
+        textBlocks: [{ text, fontSizePt: 10, runs: [{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], ...indent }],
+        ...(complete ? { textBoxContent: [para([{
+          type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+          bold: false, italic: false, underline: false, strikethrough: false,
+        }], indent)] } : {}),
+      };
+      const { document } = normalizeInternalDocumentModel({
+        section: { pageWidth: 120, pageHeight: 400, marginTop: 0, marginRight: 0, marginBottom: 0,
+          marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+        body: [para([shape])],
+        headers: { default: null, first: null, even: null },
+        footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as unknown as import('./types.js').DocxDocumentModel);
+      const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+      const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+      const textBox = host.textBoxes[0]!;
+      const drawing = host.drawings.find((node) => node.textBoxIds?.includes(textBox.id))!;
+      const placed = host.lines.flatMap((line) => line.placements)
+        .find((placement) => placement.kind === 'drawing' && placement.drawingId === drawing.id)!;
+      expect(drawing.flowBounds.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+      expect(placed.bounds!.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+      return textBox.flowBounds.widthPt;
+    };
+    expect(fit(60)).toBeCloseTo(widthPt);
+    // Fitting the fitted box again leaves it as it is.
+    expect(fit(widthPt)).toBeCloseTo(widthPt);
   }
 });
 

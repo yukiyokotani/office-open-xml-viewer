@@ -6520,8 +6520,9 @@ type UnwrappedTextBoxPass = {
   /** The inset band width and the inline insets. */
   inlineBandPt: number;
   inlineInsetsPt: number;
-  /** How far the widest line runs past the inset band (0 when all fit). */
-  inlineOverflowPt: number;
+  /** The inline extent [start, end] of every paragraph line box, from the
+   * start of the inset band, in story order. */
+  lines: (readonly [number, number])[];
   /** The widest band the parent container allows a line; +Infinity without
    * a container. */
   maximumBandPt: number;
@@ -6529,24 +6530,20 @@ type UnwrappedTextBoxPass = {
   brokenAtMaximum: boolean;
 };
 
-/** The longest run of a paragraph line past either edge of its inline band
- * [bandStart, bandEnd]: the line's extent beyond the band, whichever way its
- * alignment set it. Paragraph blocks only; a table keeps its own width. */
-function textBoxInlineOverflowPt(
+/** UnwrappedTextBoxPass.lines of `blocks`. Paragraph blocks only; a table
+ * keeps its own width. */
+function textBoxLineExtents(
   blocks: readonly import('./types.js').DeepReadonly<StoryLayout['blocks'][number]>[],
   bandStartPt: number,
-  bandEndPt: number,
-): number {
-  let overflowPt = 0;
+): (readonly [number, number])[] {
+  const extents: (readonly [number, number])[] = [];
   for (const block of blocks) {
     if (block.kind !== 'paragraph') continue;
     for (const line of block.lines) {
-      const start = line.bounds.xPt;
-      const end = line.bounds.xPt + line.bounds.widthPt;
-      overflowPt = Math.max(overflowPt, Math.max(0, bandStartPt - start) + Math.max(0, end - bandEndPt));
+      extents.push([line.bounds.xPt - bandStartPt, line.bounds.xPt + line.bounds.widthPt - bandStartPt]);
     }
   }
-  return overflowPt;
+  return extents;
 }
 
 /** Acquires a DrawingML/WPS text body through the same paragraph measurement
@@ -6585,25 +6582,47 @@ export function acquireShapeTextBoxLayout(
   // from the box's start edge.
   const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
   const pass = (): UnwrappedTextBoxPass => ({
-    inlineBandPt: 0, inlineInsetsPt: 0, inlineOverflowPt: 0,
+    inlineBandPt: 0, inlineInsetsPt: 0, lines: [],
     maximumBandPt: Number.POSITIVE_INFINITY, brokenAtMaximum: false,
   });
   const first = pass();
   const authored = acquireShapeTextBoxLayoutIn(shape, rect, options, first);
   if (!authored || shape.textAutofit !== 'sp') return authored;
   // spAutoFit: the box holds the band its lines need and both inline insets.
-  // The band grows to the container's extent at most: a line that cannot
-  // break there (one long word) runs out of the fitted box, so fitting a
-  // fitted box again leaves it as it is.
-  const neededBandPt = Math.min(first.inlineBandPt + first.inlineOverflowPt,
-    Math.max(first.maximumBandPt, first.inlineBandPt));
-  const bandPt = first.brokenAtMaximum ? first.maximumBandPt : neededBandPt;
+  // The band grows to the container's extent at most (a line that cannot
+  // break there runs out of the fitted box).
+  const EPS = 1e-6;
   const inlineExtentPt = vertical ? rect.heightPt : rect.widthPt;
-  const fittedExtentPt = bandPt + first.inlineInsetsPt;
-  if (fittedExtentPt <= inlineExtentPt + 1e-6) return authored;
-  return acquireShapeTextBoxLayoutIn(shape, vertical
-    ? { ...rect, heightPt: fittedExtentPt }
-    : { ...rect, widthPt: fittedExtentPt }, options, pass());
+  const maximumGrowthPt = Math.max(0, first.maximumBandPt - first.inlineBandPt);
+  const fitted = (growthPt: number, into: UnwrappedTextBoxPass) => {
+    const extentPt = first.inlineBandPt + growthPt + first.inlineInsetsPt;
+    return extentPt <= inlineExtentPt + EPS ? authored : acquireShapeTextBoxLayoutIn(shape, vertical
+      ? { ...rect, heightPt: extentPt }
+      : { ...rect, widthPt: extentPt }, options, into);
+  };
+  // How far each line runs past the start and the end of the band.
+  const overhangs = first.lines.map(([startPt, endPt]) => [
+    Math.max(0, -startPt), Math.max(0, endPt - first.inlineBandPt),
+  ] as const);
+  // First the growth that holds every line whichever way it is aligned.
+  const trialGrowthPt = first.brokenAtMaximum ? maximumGrowthPt
+    : Math.min(maximumGrowthPt, overhangs.reduce((most, [start, end]) => Math.max(most, start + end), 0));
+  const second = pass();
+  const trial = fitted(trialGrowthPt, second);
+  if (trial === authored || first.brokenAtMaximum || second.lines.length !== first.lines.length) return trial;
+  // Growth moves the end edge only, and a line follows it by a share set by
+  // its alignment (none at the start, half when centred, all at the end),
+  // read here from how far the trial moved the line. An overhang that growth
+  // does not reduce (a negative indent at the fixed edge) asks for none, so
+  // fitting a fitted box leaves it as it is.
+  let growthPt = 0;
+  overhangs.forEach(([start, end], index) => {
+    const share = Math.min(1, Math.max(0, (second.lines[index]![0] - first.lines[index]![0]) / trialGrowthPt));
+    if (share > 1e-3) growthPt = Math.max(growthPt, start / share);
+    if (share < 1 - 1e-3) growthPt = Math.max(growthPt, end / (1 - share));
+  });
+  growthPt = Math.min(maximumGrowthPt, growthPt);
+  return Math.abs(growthPt - trialGrowthPt) <= EPS ? trial : fitted(growthPt, pass());
 }
 
 /** Whether a shape is an unwrapped spAutoFit text box, whose fitted extent
@@ -6921,9 +6940,7 @@ function acquireShapeTextBoxLayoutIn(
     yPt += child.advancePt - child.spacing.afterPt;
     previousInput = input;
     if (unwrapped) {
-      unwrapped.inlineOverflowPt = Math.max(unwrapped.inlineOverflowPt, textBoxInlineOverflowPt(
-        [child], innerBounds.xPt, innerBounds.xPt + innerBounds.widthPt,
-      ));
+      unwrapped.lines.push(...textBoxLineExtents([child], innerBounds.xPt));
       if (brokenAtMaximum([child])) unwrapped.brokenAtMaximum = true;
     }
     return verticalMode ? orientVerticalTextBoxParagraph(child, verticalMode, innerBounds, insets, stackedWordArt) : child;
@@ -7018,9 +7035,7 @@ function acquireShapeTextBoxLayoutIn(
     // physical projection cannot change vertical anchoring semantics.
     const anchorStoryExtentPt = wordTextBoxVisibleAnchorExtentPt(story);
     if (unwrapped && completeStory) {
-      unwrapped.inlineOverflowPt = textBoxInlineOverflowPt(
-        completeStory.blocks, innerBounds.xPt, innerBounds.xPt + innerBounds.widthPt,
-      );
+      unwrapped.lines = textBoxLineExtents(completeStory.blocks, innerBounds.xPt);
       unwrapped.brokenAtMaximum = brokenAtMaximum(completeStory.blocks);
     }
     const fittedShiftPt = completeStory && verticalMode
@@ -8064,6 +8079,10 @@ function withCarriedAnchors(
   });
 }
 
+/** Work counter of ParagraphPlacement.noWrapMaximumWidthPt, for its test:
+ * the wrapped layouts run to decide whether a paragraph fits. */
+export const noWrapMaximumWork = { wrappedLayouts: 0 };
+
 export function acquireParagraphResult(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
@@ -8076,14 +8095,25 @@ export function acquireParagraphResult(
     const { noWrapMaximumWidthPt: _maximum, ...placement } = options.placement;
     const unbroken = acquireParagraphResult(paragraph, { ...options, placement }, continuation);
     if (!placement.noWrap || !Number.isFinite(noWrapMaximumWidthPt)) return unbroken;
-    // Without indents or a numbering marker the widest line box is all the
-    // paragraph needs of the band.
+    // No second layout for a paragraph that surely fits the band. A line
+    // set from the start edge needs its end, measured from that edge, and the
+    // end indent (numbering marker and tabs are in that measure). Any other
+    // line needs at most its box and the paragraph's positive indents; a
+    // numbering marker there is left to the line breaker.
     const { context } = options;
-    if (context.firstIndentPt === 0 && context.physicalIndentLeftPt === 0 && context.physicalIndentRightPt === 0
-      && !paragraph.numbering
-      && !unbroken.layout.lines.some((line) => line.bounds.widthPt > noWrapMaximumWidthPt + 1e-6)) return unbroken;
+    const endIndentPt = Math.max(0, context.baseRtl ? context.physicalIndentLeftPt : context.physicalIndentRightPt);
+    const fromStartEdge = !context.baseRtl
+      && (context.isJustified || paragraph.alignment == null
+        || paragraph.alignment === 'left' || paragraph.alignment === 'start');
+    const neededPt = (line: LineLayout) => fromStartEdge
+      ? line.bounds.xPt + line.bounds.widthPt - placement.paragraphXPt + endIndentPt
+      : paragraph.numbering ? Number.POSITIVE_INFINITY
+        : line.bounds.widthPt + Math.max(0, context.physicalIndentLeftPt) + Math.max(0, context.physicalIndentRightPt)
+          + Math.max(0, context.firstIndentPt);
+    if (!unbroken.layout.lines.some((line) => neededPt(line) > noWrapMaximumWidthPt + 1e-6)) return unbroken;
     // Otherwise the ordinary line breaker decides, with the paragraph's
     // indents, marker and tabs: it fits when wrapping in the band adds no line.
+    noWrapMaximumWork.wrappedLayouts += 1;
     const { noWrap: _noWrap, ...wrapped } = placement;
     const broken = acquireParagraphResult(paragraph, {
       ...options, placement: { ...wrapped, availableWidthPt: noWrapMaximumWidthPt },
