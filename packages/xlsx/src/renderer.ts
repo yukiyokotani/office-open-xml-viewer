@@ -1694,10 +1694,7 @@ export function drawResolvedRichLine(
     ctx.fillStyle = segColor ? hexToRgba(segColor) : '#000000';
     // Baseline shift for super/subscript, relative to the run's *base* size: up
     // for super, slightly down for sub so each sits at the right vertical band.
-    const baseSizePx = vMetricPx(seg.font.size, cs);
-    let yShift = 0;
-    if (seg.font.vertAlign === 'superscript') yShift = -Math.round(baseSizePx * 0.35);
-    else if (seg.font.vertAlign === 'subscript') yShift = Math.round(baseSizePx * 0.10);
+    const yShift = vertAlignShift(seg.font, cs);
     ctx.fillText(seg.text, x, textY + yShift);
     const rSizePx = vMetricPx(drawFont.size, cs);
     if (seg.font.underline || seg.font.strike) {
@@ -1872,31 +1869,48 @@ interface NumberClip {
    *  shrink-to-fit text as plain horizontal text, a hard line break of a
    *  plain value as one line, and a super/subscript cell font at full size. */
   prePass: boolean;
+  /** The base direction the main loop paints a plain value in (§18.8.1
+   *  readingOrder); the pre-pass leaves the context's direction. */
+  rtl?: (text: string) => boolean;
+  /** The width a distributed plain value is spread to with letter spacing
+   *  (§18.18.40), which its wrapped lines are broken under. */
+  spreadWidth?: number;
+  dpr: number;
   font: CellFont;
   cs: number;
   cjkFallback?: CjkLang;
+}
+
+/** The baseline shift a super/subscript font is painted with (§18.4.14),
+ *  relative to its base size. */
+function vertAlignShift(font: CellFont, cs: number): number {
+  const basePx = vMetricPx(font.size, cs);
+  return font.vertAlign === 'superscript' ? -Math.round(basePx * 0.35)
+    : font.vertAlign === 'subscript' ? Math.round(basePx * 0.10) : 0;
 }
 
 /** The ink of one drawn line from the left end and the top of its line box
  *  (`left > right`: blank), with its advance and the box height it stacks by. */
 interface LineInk { text: string; advance: number; left: number; right: number; top: number; bottom: number; height: number }
 
-/** {@link LineInk} of `line` in the current font, measured from the glyph
- *  bounds: side bearings and blank space show nothing a clip could cut, so
- *  the advance alone would reject text that shows whole. A canvas without
- *  glyph bounds reads the advance and the em box. Expects `textAlign` left
- *  and `textBaseline` top. */
-function textInk(ctx: CanvasRenderingContext2D, line: string, emPx: number, height: number): LineInk {
+/** {@link LineInk} of `line` in the current font and direction, measured
+ *  from the glyph bounds: side bearings and blank space show nothing a clip
+ *  could cut, so the advance alone would reject text that shows whole. A
+ *  canvas without glyph bounds reads the advance and the em box. `shift`
+ *  moves the line down. Expects `textAlign` left and `textBaseline` top. */
+function textInk(ctx: CanvasRenderingContext2D, line: string, emPx: number, height: number, shift = 0): LineInk {
   const text = line.trim();
   const metrics = ctx.measureText(text);
   const advance = text === line ? metrics.width : ctx.measureText(line).width;
   const lead = line.trimStart() === line ? 0 : advance - ctx.measureText(line.trimStart()).width;
+  // Blank space at the end of the text leads it visually in a right-to-left line.
+  const before = ctx.direction === 'rtl' ? advance - lead - metrics.width : lead;
   return {
     text, advance, height,
-    left: text ? lead - (metrics.actualBoundingBoxLeft ?? 0) : Infinity,
-    right: text ? lead + (metrics.actualBoundingBoxRight ?? metrics.width) : -Infinity,
-    top: -(metrics.actualBoundingBoxAscent ?? 0),
-    bottom: metrics.actualBoundingBoxDescent ?? emPx,
+    left: text ? before - (metrics.actualBoundingBoxLeft ?? 0) : Infinity,
+    right: text ? before + (metrics.actualBoundingBoxRight ?? metrics.width) : -Infinity,
+    top: shift - (metrics.actualBoundingBoxAscent ?? 0),
+    bottom: shift + (metrics.actualBoundingBoxDescent ?? emPx),
   };
 }
 
@@ -1908,7 +1922,7 @@ function segmentsInk(
   for (const seg of segs) {
     const drawFont = vertAlignDrawFont(seg.font);
     ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text);
-    const ink = textInk(ctx, seg.text, vMetricPx(drawFont.size, cs), height);
+    const ink = textInk(ctx, seg.text, vMetricPx(drawFont.size, cs), height, vertAlignShift(seg.font, cs));
     if (ink.text) {
       line.left = Math.min(line.left, line.advance + ink.left);
       line.right = Math.max(line.right, line.advance + ink.right);
@@ -1940,33 +1954,47 @@ function numberLines(
         .map((line) => segmentsInk(ctx, richRunSegments(ctx, line.runs, font, cs, cjkFallback), line.heightPx, cs, cjkFallback));
     return { lines, asRuns: !wrapText };
   }
-  // The main loop draws an unwrapped super/subscript cell font reduced (§18.4.14).
-  const drawFont = painted && (wrapText || clip.prePass || !painted.font.vertAlign ? painted.font
-    : { ...painted.font, size: painted.font.size * 0.65 });
+  // The main loop draws an unwrapped super/subscript cell font reduced and
+  // shifted (§18.4.14).
+  const reduced = !!painted?.font.vertAlign && !wrapText && !clip.prePass;
+  const drawFont = painted && (reduced ? vertAlignDrawFont(painted.font) : painted.font);
   if (painted && drawFont) ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, painted.text);
   const paintText = painted?.text ?? text;
+  if (clip.rtl) ctx.direction = clip.rtl(paintText) ? 'rtl' : 'ltr';
+  if (clip.spreadWidth !== undefined) {
+    const spare = clip.spreadWidth - ctx.measureText(paintText).width;
+    ctx.letterSpacing = `${spare > 0 ? spare / Math.max(1, [...text].length - 1) : 0}px`;
+  }
   const emPx = vMetricPx((drawFont ?? font).size, cs);
+  const shift = reduced ? vertAlignShift(font, cs) : 0;
   const lines = wrapText ? wrapTextLines(ctx, paintText, clip.wrapWidth) : clip.prePass ? [paintText] : paintText.split('\n');
-  return { lines: lines.map((line) => textInk(ctx, line, emPx, vMetricPx(font.size, cs, 1.2))), asRuns: false };
+  return { lines: lines.map((line) => textInk(ctx, line, emPx, vMetricPx(font.size, cs, 1.2), shift)), asRuns: false };
 }
 
 /** Whether the lines show whole in `clip`. Each must hold its ink within the
- *  clip's extent from the anchor. Of several stacked lines, one that carries a
- *  digit must also keep the middle of its ink inside the clip's height: a row
- *  too short for the block hides whole lines of it, which shows another
- *  number, while a shaved edge does not. */
+ *  clip's extent from the anchor, to the device pixel: an outline less than
+ *  half a device pixel over the edge loses no pixel. Of several stacked
+ *  lines, one that carries a part of the number (a digit, or only signs,
+ *  separators and an exponent mark) must also keep the middle of its ink
+ *  inside the clip's height: a row too short for the block hides whole lines
+ *  of it, which shows another number, while a shaved edge does not. */
 function linesShow(lines: readonly LineInk[], clipWidth: number, clip: NumberClip): boolean {
   const total = lines.reduce((sum, line) => sum + line.height, 0);
   const paddingY = 2;
+  const halfPixel = 0.5 / clip.dpr;
   let y = clip.alignV === 'top' ? paddingY
     : clip.alignV === 'center' ? (clip.height - total) / 2 : clip.height - total - paddingY;
   for (const line of lines) {
     if (line.left <= line.right) {
+      // From the anchor to the far ink edge, against the clip's extent on that side.
       const reach = clip.align === 'left' ? line.right : clip.align === 'right' ? line.advance - line.left
-        : 2 * Math.max(line.advance / 2 - line.left, line.right - line.advance / 2);
-      if (reach > clipWidth) return false;
-      const middle = y + (line.top + line.bottom) / 2;
-      if (lines.length > 1 && (middle < 0 || middle > clip.height) && /\p{Nd}/u.test(line.text)) return false;
+        : Math.max(line.advance / 2 - line.left, line.right - line.advance / 2);
+      if (reach > (clip.align === 'center' ? clipWidth / 2 : clipWidth) + halfPixel) return false;
+      // Ink that crosses an edge is hidden once its middle is within half a
+      // device pixel of that edge: a thin stroke snaps to one pixel row.
+      const top = y + line.top, bottom = y + line.bottom, middle = (top + bottom) / 2;
+      const hidden = (top < 0 && middle < halfPixel) || (bottom > clip.height && middle > clip.height - halfPixel);
+      if (lines.length > 1 && hidden && /\p{Nd}|^[\s+\-\u2212.,Ee%()]+$/u.test(line.text)) return false;
     }
     y += line.height;
   }
@@ -2006,13 +2034,15 @@ function fitNumberToCell(
     : fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
   if (cell.value.type !== 'number' || fitted.fill || fitted.literal) return fitted;
   const shows = (text: string): boolean => {
-    const { font, textAlign, textBaseline } = ctx;
+    const { font, textAlign, textBaseline, direction } = ctx;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     const { lines, asRuns } = numberLines(ctx, text, !!xf.wrapText, !!symbolMeasure, clip);
     ctx.font = font;
     ctx.textAlign = textAlign;
     ctx.textBaseline = textBaseline;
+    ctx.direction = direction;
+    if (clip.spreadWidth !== undefined) ctx.letterSpacing = '0px';
     return linesShow(lines, asRuns ? clip.runsWidth ?? clip.width : clip.width, clip);
   };
   return shows(fitted.text) ? fitted : refitClippedNumber(cell, fitted, shows, regionalFormat);
@@ -2637,7 +2667,7 @@ function renderQuadrant(
         ...(alignH === 'right' ? { align: 'right', width: cW - paddingX }
           : alignH === 'center' ? { align: 'center', width: cW }
           : { align: 'left', width: cW - leftPad }),
-        height: cH, alignV, wrapWidth: cW - leftPad - paddingX, prePass: true, font: fontForDraw, cs, cjkFallback,
+        height: cH, alignV, wrapWidth: cW - leftPad - paddingX, prePass: true, dpr, font: fontForDraw, cs, cjkFallback,
       });
     const text = formatted.text;
     // The value as it paints (symbol-encoded faces, symbol-paint.ts).
@@ -3076,7 +3106,9 @@ function renderQuadrant(
             // Runs spread from the left padding, the plain path from the inset.
             : { align: 'left', width: cellW - (spreadsFromLeft ? paddingX : leftPad), runsWidth: cellW - leftPad }),
           height: cellH, alignV, wrapWidth: cellW - leftPad - paddingX, prePass: false,
-          font: fontForDraw, cs, cjkFallback,
+          rtl: (value) => cellBaseRtl(xf.readingOrder, value),
+          spreadWidth: spreadsFromLeft ? Math.max(1, cellW - paddingX * 2) : undefined,
+          dpr, font: fontForDraw, cs, cjkFallback,
         },
       );
       const text = formatted.text;

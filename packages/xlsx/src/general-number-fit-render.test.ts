@@ -19,6 +19,7 @@ function paint(opts: {
   bearing?: number;
   /** A fixed row height in points, and the vertical alignment. */
   rowHeight?: number; alignV?: 'top' | 'center' | 'bottom';
+  readingOrder?: number;
 }): string[] {
   const texts: string[] = [];
   const noop = () => {};
@@ -48,7 +49,7 @@ function paint(opts: {
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
       fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : opts.numFmtId ?? 0, wrapText: opts.wrap === true,
-      shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH, alignV: opts.alignV, textRotation: opts.rotation,
+      shrinkToFit: opts.shrink, indent: opts.indent, alignH: opts.centerAcross ? 'centerContinuous' : opts.alignH, alignV: opts.alignV, textRotation: opts.rotation, readingOrder: opts.readingOrder,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
   };
@@ -160,9 +161,10 @@ describe('a number that its cell would clip (issue #2592)', () => {
     // Left-aligned, the 24 px indent and the 3 px inset precede it.
     expect(cell(48, { ...opts, alignH: 'left' })).toContain('123');
     expect(hashes(cell(47, { ...opts, alignH: 'left' }))).toHaveLength(1);
-    // Centred, the whole cell width shows it.
-    expect(cell(21, { ...opts, alignH: 'center' })).toContain('123');
-    expect(hashes(cell(20, { ...opts, alignH: 'center' }))).toHaveLength(1);
+    // Centred, the whole cell width shows it; half a pixel over each edge
+    // loses no pixel.
+    expect(cell(20, { ...opts, alignH: 'center' })).toContain('123');
+    expect(hashes(cell(19, { ...opts, alignH: 'center' }))).toHaveLength(1);
   });
 
   it('uses the whole centre-across-selection range', () => {
@@ -207,6 +209,33 @@ describe('a number that its cell would clip (issue #2592)', () => {
     expect(texts).not.toContain('345');
     // A hidden line of literals alone is left to the clip, like text.
     if (alignV === 'top') expect(cell(29, { ...opts, formatCode: '000" kg"', value: 345, rowHeight: 15 })).toContain('345');
+  });
+
+  // Round 7: an outline less than half a device pixel over the edge loses no pixel.
+  it('keeps a number whose ink is under half a pixel over the clip', () => {
+    const opts = { value: 12345, formatCode: '0', alignH: 'left' as const };
+    expect(cell(36, { ...opts, bearing: 1.6 })).toContain('12345');
+    expect(hashes(cell(36, { ...opts, bearing: 1.4 }))).toHaveLength(1);
+  });
+
+  // Round 7: right-to-left reading order puts trailing padding on the left.
+  it('measures padding on the side the reading order paints it', () => {
+    // `12345 ` is 42 px against 41 px before the right anchor.
+    const opts = { value: 12345, formatCode: '0_W', alignH: 'right' as const };
+    expect(cell(44, { ...opts, readingOrder: 2 })).toContain('12345 ');
+    expect(hashes(cell(44, opts))).toHaveLength(1);
+  });
+
+  // Round 7: the super/subscript baseline shift and a line of the sign alone.
+  it('counts the baseline shift and a sign line among the hidden lines', () => {
+    const stacked = { value: 12345, formatCode: '00"\n"000', rowHeight: 21, alignV: 'center' as const };
+    expect(cell(42, stacked)).toEqual(expect.arrayContaining(['12', '345']));
+    const shifted = cell(42, { ...stacked, superscript: true });
+    expect(hashes(shifted)).toHaveLength(1);
+    expect(shifted).not.toContain('345');
+    const sign = cell(50, { value: -12345, formatCode: '"\n"0', rowHeight: 15, alignV: 'bottom' });
+    expect(hashes(sign)).toHaveLength(1);
+    expect(sign).not.toContain('12345');
   });
 
   // Round 6: hashes report the value from either merge path.
