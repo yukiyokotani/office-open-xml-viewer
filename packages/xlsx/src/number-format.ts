@@ -632,13 +632,56 @@ const NO_FORMS: readonly string[] = [];
  *  symbol and the literals of its section, in lowercase. `infinity` is the
  *  text of a value out of range. */
 const GENERAL_FORM_CHARACTERS = '0123456789e+-infinity';
-const NON_ASCII = /[^\x00-\x7f]/;
+
+/** What the forms of one General section are made of: which ASCII characters
+ *  a form character can lowercase to, and whether a form can hold any other
+ *  character. */
+interface GeneralFormAlphabet {
+  ascii: Uint8Array;
+  nonAscii: boolean;
+}
+
+function generalFormAlphabet(literals: string): GeneralFormAlphabet {
+  const ascii = new Uint8Array(128);
+  let nonAscii = false;
+  const add = (text: string): void => {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code < 128) ascii[code] = 1; else nonAscii = true;
+    }
+  };
+  add(GENERAL_FORM_CHARACTERS);
+  // One pass over the literals as they are and one over their lowercase:
+  // a character other than ASCII can lowercase to ASCII (the Kelvin sign).
+  add(literals);
+  if (nonAscii) add(literals.toLowerCase());
+  for (let code = 65; code <= 90; code++) if (ascii[code]) ascii[code + 32] = 1;
+  return { ascii, nonAscii };
+}
+
+/** The alphabets of the sections asked about, by their literals and decimal
+ *  symbol: a search asks every number of a sheet, and a sheet has few
+ *  formats. Bounded, since a workbook can declare any number of them. */
+const ALPHABET_CACHE_LIMIT = 64;
+const alphabetOf = new Map<string, GeneralFormAlphabet>();
+function cachedGeneralFormAlphabet(context: GeneralFormContext): GeneralFormAlphabet {
+  const { affixes, decimal } = context;
+  const literals = affixes ? `${affixes.prefix}${affixes.suffix}${decimal}` : decimal;
+  let alphabet = alphabetOf.get(literals);
+  if (!alphabet) {
+    if (alphabetOf.size >= ALPHABET_CACHE_LIMIT) alphabetOf.clear();
+    alphabet = generalFormAlphabet(literals);
+    alphabetOf.set(literals, alphabet);
+  }
+  return alphabet;
+}
 
 /**
  * Whether a form of {@link generalForms} shorter than `text`, the widest,
  * can contain `query` as a search folds both. A search without a match asks
- * this of every number of a sheet, so no form is produced for it and its cost
- * is bounded by the length of `text`:
+ * this of every number of a sheet, so no form is produced for it, and its
+ * cost is one pass over the query, itself no longer than `text` (the
+ * alphabet of the section is made once, in one pass over its literals):
  *
  * - no form is longer than `text`, and the fold of a search keeps lengths,
  *   so a longer query is in none;
@@ -656,17 +699,18 @@ const NON_ASCII = /[^\x00-\x7f]/;
  */
 function generalFormsCanContain(query: string, text: string, context: GeneralFormContext): boolean {
   if (query.length > text.length) return false;
-  let literals: string | undefined;
+  const { ascii, nonAscii } = cachedGeneralFormAlphabet(context);
   for (let i = 0; i < query.length; i++) {
-    const ch = query[i].toLowerCase();
-    if (ch.length === 1 && ch.charCodeAt(0) < 128) {
-      if (GENERAL_FORM_CHARACTERS.includes(ch)) continue;
-      literals ??= ((context.affixes?.prefix ?? '') + (context.affixes?.suffix ?? '') + context.decimal).toLowerCase();
-      if (!literals.includes(ch)) return false;
-    } else {
-      literals ??= ((context.affixes?.prefix ?? '') + (context.affixes?.suffix ?? '') + context.decimal).toLowerCase();
-      if (!NON_ASCII.test(literals)) return false;
-    }
+    let code = query.charCodeAt(i);
+    if (code >= 128) {
+      const lower = query[i].toLowerCase();
+      code = lower.length === 1 ? lower.charCodeAt(0) : 128;
+      if (code >= 128) {
+        if (!nonAscii) return false;
+        continue;
+      }
+    } else if (code >= 65 && code <= 90) code += 32;
+    if (!ascii[code]) return false;
   }
   return true;
 }

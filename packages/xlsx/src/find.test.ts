@@ -389,6 +389,32 @@ describe('the cost of a search', () => {
     expect((await c.find(query, opts)).map((match) => match.text)).toEqual([found]);
   });
 
+  it('asks about a query between long literals in time linear in their length', () => {
+    // A section of n literal characters whose last is the only one the
+    // query is made of, and a query of n of it: every query character is a
+    // literal, so nothing is ruled out early. 256 numbers each time.
+    const ask = (n: number): number => {
+      const styles = makeStyles(`General"${'q'.repeat(n - 1)}x"`);
+      const asked = Array.from({ length: 256 }, (_, i) => cellDisplayTexts(
+        { row: i + 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number: i + 0.5 } }, styles, null, false, 'en-US',
+      ).alternates!);
+      const query = 'x'.repeat(n);
+      let best = Infinity;
+      for (let round = 0; round < 3; round++) {
+        const start = performance.now();
+        for (const alternates of asked) expect([...alternates(query)].length).toBeGreaterThan(0);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    ask(1024); // warm up
+    const [small, , large] = [8192, 16_384, 32_768].map(ask);
+    // Four times the literals: about four times the work, where a scan of
+    // the literals per query character took sixteen times (and seconds).
+    expect(large).toBeLessThan(8 * small + 50);
+    expect(large).toBeLessThan(1500);
+  });
+
   it('reads a query longer than any text in time independent of its length', async () => {
     const styles: Styles = {
       fonts: [], fills: [], borders: [], dxfs: [], numFmts: [],
