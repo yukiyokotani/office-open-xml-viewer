@@ -27,6 +27,7 @@ import {
 } from './line-layout.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
+import type { ClearBreakQuery } from './layout/float-wrap.js';
 import type { NumberingMarkerShapeInput, WritingMode } from './layout/types.js';
 import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
@@ -92,6 +93,13 @@ export interface ParagraphPlacement {
   readonly paragraphXPt: number;
   readonly availableWidthPt: number;
   readonly maximumYPt: number;
+  /** The usable block end of the region the paragraph is placed in (the
+   *  body/column end the paginator uses, a story's or text box's content
+   *  end), where a clearing break's line search stops (WrapLayoutCtx.pageH).
+   *  Absent: unbounded (a table cell, measured in its own frame, grows and
+   *  pagination splits its row). Keyed only for a paragraph with a clearing
+   *  break, the only one it can change. */
+  readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
@@ -343,6 +351,7 @@ export function measureParagraph(
         const hanging = Math.min(0, authored);
         const band = placement.wrap.lineWindow({
           topYPt: markTopPt, minimumStartWidthPt: 0, squareMinimumStartWidthPt: 0,
+          sweepHints: { stopYPt: markTopPt },
           probeHeightPt: markAdvancePt,
           paragraphXPt: paragraphXPt + (context.baseRtl ? 0 : hanging),
           maximumWidthPt: paragraphWidthPt - hanging,
@@ -697,6 +706,8 @@ export function measureParagraph(
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
         lineWindow: (input) => placement.wrap!.lineWindow(input),
+        ...(placement.wrap.clearBreak
+          ? { clearBreak: (query: ClearBreakQuery) => placement.wrap!.clearBreak!(query) } : {}),
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION (mode 15): a snapped automatic
         // single line meets floats with its centred content box; the trailing
         // grid leading below it does not reach a float.
@@ -723,7 +734,7 @@ export function measureParagraph(
           inlinePictureTextSingle,
           latinGridCountSingle,
         ),
-        pageH: placement.maximumYPt,
+        pageH: placement.clearStopYPt ?? Number.POSITIVE_INFINITY,
       }
     : undefined;
   const lineFit = wordJustifiedLineFit(

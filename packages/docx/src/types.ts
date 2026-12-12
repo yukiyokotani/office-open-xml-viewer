@@ -808,6 +808,18 @@ export interface NumberingInfo {
   picBulletTransform?: Pick<ImageRun, 'srcRect' | 'rotation' | 'flipH' | 'flipV'>;
 }
 
+/** ECMA-376 §17.18.3 ST_BrClear: where a text-wrapping break (§17.3.3.1)
+ *  restarts on a line a floating object interrupts. Absent is `none`, the
+ *  ordinary break. */
+export type BreakClear = 'left' | 'right' | 'all';
+
+/** Parser-private facts of a break run, carried on the wire beside the
+ *  public `DocRun` break (not part of the public model): layout input only. */
+export interface BreakRunLayoutFacts {
+  /** §17.3.3.1 `w:br@w:clear`. */
+  readonly clear?: BreakClear;
+}
+
 type DocRunContent =
   | { type: 'text' } & DocxTextRun
   | { type: 'anchorHost' } & AnchorHostMetrics

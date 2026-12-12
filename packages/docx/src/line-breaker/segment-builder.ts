@@ -5,7 +5,7 @@ import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
 import { type TextBreakWindow } from './text-break-window.js';
-import type { DocxTextRun, FieldRun } from '../types';
+import type { BreakRunLayoutFacts, DocxTextRun, FieldRun } from '../types';
 import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguages } from './text-sequence.js';
 import type { HyperlinkTarget, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
@@ -72,6 +72,13 @@ import {
   projectedResourceMetric,
   type MetricTupleIndex,
 } from './font-metrics.js';
+
+/** §17.3.3.1 `w:clear` of a break run, a parser-private fact beside the
+ *  public run (BreakRunLayoutFacts), as a line-break segment field. */
+function clearOf(run: object): { clear?: NonNullable<BreakRunLayoutFacts['clear']> } {
+  const clear = (run as BreakRunLayoutFacts).clear;
+  return clear ? { clear } : {};
+}
 
 /** Resolve §17.3.2.14 region geometry after raw Canvas advances are available.
  *  Region membership was fixed over tab-delimited source fragments in
@@ -2821,7 +2828,7 @@ function appendRunsToSegments(
       if (run.breakType === 'line') {
         // Determine font size for the line break height from surrounding text runs
         const fontSize = nearbyFontSize(runIndex);
-        segs.push({ lineBreak: true, fontSize, measuredWidth: 0 });
+        segs.push({ lineBreak: true, fontSize, measuredWidth: 0, ...clearOf(run) });
       }
       // page/column breaks handled at the document level (splitPages)
     } else if (run.type === 'field') {
