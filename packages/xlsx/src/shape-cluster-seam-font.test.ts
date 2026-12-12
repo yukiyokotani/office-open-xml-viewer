@@ -49,7 +49,8 @@ describe('Excel shape text: extenders that open a run', () => {
     // A long base run, then one run per mark. Segmentation (Intl.Segmenter)
     // and script detection (the UAX #24 Script property patterns that pick
     // the fallback stack) must both stay linear in the paragraph.
-    const work = (count: number): { segmented: number; scanned: number } => {
+    // Each mark run in its own face, or all in the base run's face.
+    const work = (count: number, faces: boolean): { segmented: number; scanned: number } => {
       let segmented = 0;
       let scanned = 0;
       const segment = Intl.Segmenter.prototype.segment;
@@ -64,7 +65,8 @@ describe('Excel shape text: extenders that open a run', () => {
       });
       try {
         const base = `${'A'.repeat(count)}か`;
-        const calls = paint([run(base), ...Array.from({ length: count }, () => run('\u3099'))], 1e9);
+        const marks = Array.from({ length: count }, (_, i) => ({ ...run('\u3099'), ...(faces ? { fontFace: `Face ${i}` } : {}) }));
+        const calls = paint([run(base), ...marks], 1e9);
         expect(calls.map((call) => call.text).join('')).toBe(`${base}${'\u3099'.repeat(count)}`);
       } finally {
         segmentSpy.mockRestore();
@@ -74,11 +76,13 @@ describe('Excel shape text: extenders that open a run', () => {
     };
     // Doubling the paragraph at most doubles the work (plus a constant),
     // where re-reading the base for every mark run would quadruple it.
-    const small = work(4_000);
-    const large = work(8_000);
-    expect(large.segmented).toBeLessThanOrEqual(2 * small.segmented + 64);
-    expect(large.scanned).toBeLessThanOrEqual(2 * small.scanned + 64);
-    expect(large.scanned).toBeLessThanOrEqual(64 * 16_001);
+    for (const faces of [false, true]) {
+      const small = work(4_000, faces);
+      const large = work(8_000, faces);
+      expect(large.segmented).toBeLessThanOrEqual(2 * small.segmented + 64);
+      expect(large.scanned).toBeLessThanOrEqual(2 * small.scanned + 64);
+      expect(large.scanned).toBeLessThanOrEqual(64 * 16_001);
+    }
   });
 
   it('keeps an ordinary run on its own text', () => {
