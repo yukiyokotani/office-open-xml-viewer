@@ -1892,6 +1892,8 @@ function takeInFlowTableFragment(
     // WORD_OVER_PAGE_CANT_SPLIT_CLIP: by compatibility mode, for this table
     // and the tables nested in it.
     overBandCantSplitRow: state.layoutSettings.compat.overBandCantSplitRow,
+    // WORD_REPEATED_HEADER_ROW_ADMISSION, likewise.
+    repeatedHeaderRowAdmission: state.layoutSettings.compat.repeatedHeaderRowAdmission,
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
     // vertical section, along either page axis.

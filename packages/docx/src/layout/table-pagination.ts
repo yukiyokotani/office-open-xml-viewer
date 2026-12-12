@@ -177,6 +177,13 @@ export interface TableFragmentContext {
    * charging the band; what the page does not show is on no page. Absent
    * (every other table context, unmeasured): clipped at the band end. */
   readonly overBandCantSplitRow?: 'continue' | 'whole';
+  /** An ordinary in-flow body table and the tables nested in it
+   * (body-table-measurement.ts, from
+   * DocxCompatProfile.repeatedHeaderRowAdmission): `next-unit` repeats the
+   * header rows only above a next unit that fits below them
+   * (WORD_REPEATED_HEADER_ROW_ADMISSION, takeTableFragment). Absent or
+   * `header-rows`: they are repeated whenever they fit the band. */
+  readonly repeatedHeaderRowAdmission?: 'next-unit' | 'header-rows';
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
   /** Recovery-only debit before immutable source scans, including cache misses.
@@ -2764,6 +2771,11 @@ export function takeTableFragment(
       ...context, omitsRepeatedHeaders: true as const,
     }));
     if (repeatedHeadersExceedFreshBand.has(result)) return withoutHeaders();
+    // WORD_REPEATED_HEADER_ROW_ADMISSION: all or nothing, by the next unit.
+    if (repeatedHeadersLeaveNextUnitOut(source, result, context)) {
+      const retried = withoutHeaders();
+      return retried.fragment === null ? result : retried;
+    }
     if (!headersCrowdOutSource(result, context)) return result;
     const retried = withoutHeaders();
     return sourceCrowded(retried, context) ? result : retried;
@@ -2939,6 +2951,30 @@ function firstSourceContentPastClip(result: TableFragmentResult): boolean {
  * Header rows above content they leave partly painted (a unit taller than
  * the space below them, clipped) are kept, as before. Never true for a
  * fragment without repeated header rows. */
+/** WORD_REPEATED_HEADER_ROW_ADMISSION (`next-unit`): whether the fragment
+ * selected with repeated header rows, on a band the next page does not
+ * enlarge, leaves the next unit of the table short below them: the first
+ * source row is clipped at the band end or exceeds the band, or it is a
+ * cantSplit row whose rest the fragment does not complete. An exact row
+ * below the header rows is unmeasured and decided as before
+ * (headersCrowdOutSource). */
+function repeatedHeadersLeaveNextUnitOut(
+  source: RetainedTableAcquisition,
+  result: TableFragmentResult,
+  context: TableFragmentContext,
+): boolean {
+  if (context.repeatedHeaderRowAdmission !== 'next-unit' || context.compatibility !== 'word') return false;
+  const fragment = result.fragment;
+  if (!fragment || fragment.rows[0]?.ownership !== 'repeated-header') return false;
+  if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
+  const first = fragment.rows.find((row) => row.ownership === 'source');
+  const firstSource = first && sourceRowFor(source, first.logicalRowIndex);
+  if (!first || !firstSource || firstSource.heightRule === 'exact') return false;
+  if (fragment.clipBounds !== undefined || fragment.advancePt > context.availableHeightPt + EPSILON_PT) return true;
+  return firstSource.cantSplit === true && result.nextCursor !== null
+    && result.nextCursor.rowIndex === inputRowIndexOf(source, first.logicalRowIndex);
+}
+
 function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
   const fragment = result.fragment;
   if (!fragment || fragment.rows[0]?.ownership !== 'repeated-header') return false;

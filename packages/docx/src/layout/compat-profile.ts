@@ -65,6 +65,13 @@ export interface DocxCompatProfile {
    * whole, once, past the band end (`whole`).
    * @compatRule word-over-page-cant-split-clip */
   readonly overBandCantSplitRow: 'continue' | 'whole';
+  /** When the header rows of a continued table (§17.4.49) are repeated on a
+   * page: compatibility mode 15 (and any later mode) repeats them only when
+   * the next unit of the table fits below them (`next-unit`); an earlier or
+   * omitted mode repeats them whenever they fit the band themselves
+   * (`header-rows`).
+   * @compatRule word-repeated-header-row-admission */
+  readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows';
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -365,6 +372,7 @@ export function buildDocxCompatProfile(
       : preMode15 ? 'pre-mode15' : 'mode15',
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: preMode15 ? 'whole' : 'continue',
+    repeatedHeaderRowAdmission: preMode15 ? 'header-rows' : 'next-unit',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,

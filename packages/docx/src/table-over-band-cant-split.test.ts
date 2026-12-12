@@ -142,3 +142,49 @@ it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('leaves an ex
   expect(tableOf(pages[0]!)!.clipBounds).toBeDefined();
   expect(textsOf(pages).at(-1)).toBe('R2,AFTER');
 });
+
+// word-repeated-header-row-admission. Repeated header rows are all or
+// nothing on a page. Mode 15 repeats them only above a next unit that fits
+// below them; an earlier or omitted mode repeats them whenever they fit the
+// band themselves.
+describe('repeated header rows', () => {
+  const HEADER = '<w:tblHeader/>';
+  const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+
+  it('mode 15: leaves them out until the rest of a fragmented cantSplit row fits below them', () => {
+    const header = row(lines('H', 2), HEADER);
+    const pages = layout(`${table(header + row(lines('L', 25), CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`, 15);
+    // The first occurrence stands alone; the row moves to a fresh page and
+    // is fragmented there without the header rows; they return above its
+    // last five lines.
+    expect(textsOf(pages)).toEqual(['H01,H02', range('L', 1, 10), range('L', 11, 20), `H01,H02,${range('L', 21, 25)},R2,AFTER`]);
+  });
+
+  it.each([
+    [61, ['H,A01,A02', `${range('B', 1, 4)},R3,AFTER`]],
+    [60, ['H,A01,A02', `H,${range('B', 1, 4)}`, 'H,R3,AFTER']],
+  ] as const)('mode 15: repeats a %ipt header row above a 40pt cantSplit row only when both fit', (headerPt, expected) => {
+    const header = row(para('H'), HEADER + exact(headerPt));
+    const pages = layout(`${table(header + row(lines('A', 2)) + row(lines('B', 4), CANT_SPLIT) + row(para('R3')))}${para('AFTER')}`, 15);
+    expect(textsOf(pages)).toEqual(expected);
+  });
+
+  it.each([
+    [95, ['H', 'A01,A02,A03,R2,AFTER']],
+    [90, ['H,A01', 'H,A02', 'H,A03', 'H,R2', 'AFTER']],
+  ] as const)('mode 15: repeats a %ipt header row above a row that splits only when its next line fits', (headerPt, expected) => {
+    const header = row(para('H'), HEADER + exact(headerPt));
+    const pages = layout(`${table(header + row(lines('A', 3)) + row(para('R2')))}${para('AFTER')}`, 15);
+    expect(textsOf(pages)).toEqual(expected);
+  });
+
+  it('before mode 15: repeats a header row that fits the band above a cantSplit row that runs past it', () => {
+    const header = row(para('H'), HEADER + exact(61));
+    const pages = layout(`${table(header + row(lines('A', 2)) + row(lines('B', 4), CANT_SPLIT) + row(para('R3')))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H,A01,A02', `H,${range('B', 1, 4)}`, 'H,R3,AFTER']);
+    // The row is whole below the header row: 61pt to 101pt in a 100pt band.
+    const fragment = tableOf(pages[1]!)!;
+    expect(fragment.clipBounds).toBeUndefined();
+    expect(fragment.flowBounds.heightPt).toBe(BAND_PT);
+  });
+});
