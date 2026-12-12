@@ -4,9 +4,9 @@ import { VML_NS, p, r, spacing } from '../lib/wml.mjs';
 
 // VML horizontal rules (ECMA-376 Part 4 §19.1.2 o:hr), the inline object
 // Word inserts with Borders > Horizontal Line and writes for an HTML <hr>.
-// o:hrpct is the length in tenths of a percent of the text width
-// ([MS-OI29500] §2.1.1790: of the page width without margins, default
-// 1000; 0 means the shape's own width), o:hralign
+// o:hrpct is the length in tenths of a percent of the page width without
+// margins ([MS-OI29500] §2.1.1790; default 1000; 0 means the shape's own
+// width), also in a table cell, which a long rule overflows; o:hralign
 // places it (ST_HrAlign, default left), the style height and fillcolor size
 // and colour it, and o:hrnoshade turns off its 3-D shading.
 //   A. Word's default rule: 1.5 pt, hrstd, centred, full width, shaded.
