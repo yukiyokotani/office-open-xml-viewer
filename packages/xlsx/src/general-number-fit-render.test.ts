@@ -6,7 +6,8 @@ import type { Styles, Worksheet, XlsxTextRunInfo } from './types.js';
  *  returns the texts drawn. The anchor is on screen, or scrolled out of view
  *  with the merge still visible (issue #2179). */
 function paint(opts: {
-  value: number; anchorOffscreen: boolean; charWidth: number;
+  value: number | string; anchorOffscreen: boolean; charWidth: number; single?: boolean;
+  onPaint?: (text: string, font: string) => void;
   icon?: boolean; wrap?: boolean; formatCode?: string; shrink?: boolean;
   onTextRun?: (run: XlsxTextRunInfo) => void;
   onHash?: (x: number, font: string) => void; superscript?: boolean; centerAcross?: boolean;
@@ -18,6 +19,7 @@ function paint(opts: {
     measureText: (text: string) => ({ width: text.length * (opts.superscript && parseFloat(ctx.font.match(/[\d.]+(?=px)/u)?.[0] ?? '15') < 12 ? 4 : 7) }),
     fillText: (text: string, x: number) => {
       if (/^#+$/u.test(text)) opts.onHash?.(x, ctx.font);
+      opts.onPaint?.(text, ctx.font);
       texts.push(text);
     },
   } as Record<string | symbol, unknown>, {
@@ -37,11 +39,12 @@ function paint(opts: {
   const ws = {
     name: 'General',
     rows: [{ index: 1, height: null, cells: [
-      { row: 1, col: 1, styleIndex: 0, value: { type: 'number', number: opts.value } },
+      { row: 1, col: 1, styleIndex: 0, value: typeof opts.value === 'string'
+        ? { type: 'text', text: opts.value } : { type: 'number', number: opts.value } },
     ] }],
     colWidths: { 1: w, 2: w, 3: w }, rowHeights: {},
     defaultColWidth: w, defaultRowHeight: 15,
-    mergeCells: opts.centerAcross ? [] : [{ top: 1, left: 1, bottom: 1, right: 3 }],
+    mergeCells: opts.single || opts.centerAcross ? [] : [{ top: 1, left: 1, bottom: 1, right: 3 }],
     freezeRows: 0, freezeCols: 0, images: [], charts: [],
     conditionalFormats: opts.icon ? [{
       sqref: [{ top: 0, left: 0, bottom: 10, right: 10 }],
@@ -78,6 +81,37 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     const plain = paint({ value: Math.PI, anchorOffscreen: true, charWidth: 3 }).find((t) => t.startsWith('3'));
     const iconed = paint({ value: Math.PI, anchorOffscreen: true, charWidth: 3, icon: true }).find((t) => t.startsWith('3'));
     expect((iconed ?? '').length).toBeLessThan((plain ?? '').length);
+  });
+
+  it('uses the aligned clip for a digit that misses the General padding budget', () => {
+    const opts = { value: 7, single: true, anchorOffscreen: false };
+    // With an 8px MDW, an 11px column has 6px after both margins but
+    // 8px before the right anchor. A 9px column clips the 7px digit.
+    expect(paint({ ...opts, charWidth: 11 / 8 })).toContain('7');
+    expect(hashes(paint({ ...opts, charWidth: 9 / 8 }))).toEqual(['#']);
+  });
+
+  it.each(both)('tries the narrowest exponent before hashes (anchor offscreen: %s)', (anchorOffscreen) => {
+    // Three 13px columns give 34px padded or 36px up to the right anchor.
+    expect(paint({ value: 123456789, charWidth: 13 / 8, anchorOffscreen })).toContain('1E+08');
+  });
+
+  it('fits offscreen merged numbers at their actual paint size', () => {
+    // At 7px per character the 48px merge fits an exponent but not all
+    // nine digits. A reduced 4px probe would incorrectly admit the digits.
+    const texts = paint({ value: 123456789, charWidth: 2, anchorOffscreen: true, superscript: true });
+    expect(texts).toContain('1E+08');
+    expect(texts).not.toContain('123456789');
+  });
+
+  it('keeps offscreen plain text paint at the original size after fitting', () => {
+    const fonts: string[] = [];
+    for (const superscript of both) {
+      paint({ value: 'abc', charWidth: 3, anchorOffscreen: true, superscript,
+        onPaint: (text, font) => { if (text === 'abc') fonts.push(font); } });
+    }
+    expect(fonts).toHaveLength(2);
+    expect(fonts[1]).toBe(fonts[0]);
   });
 
   it.each(both)('fills with hashes when no General form fits (anchor offscreen: %s)', (anchorOffscreen) => {

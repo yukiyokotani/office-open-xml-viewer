@@ -1821,15 +1821,28 @@ function fitNumberToCell(
 ): FormattedCell {
   if (cell.value.type !== 'number' || formatted.fill || formatted.textOnly || xf.shrinkToFit || xf.textRotation || xf.wrapText
     || formatted.text.includes('\n')) return formatted;
-  const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
-  if (formatted.general) {
-    return fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
-  }
-  // A fixed representation cannot shorten. Allow the unused opposite
-  // margin before signalling overflow, especially under font substitution.
-  // A centred value has the entire span on both sides of its midpoint.
+  // A centred value has the full span. Left/right alignment consumes
+  // only the inset at the anchor, leaving the opposite margin usable.
   const centered = xf.alignH === 'center' || xf.alignH === 'centerContinuous';
   const clipWidth = cellW - reservedW - (centered ? 0 : paddingX);
+  if (formatted.general) {
+    // Keep General's §18.3.1.13 padding budget for choosing precision.
+    // Before painting hashes, allow the narrowest measured form to use
+    // the actual aligned clip, just like a fixed representation.
+    const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
+    let narrowest: string | undefined;
+    let minWidth = Infinity;
+    const fitted = fitGeneralNumber(cell, formatted, (text) => {
+      const width = measure(text);
+      if (width < minWidth) {
+        minWidth = width;
+        narrowest = text;
+      }
+      return width <= availableW;
+    }, regionalFormat);
+    return fitted.fill && narrowest !== undefined && minWidth <= clipWidth
+      ? { ...formatted, text: narrowest } : fitted;
+  }
   return measure(formatted.text) > clipWidth ? { ...formatted, fill: true } : formatted;
 }
 
@@ -1840,7 +1853,7 @@ function cellTextMeasure(
   ctx: CanvasRenderingContext2D, font: CellFont, cs: number, cjkFallback?: CjkLang,
 ): ((text: string) => number) | undefined {
   return font.vertAlign || isSymbolFontFamily(cachedThemeCellFont(font, themeCellFontByContext.get(ctx)).family)
-    ? (text) => measureCellText(ctx, vertAlignDrawFont(font), text, cs, cjkFallback) : undefined;
+    ? (text) => measureCellText(ctx, font, text, cs, cjkFallback) : undefined;
 }
 
 /** Invalid dates and numeric overflow use Excel's hash fill (issue #1710).
@@ -2423,7 +2436,9 @@ function renderQuadrant(
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
-    ctx.font = buildFont(ctx, vertAlignDrawFont(fontForDraw), cs, cjkFallback, unfitted.text);
+    // The offscreen plain-value path paints at the original size and
+    // baseline. Fit at that size too, or a superscript can be clipped.
+    ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
     const hyperlinkUrl = rc.hyperlinkMap.get(key);
     // Colour precedence (as the main path): hyperlink theme colour >
     // conditional-formatting font colour > number-format section colour
@@ -2443,9 +2458,8 @@ function renderQuadrant(
     // character widths (MDW) of the workbook's normal-style font.
     const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0);
-    // A General number shortens to the merged width (issue #2179) exactly as
-    // in the main loop, icon-set reservation included, so the value does not
-    // change when the anchor scrolls out of view.
+    // Use the same merged width and icon reservation as the main loop
+    // when shortening a General number (issue #2179).
     const iconReserve = cf.iconSet ? Math.max(8, Math.round(Math.min(cW, cH) * 0.55)) + 4 : 0;
     const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX + iconReserve, paddingX,
       cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
@@ -2871,7 +2885,7 @@ function renderQuadrant(
       const formatted = fitNumberToCell(
         ctx, cell, unfitted, xf,
         centerContinuousW, leftPad - paddingX, paddingX,
-        cellTextMeasure(ctx, fontForDraw, cs, cjkFallback),
+        cellTextMeasure(ctx, vertAlignDrawFont(fontForDraw), cs, cjkFallback),
         rc.regionalFormat,
       );
       const text = formatted.text;
