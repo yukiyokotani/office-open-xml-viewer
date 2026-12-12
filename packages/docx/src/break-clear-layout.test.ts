@@ -224,5 +224,8 @@ describe('w:br w:clear beside a picture that runs past the page', () => {
       .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []);
     expect(text(pages[0])).toEqual(['A']);
     expect(text(pages[1])).toEqual(['B']);
+    // B starts the next page's body (its 72 pt top margin).
+    const first = pages[1]!.layers.body.find((node) => node.kind === 'paragraph');
+    expect(first?.kind === 'paragraph' ? first.lines[0]!.bounds.yPt : null).toBeCloseTo(72, 1);
   });
 });

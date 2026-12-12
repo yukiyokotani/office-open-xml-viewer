@@ -397,6 +397,11 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The clear a closed line's break hands to the next line's window
      *  search (classifyClearBreak → nextLine). */
     pendingClear: undefined as BreakClear | undefined,
+    /** A clear's line search stopped at the usable block end (pageH): the
+     *  line placed there does not fit the region, so pagination resumes the
+     *  text from that line in the next one. The rest of this measurement is
+     *  discarded and makes no further float queries. */
+    regionExhausted: false,
     /** Picture-bullet marker metric admitted to the current line (pt, px). */
     lineMarkerHeight: 0,
     lineMarkerAscent: 0,

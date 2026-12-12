@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { layoutLines, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
 import type { BreakClear } from '../types.js';
 import {
-  computePreparedLineFloatWindow, computePreparedLineFloatWindowWithDiagnostics, prepareFloatWrap, type FloatRect,
+  classifyClearBreak, computePreparedLineFloatWindow, computePreparedLineFloatWindowWithDiagnostics,
+  prepareFloatWrap, type FloatRect,
 } from './float-wrap.js';
 
 // ECMA-376 §17.3.3.1 br@clear / §17.18.3 ST_BrClear. A 200-wide paragraph
@@ -226,5 +227,43 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     });
     expect(new Set(counts).size).toBe(1);
     expect(counts[0]).toBeLessThanOrEqual(4);
+  });
+
+  it('makes no float query in the region after a clear reached its end', () => {
+    // A left object down to 40, the region's end, and full-width objects
+    // stacked below it. The line after the clear=all reaches the end: it is
+    // placed there (a line the region cannot hold, which pagination moves
+    // on) and the rest of the measurement queries nothing, with or without
+    // a trailing-indent extension to probe.
+    const run = (stacked: number, marginRight: number) => {
+      const floats = [float(0, 40, 0, 40),
+        ...Array.from({ length: stacked }, (_, index) => float(0, 200, 40 + 20 * index, 60 + 20 * index))];
+      const prepared = prepareFloatWrap(floats);
+      let evaluated = 0;
+      const wrap: WrapLayoutCtx = {
+        floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 260, readingDirection: 'ltr',
+        pageH: 40, lineBoxH: () => 10,
+        lineWindow: (input) => {
+          const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+            input.topYPt, input.minimumStartWidthPt, input.probeHeightPt, input.paragraphXPt,
+            input.maximumWidthPt, prepared, input.columnXPt, input.columnXPt + input.columnWidthPt, undefined,
+            input.squareMinimumStartWidthPt ?? input.minimumStartWidthPt, input.admitsWindow, input.sweepHints,
+          );
+          evaluated += diagnostics.evaluatedYCount;
+          return { topYPt: window.topY, xOffsetPt: window.xOffset, maximumWidthPt: window.maxWidth };
+        },
+        clearBreak: (query) => classifyClearBreak(prepared, query,
+          { xLeftPt: 0, xRightPt: 200, readingDirection: 'ltr' }),
+      };
+      const lines = layoutLines(context(), [token('AAAA'), br('all'), token('BBBB')], 200, 0, 1, [], wrap,
+        {}, 0, undefined, undefined, undefined, marginRight);
+      return { placed: placed(lines), evaluated };
+    };
+    for (const marginRight of [200, 260]) {
+      const results = [20, 40, 80].map((stacked) => run(stacked, marginRight));
+      for (const { placed: lines } of results) expect(lines).toEqual([[0, 40], [40, 0]]);
+      expect.soft(new Set(results.map(({ evaluated }) => evaluated)).size, `margin ${marginRight}`).toBe(1);
+      expect.soft(results[0]!.evaluated, `margin ${marginRight}`).toBeLessThanOrEqual(12);
+    }
   });
 });

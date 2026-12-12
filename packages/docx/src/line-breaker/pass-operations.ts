@@ -476,7 +476,8 @@ export function performStartLine(operationState: PassOperationState, requirement
   // Every gap of this physical line uses the same observed band. New gaps
   // are horizontal placements, so they need no additional convergence pass.
   // Without an observed band (first pass), the line is measured unconstrained.
-  if (!wrapCtx || physicalProbeHeight(probeFloors, breakerState.physicalLineIndex) === undefined) {
+  if (!wrapCtx || breakerState.regionExhausted
+    || physicalProbeHeight(probeFloors, breakerState.physicalLineIndex) === undefined) {
     openPhysicalLine(operationState);
     return;
   }
@@ -777,7 +778,7 @@ function placeLineWindow(
   // `solverBandX`: the origin of the band the accepted window was queried on.
   let accepted: GapWindow & { narrowed: boolean; solverBandX: number; solverXOffset: number } | null = null;
   const cursor = transaction.cursor;
-  if (cursor) {
+  if (cursor && !breakerState.regionExhausted) {
     const probeH = windowProbeHeight(operationState, breakerState.physicalLineIndex);
     const left = baseRtl ? lineBandX : cursor.right;
     const right = baseRtl ? cursor.left : lineBandX + lineBandWidth;
@@ -806,7 +807,7 @@ function placeLineWindow(
   }
   if (!accepted) {
     const probeH = windowProbeHeight(operationState, breakerState.physicalLineIndex);
-    if (probeH === undefined) {
+    if (probeH === undefined || breakerState.regionExhausted) {
       breakerState.lineXOffset = 0;
       breakerState.lineMaxWidth = maxWidth;
       breakerState.lineWindowLeftPt = undefined;
@@ -852,6 +853,10 @@ function placeLineWindow(
   }
   // A window the floats left untouched (same top, whole band) does not make
   // the line float-conditioned; a later fragment of the same line does.
+  // A clear's search that reached its stop line (the usable block end)
+  // returns a line the region cannot hold: pagination resumes the text from
+  // it in the next region, so nothing after it here queries floats again.
+  if (transaction.clear && accepted.topY >= wrapCtx.pageH) breakerState.regionExhausted = true;
   if (transaction.cursor || transaction.clear || accepted.topY !== transaction.requestTopY
     || accepted.xOffset !== 0 || accepted.solverWidth !== lineBandWidth) breakerState.lineWrapAffected = true;
   breakerState.currentLineTopY = accepted.topY;
@@ -864,7 +869,7 @@ function placeLineWindow(
   // only where no exclusion intersects it on this line (§20.4.2.17–.19).
   const extension = marginExtensionWidth(operationState);
   const extensionProbeH = windowProbeHeight(operationState, breakerState.physicalLineIndex);
-  if (accepted.narrowed || extension <= 0 || baseRtl) {
+  if (accepted.narrowed || extension <= 0 || baseRtl || breakerState.regionExhausted) {
     breakerState.lineMarginExtension = 0;
   } else if (extensionProbeH === undefined) {
     breakerState.lineMarginExtension = extension;
@@ -1463,7 +1468,7 @@ export function performFlush(
  * the observed probe bands: the first, unconstrained pass leaves it out. */
 function applyClearBreak(operationState: PassOperationState, clear: BreakClear): void {
   const { breakerState, wrapCtx, maxWidth, baseRtl, preparedFloatWrap } = operationState;
-  if (!wrapCtx) return;
+  if (!wrapCtx || breakerState.regionExhausted) return;
   const lineIndex = breakerState.physicalLineIndex;
   const breakProbe = windowProbeHeight(operationState, lineIndex);
   if (breakProbe === undefined) return;
