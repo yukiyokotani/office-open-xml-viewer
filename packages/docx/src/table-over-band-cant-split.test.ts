@@ -537,6 +537,30 @@ describe('header rows of nested tables', () => {
   // where the cantSplit row goes, with header rows repeated side by side.
   it.todo('keeps the header rows Word keeps when tables side by side repeat them (r3-HHside-m15)');
 
+  it.each(['outer', 'inner'] as const)('mode 15: a cantSplit row keeps the clip below two repeating tables when the %s one is spaced and bordered', (placement) => {
+    // An AutoFit table with 2pt cell spacing and 0.5pt borders: leaving its
+    // header rows out frees less than they charge, and its rows need more
+    // than their lines. The rule counts the repeating tables, whatever the
+    // row would need without them.
+    const spaced = (rows: string) => table(rows).replace('<w:tblLayout w:type="fixed"/>', `<w:tblLayout w:type="autofit"/>
+      <w:tblCellSpacing w:w="40" w:type="dxa"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => (
+        `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+      )).join('')}</w:tblBorders>`);
+    const [outerTable, innerTable] = placement === 'outer' ? [spaced, table] : [table, spaced];
+    for (let count = 5; count <= 12; count += 1) {
+      const nested = innerTable(row(para('NH'), HEADER) + row(lines('A', 6)) + row(lines('N', count), CANT_SPLIT) + row(para('N2')));
+      const body = `${outerTable(row(para('OH'), HEADER) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`;
+      const pages = layout(body, 15);
+      expect(textsOf(pages).some((text) => text.startsWith('OH,NH,N01')), `${count} lines`).toBe(true);
+      admissions.clips = true;
+      try {
+        expect(JSON.stringify(pages), `${count} lines`).toBe(JSON.stringify(layout(body, 15)));
+      } finally {
+        admissions.clips = false;
+      }
+    }
+  });
+
   it('mode 15: a cantSplit row a band without header rows holds keeps the clip below two repeating tables', () => {
     // Deterministic pseudo-random header heights and row lengths
     // (mulberry32): page 1 is filled by both header rows and the lines; the

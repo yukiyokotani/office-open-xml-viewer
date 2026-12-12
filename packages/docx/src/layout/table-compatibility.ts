@@ -893,9 +893,6 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   heightRule: 'auto' | 'atLeast' | 'exact';
   /** TableFragmentContext.overBandCantSplitRow. */
   policy: 'continue' | 'whole' | undefined;
-  /** Whether a fresh band without the repeated header rows above the row
-   * would hold it. */
-  fitsBandWithoutHeaderRows: boolean;
   /** Whether the row holds units a continuation can pass; asked only where
    * the answer decides. */
   hasSelectableUnit: () => boolean;
@@ -908,11 +905,6 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   // Fragmenting needs a unit to continue from and a later band to continue
   // in: a row without one, and a page followed by bands of no height, keep
   // the clip. Both are outside the measured controls (bands of 4pt and more).
-  // So does a row that only the repeated header rows above it keep out of
-  // the band: word-repeated-header-row-admission leaves those out where it
-  // applies, and the row is then whole; where it does not apply the
-  // fragmenting is unmeasured.
-  if (input.policy === 'continue' && input.fitsBandWithoutHeaderRows) return 'clip';
   if (input.policy === 'continue'
     && (input.freshPageHeightPt <= input.epsilonPt || !input.hasSelectableUnit())) return 'clip';
   return input.policy ?? 'clip';

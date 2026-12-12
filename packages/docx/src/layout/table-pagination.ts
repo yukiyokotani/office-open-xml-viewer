@@ -178,13 +178,10 @@ export interface TableFragmentContext {
    * band holds (WORD_OVER_PAGE_CANT_SPLIT_CLIP). `continue`: fragmented as a
    * row without cantSplit. `whole`: placed whole and unclipped, once,
    * charging the band; what the page does not show is on no page. Absent
-   * (every other table context, unmeasured): clipped at the band end. */
+   * (every other table context, unmeasured): clipped at the band end; so is
+   * every such row of a fragment in which two or more tables repeat header
+   * rows (takeTableFragment). */
   readonly overBandCantSplitRow?: 'continue' | 'whole';
-  /** Set by nestedTableFragmentContext: the repeated header rows of the
-   * tables this one is nested in that its fresh band lies below, so the
-   * band a page without any of them would offer is known
-   * (WORD_OVER_PAGE_CANT_SPLIT_CLIP). Absent: none. */
-  readonly ancestorHeaderRowsPt?: number;
   /** Set by takeTableFragment for the tables nested in a table that decides
    * WORD_REPEATED_HEADER_ROW_ADMISSION (`repeatedHeaderRowAdmission:
    * 'next-unit'`): the outermost table decides once, so no nested table
@@ -571,9 +568,6 @@ function nestedTableFragmentContext(
    * measured for a parent row that starts here and is not exact): the nested
    * row then keeps the band-end clip. */
   parentRowCanBeWhole = true,
-  /** The repeated header rows of the parent table above this fragment on a
-   * fresh band. */
-  parentHeaderRowsPt = 0,
 ): TableFragmentContext {
   let cells = parentCells.get(source);
   if (!cells) {
@@ -611,8 +605,6 @@ function nestedTableFragmentContext(
   return Object.freeze({
     ...inherited,
     ...(context.clipsNestedOverBandTrack ? { clipsOverBandTrack: true as const } : {}),
-    ...(parentHeaderRowsPt > EPSILON_PT
-      ? { ancestorHeaderRowsPt: (context.ancestorHeaderRowsPt ?? 0) + parentHeaderRowsPt } : {}),
     ...(inherited.overBandCantSplitRow === 'whole' && !parentRowCanBeWhole
       ? { overBandCantSplitRow: undefined } : {}),
     // A nested selection that cannot advance tells the row that holds it,
@@ -2006,8 +1998,6 @@ function selectCell(
   recoveryContainmentLimitPt?: number,
   /** nestedTableFragmentContext. */
   parentRowCanBeWhole = true,
-  /** nestedTableFragmentContext. */
-  parentHeaderRowsPt = 0,
 ): SelectedCell {
   const containmentLimitPt = recoveryContainmentLimitPt ?? Number.POSITIVE_INFINITY;
   const retainsFirstUnit = !canGainPageSpace && (
@@ -2120,7 +2110,6 @@ function selectCell(
           nestedTableFragmentContext(
             source, cell, context, remainingPt, freshAvailableContentHeightPt, sourceBlock,
             parentRowCanBeWhole,
-            parentHeaderRowsPt,
           ),
         );
       nestedTakes.set(sourceBlock, {
@@ -2272,7 +2261,6 @@ function partialRow(
     nestedTakes,
     recoveryContainmentLimitPt,
     canBeWhole,
-    Math.max(0, context.freshPageHeightPt - freshAvailableHeightPt),
   ));
   const cellMadeProgress = (cell: SelectedCell, index: number) => (
     cell.next.blockIndex !== cellCursors[index]?.blockIndex
@@ -2807,6 +2795,45 @@ const TABLE_CONVERGENCE_PASS_LIMIT = 16;
  * inside its parent's passes.
  */
 export function takeTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  const result = takeTableFragmentInBand(source, cursor, context);
+  // WORD_OVER_PAGE_CANT_SPLIT_CLIP (`continue`) is measured with at most one
+  // table repeating header rows above the row, where
+  // WORD_REPEATED_HEADER_ROW_ADMISSION decides those rows first. A fragment
+  // in which two or more tables repeat header rows, nested in one another
+  // or in cells side by side, is unmeasured: every cantSplit row of it keeps
+  // the band-end clip. The tables are counted in the fragment as taken, so
+  // after the header admission, which leaves either every header row out or
+  // all of them in; which tables repeat follows from the cursor and the
+  // band, not from how the row is fragmented. Decided by the outermost
+  // table alone (a nested context reports no progress), with at most one
+  // further take, whose nested tables inherit the clip and decide nothing.
+  if (context.overBandCantSplitRow !== 'continue' || context.reportsNoProgress === true
+    || result.fragment === null || !twoTablesRepeatHeaderRows(result.fragment)) return result;
+  return takeTableFragmentInBand(source, cursor, Object.freeze({ ...context, overBandCantSplitRow: undefined }));
+}
+
+/** Whether two or more tables of the fragment, itself and the tables nested
+ * in its cells at any depth, start with repeated header rows. Stops at the
+ * second. */
+function twoTablesRepeatHeaderRows(fragment: TableLayout): boolean {
+  let repeating = 0;
+  const visit = (table: TableLayout): boolean => {
+    if ((table.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership === 'repeated-header') {
+      repeating += 1;
+      if (repeating === 2) return true;
+    }
+    return table.rows.some((row) => row.cells.some((cell) => cell.blocks.some((block) => (
+      block.layout.kind === 'table' && visit(block.layout)
+    ))));
+  };
+  return visit(fragment);
+}
+
+function takeTableFragmentInBand(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
@@ -3580,8 +3607,6 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
-        fitsBandWithoutHeaderRows: wholeHeightPt
-          <= context.freshPageHeightPt + (context.ancestorHeaderRowsPt ?? 0) + EPSILON_PT,
         hasSelectableUnit: () => tableRowHasSelectableUnits(source, row, context.chargeSourceScan),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,
