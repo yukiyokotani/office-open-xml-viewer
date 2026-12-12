@@ -32,11 +32,18 @@ const PNG = Uint8Array.from([
 const encoder = new TextEncoder();
 const xml = (body: string) => encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`);
 
-function docx(clear: string | null): Uint8Array {
+interface Placement {
+  /** Picture offset from the left margin (pt). */
+  readonly offsetPt?: number;
+  /** Extra paragraph properties (indents, direction). */
+  readonly pPr?: string;
+}
+
+function docx(clear: string | null, { offsetPt = 0, pPr = '' }: Placement = {}): Uint8Array {
   const size = 96 * EMU;
   const picture = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
     + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
-    + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
     + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
     + `<wp:extent cx="${size}" cy="${size}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
     + '<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Picture 1"/>'
@@ -47,7 +54,7 @@ function docx(clear: string | null): Uint8Array {
     + '</wp:anchor></w:drawing></w:r>';
   const brk = clear === null ? '<w:br/>' : `<w:br w:type="textWrapping" w:clear="${clear}"/>`;
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
-    + '<w:body><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>'
+    + `<w:body><w:p><w:pPr>${pPr}<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>`
     + `${picture}<w:r><w:t>A</w:t></w:r><w:r>${brk}<w:t>B</w:t></w:r></w:p>`
     + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
@@ -88,9 +95,8 @@ function measureContext(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-/** Top and start of each line of the paragraph, relative to its first line. */
-function lines(clear: string | null): Array<readonly [number, number]> {
-  const archive = new DocxArchive(docx(clear));
+function layoutParagraph(clear: string | null, placement?: Placement) {
+  const archive = new DocxArchive(docx(clear, placement));
   let model: DocxDocumentModel;
   try {
     model = normalizeInternalDocumentModel(
@@ -106,8 +112,27 @@ function lines(clear: string | null): Array<readonly [number, number]> {
   );
   const paragraph = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph');
   if (paragraph?.kind !== 'paragraph') throw new Error('no paragraph');
-  const first = paragraph.lines[0]!.bounds;
-  return paragraph.lines.map((line) => [line.bounds.yPt - first.yPt, line.bounds.xPt - 72] as const);
+  return paragraph;
+}
+
+/** Top and start of each line of the paragraph, relative to its first line. */
+function lines(clear: string | null): Array<readonly [number, number]> {
+  const { lines: placed } = layoutParagraph(clear);
+  const first = placed[0]!.bounds;
+  return placed.map(({ bounds }) => [bounds.yPt - first.yPt, bounds.xPt - 72] as const);
+}
+
+/** Each text piece's baseline and start/end from the left margin. */
+function texts(clear: string, placement: Placement): Record<string, readonly [number, number, number]> {
+  const pieces: Record<string, readonly [number, number, number]> = {};
+  for (const line of layoutParagraph(clear, placement).lines) {
+    for (const piece of line.placements) {
+      if (piece.kind !== 'text') continue;
+      const advance = piece.clusters.reduce((sum, cluster) => sum + cluster.advancePt, 0);
+      pieces[piece.text] = [piece.origin.yPt, piece.origin.xPt - 72, piece.origin.xPt + advance - 72];
+    }
+  }
+  return pieces;
 }
 
 beforeAll(async () => {
@@ -127,5 +152,27 @@ describe('w:br w:clear beside a left float', () => {
     expect(placed[0]![1]).toBeCloseTo(96, 1);
     expect(placed[1]![0]).toBeCloseTo(top, 1);
     expect(placed[1]![1]).toBeCloseTo(start, 1);
+  });
+});
+
+describe('w:br w:clear on a hanging first line', () => {
+  // A 40 pt hanging indent: the first line starts at the margin. The picture
+  // stands 20 pt into it, so "A" takes the 20 pt region before the picture
+  // and the break has no object on its start side (§17.18.3: the text
+  // continues in the next region of the same line).
+  const hanging = '<w:ind w:start="800" w:hanging="800"/>';
+  it('clear=left continues after the picture on the same line, left to right', () => {
+    const { A: a, B: b } = texts('left', { offsetPt: 20, pPr: hanging });
+    expect(a![1]).toBeCloseTo(0, 1);
+    expect(b![0]).toBeCloseTo(a![0], 1);
+    expect(b![1]).toBeCloseTo(116, 1);
+  });
+
+  it('clear=right continues before the picture on the same line, right to left', () => {
+    // The mirror: the picture 20 pt from the right margin (468 pt text width).
+    const { A: a, B: b } = texts('right', { offsetPt: 468 - 20 - 96, pPr: `<w:bidi/>${hanging}` });
+    expect(a![2]).toBeCloseTo(468, 1);
+    expect(b![0]).toBeCloseTo(a![0], 1);
+    expect(b![2]).toBeLessThanOrEqual(468 - 20 - 96 + 1e-6);
   });
 });

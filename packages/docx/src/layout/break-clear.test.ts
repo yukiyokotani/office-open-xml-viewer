@@ -32,9 +32,11 @@ function contour(
     wrapPolygon: points.map(([xPt, yPt]) => ({ xPt, yPt })) };
 }
 function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false, firstIndent = 0) {
-  // A hanging first line reaches into the column outside the start indent.
+  // A hanging first line reaches into the column outside the start indent
+  // (left of the band left-to-right, right of it right-to-left).
+  const hanging = -Math.min(0, firstIndent);
   const wrap: WrapLayoutCtx = { floats, paraX: 0, startPageY: 0,
-    columnXPt: Math.min(0, firstIndent), columnWidthPt: 200 - Math.min(0, firstIndent),
+    columnXPt: rtl ? 0 : -hanging, columnWidthPt: 200 + hanging,
     readingDirection: rtl ? 'rtl' : 'ltr', pageH: 800, lineBoxH: () => 10 };
   return layoutLines(context(), segs, 200, firstIndent, 1, [], wrap, {}, 0,
     undefined, undefined, undefined, undefined, rtl);
@@ -135,5 +137,35 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // which starts at x=-20 (offset 20 from its hanging start).
     expect(placed(lay([token('AAAA'), br('all'), token('BBBB')],
       [float(-40, -20, 0, 20), float(0, 40, 10, 60)], false, -40))).toEqual([[0, 20], [60, 0]]);
+  });
+
+  // Every side, direction and first-line indent: the break's region is read
+  // at its physical edges, whatever indent the line's origin carries.
+  // Scenario `before`: an object at the band's start, the break after it.
+  // Scenario `after`: the break in the first region, an object after it,
+  // 25 past the start of the region's text (inside a hanging part).
+  // Right-to-left mirrors the band (x -> 200 - x) and the sides.
+  describe.each([['none', 0], ['firstLine', 20], ['hanging', -40]] as const)('%s indent', (_, indent) => {
+    const mirror = (rtl: boolean, l: number, r: number, top = 0, bottom = 60) =>
+      rtl ? float(200 - r, 200 - l, top, bottom) : float(l, r, top, bottom);
+    const bandStart = Math.min(0, indent);
+    const afterStart = bandStart + Math.max(0, indent) + 25;
+    it.each([
+      // [scenario, clear in left-to-right terms, second line top, its offset]
+      ['before', 'left', 60, 0],
+      ['before', 'right', 10, 40],
+      ['before', 'all', 60, 0],
+      ['after', 'left', 0, afterStart + 40],
+      ['after', 'right', 60, 0],
+      ['after', 'all', 60, 0],
+    ] as const)('%s, clear=%s', (scenario, clear, top, offset) => {
+      for (const rtl of [false, true]) {
+        const object = scenario === 'before' ? mirror(rtl, bandStart, 40) : mirror(rtl, afterStart, afterStart + 40);
+        const side = rtl ? ({ left: 'right', right: 'left', all: 'all' } as const)[clear] : clear;
+        const lines = lay([token('AAAA'), br(side), token('BBBB')], [object], rtl, indent);
+        expect.soft(lines[1] && [lines[1].topY, lines[1].xOffset], `${rtl ? 'rtl' : 'ltr'} ${side}`)
+          .toEqual([top, rtl ? 0 : offset]);
+      }
+    });
   });
 });

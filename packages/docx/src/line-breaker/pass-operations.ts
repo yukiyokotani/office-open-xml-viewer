@@ -460,6 +460,8 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.snapBlock = null;
   breakerState.lineXOffset = 0;
   breakerState.lineMaxWidth = maxWidth;
+  breakerState.lineWindowLeftPt = undefined;
+  breakerState.lineWindowRightPt = undefined;
   breakerState.lineMarginExtension = marginExtensionWidth(operationState);
   breakerState.gapTransaction = null;
   const cursor = breakerState.fragmentCursor;
@@ -773,6 +775,8 @@ function placeLineWindow(
     if (probeH === undefined) {
       breakerState.lineXOffset = 0;
       breakerState.lineMaxWidth = maxWidth;
+      breakerState.lineWindowLeftPt = undefined;
+      breakerState.lineWindowRightPt = undefined;
       breakerState.lineMarginExtension = marginExtensionWidth(operationState);
       transaction.window = null;
       transaction.narrowed = false;
@@ -816,6 +820,8 @@ function placeLineWindow(
   breakerState.currentLineTopY = accepted.topY;
   breakerState.lineXOffset = accepted.xOffset;
   breakerState.lineMaxWidth = accepted.maxWidth;
+  breakerState.lineWindowLeftPt = accepted.solverBandX + accepted.solverXOffset;
+  breakerState.lineWindowRightPt = accepted.solverBandX + accepted.solverXOffset + accepted.solverWidth;
   if (numbering) placeNumberingFirstLine(operationState, numbering, hangingOffset);
   // A trailing-indent extension exists only beside an unnarrowed band, and
   // only where no exclusion intersects it on this line (§20.4.2.17–.19).
@@ -1424,7 +1430,12 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
   const nextProbe = windowProbeHeight(operationState, lineIndex + 1);
   if (breakProbe === undefined || nextProbe === undefined) return;
   const line = breakerState.lines.at(-1)!;
-  const regionLeft = wrapCtx.paraX + breakerState.lineXOffset;
+  // The physical edges of the window the break's region was placed in.
+  // lineXOffset/lineMaxWidth are first-line-indent relative and do not give
+  // them on a hanging first line.
+  const regionLeft = breakerState.lineWindowLeftPt;
+  const regionRight = breakerState.lineWindowRightPt;
+  if (regionLeft === undefined || regionRight === undefined) return;
   const breakBand = lineBand(operationState);
   const query = {
     clear,
@@ -1434,7 +1445,7 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
     breakLineXPt: breakBand.lineBandX,
     breakLineWidthPt: breakBand.lineBandWidth,
     breakRegionLeftPt: regionLeft,
-    breakRegionRightPt: regionLeft + breakerState.lineMaxWidth,
+    breakRegionRightPt: regionRight,
     firstRegion: breakerState.lines.at(-2)?.physicalLineIndex !== lineIndex,
     nextTopYPt: breakerState.currentLineTopY,
     nextProbeHeightPt: nextProbe,
@@ -1458,11 +1469,7 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
   if (restart.kind === 'sameLine') {
     // The next region of the break's line, as after a soft wrap at the
     // region's end.
-    breakerState.fragmentCursor = {
-      topY: query.breakLineTopYPt,
-      left: regionLeft + (breakerState.isFirst ? Math.min(0, operationState.firstIndent) : 0),
-      right: query.breakRegionRightPt,
-    };
+    breakerState.fragmentCursor = { topY: query.breakLineTopYPt, left: regionLeft, right: regionRight };
   } else if (restart.topYPt !== breakerState.currentLineTopY) {
     breakerState.currentLineTopY = restart.topYPt;
     breakerState.clearMovedLine = true;

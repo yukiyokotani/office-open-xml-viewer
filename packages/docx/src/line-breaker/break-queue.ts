@@ -403,6 +403,11 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineLabelShiftPx: 0,
     lineMaxWidth: maxWidth,
     lineXOffset: 0,
+    /** Absolute physical edges of the wrap window the current line fragment
+     *  was placed in (undefined while no float window was solved). Unlike
+     *  lineXOffset/lineMaxWidth they carry no first-line indent adjustment. */
+    lineWindowLeftPt: undefined as number | undefined,
+    lineWindowRightPt: undefined as number | undefined,
     /** Exclusion-free width past the paragraph's trailing indent, up to the
      *  text margin, that an aligned tab cell on this line may allocate. */
     lineMarginExtension: 0,
