@@ -913,6 +913,51 @@ function lowestMetTightBottom(
   return lowest;
 }
 
+/** How a line search on the band [paraXLeft, paraXRight] reads an object:
+ * `band`, a square-mode object overlapping the band, keeps text out of it;
+ * `outside`, one of the column beside the band, only bounds the gap the
+ * band lies in, and counts only where a least width
+ * (FloatRect.leastBoundedGapPt) is measured on that whole gap. Without such
+ * a width nothing outside the band can change a window. Null: not read. */
+function lineObjectRole(
+  prepared: PreparedFloatWrap,
+  rect: Readonly<FloatRect>,
+  paraXLeft: number,
+  paraXRight: number,
+  columnXLeftPt: number,
+  columnXRightPt: number,
+): 'band' | 'outside' | null {
+  if (rect.mode !== 'square') return null;
+  if (floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) return 'band';
+  return hasLeastBoundedGap(prepared) && floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
+    ? 'outside' : null;
+}
+
+/** The intervals a square-mode object blocks on the line band
+ * [exactTop, exactBottom] at `topY`: none on its exempt anchor line or
+ * where the band neither meets its block extent (`bandMeetsRectY`) nor
+ * touches a tight edge (`tightEdgeTouch`); else `floatBlockedIntervals`
+ * on the band, or on the touched edge. */
+function objectIntervalsAtTop(
+  float: PreparedFloatRect,
+  topY: number,
+  exactTop: ExactRational,
+  exactBottom: ExactRational,
+  probeH: number,
+  paraXLeft: number,
+  paraXRight: number,
+  reference: LineFloatReference,
+  ownExtent: boolean,
+): ExactAttributedGap[] {
+  const { rect } = float;
+  if (rect.exemptLineTopPt === topY) return [];
+  const edge = tightEdgeTouch(float, exactTop, exactBottom);
+  if (edge === null && !bandMeetsRectY(rect as FloatRect, exactTop, exactBottom)) return [];
+  return edge === null
+    ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference, ownExtent)
+    : floatBlockedIntervals(float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference, ownExtent);
+}
+
 function lineWindowAtY(
   topY: number,
   probeH: number,
@@ -940,25 +985,11 @@ function lineWindowAtY(
   const blocked: ExactAttributedGap[] = [];
   const outside: ExactAttributedGap[] = [];
   for (const float of prepared.floats) {
-    const { rect } = float;
-    if (rect.mode !== 'square') continue;
-    if (rect.exemptLineTopPt === topY) continue;
-    const edge = tightEdgeTouch(float, exactTop, exactBottom);
-    if (edge === null && !bandMeetsRectY(rect, exactTop, exactBottom)) continue;
-    const outsideBand = !floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight);
-    // An object of the column outside the paragraph's indented band still
-    // bounds the gap the band lies in: it counts where a least width
-    // (FloatRect.leastBoundedGapPt) is measured on that whole gap.
-    // Without such a width nothing outside the band can change the window.
-    if (outsideBand && (!hasLeastBoundedGap(prepared)
-      || !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt))) continue;
-    const intervals = edge === null
-      ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference, outsideBand)
-      : floatBlockedIntervals(
-          float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference, outsideBand,
-        );
-    if (intervals.length === 0) continue;
-    (outsideBand ? outside : blocked).push(...intervals);
+    const role = lineObjectRole(prepared, float.rect, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt);
+    if (role === null) continue;
+    const intervals = objectIntervalsAtTop(
+      float, topY, exactTop, exactBottom, probeH, paraXLeft, paraXRight, reference, role === 'outside');
+    (role === 'outside' ? outside : blocked).push(...intervals);
   }
   if (blocked.length === 0 && !outside.some((interval) =>
     interval.leftLeastGapPt > 0 || interval.rightLeastGapPt > 0)) return { topY, xOffset: 0, maxWidth };
@@ -994,7 +1025,7 @@ export interface LineSweepHints {
    *  CLEAR_EDGE_REACH_PT`, its right edge `paraX + xOffset + maxWidth` at
    *  least `reachRightPt - CLEAR_EDGE_REACH_PT`, as binary64 sums. Where
    *  they are the queried band's own edges, the search does not test the
-   *  tops a single object refuses by them (`clearRefusalCover`). */
+   *  tops the objects' geometry refuses by them (`clearRefusalCover`). */
   readonly reachLeftPt?: number;
   readonly reachRightPt?: number;
 }
@@ -1114,72 +1145,384 @@ function clearRequiredSpan(
   return compareExactRational(right, left) > 0 ? { left, right } : null;
 }
 
-/** Whether `float` alone refuses every window a clearing break admits on
- * the band at `topY`: a topAndBottom object of the column meeting the band,
- * or a square, tight or through object of the band one of whose blocked
- * intervals there (`lineWindowAtY`'s own: `floatBlockedIntervals` on the
- * band or a touched tight edge, the exempt line excepted) overlaps the
- * required span (`clearRequiredSpan`). */
-function singleObjectRefusesClear(
+type ExactAffine = AffineBoundary['exact'];
+
+const EXACT_ZERO: ExactRational = { numerator: 0n, denominator: 1n };
+
+function constantAffine(value: ExactRational): ExactAffine {
+  return { slope: EXACT_ZERO, intercept: value };
+}
+
+function subtractAffine(left: ExactAffine, right: ExactAffine): ExactAffine {
+  return {
+    slope: subtractUnreducedExact(left.slope, right.slope),
+    intercept: subtractUnreducedExact(left.intercept, right.intercept),
+  };
+}
+
+function negateAffine(fn: ExactAffine): ExactAffine {
+  return subtractAffine(constantAffine(EXACT_ZERO), fn);
+}
+
+function topIntervalHoldsTops(interval: TopInterval): boolean {
+  return interval.lo < interval.hi || (interval.lo === interval.hi && interval.loClosed && interval.hiClosed);
+}
+
+function intersectTopLists(left: readonly TopInterval[], right: readonly TopInterval[]): TopInterval[] {
+  return left.flatMap((one) => right.flatMap((other) => intersectTopIntervals(one, other) ?? []));
+}
+
+/** The tops of `domain` outside `removed` (disjoint, in top order, inside
+ * `domain`). */
+function topsOutside(domain: TopInterval, removed: readonly TopInterval[]): TopInterval[] {
+  const kept: TopInterval[] = [];
+  let lo = domain.lo;
+  let loClosed = domain.loClosed;
+  for (const interval of removed) {
+    const before: TopInterval = { lo, loClosed, hi: interval.lo, hiClosed: !interval.loClosed };
+    if (topIntervalHoldsTops(before)) kept.push(before);
+    lo = interval.hi;
+    loClosed = !interval.hiClosed;
+  }
+  const last: TopInterval = { lo, loClosed, hi: domain.hi, hiClosed: domain.hiClosed };
+  if (topIntervalHoldsTops(last)) kept.push(last);
+  return kept;
+}
+
+/** The tops of `domain` at which one of `boundaries` lies strictly left
+ * (`below`) or strictly right of `bound`. */
+function anySideTops(
+  boundaries: readonly ExactAffine[],
+  bound: ExactRational,
+  below: boolean,
+  domain: TopInterval,
+): TopInterval[] {
+  return mergeTopIntervals(boundaries.flatMap((boundary) => affineSideTops(boundary, bound, below, domain) ?? []));
+}
+
+/** One interval of a line band that an object keeps text out of, over a
+ * set of line tops: from the least of `lefts` to the greatest of `rights`,
+ * each affine in the top. */
+interface TopBlockedInterval {
+  readonly lefts: readonly ExactAffine[];
+  readonly rights: readonly ExactAffine[];
+  readonly leftLeastGapPt: number;
+  readonly rightLeastGapPt: number;
+}
+
+/** The blocked intervals of one object at every top of `domain`. */
+interface ObjectTopPiece {
+  readonly domain: TopInterval;
+  readonly intervals: readonly TopBlockedInterval[];
+}
+
+/**
+ * What `lineWindowAtY` reads of one square-mode object at every line top
+ * (`objectIntervalsAtTop`), as pieces over disjoint sets of tops: the
+ * intervals at a top of a piece's domain are exactly that piece's, and at
+ * any other top the object has none.
+ *
+ * - A rectangle blocks the same intervals (`floatBlockedIntervals`) at
+ *   every top whose band meets its block extent (`bandMeetsRectY`), less
+ *   its exempt line.
+ * - A tight or through contour: within each open slab between its own
+ *   structural events (`polygonLineTopEventYPts`, its extent, its exempt
+ *   and top-touch Ys) every contour span is affine in the top
+ *   (`polygonBandExactIntervalFunctions`), composed as
+ *   `floatBlockedIntervals` composes the projection (§20.4.2.18 each span
+ *   by itself, §20.4.2.19 one interval between the extremes, one wrap side
+ *   to the band edge); each event is one piece read from
+ *   `objectIntervalsAtTop` itself.
+ *
+ * Null when an extent is not finite.
+ */
+function objectTopPieces(
   float: PreparedFloatRect,
-  topY: number,
   probeH: number,
   paraXLeft: number,
   paraXRight: number,
-  columnXLeftPt: number,
-  columnXRightPt: number,
   reference: LineFloatReference,
-  span: Readonly<{ left: ExactRational; right: ExactRational }>,
-): boolean {
-  const { rect } = float;
-  const exactTop = unreducedExactFromNumber(topY);
-  const exactBottom = addUnreducedExact(exactTop, unreducedExactFromNumber(probeH));
-  if (rect.mode === 'topAndBottom') {
-    return floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
-      && compareExactRational(exactBottom, unreducedExactFromNumber(rect.yTop)) > 0
-      && compareExactRational(exactTop, unreducedExactFromNumber(rect.yBottom)) < 0;
+  ownExtent: boolean,
+  fromY: number,
+  toY: number,
+  diagnostics: MutableLineFloatSweepDiagnostics | null,
+): ObjectTopPiece[] | null {
+  const { rect, polygon } = float;
+  if (!Number.isFinite(rect.yTop) || !Number.isFinite(rect.yBottom)) return null;
+  if (diagnostics) diagnostics.activeFloatVisitCount += 1;
+  if (rect.yBottom < fromY) return [];
+  const constant = (gaps: readonly ExactAttributedGap[]): TopBlockedInterval[] => gaps.map((gap) => ({
+    lefts: [constantAffine(gap.l)],
+    rights: [constantAffine(gap.r)],
+    leftLeastGapPt: gap.leftLeastGapPt,
+    rightLeastGapPt: gap.rightLeastGapPt,
+  }));
+  const strict = bandReachLowerBound(rect.yTop, probeH);
+  if (!polygon) {
+    // The tops whose band meets the block extent: t + probeH > yTop and
+    // t < yBottom; a `bandStartInclusive` rectangle also from the band
+    // that ends BAND_START_TOLERANCE_PT above its top (bandMeetsRectY).
+    const lower = rect.bandStartInclusive === true
+      ? { lo: exactRationalToNumberUp(subtractUnreducedExact(
+          unreducedExactFromNumber(rect.yTop - BAND_START_TOLERANCE_PT), unreducedExactFromNumber(probeH))),
+        loClosed: true }
+      : strict;
+    if (lower.lo > toY) return [];
+    const intervals = constant(floatBlockedIntervals(
+      float, rect.yTop, probeH, paraXLeft, paraXRight, reference, ownExtent));
+    if (intervals.length === 0) return [];
+    const extent: TopInterval = { ...lower, hi: rect.yBottom, hiClosed: false };
+    const exempt = rect.exemptLineTopPt;
+    const domains = exempt === undefined || Number.isNaN(exempt)
+      ? [extent]
+      : topsOutside(extent, intersectTopLists([extent], [{ lo: exempt, loClosed: true, hi: exempt, hiClosed: true }]));
+    return domains.map((domain) => ({ domain, intervals }));
   }
-  if (rect.mode !== 'square' || rect.exemptLineTopPt === topY) return false;
-  const edge = tightEdgeTouch(float, exactTop, exactBottom);
-  if (edge === null && !bandMeetsRectY(rect, exactTop, exactBottom)) return false;
-  if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) return false;
-  const intervals = edge === null
-    ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
-    : floatBlockedIntervals(float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference);
-  return intervals.some(({ l, r }) =>
-    compareExactRational(l, span.right) < 0 && compareExactRational(r, span.left) > 0);
+  if (strict.lo > toY) return [];
+  const events = [...new Set([
+    strict.lo, rect.yBottom,
+    ...(rect.exemptLineTopPt === undefined ? [] : [rect.exemptLineTopPt]),
+    ...(rect.topEdgeInclusiveFromYPt === undefined ? [] : [rect.topEdgeInclusiveFromYPt]),
+    ...polygonLineTopEventYPts(polygon, probeH),
+  ])].filter((y) => Number.isFinite(y) && y >= strict.lo && y <= rect.yBottom)
+    .sort((left, right) => left - right);
+  const pieces: ObjectTopPiece[] = [];
+  for (const y of events) {
+    const exactTop = unreducedExactFromNumber(y);
+    const gaps = objectIntervalsAtTop(
+      float, y, exactTop, addUnreducedExact(exactTop, unreducedExactFromNumber(probeH)),
+      probeH, paraXLeft, paraXRight, reference, ownExtent);
+    if (gaps.length > 0) pieces.push({ domain: { lo: y, loClosed: true, hi: y, hiClosed: true }, intervals: constant(gaps) });
+  }
+  const side = ownExtent ? 'bothSides' : effectiveWrapSide(float, reference);
+  const leastGapPt = rect.leastBoundedGapPt ?? 0;
+  for (let index = 0; index + 1 < events.length; index += 1) {
+    const domain: TopInterval = { lo: events[index]!, loClosed: false, hi: events[index + 1]!, hiClosed: false };
+    const midpoint = exactBinary64Midpoint(domain.lo, domain.hi);
+    if (!(midpoint > domain.lo && midpoint < domain.hi)) continue;
+    const functions = polygonBandExactIntervalFunctions(polygon, probeH, domain.lo, domain.hi);
+    if (diagnostics) diagnostics.activeFloatVisitCount += functions.length;
+    if (functions.length === 0) continue;
+    const lefts = functions.map(({ left }) => left);
+    const rights = functions.map(({ right }) => right);
+    pieces.push({
+      domain,
+      intervals: side === 'left'
+        ? [{ lefts, rights: [constantAffine(unreducedExactFromNumber(paraXRight))],
+            leftLeastGapPt: leastGapPt, rightLeastGapPt: 0 }]
+        : side === 'right'
+          ? [{ lefts: [constantAffine(unreducedExactFromNumber(paraXLeft))], rights,
+              leftLeastGapPt: 0, rightLeastGapPt: leastGapPt }]
+          : polygon.kind === 'tight'
+            ? [{ lefts, rights, leftLeastGapPt: leastGapPt, rightLeastGapPt: leastGapPt }]
+            : functions.map(({ left, right }) => ({
+                lefts: [left], rights: [right], leftLeastGapPt: leastGapPt, rightLeastGapPt: leastGapPt,
+              })),
+    });
+  }
+  return pieces;
 }
 
-/** The line tops at which one object alone refuses a clearing break
- * (`singleObjectRefusesClear`), as disjoint intervals in top order. */
+/** The tops of `domain` at which `interval` has a positive width: the only
+ * ones at which a line window counts it (`mergeAttributedIntervals`). */
+function positiveWidthTops(interval: TopBlockedInterval, domain: TopInterval): TopInterval[] {
+  const { lefts, rights } = interval;
+  if (lefts.length === 1 || rights.length === 1) {
+    return mergeTopIntervals(rights.flatMap((right) => lefts.flatMap((left) =>
+      affineSideTops(subtractAffine(right, left), EXACT_ZERO, false, domain) ?? [])));
+  }
+  // The least left lies left of the greatest right unless every boundary
+  // is at one x: everywhere, at one top, or nowhere.
+  const first = lefts[0]!;
+  let common: 'everywhere' | ExactRational = 'everywhere';
+  for (const boundary of [...lefts.slice(1), ...rights]) {
+    const root = exactAffineRoot(boundary, first, 0);
+    if (root === null) {
+      if (compareExactRational(boundary.intercept, first.intercept) !== 0) return [domain];
+    } else if (common === 'everywhere') {
+      common = root;
+    } else if (compareExactRational(common, root) !== 0) {
+      return [domain];
+    }
+  }
+  if (common === 'everywhere') return [];
+  const at = exactRationalToNumberUp(common);
+  if (!Number.isFinite(at) || compareExactRational(unreducedExactFromNumber(at), common) !== 0) return [domain];
+  return topsOutside(domain, intersectTopLists([domain], [{ lo: at, loClosed: true, hi: at, hiClosed: true }]));
+}
+
+/** A position in top order: the top `y` itself (0) or the tops just above
+ * it (1). A `TopInterval` holds the positions from its start key up to its
+ * end key. */
+type TopKey = readonly [number, 0 | 1];
+
+function compareTopKeys(left: TopKey, right: TopKey): number {
+  return left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : left[1] - right[1];
+}
+
+/** Walk two lists of disjoint intervals in top order together: `visit`
+ * gets each maximal set of tops (one top, or an open interval) on which
+ * the same interval of each list, or none, holds. O(|as| + |bs|). */
+function sweepTopIntervals<A extends TopInterval, B extends TopInterval>(
+  as: readonly A[],
+  bs: readonly B[],
+  visit: (domain: TopInterval, a: A | null, b: B | null) => void,
+): void {
+  const startKey = (interval: TopInterval): TopKey => [interval.lo, interval.loClosed ? 0 : 1];
+  const endKey = (interval: TopInterval): TopKey => [interval.hi, interval.hiClosed ? 1 : 0];
+  let i = 0;
+  let j = 0;
+  let position: TopKey | null = null;
+  for (;;) {
+    while (i < as.length && (!topIntervalHoldsTops(as[i]!)
+      || (position !== null && compareTopKeys(endKey(as[i]!), position) <= 0))) i += 1;
+    while (j < bs.length && (!topIntervalHoldsTops(bs[j]!)
+      || (position !== null && compareTopKeys(endKey(bs[j]!), position) <= 0))) j += 1;
+    const a = i < as.length ? as[i]! : null;
+    const b = j < bs.length ? bs[j]! : null;
+    if (a === null && b === null) return;
+    const starts = [a, b].flatMap((interval) => interval === null ? [] : [startKey(interval)]);
+    let from = starts.reduce((least, key) => compareTopKeys(key, least) < 0 ? key : least);
+    if (position !== null && compareTopKeys(position, from) > 0) from = position;
+    const inA = a !== null && compareTopKeys(startKey(a), from) <= 0;
+    const inB = b !== null && compareTopKeys(startKey(b), from) <= 0;
+    const bounds = [
+      ...(a === null ? [] : [inA ? endKey(a) : startKey(a)]),
+      ...(b === null ? [] : [inB ? endKey(b) : startKey(b)]),
+    ];
+    let to = bounds.reduce((least, key) => compareTopKeys(key, least) < 0 ? key : least);
+    // One top, or the open interval up to the next top that starts or ends
+    // an interval.
+    if (from[1] === 0) to = [from[0], 1];
+    else if (to[1] === 1) to = [to[0], 0];
+    visit(
+      from[1] === 0
+        ? { lo: from[0], loClosed: true, hi: from[0], hiClosed: true }
+        : { lo: from[0], loClosed: false, hi: to[0], hiClosed: false },
+      inA ? a : null, inB ? b : null,
+    );
+    position = to;
+  }
+}
+
+/** What bounds a gap at one of its ends: the boundary, the least width its
+ * object asks of the gap (FloatRect.leastBoundedGapPt) and its precedence
+ * among boundaries at the same x. */
+interface GapBoundSource {
+  readonly fn: ExactAffine;
+  readonly leastGapPt: number;
+  readonly rank: number;
+}
+
+interface GapBoundPiece extends TopInterval {
+  readonly source: GapBoundSource;
+}
+
+/** The upper envelope of `pieces` as disjoint pieces in top order: at each
+ * top the source with the greatest boundary there; among equal boundaries
+ * the greatest rank, then the greatest least width. Divide and conquer
+ * over exact crossings: O(N log N) for N pieces of objects whose
+ * boundaries cross pairwise once. */
+function gapBoundEnvelope(pieces: readonly GapBoundPiece[]): GapBoundPiece[] {
+  if (pieces.length <= 1) return pieces.filter(topIntervalHoldsTops);
+  const middle = pieces.length >>> 1;
+  const envelope: Array<{ lo: number; loClosed: boolean; hi: number; hiClosed: boolean; source: GapBoundSource }> = [];
+  const emit = (domain: TopInterval, source: GapBoundSource): void => {
+    if (!topIntervalHoldsTops(domain)) return;
+    const last = envelope.at(-1);
+    if (last && last.source === source && last.hi === domain.lo && last.hiClosed !== domain.loClosed) {
+      last.hi = domain.hi;
+      last.hiClosed = domain.hiClosed;
+    } else {
+      envelope.push({ ...domain, source });
+    }
+  };
+  const preferred = (one: GapBoundSource, other: GapBoundSource): GapBoundSource =>
+    other.rank > one.rank || (other.rank === one.rank && other.leastGapPt > one.leastGapPt) ? other : one;
+  sweepTopIntervals(gapBoundEnvelope(pieces.slice(0, middle)), gapBoundEnvelope(pieces.slice(middle)), (domain, a, b) => {
+    if (a === null || b === null) {
+      emit(domain, (a ?? b)!.source);
+      return;
+    }
+    const one = a.source;
+    const other = b.source;
+    if (domain.lo === domain.hi) {
+      const comparison = compareExactRational(
+        exactAffineValueAt({ exact: one.fn, square: false }, domain.lo),
+        exactAffineValueAt({ exact: other.fn, square: false }, domain.lo));
+      emit(domain, comparison > 0 ? one : comparison < 0 ? other : preferred(one, other));
+      return;
+    }
+    const root = exactAffineRoot(one.fn, other.fn, 0);
+    if (root === null) {
+      const comparison = compareExactRational(one.fn.intercept, other.fn.intercept);
+      emit(domain, comparison > 0 ? one : comparison < 0 ? other : preferred(one, other));
+      return;
+    }
+    // Below the crossing the boundary with the lesser slope is the greater.
+    const [before, after] = compareExactRational(one.fn.slope, other.fn.slope) < 0 ? [one, other] : [other, one];
+    if (Number.isFinite(domain.lo) && compareExactRational(root, unreducedExactFromNumber(domain.lo)) <= 0) {
+      emit(domain, after);
+      return;
+    }
+    const at = Number.isFinite(domain.hi) && compareExactRational(root, unreducedExactFromNumber(domain.hi)) >= 0
+      ? domain.hi : exactRationalToNumberUp(root);
+    if (!(at < domain.hi)) {
+      emit(domain, before);
+      return;
+    }
+    // A binary64 top is below the crossing exactly when it is below the
+    // crossing rounded up, and on it only when the rounding kept it.
+    emit({ lo: domain.lo, loClosed: false, hi: at, hiClosed: false }, before);
+    if (compareExactRational(unreducedExactFromNumber(at), root) === 0) {
+      emit({ lo: at, loClosed: true, hi: at, hiClosed: true }, preferred(one, other));
+      emit({ lo: at, loClosed: false, hi: domain.hi, hiClosed: false }, after);
+    } else {
+      emit({ lo: at, loClosed: true, hi: domain.hi, hiClosed: false }, after);
+    }
+  });
+  return envelope;
+}
+
+/** The line tops a clearing break's search does not test
+ * (`clearRefusalCover`), as disjoint intervals in top order. */
 interface ClearRefusalCover {
-  /** Whether one object alone refuses the top `y`. */
+  /** Whether the top `y` is refused. */
   refuses(y: number): boolean;
-  /** The least upper bound of the tops above `y` that single objects
-   * refuse without a break: every top in (y, until(y)) is refused. `y`
-   * itself when the tops just above it are not. */
+  /** The least upper bound of the tops above `y` that are refused without
+   * a break: every top in (y, until(y)) is refused. `y` itself when the
+   * tops just above it are not. */
   until(y: number): number;
 }
 
 /**
- * Where single objects refuse a clearing break's line (`ClearRefusalCover`),
- * for tops in [fromY, toY], computed once per search from each object's own
- * geometry:
+ * Where a clearing break's line is refused for a reason read from the
+ * objects' own geometry, for tops in [fromY, toY], computed once per
+ * search from what `lineWindowAtY` reads of each object (`objectTopPieces`,
+ * `lineObjectRole`):
  *
- * - a topAndBottom object of the column, and a square rectangle of the band
- *   whose blocked interval overlaps the required span: the tops whose band
- *   meets its block extent (`bandMeetsRectY`, less its exempt line);
- * - a tight or through contour: within each slab between its own structural
- *   events (`polygonLineTopEventYPts`, its extent, its exempt and top-touch
- *   Ys) every boundary of its blocked intervals is affine in the top
- *   (`polygonBandExactIntervalFunctions`), so the tops at which an interval
- *   overlaps the span lie between exact roots; the events themselves are
- *   tested one by one (`singleObjectRefusesClear`).
+ * - a topAndBottom object of the column: the tops whose band meets it;
+ * - an object of the band one of whose blocked intervals, where it has a
+ *   positive width, overlaps the required span (`clearRequiredSpan`);
+ * - with `leastGaps` (an object of the column bounds its gaps with a least
+ *   width, FloatRect.leastBoundedGapPt): the tops at which the gap at the
+ *   cleared edge is narrower, between the objects (or column edges) that
+ *   bound it, than the least width they ask for. At a top no interval
+ *   refuses by the span, every blocked interval of the band lies wholly
+ *   left or wholly right of the span, so the one gap that can reach the
+ *   cleared edges runs from the rightmost boundary on the left to the
+ *   leftmost on the right, the objects outside the band included, as
+ *   `firstUsableFreeGap` measures it: the greatest right edge (the
+ *   greatest least width among equal ones) and the least left edge (an
+ *   interval of the band before one outside it, then the greatest least
+ *   width). Both are envelopes of affine boundaries (`gapBoundEnvelope`),
+ *   and between their breaks the gap's width is affine in the top.
  *
  * The intervals hold exactly the binary64 tops at which the stated exact
- * inequalities hold: nothing is sampled and no margin is added. Cost: O(1)
- * per rectangle and O(1) per contour span per contour slab, plus the sort.
- * Null when an extent is not finite (the search then tests every top).
+ * inequalities hold: nothing is sampled and no margin is added. Cost:
+ * O(N log N) for the N pieces (one per rectangle, one per contour span
+ * per contour slab). Null when an extent is not finite (the search then
+ * tests every top).
  */
 function clearRefusalCover(
   scope: PreparedFloatWrap,
@@ -1192,99 +1535,90 @@ function clearRefusalCover(
   span: Readonly<{ left: ExactRational; right: ExactRational }>,
   fromY: number,
   toY: number,
+  leastGaps: boolean,
   diagnostics: MutableLineFloatSweepDiagnostics | null,
 ): ClearRefusalCover | null {
   if (!Number.isFinite(probeH)) return null;
   const found: TopInterval[] = [];
-  const refusesAt = (float: PreparedFloatRect, y: number): boolean => singleObjectRefusesClear(
-    float, y, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference, span);
-  const spanBlocked = (intervals: readonly ExactAttributedGap[]): boolean => intervals.some(({ l, r }) =>
-    compareExactRational(l, span.right) < 0 && compareExactRational(r, span.left) > 0);
+  const exactLeft = unreducedExactFromNumber(paraXLeft);
+  const exactRight = unreducedExactFromNumber(paraXRight);
+  // Boundaries on the left of the cleared gap (greatest wins) and, negated,
+  // on its right (least wins).
+  const leftBounds: GapBoundPiece[] = [];
+  const rightBounds: GapBoundPiece[] = [];
+  const bound = (
+    pieces: GapBoundPiece[], domains: readonly TopInterval[], boundaries: readonly ExactAffine[],
+    leastGapPt: number, rank: number, negated: boolean,
+  ): void => {
+    for (const boundary of boundaries) {
+      const source: GapBoundSource = { fn: negated ? negateAffine(boundary) : boundary, leastGapPt, rank };
+      for (const domain of domains) pieces.push({ ...domain, source });
+    }
+  };
   for (const float of scope.floats) {
-    const { rect, polygon } = float;
-    if (!Number.isFinite(rect.yTop) || !Number.isFinite(rect.yBottom)) return null;
-    if (diagnostics) diagnostics.activeFloatVisitCount += 1;
-    if (rect.yBottom < fromY) continue;
-    // The tops whose band meets the block extent: t + probeH > yTop and
-    // t < yBottom; a `bandStartInclusive` square rectangle also from the
-    // band that ends BAND_START_TOLERANCE_PT above its top (bandMeetsRectY).
-    const inclusive = rect.bandStartInclusive === true && rect.mode === 'square';
-    const lower = inclusive
-      ? { lo: exactRationalToNumberUp(subtractUnreducedExact(
-          unreducedExactFromNumber(rect.yTop - BAND_START_TOLERANCE_PT), unreducedExactFromNumber(probeH))),
-        loClosed: true }
-      : bandReachLowerBound(rect.yTop, probeH);
-    if (lower.lo > toY) continue;
-    const extent: TopInterval = { ...lower, hi: rect.yBottom, hiClosed: false };
+    const { rect } = float;
     if (rect.mode === 'topAndBottom') {
-      if (floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) {
-        found.push({ ...bandReachLowerBound(rect.yTop, probeH), hi: rect.yBottom, hiClosed: false });
+      if (!Number.isFinite(rect.yTop) || !Number.isFinite(rect.yBottom)) return null;
+      if (diagnostics) diagnostics.activeFloatVisitCount += 1;
+      const lower = bandReachLowerBound(rect.yTop, probeH);
+      if (rect.yBottom >= fromY && lower.lo <= toY
+        && floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) {
+        found.push({ ...lower, hi: rect.yBottom, hiClosed: false });
       }
       continue;
     }
-    if (rect.mode !== 'square' || !floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) continue;
-    if (!polygon) {
-      // A rectangle blocks the same intervals at every top it meets.
-      if (!spanBlocked(floatBlockedIntervals(float, rect.yTop, probeH, paraXLeft, paraXRight, reference))) continue;
-      const exempt = rect.exemptLineTopPt;
-      if (exempt === undefined || Number.isNaN(exempt)) {
-        found.push(extent);
-      } else {
-        for (const part of [
-          { lo: Number.NEGATIVE_INFINITY, loClosed: false, hi: exempt, hiClosed: false },
-          { lo: exempt, loClosed: false, hi: Number.POSITIVE_INFINITY, hiClosed: false },
-        ]) {
-          const kept = intersectTopIntervals(extent, part);
-          if (kept) found.push(kept);
+    const role = lineObjectRole(scope, rect, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt);
+    if (role === null || (role === 'outside' && !leastGaps)) continue;
+    const pieces = objectTopPieces(
+      float, probeH, paraXLeft, paraXRight, reference, role === 'outside', fromY, toY, diagnostics);
+    if (pieces === null) return null;
+    for (const { domain, intervals } of pieces) {
+      for (const interval of intervals) {
+        if (role === 'outside') {
+          // `firstUsableFreeGap`: an object outside the band bounds the gap
+          // at the band edge it lies beyond, whatever its width.
+          bound(leftBounds, topsOutside(domain, anySideTops(interval.rights, exactLeft, false, domain)),
+            interval.rights, interval.rightLeastGapPt, 0, false);
+          bound(rightBounds, topsOutside(domain, anySideTops(interval.lefts, exactRight, true, domain)),
+            interval.lefts, interval.leftLeastGapPt, 0, true);
+          continue;
         }
-      }
-      continue;
-    }
-    // A contour: the open slabs between its own events, then the events.
-    const strict = bandReachLowerBound(rect.yTop, probeH);
-    const events = [...new Set([
-      strict.lo, rect.yBottom,
-      ...(rect.exemptLineTopPt === undefined ? [] : [rect.exemptLineTopPt]),
-      ...(rect.topEdgeInclusiveFromYPt === undefined ? [] : [rect.topEdgeInclusiveFromYPt]),
-      ...polygonLineTopEventYPts(polygon, probeH),
-    ])].filter((y) => Number.isFinite(y) && y >= strict.lo && y <= rect.yBottom)
-      .sort((left, right) => left - right);
-    const side = effectiveWrapSide(float, reference);
-    for (const y of events) {
-      if (refusesAt(float, y)) found.push({ lo: y, loClosed: true, hi: y, hiClosed: true });
-    }
-    if ((side === 'left' && compareExactRational(unreducedExactFromNumber(paraXRight), span.left) <= 0)
-      || (side === 'right' && compareExactRational(unreducedExactFromNumber(paraXLeft), span.right) >= 0)) continue;
-    for (let index = 0; index + 1 < events.length; index += 1) {
-      const slab: TopInterval = { lo: events[index]!, loClosed: false, hi: events[index + 1]!, hiClosed: false };
-      const midpoint = exactBinary64Midpoint(slab.lo, slab.hi);
-      if (!(midpoint > slab.lo && midpoint < slab.hi)) continue;
-      const functions = polygonBandExactIntervalFunctions(polygon, probeH, slab.lo, slab.hi);
-      if (diagnostics) diagnostics.activeFloatVisitCount += functions.length;
-      // Left of the span's right end, and right of its left end.
-      const lefts = functions.flatMap(({ left }) => affineSideTops(left, span.right, true, slab) ?? []);
-      const rights = functions.flatMap(({ right }) => affineSideTops(right, span.left, false, slab) ?? []);
-      if (side === 'left') {
-        // Blocked from the contour's left extreme to the band's right edge.
-        found.push(...lefts);
-      } else if (side === 'right') {
-        found.push(...rights);
-      } else if (polygon.kind === 'tight') {
-        // One interval between the contour's extremes (§20.4.2.19).
-        for (const left of mergeTopIntervals(lefts)) for (const right of mergeTopIntervals(rights)) {
-          const both = intersectTopIntervals(left, right);
-          if (both) found.push(both);
-        }
-      } else {
-        // Each filled interval by itself (§20.4.2.18).
-        for (const { left, right } of functions) {
-          const leftTops = affineSideTops(left, span.right, true, slab);
-          const rightTops = leftTops && affineSideTops(right, span.left, false, slab);
-          const both = leftTops && rightTops && intersectTopIntervals(leftTops, rightTops);
-          if (both) found.push(both);
-        }
+        const positive = positiveWidthTops(interval, domain);
+        if (positive.length === 0) continue;
+        // Wholly left of the span (right edge at or before its left end),
+        // wholly right of it, or overlapping it.
+        const leftOfSpan = topsOutside(domain, anySideTops(interval.rights, span.left, false, domain));
+        const rightOfSpan = topsOutside(domain, anySideTops(interval.lefts, span.right, true, domain));
+        found.push(...intersectTopLists(
+          positive, topsOutside(domain, mergeTopIntervals([...leftOfSpan, ...rightOfSpan]))));
+        if (!leastGaps) continue;
+        bound(leftBounds, intersectTopLists(positive, leftOfSpan),
+          interval.rights, interval.rightLeastGapPt, 0, false);
+        bound(rightBounds, intersectTopLists(positive, rightOfSpan),
+          interval.lefts, interval.leftLeastGapPt, 1, true);
       }
     }
+  }
+  if (leastGaps) {
+    // The column edges bound the gap where no object does: an unbounded
+    // one leaves the band's own edge (`firstUsableFreeGap`).
+    const everywhere: TopInterval = {
+      lo: Number.NEGATIVE_INFINITY, loClosed: false, hi: Number.POSITIVE_INFINITY, hiClosed: false,
+    };
+    bound(leftBounds, [everywhere], [constantAffine(unreducedExactFromNumber(
+      Number.isFinite(columnXLeftPt) ? Math.min(columnXLeftPt, paraXLeft) : paraXLeft))], 0, 0, false);
+    bound(rightBounds, [everywhere], [constantAffine(unreducedExactFromNumber(
+      Number.isFinite(columnXRightPt) ? Math.max(columnXRightPt, paraXRight) : paraXRight))], 0, 0, true);
+    sweepTopIntervals(gapBoundEnvelope(leftBounds), gapBoundEnvelope(rightBounds), (domain, left, right) => {
+      if (left === null || right === null) return;
+      const leastGapPt = Math.max(left.source.leastGapPt, right.source.leastGapPt);
+      if (!(leastGapPt > 0) || !Number.isFinite(leastGapPt)) return;
+      // The gap's width: its right boundary less its left one.
+      const narrow = affineSideTops(
+        subtractAffine(negateAffine(right.source.fn), left.source.fn),
+        unreducedExactFromNumber(leastGapPt), true, domain);
+      if (narrow) found.push(narrow);
+    });
   }
   const merged = mergeTopIntervals(found);
   // The last interval starting at or below `y` (their starts are distinct).
@@ -2225,8 +2559,8 @@ function computePreparedLineFloatWindowCore(
   // the solver does not read for this band cost O(n) once (the scope) and,
   // past the scope's last event, the few whole-preparation events before a
   // free band. Every other query reads `prepared` itself. With cleared
-  // edges the search does not test the tops a single object refuses at
-  // all (`clearRefusalCover`, below).
+  // edges the search does not test the tops the objects' own geometry
+  // refuses at all (`clearRefusalCover`, below).
   let floor = topY;
   const active = hints === undefined ? null : activeFloats(scope, probeH, diagnostics);
   const evaluate = (candidateY: number) => {
@@ -2309,7 +2643,7 @@ function computePreparedLineFloatWindowCore(
   let structuralIndex = 0;
   // A clearing break's search with its cleared edges (LineSweepHints
   // .reachLeftPt / reachRightPt) walks the same candidates in the same
-  // order, but does not test those a single object refuses
+  // order, but does not test those the cover refuses
   // (`clearRefusalCover`): the walk's path depends only on the structural
   // events, the line grid and where contours take line steps, never on a
   // refused window, so through a stretch of refused tops it is taken in
@@ -2328,15 +2662,19 @@ function computePreparedLineFloatWindowCore(
   // objects the bands on the way meet. Only the slab in which a stretch
   // ends is swept as ever, root by root, for the first candidate past it.
   //
-  // Cost of such a search: O((n + E) log n) for the scope, the index, the
-  // cover and the moves, plus one ordinary test (`evaluate`, which reads
-  // the objects whose block extent meets the band) per top that no single
-  // object refuses. Such a top restarts the text unless something no
-  // single object decides refuses it: a least width measured between two
-  // objects (FloatRect.leastBoundedGapPt), a caller's admission beyond the
-  // cleared edges, a square requirement unlike the polygon one, or an
-  // object edge within binary64 rounding of CLEAR_EDGE_REACH_PT. Those
-  // tops cost what they cost the ordinary line search on the same band.
+  // Cost of such a search: O((n + E) log (n + E)) for the scope, the index,
+  // the cover and the moves, plus one ordinary test (`evaluate`, which
+  // reads the objects whose block extent meets the band) per top the cover
+  // does not refuse. The cover holds every top at which an interval
+  // overlaps the required span or the gap at the cleared edge is narrower
+  // than a least width (FloatRect.leastBoundedGapPt) its bounding objects
+  // ask for, so such a top restarts the text unless one of these refuses
+  // it: a caller's admission beyond the cleared edges, a square
+  // requirement unlike the polygon one (no caller passes one with cleared
+  // edges; the least widths are then left to the ordinary test), or an
+  // object edge within binary64 rounding of CLEAR_EDGE_REACH_PT of a
+  // cleared edge (no position in twips or EMU is). Those tops cost what
+  // they cost the ordinary line search on the same band.
   const span = hints === undefined ? null
     : clearRequiredSpan(paraXLeft, paraXRight, polygonRequiredWidth, squareRequiredWidth, hints);
   const stepping: LineSteppingIndex | null = span === null ? null
@@ -2345,7 +2683,8 @@ function computePreparedLineFloatWindowCore(
       : lineSteppingIndex(scope, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
   const refusals = span === null || stepping === null ? null : clearRefusalCover(
     scope, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference, span,
-    topY, stop ?? Number.POSITIVE_INFINITY, diagnostics);
+    topY, stop ?? Number.POSITIVE_INFINITY,
+    hasLeastBoundedGap(scope) && polygonRequiredWidth === squareRequiredWidth, diagnostics);
   // The first structural event of the whole preparation above `y`, or null.
   const wholeEventAfter = (y: number): number | null => {
     const events = finiteStructuralEvents(probeH, whole);

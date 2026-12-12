@@ -468,13 +468,14 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // outside the column, on quarter-point and decimal coordinates, wrapped
     // on both sides, one side or the largest.
     type Shape = 'rect' | 'bar' | 'triangle' | 'slope';
-    const generator = (start: number) => {
+    const generator = (start: number, degenerate = false) => {
       let seed = start;
       const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
       const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
       const coordinate = (value: number) => pick([Math.round(value), Math.round(value * 4) / 4, Math.round(value * 10) / 10]);
       const object = (top: number, bottom: number): FloatRect => {
-        const width = coordinate(4 + random() * 70);
+        // Some objects have no width, and some contours no area.
+        const width = degenerate && random() < 0.15 ? 0 : coordinate(4 + random() * 70);
         const left = coordinate(pick([
           () => random() * (200 - width), () => -width / 2, () => 200 - width / 2,
           () => -28, () => 202, () => -60 - width, () => 240,
@@ -486,7 +487,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         if (kind < 0.08) return { ...float(left, right, top, bottom), mode: 'topAndBottom', authoredWrap: 'topAndBottom' };
         if (kind < 0.55) {
           return { ...float(left, right, top, bottom), side,
-            ...(random() < 0.12 ? { leastBoundedGapPt: coordinate(5 + random() * 120) } : {}),
+            ...(random() < (degenerate ? 0.3 : 0.12) ? { leastBoundedGapPt: coordinate(5 + random() * 120) } : {}),
             ...(random() < 0.08 ? { bandStartInclusive: true as const } : {}),
             ...(random() < 0.08 ? { exemptLineTopPt: coordinate(top + random() * (bottom - top)) } : {}) };
         }
@@ -508,6 +509,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
               ] as const)
               : [[left, top], [right - (right - left) / 3, top], [right, bottom], [left + (right - left) / 3, bottom]];
         return { ...contour(wrap, points), side,
+          ...(degenerate && random() < 0.1 ? { leastBoundedGapPt: coordinate(5 + random() * 60) } : {}),
           ...(wrap === 'tight' && random() < 0.15 ? { topEdgeInclusiveFromYPt: top - 10 } : {}) };
       };
       return { random, pick, coordinate, object };
@@ -533,8 +535,12 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       }
     };
 
-    it('returns the window of the search that tests every candidate', () => {
-      const { random, pick, coordinate, object } = generator(2600);
+    // `degenerate`: also objects without width (a zero-width rectangle, a
+    // contour without area, which a line window does not count), contours
+    // with a least width, and more rectangles with one, so that most
+    // searches measure a gap between two objects.
+    it.each([[2600, false], [2618, true]] as const)('returns the window of the search that tests every candidate (seed %i, degenerate %s)', (seed, degenerate) => {
+      const { random, pick, coordinate, object } = generator(seed, degenerate);
       for (let trial = 0; trial < 1500; trial += 1) {
         const pattern = pick(['disjoint', 'nested', 'overlapping', 'staggered', 'free'] as const);
         const count = 1 + Math.floor(random() * 9);
@@ -647,6 +653,67 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     expect(runs[0]!).toBeLessThanOrEqual(8 * 162 + 64);
     expect(runs[1]!).toBeLessThanOrEqual(8 * 322 + 64);
     expect(runs[2]!).toBeLessThanOrEqual(8 * 642 + 64);
+  });
+
+  describe('clear search beside a least width measured between two objects', () => {
+    // A rectangle of the band with a least width (FloatRect
+    // .leastBoundedGapPt) of 20 bounds the gap at the cleared edge, 16 wide
+    // on the band, and the objects of a stack beyond that edge bound it on
+    // its other side, 2 past the band: 18 between them, less than the least
+    // width, until the last of the stack ends. No single object refuses the
+    // line; the search measures that gap between the objects that bound it
+    // once (`clearRefusalCover`), so it tests the first top and the answer,
+    // reading each object a constant number of times, where the ordinary
+    // search of the same band takes its first top.
+    const kinds = ['square', 'square stairs', 'square hidden', 'tight', 'through slope', 'zero width'] as const;
+    const stack = (kind: (typeof kinds)[number], clear: 'left' | 'right', count: number): FloatRect[] => {
+      // Mirrored for clear=left: x -> 200 - x.
+      const at = (left: number, right: number): [number, number] => clear === 'right' ? [left, right] : [200 - right, 200 - left];
+      const points = (corners: ReadonlyArray<readonly [number, number]>) =>
+        corners.map(([x, y]) => [clear === 'right' ? x : 200 - x, y] as const);
+      const bounding = { ...float(...at(60, 184), 0, count + 50), leastBoundedGapPt: 20 };
+      const beside = Array.from({ length: count }, (_, index): FloatRect => {
+        const bottom = 1 + index;
+        switch (kind) {
+          case 'square': return float(...at(202, 225), 0, bottom);
+          // Each nearer than the last, from later tops.
+          case 'square stairs': return float(...at(203.5 - index / count, 225), index / 2, count);
+          // Another object of the band hides the bounding rectangle's edge
+          // from 30: the gap is then measured from that object, which asks
+          // no least width, and holds the line.
+          case 'square hidden': return float(...at(202, 225), 0, bottom);
+          case 'tight': return contour('tight', points([[202, 0], [225, 0], [225, bottom], [202, bottom]]));
+          case 'through slope': return contour('through', points([[202, 0], [225, 0], [228, bottom], [203, bottom]]));
+          case 'zero width': return float(...at(202, 202), 0, bottom);
+        }
+      });
+      const hiding = kind === 'square hidden' ? [float(...at(150, 185), 30, count / 2)] : [];
+      return [bounding, ...hiding, ...beside];
+    };
+    const run = (floats: FloatRect[], clear: 'left' | 'right', reach: boolean) =>
+      computePreparedLineFloatWindowWithDiagnostics(
+        0, 10, 10, 0, 200, prepareFloatWrap(floats), -30, 230, undefined, 10,
+        (candidate) => clearSidesFree(clear, candidate.xOffset, candidate.xOffset + candidate.maxWidth, 0, 200),
+        { edgeXPts: [clear === 'left' ? 0 : 200], ...(reach ? (clear === 'left' ? { reachLeftPt: 0 } : { reachRightPt: 200 }) : {}) },
+      );
+    it.each(kinds.flatMap((kind) => [[kind, 'right'], [kind, 'left']] as const))(
+      'does work linear in the objects: %s, clear=%s', (kind, clear) => {
+        const runs = [160, 320, 640].map((count) => {
+          const floats = stack(kind, clear, count);
+          const { window, diagnostics } = run(floats, clear, true);
+          if (count < 640) expect(run(floats, clear, false).window).toEqual(window);
+          const ordinary = computePreparedLineFloatWindowWithDiagnostics(
+            0, 10, 10, 0, 200, prepareFloatWrap(floats), -30, 230, undefined, 10);
+          expect(ordinary.window.topY).toBe(0);
+          if (kind === 'square' || kind === 'zero width') {
+            expect(window).toEqual({ topY: count, xOffset: clear === 'right' ? 184 : 0, maxWidth: 16 });
+          }
+          if (kind === 'square hidden') expect(window.topY).toBeLessThan(40);
+          expect(diagnostics.evaluatedYCount, `${count}`).toBeLessThanOrEqual(8);
+          return { visits: diagnostics.activeFloatVisitCount, objects: floats.length };
+        });
+        for (const { visits, objects } of runs) expect(visits, `${objects}`).toBeLessThanOrEqual(16 * objects + 64);
+      }, 60_000);
   });
 
   it('makes no float query in the region after a clear reached its end', () => {

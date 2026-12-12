@@ -8,6 +8,7 @@ import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import { storeZip } from './conformance/generate.js';
+import { anchoredRectangle } from './test-support/vertical-section-upright.test-support.js';
 
 /** Every line-window query the layout makes: its top and the top it returns. */
 const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number }> = [];
@@ -226,6 +227,21 @@ describe('w:br w:clear on a hanging first line', () => {
     expect(a![2]).toBeCloseTo(468, 1);
     expect(b![0]).toBeCloseTo(a![0], 1);
     expect(b![2]).toBeLessThanOrEqual(468 - 20 - 96 + 1e-6);
+  });
+});
+
+describe('w:br w:clear beside an object without width', () => {
+  // A 5 pt picture 100 pt in, from the paragraph's top (72) to 120, and a
+  // square-wrapped DrawingML line at the same x, of no width, from 72 to
+  // 192. A line window does not count an interval without width, so the
+  // line keeps no text out: clear=all restarts below the picture, at 120,
+  // as it does without the line.
+  const line = anchoredRectangle(172, 72, 0, 120).replace('prst="rect"', 'prst="line"').replace('id="1"', 'id="9"');
+  it.each([['without', ''], ['with', line]] as const)('clear=all restarts at 120 %s the line', (_, extra) => {
+    const placed = layoutParagraph('all', { offsetPt: 100, widthPt: 5, heightPt: 48, extra }).lines
+      .map((placedLine) => [placedLine.bounds.yPt, placedLine.placements
+        .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
+    expect(placed.find(([, text]) => text === 'B')?.[0]).toBeCloseTo(120, 1);
   });
 });
 
