@@ -176,19 +176,23 @@ describe('a number that its cell would clip (issue #2592)', () => {
   // Round 4: a repeat character fills only spare width.
   it.each(both)('drops the repeat character before the number (anchor offscreen: %s)', anchorOffscreen => {
     const merged = { value: 7, verticalMerge: true, anchorOffscreen };
-    expect(paint({ ...merged, charWidth: 13 / 8, formatCode: '*x0' })).toContain('7');
+    // The clip takes the repeat character, not the number: nothing to refit.
+    expect(paint({ ...merged, charWidth: 13 / 8, formatCode: '*x0' })).toContain('x7');
     expect(paint({ ...merged, charWidth: 13 / 8, formatCode: '0*x' })).toContain('7');
-    expect(paint({ ...merged, charWidth: 13 / 8, alignH: 'left', formatCode: '0*x' })).toContain('7');
+    expect(paint({ ...merged, charWidth: 13 / 8, alignH: 'left', formatCode: '0*x' })).toContain('7x');
     expect(paint({ ...merged, charWidth: 13 / 8, alignH: 'left', formatCode: '*x0' })).toContain('7');
     expect(hashes(paint({ ...merged, charWidth: 9 / 8, formatCode: '*x0' }))).toEqual(['#']);
   });
 
   it('drops every repeat character and keeps literal asterisks', () => {
-    expect(cell(31, { value: -7, formatCode: '0;*x(0*y)' })).toContain('(7)');
+    // 35 px of `x(7y)` from the right: 31 px cut only the repeat `x`, 26 px the sign.
+    expect(cell(31, { value: -7, formatCode: '0;*x(0*y)' })).toContain('x(7y)');
+    expect(cell(26, { value: -7, formatCode: '0;*x(0*y)' })).toContain('(7)');
     expect(cell(52, { value: 1234.5, formatCode: '"$"* #,##0' })).toContain('$ 1,235');
-    expect(cell(45, { value: 1234.5, formatCode: '"$"* #,##0' })).toContain('$1,235');
-    expect(hashes(cell(13, { value: 7, formatCode: '"*x"0' }))).toEqual(['#']);
-    expect(hashes(cell(13, { value: 7, formatCode: '\\*0' }))).toEqual(['#']);
+    expect(cell(45, { value: 1234.5, formatCode: '"$"* #,##0', alignH: 'left' })).toContain('$1,235');
+    expect(cell(45, { value: 1234.5, formatCode: '"$"* #,##0' })).toContain('$ 1,235');
+    expect(hashes(cell(13, { value: 7, formatCode: '"*x"0', alignH: 'left' }))).toEqual(['#']);
+    expect(hashes(cell(13, { value: 7, formatCode: '\\*0', alignH: 'left' }))).toEqual(['#']);
   });
 
   // Round 6: the clip cuts ink, not the advance around it.
@@ -239,12 +243,42 @@ describe('a number that its cell would clip (issue #2592)', () => {
   });
 
   // Round 8: the formatter's token roles decide which stacked lines are the number.
-  it('ignores a label line that lies wholly outside the clip', () => {
-    // `USDOLLARS` is 63 px in a 48 px cell, above the 20 px row when bottom-aligned.
+  it('does not fit a line that holds only a label', () => {
+    // `USDOLLARS` is 63 px in a 48 px cell: the clip cuts it like text, shown or not.
     const opts = { value: 12345, formatCode: '"USDOLLARS\n"0', rowHeight: 15 };
     expect(cell(48, { ...opts, alignV: 'bottom' })).toContain('12345');
     expect(hashes(cell(48, { ...opts, alignV: 'top' }))).toHaveLength(1);
-    expect(hashes(cell(48, { ...opts, alignV: 'bottom', rowHeight: 30 }))).toHaveLength(1);
+    expect(cell(48, { ...opts, alignV: 'bottom', rowHeight: 30 })).toContain('12345');
+  });
+
+  // Round 9: quoted punctuation, emoji and date labels stay literal lines.
+  it.each(['"US-DOLLARS\n"0', '"USD (gross)\n"0', '"💵 USDOLLARS\n"General', '"CLOSING DATE IN UTC\n"yyyy-mm-dd'])(
+    'ignores the hidden label line of %j', formatCode => {
+      // The label is wider than the cell and lies above the row; the value fits.
+      const opts = { value: 46000, formatCode, rowHeight: 15 };
+      const texts = cell(formatCode.includes('yyyy') ? 80 : 48, { ...opts, alignV: 'bottom' });
+      expect(hashes(cell(formatCode.includes('yyyy') ? 80 : 48, { ...opts, alignV: 'top' }))).toHaveLength(1);
+      expect(hashes(texts)).toHaveLength(0);
+      expect(texts.some((text) => /^46000$|^2025-12-09$/u.test(text))).toBe(true);
+    });
+
+  it('ignores a hidden label line below the number', () => {
+    const opts = { value: 12345, formatCode: '0"\nUSDOLLARS 💵"', rowHeight: 15 };
+    expect(cell(48, { ...opts, alignV: 'top' })).toContain('12345');
+    expect(hashes(cell(48, { ...opts, alignV: 'bottom' }))).toHaveLength(1);
+  });
+
+  it('checks the number alone on a line it shares with a label', () => {
+    // The label leads the line; the digits are the 35 px at its right end.
+    for (const formatCode of ['"💵 "0', '"USD "0', '"(a-b) "0']) {
+      const opts = { value: 12345, formatCode };
+      const width = formatCode.startsWith('"(') ? 55 : 48;
+      expect(hashes(cell(width, opts))).toHaveLength(0);
+      expect(hashes(cell(width, { ...opts, alignH: 'left' }))).toHaveLength(1);
+      expect(hashes(cell(36, opts))).toHaveLength(1);
+    }
+    expect(hashes(cell(48, { value: 12345, formatCode: '0" kg"', alignH: 'left' }))).toHaveLength(0);
+    expect(hashes(cell(48, { value: 12345, formatCode: '0" kg"' }))).toHaveLength(1);
   });
 
   it('does not hide a sign that shares its line with a literal', () => {
@@ -347,8 +381,10 @@ describe('General numbers that their cell would clip (issue #2592)', () => {
   });
 
   it('shortens the complete General section before showing overflow', () => {
-    const opts = { value: 123456789, anchorOffscreen: false, formatCode: '"USD "General' };
+    const opts = { value: 123456789.5, anchorOffscreen: false, formatCode: '"USD "General' };
     expect(paint({ ...opts, charWidth: 3 })).toContain('USD 1E+08');
+    // The clip takes the label alone, as it does text.
+    expect(paint({ ...opts, value: 123456789, charWidth: 3 })).toContain('USD 123456789');
     expect(hashes(paint({ ...opts, charWidth: 2 }))).toHaveLength(1);
   });
 

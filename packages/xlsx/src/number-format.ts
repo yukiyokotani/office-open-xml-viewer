@@ -66,16 +66,13 @@ export interface FormattedCell {
   repeatAt?: number[];
   /** The section has no number placeholder, so its text shows no number. */
   literal?: boolean;
-  /** The role of each UTF-16 unit of `text`, when the section has literals:
-   *  `n` for a part of the number (sign, digit, separator, percent, exponent)
-   *  and `l` for a literal. A sign character in a literal conveys the
-   *  sign (`0;-0`, `(0)`, `"-"`) and counts as a part of the number. */
+  /** The role of each UTF-16 unit of `text`, when it holds literals: `n` for
+   *  a part of the value (the section's own minus, digits, separators,
+   *  percent, exponent, date and time fields) and `l` for a literal. An
+   *  unquoted `-`, `(` or `)` beside a number placeholder is the section's
+   *  sign affix (`0;-0`, `(0)`) and a part of the value; quoted or escaped
+   *  text is always literal. Absent: every unit is a part of the value. */
   roles?: string;
-}
-
-/** {@link FormattedCell.roles} of one literal. */
-function literalRoles(text: string): string {
-  return text.replace(/[^]/gu, (unit) => /[-+\u2212()]/u.test(unit) ? 'n' : 'l');
 }
 
 /** A conditional-format number format: a dxf's id and code, with the
@@ -467,7 +464,7 @@ function generalNumberWithDecimal(
 
 /** {@link FormattedCell.roles} of a General number between its section's literals. */
 function generalRoles(negative: boolean, affixes: GeneralSectionAffixes, body: string): string {
-  return (negative ? 'n' : '') + literalRoles(affixes.prefix) + 'n'.repeat(body.length) + literalRoles(affixes.suffix);
+  return (negative ? 'n' : '') + 'l'.repeat(affixes.prefix.length) + 'n'.repeat(body.length) + 'l'.repeat(affixes.suffix.length);
 }
 
 /** The General text without a width: the 11-character cap alone. */
@@ -773,7 +770,7 @@ interface LexedSection {
 }
 
 type SecPart =
-  | { kind: 'lit'; text: string; repeat?: boolean } // verbatim literal (quoted / escaped / symbol / space); `repeat`: a `*x` character
+  | { kind: 'lit'; text: string; repeat?: boolean; sign?: boolean } // verbatim literal (quoted / escaped / symbol / space); `repeat`: a `*x` character; `sign`: an unquoted `-`, `(` or `)`
   | { kind: 'intph'; ph: string }          // one integer placeholder char (0/#/?) — positional fill
   | { kind: 'dot' }                        // the decimal point
   | { kind: 'fracph'; ph: string }         // one fraction placeholder char
@@ -806,7 +803,7 @@ function lexSection(body: string): LexedSection {
     if (!s) return;
     if (!inFrac && !sawSlash) intGapLen = intSpec.replace(/,/g, '').length;
     const last = parts[parts.length - 1];
-    if (last && last.kind === 'lit' && !last.repeat && !repeat) last.text += s;
+    if (last && last.kind === 'lit' && !last.repeat && !last.sign && !repeat) last.text += s;
     else parts.push(repeat ? { kind: 'lit', text: s, repeat } : { kind: 'lit', text: s });
   };
 
@@ -878,6 +875,11 @@ function lexSection(body: string): LexedSection {
       while (i < body.length && (body[i] === '0' || body[i] === '#' || body[i] === '?')) { width++; i++; }
       exp = { plus, width: Math.max(width, 1) };
       parts.push({ kind: 'exp' });
+    } else if (ch === '-' || ch === '(' || ch === ')') {
+      // Kept apart: beside a number placeholder it is the section's sign affix.
+      if (!inFrac && !sawSlash) intGapLen = intSpec.replace(/,/g, '').length;
+      parts.push({ kind: 'lit', text: ch, sign: true });
+      i++;
     } else {
       pushLit(ch);
       i++;
@@ -1146,7 +1148,9 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
     const p = lex.parts[idx];
     if (p.kind === 'lit') {
       if (p.repeat) layout.repeatAt.push(out.length);
-      roles = roles.padEnd(out.length, 'n') + literalRoles(p.text);
+      const beside = (q: SecPart | undefined) => !!q && q.kind !== 'lit';
+      const affix = p.sign && (beside(lex.parts[idx - 1]) || beside(lex.parts[idx + 1]));
+      roles = roles.padEnd(out.length, 'n') + (affix ? 'n' : 'l').repeat(p.text.length);
       out += p.text;
     } else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
@@ -1214,7 +1218,16 @@ function applyFormatCode(
   }
   let formatted: FormattedCell;
   if (isDateFormatSection(chosen.body)) {
-    formatted = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904);
+    const literalSpans: number[] = [];
+    formatted = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale, literalSpans), serial, date1904);
+    if (literalSpans.length && !formatted.fill) {
+      let roles = '';
+      for (let k = 0; k < literalSpans.length; k += 2) {
+        roles = roles.padEnd(literalSpans[k], 'n').padEnd(literalSpans[k + 1], 'l');
+      }
+      roles = roles.padEnd(formatted.text.length, 'n');
+      if (roles.includes('l') && roles.includes('n')) formatted.roles = roles;
+    }
   } else {
     const layout: SectionLayout = { repeatAt: [] };
     formatted = { text: renderNumericSection(num, chosen.body, useMagnitude, symbols, layout) };

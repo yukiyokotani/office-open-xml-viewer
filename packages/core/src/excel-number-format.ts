@@ -439,8 +439,10 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
  * workbooks are unchanged (apart from the serial ≤ 59 leap-bug compat, which is
  * now correct in both systems).
  * Standalone calls default to the calling realm’s regional format.
+ * `literalSpans` receives the start and end offset in the result of each
+ * quoted or escaped literal, in order.
  */
-export function formatExcelDateTime(serial: number, section: string, date1904 = false, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null): string {
+export function formatExcelDateTime(serial: number, section: string, date1904 = false, regionalFormat = resolveRegionalFormat(), sectionLocale?: string | null, literalSpans?: number[]): string {
   const symbols = numberFormatSymbols(sectionLocale, regionalFormat);
   const elapsedSection = hasElapsedBracket(section);
   const subSecondDigits = fractionalSecondDigits(section);
@@ -500,7 +502,9 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
     if (ch === '"') {
       // Quoted string literal
       i++;
+      const start = result.length;
       while (i < section.length && section[i] !== '"') result += section[i++];
+      literalSpans?.push(start, result.length);
       if (i < section.length) i++;
       prevWasHour = false;
 
@@ -560,7 +564,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
 
     } else if (ch === '\\') {
       const escaped = section[i + 1];
-      if (escaped !== undefined) result += escaped;
+      if (escaped !== undefined) { literalSpans?.push(result.length, result.length + escaped.length); result += escaped; }
       i += 2;
       // An escaped time separator (`h\:mm`) keeps the hour context, like the
       // bare separators below.

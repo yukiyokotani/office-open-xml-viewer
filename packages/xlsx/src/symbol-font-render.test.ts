@@ -78,14 +78,14 @@ describe('XLSX symbol-font cell text', () => {
   });
 
   // Issue #2592: a number painted as runs is checked against its clip as
-  // drawNonWrapRichText lays it out. `-J` is 26.25 px at 15 px and 17.5 px
-  // at the 10 px super/subscript size; the digit is 7.5 px and 5 px.
-  const numberRuns = (opts: { numFmt: string; colWidth: number; xf?: Partial<CellXf>; vertAlign?: 'superscript';
+  // drawNonWrapRichText lays it out. The realm draws `drawn` in Wingdings and
+  // converts every other character.
+  const numberRuns = (opts: { numFmt: string; drawn: string; colWidth: number; xf?: Partial<CellXf>;
     merged?: boolean; anchorOffscreen?: boolean; icon?: boolean }) => {
-    const realm = symbolRealm({ wingdings: ch => 'J'.includes(ch) });
-    const { worksheet, styles } = sheet([{ font: { ...font('Wingdings'), vertAlign: opts.vertAlign },
+    const code = String.fromCharCode(0xf000 + opts.drawn.charCodeAt(0));
+    const realm = symbolRealm({ wingdings: ch => (opts.drawn + code + '').includes(ch) });
+    const { worksheet, styles } = sheet([{ font: font('Wingdings'),
       value: { type: 'number', number: -7 }, numFmt: opts.numFmt, xf: opts.xf }], opts.colWidth);
-    // Tall enough for two lines: a hidden line of the number is a cut of its own.
     if (opts.numFmt.includes('\n')) { worksheet.rows[0].height = 30; worksheet.rowHeights = { 1: 30 }; }
     if (opts.merged) worksheet.mergeCells = [{ top: 1, left: 1, bottom: 1, right: 3 }];
     if (opts.icon) {
@@ -99,31 +99,24 @@ describe('XLSX symbol-font cell text', () => {
     return realm.fills.filter((fill) => !/^[A-C1]$/u.test(fill.text));
   };
 
-  it.each([false, true])('checks each hard-break line of a number painted as runs (anchor offscreen: %s)', anchorOffscreen => {
-    const merged = { numFmt: '"J\n"0', merged: true, anchorOffscreen };
-    // 30 px: both lines fit the 27 px before the right anchor.
-    expect(numberRuns({ ...merged, colWidth: 1.25 }).map((fill) => fill.text)).toContain('J');
-    // 24 px: the first line fits only at the reduced size, as it is painted.
-    const reduced = numberRuns({ ...merged, colWidth: 1, vertAlign: 'superscript' });
-    expect(reduced.find((fill) => fill.text === 'J')?.font).toMatch(/^10px "Wingdings"/u);
-    expect(numberRuns({ ...merged, colWidth: 1 }).map((fill) => fill.text)).not.toContain('J');
-  });
-
-  it.each([false, true])('measures a line without a second face at the size its runs are painted in (anchor offscreen: %s)', anchorOffscreen => {
-    // `-0007` is one face on its own: 25 px at the reduced size, 37.5 px at
-    // full size, before a right anchor 29 px into the 32 px merge.
-    const merged = { numFmt: '0000"\nJ"', merged: true, anchorOffscreen, colWidth: 4 / 3 };
-    expect(numberRuns({ ...merged, vertAlign: 'superscript' }).find((fill) => fill.text === 'J')?.font)
-      .toMatch(/^10px "Wingdings"/u);
-    expect(numberRuns(merged).map((fill) => fill.text)).not.toContain('J');
-  });
-
   it('fits a distributed number painted as runs after its conditional icon', () => {
-    const cell = { numFmt: '"J"0', xf: { alignH: 'distributed' } as Partial<CellXf> };
-    // The runs take 33.75 px. They start at the 3 px inset, or past a 15 px icon.
-    expect(numberRuns({ ...cell, colWidth: 5 }).map((fill) => fill.text)).toContain('J');
-    expect(numberRuns({ ...cell, colWidth: 7, icon: true }).find((fill) => fill.text === 'J')?.x).toBe(83);
-    expect(numberRuns({ ...cell, colWidth: 6, icon: true }).map((fill) => fill.text)).not.toContain('J');
+    // `-7` in two faces takes 26.25 px. It starts at the 3 px inset, or past a 15 px icon.
+    const cell = { numFmt: '0', drawn: '7', xf: { alignH: 'distributed' } as Partial<CellXf> };
+    const sevens = (opts: { colWidth: number; icon?: boolean }) =>
+      numberRuns({ ...cell, ...opts }).filter((fill) => fill.text === '7');
+    expect(sevens({ colWidth: 4 })[0]?.x).toBe(68);
+    expect(sevens({ colWidth: 3.5 })).toHaveLength(0);
+    expect(sevens({ colWidth: 6, icon: true })[0]?.x).toBe(83);
+    expect(sevens({ colWidth: 5, icon: true })).toHaveLength(0);
+  });
+
+  // The token roles of a text with literals cannot be laid over a converted
+  // text of another length, so such a number is left to the clip, as text is.
+  it.each([false, true])('leaves a converted number with literals to the clip (anchor offscreen: %s)', anchorOffscreen => {
+    const texts = numberRuns({ numFmt: '"J\n"0', drawn: 'J', merged: true, anchorOffscreen, colWidth: 1 })
+      .map((fill) => fill.text);
+    expect(texts).toContain('J');
+    expect(texts.join('')).not.toMatch(/^✁+$/u);
   });
 
   it('paints rotated and stacked rich runs in their own faces', () => {

@@ -267,12 +267,24 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
       refitClippedNumber(numCell(n), formatCellValueWithColor(numCell(n), s), chars(width));
     // `*x` is emitted once and dropped when only the rest fits.
     expect(formatCellValueWithColor(numCell(7), styles('*x0'))).toEqual({ text: 'x7', repeatAt: [0], roles: 'ln' });
-    expect(formatCellValueWithColor(numCell(-7), styles('0;*x(0*y)'))).toEqual({ text: 'x(7y)', repeatAt: [0, 3], roles: 'lnnln' });
-    // Token roles: the sign, digits, separators, percent and exponent are the
-    // number; a sign character inside a literal conveys the sign.
-    expect(formatCellValueWithColor(numCell(-12345), styles('"$\n"0')).roles).toBe('nllnnnnn');
-    expect(formatCellValueWithColor(numCell(0.5), styles('0.0" of\n"%')).roles).toBe('nnnnlllln');
-    expect(formatCellValueWithColor(numCell(-7), styles('"USD "General')).roles).toBe('nlllln');
+    expect(formatCellValueWithColor(numCell(-7), styles('0;*x(0*y)'))).toEqual({ text: 'x(7y)', repeatAt: [0, 3], roles: 'lnnll' });
+    // Token roles, one per UTF-16 unit: the section's own minus, digits,
+    // separators, percent and exponent are the number. An unquoted sign beside
+    // a placeholder is the section's affix; quoted or escaped text is literal.
+    const roles = (n: number, code: string) => formatCellValueWithColor(numCell(n), styles(code)).roles;
+    expect(roles(-12345, '"$\n"0')).toBe('nllnnnnn');
+    expect(roles(0.5, '0.0" of\n"%')).toBe('nnnnlllln');
+    expect(roles(-7, '0;(0)')).toBeUndefined();
+    expect(roles(-7, '0;"USD "(0)')).toBe('llllnnn');
+    expect(roles(7, '"US-DOLLARS\n"0')).toBe('lllllllllll' + 'n');
+    expect(roles(7, '"USD (gross)\n"0')).toBe('l'.repeat(12) + 'n');
+    expect(roles(7, '0"\nUSDOLLARS 💵"')).toBe('n' + 'l'.repeat(13));
+    expect(roles(-7, '"💵 USD\n"General')).toBe('n' + 'l'.repeat(7) + 'n');
+    expect(roles(-7, '"USD "General')).toBe('nlllln');
+    // Date and time fields are the value; quoted and escaped text is literal.
+    expect(roles(46000, '"CLOSING\n"yyyy-mm-dd')).toBe('l'.repeat(8) + 'n'.repeat(10));
+    expect(roles(1.5, '[h]:mm" h\n"AM/PM')).toBe('nnnnnlllnn');
+    expect(roles(46000, 'yyyy-mm-dd')).toBeUndefined();
     expect(formatCellValueWithColor(numCell(7), styles('0.00')).roles).toBeUndefined();
     expect(formatCellValueWithColor(numCell(7), styles('"*x"0\\*')).repeatAt).toBeUndefined();
     // A section of literals alone shows no number for the clip to change.
@@ -604,7 +616,7 @@ describe('time-only formats (§18.8.30 h / s / AM/PM without a date part)', () =
 
   it('keeps pad and fill operands out of section and bracket parsing', () => {
     expect(formatCellValueWithColor(numCell(45292), styles('yyyy_";0'))).toEqual({ text: '2024' });
-    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_""[Red]"'))).toEqual({ text: '2024[Red]' });
+    expect(formatCellValueWithColor(numCell(45292), styles('yyyy_""[Red]"'))).toEqual({ text: '2024[Red]', roles: 'nnnnlllll' });
   });
 
   it('carries elapsed-time totals from the same rounded duration', () => {

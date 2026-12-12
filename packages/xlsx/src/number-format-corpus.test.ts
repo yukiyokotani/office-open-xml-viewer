@@ -303,7 +303,7 @@ describe('section colors (§18.8.30 p.1787)', () => {
   const wc = (n: number, code: string) => formatCellValueWithColor(numCell(n), styles(code));
   it('[Red] on the negative section colours only negatives', () => {
     // CORPUS sample-11/25/30: "¥"#,##0;[Red]"¥"\-#,##0
-    expect(wc(-5, '"¥"#,##0;[Red]"¥"\\-#,##0')).toEqual({ text: '¥-5', roles: 'lnn', color: '#FF0000' });
+    expect(wc(-5, '"¥"#,##0;[Red]"¥"\\-#,##0')).toEqual({ text: '¥-5', roles: 'lln', color: '#FF0000' });
     expect(wc(5, '"¥"#,##0;[Red]"¥"\\-#,##0')).toEqual({ text: '¥5', roles: 'ln' });
   });
   it('named colours map to their palette hex [§18.8.30 p.1787 list]', () => {
