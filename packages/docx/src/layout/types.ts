@@ -1894,6 +1894,8 @@ export interface FlowContainer {
   readonly capacity?: 'bounded' | 'unbounded';
   /** Authored DrawingML inline wrapping policy for text-box paragraphs. */
   readonly noWrap?: boolean;
+  /** With `noWrap`: ParagraphPlacement.noWrapMaximumWidthPt of its paragraphs. */
+  readonly noWrapMaximumWidthPt?: number;
   /** Upright inline math in a quarter-turn DrawingML WordArt frame. */
   readonly quarterTurnMath?: boolean;
   /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */

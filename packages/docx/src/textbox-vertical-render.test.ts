@@ -462,7 +462,6 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(horizontal.xPt).toBeCloseTo(5);
       expect(horizontal.widthPt).toBeCloseTo(50);
       expect(horizontal.heightPt).toBeGreaterThan(1e5);
-      expect(acquire({ textVertOverflow: 'ellipsis' }).clipBounds).toBeUndefined();
       const vertical = acquire({ textVertOverflow: 'clip' }).clipBounds!;
       expect(vertical.widthPt).toBeGreaterThan(1e5);
       expect(vertical.heightPt).toBeCloseTo(100);
@@ -510,32 +509,38 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(lines(box)[0]!.bounds.xPt).toBeCloseTo(20);
     });
 
-    // §20.1.10.84 vertOverflow="ellipsis" is not implemented: no clip and no
-    // U+2026 mark, so every line stays visible (as `overflow`).
-    it('neither clips nor marks an ellipsis body', () => {
-      const paint = (vertOverflow: string, textVert: string | null, widthPt: number, heightPt: number) => {
+    // §20.1.10.84 vertOverflow="ellipsis" is not implemented: a body that
+    // asks for it is laid out, clipped and painted as a wrapped (`square`)
+    // body, with no U+2026, whatever its wrap and autofit.
+    it('lays out an ellipsis body as a wrapped body', () => {
+      const paint = (
+        extra: Partial<ShapeRun & ShapeTextBodyAcquisitionFacts>, textVert: string | null, heightPt: number,
+      ) => {
         const { ctx, glyphs } = makeMatrixCtx();
-        const shape = Object.assign(richTextbox([run(TEXT)], textVert), {
-          textWrap: 'none', textAutofit: 'none', textVertOverflow: vertOverflow,
-        });
+        const shape = Object.assign(richTextbox([run(TEXT)], textVert), { textAutofit: 'none' }, extra);
         shape.textBlocks = [TEXT, 'CD', 'EF', 'GH'].map((text) => ({
           text, fontSizePt: 10, alignment: 'left', runs: [run(text)],
         }));
-        const box = acquireAndPaintShapeTextBox(shape, 0, 0, widthPt, heightPt, ctx, 1, {})!;
+        const state = { ...shapeAcquisitionState(ctx, {}), parentContainer: { widthPt: 400, heightPt: 400 } };
+        const box = acquireAndPaintShapeTextBox(shape, 0, 0, 60, heightPt, ctx, 1, {}, new Map(), state)!;
         return { box, glyphs };
       };
-      // Horizontal: lines run past the 25pt height. vert: the 170pt line runs
-      // past the 100pt height (the physical vertical axis is its inline axis).
-      for (const [textVert, widthPt, heightPt] of [[null, 60, 25], ['vert', 60, 100]] as const) {
-        const ellipsis = paint('ellipsis', textVert, widthPt, heightPt);
-        const overflow = paint('overflow', textVert, widthPt, heightPt);
-        expect(ellipsis.box.clipBounds).toBeUndefined();
-        expect(ellipsis.box.clipRects).toBeUndefined();
-        expect(ellipsis.glyphs).toEqual(overflow.glyphs);
-        expect(ellipsis.glyphs.some((g) => g.text.includes('\u2026'))).toBe(false);
-        // Explicit `clip` still cuts.
-        expect(paint('clip', textVert, widthPt, heightPt).box.clipBounds).toBeDefined();
+      for (const textVert of [null, 'vert']) {
+        for (const heightPt of [25, 100]) {
+          for (const textAutofit of ['none', 'sp']) {
+            const ellipsis = paint({ textWrap: 'none', textVertOverflow: 'ellipsis', textAutofit }, textVert, heightPt);
+            const wrapped = paint({ textWrap: 'square', textAutofit }, textVert, heightPt);
+            expect(ellipsis.box).toEqual(wrapped.box);
+            expect(ellipsis.glyphs).toEqual(wrapped.glyphs);
+            expect(ellipsis.glyphs.some((g) => g.text.includes('\u2026'))).toBe(false);
+          }
+        }
       }
+      // A fixed 60x100pt box: KLMNO stays on its own third line.
+      const fixed = paint({ textWrap: 'none', textVertOverflow: 'ellipsis' }, null, 100);
+      expect(lines(fixed.box).length).toBeGreaterThan(lines(paint({ textWrap: 'none' }, null, 100).box).length);
+      const word = fixed.glyphs.find((g) => g.text.startsWith('KLMNO'))!;
+      expect(word.devX).toBeCloseTo(0);
     });
 
     // [MS-OI29500] §2.1.1347: Word lets an unwrapped body flow to the width of
@@ -595,6 +600,32 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       const right = place('right', { widthPt: 120, heightPt: 400 })[0]!;
       expect(right.bounds.xPt + right.bounds.widthPt).toBeCloseTo(300);
       expect(right.bounds.xPt).toBeCloseTo(280);
+    });
+
+    // Each paragraph decides for itself: one that must break at the container
+    // does not move the lines of one that fits.
+    it('keeps the inset band of a fitting paragraph beside one that breaks', () => {
+      const { ctx } = makeMatrixCtx();
+      const place = (texts: readonly (readonly [string, string])[], parentContainer?: { widthPt: number; heightPt: number }) => {
+        const shape = Object.assign(richTextbox([run('AB')], null, 'right'), { textWrap: 'none', textAutofit: 'none' });
+        shape.textBlocks = texts.map(([text, alignment]) => ({ text, fontSizePt: 10, alignment, runs: [run(text)] }));
+        const state = { ...shapeAcquisitionState(ctx, {}), ...(parentContainer ? { parentContainer } : {}) };
+        return acquireShapeTextBoxForTest(shape, 0, 0, 300, 100, ctx, 1, {}, state)!;
+      };
+      const container = { widthPt: 120, heightPt: 400 };
+      for (const alignment of ['left', 'center', 'right']) {
+        const alone = lines(place([['AB', alignment]], container))[0]!;
+        const mixed = place([['AB', alignment], [TEXT, 'left']], container);
+        const [short, long] = mixed.story.blocks.flatMap((block) => block.kind === 'paragraph' ? [block] : []);
+        expect(short!.lines).toHaveLength(1);
+        expect(short!.lines[0]!.bounds.xPt).toBeCloseTo(alone.bounds.xPt);
+        // The 170pt paragraph breaks at the 120pt container.
+        expect(long!.lines).toHaveLength(2);
+        expect(long!.lines[0]!.bounds.xPt).toBeCloseTo(0);
+      }
+      // 20pt right-aligned line in the 300pt box: x = 280pt.
+      const right = place([['AB', 'right'], [TEXT, 'left']], container);
+      expect(lines(right)[0]!.bounds.xPt).toBeCloseTo(280);
     });
 
     it('breaks a vertical unwrapped body at its column height (library policy)', () => {
