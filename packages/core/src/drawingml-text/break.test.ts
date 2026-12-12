@@ -287,3 +287,16 @@ describe('grapheme clusters across input-run seams (UAX #29)', () => {
     ], Infinity))).toEqual(['ab', 'cd']);
   });
 });
+
+describe('kinsoku over clusters that span same-style runs', () => {
+  it('retracts over whole clusters and judges kinsoku at the boundary it lands on', () => {
+    // 「 may not end a line and 、 may not start one; 「 and U+3099 form one
+    // cluster over the seam. The only legal boundary is after 日.
+    const ten = (value: string): number => [...value].length * 10;
+    const result = breakDrawingMlText<string>([
+      { type: 'text', text: '日「', style: 's' }, { type: 'text', text: '\u3099、', style: 's' },
+    ], { maxWidth: 30, measureText: ten, sameStyle: (a, b) => a === b });
+    expect(result.map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text : '').join('')))
+      .toEqual(['日', '「\u3099、']);
+  });
+});

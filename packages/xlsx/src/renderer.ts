@@ -5749,21 +5749,54 @@ export function drawShapeText(
     const input: DrawingMlInputRun<ShapeStyle>[] = [];
     let lastTextPt = 0;
     // The fallback stack follows the scripts of the text a run paints
-    // (fontStackFor). UAX #29 puts an extender that opens a run (a combining
-    // mark, variation selector or joiner, GB9-GB9b/GB11) into the previous
-    // run's last cluster, and the shared breaker keeps that cluster whole.
-    // So a run made only of such extenders takes the stack of the run that
-    // holds their base; a run that opens with them judges its scripts with
-    // that base cluster in front. `tail` is the last cluster of the adjacent
-    // text runs so far; an a:br or an equation ends it, as in the breaker.
-    let tail = '';
-    let tailStackText = '';
-    for (const run of p.runs) {
-      if (run.type === 'break') { input.push({ type: 'break' }); tail = ''; continue; }
+    // (fontStackFor). UAX #29 puts the extenders that open a run (combining
+    // marks, variation selectors, joiners: GB9-GB9b, GB11) into the previous
+    // run's last cluster, and the shared breaker keeps that cluster whole. So
+    // that leading fragment is resolved with the fallback context of the run
+    // stretch holding its base and joins it in one painted segment when the
+    // run properties agree; the rest of the run is resolved on its own text.
+    // Both pieces keep the run as their source. Clusters are segmented once
+    // per stretch of adjacent text runs; an a:br or an equation ends a
+    // stretch, as in the breaker.
+    const leadLength: number[] = [];
+    const leadContext: string[] = [];
+    let stretch: number[] = [];
+    const segmentStretch = (): void => {
+      if (stretch.length === 0) return;
+      const starts: number[] = [];
+      let joined = '';
+      for (const index of stretch) {
+        starts.push(joined.length);
+        joined += (p.runs[index] as Extract<import('./types.js').ShapeTextRun, { type: 'text' }>).text;
+      }
+      const bounds = graphemeClusterOffsets(joined);
+      let bound = 0;
+      // The own text of the latest run piece that opens a cluster: the
+      // fallback context of every fragment that continues that cluster.
+      let base = '';
+      stretch.forEach((index, k) => {
+        const text = (p.runs[index] as Extract<import('./types.js').ShapeTextRun, { type: 'text' }>).text;
+        const start = starts[k];
+        if (!text) return;
+        while (bound < bounds.length && bounds[bound] < start) bound++;
+        const lead = start === 0 || bounds[bound] === start
+          ? 0 : Math.min(bound < bounds.length ? bounds[bound] : joined.length, start + text.length) - start;
+        leadLength[index] = lead;
+        leadContext[index] = base;
+        if (lead < text.length) base = text.slice(lead);
+      });
+      stretch = [];
+    };
+    p.runs.forEach((run, index) => {
+      if (run.type === 'text') stretch.push(index);
+      else if (run.type === 'break' || mathRenders.has(run.nodes)) segmentStretch();
+    });
+    segmentStretch();
+    p.runs.forEach((run, index) => {
+      if (run.type === 'break') { input.push({ type: 'break' }); return; }
       if (run.type === 'math') {
         const render = mathRenders.get(run.nodes);
-        if (!render) continue;
-        tail = '';
+        if (!render) return;
         const pxSize = (run.fontSize ?? (lastTextPt || DEFAULT_FONT_SIZE)) * PT_TO_PX * cs;
         const ascent = render.ascentEm * pxSize;
         const descent = render.descentEm * pxSize;
@@ -5772,26 +5805,19 @@ export function drawShapeText(
           render, ascent, descent, display: run.display === true,
         };
         input.push({ type: 'object', width: render.widthEm * pxSize, style, payload: style, display: run.display });
-        continue;
+        return;
       }
       lastTextPt = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
-      let stackText = run.text;
-      if (run.text) {
-        const joined = tail + run.text;
-        const bounds = graphemeClusterOffsets(joined);
-        const firstEnd = bounds[0] ?? joined.length;
-        const lastStart = bounds.at(-1) ?? 0;
-        if (tail && firstEnd > tail.length) stackText = firstEnd >= joined.length ? tailStackText : joined;
-        // The new tail's base sits in this run unless the whole joined text
-        // is one cluster that began in an earlier run.
-        if (lastStart >= tail.length) tailStackText = stackText;
-        tail = joined.slice(lastStart);
-      }
-      const { font, px } = textFont({ ...run, text: stackText });
-      input.push({ type: 'text', text: run.text,
-        style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
-          source: run as ShapeTextRunPiece } });
-    }
+      const piece = (text: string, context: string): void => {
+        const { font, px } = textFont({ ...run, text: context });
+        input.push({ type: 'text', text,
+          style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
+            source: run as ShapeTextRunPiece } });
+      };
+      const lead = leadLength[index] ?? 0;
+      if (lead > 0) piece(run.text.slice(0, lead), leadContext[index]);
+      if (lead < run.text.length || run.text === '') piece(run.text.slice(lead), run.text.slice(lead));
+    });
     const broken = breakDrawingMlText(input, {
       maxWidth: wrap ? paraW : Infinity,
       firstLineIndent,

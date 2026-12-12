@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { drawShapeText } from './renderer.js';
 import type { ShapeTextRun } from './types.js';
 
@@ -32,17 +32,41 @@ const run = (text: string): TextRun => ({ type: 'text', text, bold: false, itali
 
 describe('Excel shape text: extenders that open a run', () => {
   it('paints a mark-only run with its base, in the base run\'s stack', () => {
-    const split = paint([run('かと'), run('゙')]);
-    expect(split).toEqual(paint([run('かど')]));
-    expect(split.map((call) => call.text)).toEqual(['かど']);
+    const split = paint([run('かと'), run('\u3099')]);
+    expect(split).toEqual(paint([run('かと\u3099')]));
+    expect(split.map((call) => call.text)).toEqual(['かと\u3099']);
   });
 
-  it('judges a run that opens with a mark by its base cluster', () => {
-    // Alone, "\u3099A" has no CJK text and would lose the Han fallback; with
-    // its base cluster in front it keeps the stack of the kana run.
-    const [cjk] = paint([run('と')]);
-    expect(paint([run('と'), run('\u3099A')])).toEqual([{ text: 'と\u3099A', font: cjk.font }]);
-    expect(paint([run('\u3099A')])[0].font).not.toBe(cjk.font);
+  it('resolves a leading mark with its base and the rest of the run on its own text', () => {
+    // Greek in the suffix must not move the mark off its base's stack.
+    const calls = paint([run('か'), run('\u3099\u03a9')]);
+    const [kana] = paint([run('か')]);
+    const [greek] = paint([run('\u03a9')]);
+    expect(calls).toEqual([{ text: 'か\u3099', font: kana.font }, { text: '\u03a9', font: greek.font }]);
+  });
+
+  it('segments clusters once per stretch of runs, however many runs extend one cluster', () => {
+    const units = (count: number): number => {
+      let total = 0;
+      const segment = Intl.Segmenter.prototype.segment;
+      const spy = vi.spyOn(Intl.Segmenter.prototype, 'segment').mockImplementation(function (this: Intl.Segmenter, input: string) {
+        total += input.length;
+        return segment.call(this, input);
+      });
+      try {
+        const calls = paint([run('か'), ...Array.from({ length: count }, () => run('\u3099'))], 1e9);
+        expect(calls.map((call) => call.text)).toEqual([`か${'\u3099'.repeat(count)}`]);
+      } finally {
+        spy.mockRestore();
+      }
+      return total;
+    };
+    // Linear: doubling the runs at most doubles the segmented text (plus a
+    // constant), where re-segmenting the growing cluster would quadruple it.
+    const small = units(4_000);
+    const large = units(8_000);
+    expect(large).toBeLessThanOrEqual(2 * small + 64);
+    expect(large).toBeLessThanOrEqual(8 * 8_001);
   });
 
   it('keeps an ordinary run on its own text', () => {

@@ -1,6 +1,6 @@
 import { FONT_SPACE_SENTINEL } from '../internal/font-measurement-sentinels.js';
 import { isCjkBreakChar } from '../text/cjk-ranges.js';
-import { DEFAULT_KINSOKU_RULES, kinsokuAdjustedSplit } from '../text/kinsoku/index.js';
+import { DEFAULT_KINSOKU_RULES } from '../text/kinsoku/index.js';
 import { isUax14NoBreakPair, lineBreakClass } from '../text/line-break.js';
 import { containsSeaScript, graphemeClusterOffsets, seaMixedBreakOffsets } from '../text/sea-break.js';
 import { nextDrawingMlTabStop, resolveDrawingMlTabWidths, type DrawingMlTabStop } from './tab.js';
@@ -972,21 +972,22 @@ export function breakDrawingMlText<T>(
         if (codeSplit - codeStart > 1 && codeSplit < chars.length) {
           const crossRun = lastRun(prev) !== next.run;
           const floor = crossRun ? kinsokuSeamFloor(split) : start + 1;
-          const adjusted = kinsokuAdjustedSplit(chars, codeSplit, DEFAULT_KINSOKU_RULES,
-            crossRun ? offsets[floor - kinsokuTextStart] : codeStart + 1);
-          const retract = codeSplit - adjusted;
-          if (retract > 0) {
-            if (crossRun) {
-              // Code-point retraction must land on an atom/grapheme boundary.
-              let low = floor;
-              let high = split;
-              while (low < high) {
-                const mid = Math.floor((low + high) / 2);
-                if (offsets[mid - kinsokuTextStart] < adjusted) low = mid + 1;
-                else high = mid;
+          // Retract over whole atoms (grapheme clusters, which may hold
+          // several code points or span same-style runs) and judge kinsoku
+          // at each atom boundary: a code-point count is no atom count. When
+          // no boundary down to the floor is legal, the greedy split stays.
+          const { enabled, lineStartForbidden, lineEndForbidden } = DEFAULT_KINSOKU_RULES;
+          const legal = (code: number): boolean =>
+            !lineStartForbidden.has(chars[code].codePointAt(0)!)
+            && !lineEndForbidden.has(chars[code - 1].codePointAt(0)!);
+          if (enabled && !legal(codeSplit)) {
+            for (let b = split - 1; b >= floor; b--) {
+              const code = offsets[b - kinsokuTextStart];
+              if (code > 0 && code < chars.length && legal(code)) {
+                split = b;
+                break;
               }
-              split = low;
-            } else if (split - retract > start) split -= retract;
+            }
           }
         }
       }
