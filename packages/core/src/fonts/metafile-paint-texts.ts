@@ -6,10 +6,10 @@
  * (`wmf-text.ts`, `emf.ts` `drawText`), so the scalars those records paint
  * must be demanded before the picture plays. This module walks the record
  * stream the way the players do, without drawing: it tracks only what decides
- * the painted text (the object table, the selected font and the saved DC
+ * the painted text (the WMF object table, the selected font and the saved DC
  * levels that restore it) and decodes each text record exactly as its player
- * does. Everything a player may paint or measure with document
- * fonts is returned, a superset of what one playback paints:
+ * does. The walk covers what a player may paint or measure with document
+ * fonts. It includes shared symbol conversions but leaves MT Extra to playback:
  *
  * - WMF META_TEXTOUT / META_EXTTEXTOUT (MS-WMF 2.3.3.20 / 2.3.3.5): the
  *   String decoded under the selected font's CharacterSet (the player's own
@@ -18,12 +18,12 @@
  *   (cursive context of separately drawn cells) and the GDI metric probes
  *   (`Hg`, the weighted average-width letters). A SYMBOL_CHARSET string
  *   paints differently depending on whether the host face draws its codes
- *   (its repertoire's Unicode otherwise); both outcomes and the font-coded
- *   probe are returned. Records the player never draws (no font, malformed font,
+ *   (its repertoire's Unicode otherwise). For shared symbol tables both
+ *   outcomes are returned. Records the player never draws (no font, malformed font,
  *   zero height, `@` vertical face, ETO_GLYPH_INDEX) paint nothing;
  * - EMF EMR_EXTTEXTOUTW (MS-EMF 2.3.5.8): the UTF-16 string, and for a string
- *   with Windows symbol cmap codes (U+F000–F0FF) the selected symbol
- *   face's fallback only if the entire record converts. The other EMF text
+ *   with Windows symbol cmap codes (U+F000–F0FF) every shared conversion
+ *   the player may apply (`decodeMetafileSymbolText`). The other EMF text
  *   records (EXTTEXTOUTA, POLYTEXTOUT*, SMALLTEXTOUT) and EMF+ string records
  *   are not drawn by the players and paint nothing.
  *
@@ -31,12 +31,10 @@
  * conversion), so private-use codes in it are demanded as themselves.
  * Compressed (`.wmz` / `.emz`) or unrecognised bytes play nothing.
  */
+import { isSymbolFontFamily } from './symbol-font.js';
 import { isEmf, isWmf } from '../image/wmf.js';
 import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
-import { EMR, MAX_EMF_TEXT_UNITS, isEmfSymbolText, readEmfFont, type Font } from '../image/emf.js';
-import { gdiAllowedAfterComment, scanEmfPlus } from '../image/emf-plus.js';
-import { isOoxmlDecodedImageLimitError } from '../image/pixel-budget.js';
-import { convertEmfSymbolPieces } from './metafile-symbol-encoding.js';
+import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
 
 /** The players' fixed probe and joiner texts: GDI text-metric probes
  * (`faceMetrics` measures `Hg`; the average width weighs `a`–`z` and space)
@@ -70,12 +68,12 @@ const ETO_GLYPH_INDEX = 0x0010;
 const SYMBOL_CHARSET = 2;
 const PLACEABLE_MAGIC = 0x9ac6cdd7;
 
-// Minimum complete record sizes read by the player's pen and brush readers.
-// Reusing a handle replaces the object but leaves an existing selection intact.
-const EMF_OTHER_OBJECT_SIZE = new Map<number, number>([
-  [EMR.CREATEPEN, 28], [EMR.EXTCREATEPEN, 44], [EMR.CREATEBRUSHINDIRECT, 24],
-  [EMR.CREATEMONOBRUSH, 32], [EMR.CREATEDIBPATTERNBRUSHPT, 32],
-]);
+// MS-EMF 2.1.1 RecordType.
+const EMR_EOF = 14;
+const EMR_EXTTEXTOUTW = 84;
+/** The EMF player's text-unit work limit (emf.ts): a longer string throws
+ * before drawing. */
+const MAX_EMF_TEXT_UNITS = 0x10000;
 
 /** Visit, record by record, every text the metafile `bytes` may paint or
  * measure (see the module notes), each to be demanded literally; nothing for
@@ -118,12 +116,12 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
       probed = true;
       for (const probe of WMF_PROBE_TEXTS) if (!visit(probe)) return false;
     }
-    // WMF symbolCodeCoverage decides at paint time whether the face draws
-    // every code. Otherwise the whole record can convert if every code maps.
-    // Include both decodings. Sentinel validation uses only generated faces.
+    // Only the shared symbol tables contribute converted text to demand.
+    // Playback-only conversions (MT Extra) use a generic family.
     const symbol = font.charset === SYMBOL_CHARSET;
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
-    for (const covers of symbol ? [false, true] : [false]) {
+    const shared = symbol && isSymbolFontFamily(font.face);
+    for (const covers of shared ? [false, true] : [symbol]) {
       const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers);
       if ('problem' in decoded) continue;
       for (const unit of decoded.units) if (!visit(unit.text)) return false;
@@ -199,63 +197,17 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
 }
 
 function visitEmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean): void {
-  // Playback chooses its rendering for the entire file, including GDI
-  // records before the first comment. The dry run draws no pixels.
-  let scan;
-  try {
-    scan = scanEmfPlus(bytes);
-  } catch (error) {
-    if (isOoxmlDecodedImageLimitError(error)) return; // playback never starts
-    throw error;
-  }
-  if (!visitEmfRendering(bytes, visit, scan.play)) return;
-  // A dual file can restart as GDI after a runtime drawing failure.
-  // That alternative has its own object table and saved selections.
-  if (scan.play && scan.dual) visitEmfRendering(bytes, visit, false);
-}
-
-function visitEmfRendering(bytes: Uint8Array, visit: (text: string) => boolean, plus: boolean): boolean {
-  let gdiAllowed = !plus;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const fonts = new Map<number, Font>();
-  const saved: (Font | null)[] = [];
-  let font: Font | null = null;
   let pos = 0;
   while (pos + 8 <= bytes.length) {
     const type = dv.getUint32(pos, true);
     const size = dv.getUint32(pos + 4, true);
     if (size < 8 || (size & 3) !== 0 || pos + size > bytes.length) break;
     const end = pos + size;
-    if (type === EMR.EOF) break;
-    if (plus && type === EMR.GDICOMMENT) gdiAllowed = gdiAllowedAfterComment(dv, pos, end, gdiAllowed);
-    if (!gdiAllowed) {
-      pos = end;
-      continue;
-    }
-    if (type === EMR.SAVEDC) saved.push(font);
-    else if (type === EMR.RESTOREDC && size >= 12 && saved.length) {
-      // Playback pops at least one level, clamped to the available stack.
-      const count = Math.abs(dv.getInt32(pos + 8, true)) || 1;
-      const index = Math.max(0, saved.length - count);
-      font = saved[index] ?? null;
-      saved.length = index;
-    } else if (type === EMR.EXTCREATEFONTINDIRECTW) {
-      const entry = readEmfFont(dv, pos, size);
-      if (entry) fonts.set(...entry);
-    } else if (type === EMR.SELECTOBJECT && size >= 12) {
-      const handle = dv.getUint32(pos + 8, true);
-      // Stock objects and non-font selections leave the current font alone.
-      if (!(handle & 0x80000000)) font = fonts.get(handle) ?? font;
-    } else if (type === EMR.DELETEOBJECT && size >= 12) {
-      const handle = dv.getUint32(pos + 8, true);
-      if (fonts.get(handle) === font) font = null;
-      fonts.delete(handle);
-    } else if (size >= (EMF_OTHER_OBJECT_SIZE.get(type) ?? Infinity)) {
-      fonts.delete(dv.getUint32(pos + 8, true));
-    }
+    if (type === EMR_EOF) break;
     // EMR_EXTTEXTOUTW: rclBounds, iGraphicsMode, exScale, eyScale, then
     // EMRTEXT at record offset 36: Reference, Chars, offString, Options.
-    if (type === EMR.EXTTEXTOUTW && font && size >= 56) {
+    if (type === EMR_EXTTEXTOUTW && size >= 56) {
       const chars = dv.getUint32(pos + 44, true);
       const offString = dv.getUint32(pos + 48, true);
       const options = dv.getUint32(pos + 52, true);
@@ -264,18 +216,17 @@ function visitEmfRendering(bytes: Uint8Array, visit: (text: string) => boolean, 
         && offString >= header && pos + offString + chars * 2 <= end) {
         let string = '';
         for (let index = 0; index < chars; index++) string += String.fromCharCode(dv.getUint16(pos + offString + index * 2, true));
-        // Coverage probes precede playback's height check.
-        const symbol = options === 0 && isEmfSymbolText(font, string);
-        if ((font.height || symbol) && !visit(string)) return false;
-        // Host coverage is unknown until playback. Demand the authored
-        // codes above, and only a fallback that can paint this whole record.
-        if (font.height && symbol) {
-          const converted = convertEmfSymbolPieces(Array.from(string), font.face);
-          if (converted && !visit(converted.join(''))) return false;
+        if (!visit(string)) return;
+        // A SYMBOL_CHARSET font's cmap codes are converted through its
+        // published repertoire when the record has no options (emf.ts).
+        if (options === 0 && /[\uf000-\uf0ff]/.test(string)) {
+          for (const face of METAFILE_SYMBOL_FACES) {
+            const converted = decodeMetafileSymbolText(string, face, true);
+            if (converted !== null && !visit(converted)) return;
+          }
         }
       }
     }
     pos = end;
   }
-  return true;
 }

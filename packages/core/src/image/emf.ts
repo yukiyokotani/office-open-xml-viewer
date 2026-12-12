@@ -71,7 +71,7 @@ import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pi
 // {@link ./raster-or-metafile.ts}#decodeRasterOrMetafile, which sniffs the bytes and routes
 // true EMF here.
 
-import { convertEmfSymbolPieces } from '../fonts/metafile-symbol-encoding.js';
+import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { symbolCodeCoverage } from './wmf-text.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { decodeDib, blitDibToCtx, type DecodedDib } from './dib.js';
@@ -82,7 +82,7 @@ import { EmfPlusPlayer, scanEmfPlus } from './emf-plus.js';
 
 // EMF record type codes ([MS-EMF] 2.1.1 EMR enumeration; the subset we act on,
 // others are skipped by nSize).
-export const EMR = {
+const EMR = {
   HEADER: 1,
   POLYBEZIER: 2,
   POLYGON: 3,
@@ -252,7 +252,7 @@ interface Brush {
   kind: 'brush';
   fill: string | null; // null = BS_NULL / hollow (no fill)
 }
-export interface Font {
+interface Font {
   kind: 'font';
   charset: number; // LOGFONT CharSet; SYMBOL_CHARSET uses a private font encoding
   pitchAndFamily: number; // LOGFONT PitchAndFamily ([MS-WMF] 2.2.2.14)
@@ -913,7 +913,7 @@ const MAX_EMF_RECORD_POINTS = 0x100000;
 const MAX_EMF_POLYPOLY_POINTS = 0x200000;
 const MAX_EMF_RECORD_POLYGONS = 0x10000;
 const MAX_EMF_REGION_RECTANGLES = 0x10000;
-export const MAX_EMF_TEXT_UNITS = 0x10000;
+const MAX_EMF_TEXT_UNITS = 0x10000;
 
 function admitRecordPoints(c: EmfCursor, count: number, rp: PointReader): boolean {
   if (count <= MAX_EMF_RECORD_POINTS) return true;
@@ -1777,11 +1777,11 @@ function readDibPatternBrush(c: EmfCursor, dv: DataView, recStart: number): [num
 
 /** EMR_EXTCREATEFONTINDIRECTW(82): u32 ihObject + LOGFONT (lfHeight,…,lfFaceName
  *  UTF-16 at LOGFONT offset 28). */
-export function readEmfFont(dv: DataView, recStart: number, size: number): [number, Font] | null {
+function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, Font] {
   // The handle and complete LOGFONTW (92 bytes) belong to this record. A short
   // record cannot borrow charset/face fields from the next drawing operation.
-  if (size < 104) return null;
-  const ih = dv.getUint32(recStart + 8, true);
+  if (c.remaining < 96) throw new RangeError('Truncated EMF LOGFONTW');
+  const ih = c.u32();
   const lfBase = recStart + 12; // ihObject (4) after the 8-byte record header
   const lfHeight = dv.getInt32(lfBase, true);
   // lfWidth(4), lfEscapement(8), lfOrientation(12) — escapement drives rotated
@@ -1832,10 +1832,6 @@ function toPxVector(s: PlayState, vx: number, vy: number): [number, number] {
   const px = (s.wt.m11 * vx + s.wt.m21 * vy) * pageScaleX(s);
   const py = (s.wt.m12 * vx + s.wt.m22 * vy) * pageScaleY(s);
   return [(px * s.W) / s.boundsW, (py * s.H) / s.boundsH];
-}
-
-export function isEmfSymbolText(font: Font, text: string): boolean {
-  return font.charset === 2 && /[\uf000-\uf0ff]/.test(text);
 }
 
 function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): void {
@@ -1923,7 +1919,7 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // What each authored character (code point) draws as: itself, or its
   // conversion below (which may add a variation selector).
   let pieces = Array.from(str);
-  if (font && isEmfSymbolText(font, str)) {
+  if (font?.charset === 2 && /[\uf000-\uf0ff]/.test(str)) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
     // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
     // entries are symbol codes, never ordinary Unicode text under an ANSI
@@ -1955,11 +1951,18 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
         allDrawn = code === null || drawn(code);
       }
       if (!allDrawn) {
-        const converted = convertEmfSymbolPieces(pieces, font.face);
-        if (!converted) {
+        let gap = false;
+        const converted = pieces.map((char) => {
+          const code = symbolCode(char);
+          const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, font.face);
+          if (mapped === undefined) gap = true;
+          return mapped ?? char;
+        });
+        if (gap) {
           unsupportedDrawing(s, 'EMR_EXTTEXTOUTW (unsupported symbol encoding)');
           symbolUnresolved = true;
-        } else { pieces = converted; str = converted.join(''); symbolConverted = true; }
+        }
+        else { pieces = converted; str = converted.join(''); symbolConverted = true; }
       }
     }
   }
@@ -2808,9 +2811,7 @@ function replayRecordStream(
           break;
         }
         case EMR.EXTCREATEFONTINDIRECTW: {
-          const entry = readEmfFont(dv, pos, nSize);
-          if (!entry) throw new RangeError('Truncated EMF LOGFONTW');
-          const [ih, font] = entry;
+          const [ih, font] = readCreateFont(c, dv, pos);
           s.objects.set(ih, font);
           break;
         }

@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { metafilePaintTexts } from '../fonts/metafile-paint-texts.js';
 import { SENTINELS } from '../fonts/route-sentinels.js';
 import { isEmf } from './wmf.js';
 import { playEmf, renderEmfToBitmap } from './emf.js';
@@ -2898,36 +2897,6 @@ describe('playEmf — EMF+ bitmap records', () => {
     expect(result.reported).toEqual([]);
     expect(result.draws[0].rect).toEqual([10, 10, 20, 20]);
     expect(result.draws[0].data).toEqual([255, 255, 255, 128]);
-  });
-
-  it('tracks font selections only inside GetDC during EMF+ playback and separately for dual fallback', () => {
-    const select = (handle: number, face: string, charset: number) => concat(
-      record(EMR.EXTCREATEFONTINDIRECTW, (w) => {
-        w.u32(handle).i32(-12).i32(0).i32(0).i32(0).i32(400);
-        w.raw(0, 0, 0, charset, 0, 0, 0, 0).utf16(face.padEnd(32, '\0'));
-      }),
-      record(EMR.SELECTOBJECT, (w) => w.u32(handle)),
-    );
-    const mt = select(1, 'MT Extra', 2);
-    const ansi = select(2, 'Arial', 0);
-    const getDC = plusRecord(0x4004, 0);
-    const text = record(EMR.EXTTEXTOUTW, (w) => {
-      w.i32(0).i32(0).i32(100).i32(100).u32(1).f32(1).f32(1);
-      w.i32(20).i32(30).u32(1).u32(76).u32(0);
-      w.i32(0).i32(0).i32(0).i32(0).u32(0).utf16('\uf04c').u16(0);
-    });
-    for (const [selected, skipped] of [[mt, ansi], [ansi, mt]] as const) {
-      const records = (dual: boolean) => [
-        comment(header(dual), attributes(), bitmap(), drawImage([0, 0, 2, 1]), getDC),
-        selected, comment(plusRecord(0x401e, 0)), skipped, comment(getDC), text,
-        comment(plusRecord(0x4002, 0)),
-      ];
-      const demand = (dual: boolean) => metafilePaintTexts(concat(emfHeader(), ...records(dual), record(EMR.EOF, () => {})));
-      const painted = run(records(false)).calls.filter((call) => call.op === 'fillText').map((call) => call.args[0]);
-      expect(painted).toEqual([selected === mt ? '⋯' : '\uf04c']);
-      expect(demand(false).includes('⋯')).toBe(selected === mt);
-      expect(demand(true)).toContain('⋯');
-    }
   });
 
   it('keeps the GDI rendering of a dual file whose EMF+ part is not implemented', () => {

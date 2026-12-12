@@ -8,17 +8,17 @@
 // Keep installed symbol glyphs when the face draws the record. Otherwise
 // use the shared text-presentation tables or a published metafile encoding.
 
-import { symbolFontKey, symbolFontTextTable } from './symbol-font.js';
+import { SYMBOL_FONT_KEY_LIST, symbolFontKey, symbolFontTextTable } from './symbol-font.js';
 
 // Space and ellipses from the published encoding of reduced MT Extra.
 // https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra
-const METAFILE_ENCODINGS = new Map<string, Readonly<Record<number, string>>>([
+const PLAYBACK_ENCODINGS = new Map<string, Readonly<Record<number, string>>>([
   ['mt extra', { 0x20: ' ', 0x4b: '…', 0x4c: '⋯', 0x4d: '⋮', 0x4e: '⋰', 0x4f: '⋱' }],
 ]);
 
 function symbolTable(face: string): Readonly<Record<number, string>> | null {
   const key = symbolFontKey(face);
-  return key === undefined ? METAFILE_ENCODINGS.get(face.trim().toLowerCase()) ?? null : symbolFontTextTable(key);
+  return key === undefined ? null : symbolFontTextTable(key);
 }
 
 /** The Unicode character for one symbol-font code (0x00..0xFF) of `face`, or
@@ -26,21 +26,33 @@ function symbolTable(face: string): Readonly<Record<number, string>> | null {
  *  standard Unicode target. Callers keep such codes font-coded (U+F000+code)
  *  in the authored face, as Windows does for a symbol cmap. */
 export function metafileSymbolCodeToUnicode(code: number, face: string): string | undefined {
-  return symbolTable(face)?.[code];
+  const table = symbolTable(face) ?? PLAYBACK_ENCODINGS.get(face.trim().toLowerCase());
+  return table?.[code];
 }
 
-// EMR_EXTTEXTOUTW paints a single record in one face. Keep ordinary
-// Unicode and preserve one piece per authored character for Dx fitting.
-// A single missing symbol rules out this fallback for the entire record.
-export function convertEmfSymbolPieces(pieces: readonly string[], face: string): string[] | null {
+/** Only shared symbol tables contribute to font demand. MT Extra
+ *  conversions paint with a generic family during playback. */
+export const METAFILE_SYMBOL_FACES: readonly string[] = SYMBOL_FONT_KEY_LIST;
+
+/** `text` with every code `face`'s repertoire maps converted, the others
+ *  kept, or null when the face has no repertoire: the most a player converts
+ *  (when the host face draws none of the codes), for font demand. EMF UTF-16
+ *  only remaps private F000..F0FF entries (`privateUseOnly`); WMF remaps its
+ *  byte codes. */
+export function decodeMetafileSymbolText(
+  text: string,
+  face: string,
+  privateUseOnly = false,
+): string | null {
   const table = symbolTable(face);
   if (!table) return null;
-  const converted: string[] = [];
-  for (const char of pieces) {
-    const code = char.charCodeAt(0) - 0xf000;
-    const mapped = code >= 0 && code <= 0xff ? table[code] : char;
-    if (mapped === undefined) return null;
-    converted.push(mapped);
+  let result = '';
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    const target = privateUseOnly && (code < 0xf000 || code > 0xf0ff)
+      ? undefined
+      : table[privateUseOnly ? code - 0xf000 : code];
+    result += target ?? char;
   }
-  return converted;
+  return result;
 }
