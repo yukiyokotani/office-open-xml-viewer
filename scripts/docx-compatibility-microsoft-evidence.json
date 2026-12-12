@@ -130,6 +130,10 @@
         {
           "id": "2.1.556",
           "title": "Part 1 Section 17.18.91, ST_TabJc (Custom Tab Stop Type)"
+        },
+        {
+          "id": "2.1.1347",
+          "title": "Part 1 Section 20.1.10.85, ST_TextWrappingType (Text Wrapping Types)"
         }
       ]
     },

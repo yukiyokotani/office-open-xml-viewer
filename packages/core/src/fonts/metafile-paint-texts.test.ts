@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { metafileDemandScalars, metafilePaintTexts, visitMetafilePaintTexts } from '../internal/metafile-font-demand.js';
 import { emfTextFixture, metafilePaintedTexts, wmfFixture, wmfRecords as r } from '../testing/metafile-paint.js';
 
@@ -85,6 +85,43 @@ describe('metafile text demand covers what the players measure and paint', () =>
     const symbol = emfTextFixture('Symbol', ['\uf061\uf0b6'], { charset: 2 });
     expect(metafilePaintedTexts(symbol)).toContain('α∂');
     expect(missing(symbol)).toEqual([]);
+  });
+
+  it('keeps MT Extra conversion in playback for both EMF and WMF', () => {
+    const emf = emfTextFixture('MT Extra', ['\uf04c'], { charset: 2 });
+    const wmf = wmfFixture([
+      r.setWindowExt(1000, 1000), r.createFont('MT Extra', { charset: 2 }),
+      r.selectObject(0), r.textOut(bytes(0x4c)),
+    ]);
+    for (const picture of [emf, wmf]) {
+      expect(metafilePaintedTexts(picture)).toContain('⋯');
+      const demand = scalarsOf(picture);
+      expect(demand).toContain(0xf04c);
+      expect(demand).not.toContain(0x22ef);
+    }
+  });
+
+  it('stops reading EMF records at the first declined string', () => {
+    const readsUntilStop = (trailing: number) => {
+      const emf = emfTextFixture('Arial', ['first', ...Array(trailing).fill('later')]);
+      const reads = vi.spyOn(DataView.prototype, 'getUint32');
+      const visited: string[] = [];
+      try {
+        visitMetafilePaintTexts(emf, (text) => { visited.push(text); return false; });
+        return { visited, reads: reads.mock.calls.length };
+      } finally {
+        reads.mockRestore();
+      }
+    };
+    const first = readsUntilStop(0);
+    expect(first.visited).toEqual(['first']);
+    expect(readsUntilStop(100)).toEqual(first);
+  });
+
+  it('excludes sentinel-only text from ANSI EMF font demand', () => {
+    const demand = scalarsOf(emfTextFixture('Arial', ['\uf001'], { charset: 0 }));
+    expect(demand).toContain(0xf001);
+    expect(demand).not.toContain(0x0041);
   });
 
   it('streams record by record and stops when the visitor does', () => {

@@ -20,6 +20,8 @@ export type ShapeAcquisitionTestState =
   & {
     layoutSettings?: Pick<DocumentLayoutSettings, 'mathDefJc' | 'normalStyleFontSizePt'>;
     sectionLayout?: Pick<SectionLayoutContext, 'grid'>;
+    /** The anchor's parent container (ShapeTextBoxAcquisitionOptions). */
+    parentContainer?: Readonly<{ widthPt: number; heightPt: number }>;
   };
 
 function servicesFor(
@@ -124,6 +126,7 @@ export function acquireShapeTextBoxForTest(
       verticalGlyphMeasurement: verticalGlyphMeasurementServiceOf(services),
     },
     input: textBoxAcquisitionInput(shape, source),
+    ...(state?.parentContainer ? { parentContainer: state.parentContainer } : {}),
   });
 }
 
@@ -138,11 +141,11 @@ export function acquireAndPaintShapeTextBox(
   fontFamilyClasses: Record<string, string> = {},
   images: Map<string, DecodedImage> = new Map(),
   state?: ShapeAcquisitionTestState,
-): void {
+): TextBoxLayout | undefined {
   const layout = acquireShapeTextBoxForTest(
     shape, x, y, w, h, ctx, scale, fontFamilyClasses, state,
   );
-  if (!layout) return;
+  if (!layout) return undefined;
   const viewportContext = scale === 1 ? ctx : new Proxy(ctx, {
     get(target, property) {
       if (property === 'fillText') return (text: string, px: number, py: number) =>
@@ -200,4 +203,5 @@ export function acquireAndPaintShapeTextBox(
       },
     },
   });
+  return layout;
 }

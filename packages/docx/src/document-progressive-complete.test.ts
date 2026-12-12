@@ -1,6 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OoxmlResourceUsageSnapshot, WorkerLike } from '@silurus/ooxml-core';
-import { DocxDocument, docxViewerLoadSignal, type DocxViewerLoadControl, type LoadOptions } from './document.js';
+import {
+  DocxDocument,
+  docxViewerLoadSignal,
+  suspendDocxBackgroundLayout,
+  type DocxViewerLoadControl,
+  type LoadOptions,
+} from './document.js';
 import { activeDocxLayoutViewOf } from './document-layout-view.js';
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
@@ -138,6 +144,53 @@ describe('main-mode progressive load: onLayoutComplete contract', () => {
     expect(completions).toEqual([undefined]);
     expect(doc.layoutComplete).toBe(true);
     doc.destroy();
+  }, 300_000);
+});
+
+// #2544: a viewer holds the outgoing document's background layout while its
+// replacement loads. The hold must reach the real progressive drain.
+describe('main-mode progressive background layout hold', () => {
+  const macrotask = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
+  it('publishes nothing while held and completes once released', async () => {
+    installMainModeParse(30);
+    installDeterministicPaginationHost();
+    const completions: unknown[] = [];
+    let progress = 0;
+    const doc = await DocxDocument.load(new ArrayBuffer(0), {
+      progressiveLayout: true,
+      onLayoutProgress: () => { progress++; },
+      onLayoutComplete: (error) => completions.push(error),
+    });
+    const release = suspendDocxBackgroundLayout(doc);
+    const heldAt = progress;
+    for (let i = 0; i < 5; i++) await macrotask();
+    expect(progress).toBe(heldAt);
+    expect(doc.layoutComplete).toBe(false);
+    expect(completions).toEqual([]);
+
+    release();
+    await doc.waitUntilLayoutComplete();
+    expect(progress).toBeGreaterThan(heldAt);
+    expect(completions).toEqual([undefined]);
+    doc.destroy();
+  }, 300_000);
+
+  it('settles quietly when a held document is destroyed by a committed replacement', async () => {
+    installMainModeParse(30);
+    installDeterministicPaginationHost();
+    const completions: unknown[] = [];
+    const doc = await DocxDocument.load(new ArrayBuffer(0), {
+      progressiveLayout: true,
+      onLayoutComplete: (error) => completions.push(error),
+    });
+    const release = suspendDocxBackgroundLayout(doc);
+    await macrotask();
+    doc.destroy();
+    // Does not hang on the hold, and an abort is not a layout failure.
+    await doc.waitUntilLayoutComplete();
+    release();
+    expect(completions).toEqual([]);
   }, 300_000);
 });
 
