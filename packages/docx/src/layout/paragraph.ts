@@ -216,7 +216,7 @@ export {
   prepareBodyFrameMetadata,
 } from './frame.js';
 export type { BodyFrameGroup } from './frame.js';
-import type { ParagraphAcquisitionInput, ParagraphImageRun, ParagraphLayoutSource } from './text.js';
+import type { ParagraphAcquisitionInput, ParagraphImageRun, ParagraphLayoutSource, ParagraphShapeRun } from './text.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { uprightDrawingMovePt, type UprightBlockPageIndex } from './upright-block-index.js';
 import { drawingMLCollisionEntriesVersion } from './drawingml-collision-registry.js';
@@ -407,6 +407,8 @@ export interface MeasuredUnavailableResourcePlanSegment {
   /** WORD_CELL_CONTENT_CLIP: as the VML picture it stands for. */
   readonly escapesCellClip?: true;
   readonly drawingId: string;
+  /** The run whose placeholder drawing this line owns. */
+  readonly sourceRunIndex: number;
 }
 
 export interface MeasuredInlineDrawingPlanSegment {
@@ -418,7 +420,12 @@ export interface MeasuredInlineDrawingPlanSegment {
   readonly topOffsetPt: number;
   /** Relative paint offset from the pen position; the advance is unchanged. */
   readonly leftOffsetPt?: number;
+  /** WORD_VML_HORIZONTAL_RULE_LINE: a horizontal rule overflows its table
+   * cell, painted outside the cell content clip. */
+  readonly escapesCellClip?: true;
   readonly drawingId: string;
+  /** The run whose shape drawing this line owns. */
+  readonly sourceRunIndex: number;
 }
 
 export interface MeasuredAnchorHostPlanSegment {
@@ -2112,6 +2119,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         kind: 'drawing',
         range: segment.range,
         drawingId: segment.drawingId,
+        sourceRunIndex: segment.sourceRunIndex,
         bounds: {
           xPt: xPt + (segment.leftOffsetPt ?? 0),
           yPt: line.baselinePt + segment.topOffsetPt,
@@ -2122,8 +2130,7 @@ export function planLine(input: PlanLineInput): LineLayout {
           topPt: line.topPt - (line.baselinePt + segment.topOffsetPt),
           bottomPt: line.topPt + line.advancePt - (line.baselinePt + segment.topOffsetPt),
         } } : {}),
-        ...(segment.kind === 'unavailable-resource' && segment.escapesCellClip
-          ? { escapesCellClip: true as const } : {}),
+        ...(segment.escapesCellClip ? { escapesCellClip: true as const } : {}),
         advancePt: segment.measuredWidthPt,
       });
     } else if (segment.kind === 'anchor-host') {
@@ -4664,10 +4671,15 @@ function planMeasuredLines(
         const [objectWidthPt, objectHeightPt] = image.objectSizePt ?? [image.widthPt, image.heightPt];
         if (image.inlineShape) {
           const leftOffsetPt = (image.inlineOffsetXPt ?? 0) + effectLeftPt;
+          // Only a cell paragraph (a nested source path) has a cell clip to escape.
+          const ruleEscapesCellClip = source.path.length > 1
+            && (sourceRun as Partial<ParagraphShapeRun> | undefined)?.horizontalRule !== undefined;
           segments.push({
             kind: 'inline-drawing',
             range: { start: segmentOffset, end: segmentOffset + occurrenceLength },
+            ...(ruleEscapesCellClip ? { escapesCellClip: true as const } : {}),
             drawingId: `${paragraphId}:drawing:${runIndex ?? 0}`,
+            sourceRunIndex: runIndex ?? 0,
             measuredWidthPt: image.measuredWidth,
             widthPt: objectWidthPt,
             heightPt: objectHeightPt,
@@ -4720,6 +4732,7 @@ function planMeasuredLines(
             ...(escapesCellClip ? { escapesCellClip: true as const } : {}),
             ...(effectLeftPt ? { leftOffsetPt: effectLeftPt } : {}),
             drawingId: unavailableDrawingId(source, runIndex ?? 0),
+            sourceRunIndex: runIndex ?? 0,
           });
           sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
           continue;
@@ -5110,6 +5123,26 @@ function resolvedShapeLayoutRect(
   };
 }
 
+/** The 3-D shading of a VML horizontal rule (Part 4 §19.1.2, `o:hrnoshade`
+ * false), WORD_VML_HORIZONTAL_RULE_SHADING: after the fill, a 0.24pt groove
+ * inside the edges, top and left #A0A0A0, bottom and right #E3E3E3, painted
+ * so that the top-right corner is dark and the bottom-left light. */
+function horizontalRuleShading(rect: LayoutRect): DrawingPaintCommand[] {
+  const shadow = '#a0a0a0';
+  const light = '#e3e3e3';
+  const acrossX = Math.min(HORIZONTAL_RULE_GROOVE_PT, rect.widthPt);
+  const acrossY = Math.min(HORIZONTAL_RULE_GROOVE_PT, rect.heightPt);
+  return [
+    { kind: 'fill-rect', fill: light, rect: { ...rect, xPt: rect.xPt + rect.widthPt - acrossX, widthPt: acrossX } },
+    { kind: 'fill-rect', fill: shadow, rect: { ...rect, widthPt: acrossX } },
+    { kind: 'fill-rect', fill: shadow, rect: { ...rect, heightPt: acrossY } },
+    { kind: 'fill-rect', fill: light, rect: { ...rect, yPt: rect.yPt + rect.heightPt - acrossY, heightPt: acrossY } },
+  ];
+}
+
+/** WORD_VML_HORIZONTAL_RULE_SHADING groove thickness, in points. */
+const HORIZONTAL_RULE_GROOVE_PT = 0.24;
+
 function drawingForShape(
   shape: Extract<ParagraphAcquisitionInput['runs'][number], { type: 'shape' }>,
   rect: LayoutRect,
@@ -5131,7 +5164,10 @@ function drawingForShape(
     shape.vmlStrokeFill ? vmlStrokeResourceKey(source, shape.vmlStrokeFill.imagePath) : undefined,
     vmlEdgeResourceKey(source),
   );
-  const commands = [...(plan.status === 'planned' ? plan.before ?? [] : []), plan.command];
+  const commands = [
+    ...(plan.status === 'planned' ? plan.before ?? [] : []), plan.command,
+    ...(shape.horizontalRule && !shape.horizontalRule.noShade ? horizontalRuleShading(rect) : []),
+  ];
   const diagnostics = shapePlanDiagnostics(plan, source);
   return {
     kind: 'drawing', id: `${options.id}:drawing:${runIndex}`, source,
@@ -7690,6 +7726,10 @@ function ownAnchorFramesKey(
  */
 const NO_ANCHOR_COLLISIONS: readonly DrawingMLCollisionEntryPt[] = Object.freeze([]);
 
+function percentageHorizontalRuleRun(run: ParagraphAcquisitionInput['runs'][number]): boolean {
+  return run.type === 'shape' && ((run as Partial<ParagraphShapeRun>).horizontalRule?.widthFraction ?? null) !== null;
+}
+
 function paragraphAcquisitionKey(
   cache: ParagraphAcquisitionRuntimeCache,
   paragraph: ParagraphAcquisitionInput,
@@ -7817,6 +7857,11 @@ function paragraphAcquisitionKey(
         : null,
       context.mathDefJc ?? null,
       ...(lineOnly ? [context.characterGrid.pitchPt] : []),
+      // A percentage horizontal rule takes its length from the page width
+      // without margins (WORD_VML_HORIZONTAL_RULE_PERCENT), which reusable
+      // lines (keyed without the anchor frames) would otherwise not see.
+      paragraph.runs.some(percentageHorizontalRuleRun)
+        ? ['hr-reference', options.anchorFrames?.margin?.widthPt ?? null] : null,
     ],
     measurementIdentities,
     [
@@ -8304,6 +8349,7 @@ export function acquireParagraphResult(
     {
       ...options.environment,
       paragraphMarkShapeInput: paragraph.paragraphMarkShapeInput,
+      ...(options.anchorFrames?.margin ? { horizontalRuleReferenceWidthPt: options.anchorFrames.margin.widthPt } : {}),
       ...(numberingPlan?.lineBox && numberingPlan.markerText ? {
         firstLineNumberingMarkerBox: numberingPlan.lineBox,
       } : {}),
@@ -8809,6 +8855,19 @@ export function acquireRetainedFrameGroup(
 }
 
 /** Projects an already-acquired line partition without measuring a second time. */
+type InlineDrawingPlacement = Extract<ParagraphPlacement, { kind: 'drawing' }> & { readonly sourceRunIndex: number };
+
+let inlineDrawingOwnershipProbe: ((visit: 'line' | 'placement' | 'owned') => void) | undefined;
+
+/** Internal module test seam; it is intentionally not re-exported by the
+ * package root. Observes the lines, placements and owned inline drawings a
+ * paragraph fragment visits to acquire its inline drawings. */
+export function __test_observeInlineDrawingOwnership(
+  probe: ((visit: 'line' | 'placement' | 'owned') => void) | undefined,
+): void {
+  inlineDrawingOwnershipProbe = probe;
+}
+
 export function paragraphLayoutFromMeasurement(
   paragraph: ParagraphAcquisitionInput, options: ParagraphAcquisitionOptions,
   measured: MeasuredParagraph,
@@ -8972,14 +9031,41 @@ function projectAcquiredParagraph(
       lines = [{ ...lines[0], placements: [...markerPlacements, ...lines[0].placements] }, ...lines.slice(1)];
     }
   }
+  // Inline drawings are line content: a line's drawing placements name the
+  // runs whose drawings it owns (DrawingPlacement.sourceRunIndex), recorded
+  // when the line was laid out. A fragment acquires exactly the drawings of
+  // the lines it keeps. A continuation is measured to the paragraph end but
+  // keeps only the lines that start above its page bottom (the next page
+  // acquires the rest again), so it stops at its first line below it; the
+  // fragment that starts the paragraph keeps every line it measured. The
+  // owned placements, ordered by run, are consumed in step with the run walk
+  // below, so drawings keep source order without any search.
+  const ownedInlineDrawings: InlineDrawingPlacement[] = [];
+  for (const line of lines) {
+    if (options.continuesFromPrevious && line.bounds.yPt >= options.placement.maximumYPt) break;
+    inlineDrawingOwnershipProbe?.('line');
+    for (const placement of line.placements) {
+      inlineDrawingOwnershipProbe?.('placement');
+      if (placement.kind === 'drawing' && placement.sourceRunIndex !== undefined) {
+        ownedInlineDrawings.push(placement as InlineDrawingPlacement);
+      }
+    }
+  }
+  ownedInlineDrawings.sort((left, right) => left.sourceRunIndex - right.sourceRunIndex);
+  let nextOwnedInlineDrawing = 0;
   paragraph.runs.forEach((run, runIndex) => {
     const source = runSource(options.source, runIndex);
+    let ownedPlacement: InlineDrawingPlacement | undefined;
+    while (ownedInlineDrawings[nextOwnedInlineDrawing]?.sourceRunIndex !== undefined
+      && ownedInlineDrawings[nextOwnedInlineDrawing]!.sourceRunIndex <= runIndex) {
+      const owned = ownedInlineDrawings[nextOwnedInlineDrawing++]!;
+      inlineDrawingOwnershipProbe?.('owned');
+      if (owned.sourceRunIndex === runIndex) ownedPlacement ??= owned;
+    }
     if (run.type === 'unavailableDrawing' && run.anchorAcquisitionInput === undefined) {
       const drawingId = unavailableDrawingId(options.source, runIndex);
-      const placement = lines
-        .flatMap((line) => line.placements)
-        .find((candidate) => candidate.kind === 'drawing' && candidate.drawingId === drawingId);
-      if (placement?.kind === 'drawing') {
+      const placement = ownedPlacement;
+      if (placement) {
         // A line-clipped placeholder shows only the part of its box inside
         // the line, as the clipped picture does.
         const clip = placement.lineClip;
@@ -9040,17 +9126,18 @@ function projectAcquiredParagraph(
         }, ...lines.slice(1)];
       }
     }
-    if (run.type === 'shape' && !run.anchorAcquisitionInput && !options.continuesFromPrevious) {
+    // An inline shape belongs to the fragment whose kept line owns it; a
+    // shape that is not inline stays with the fragment that starts the
+    // paragraph.
+    if (run.type === 'shape' && run.inline === true && !run.anchorAcquisitionInput
+      && !options.continuesFromPrevious && !ownedPlacement) {
+      throw new Error(`Inline shape ${options.id}:drawing:${runIndex} has no retained line placement`);
+    }
+    if (run.type === 'shape' && !run.anchorAcquisitionInput
+      && (run.inline === true ? ownedPlacement !== undefined : !options.continuesFromPrevious)) {
       // Resolve the point-space box once. Shape panel paint, retained textbox
       // flow, and the line's drawing placement must own identical geometry.
-      const drawingId = `${options.id}:drawing:${runIndex}`;
-      const inlinePlacement = run.inline === true
-        ? lines.flatMap((line) => line.placements).find((placement) =>
-            placement.kind === 'drawing' && placement.drawingId === drawingId)
-        : undefined;
-      if (run.inline === true && !inlinePlacement) {
-        throw new Error(`Inline shape ${drawingId} has no retained line placement`);
-      }
+      const inlinePlacement = run.inline === true ? ownedPlacement : undefined;
       const authoredShapeRect = inlinePlacement?.bounds ?? resolvedShapeLayoutRect(run, options);
       const textBoxId = `${options.id}:textbox:${runIndex}`;
       // The box rides this paragraph's flow, so its story's page frames

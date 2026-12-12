@@ -831,6 +831,14 @@
     "source": "19d894cfa309dbc69b55b31f00f233642d812671dce421ef87dc1836d10736f5",
     "pdf": "32bf6750af2dafdacb5728da6b024b7d08ecda84fd443e78a162e5d925074b2d"
   },
+  "docx-108-horizontal-rules.mac.pdf": {
+    "source": "c0a6cc68d6aaf46595e563d2ba185c82f2c9a219415a3cc1b5a51880ff76f5b9",
+    "pdf": "a51abc04d926b23e646e3631e112419b1104f3a11be7d18879ddc47ad3eeac97"
+  },
+  "docx-108-horizontal-rules.win.pdf": {
+    "source": "c0a6cc68d6aaf46595e563d2ba185c82f2c9a219415a3cc1b5a51880ff76f5b9",
+    "pdf": "141bcfcb7feb4516eac1fe3b098894073b4d89a3c7defc1af8b2f8b6e80fd4a7"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"

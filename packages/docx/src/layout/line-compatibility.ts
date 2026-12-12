@@ -42,6 +42,27 @@ export const WORD_EACH_PAGE_NOTE_NUMBERING = defineCompatibilityRule({
   description: 'ECMA-376 §17.11.19 restarts eachPage numbering at numStart on every page without saying how pages shared by sections, numStart and continuous neighbours combine. Word numbers a footnote of an eachPage section by its place among the eachPage footnotes on its page (1, 2, …) in the section format: numStart is not used (numStart 0 with upperLetter gives A, B; numStart 5 gives 1, 2), and two eachPage sections sharing a page count on across the section break (1, 2, 3). A running count advances for every automatic footnote and numbers the footnotes of continuous sections, so a continuous section after an eachPage one goes on with the count of all earlier footnotes (1, 2 | 1, 4, 5 | 6), and an eachPage section after a continuous one on a shared page starts at 1 (1, 2 | 3, 1, 2 | 1). eachSect restarts the count at its section start. Continued notes and custom marks take no place. Evidence: Windows Word 16.0.20625 PDF exports, 10 controls (two references per page over three pages, numStart 0 with upperLetter, a note continued onto the next page, references moved to the next page by their notes, a custom mark, eachPage/eachPage, eachPage/continuous, continuous/eachPage and numStart 5/1 sections sharing a page, eachSect sharing a page).',
 });
 
+export const WORD_VML_HORIZONTAL_RULE_PERCENT = defineCompatibilityRule({
+  id: 'word-vml-horizontal-rule-percent',
+  evidence: {
+    kind: 'microsoft-note',
+    reference: '[MS-OI29500] §2.1.1790',
+  },
+  description: 'ECMA-376 Part 4 §19.1.2 does not say how to read o:hrpct on a horizontal rule (o:hr). Office reads it as tenths of a percent of the page width without margins, in the range 0 to 1000, with 1000 when it is omitted, and an explicit 0 means the length is not a percentage, so the shape\'s own width applies ([MS-OI29500] §2.1.1790 notes ss, tt, uu and fff). How the paragraph indents and a table cell change that reference is WORD_VML_HORIZONTAL_RULE_LINE.',
+});
+
+export const WORD_VML_HORIZONTAL_RULE_LINE = defineCompatibilityRule({
+  id: 'word-vml-horizontal-rule-line',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2579-horizontal-rule-controls',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'A VML horizontal rule (Part 4 §19.1.2 o:hr) on an inline pict shape stands on a line of its own: text before and after it in the same paragraph moves to separate lines. Its percentage length (WORD_VML_HORIZONTAL_RULE_PERCENT) is taken of the page width without margins less the paragraph\'s left and right indents, also inside a table cell, which a longer rule overflows: it is painted outside the cell content clip. o:hralign (ST_HrAlign §19.2.3.16, default left) places the rule in a box as wide as the paragraph between its indents that starts where its line starts: the first-line indent moves the box and does not narrow it, and w:jc does not move the rule. Evidence: Windows PDF export of synthetic controls on A4 with 72pt margins (451.3pt text width): a 50% centred rule between two words gives three lines and x=184.8, w=225.6; firstLine 36pt, 50% right gives x=333.7, w=225.6 (36pt past the margin); left 72pt hanging 36pt, 50% right gives x=297.7, w=189.6; text, a 50% centred rule and text under that hanging indent give three lines with the rule centred in 144..523.3pt; left and right 72pt with 100% give x=144, w=307.3; jc=left with hralign=center is centred and jc=right with hralign=left starts at 72pt; in a 200pt cell 100% is 451.3pt from the cell start and 25% right is 112.8pt ending at the cell edge; in a 100pt cell 50% is 225.6pt. The height of a rule-only line between text lines (about 8.2pt for a 3pt rule) is not covered.',
+});
+
 export const WORD_NOTE_NUMBER_FORMAT_DEFAULTS = defineCompatibilityRule({
   id: 'word-note-number-format-defaults',
   evidence: {
