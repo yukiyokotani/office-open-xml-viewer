@@ -86,7 +86,11 @@ export function symbolRealm(
       textBaseline: 'alphabetic',
       measureText: (text: string) => {
         if (record) measures.push({ text, font, x: 0, y: 0 });
-        return metric(text);
+        const metrics = metric(text);
+        // Under a `top` baseline the ink hangs below the origin.
+        return target.textBaseline !== 'top' ? metrics : { ...metrics,
+          actualBoundingBoxAscent: metrics.actualBoundingBoxAscent - metrics.fontBoundingBoxAscent,
+          actualBoundingBoxDescent: metrics.actualBoundingBoxDescent + metrics.fontBoundingBoxAscent };
       },
       fillText: (text: string, x: number, y: number) => {
         if (record) fills.push({ text, font, x, y });

@@ -178,7 +178,7 @@ export interface GeneralSectionAffixes {
  * fill (`*x`, nothing) pairs, a currency bracket's symbol and plain
  * punctuation are literal; other brackets are metadata.
  */
-export function generalSectionAffixes(body: string): GeneralSectionAffixes | null {
+export function generalSectionAffixes(body: string, context?: 'cell'): GeneralSectionAffixes | null {
   let prefix = '';
   let suffix = '';
   let seen = false;
@@ -211,6 +211,11 @@ export function generalSectionAffixes(body: string): GeneralSectionAffixes | nul
       if (seen) return null;
       seen = true;
       i += 7;
+      // §18.8.30 scales digit placeholders only, and MS-OI29500 §2.1.712
+      // permits trailing separators in NFNumber, not NFGeneral. A cell
+      // recovers such a section as General, its value and literals intact
+      // (issue #2592); chart labels keep the strict grammar.
+      if (context === 'cell') while (body[i] === ',') i++;
     } else if (ch === '%') {
       percent = true;
       add(ch);
