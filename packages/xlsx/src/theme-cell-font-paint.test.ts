@@ -18,7 +18,8 @@ function renderCells(
   const styles: Styles = { fonts, fills: [], borders: [], numFmts: [], dxfs: [],
     cellXfs: cells.map((cell, fontId) => ({ fontId, fillId: 0, borderId: 0, numFmtId: 0,
       alignH: null, alignV: null, wrapText: false, ...cell.xf })) };
-  const worksheet = { name: 'Fonts', defaultColWidth: 20, defaultRowHeight: 30,
+  // Rows of a set height, with room for two lines and for rotated text.
+  const worksheet = { name: 'Fonts', defaultColWidth: 20, defaultRowHeight: 30, defaultRowHeightCustom: true,
     colWidths: {}, rowHeights: {}, mergeCells: [], freezeRows: 0, freezeCols: 0,
     themeJapaneseMajorFont: 'Yu Gothic Light', themeJapaneseMinorFont: 'Yu Mincho',
     conditionalFormats: [], images: [], charts: [], ...theme,

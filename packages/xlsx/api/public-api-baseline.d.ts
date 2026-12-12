@@ -197,6 +197,7 @@ export type CellValue = {
     runs?: Run[];
     phoneticRuns?: PhoneticRun[];
     phoneticPr?: PhoneticProperties;
+    explicitBreaks?: boolean;
 } | {
     type: 'number';
     number: number;
@@ -2476,7 +2477,6 @@ export interface Worksheet {
     name: string;
     isChartSheet?: boolean;
     isDialogSheet?: boolean;
-    paragraphBreaks?: boolean;
     rows: Row[];
     colWidths: Record<number, number>;
     colWidthRanges?: Array<{

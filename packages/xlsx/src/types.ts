@@ -115,11 +115,6 @@ export interface Worksheet {
   /** `true` for a legacy `xl/dialogsheets/*.xml` part. Dialog sheets define
    *  custom dialog forms rather than a worksheet cell grid. */
   isDialogSheet?: boolean;
-  /** A line feed in a cell value is a paragraph boundary, which starts a line
-   *  whatever the cell's `wrapText` (the cells of an OpenDocument table hold
-   *  paragraphs). Absent for SpreadsheetML, where a line feed breaks a line
-   *  only under `wrapText`. */
-  paragraphBreaks?: boolean;
   rows: Row[];
   colWidths: Record<number, number>;
   /** Compact `<col min max width>` declarations in document order. The parser
@@ -1070,6 +1065,12 @@ export type CellValue =
        *  alignment) for the furigana above. Absent when the `<si>` had no
        *  `<phoneticPr>`. */
       phoneticPr?: PhoneticProperties;
+      /** The line feeds of `text` are the boundaries of the cell's display
+       *  content (the paragraphs and line breaks of an OpenDocument cell),
+       *  which start a line whatever the cell's `wrapText`. Absent for a
+       *  SpreadsheetML string, whose line feeds break a line only under
+       *  `wrapText` (ECMA-376 §18.8.1). */
+      explicitBreaks?: boolean;
     }
   | { type: 'number'; number: number }
   | { type: 'bool'; bool: boolean }

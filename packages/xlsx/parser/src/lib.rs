@@ -1164,6 +1164,7 @@ mod retained_model_limit_tests {
                     runs: None,
                     phonetic_runs: Vec::new(),
                     phonetic_pr: None,
+                    explicit_breaks: false,
                 },
                 None,
             )],
@@ -1183,6 +1184,7 @@ mod retained_model_limit_tests {
                     runs: None,
                     phonetic_runs: Vec::new(),
                     phonetic_pr: None,
+                    explicit_breaks: false,
                 },
                 None,
             )],
@@ -2850,7 +2852,6 @@ fn parse_projected_worksheet(
         name: name.to_string(),
         is_chart_sheet: false,
         is_dialog_sheet: false,
-        paragraph_breaks: false,
         rows,
         col_widths,
         col_width_ranges,
@@ -3896,6 +3897,7 @@ fn parse_row_cells(
                         runs: ss.runs,
                         phonetic_runs: ss.phonetic_runs,
                         phonetic_pr: ss.phonetic_pr,
+                        explicit_breaks: false,
                     }
                 }
                 None => CellValue::Empty,
@@ -3918,6 +3920,7 @@ fn parse_row_cells(
                     runs: None,
                     phonetic_runs: Vec::new(),
                     phonetic_pr: None,
+                    explicit_breaks: false,
                 },
                 "b" => CellValue::Bool {
                     bool: v_text == "1" || v_text == "true",
@@ -3932,6 +3935,7 @@ fn parse_row_cells(
                             runs: None,
                             phonetic_runs: Vec::new(),
                             phonetic_pr: None,
+                            explicit_breaks: false,
                         }
                     }
                 }

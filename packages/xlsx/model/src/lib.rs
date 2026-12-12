@@ -117,13 +117,6 @@ pub struct Worksheet {
     /// to interpret the part as a worksheet.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub is_dialog_sheet: bool,
-    /// A line feed in a cell value is a paragraph boundary, which starts a
-    /// line whatever the cell's `wrap_text`: the cells of an OpenDocument
-    /// table hold `text:p` paragraphs and `text:line-break` elements (ODF 1.3
-    /// Part 3 §9.1.4, §6.1.5). `false` for SpreadsheetML, where a line feed
-    /// breaks a line only under `wrapText` (§18.8.1).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub paragraph_breaks: bool,
     pub rows: Vec<Row>,
     /// Serialized as `BTreeMap`s so JSON key order is deterministic (columns /
     /// rows in ascending index order), making the parser output byte-stable for
@@ -305,7 +298,6 @@ impl Worksheet {
             name: name.to_string(),
             is_chart_sheet: false,
             is_dialog_sheet: false,
-            paragraph_breaks: false,
             rows: Vec::new(),
             col_widths: BTreeMap::new(),
             col_width_ranges: Vec::new(),
@@ -1934,6 +1926,14 @@ pub enum CellValue {
         /// ECMA-376 §18.4.3 phonetic display properties for the furigana above.
         #[serde(skip_serializing_if = "Option::is_none")]
         phonetic_pr: Option<PhoneticProperties>,
+        /// The line feeds of `text` are the boundaries of the cell's display
+        /// content: the `text:p` paragraphs and `text:line-break` elements
+        /// of an OpenDocument cell (ODF 1.3 Part 3 §9.1.4, §6.1.5), which
+        /// start a line whatever the cell's `wrap_text`. `false` for a
+        /// SpreadsheetML string, whose line feeds break a line only under
+        /// `wrapText` (§18.8.1).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        explicit_breaks: bool,
     },
     Number {
         number: f64,

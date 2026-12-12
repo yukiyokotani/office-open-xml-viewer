@@ -1544,12 +1544,13 @@ function resolveXf(styles: Styles, styleIndex: number): { font: CellFont; fill: 
 
 /**
  * Whether a cell value is laid out in lines: under Wrap Text (§18.8.1), which
- * is what lets a SpreadsheetML value break at all, or at its line feeds in a
- * sheet where those are paragraph boundaries (Worksheet.paragraphBreaks).
- * Every other value is one line ({@link unwrappedLineText}).
+ * is what lets a SpreadsheetML value break at all, or as a text whose line
+ * feeds are the boundaries of its content (`explicitBreaks`: the paragraphs
+ * and line breaks of an OpenDocument cell). Every other value is one line
+ * ({@link unwrappedLineText}).
  */
-function cellBreaksLines(worksheet: Worksheet, xf: CellXf, text: string): boolean {
-  return xf.wrapText || (worksheet.paragraphBreaks === true && text.includes('\n'));
+function cellBreaksLines(cell: Cell, xf: CellXf): boolean {
+  return xf.wrapText || (cell.value.type === 'text' && cell.value.explicitBreaks === true);
 }
 
 /**
@@ -1583,6 +1584,9 @@ function wrapTextLines(
   ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
   measureWidth?: (value: string) => number,
 ): string[] {
+  // No width to break at: the lines are those the line feeds make. Fitting
+  // them to an unbounded width would measure every prefix of every line.
+  if (maxWidth === Infinity) return text.split('\n');
   const lines: string[] = [];
   for (const paragraph of text.split('\n')) {
     lines.push(...wrapParagraphLines(ctx, paragraph, maxWidth, measureWidth));
@@ -1650,14 +1654,51 @@ export interface RichCellGeom {
   /** The value breaks only at its line feeds, never at the cell width (see
    *  {@link breaksAtLineFeedsOnly}). */
   lineFeedsOnly?: boolean;
+  /** {@link lineRoomScale} of the sheet. */
+  lineRoomScale?: number;
+}
+
+/**
+ * The room a line takes in a row, as a multiple of its line box: the sheet's
+ * automatic default row height (§18.3.1.81 `defaultRowHeight`) is the height
+ * Excel gives one line of the Normal font, so lines are counted in that
+ * unit. `undefined` when the default height was set by hand and measures no
+ * font: a line then takes its box and the cell's bottom inset.
+ */
+function lineRoomScale(worksheet: Worksheet): number | undefined {
+  if (worksheet.defaultRowHeightCustom === true) return undefined;
+  const lineBox = vMetricPx(worksheet.normalFontSize ?? worksheet.defaultFontSize ?? DEFAULT_FONT_SIZE, 1, 1.2);
+  const scale = rowHeightToPx(worksheet.defaultRowHeight) / lineBox;
+  return Number.isFinite(scale) && scale >= 1 ? scale : undefined;
+}
+
+/**
+ * How many of a block's lines a cell lays out. Excel adds a line for as long
+ * as the lines before it leave room in the row, the first of them always,
+ * and aligns those lines as a block; it does not lay out what follows. So a
+ * block taller than its row keeps its first lines, the last of them cut by
+ * the row. Control workbooks (issue #2592), bottom aligned unless said:
+ * the two lines of `"USD"<LF>0` under Wrap Text show `USD` in a row of one
+ * line and `12345` in a row a pixel taller; five lines of wrapped text in a
+ * row of three show the second to the fourth, and the first three when top
+ * aligned.
+ */
+function laidOutLineCount(lineHeights: readonly number[], geom: RichCellGeom, cs: number): number {
+  let taken = 0;
+  for (let i = 0; i < lineHeights.length; i++) {
+    // Half a pixel of tolerance: the room of a line is a rounded metric.
+    if (i > 0 && taken > geom.cellH - 0.5 * cs) return i;
+    taken += geom.lineRoomScale ? lineHeights[i] * geom.lineRoomScale : lineHeights[i] + geom.paddingY;
+  }
+  return lineHeights.length;
 }
 
 /**
  * Whether a value that breaks lines ({@link cellBreaksLines}) does so only at
  * its line feeds. A number does not wrap: Excel shows `00" "000`, a long date
  * and `"Total amount: "0` on one line with Wrap Text on, and the two lines of
- * `"USD"<LF>0` (control workbooks, issue #2592). Paragraph boundaries without
- * Wrap Text (Worksheet.paragraphBreaks) are the other case.
+ * `"USD"<LF>0` (control workbooks, issue #2592). A text of explicit breaks
+ * without Wrap Text is the other case.
  */
 function breaksAtLineFeedsOnly(cell: Cell, xf: CellXf): boolean {
   return cell.value.type === 'number' || !xf.wrapText;
@@ -1936,7 +1977,9 @@ export function drawWrappedPlainText(
   // may clip lines when a substitute is wider, as it would with any wider
   // installed face; narrowing glyphs to an unrelated font's advances makes
   // the substitute itself look distorted and can conceal overflow.
-  const lines = wrapTextLines(ctx, text, wrapWidth(geom));
+  const wrapped = wrapTextLines(ctx, text, wrapWidth(geom));
+  const lineH = vMetricPx(font.size, cs, 1.2);
+  const lines = wrapped.slice(0, laidOutLineCount(wrapped.map(() => lineH), geom, cs));
   if (lines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     ctx.textBaseline = baseline;
@@ -1944,7 +1987,6 @@ export function drawWrappedPlainText(
     return;
   }
 
-  const lineH = vMetricPx(font.size, cs, 1.2);
   const totalTextH = lines.length * lineH;
   let startY: number;
   if (alignV === 'top') startY = cy + paddingY;
@@ -1984,9 +2026,11 @@ export function drawWrappedRichText(
   cjkFallback?: CjkLang,
 ): void {
   const { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY } = geom;
-  const rLines = layoutRichTextLines(ctx, runs, baseFont, cs, wrapWidth(geom), cjkFallback);
-  // layoutRichTextLines preserves leading, trailing, and consecutive hard-break
-  // regions, so exactly one produced line also proves there was no hard break.
+  const laidOut = layoutRichTextLines(ctx, runs, baseFont, cs, wrapWidth(geom), cjkFallback);
+  const rLines = laidOut.slice(0, laidOutLineCount(laidOut.map((l) => vMetricPx(l.maxFontSize, cs, 1.2)), geom, cs));
+  // One line is placed as any single line is: a value that did not break
+  // (layoutRichTextLines keeps every hard-break region as a line), or the
+  // first line of a block the row has room for no more of.
   if (rLines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, opts, textY, baseline, cjkFallback);
@@ -2465,7 +2509,7 @@ function renderQuadrant(
       cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
-    const breaksLines = cellBreaksLines(rc.worksheet, xf, formatted.text);
+    const breaksLines = cellBreaksLines(cell, xf);
     const text = breaksLines ? formatted.text : unwrappedLineText(formatted.text);
     const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
     if (painted.font !== fontForDraw) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
@@ -2508,7 +2552,7 @@ function renderQuadrant(
 
     const geom: RichCellGeom = {
       alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
-      lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
+      lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet),
     };
     if (breaksLines && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
@@ -2894,7 +2938,7 @@ function renderQuadrant(
       // The value as it paints: one line unless it breaks lines. Every
       // measurement below and every paint use this one form and font
       // (symbol-encoded faces, symbol-paint.ts).
-      const breaksLines = cellBreaksLines(rc.worksheet, xf, formatted.text);
+      const breaksLines = cellBreaksLines(cell, xf);
       const text = breaksLines ? formatted.text : unwrappedLineText(formatted.text);
       const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
       const paintFont = painted.font;
@@ -3168,8 +3212,8 @@ function renderQuadrant(
       // A value painted as runs because of a symbol face keeps the plain
       // path's centerContinuous geometry: centred across its selection range.
       const runGeom = symbolRuns && alignH === 'centerContinuous'
-        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) }
-        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) };
+        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet) }
+        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet) };
 
       if (breaksLines && richRuns) {
         // Rich text with wrapping — shared with the off-screen pre-pass.
@@ -3184,7 +3228,7 @@ function renderQuadrant(
           paintText,
           textX,
           paintFont,
-          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) },
+          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet) },
           cs,
         );
       } else if (richRuns) {
@@ -3621,7 +3665,10 @@ function requiredAutoCellHeightPx(
     // One line, as tall as its largest run. Excel does not grow a row for a
     // number, not even for the line feed of its format in a wrapped cell: the
     // row keeps the height of one line (control workbooks, issue #2592).
-    const sizePt = runs?.length ? Math.max(...runs.map((run) => applyRunFont(font, run).size)) : font.size;
+    // (Not `Math.max(...sizes)`: a value can have more runs than a call
+    // takes arguments.)
+    let sizePt = runs?.length ? 0 : font.size;
+    for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
     lineHeights = [vMetricPx(sizePt, 1, 1.2)];
   } else if (runs?.length) {
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
@@ -3644,11 +3691,9 @@ function cellCanGrowAutomaticRow(
   font: CellFont,
   xf: CellXf,
   defaultFontLineHeightPx: number,
-  paragraphBreaks: boolean,
 ): boolean {
-  if (xf.wrapText || (xf.textRotation ?? 0) > 0) return true;
+  if (cellBreaksLines(cell, xf) || (xf.textRotation ?? 0) > 0) return true;
   if (cell.value.type === 'text') {
-    if (paragraphBreaks && cell.value.text.includes('\n')) return true;
     for (const run of cell.value.runs ?? []) {
       const runFont = applyRunFont(font, run);
       if (vMetricPx(runFont.size, 1, 1.2) > defaultFontLineHeightPx) {
@@ -3735,7 +3780,7 @@ export function applyAutoRowHeights(
         // cannot exceed the default row. Avoid number formatting, CF lookup,
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
-        if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx, worksheet.paragraphBreaks === true)) continue;
+        if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
         // A whole-sheet sweep: each cell gets a fresh CF pass, so the cached
         // height uses the same CF result a viewport paint of the cell does.
         beginCfPass(cfContext);
@@ -3747,7 +3792,7 @@ export function applyAutoRowHeights(
         const cellWidthPx = geometry.col.sizeOf(cell.col);
         requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
           ctx, cell, text, measuredFont, xf, cellWidthPx, geometry.maximumDigitWidth,
-          cellBreaksLines(worksheet, xf, text), cjkFallback,
+          cellBreaksLines(cell, xf), cjkFallback,
         ));
       }
       const roundedPx = Math.ceil(requiredPx);
@@ -3971,7 +4016,7 @@ function virtualizedTextOverflowOverscan(
       !formatted.text ||
       (text === '0' && worksheet.showZeros === false) ||
       cell.value.type === 'number' ||
-      cellBreaksLines(worksheet, xf, formatted.text) ||
+      cellBreaksLines(cell, xf) ||
       !!xf.textRotation
     ) return false;
 

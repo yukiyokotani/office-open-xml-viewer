@@ -367,10 +367,9 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
   // workbooks, issue #2592): only wrapped text grows a row.
   it('grows a row for the lines of wrapped text only', () => {
     const grown = (
-      styleIndex: number, value: Worksheet['rows'][number]['cells'][number]['value'], width = 30, paragraphBreaks = false,
+      styleIndex: number, value: Worksheet['rows'][number]['cells'][number]['value'], width = 30,
     ): boolean => {
       const ws = worksheet();
-      ws.paragraphBreaks = paragraphBreaks;
       ws.rows = [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex, value }] }];
       ws.colWidths = { 1: width };
       ws.rowHeights = {};
@@ -382,14 +381,30 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     // Without Wrap Text a line feed does not break the line.
     expect(grown(0, text)).toBe(false);
     expect(grown(1, text)).toBe(true);
-    // Unless the sheet's line feeds are paragraph boundaries.
-    expect(grown(0, text, 30, true)).toBe(true);
+    // Unless they are the boundaries of its content (an OpenDocument cell).
+    expect(grown(0, { ...text, explicitBreaks: true })).toBe(true);
     // A number is one line: neither the spaces of its format in a narrow
     // column nor a line feed in it grow the row, Wrap Text on.
     const number = { type: 'number' as const, number: 12345 };
     expect(grown(5, number, 5)).toBe(false);
     expect(grown(6, number)).toBe(false);
     expect(grown(1, { type: 'text', text: 'one two three' }, 5)).toBe(true);
+  });
+
+  it('sizes a row for an unwrapped text of very many runs', () => {
+    // More runs than a call takes arguments.
+    const ws = worksheet();
+    const runs: Array<{ text: string; font?: typeof fonts[number] }> = Array.from({ length: 150_000 }, () => ({ text: 'x' }));
+    // One larger run makes the row a candidate for growing.
+    runs[75_000] = { text: 'x', font: { ...fonts[1] } };
+    ws.rows = [{
+      index: 1, height: null,
+      cells: [{ row: 1, col: 1, styleIndex: 0, value: { type: 'text', text: 'x'.repeat(runs.length), runs } }],
+    }];
+    ws.rowHeights = {};
+    ws.mergeCells = [];
+    expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(true);
+    expect(ws.rowHeights[1]).toBeGreaterThan(15);
   });
 
   it('measures a wrapped General boolean with the inset paint uses', () => {

@@ -779,6 +779,7 @@ fn cell_value(value: &CellValue, budget: &mut usize) -> Result<xlsx_model::CellV
                 runs: None,
                 phonetic_runs: Vec::new(),
                 phonetic_pr: None,
+                explicit_breaks: false,
             }
         }
         CellValue::SharedString(si) => xlsx_model::CellValue::Shared { si: *si },
@@ -808,7 +809,6 @@ fn empty_worksheet(
         name,
         is_chart_sheet: false,
         is_dialog_sheet: false,
-        paragraph_breaks: false,
         rows: Vec::new(),
         col_widths: BTreeMap::new(),
         col_width_ranges: Vec::new(),

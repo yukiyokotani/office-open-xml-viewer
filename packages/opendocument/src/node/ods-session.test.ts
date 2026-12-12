@@ -12,7 +12,6 @@ import {
 type Cell = { col: number; row: number; value: { type: string; text?: string; number?: number }; styleIndex?: number };
 type Worksheet = {
   name: string;
-  paragraphBreaks?: boolean;
   rows: Array<{ index: number; cells: Cell[]; hidden?: boolean }>;
   mergeCells: Array<{ top: number; left: number; bottom: number; right: number }>;
   colWidthRanges?: Array<{ min: number; max: number; width: number }>;
@@ -200,18 +199,22 @@ describe('ODS through the XLSX Node session', () => {
     expect(sheets[0]!.definedNames).toEqual([{ name: 'Area', formula: 'S!$A$1:$B$1' }]);
   });
 
-  it('marks the line feeds of a sheet as paragraph boundaries', async () => {
+  it('marks the breaks of a cell\'s paragraphs on its text', async () => {
     // The paragraphs and line breaks of a cell become line feeds, which
     // start a line with or without fo:wrap-option (ODF 1.3 Part 3 §9.1.4,
-    // §6.1.5); the worksheet says so for the renderer.
+    // §6.1.5); the value says so for the renderer.
     const { workbook, sheets } = await open(buildOdsFixture({
       body: '<table:table table:name="S"><table:table-column/>'
-        + '<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p>second<text:line-break/>third</text:p></table:table-cell></table:table-row></table:table>',
+        + '<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p>second<text:line-break/>third</text:p></table:table-cell>'
+        + '<table:table-cell office:value-type="string"><text:p>one line</text:p></table:table-cell>'
+        + '<table:table-cell office:value-type="string" office:string-value="scalar&#10;string"><text:p>shown</text:p></table:table-cell></table:table-row></table:table>',
     }));
-    const cell = sheets[0]!.rows[0]!.cells[0]!;
-    expect(cell.value).toMatchObject({ type: 'text', text: 'first\nsecond\nthird' });
-    expect(workbook.workbookIndex.styles.cellXfs[cell.styleIndex ?? 0]?.wrapText ?? false).toBe(false);
-    expect(sheets[0]!.paragraphBreaks).toBe(true);
+    const [broken, single, scalar] = sheets[0]!.rows[0]!.cells;
+    expect(broken!.value).toEqual({ type: 'text', text: 'first\nsecond\nthird', explicitBreaks: true });
+    expect(workbook.workbookIndex.styles.cellXfs[broken!.styleIndex ?? 0]?.wrapText ?? false).toBe(false);
+    expect(single!.value).toEqual({ type: 'text', text: 'one line' });
+    // A string value that is not its paragraphs is a scalar: no boundaries.
+    expect(scalar!.value).toEqual({ type: 'text', text: 'scalar\nstring' });
   });
 
   it('anchors images and reads chart objects from their cell ranges', async () => {
