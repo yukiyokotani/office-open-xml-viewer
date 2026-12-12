@@ -266,9 +266,29 @@ describe('rows without a selectable unit', () => {
     expect(tableOf(pages[0]!)!.flowBounds.heightPt).toBe(BAND_PT);
   });
 
+  it.each([
+    ['a cell-less row', cellLess(AT_LEAST)],
+    ['a vMerge continuation row', merged(AT_LEAST, 'restart', '<w:p/>') + merged(AT_LEAST, 'continue', '<w:p/>')],
+  ])('mode 15: keeps the clip of a cantSplit row that holds a nested table of %s past the band', (_name, nestedRows) => {
+    const pages = layout(`${table(row(`${table(nestedRows)}<w:p/>`, CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`, 15);
+    expect(textsOf(pages).at(-1)).toBe('R2,AFTER');
+    expect(pages).toHaveLength(2);
+    expect(tableOf(pages[0]!)!.clipBounds?.heightPt).toBe(BAND_PT);
+  });
+
+  it('before mode 15: a nested cantSplit row in a row continued from the page before keeps its clip', () => {
+    // Ten lines fill page 1; the nested cantSplit row of twelve lines starts
+    // page 2 in a row that does not start there.
+    const nested = `${table(row(lines('N', 12), CANT_SPLIT))}<w:p/>`;
+    const pages = layout(`${table(row(lines('L', 10) + nested) + row(para('R2')))}${para('AFTER')}`);
+    const second = JSON.stringify(tableOf(pages[1]!));
+    expect(second).toContain('"clipBounds"');
+    expect(Math.max(...[...second.matchAll(/"clipBounds":\{[^}]*"heightPt":([\d.]+)/g)].map((match) => Number(match[1])))).toBe(BAND_PT);
+  });
+
   // Deterministic pseudo-random tables (mulberry32) of one to three rows,
-  // each a cell-less row, an empty cell, a vMerge-only row, or lines, with
-  // and without cantSplit (and then an atLeast height past the band): every one
+  // each a cell-less row, an empty cell, a vMerge-only row, lines, or a row
+  // holding a table of such rows, with and without cantSplit: every one
   // lays out, in both modes, with the paragraph after the table on its
   // last page.
   it('lays out every generated table of unit-less rows', () => {
@@ -279,25 +299,35 @@ describe('rows without a selectable unit', () => {
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    for (let index = 0; index < 120; index += 1) {
+    // `inCantSplit`: the rows of a table nested in a cantSplit row. Only
+    // cantSplit rows, and unit-less rows nested in one, get the height past
+    // the band: elsewhere a unit-less row past the band is outside these
+    // rules (it does not lay out in either mode, with or without them).
+    const rowsOf = (depth: number, inCantSplit: boolean): string => {
       let open = false;
-      const rows = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
-        // Only cantSplit rows get the height past the band: a row without the
-        // property is outside these rules (a unit-less one past the band does
-        // not lay out in either mode, with or without them).
+      return Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
         const cantSplit = random() < 0.7;
-        const trPr = cantSplit ? `${CANT_SPLIT}${random() < 0.7 ? AT_LEAST : ''}` : '';
-        const kind = Math.floor(random() * 5);
-        if (kind === 0) { open = false; return cellLess(trPr); }
-        if (kind === 1) { open = false; return emptyCell(trPr); }
-        if (kind === 2) { open = true; return merged(trPr, 'restart', random() < 0.5 ? '<w:p/>' : lines(`M${at}`, 12)); }
-        if (kind === 3 && open) return merged(trPr, 'continue', '<w:p/>');
+        const tall = random() < 0.7 ? AT_LEAST : '';
+        const trPr = cantSplit ? `${CANT_SPLIT}${tall}` : '';
+        const unitLess = cantSplit || !inCantSplit ? trPr : tall;
+        const kind = Math.floor(random() * (depth < 2 ? 7 : 5));
+        if (kind === 0) { open = false; return cellLess(unitLess); }
+        if (kind === 1) { open = false; return emptyCell(unitLess); }
+        if (kind === 2) { open = true; return merged(unitLess, 'restart', random() < 0.5 ? '<w:p/>' : lines(`M${at}`, 12)); }
+        if (kind === 3 && open) return merged(unitLess, 'continue', '<w:p/>');
         open = false;
+        if (kind >= 5) {
+          const before = random() < 0.5 ? lines(`B${at}`, 1 + Math.floor(random() * 11)) : '';
+          return row(`${before}${table(rowsOf(depth + 1, cantSplit))}<w:p/>`, trPr);
+        }
         return row(lines(`L${at}`, 1 + Math.floor(random() * 14)), trPr);
       }).join('');
+    };
+    for (let index = 0; index < 200; index += 1) {
+      const rows = rowsOf(0, false);
       for (const mode of [undefined, 15 as const]) {
         const pages = layout(`${table(rows)}${para('AFTER')}`, mode);
-        expect(pages.length, `case ${index}`).toBeLessThanOrEqual(12);
+        expect(pages.length, `case ${index}`).toBeLessThanOrEqual(20);
         expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
       }
     }

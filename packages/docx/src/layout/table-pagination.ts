@@ -178,6 +178,10 @@ export interface TableFragmentContext {
    * charging the band; what the page does not show is on no page. Absent
    * (every other table context, unmeasured): clipped at the band end. */
   readonly overBandCantSplitRow?: 'continue' | 'whole';
+  /** Set by nestedTableFragmentContext under `overBandCantSplitRow:
+   * 'continue'`: a selection that cannot advance from a fresh band returns
+   * no fragment instead of failing, so the parent row decides. */
+  readonly reportsNoProgress?: true;
   /** An ordinary in-flow body table and the tables nested in it
    * (body-table-measurement.ts, from
    * DocxCompatProfile.repeatedHeaderRowAdmission): `next-unit` repeats the
@@ -541,6 +545,11 @@ function nestedTableFragmentContext(
   availableHeightPt: number,
   freshHeightPt: number,
   nestedBlock?: TableCellBlockInput,
+  /** False where the parent row cannot become one whole fragment with a
+   * nested cantSplit row (WORD_OVER_PAGE_CANT_SPLIT_CLIP before mode 15:
+   * measured for a parent row that starts here and is not exact): the nested
+   * row then keeps the band-end clip. */
+  parentRowCanBeWhole = true,
 ): TableFragmentContext {
   let cells = parentCells.get(source);
   if (!cells) {
@@ -578,6 +587,11 @@ function nestedTableFragmentContext(
   return Object.freeze({
     ...inherited,
     ...(context.clipsNestedOverBandTrack ? { clipsOverBandTrack: true as const } : {}),
+    ...(inherited.overBandCantSplitRow === 'whole' && !parentRowCanBeWhole
+      ? { overBandCantSplitRow: undefined } : {}),
+    // A nested selection that cannot advance tells the row that holds it,
+    // which then keeps the clip it had before it was fragmented.
+    ...(inherited.overBandCantSplitRow === 'continue' ? { reportsNoProgress: true as const } : {}),
     availableHeightPt: bounds.heightPt,
     freshPageHeightPt: Math.max(0, freshHeightPt),
     placement: Object.freeze({
@@ -1964,6 +1978,8 @@ function selectCell(
    * context and, starting its own fresh band here, recovers its own blocked
    * units there, clipped and top-aligned like this row. */
   recoveryContainmentLimitPt?: number,
+  /** nestedTableFragmentContext. */
+  parentRowCanBeWhole = true,
 ): SelectedCell {
   const containmentLimitPt = recoveryContainmentLimitPt ?? Number.POSITIVE_INFINITY;
   const retainsFirstUnit = !canGainPageSpace && (
@@ -2075,6 +2091,7 @@ function selectCell(
           nestedCursor ?? startTableFragmentCursor(),
           nestedTableFragmentContext(
             source, cell, context, remainingPt, freshAvailableContentHeightPt, sourceBlock,
+            parentRowCanBeWhole,
           ),
         );
       nestedTakes.set(sourceBlock, {
@@ -2210,6 +2227,11 @@ function partialRow(
         - (freshPrefix.flowBounds.yPt + freshPrefix.heightPt - context.placement.cursor.yPt)
       : freshAvailableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt,
   );
+  // WORD_OVER_PAGE_CANT_SPLIT_CLIP, before compatibility mode 15: only a row
+  // that starts here and is not exact becomes whole with a nested cantSplit
+  // row; in any other row the nested row keeps the band-end clip.
+  const canBeWhole = cursor.rowFragmentIndex === 0 && cursor.cells.length === 0
+    && row.heightRule !== 'exact';
   const selectCells = (recoveryContainmentLimitPt?: number) => row.cells.map((cell, index) => selectCell(
     source,
     cell,
@@ -2220,6 +2242,7 @@ function partialRow(
     context,
     nestedTakes,
     recoveryContainmentLimitPt,
+    canBeWhole,
   ));
   const cellMadeProgress = (cell: SelectedCell, index: number) => (
     cell.next.blockIndex !== cellCursors[index]?.blockIndex
@@ -2249,8 +2272,7 @@ function partialRow(
   // An exact row keeps its authored track and the clip of it, and the row
   // is whole only where the over-band policy governs the fragment and the
   // row itself exceeds the band (tableFragmentPastBandPt).
-  if (cursor.rowFragmentIndex === 0 && cursor.cells.length === 0
-    && row.heightRule !== 'exact'
+  if (canBeWhole
     && selectedCells.some((cell) => cell.wholePastBand === true)
     && tableFragmentPastBandPt(
       context.keepsOverBandFragment, paginationRowHeight(source, cursor.rowIndex), availableHeightPt,
@@ -3005,11 +3027,18 @@ function cantSplitRowContinues(row: TableRowLayoutInput | undefined): boolean {
   return row?.cantSplit === true && row.heightRule !== 'exact';
 }
 
-/** Whether a cell of the row starts with a unit (a paragraph line or a nested
- * table) that a cell cursor can pass. A row without cells, or whose cells
- * own no flow, has none. */
-function rowHasSelectableUnit(row: TableRowLayoutInput): boolean {
-  return row.cells.some((cell) => nextFlowBlockAt(cell, emptyCellCursor()) !== undefined);
+/** Whether the row can be fragmented unit by unit: a cell of its own starts
+ * with a unit (a paragraph line or a nested table) that a cell cursor can
+ * pass, and so does every row of every table nested in it. A row without
+ * cells, or whose cells own no flow or only continue a vertical merge, has
+ * none. */
+function rowHasSelectableUnit(source: RetainedTableAcquisition, row: TableRowLayoutInput): boolean {
+  return row.cells.some((cell) => cell.verticalMerge !== 'continue'
+    && nextFlowBlockAt(cell, emptyCellCursor()) !== undefined)
+    && row.cells.every((cell) => cell.blocks.every((block) => {
+      const nested = source.nestedById[block.layout.id];
+      return !nested || nested.input.rows.every((nestedRow) => rowHasSelectableUnit(nested, nestedRow));
+    }));
 }
 
 /** Whether a table nested in the row, at any depth, is clipped. */
@@ -3450,7 +3479,7 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
-        hasSelectableUnit: rowHasSelectableUnit(row),
+        hasSelectableUnit: rowHasSelectableUnit(source, row),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,
         freshPageHeightPt: context.freshPageHeightPt,
@@ -3650,6 +3679,9 @@ function takeTableFragmentPass(
     if (!canProgressOnFreshPage && context.overBandCantSplitRow === 'continue'
       && source.input.rows[cursor.rowIndex]?.cantSplit === true) {
       return takeTableFragmentPass(source, cursor, { ...context, overBandCantSplitRow: undefined }, hints);
+    }
+    if (!canProgressOnFreshPage && context.reportsNoProgress) {
+      return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
     }
     if (!canProgressOnFreshPage) {
       throw new LayoutInvariantError(
