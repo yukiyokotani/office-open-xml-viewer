@@ -35,7 +35,7 @@ import {
   type TablePrefixTracks,
 } from './table.js';
 import {
-  wordClipsOverPageCantSplitRow,
+  wordOverPageCantSplitRow,
   wordDefersCellOwnedAnchorPastPageBand,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
   wordRelocatesParallelParagraphRowCut,
@@ -168,6 +168,14 @@ export interface TableFragmentContext {
   /** Note admission may measure/retain the first indivisible cell unit even
    * beyond a fresh band. Following cell content still gets a continuation. */
   readonly oversizedCellPolicy?: 'overflow-first-unit';
+  /** An ordinary in-flow body table and the tables nested in it
+   * (body-table-measurement.ts, from DocxCompatProfile.overBandCantSplitRow):
+   * what becomes of a cantSplit row of automatic or atLeast height that no
+   * band holds (WORD_OVER_PAGE_CANT_SPLIT_CLIP). `continue`: fragmented as a
+   * row without cantSplit. `whole`: placed whole and unclipped, once,
+   * charging the band; what the page does not show is on no page. Absent
+   * (every other table context, unmeasured): clipped at the band end. */
+  readonly overBandCantSplitRow?: 'continue' | 'whole';
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
   /** Recovery-only debit before immutable source scans, including cache misses.
@@ -271,6 +279,10 @@ export interface TableFragmentResult {
    * or atLeast track exceeds every band ({@link partialRow}): the band cannot
    * place that row, and its overflow takes no further page. */
   readonly clipsAuthoredTrack?: true;
+  /** The fragment ends with a cantSplit row placed whole past the band
+   * (TableFragmentContext.overBandCantSplitRow `whole`). The row that holds
+   * this table is placed the same way: whole, once, with no continuation. */
+  readonly wholePastBand?: true;
   readonly nextCursor: TableFragmentCursor | null;
   readonly requiresFreshPage: boolean;
   readonly floatingTablePlacements?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -321,6 +333,9 @@ interface SelectedCell {
   /** A nested table it holds is clipped at its band end because a row's
    * authored track exceeds every band ({@link TableFragmentResult.clipsAuthoredTrack}). */
   readonly clipsAuthoredTrack?: true;
+  /** A nested table it holds ends with a row placed whole past the band
+   * ({@link TableFragmentResult.wholePastBand}). */
+  readonly wholePastBand?: true;
 }
 
 interface SelectedRow {
@@ -335,6 +350,10 @@ interface SelectedRow {
   readonly ownership: TableFragmentOwnership;
   readonly ranges: readonly (readonly BlockContinuationRange[])[];
   readonly clipAtPageEnd?: boolean;
+  /** A cantSplit row no band holds, placed whole and unclipped
+   * (TableFragmentContext.overBandCantSplitRow `whole`): the fragment
+   * charges no more than its band. */
+  readonly wholePastBand?: true;
   /** Clipped because its authored track exceeds every band (partialRow). */
   readonly clipsAuthoredTrack?: true;
   readonly resolvedFloatingTables?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -1945,6 +1964,7 @@ function selectCell(
   // the source's; a nested table's fragment is only when its own pass says so.
   let wholeSource = blockIndex === 0 && paragraphLineStart === 0 && nestedCursor === null;
   let clipsAuthoredTrack = false;
+  let wholePastBand = false;
   // Blocks that own no cell flow (a swallowed hidden or structural trailing
   // paragraph) ride along with the selection but are not content: they never
   // make a fragment non-empty for first-unit recovery, relocation or progress.
@@ -2025,6 +2045,7 @@ function selectCell(
       if (!nestedResult.fragment) break;
       if (nestedResult.wholeSource !== true) wholeSource = false;
       if (nestedResult.clipsAuthoredTrack === true) clipsAuthoredTrack = true;
+      if (nestedResult.wholePastBand === true) wholePastBand = true;
       blocks.push({ layout: nestedResult.fragment, sourceBlockIndex: sourceBlock.sourceBlockIndex });
       flowBlockCount += 1;
       range.push({
@@ -2070,6 +2091,7 @@ function selectCell(
     complete,
     wholeSource: wholeSource && complete,
     ...(clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
+    ...(wholePastBand ? { wholePastBand: true as const } : {}),
   };
 }
 
@@ -2179,6 +2201,19 @@ function partialRow(
       )),
     });
   let selectedCells = selectCells();
+  // WORD_OVER_PAGE_CANT_SPLIT_CLIP, before compatibility mode 15: a nested
+  // cantSplit row placed whole past its band makes the row that holds it one
+  // whole fragment too, with everything in its cells laid out as on a page
+  // with room and no continuation. Measured for a row that starts here; a
+  // row already continued from an earlier page keeps its selection.
+  if (cursor.rowFragmentIndex === 0 && cursor.cells.length === 0
+    && selectedCells.some((cell) => cell.wholePastBand === true)) {
+    return {
+      selected: { ...selectedWholeRow(row, 'source'), wholeSource: false, wholePastBand: true as const },
+      next: Object.freeze({ rowIndex: cursor.rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) }),
+      complete: true,
+    };
+  }
   // `library-over-page-table-cell-unit-clip`: decided after the parallel-cell
   // rule, so a row whose other cells progress is recovered too. Relocating
   // cannot gain space, and the selection would otherwise be empty forever.
@@ -2441,6 +2476,11 @@ function materializeFragment(
   const clippedHeightPt = clipAtPageEnd
     ? Math.min(laidOut.advancePt, context.availableHeightPt)
     : laidOut.advancePt;
+  // A cantSplit row placed whole past the band: painted whole, and the
+  // fragment charges the band it was given, as the whole row of an empty
+  // band does below.
+  const pastBandHeightPt = !emptyBand && !clipAtPageEnd && selected.some((row) => row.wholePastBand === true)
+    ? Math.min(laidOut.advancePt, Math.max(0, context.availableHeightPt)) : undefined;
   const flowBounds = clipAtPageEnd
     ? { ...laidOut.flowBounds, heightPt: clippedHeightPt }
     : laidOut.flowBounds;
@@ -2458,6 +2498,10 @@ function materializeFragment(
         heightPt: Math.max(0, Math.min(laidOut.flowBounds.heightPt, wholeRowChargePt)),
       }),
       advancePt: wholeRowChargePt,
+    } : {}),
+    ...(pastBandHeightPt !== undefined ? {
+      flowBounds: Object.freeze({ ...laidOut.flowBounds, heightPt: pastBandHeightPt }),
+      advancePt: pastBandHeightPt,
     } : {}),
     ...(clipAtPageEnd ? {
       // The overflow of an authored track past every band takes no further
@@ -3223,13 +3267,22 @@ function takeTableFragmentPass(
         return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
-      if (wordClipsOverPageCantSplitRow({
+      const overBand = wordOverPageCantSplitRow({
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,
         freshPageHeightPt: context.freshPageHeightPt,
         epsilonPt: EPSILON_PT,
-      })) {
-        selected.push(selectedWholeRow(row, 'source', 0, true, preparedRow.resolved));
+        heightRule: row.heightRule,
+        policy: context.overBandCantSplitRow,
+      });
+      if (overBand === 'clip' || overBand === 'whole') {
+        selected.push(overBand === 'whole'
+          ? {
+              ...selectedWholeRow(row, 'source', 0, false, preparedRow.resolved),
+              wholeSource: false,
+              wholePastBand: true as const,
+            }
+          : selectedWholeRow(row, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;
         nextCursor = rowIndex + 1 < source.input.rows.length
@@ -3498,6 +3551,7 @@ function takeTableFragmentPass(
     ...(selected.length === source.input.rows.length && selected.every((row) => row.wholeSource)
       ? { wholeSource: true as const } : {}),
     ...(selected.some((row) => row.clipsAuthoredTrack === true) ? { clipsAuthoredTrack: true as const } : {}),
+    ...(selected.some((row) => row.wholePastBand === true) ? { wholePastBand: true as const } : {}),
     nextCursor,
     requiresFreshPage: false,
     floatingTablePlacements: fragment.resolvedFloatingTables,

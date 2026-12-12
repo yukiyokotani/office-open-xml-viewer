@@ -142,7 +142,7 @@ import {
   wordAlignedTableOriginPt,
   wordAutofitEmptyParagraphHasNoIntrinsicContent,
   wordAuthoredBorderParticipates,
-  wordClipsOverPageCantSplitRow,
+  wordOverPageCantSplitRow,
   wordRelocatesParallelParagraphRowCut,
   wordExactRowFloorPt,
   wordExactRowVerticalClipBounds,
@@ -627,18 +627,16 @@ describe('layout compatibility inventory', () => {
       { xPt: -5, yPt: 30, widthPt: 40, heightPt: 50 },
       { xPt: 5, yPt: 10, widthPt: 100, heightPt: 200 },
     )).toEqual({ xPt: -5, yPt: 30, widthPt: 110, heightPt: 50 });
-    expect(wordClipsOverPageCantSplitRow({
-      compatibility: 'word',
-      availableHeightPt: 99.99995,
-      freshPageHeightPt: 100,
-      epsilonPt: 0.0001,
-    })).toBe(true);
-    expect(wordClipsOverPageCantSplitRow({
-      compatibility: 'standard',
-      availableHeightPt: 100,
-      freshPageHeightPt: 100,
-      epsilonPt: 0.0001,
-    })).toBe(false);
+    const overPage = { compatibility: 'word' as const, availableHeightPt: 99.99995, freshPageHeightPt: 100, epsilonPt: 0.0001 };
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: undefined })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue' })).toBe('continue');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'atLeast', policy: 'whole' })).toBe('whole');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'exact', policy: 'continue' })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'exact', policy: 'whole' })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, availableHeightPt: 90, heightRule: 'auto', policy: 'whole' })).toBeNull();
+    expect(wordOverPageCantSplitRow({
+      ...overPage, compatibility: 'standard', availableHeightPt: 100, heightRule: 'auto', policy: 'whole',
+    })).toBeNull();
     expect(wordContinuousSectionRestartDisplayNumber(4, 8, 6)).toBe(6);
     const trailingMark = {
       hasContinuationBoundary: false,

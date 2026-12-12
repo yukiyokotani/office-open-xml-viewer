@@ -1888,6 +1888,9 @@ function takeInFlowTableFragment(
     // So does a table nested in its rows, on a page no story narrows at its
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
+    // WORD_OVER_PAGE_CANT_SPLIT_CLIP: by compatibility mode, for this table
+    // and the tables nested in it.
+    overBandCantSplitRow: state.layoutSettings.compat.overBandCantSplitRow,
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
     // vertical section, along either page axis.

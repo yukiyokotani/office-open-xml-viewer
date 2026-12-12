@@ -59,6 +59,12 @@ export interface DocxCompatProfile {
    * page whose interval a header or footer narrows whole past the band.
    * @compatRule word-story-narrowed-band-row-first-unit */
   readonly storyNarrowedBandRowFirstUnit: boolean;
+  /** A cantSplit row of automatic or atLeast height that no page band
+   * holds: compatibility mode 15 (and any later mode) fragments it as a row
+   * without cantSplit (`continue`); an earlier or omitted mode places it
+   * whole, once, past the band end (`whole`).
+   * @compatRule word-over-page-cant-split-clip */
+  readonly overBandCantSplitRow: 'continue' | 'whole';
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -358,6 +364,7 @@ export function buildDocxCompatProfile(
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
+    overBandCantSplitRow: preMode15 ? 'whole' : 'continue',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,

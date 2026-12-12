@@ -1,0 +1,144 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { TableLayout } from './layout/types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
+
+// WORD_OVER_PAGE_CANT_SPLIT_CLIP: a cantSplit row (§17.4.6) of automatic
+// height that no page band holds. Compatibility mode 15 fragments it like a
+// row without cantSplit; an earlier or omitted mode places it whole, once,
+// past the band end, and what the page does not show is on no page.
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+// 200 x 140 pt page with 20 pt margins: a 100 pt body band of 10 pt lines.
+const BAND_PT = 100;
+const para = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+const lines = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => para(`${prefix}${String(i + 1).padStart(2, '0')}`)).join('');
+const row = (content: string, trPr = '') => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}<w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr>${content}</w:tc></w:tr>`;
+const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
+const CANT_SPLIT = '<w:cantSplit/>';
+
+function layout(body: string, compatibilityMode?: 15) {
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+    </Relationships>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}<w:sectPr>
+      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+    </w:sectPr></w:body></w:document>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
+      <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
+      <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
+    </w:docDefaults></w:styles>`],
+    ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
+    </w:compat></w:settings>`] as [string, string]] : []),
+  ]);
+  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const measureContext = {
+    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+    measureText(this: { font: string }, text: string) {
+      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+      return {
+        width: [...text].length * em / 2,
+        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+      };
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
+  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+}
+
+type Pages = ReturnType<typeof layout>;
+/** The texts laid out on each page, in order. */
+const textsOf = (pages: Pages) => pages.map((page) => {
+  const texts: string[] = [];
+  JSON.stringify(page.layers.body, (_key, value) => {
+    if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
+    return value;
+  });
+  return texts.join(',');
+});
+const tableOf = (page: Pages[number]) => page.layers.body.find((node): node is TableLayout => node.kind === 'table');
+const range = (prefix: string, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${prefix}${String(from + i).padStart(2, '0')}`).join(',');
+
+describe('compatibility mode 15', () => {
+  it.each([[11, [10, 11]], [25, [10, 20, 25]]])('continues a cantSplit row of %i lines like a row without cantSplit', (count, ends) => {
+    const body = (trPr: string) => `${table(row(lines('L', count), trPr) + row(para('R2')))}${para('AFTER')}`;
+    const pages = layout(body(CANT_SPLIT), 15);
+    expect(textsOf(pages)).toEqual(textsOf(layout(body(''), 15)));
+    expect(textsOf(pages)).toEqual(ends.map((end, index) => (
+      range('L', (ends[index - 1] ?? 0) + 1, end) + (index === ends.length - 1 ? ',R2,AFTER' : ''))));
+    for (const page of pages) expect(tableOf(page)!.clipBounds).toBeUndefined();
+  });
+
+  it('starts the row on a fresh page before fragmenting it', () => {
+    const pages = layout(`${para('BEFORE')}${table(row(lines('L', 11), CANT_SPLIT))}${para('AFTER')}`, 15);
+    expect(textsOf(pages)).toEqual(['BEFORE', range('L', 1, 10), 'L11,AFTER']);
+  });
+
+  it('continues a nested cantSplit row', () => {
+    const nested = `${table(row(lines('N', 12), CANT_SPLIT) + row(para('N2')))}<w:p/>`;
+    const pages = layout(`${table(row(nested) + row(para('R2')))}${para('AFTER')}`, 15);
+    expect(textsOf(pages)[0]).toBe(range('N', 1, 10));
+    expect(textsOf(pages).join(',')).toBe(`${range('N', 1, 12)},N2,R2,AFTER`);
+  });
+});
+
+describe('before compatibility mode 15', () => {
+  it.each([11, 25])('places a cantSplit row of %i lines whole, once, past the band', (count) => {
+    const pages = layout(`${table(row(lines('L', count), CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`);
+    // Every line is laid out on page 1; those below the page edge are on no
+    // page. The fragment charges the band, takes no further page and is not
+    // clipped at the band end.
+    expect(textsOf(pages)).toEqual([range('L', 1, count), 'R2,AFTER']);
+    const fragment = tableOf(pages[0]!)!;
+    expect(fragment.flowBounds.heightPt).toBe(BAND_PT);
+    expect(fragment.clipBounds).toBeUndefined();
+    expect(fragment.inkBounds.heightPt).toBeGreaterThanOrEqual(count * 10);
+  });
+
+  it('places it below the repeated header rows', () => {
+    const header = row(lines('H', 2), '<w:tblHeader/>');
+    const pages = layout(`${table(header + row(lines('L', 25), CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H01,H02', `H01,H02,${range('L', 1, 25)}`, 'H01,H02,R2,AFTER']);
+    expect(tableOf(pages[1]!)!.flowBounds.heightPt).toBe(BAND_PT);
+  });
+
+  it('places the row that holds a nested cantSplit row whole as well', () => {
+    const nested = `${table(row(lines('N', 12), CANT_SPLIT) + row(para('N2')))}<w:p/>`;
+    const pages = layout(`${table(row(nested) + row(para('R2')))}${para('AFTER')}`);
+    // The nested second row is laid out below the first, past the page edge.
+    expect(textsOf(pages)).toEqual([`${range('N', 1, 12)},N2`, 'R2,AFTER']);
+    expect(tableOf(pages[0]!)!.flowBounds.heightPt).toBe(BAND_PT);
+  });
+
+  it('still moves a cantSplit row that fits a fresh page', () => {
+    const pages = layout(`${lines('P', 5)}${table(row(lines('L', 8), CANT_SPLIT))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual([range('P', 1, 5), `${range('L', 1, 8)},AFTER`]);
+  });
+});
+
+// Rows of exact height are decided with the exact rows, not by this rule:
+// their treatment here is unchanged.
+it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('leaves an exact cantSplit row as it was, one clipped fragment (%s)', (_name, mode) => {
+  const exact = '<w:cantSplit/><w:trHeight w:val="2400" w:hRule="exact"/>';
+  const pages = layout(`${table(row(lines('L', 12), exact) + row(para('R2')))}${para('AFTER')}`, mode);
+  expect(tableOf(pages[0]!)!.clipBounds).toBeDefined();
+  expect(textsOf(pages).at(-1)).toBe('R2,AFTER');
+});

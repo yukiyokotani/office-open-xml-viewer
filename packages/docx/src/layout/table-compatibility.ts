@@ -457,7 +457,7 @@ export const WORD_OVER_PAGE_CANT_SPLIT_CLIP = defineCompatibilityRule({
     kind: 'microsoft-note',
     reference: '[MS-OI29500] §2.1.120',
   },
-  description: 'Word starts an over-page cantSplit row on a fresh page and clips its overflow instead of synthesizing a row continuation. The note does not distinguish a nested row; as a library reading without an Office measurement, the page of a nested row is the fresh band of its table: the content band of the enclosing cell on a fresh page, not the page band, which no nested table inside a cell with margins, rules or repeated headers is ever given.',
+  description: 'A cantSplit row (§17.4.6) taller than a page band cannot be kept on one page. The Microsoft note states that Word then cuts the row off instead of continuing it; Windows Word (16.0.20625) PDF controls measure what that means by compatibility mode (#2505): a 200x140pt page with 20pt margins, exact 10pt lines, cantSplit rows of automatic height with 11 and 25 lines. In both modes the row first moves to a fresh page when it does not start one. Compatibility mode 15: cantSplit is then ignored; the row is fragmented line by line exactly as the same row without cantSplit (10 + 1 lines, 10 + 10 + 5 lines), below a repeated header row and inside a nested table as well, and nothing is cut off. Without a compatibility setting (an earlier mode): the row is placed whole, once, from the band start past the band end; it is not clipped at the band end (the 11-line row shows all its lines, 10pt into the bottom margin; the 25-line row runs to the page edge, and its remaining lines are on no page); it has no continuation and its overflow takes no page, so the next row starts the next page. Below a repeated header row the header is kept and the row is placed whole under it. A nested cantSplit row that no band holds makes the row that holds it one whole fragment in the same way, the rows of the nested table after it included. atLeast rows behave as rows of automatic height. Rule (table-pagination.ts takeTableFragmentPass, materializeFragment; DocxCompatProfile.overBandCantSplitRow): for an ordinary in-flow body table and the tables nested in it, a cantSplit row of automatic or atLeast height that a band no fresh page enlarges does not hold is fragmented as a splittable row in mode 15, and before mode 15 placed whole and unclipped in a fragment that charges its band. Unmeasured, kept as before (the row clipped at the band end): a row of exact height in either mode, which is decided with the exact rows; a table in a header, footer, note or text box story and a floating or vertical upright table; before mode 15, a row that holds such a nested row and was already continued from an earlier page. Authored modes 11, 12 and 14 are not measured and follow the omitted mode.',
 });
 
 /** Consumed by table-pagination.ts partialRow (the re-selection, the
@@ -854,14 +854,20 @@ export function wordExactRowVerticalClipBounds(
   });
 }
 
-export function wordClipsOverPageCantSplitRow(input: Readonly<{
+export function wordOverPageCantSplitRow(input: Readonly<{
   compatibility: 'word' | 'standard';
   availableHeightPt: number;
   freshPageHeightPt: number;
   epsilonPt: number;
-}>): boolean {
-  return input.compatibility === 'word'
-    && input.availableHeightPt + input.epsilonPt >= input.freshPageHeightPt;
+  heightRule: 'auto' | 'atLeast' | 'exact';
+  /** TableFragmentContext.overBandCantSplitRow. */
+  policy: 'continue' | 'whole' | undefined;
+}>): 'continue' | 'whole' | 'clip' | null {
+  if (input.compatibility !== 'word'
+    || input.availableHeightPt + input.epsilonPt < input.freshPageHeightPt) return null;
+  // An exact row is one fragment in every mode; its extent is decided with
+  // the exact rows, not here.
+  return input.heightRule === 'exact' ? 'clip' : input.policy ?? 'clip';
 }
 
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.
