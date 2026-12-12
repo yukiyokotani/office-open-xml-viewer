@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCellValue, formatCellValueWithColor } from './number-format.js';
+import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
 // An OpenDocument `number:display-factor` (ODF 1.3 Part 3 §19.346) divides
@@ -44,6 +44,15 @@ describe('section divisors', () => {
     expect(formatCellValue(number(2.999), styles('# ?/?', [])).trim()).toBe('3');
     expect(formatCellValue(number(2.999), styles('?/?', []))).toBe('3/1');
     expect(formatCellValue(number(0.0625), styles('# ?/##?', [])).trim()).toBe('1/16');
+  });
+
+  it('keeps the divided value, literals and sign in every shorter General form', () => {
+    const cell = number(-123456789);
+    const format = styles('[Red]"x"General%', [10]);
+    const formatted = formatCellValueWithColor(cell, format);
+    expect(formatted.text).toBe('-x1234567890%');
+    expect(fitGeneralNumber(cell, formatted, text => text.length <= 8)).toMatchObject({ text: '-x1E+09%', color: '#FF0000' });
+    expect(cellDisplayTexts(cell, styles('General', [10]))).toContain('-1E+07');
   });
 
   it('divides a General code', () => {
