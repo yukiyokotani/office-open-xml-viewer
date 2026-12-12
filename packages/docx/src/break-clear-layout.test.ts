@@ -270,12 +270,27 @@ describe('w:br w:clear beside overlapping pictures', () => {
     + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
     + '</wp:anchor></w:drawing></w:r>';
   const tights = { none: '', outside: tightRect(470, 96, 610), late: tightRect(105, 660, 26) } as const;
-  it.each([[0, 'none', 692], [100, 'none', 692], [0, 'outside', 692], [100, 'late', 696]] as const)(
-    'restarts clear=all with work linear in the pictures, %i pt in (tight: %s) at %i', (offsetPt, tight, restartPt) => {
+  // The picture to 692 square, or through- or tight-wrapped (a rectangular
+  // contour: it takes no part in the required-span skip; a tight one steps
+  // the line to 696), with the stack beside it or 470 pt from the margin,
+  // outside the band: the search reads only the objects its band can meet,
+  // so that stack adds no candidates.
+  const contourWrap = (element: string) => `<wp:${element} wrapText="bothSides"><wp:wrapPolygon edited="0">`
+    + '<wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>'
+    + `<wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:${element}>`;
+  const through = contourWrap('wrapThrough');
+  it.each([
+    [0, 'square', 0, 'none', 692], [100, 'square', 100, 'none', 692], [0, 'square', 0, 'outside', 692],
+    [100, 'square', 100, 'late', 696], [100, 'through', 470, 'none', 692], [100, 'square', 470, 'none', 692],
+    [100, 'through', 100, 'none', 692], [100, 'tight', 100, 'none', 696], [100, 'tight', 470, 'none', 696],
+  ] as const)(
+    'restarts clear=all with work linear in the pictures, %i pt in (%s), stack %i pt in (tight: %s) at %i',
+    (offsetPt, wrap, stackPt, tight, restartPt) => {
     const visits = [160, 320, 640].map((count) => {
       lineQueries.length = 0;
       const placed = layoutParagraph('all', {
-        offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, offsetPt) + tights[tight],
+        offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, stackPt) + tights[tight],
+        ...(wrap === 'square' ? {} : { wrap: wrap === 'through' ? through : contourWrap('wrapTight') }),
       }).lines
         .map((line) => [line.bounds.yPt, line.placements
           .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);

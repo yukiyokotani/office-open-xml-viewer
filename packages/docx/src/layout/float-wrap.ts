@@ -1728,6 +1728,41 @@ function nextLocalSweepEvent(
   return Math.min(...roots);
 }
 
+/**
+ * The objects of `prepared` that a line search on the band [paraXLeft,
+ * paraXRight] of the column [columnXLeftPt, columnXRightPt] reads, by the
+ * solver's own horizontal gates (`floatOverlapsColumnX`): a topAndBottom
+ * object of the column (`lineWindowAtY`, `nextLocalSweepEvent`), a square
+ * object overlapping the band, and, where a least width is measured on the
+ * whole gap (`hasLeastBoundedGap`), one overlapping the column or the band
+ * (`lineWindowAtY`, `appendPhysicalLeastGapRoots`). Every other object
+ * changes no window, no line step and no local root of the search, so its
+ * Ys are no events of it. The view keeps the preparation's least-gap facts.
+ */
+function bandScopedPreparation(
+  prepared: PreparedFloatWrap,
+  paraXLeft: number,
+  paraXRight: number,
+  columnXLeftPt: number,
+  columnXRightPt: number,
+): PreparedFloatWrap {
+  const leastGap = hasLeastBoundedGap(prepared);
+  const squareLeastGap = hasSquareLeastBoundedGap(prepared);
+  const gapLeftPt = Number.isFinite(columnXLeftPt) ? Math.min(columnXLeftPt, paraXLeft) : paraXLeft;
+  const gapRightPt = Number.isFinite(columnXRightPt) ? Math.max(columnXRightPt, paraXRight) : paraXRight;
+  const floats = prepared.floats.filter(({ rect }) => rect.mode === 'topAndBottom'
+    ? floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
+    : floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)
+      || (leastGap && (floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
+        || floatOverlapsColumnX(rect as FloatRect, gapLeftPt, gapRightPt))));
+  if (floats.length === prepared.floats.length) return prepared;
+  const scoped: PreparedFloatWrap = { floats };
+  sweepEventCache.set(scoped, new Map());
+  leastGapPreparations.set(scoped, leastGap);
+  squareLeastGapPreparations.set(scoped, squareLeastGap);
+  return scoped;
+}
+
 /** How far past a band's block extent an object still joins the active
  * set (`activeFloats`). Wider than every vertical tolerance of the band
  * tests (BAND_START_TOLERANCE_PT, exact edge touches); an extra object is
@@ -1891,10 +1926,17 @@ function computePreparedLineFloatWindowCore(
 ): { topY: number; xOffset: number; maxWidth: number } {
   const paraXLeft = paraX;
   const paraXRight = paraX + maxWidth;
-  const structuralEvents = finiteStructuralEvents(probeH, prepared);
+  const whole = prepared;
+  // A clearing break's search (the only caller with sweep hints) reads only
+  // the objects its band and column can meet (`bandScopedPreparation`), so
+  // objects beside the band add no candidates to it. Past the last event of
+  // those objects it keeps the whole preparation's candidates (below).
+  const scope = hints === undefined ? whole : bandScopedPreparation(
+    whole, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt);
+  const structuralEvents = finiteStructuralEvents(probeH, scope);
   if (diagnostics) {
     diagnostics.structuralEventCount = structuralEvents.length;
-    for (const { polygon } of prepared.floats) {
+    for (const { polygon } of whole.floats) {
       if (!polygon) continue;
       diagnostics.compiledIntersectionCount += polygon.intersectionCount;
       diagnostics.compiledContourSpanCount += polygon.contourSpans.length;
@@ -1907,13 +1949,17 @@ function computePreparedLineFloatWindowCore(
   // reads only the objects whose block extent can meet the band it tests
   // (`activeFloats`), so the search costs O(n log n) for the order plus the
   // objects each candidate meets, not n per candidate. Candidates only move
-  // down from `floor`. Every other query reads `prepared` itself.
+  // down from `floor`. Both the candidates and the objects each one reads
+  // come from `scope`, the objects the band and column can meet: objects
+  // the solver does not read for this band cost O(n) once (the scope) and,
+  // past the scope's last event, the few whole-preparation events before a
+  // free band. Every other query reads `prepared` itself.
   let floor = topY;
-  const active = hints === undefined ? null : activeFloats(prepared, probeH, diagnostics);
+  const active = hints === undefined ? null : activeFloats(scope, probeH, diagnostics);
   const evaluate = (candidateY: number) => {
     if (diagnostics) diagnostics.evaluatedYCount += 1;
     return lineWindowAtY(
-      candidateY, probeH, paraXLeft, paraXRight, maxWidth, active === null ? prepared : active(floor, candidateY),
+      candidateY, probeH, paraXLeft, paraXRight, maxWidth, active === null ? scope : active(floor, candidateY),
       columnXLeftPt, columnXRightPt, reference,
       polygonRequiredWidth, squareRequiredWidth, admitsWindow,
     );
@@ -1970,7 +2016,7 @@ function computePreparedLineFloatWindowCore(
   const pitch = Math.abs(topY) <= LINE_SEARCH_Y_LIMIT_PT ? lineSearchPitch(probeH) : null;
   const tightAt = (y: number): boolean =>
     pitch !== null && Math.abs(y) <= LINE_SEARCH_Y_LIMIT_PT
-    && bandMeetsTightPolygon(active === null ? prepared : active(floor, y), y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
+    && bandMeetsTightPolygon(active === null ? scope : active(floor, y), y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
   const gridAfter = (y: number): number =>
     lineGridAfter(topY, pitch!, Math.min(y, LINE_SEARCH_Y_LIMIT_PT));
   let stepBudget = TIGHT_LINE_STEP_LIMIT;
@@ -1979,7 +2025,7 @@ function computePreparedLineFloatWindowCore(
       stepBudget -= 1;
       return gridAfter(y);
     }
-    const bottom = lowestMetTightBottom(active === null ? prepared : active(floor, y), y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
+    const bottom = lowestMetTightBottom(active === null ? scope : active(floor, y), y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
     return gridAfter(bottom === null ? y : Math.max(bottom, y));
   };
   let cursor = topY;
@@ -1999,6 +2045,17 @@ function computePreparedLineFloatWindowCore(
   // The last structural event in (cursor, y]: the sweep reaches each such
   // event in turn while every candidate before it is refused and no band
   // before it meets a stepping contour. Null when there is none.
+  const wholeEventAfter = (y: number): number | null => {
+    const events = finiteStructuralEvents(probeH, whole);
+    let low = 0;
+    let high = events.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (events[middle]! <= y) low = middle + 1;
+      else high = middle;
+    }
+    return low < events.length ? events[low]! : null;
+  };
   const lastStructuralEventAtOrBefore = (y: number): number | null => {
     let low = structuralIndex;
     let high = structuralEvents.length;
@@ -2019,7 +2076,7 @@ function computePreparedLineFloatWindowCore(
         columnXLeftPt, columnXRightPt, reference, polygonRequiredWidth, squareRequiredWidth, hints!)
       : null;
     const onset = jump === null || !(jump > cursor) || pitch === null ? Number.POSITIVE_INFINITY
-      : lineSteppingContourOnset(prepared, reference, paraXLeft, paraXRight, cursor, probeH);
+      : lineSteppingContourOnset(scope, reference, paraXLeft, paraXRight, cursor, probeH);
     const skipTo = jump === null || !(jump > cursor) ? null
       : onset >= jump ? jump
         : lastStructuralEventAtOrBefore(onset);
@@ -2032,7 +2089,7 @@ function computePreparedLineFloatWindowCore(
       // the span and that contour is a failed line step, so the walk takes
       // them at once (within the step budget), landing where stepping would.
       const stepEnd = jump === null ? Number.NaN
-        : Math.min(jump, steppingContourBottom(prepared, reference, paraXLeft, paraXRight, cursor));
+        : Math.min(jump, steppingContourBottom(scope, reference, paraXLeft, paraXRight, cursor));
       const stepped = stepEnd > cursor && pitch !== null && probeH > 0
         && Math.abs(stepEnd) <= LINE_SEARCH_Y_LIMIT_PT
         ? gridAtOrAfter(topY, pitch, cursor, stepEnd, stepBudget)
@@ -2053,7 +2110,7 @@ function computePreparedLineFloatWindowCore(
         nextOnGrid = true;
       } else {
         const localEvent = nextLocalSweepEvent(
-          cursor, upper, probeH, paraXLeft, paraXRight, active === null ? prepared : active(floor, upper),
+          cursor, upper, probeH, paraXLeft, paraXRight, active === null ? scope : active(floor, upper),
           columnXLeftPt, columnXRightPt, reference,
           polygonRequiredWidth, squareRequiredWidth, diagnostics, hints?.edgeXPts,
         );
@@ -2061,11 +2118,17 @@ function computePreparedLineFloatWindowCore(
         next = localEvent ?? upper;
         nextOnGrid = false;
       }
+    } else if (scope !== whole && wholeEventAfter(cursor) !== null) {
+      // Past the last event of the objects the band can meet, the search
+      // takes the next event of the whole preparation, as the search over
+      // it would: no object it reads meets a band there.
+      next = wholeEventAfter(cursor)!;
+      nextOnGrid = false;
     } else {
       // Past the last event no object meets a band that starts strictly
       // below every object. Keep layout total rather than throwing when the
       // last event itself is blocked (a line resting on a tight bottom edge).
-      const lowest = Math.max(cursor, ...prepared.floats.map(({ rect }) => rect.yBottom));
+      const lowest = Math.max(cursor, ...whole.floats.map(({ rect }) => rect.yBottom));
       let terminalY = pitch !== null && lowest <= LINE_SEARCH_Y_LIMIT_PT
         ? gridAfter(lowest)
         : lowest + Number.EPSILON * Math.max(1, Math.abs(lowest));

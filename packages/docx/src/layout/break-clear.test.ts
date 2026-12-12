@@ -250,7 +250,8 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
 
   it('reads the active-object view only in a hinted search, with the same results', () => {
     // Sweep hints with no edge and no stop change nothing but the objects
-    // each candidate reads (activeFloats), so the query must equal the
+    // each candidate reads (activeFloats) and the events of objects beside
+    // the band it skips, so the query must equal the
     // ordinary one, also for a negative probe: a tight rectangle's bottom
     // touch (y = 10 below a band at 10 probing -12) still counts.
     let seed = 2562;
@@ -293,7 +294,11 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       }
       expect(ordinary.diagnostics.activeFloatVisitCount).toBe(0);
       expect(hinted.window, JSON.stringify({ floats, top, probe })).toEqual(ordinary.window);
-      expect({ ...hinted.diagnostics, activeFloatVisitCount: 0 }).toEqual(ordinary.diagnostics);
+      // A hinted search schedules only the events of objects its band can
+      // meet (`bandScopedPreparation`): never more than the ordinary one.
+      expect(hinted.diagnostics.structuralEventCount).toBeLessThanOrEqual(ordinary.diagnostics.structuralEventCount);
+      expect({ ...hinted.diagnostics, activeFloatVisitCount: 0, structuralEventCount: 0 })
+        .toEqual({ ...ordinary.diagnostics, structuralEventCount: 0 });
     }
     const [example] = cases;
     expect(computePreparedLineFloatWindowWithDiagnostics(
@@ -347,18 +352,19 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
   describe('clear search over random object stacks', () => {
     // Square objects on integer coordinates (with some topAndBottom ones)
     // stacked disjoint, nested, overlapping or staggered, at a band edge,
-    // inside the band or straddling an edge, read left to right and right to
-    // left, for each cleared side, beside one tight contour outside the
+    // inside the band, straddling an edge or outside it (objects the search
+    // does not read, which add no candidates), read left to right and right
+    // to left, for each cleared side, beside one tight contour outside the
     // band, straddling its edge or inside it (or none), down the whole
-    // stack or a third of it. The
-    // search (sweep hints with the cleared edges) returns the top the search
+    // stack or a third of it. The search (sweep hints with the cleared
+    // edges) returns the top the search
     // finds without skipping blocked spans, a top that is admitted. Without
     // a contour taking line steps in the band (none, outside) that is the
     // first admitted top: no top on a 0.5 pt grid before it is admitted.
     type Pattern = 'disjoint' | 'nested' | 'overlapping' | 'staggered';
-    type Place = 'edge' | 'interior' | 'straddling';
+    type Place = 'edge' | 'interior' | 'straddling' | 'offBand';
     const patterns = ['disjoint', 'nested', 'overlapping', 'staggered'] as const;
-    const places = ['edge', 'interior', 'straddling'] as const;
+    const places = ['edge', 'interior', 'straddling', 'offBand'] as const;
     // Each contour runs down the whole stack or its early, middle or late
     // third: a contour ahead of the search bounds its skips there.
     const contours = ['none', ...(['outside', 'straddling', 'inside'] as const).flatMap((side) =>
@@ -380,7 +386,8 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       const width = 5 + Math.floor(random() * 60);
       const [left, right] = place === 'interior' ? [30 + Math.floor(random() * 60), 110 + Math.floor(random() * 60)]
         : place === 'edge' ? (atLeft ? [0, width] : [200 - width, 200])
-          : atLeft ? [-20, width] : [200 - width, 220];
+          : place === 'offBand' ? (atLeft ? [-5 - width, -5] : [205, 205 + width])
+            : atLeft ? [-20, width] : [200 - width, 220];
       const [top, bottom] = pattern === 'disjoint' ? [4 * index, 4 * index + 3]
         : pattern === 'nested' ? [index, 4 * count - index]
           : pattern === 'overlapping' ? [0, 1 + index]
