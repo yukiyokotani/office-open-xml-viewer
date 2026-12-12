@@ -1656,6 +1656,17 @@ function owningFace(
   return owner;
 }
 
+// Different generic clusters (and evicted probes) can have identical
+// metrics. Cache identity must not split an otherwise continuous shaping run.
+function sameLineMetric(
+  a: PowerPointFaceMetrics | null | undefined,
+  b: PowerPointFaceMetrics | null | undefined,
+): boolean {
+  return a === b || (a != null && b != null && a.share === b.share
+    && a.glyph.ascent === b.glyph.ascent && a.glyph.descent === b.glyph.descent
+    && a.excel?.ascent === b.excel?.ascent && a.excel?.descent === b.excel?.descent);
+}
+
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
 function atProbeSize(font: string): string {
   return font.replace(/\d*\.?\d+px(?=\s)/u, `${FACE_METRICS_PROBE_PX}px`);
@@ -1701,7 +1712,8 @@ function lineMetricFor(
     const key = fontFamilyKey(normalizeFontFamily(family, rc));
     const ownerFarEast = farEast && !owner.generic
       && (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key));
-    return powerPointFaceMetrics(ctx, atProbeSize(owner.font), ownerFarEast, cache);
+    return powerPointFaceMetrics(ctx, atProbeSize(owner.font), ownerFarEast, cache,
+      owner.generic ? text || ' ' : undefined);
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
@@ -2304,7 +2316,7 @@ export function paragraphInputRuns(
       const quoteSeam = runQuoteSeams && (
         (isKinsokuQuote(cluster) && isKinsokuIdeograph(lastCluster))
         || (isKinsokuQuote(lastCluster) && isKinsokuIdeograph(cluster)));
-      if (group && (font !== groupFont || share !== groupShare || quoteSeam)) emitGroup();
+      if (group && (font !== groupFont || !sameLineMetric(share, groupShare) || quoteSeam)) emitGroup();
       group += glyph;
       groupFont = font;
       groupShare = share;
@@ -2337,8 +2349,8 @@ export function paragraphInputRuns(
     // runs drawn in the same face but carrying different latin slots must
     // stay apart, or the merged segment would drop one slot's share and a
     // purely visual difference (colour) would decide the line height.
-    && a.lineMetric === b.lineMetric
-    && a.lineMetricLatin === b.lineMetricLatin;
+    && sameLineMetric(a.lineMetric, b.lineMetric)
+    && sameLineMetric(a.lineMetricLatin, b.lineMetricLatin);
   return { input, sameStyle, breakMarks };
 }
 
@@ -5763,7 +5775,7 @@ export function renderTextBody(
           // not (#1610 supplements 2 and 3).
           if (seg.lineMetricLatin === null) metricOk = false;
           else if (seg.lineMetricLatin !== undefined
-            && seg.lineMetricLatin !== seg.lineMetric) {
+            && !sameLineMetric(seg.lineMetricLatin, seg.lineMetric)) {
             metricRuns.push({ sizePx: seg.sizePx, face: seg.lineMetricLatin });
           }
         }

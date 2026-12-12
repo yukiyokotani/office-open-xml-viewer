@@ -94,11 +94,21 @@ export function canvasFontFaceBox(
   context: CanvasFontBoxProbeContext,
   font: string,
 ): { ascent: number; descent: number } | undefined {
+  return canvasClusterFontBox(context, font, 'M');
+}
+
+/** A generic family can resolve to different faces for different scripts.
+ * Probe the cluster whose ownership the caller established. */
+export function canvasClusterFontBox(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  cluster: string,
+): { ascent: number; descent: number } | undefined {
   if (fontBoxAmbiguous(context, font)) return undefined;
   const sized = font.replace(/\d*\.?\d+px(?=\s)/u, `${FONT_BOX_PROBE_PX}px`);
   return withProbeTextState(context, () => {
     context.font = sized;
-    const measured = context.measureText('M');
+    const measured = context.measureText(cluster);
     const ascent = measured.fontBoundingBoxAscent;
     const descent = measured.fontBoundingBoxDescent;
     if (!(Number.isFinite(ascent) && Number.isFinite(descent) && ascent + descent > 0)) return undefined;

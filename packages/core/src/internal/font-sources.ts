@@ -89,6 +89,7 @@ export {
   type FontLoadOptions,
 } from '../fonts/deprecations.js';
 export { FONT_SUBSTITUTE_SCRIPTS } from '../fonts/substitute-script.js';
+export { canvasClusterFontBox } from '../fonts/face-box.js';
 export { probeFontFamilyPresence, type FontFamilyPresence } from '../fonts/family-presence.js';
 // Route sentinel geometry, for package tests that model a realm the sentinels
 // can judge (route-sentinels.ts).
