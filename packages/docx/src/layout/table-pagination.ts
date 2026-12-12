@@ -1,5 +1,5 @@
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
-import { sourceClipLoss } from './table-clip-loss.js';
+import { compareClipLoss, sourceClipLoss, type ClipLoss } from './table-clip-loss.js';
 import {
   blockNeedsPageOrigin,
   hasPagePlacedContent,
@@ -209,6 +209,11 @@ export interface TableFragmentContext {
    * taller than every band of the section or than a band no fresh page
    * enlarges). */
   readonly omitsRepeatedHeaders?: true;
+  /** Set by takeTableFragment only (leastClippedFragment): cells of one
+   * row of this table, by logical row and cell position, laid out from
+   * their top instead of their authored vAlign (§17.4.83). Never
+   * inherited by nested tables. */
+  readonly topAlignedCells?: TopAlignedCells;
   /** An ordinary in-flow body table fragment: a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
    * ({@link partialRow}). Set by body-table-measurement.ts, and by
@@ -517,6 +522,7 @@ function nestedTableFragmentContext(
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
+    topAlignedCells: _ownRowsOnly,
     pageBandBoundPt: _bodyBandsOnly, ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
@@ -833,6 +839,7 @@ function nestedWholeContext(
     narrowedBodyBand: undefined,
     wholeRowChargePt: undefined,
     omitsRepeatedHeaders: undefined,
+    topAlignedCells: undefined,
     clipsOverBandTrack: undefined,
     clipsNestedOverBandTrack: undefined,
     pageBandBoundPt: undefined,
@@ -2101,19 +2108,6 @@ function reclaimCellMargins(row: TableRowLayoutInput, bandPt: number): TableRowL
   };
 }
 
-// The whole cantSplit path bypasses partialRow. Use the same top
-// alignment for clipped cells (§17.4.83) once repeats are out of the way.
-// Aligning against the full track can put every block below the clip
-// even after reclaiming margins. Rotated cells align across the row.
-function clippedWholeRow(row: TableRowLayoutInput, bandPt: number): TableRowLayoutInput {
-  const recovered = reclaimCellMargins(row, bandPt);
-  if (recovered.cells.every(cell => cell.verticalText || cell.vAlign === 'top')) return recovered;
-  return {
-    ...recovered,
-    cells: recovered.cells.map(cell => cell.verticalText ? cell : { ...cell, vAlign: 'top' }),
-  };
-}
-
 function partialRow(
   source: RetainedTableAcquisition,
   original: TableRowLayoutInput,
@@ -2663,17 +2657,18 @@ export function takeTableFragment(
     // or the stories of the page, so every page places a source unit and
     // the pagination ends (#2501).
     // So are header rows that crowd out the source content below them on a
-    // band no fresh page enlarges (selectHeaderRetry): kept, they would
+    // band no fresh page enlarges (leastClippedFragment): kept, they would
     // leave it clipped, or consumed unpainted, as a story-narrowed page start
     // leaves them out (sourceRowPastClip), or charge more than the band.
     // They are left out only where that helps: the fragment without them
     // shows the content, and admission can place it (a floating table
     // admits an over-band row intact; an exact cell clips its own content).
-    const withoutHeaders = () => takeTableFragmentPasses(source, cursor, Object.freeze({
-      ...context, omitsRepeatedHeaders: true as const,
+    const retake = (choice: FragmentChoice) => takeTableFragmentPasses(source, cursor, Object.freeze({
+      ...context, ...choice,
     }));
-    return repeatedHeadersExceedFreshBand.has(result) ? withoutHeaders()
-      : selectHeaderRetry(result, context, withoutHeaders);
+    return repeatedHeadersExceedFreshBand.has(result)
+      ? leastClippedFragment(retake(WITHOUT_REPEATS), context, (choice) => retake({ ...WITHOUT_REPEATS, ...choice }))
+      : leastClippedFragment(result, context, retake);
   }
   const taken = takeStoryNarrowedPageStartFragment(source, cursor, context);
   // At such a page start the overflow of a row past the band takes no
@@ -2717,13 +2712,13 @@ function takeStoryNarrowedPageStartFragment(
   const held = (result: TableFragmentResult) => result.fragment !== null && !result.requiresFreshPage
     && result.fragment.clipBounds === undefined
     && result.fragment.advancePt <= bandPt + EPSILON_PT;
-  const retry = () => takeTableFragmentPasses(source, cursor, Object.freeze({
-    ...ordinaryContext, omitsRepeatedHeaders: true as const,
+  const retake = (choice: FragmentChoice) => takeTableFragmentPasses(source, cursor, Object.freeze({
+    ...ordinaryContext, ...choice,
   }));
   // A nested table can carry its own clip even when the outer fragment
   // fits. Its later lines are still eligible for a retry without repeats.
-  if (held(ordinary)) return selectHeaderRetry(ordinary, context, retry);
-  const withoutHeaders = leadingHeaderCountOf(source.input) > 0 ? retry() : null;
+  if (held(ordinary)) return leastClippedFragment(ordinary, context, retake);
+  const withoutHeaders = leadingHeaderCountOf(source.input) > 0 ? retake(WITHOUT_REPEATS) : null;
   // A fragment that keeps the page-end clip (its footnotes lie below the
   // band) is the ordinary one. The repeated header rows stay left out, as
   // in the whole-row answer this one replaces, where no page can show the
@@ -2731,9 +2726,10 @@ function takeStoryNarrowedPageStartFragment(
   // hold the header rows), or its first source row starts at or below the
   // clip, consumed without being painted while its footnotes are shown.
   if (pageStart === 'clipped') {
-    if (!withoutHeaders) return ordinary;
-    if (ordinary.fragment === null || sourceRowPastClip(ordinary)) return withoutHeaders;
-    return selectHeaderRetry(ordinary, context, () => withoutHeaders);
+    return withoutHeaders && (ordinary.fragment === null || sourceRowPastClip(ordinary))
+      ? leastClippedFragment(withoutHeaders, context, (choice) => retake({ ...WITHOUT_REPEATS, ...choice }))
+      : leastClippedFragment(ordinary, context, (choice) => (
+        withoutHeaders && !choice.topAlignedCells ? withoutHeaders : retake(choice)));
   }
   if (withoutHeaders && held(withoutHeaders)) return withoutHeaders;
   const whole = takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, Object.freeze({
@@ -2754,26 +2750,85 @@ function sourceRowPastClip(result: TableFragmentResult): boolean {
     && firstSourceRow.flowBounds.yPt + EPSILON_PT >= clip.yPt + clip.heightPt;
 }
 
-/** Repeating a header is still preferable when omitting it cannot
- * restore the clipped unit. A fully hidden cell becoming partly visible
- * is progress even on a band too small for one line beside footnotes. */
-function selectHeaderRetry(
+type TopAlignedCells = Readonly<{ logicalRowIndex: number; cells: ReadonlySet<number> }>;
+
+/** What takeTableFragment may change about a fragment to show more of it. */
+type FragmentChoice = Pick<TableFragmentContext, 'omitsRepeatedHeaders' | 'topAlignedCells'>;
+const WITHOUT_REPEATS = Object.freeze({ omitsRepeatedHeaders: true as const });
+
+function topAlignedRow(row: TableRowLayoutInput, choice: TopAlignedCells | undefined): TableRowLayoutInput {
+  if (choice?.logicalRowIndex !== row.logicalRowIndex) return row;
+  return {
+    ...row,
+    cells: row.cells.map((cell, index) => choice.cells.has(index) ? { ...cell, vAlign: 'top' as const } : cell),
+  };
+}
+
+/** The cells of the fragment's last row that lose paint to the page clip
+ * under a centered or bottom vAlign (§17.4.83). An over-band row aligns
+ * them against a track the page cuts. Rotated cells align across the row. */
+function clippedAlignedCells(
+  fragment: TableFragmentLayout,
+  loss: ReadonlyMap<string, ClipLoss>,
+): TopAlignedCells | undefined {
+  const last = fragment.rows[fragment.rows.length - 1];
+  if (!last || last.ownership !== 'source' || fragment.clipBounds === undefined) return undefined;
+  const cells = new Set<number>();
+  for (const unit of loss.values()) {
+    const cell = unit.row === last.logicalRowIndex ? last.cells[unit.cell] : undefined;
+    if (cell && cell.vAlign !== 'top' && !cell.verticalText) cells.add(unit.cell);
+  }
+  return cells.size > 0 ? { logicalRowIndex: last.logicalRowIndex, cells } : undefined;
+}
+
+/** A fragment on a band no fresh page enlarges can lose selected source
+ * paint to the page clip, consumed unpainted (#2505). Library policy
+ * may then change two things about it: leave out the repeated header
+ * rows (§17.4.49), and lay cells of the clipped row out from their top
+ * instead of their authored vAlign (§17.4.83). Each change is taken
+ * only when it shows paint the layout before it loses and loses none
+ * that layout shows (compareClipLoss), so a repeat above a unit that is
+ * cut either way stays, and so does the alignment of content the clip
+ * already shows. The authored document comes first: the repeats are
+ * left out before an alignment is given up, and with a changed
+ * alignment they are left out only if that still restores paint. A
+ * fragment advancing past the band can never be placed, so any change
+ * that fits and loses no more replaces it. */
+function leastClippedFragment(
   original: TableFragmentResult,
   context: TableFragmentContext,
-  withoutHeaders: () => TableFragmentResult,
+  retake: (choice: FragmentChoice) => TableFragmentResult,
 ): TableFragmentResult {
-  const fragment = original.fragment;
-  if (!fragment || fragment.rows[0]?.ownership !== 'repeated-header'
+  if (!original.fragment
     || context.oversizedCellPolicy === 'overflow-first-unit' // Note tables keep headers with overflow.
     || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return original;
   const limit = context.availableHeightPt + EPSILON_PT;
-  const before = sourceClipLoss(fragment, EPSILON_PT);
-  if (!before.hidden && !before.cut && fragment.advancePt <= limit) return original;
-  const retried = withoutHeaders();
-  if (!retried.fragment || retried.fragment.advancePt > limit) return original;
-  const after = sourceClipLoss(retried.fragment, EPSILON_PT);
-  if (after.hidden !== before.hidden) return after.hidden < before.hidden ? retried : original;
-  return after.cut < before.cut || fragment.advancePt > limit ? retried : original;
+  const repeats = (fragment: TableFragmentLayout) => fragment.rows[0]?.ownership === 'repeated-header';
+  let unplaceable = original.fragment.advancePt > limit;
+  // Without repeats only the fragment's own clip can be relieved: skip
+  // the walk for every other fragment.
+  if (!repeats(original.fragment) && original.fragment.clipBounds === undefined && !unplaceable) return original;
+  let best = { fragment: original.fragment, result: original, loss: sourceClipLoss(original.fragment, EPSILON_PT) };
+  if (best.loss.size === 0 && !unplaceable) return original;
+  const offer = (choice: FragmentChoice) => {
+    const result = retake(choice);
+    if (!result.fragment || result.fragment.advancePt > limit) return undefined;
+    const offered = { fragment: result.fragment, result, loss: sourceClipLoss(result.fragment, EPSILON_PT) };
+    const order = compareClipLoss(best.loss, offered.loss);
+    if (order === 'restores' || (unplaceable && order === 'same')) {
+      best = offered;
+      unplaceable = false;
+    }
+    return offered;
+  };
+  const plain = repeats(best.fragment) ? offer(WITHOUT_REPEATS) : undefined;
+  const top = clippedAlignedCells(best.fragment, best.loss);
+  if (top) offer({ ...(repeats(best.fragment) || !plain ? {} : WITHOUT_REPEATS), topAlignedCells: top });
+  if (plain && repeats(best.fragment) && best.loss.size > 0) {
+    const plainTop = clippedAlignedCells(plain.fragment, plain.loss);
+    if (plainTop) offer({ ...WITHOUT_REPEATS, topAlignedCells: plainTop });
+  }
+  return best.result;
 }
 
 /**
@@ -3096,7 +3151,7 @@ function takeTableFragmentPass(
       : Object.freeze({ rowIndex, rowFragmentIndex: 0, cells: Object.freeze([]) });
     const occurrenceRow = rowForOccurrence(
       source,
-      source.input.rows[rowIndex]!,
+      topAlignedRow(source.input.rows[rowIndex]!, context.topAlignedCells),
       ownership,
       context,
     );
@@ -3191,12 +3246,14 @@ function takeTableFragmentPass(
         freshPageHeightPt: context.freshPageHeightPt,
         epsilonPt: EPSILON_PT,
       })) {
-        // This path bypasses partialRow. Try dropping repeats first, and
+        // This path bypasses partialRow. Once repeats are out of the way,
         // preserve the page clip even when a margin consumes the band.
         // The whole row extends past the clip, so only its leading edge
-        // displaces content inside the visible band.
+        // displaces content inside the visible band. The cells keep their
+        // authored alignment unless takeTableFragment finds that it
+        // hides their content (TableFragmentContext.topAlignedCells).
         const clipped = selected.length === 0 && context.oversizedCellPolicy !== 'overflow-first-unit'
-          ? clippedWholeRow(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt) : row;
+          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt) : row;
         selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;

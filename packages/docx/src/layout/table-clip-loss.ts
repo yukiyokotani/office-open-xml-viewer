@@ -103,12 +103,20 @@ function visitLineInk(
   }
 }
 
-/** Count only selected paint lost to page clips. Even later lines are
- * consumed by a Word cantSplit row (MS-OI29500 §2.1.120). Its headerless
- * retry may still overflow but restore several lines. An exact cell's
- * own clip (§17.4.80) applies either way, so exclude that overflow. */
-export function sourceClipLoss(fragment: TableLayout, epsilonPt: number) {
-  const loss = { hidden: 0, cut: 0 };
+/** What a page clip takes from one unit of selected source paint: all of
+ * it (`hidden`) or its end. `row` and `cell` place the unit in the
+ * fragment's own rows (logical row, cell position). */
+export type ClipLoss = Readonly<{ hidden: boolean; row: number; cell: number }>;
+
+/** The selected source paint a fragment loses to page clips, per unit:
+ * each retained glyph operation, decoration, fill or inline object of a
+ * line, named by its paragraph's source identity, the line's source range
+ * and its place in the line, which no pagination choice changes. Even
+ * later lines are consumed by a Word cantSplit row (MS-OI29500 §2.1.120).
+ * An exact cell's own clip (§17.4.80) applies under every choice, so paint
+ * it takes is not charged to the page. */
+export function sourceClipLoss(fragment: TableLayout, epsilonPt: number): ReadonlyMap<string, ClipLoss> {
+  const loss = new Map<string, ClipLoss>();
   function bottom(frame: Matrix2DData, rect?: LayoutRect): number {
     if (!rect) return Infinity;
     // Same quarter turns as visitLineInk. Avoid constructing corners
@@ -116,13 +124,19 @@ export function sourceClipLoss(fragment: TableLayout, epsilonPt: number) {
     return frame.f + frame.b * rect.xPt + frame.d * rect.yPt
       + Math.max(0, frame.b * rect.widthPt) + Math.max(0, frame.d * rect.heightPt);
   }
-  function walk(table: TableLayout, frame: Matrix2DData, pageEnd: number, authoredEnd: number) {
+  function walk(
+    table: TableLayout, frame: Matrix2DData, pageEnd: number, authoredEnd: number,
+    owner?: Pick<ClipLoss, 'row' | 'cell'>,
+  ) {
     const end = Math.min(pageEnd, bottom(frame, table.clipBounds));
-    for (const row of table.rows) {
+    table.rows.forEach((row, rowIndex) => {
       // An unfragmented nested layout has only original occurrences.
-      if ('ownership' in row && row.ownership === 'repeated-header') continue;
-      for (const cell of row.cells) {
-        if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
+      if ('ownership' in row && row.ownership === 'repeated-header') return;
+      row.cells.forEach((cell, cellIndex) => {
+        if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return;
+        const place = owner ?? {
+          row: 'logicalRowIndex' in row ? row.logicalRowIndex as number : rowIndex, cell: cellIndex,
+        };
         const cellEnd = Math.min(authoredEnd, bottom(frame, cell.clipBounds));
         const contentEnd = end >= cellEnd ? cellEnd : Math.min(cellEnd, bottom(frame, cell.contentClipBounds));
         const vertical = cell.verticalText;
@@ -137,28 +151,46 @@ export function sourceClipLoss(fragment: TableLayout, epsilonPt: number) {
             (vertical ? 0 : cell.flowBounds.yPt) + offsetPt - (normalize ? layout.flowBounds.yPt : 0),
           ));
           if (layout.kind === 'table') {
-            walk(layout, child, end, cellEnd);
+            walk(layout, child, end, cellEnd, place);
             continue;
           }
           const paragraphEnd = bottom(child, layout.clipBounds);
+          const paragraph = layout.source.path.join('.');
           for (const line of layout.lines) {
-            // Count one unit per line, independent of run fragmentation.
-            let first = Infinity;
-            let last = -Infinity;
+            let unit = 0;
             visitLineInk(line, child, (top, bottomPt, escapes) => {
+              const key = `${paragraph}:${line.range.start}:${unit++}`;
               const visibleEnd = Math.min(bottomPt, paragraphEnd, escapes ? cellEnd : contentEnd);
-              if (top >= visibleEnd) return;
-              first = Math.min(first, top);
-              last = Math.max(last, visibleEnd);
+              if (top >= visibleEnd || visibleEnd <= end + epsilonPt) return;
+              const hidden = top >= end;
+              // A merged cell can be walked once per fragment row.
+              if (hidden || !loss.has(key)) loss.set(key, { hidden, ...place });
             });
-            if (last <= end + epsilonPt) continue;
-            if (first >= end) loss.hidden++;
-            else loss.cut++;
           }
         }
-      }
-    }
+      });
+    });
   }
   walk(fragment, translationAffine(0, 0), Infinity, Infinity);
   return loss;
+}
+
+/** Whether layout `after` shows source paint that `before` loses
+ * (`restores`), or loses some that `before` shows (`worse`). A unit one
+ * layout does not select continues on a later page, so it is not lost.
+ * A unit that both layouts cut is restored by neither, however much of
+ * it each shows. */
+export function compareClipLoss(
+  before: ReadonlyMap<string, ClipLoss>,
+  after: ReadonlyMap<string, ClipLoss>,
+): 'restores' | 'same' | 'worse' {
+  for (const [key, unit] of after) {
+    const was = before.get(key);
+    if (!was || (unit.hidden && !was.hidden)) return 'worse';
+  }
+  for (const [key, was] of before) {
+    const unit = after.get(key);
+    if (!unit || (was.hidden && !unit.hidden)) return 'restores';
+  }
+  return 'same';
 }

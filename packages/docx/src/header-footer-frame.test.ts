@@ -1133,8 +1133,8 @@ describe('headers and footers taller than the body area before compatibility mod
   // row the band does not hold stays left out there as well, or the row
   // would ask for a fresh page on every page: a 10pt header row, then a row
   // with a footnote reference, on the 4pt band.
-  const footnoted = (fontSize?: number) => ({ ...cell(''), content: [{
-    ...paragraph(''), runs: [textRun('r', fontSize), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
+  const footnoted = (fontSize?: number, mark: object = { vertAlign: 'super' }) => ({ ...cell(''), content: [{
+    ...paragraph(''), runs: [textRun('r', fontSize), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, ...mark }],
   }] });
   const oneFootnote = [{ id: 'f1', content: [paragraph('note')] }];
   it('keeps the header row left out above a clipped row with a footnote', () => {
@@ -1211,11 +1211,13 @@ describe('headers and footers taller than the body area before compatibility mod
 
   // An 84pt exact repeated header row, then a row of one 110pt line with a
   // footnote reserving 16pt: page 2 repeats the header and paints the first
-  // 16pt of the row below it, with its footnote.
+  // 16pt of the row below it, with its footnote. Both runs are cut with or
+  // without the header (a superscript reference mark would be cut below it
+  // and shown whole without it, which leaves the header out).
   it('repeats the header above a clipped footnoted row on an ordinary page', () => {
     for (const settings of bothModes) {
       const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
-      const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], settings);
+      const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110, { fontSize: 110 })] }, row('r3')], settings);
       expect(bodyTops(pages)).toEqual([[['hd', 20]], [['hd', 20], ['r1', 104]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
       expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 100, undefined]);
       expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
@@ -1687,6 +1689,141 @@ describe('headers and footers taller than the body area before compatibility mod
       const top = placed.rows[0]!.cells[0]!.flowBounds.yPt + block.offsetPt + clip.yPt;
       expect(top).toBeCloseTo(76);
       expect(top + clip.heightPt).toBeLessThanOrEqual(pages[0]!.layers.notes[0]!.flowBounds.yPt);
+    }
+  });
+
+  // The page clip against each unit of source paint (table-clip-loss.ts),
+  // on the 100pt band of an ordinary page. `blockTops` gives, per cell of
+  // the last row on a page, where its first block starts below the row top.
+  const blockTops = (pages: ReturnType<typeof pagesOf>, pageIndex = 0) => {
+    const placed = bodyTables(pages)[pageIndex]![0]!.rows.at(-1)!;
+    return placed.cells.map((placedCell) => placedCell.flowBounds.yPt + placedCell.blocks[0]!.offsetPt - placed.flowBounds.yPt);
+  };
+  const exactLine = (text: string) => ({ ...paragraph(text), lineSpacing: { value: 25, rule: 'exact', explicit: true } });
+  const header80 = { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' };
+  const mode15 = { compatibilityMode: 15 } as const;
+  const tablePages = (rows: readonly object[], settings?: DocxDocumentModel['settings']) => (
+    narrowPages({ ...noStories, section, body: [tableOf(rows), paragraph('p')] }, settings));
+
+  // §17.4.83: a cantSplit row that the page clips keeps the authored
+  // alignment of every cell whose paint the clip shows. The stub puts the
+  // 10pt glyph of a 25pt exact line at 12..22pt, so a bottom-aligned line
+  // of a 102pt row is cut only in its trailing spacing, and of a 104pt row
+  // in its glyph.
+  it.each([
+    ['exact', 'center', 105, paragraph('x'), 47.5],
+    ['atLeast', 'center', 105, paragraph('x'), 47.5],
+    ['exact', 'bottom', 102, exactLine('x'), 77],
+    ['atLeast', 'bottom', 102, exactLine('x'), 77],
+    ['exact', 'bottom', 104, exactLine('x'), 0],
+    ['atLeast', 'bottom', 104, exactLine('x'), 0],
+    ['exact', 'bottom', 105, paragraph('x'), 0],
+    ['exact', 'center', 300, paragraph('x'), 0],
+    ['exact', 'top', 105, paragraph('x'), 0],
+  ] as const)('aligns the cell of a clipped cantSplit %s row (%s, %spt) by its visible paint', (rowHeightRule, vAlign, rowHeight, content, top) => {
+    const data = { ...row('', true), rowHeight, rowHeightRule, cells: [{ ...cell(''), vAlign, content: [content] }] };
+    for (const settings of bothModes) {
+      const pages = tablePages([data], settings);
+      expect(blockTops(pages)[0]).toBeCloseTo(top);
+      expect(paintedTexts(pages)[0]).toBe('x');
+      expect(bodyTables(pages)[0]![0]!.clipBounds?.heightPt).toBeCloseTo(100);
+    }
+  });
+
+  it('decides the alignment of a clipped cantSplit row for each cell', () => {
+    const half = (over: object) => ({ ...cell('x'), widthPt: 40, ...over });
+    const data = { ...row('', true), rowHeight: 105, rowHeightRule: 'exact', cells: [
+      half({ vAlign: 'center' }), half({ vAlign: 'bottom' }),
+    ] };
+    for (const settings of bothModes) expect(blockTops(tablePages([data], settings))).toEqual([47.5, 0]);
+    // An auto row of eleven lines: the single line beside them is shown
+    // where a centered cell puts it and hidden where a bottom cell does.
+    const auto = (vAlign: string) => ({ ...row('', true), cells: [
+      { ...half({}), content: linesOf('a', 11) }, half({ vAlign }),
+    ] });
+    expect(blockTops(tablePages([auto('center')], mode15))).toEqual([0, 50]);
+    expect(blockTops(tablePages([auto('bottom')], mode15))).toEqual([0, 0]);
+  });
+
+  it('keeps a rotated cell of a clipped cantSplit row as authored beside a realigned cell', () => {
+    const rotated = { ...cell('v'), widthPt: 40, vAlign: 'center', textDirection: 'tbRl' };
+    const cells = (vAlign: string) => [rotated, { ...cell('x'), widthPt: 40, vAlign }];
+    const placedCells = (vAlign: string) => bodyTables(tablePages([
+      { ...row('', true), rowHeight: 300, rowHeightRule: 'exact', cells: cells(vAlign) },
+    ], mode15))[0]![0]!.rows[0]!.cells;
+    const [authored, realigned] = [placedCells('top'), placedCells('center')];
+    expect(realigned[0]).toEqual(authored[0]);
+    expect(realigned[1]!.blocks[0]!.offsetPt).toBeCloseTo(authored[1]!.blocks[0]!.offsetPt);
+  });
+
+  it('keeps a centered nested table that the clip of a cantSplit row shows', () => {
+    const inner = tableOf([{ ...row('x'), rowHeight: 20, rowHeightRule: 'exact' }]);
+    const data = (rowHeight: number) => ({ ...row('', true), rowHeight, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), vAlign: 'center', content: [inner, paragraph('')] }] });
+    expect(blockTops(tablePages([data(105)], mode15))[0]).toBeCloseTo(42.5);
+    expect(blockTops(tablePages([data(300)], mode15))[0]).toBeCloseTo(0);
+  });
+
+  it.each([[105, 47.5], [300, 0]])('aligns the cell of a clipped %spt cantSplit row of a nested table the same way', (rowHeight, top) => {
+    const inner = tableOf([{ ...row('', true), rowHeight, rowHeightRule: 'exact', cells: [{ ...cell('x'), vAlign: 'center' }] }]);
+    const outer = { ...row(''), cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
+    for (const settings of bothModes) {
+      const pages = tablePages([outer], settings);
+      const placed = bodyTables(pages)[0]![0]!.rows[0]!.cells[0]!.blocks[0]!.layout as (typeof pages)[number]['layers']['body'][number] & { kind: 'table' };
+      expect(placed.rows[0]!.cells[0]!.blocks[0]!.offsetPt).toBeCloseTo(top);
+      expect(paintedTexts(pages)[0]).toBe('x');
+    }
+  });
+
+  // The repeat is left out before an alignment is given up, and both only
+  // where each restores paint: the 105pt row shows its centered line
+  // without the header; the centered line of the 300pt row is hidden with
+  // or without it, so the row is laid out from its top below the header,
+  // and without the header where three lines need more than its 20pt.
+  it.each([
+    [105, 1, 'x1', 47.5], [300, 1, 'hd,x1', 0], [300, 3, 'x1,x2,x3', 0],
+  ] as const)('settles the header and the alignment of a %spt cantSplit row of %s centered lines', (rowHeight, lines, expected, top) => {
+    const data = { ...row('', true), rowHeight, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), vAlign: 'center', content: linesOf('x', lines) }] };
+    for (const settings of bothModes) {
+      const pages = tablePages([header80, data], settings);
+      expect(paintedTexts(pages)[1]).toBe(expected);
+      expect(blockTops(pages, 1)[0]).toBeCloseTo(top);
+    }
+  });
+
+  // A row that may split is laid out from its top once its authored track
+  // exceeds the band (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), as before.
+  it.each(['center', 'bottom'])('lays a %s cell of a clipped splittable exact row out from its top', (vAlign) => {
+    const data = { ...row(''), rowHeight: 105, rowHeightRule: 'exact', cells: [{ ...cell('x'), vAlign }] };
+    for (const settings of bothModes) expect(blockTops(tablePages([data], settings))[0]).toBeCloseTo(0);
+  });
+
+  // A 110pt "X" is cut by the 100pt band with or without the header. The
+  // 10pt "y" beside it on the same baseline (80..90pt into the line) is
+  // hidden below the 80pt header and shown without it: the header is left
+  // out for the run it hides, not kept for the line it cuts either way.
+  const tallRun = (...rest: string[]) => ({ ...paragraph(''), runs: [textRun('X', 110), ...rest.map((text) => textRun(text))] });
+  it.each([
+    ['a cantSplit row', (line: object) => ({ ...row('', true), cells: [{ ...cell(''), content: [line] }] })],
+    ['a splittable row', (line: object) => ({ ...row(''), cells: [{ ...cell(''), content: [line] }] })],
+    ['an atLeast row', (line: object) => ({ ...row('', true), rowHeight: 30, rowHeightRule: 'atLeast', cells: [{ ...cell(''), content: [line] }] })],
+    ['a nested row', (line: object) => ({ ...row('', true), cells: [{ ...cell(''), content: [
+      tableOf([{ ...row(''), cells: [{ ...cell(''), content: [line] }] }]), paragraph('')] }] })],
+  ] as const)('compares each run of a line that %s leaves cut either way', (_name, data) => {
+    for (const settings of bothModes) {
+      expect(pageTexts(tablePages([header80, data(tallRun('y'))], settings))[1]).toBe('Xy');
+      expect(pageTexts(tablePages([header80, data(tallRun())], settings))[1]).toBe('hd,X');
+    }
+  });
+
+  // §17.4.80: an exact row clips its own cell under every choice, so "y"
+  // is hidden either way. The page cuts the 60pt row below the header
+  // above the end of that clip, and shows all of it without the header.
+  it('charges the page only what the clip of an exact row leaves', () => {
+    const data = { ...row('', true), rowHeight: 60, rowHeightRule: 'exact', cells: [{ ...cell(''), content: [tallRun('y')] }] };
+    for (const settings of bothModes) {
+      expect(pageTexts(tablePages([header80, data], settings))[1]).toBe('Xy,p');
     }
   });
 
