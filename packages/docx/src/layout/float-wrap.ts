@@ -236,7 +236,7 @@ export interface FloatWrapPreparationDiagnostics {
   polygonSnapshotPointCount: number;
 }
 
-const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, ScheduleIndex>>();
+const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, SweepSchedule>>();
 
 /** Whether any rectangle bounds its gaps with a least width
  * (FloatRect.leastBoundedGapPt): only then do objects outside the
@@ -556,183 +556,37 @@ export function resolveLineFloatWindow(
   );
 }
 
-// An AVL sequence of sorted chunks. Joining two cached ranges changes only
-// the path between them, even when a short query bridges two large tails.
-// Adjacent chunks can share one endpoint, counted in the left chunk only.
-class EventOrder {
-  readonly length: number;
-  readonly height: number;
-  readonly first: number;
-  readonly last: number;
-  private readonly offset: number;
-
-  constructor(private readonly values: readonly number[], private readonly left?: EventOrder,
-    private readonly right?: EventOrder) {
-    this.first = left ? left.first : values[0]!;
-    this.last = right ? right.last : values[values.length - 1]!;
-    this.offset = left && right ? left.length - Number(left.last === right.first) : 0;
-    this.length = right ? this.offset + right.length : values.length;
-    this.height = left && right ? 1 + Math.max(left.height, right.height) : 1;
-  }
-
-  at(i: number, work: ClearSearchWork): number {
-    if (!this.left) return this.values[i]!;
-    work.scheduleOperationCount += 1;
-    return i < this.left.length ? this.left.at(i, work) : this.right!.at(i - this.offset, work);
-  }
-
-  join(right: EventOrder, work: ClearSearchWork): EventOrder {
-    if (!this.length) return right;
-    if (!right.length) return this;
-    work.scheduleOperationCount += 1;
-    const pair = (a: EventOrder, b: EventOrder) => new EventOrder([], a, b);
-    if (this.height > right.height + 1) {
-      const a = this.left!;
-      const b = this.right!.join(right, work);
-      if (b.height <= a.height + 1) return pair(a, b);
-      const inner = b.left!;
-      return inner.height > b.right!.height
-        ? pair(pair(a, inner.left!), pair(inner.right!, b.right!))
-        : pair(pair(a, inner), b.right!);
-    }
-    if (right.height > this.height + 1) {
-      const a = this.join(right.left!, work);
-      const b = right.right!;
-      if (a.height <= b.height + 1) return pair(a, b);
-      const inner = a.right!;
-      return inner.height > a.left!.height
-        ? pair(pair(a.left!, inner.left!), pair(inner.right!, b))
-        : pair(a.left!, pair(inner, b));
-    }
-    return pair(this, right);
-  }
-
-  // Descend once to the chunk holding the bound. Seek exponentially within
-  // it so a distant suffix never increases the cost of the same prefix.
-  bound(y: number, low: number, high: number, inclusive: boolean, work: ClearSearchWork): number {
-    if (low >= high) return low;
-    const past = (value: number): boolean => {
-      work.scheduleOperationCount += 1;
-      return inclusive ? value > y : value >= y;
-    };
-    if (this.left) {
-      if (high <= this.left.length || (low < this.left.length && past(this.left.last))) {
-        return this.left.bound(y, low, Math.min(high, this.left.length), inclusive, work);
-      }
-      return this.offset + this.right!.bound(y, Math.max(low, this.left.length) - this.offset,
-        high - this.offset, inclusive, work);
-    }
-    if (high === this.length && y > this.last) return high;
-    let end = low;
-    for (let stride = 1; end < high && !past(this.values[end]!); stride *= 2) {
-      low = end + 1;
-      end += stride;
-    }
-    high = Math.min(end, high);
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (past(this.values[middle]!)) high = middle;
-      else low = middle + 1;
-    }
-    return low;
-  }
-}
-
 interface SweepSchedule {
-  readonly lo: number;
-  readonly stop: number;
-  readonly events: EventOrder;
-  readonly after: number;
-  readonly contours: Map<PreparedFloatRect, EventOrder>;
+  readonly events: readonly number[];
+  readonly contours: ReadonlyMap<PreparedFloatRect, readonly number[]>;
 }
 
-function scheduleIndex() {
-  let visits = 0;
-  return {
-    ranges: orderedIntervals<SweepSchedule>(() => { visits += 1; }),
-    get visits() { return visits; },
-    shifts: new Map<PreparedFloatRect, Map<number, number>>(),
-  };
-}
-type ScheduleIndex = ReturnType<typeof scheduleIndex>;
-
-/** Index only holes in the requested interval. Keep disjoint ranges apart
- * until a query spans the gap. Lookahead and clipped cursor points are not
- * structural events of the newly joined range. */
+/** Each horizontal view owns one full order per probe height. Build both
+ * global and contour orders once so disjoint searches never have to join
+ * ranges or revisit geometry when their cursor or stop changes. */
 function finiteStructuralEvents(
   probeH: number,
   prepared: PreparedFloatWrap,
-  from: number,
-  stop: number,
   work: MutableLineFloatSweepDiagnostics,
 ): SweepSchedule {
   const cache = sweepEventCache.get(prepared);
   if (!cache) throw new Error('Prepared float geometry omitted its sweep cache');
-  let index = cache.get(probeH);
-  if (!index) {
-    index = scheduleIndex();
-    cache.set(probeH, index);
-  }
-  const { ranges, shifts, visits } = index;
-  const previous = ranges.find(from);
-  if (previous && (previous.stop >= stop || previous.after > stop)) {
-    work.scheduleOperationCount += index.visits - visits;
-    return previous;
-  }
-  const read = (lo: number, hi: number) => readSchedule(prepared, probeH, lo, hi, shifts, work);
-  const join = (left: SweepSchedule, right: SweepSchedule): SweepSchedule => {
-    const contours = left.contours;
-    for (const [float, order] of right.contours) {
-      work.scheduleOperationCount += 1;
-      contours.set(float, contours.get(float)!.join(order, work));
-    }
-    return { lo: left.lo, stop: right.stop, after: right.after, events: left.events.join(right.events, work), contours };
-  };
-  let result = previous && (previous.stop >= from || previous.after >= from) ? previous : undefined;
-  let next = ranges.find(from, true);
-  while (next && next.lo <= stop) {
-    if (!result) result = read(from, next.lo);
-    else if (result.after < next.lo) result = join(result, read(result.after, next.lo));
-    result = join(result, next);
-    ranges.remove(next.lo);
-    next = ranges.find(next.lo, true);
-  }
-  if (!result) result = read(from, stop);
-  else if (result.stop < stop && result.after <= stop) result = join(result, read(result.after, stop));
-  // Coalesce searches in the same empty slab, including reverse order.
-  if (next && result.after >= next.lo) {
-    result = join(result, next);
-    ranges.remove(next.lo);
-  }
-  ranges.put(result);
-  work.scheduleOperationCount += index.visits - visits;
-  return result;
-}
-
-function readSchedule(
-  prepared: PreparedFloatWrap,
-  probeH: number,
-  from: number,
-  stop: number,
-  shifts: Map<PreparedFloatRect, Map<number, number>>,
-  work: MutableLineFloatSweepDiagnostics,
-): SweepSchedule {
+  const cached = cache.get(probeH);
+  if (cached) return cached;
   const candidates = new Set<number>();
-  const contours = new Map<PreparedFloatRect, EventOrder>();
+  const contours = new Map<PreparedFloatRect, readonly number[]>();
   const compare = (left: number, right: number): number => {
     work.scheduleOperationCount += 1;
     return left - right;
   };
-  let after = Number.POSITIVE_INFINITY;
   for (const float of prepared.floats) {
     const { rect, polygon } = float;
     const local = new Set<number>();
     const appendY = (value: number): void => {
       work.scheduleOperationCount += 1;
-      if (!Number.isFinite(value) || value < from) return;
-      if (value > stop) after = Math.min(after, value);
-      else candidates.add(value);
-      if (polygon && value <= stop && value <= rect.yBottom && value >= lower) local.add(value);
+      if (!Number.isFinite(value)) return;
+      candidates.add(value);
+      if (polygon && value <= rect.yBottom && value >= lower) local.add(value);
     };
     const lower = bandReachLowerBound(rect.yTop, probeH).lo;
     appendY(lower);
@@ -740,31 +594,48 @@ function readSchedule(
     if (rect.exemptLineTopPt !== undefined) appendY(rect.exemptLineTopPt);
     if (rect.topEdgeInclusiveFromYPt !== undefined) appendY(rect.topEdgeInclusiveFromYPt);
     if (!polygon) continue;
-    let shifted = shifts.get(float);
-    if (!shifted) {
-      shifted = new Map();
-      shifts.set(float, shifted);
-    }
-    for (const y of polygonLineTopEventYPts(polygon, probeH, from, stop, shifted, work)) appendY(y);
-    contours.set(float, new EventOrder([...local].sort(compare)));
+    for (const y of polygonLineTopEventYPts(polygon, probeH, work)) appendY(y);
+    contours.set(float, [...local].sort(compare));
   }
-  return { lo: from, stop, after, events: new EventOrder([...candidates].sort(compare)), contours };
+  const schedule = { events: [...candidates].sort(compare), contours };
+  cache.set(probeH, schedule);
+  return schedule;
 }
 
-/** A view of the query's events plus one boundary for the last open slab.
- * Each contour also tests the clipped first point, even on a cache hit. */
-function eventWindow(schedule: SweepSchedule, from: number, stop: number, work: ClearSearchWork,
-  order = schedule.events, after = schedule.after, firstPoint?: number) {
-  const start = from <= schedule.lo ? 0 : order.bound(from, 0, order.length, false, work);
-  const end = stop >= schedule.stop ? order.length : order.bound(stop, start, order.length, true, work);
-  const prefix = firstPoint !== undefined && (start === end || order.at(start, work) !== firstPoint) ? 1 : 0;
+/** Bracket the binary search from the cursor so a distant suffix cannot
+ * increase the cost of a short jump. Keep one boundary for the final slab. */
+function eventWindow(order: readonly number[], from: number, stop: number, work: ClearSearchWork,
+  firstPoint?: number) {
+  const at = (index: number): number => {
+    work.scheduleOperationCount += 1;
+    return order[index]!;
+  };
+  const bound = (y: number, low: number, high: number, inclusive: boolean): number => {
+    const past = (value: number) => inclusive ? value > y : value >= y;
+    let right = low;
+    for (let stride = 1; right < high && !past(at(right)); stride *= 2) {
+      low = right + 1;
+      right += stride;
+    }
+    high = Math.min(right, high);
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (past(at(middle))) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
+  const start = bound(from, 0, order.length, false);
+  const end = start === order.length || stop >= at(order.length - 1)
+    ? order.length : bound(stop, start, order.length, true);
+  const prefix = firstPoint !== undefined && (start === end || at(start) !== firstPoint) ? 1 : 0;
   const limit = end - start + prefix;
-  const boundary = end < order.length ? order.at(end, work) : after;
+  const boundary = end < order.length ? at(end) : Number.POSITIVE_INFINITY;
   const length = limit + Number(Number.isFinite(boundary) && boundary > stop);
   return {
     limit, length,
-    at: (i: number) => i === limit ? boundary : i < prefix ? firstPoint! : order.at(start + i - prefix, work),
-    upperBound: (y: number, low = 0) => order.bound(y, start + Math.max(0, low - prefix), end, true, work)
+    at: (i: number) => i === limit ? boundary : i < prefix ? firstPoint! : at(start + i - prefix),
+    upperBound: (y: number, low = 0) => bound(y, start + Math.max(0, low - prefix), end, true)
       - start + prefix,
   };
 }
@@ -1422,8 +1293,8 @@ interface ObjectTopPiece {
  *   `floatBlockedIntervals` composes the projection (§20.4.2.18 each span
  *   by itself, §20.4.2.19 one interval between the extremes, one wrap side
  *   to the band edge). A step projects the contour on one band, as one
- *   line window does; nothing of the contour is read before its first
- *   step, and a slab is read only up to `toY`.
+ *   line window does. Only the cached event order is needed before the
+ *   first projection, and a slab is projected only up to `toY`.
  */
 interface ObjectPieceStream {
   /** Where the next step's pieces start; null when none is left. Before a
@@ -1503,7 +1374,7 @@ function objectPieceStream(
     next: [strict.lo, 0],
     take: () => {
       if (events === null) {
-        events = eventWindow(schedule, fromY, toY, work, schedule.contours.get(float)!, rect.yBottom,
+        events = eventWindow(schedule.contours.get(float)!, fromY, toY, work,
           fromY > strict.lo && fromY <= rect.yBottom ? fromY : undefined);
         seek(from);
       }
@@ -1763,8 +1634,8 @@ function sortedCounting<T>(items: T[], compare: (left: T, right: T) => number, w
   });
 }
 
-/** AVL updates visit one path even for reverse insertion order. Both
- * disjoint refusals and cached schedule ranges are keyed by lower endpoint. */
+/** AVL updates visit one path even for reverse insertion order. Disjoint
+ * refusals are keyed by lower endpoint. */
 function orderedIntervals<T extends { lo: number }>(visit: () => void) {
   type Node = { value: T; height: number; left?: Node; right?: Node };
   let root: Node | undefined;
@@ -3255,11 +3126,9 @@ function computePreparedLineFloatWindowCore(
   const counters = diagnostics ?? emptyLineFloatSweepDiagnostics();
   const scope = hints === undefined ? whole : bandScopedPreparation(
     whole, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, counters);
-  const schedule = finiteStructuralEvents(probeH, scope, hints ? topY : Number.NEGATIVE_INFINITY,
-    Math.max(topY, hints?.stopYPt ?? Number.POSITIVE_INFINITY), counters);
-  const structuralEvents = eventWindow(schedule, topY, hints?.stopYPt ?? Number.POSITIVE_INFINITY, counters);
+  const schedule = finiteStructuralEvents(probeH, scope, counters);
   if (diagnostics) {
-    diagnostics.structuralEventCount = structuralEvents.length;
+    diagnostics.structuralEventCount = schedule.events.length;
     for (const { polygon } of whole.floats) {
       if (!polygon) continue;
       diagnostics.compiledIntersectionCount += polygon.intersectionCount;
@@ -3298,6 +3167,7 @@ function computePreparedLineFloatWindowCore(
   // last event below. A line there does not fit the region, so pagination
   // moves it on; nothing below the stop line is scanned.
   const stop = hints?.stopYPt;
+  const structuralEvents = eventWindow(schedule.events, topY, stop ?? Number.POSITIVE_INFINITY, counters);
   const stopped = (y: number) => evaluate(y) ?? { topY: y, xOffset: 0, maxWidth };
   if (stop !== undefined && topY >= stop) return { topY, xOffset: 0, maxWidth };
   // One candidate walk, WORD_TIGHT_WRAP_LINE_STEP_ADVANCE and
@@ -3417,8 +3287,8 @@ function computePreparedLineFloatWindowCore(
   const wholeEventAfter = (y: number): number | null => {
     if (!wholeEvents) {
       const end = stop ?? Number.POSITIVE_INFINITY;
-      const all = finiteStructuralEvents(probeH, whole, topY, end, counters);
-      wholeEvents = eventWindow(all, topY, end, counters);
+      const all = finiteStructuralEvents(probeH, whole, counters);
+      wholeEvents = eventWindow(all.events, topY, end, counters);
     }
     const events = wholeEvents;
     const low = events.upperBound(y);

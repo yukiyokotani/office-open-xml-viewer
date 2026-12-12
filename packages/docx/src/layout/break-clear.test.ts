@@ -763,14 +763,14 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       }, 60_000);
   });
 
-  it('reads no contour that a topAndBottom object or the stop line keeps the line from', () => {
+  it('projects no contour that a topAndBottom object or the stop line keeps the line from', () => {
     // The search starts at 312 and stops at 313 (the body's end), on a
     // 240-high band. A topAndBottom object from 314 to 800 refuses every
     // top the search can test, and 64 or 256 through contours from 315 to
     // 379, zigzags of 64, 128 or 252 segments, lie on the same bands. The
-    // search that tests every candidate reads none of them: its test ends
+    // search that tests every candidate projects none of them: its test ends
     // at the topAndBottom object. Neither does the cover: a contour all of
-    // whose tops an object already refuses is left out unread, and nothing
+    // whose tops an object already refuses is never projected, and nothing
     // starting past the stop line is taken.
     for (const count of [64, 256]) for (const segments of [64, 128, 252]) {
       const contours = Array.from({ length: count }, (_, index) => {
@@ -787,12 +787,18 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         312, 1, 240, 0, 468, prepared, 0, 468, undefined, 1,
         (candidate) => clearSidesFree('all', candidate.xOffset, candidate.xOffset + candidate.maxWidth, 0, 468),
         { stopYPt: 313, edgeXPts: [0, 468], ...(cover ? { reachLeftPt: 0, reachRightPt: 468 } : {}) });
+      const cold = query(false);
       const every = query(false);
       const covered = query(true);
       const label = `${count} ${segments}`;
       expect(covered.window, label).toEqual(every.window);
       expect(covered.window.topY, label).toBe(313);
-      // Only the two event-index seeks per contour, no band projections.
+      // Cold scheduling shifts both orders once, without projecting a band.
+      expect(cold.window, label).toEqual(every.window);
+      expect(cold.diagnostics.scheduleEventReadCount, label).toBe(2 * count * (segments + 1));
+      expect(cold.diagnostics.contourReadCount, label).toBe(0);
+      expect(every.diagnostics.scheduleEventReadCount, label).toBe(0);
+      expect(covered.diagnostics.scheduleEventReadCount, label).toBe(0);
       expect(every.diagnostics.scheduleOperationCount, label).toBeLessThan(count * (2 * Math.ceil(Math.log2(segments + 2)) + 16));
       expect(every.diagnostics.contourReadCount, label).toBe(0);
       expect(covered.diagnostics.contourReadCount, label).toBe(0);
@@ -900,6 +906,33 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     const distant = (count: number, top = 400) => contour('through', [[100, top],
       ...Array.from({ length: count }, (_, i) => [110 + i % 2, top + i] as const), [100, top + count - 1]]);
 
+    it('reuses one height schedule after disjoint warm-ups for clear and ordinary lines', () => {
+      for (const count of [32, 64, 128, 256, 512]) {
+        const floats = [float(0, 10, 0, 10), ...Array.from({ length: count }, (_, i) => {
+          const y = 100 + 32 * i;
+          return contour('through', [[100, y], [110, y], [110, y + 8], [100, y + 8]]);
+        })];
+        const warm = () => {
+          const prepared = prepareFloatWrap(floats);
+          for (let i = 0; i < count; i += 1) {
+            const y = 100 + 32 * i;
+            clearQuery(prepared, y, y + 1);
+          }
+          return prepared;
+        };
+        const clear = clearQuery(warm(), 0, 100 + 32 * count);
+        const ordinary = computePreparedLineFloatWindowWithDiagnostics(0, 1, 5, 0, 200, warm());
+        expect(clear.window.topY).toBe(10);
+        expect(clear.diagnostics.evaluatedYCount).toBe(2);
+        expect(clear.diagnostics.scheduleOperationCount).toBeLessThanOrEqual(4 * count);
+        expect(clear.diagnostics.scheduleEventReadCount).toBe(0);
+        expect(ordinary.window).toEqual({ topY: 0, xOffset: 10, maxWidth: 190 });
+        // The merge base only looks up the cached schedule when the first candidate fits.
+        expect(ordinary.diagnostics.evaluatedYCount).toBe(1);
+        expect(ordinary.diagnostics.scheduleOperationCount).toBe(0);
+      }
+    });
+
     it('bounds warm jumps by the events before the stop', () => {
       const costs = new Set<number>();
       for (const count of [64, 128, 256, 512, 1024, 4096]) {
@@ -915,7 +948,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       expect(costs.size).toBe(1);
     });
 
-    it('extends overlapping ranges without rereading shifted events', () => {
+    it('queries overlapping ranges without rereading shifted events', () => {
       const floats = [float(0, 10, 0, 10), distant(4096), float(500, 510)];
       const prepared = prepareFloatWrap(floats);
       expect(clearQuery(prepared, 0, 4536).diagnostics.scheduleEventReadCount).toBe(8192);
@@ -927,8 +960,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       }
     });
 
-    it('bridges two distant tails without moving either cached order', () => {
-      const costs = new Set<number>();
+    it('seeks between two distant tails without rereading either contour', () => {
       for (const count of [64, 512, 4096]) {
         const prepared = prepareFloatWrap([float(0, 10, 10000, 10010), distant(count), distant(count, 10400)]);
         clearQuery(prepared, 0, 10001);
@@ -937,12 +969,11 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(result.window.topY).toBe(10010);
         expect(result.window).toEqual(clearQuery(prepared, 10000, 10020, false).window);
         expect(result.diagnostics.scheduleEventReadCount).toBe(0);
-        costs.add(result.diagnostics.scheduleOperationCount);
+        expect(result.diagnostics.scheduleOperationCount).toBeLessThanOrEqual(2 * Math.ceil(Math.log2(count)) + 22);
       }
-      expect([...costs]).toHaveLength(1);
     });
 
-    it('joins disjoint schedules in either direction and isolates geometry, height and band changes', () => {
+    it('queries disjoint ranges in either direction and isolates geometry, height and band changes', () => {
       for (const bottom of [402, 413]) {
         const floats = [float(0, 10, 390, bottom), distant(64), float(500, 510)];
         const prepared = prepareFloatWrap(floats);
@@ -984,11 +1015,14 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         const { every, covered, cold } = run(floats, 0, 5, 10);
         expect(covered.window).toEqual(every.window);
         expect(covered.window.topY).toBe(10);
-        // One intersecting span, two shifted orders and logarithmic paths
-        // in the span and event indexes. No charge for the tail itself.
+        // Charge the full sort once per height. Later queries only seek
+        // to the intersecting span and the two ends of the event window.
         const depth = Math.ceil(Math.log2(count + 1));
-        expect(cold.diagnostics.scheduleOperationCount).toBeLessThan(4 * depth + 30);
-        expect(every.diagnostics.scheduleOperationCount).toBeLessThan(5);
+        expect(cold.diagnostics.scheduleEventReadCount).toBe(2 * (count + 1));
+        expect(cold.diagnostics.scheduleOperationCount).toBeLessThan(4 * (count + 1) * depth);
+        expect(every.diagnostics.scheduleEventReadCount).toBe(0);
+        expect(covered.diagnostics.scheduleEventReadCount).toBe(0);
+        expect(every.diagnostics.scheduleOperationCount).toBeLessThanOrEqual(10);
         checkWork(`tail ${count} ${scoped}`, floats.length + 3 + 2 * depth, covered.diagnostics, every.diagnostics);
       }
     });
