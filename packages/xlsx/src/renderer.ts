@@ -1853,10 +1853,13 @@ function drawHashFill(
   cx: number, cy: number, cellW: number, cellH: number,
   alignV: string, font: CellFont, cs: number, cjkFallback?: CjkLang,
 ): void {
-  const padding = 3;
-  const left = Math.max(0, cx) + padding;
-  const available = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
-  if (available <= 0) return;
+  const start = Math.max(0, cx);
+  const span = Math.min(cx + cellW, ctx.canvas.width) - start;
+  if (span <= 0) return;
+  // If both insets consume the cell, let its clip show part of one hash.
+  const padding = span > 2 * 3 ? 3 : 0;
+  const left = start + padding;
+  const available = span - 2 * padding;
   // The marker is text in the cell font like any value (symbol-paint.ts).
   const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
   ctx.font = buildFont(ctx, vertAlignDrawFont(painted.font), cs, cjkFallback, painted.text);

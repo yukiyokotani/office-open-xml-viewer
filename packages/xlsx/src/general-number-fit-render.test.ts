@@ -103,6 +103,13 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect(paint({ ...opts, value: -123.4 })).toContain('-123.4');
   });
 
+  it('shortens the complete General section before showing overflow', () => {
+    const opts = { value: 123456789, anchorOffscreen: false, formatCode: '"USD "General' };
+    expect(paint({ ...opts, charWidth: 3 })).toContain('USD 1E+08');
+    expect(hashes(paint({ ...opts, charWidth: 2 }))).toHaveLength(1);
+    expect(hashes(paint({ ...opts, charWidth: 0.25 }))).toEqual(['#']);
+  });
+
   it('keeps the overflow marker out of the conditional icon', () => {
     const xs: number[] = [];
     for (const icon of [false, true]) {
