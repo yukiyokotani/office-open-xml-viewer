@@ -364,8 +364,9 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
   });
 
   // Row heights Excel for Windows gives rows without `ht` on load (control
-  // workbooks, issue #2592): only wrapped text grows a row.
-  it('grows a row for the lines of wrapped text only', () => {
+  // workbooks, issue #2592): the lines of wrapped text grow a row, the width
+  // of a number does not.
+  it('grows a row for the lines paint lays out', () => {
     const grown = (
       styleIndex: number, value: Worksheet['rows'][number]['cells'][number]['value'], width = 30,
     ): boolean => {
@@ -383,11 +384,14 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(grown(1, text)).toBe(true);
     // Unless they are the boundaries of its content (an OpenDocument cell).
     expect(grown(0, { ...text, explicitBreaks: true })).toBe(true);
-    // A number is one line: neither the spaces of its format in a narrow
-    // column nor a line feed in it grow the row, Wrap Text on.
+    // A number does not wrap: the spaces of its format in a narrow column
+    // do not grow the row, Wrap Text on.
     const number = { type: 'number' as const, number: 12345 };
     expect(grown(5, number, 5)).toBe(false);
-    expect(grown(6, number)).toBe(false);
+    // The line feed of its format is a line of paint and grows the row.
+    // (Excel keeps that row one line high and shows one of the lines; which
+    // one is not measured yet.)
+    expect(grown(6, number)).toBe(true);
     expect(grown(1, { type: 'text', text: 'one two three' }, 5)).toBe(true);
   });
 

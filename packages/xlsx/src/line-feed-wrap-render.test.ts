@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HEADER_H, HEADER_W, renderViewport } from './renderer.js';
+import { applyAutoRowHeights, HEADER_H, HEADER_W, renderViewport } from './renderer.js';
 import type { CellValue, Styles, Worksheet } from './types.js';
 
 // What Excel paints for a line feed with and without Wrap Text, and for a
@@ -8,7 +8,6 @@ import type { CellValue, Styles, Worksheet } from './types.js';
 // Windows (issue #2592): a text cell "top<LF>bottom" and the number format
 // "USD"<LF>0 in rows of one and of three lines, bottom and top aligned, and
 // numbers whose format has a space in columns narrower than their text.
-// The rows of those workbooks are 14.25 pt, one line of their Normal font.
 
 interface Drawn { text: string; x: number; y: number; baseline: string }
 
@@ -23,6 +22,10 @@ function paint(opts: {
   charWidth?: number; rowHeight?: number;
   /** A1 is merged over A1:C1 and scrolled out of view, the merge still visible. */
   anchorOffscreen?: boolean;
+  /** Zoom (1 = 100%). */
+  cellScale?: number;
+  /** Fit the height of the row to its content first, as loading a sheet does. */
+  autoFit?: boolean;
 }): { drawn: Drawn[]; reported: string[] } {
   const drawn: Drawn[] = [];
   const reported: string[] = [];
@@ -58,22 +61,13 @@ function paint(opts: {
     mergeCells: opts.anchorOffscreen ? [{ top: 1, left: 1, bottom: 1, right: 3 }] : [],
     freezeRows: 0, freezeCols: 0, images: [], charts: [], conditionalFormats: [],
   } as unknown as Worksheet;
+  if (opts.autoFit) applyAutoRowHeights(ctx, ws, styles);
   renderViewport(ctx, ws, styles, { row: 1, col: opts.anchorOffscreen ? 2 : 1, rows: 1, cols: 1 },
-    { onTextRun: (run) => reported.push(run.text) });
+    { onTextRun: (run) => reported.push(run.text), cellScale: opts.cellScale });
   // The column and row headers are drawn after the cell.
   expect(drawn.splice(-2).map((d) => d.text)).toEqual([opts.anchorOffscreen ? 'B' : 'A', '1']);
   return { drawn, reported };
 }
-
-/** Top and bottom of row 1 for a row height in points (96 px per 72 pt). */
-const rowBox = (rowHeight: number) => ({ top: HEADER_H, bottom: HEADER_H + Math.round(rowHeight * 96 / 72) });
-/** The texts whose line starts inside the row: what its clip leaves whole
- *  or cut at the bottom. A line above the row is hidden. */
-const startingInRow = (drawn: Drawn[], rowHeight: number): string[] => {
-  const { top, bottom } = rowBox(rowHeight);
-  return drawn.filter((d) => d.baseline === 'top' ? d.y >= top && d.y < bottom : d.y > top && d.y <= bottom)
-    .map((d) => d.text);
-};
 
 const texts = (drawn: Drawn[]) => drawn.map((d) => d.text);
 const text = (value: string): CellValue => ({ type: 'text', text: value });
@@ -177,54 +171,62 @@ describe('a text of explicit breaks (the paragraphs of an OpenDocument cell)', (
   });
 });
 
-// Which lines of a block taller than its row Excel shows (control
-// workbooks, issue #2592): it lays out a line for as long as the lines
-// before it leave room, and aligns those.
-describe('lines that do not fit their row', () => {
-  const USD = { value: number(12345), formatCode: '"USD"\n0', wrap: true };
+// A block is laid out whole and aligned in its row; the row is fitted to
+// the same lines when its height is automatic. (Which lines Excel shows of a
+// block taller than its row is not decided here.)
+describe('a block and the automatic height of its row', () => {
+  const twelve = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+  const cases: Array<[string, Parameters<typeof paint>[0]]> = [
+    ['a wrapped text', { value: text(twelve.join('\n')), wrap: true }],
+    ['a text of explicit breaks', { value: paragraphs(twelve.join('\n')) }],
+    ['a wrapped rich text', {
+      value: { type: 'text', text: twelve.join('\n'), runs: twelve.map((line, i) => ({ text: i ? `\n${line}` : line })) },
+      wrap: true,
+    }],
+  ];
 
-  it('keeps the first line of a wrapped number in a row of one line', () => {
-    // The row is not grown for a number, so this is how the cell loads.
-    const { drawn } = paint({ ...USD });
-    expect(texts(drawn)).toEqual(['USD']);
-    // It sits where the one line of an unwrapped cell does.
-    const single = paint({ value: text('USD') }).drawn[0];
-    expect([drawn[0].y, drawn[0].baseline]).toEqual([single.y, single.baseline]);
+  /** The texts of each painted line, top to bottom. */
+  const lines = (drawn: Drawn[]): string[] => {
+    const byY = new Map<number, string>();
+    for (const d of drawn) byY.set(d.y, (byY.get(d.y) ?? '') + d.text);
+    return [...byY.entries()].sort((a, b) => a[0] - b[0]).map(([, line]) => line);
+  };
+  /** Bottom aligned: a block taller than its row starts above it. */
+  const startsInRow = (drawn: Drawn[], cellScale: number): boolean =>
+    Math.min(...drawn.map((d) => d.y)) >= Math.round(HEADER_H * cellScale);
+
+  describe.each([1, 1.5, 2])('at a zoom of %s', (cellScale) => {
+    it.each(cases)('shows every line of %s in the row fitted to it', (_name, cell) => {
+      const { drawn } = paint({ ...cell, cellScale, autoFit: true });
+      expect(lines(drawn)).toEqual(twelve);
+      expect(startsInRow(drawn, cellScale)).toBe(true);
+    });
+
+    it.each(cases)('shows every line of %s in a row of the fitted height set by hand', (_name, cell) => {
+      // 165 pt is the height the fit gives twelve 11 pt lines.
+      const { drawn } = paint({ ...cell, cellScale, rowHeight: 165 });
+      expect(lines(drawn)).toEqual(twelve);
+      expect(startsInRow(drawn, cellScale)).toBe(true);
+      // A row one line shorter does not hold the block.
+      expect(startsInRow(paint({ ...cell, cellScale, rowHeight: 150 }).drawn, cellScale)).toBe(false);
+    });
+
+    it('lays out the same lines of a block taller than its row', () => {
+      const { drawn } = paint({ value: text('a\nb\nc\nd\ne'), wrap: true, rowHeight: 45, cellScale });
+      expect(lines(drawn)).toEqual(['a', 'b', 'c', 'd', 'e']);
+      const top = Math.round(HEADER_H * cellScale);
+      expect(drawn.filter((d) => d.y >= top).map((d) => d.text)).toEqual(['c', 'd', 'e']);
+    });
   });
 
-  it('lays out the second line once the row is a pixel taller, which hides the first', () => {
-    const { drawn } = paint({ ...USD, rowHeight: 15 });
+  it('fits the row of a wrapped number to the lines of its format', () => {
+    const { drawn } = paint({ value: number(12345), formatCode: '"USD"\n0', wrap: true, autoFit: true });
     expect(texts(drawn)).toEqual(['USD', '12345']);
-    expect(startingInRow(drawn, 15)).toEqual(['12345']);
-  });
-
-  it('shows the lines before the one that crosses the row end, bottom aligned', () => {
-    // Five lines in a row with room for three: the fourth is laid out, the
-    // fifth is not, and the first is above the row.
-    const { drawn } = paint({ value: text('a\nb\nc\nd\ne'), wrap: true, rowHeight: 45 });
-    expect(texts(drawn)).toEqual(['a', 'b', 'c', 'd']);
-    expect(startingInRow(drawn, 45)).toEqual(['b', 'c', 'd']);
-  });
-
-  it('shows the first lines when top aligned', () => {
-    const { drawn } = paint({ value: text('a\nb\nc\nd\ne'), wrap: true, alignV: 'top', rowHeight: 45 });
-    expect(texts(drawn)).toEqual(['a', 'b', 'c', 'd']);
-    expect(drawn[0].y).toBeGreaterThanOrEqual(rowBox(45).top);
-    // The fourth starts in the row and is cut by its end.
-    expect(startingInRow(drawn, 45)).toEqual(['a', 'b', 'c', 'd']);
-    expect(drawn[3].y + 19).toBeGreaterThan(rowBox(45).bottom);
-  });
-
-  it('lays out every line of a block its row holds', () => {
-    const { drawn } = paint({ value: text('a\nb\nc'), wrap: true, rowHeight: 45 });
-    expect(startingInRow(drawn, 45)).toEqual(['a', 'b', 'c']);
-  });
-
-  it('applies to rich text', () => {
-    const rich: CellValue = { type: 'text', text: 'a\nb\nc\nd\ne', runs: [{ text: 'a\nb\n' }, { text: 'c\nd\ne' }] };
-    const { drawn } = paint({ value: rich, wrap: true, rowHeight: 45 });
-    expect(startingInRow(drawn, 45)).toEqual(['b', 'c', 'd']);
-    expect(texts(drawn)).not.toContain('e');
+    expect(drawn[0].y).toBeGreaterThanOrEqual(HEADER_H);
+    // A number without a line feed is one line however narrow its column.
+    const narrow = paint({ value: number(12345), formatCode: '00" "000', wrap: true, charWidth: 3, autoFit: true }).drawn;
+    const single = paint({ value: text('x'), wrap: true, autoFit: true }).drawn[0];
+    expect(narrow.map((d) => [d.text, d.y, d.baseline])).toEqual([['12 345', single.y, single.baseline]]);
   });
 });
 

@@ -1654,43 +1654,6 @@ export interface RichCellGeom {
   /** The value breaks only at its line feeds, never at the cell width (see
    *  {@link breaksAtLineFeedsOnly}). */
   lineFeedsOnly?: boolean;
-  /** {@link lineRoomScale} of the sheet. */
-  lineRoomScale?: number;
-}
-
-/**
- * The room a line takes in a row, as a multiple of its line box: the sheet's
- * automatic default row height (§18.3.1.81 `defaultRowHeight`) is the height
- * Excel gives one line of the Normal font, so lines are counted in that
- * unit. `undefined` when the default height was set by hand and measures no
- * font: a line then takes its box and the cell's bottom inset.
- */
-function lineRoomScale(worksheet: Worksheet): number | undefined {
-  if (worksheet.defaultRowHeightCustom === true) return undefined;
-  const lineBox = vMetricPx(worksheet.normalFontSize ?? worksheet.defaultFontSize ?? DEFAULT_FONT_SIZE, 1, 1.2);
-  const scale = rowHeightToPx(worksheet.defaultRowHeight) / lineBox;
-  return Number.isFinite(scale) && scale >= 1 ? scale : undefined;
-}
-
-/**
- * How many of a block's lines a cell lays out. Excel adds a line for as long
- * as the lines before it leave room in the row, the first of them always,
- * and aligns those lines as a block; it does not lay out what follows. So a
- * block taller than its row keeps its first lines, the last of them cut by
- * the row. Control workbooks (issue #2592), bottom aligned unless said:
- * the two lines of `"USD"<LF>0` under Wrap Text show `USD` in a row of one
- * line and `12345` in a row a pixel taller; five lines of wrapped text in a
- * row of three show the second to the fourth, and the first three when top
- * aligned.
- */
-function laidOutLineCount(lineHeights: readonly number[], geom: RichCellGeom, cs: number): number {
-  let taken = 0;
-  for (let i = 0; i < lineHeights.length; i++) {
-    // Half a pixel of tolerance: the room of a line is a rounded metric.
-    if (i > 0 && taken > geom.cellH - 0.5 * cs) return i;
-    taken += geom.lineRoomScale ? lineHeights[i] * geom.lineRoomScale : lineHeights[i] + geom.paddingY;
-  }
-  return lineHeights.length;
 }
 
 /**
@@ -1977,9 +1940,8 @@ export function drawWrappedPlainText(
   // may clip lines when a substitute is wider, as it would with any wider
   // installed face; narrowing glyphs to an unrelated font's advances makes
   // the substitute itself look distorted and can conceal overflow.
-  const wrapped = wrapTextLines(ctx, text, wrapWidth(geom));
+  const lines = wrapTextLines(ctx, text, wrapWidth(geom));
   const lineH = vMetricPx(font.size, cs, 1.2);
-  const lines = wrapped.slice(0, laidOutLineCount(wrapped.map(() => lineH), geom, cs));
   if (lines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     ctx.textBaseline = baseline;
@@ -2026,11 +1988,9 @@ export function drawWrappedRichText(
   cjkFallback?: CjkLang,
 ): void {
   const { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY } = geom;
-  const laidOut = layoutRichTextLines(ctx, runs, baseFont, cs, wrapWidth(geom), cjkFallback);
-  const rLines = laidOut.slice(0, laidOutLineCount(laidOut.map((l) => vMetricPx(l.maxFontSize, cs, 1.2)), geom, cs));
-  // One line is placed as any single line is: a value that did not break
-  // (layoutRichTextLines keeps every hard-break region as a line), or the
-  // first line of a block the row has room for no more of.
+  const rLines = layoutRichTextLines(ctx, runs, baseFont, cs, wrapWidth(geom), cjkFallback);
+  // A value that did not break (layoutRichTextLines keeps every hard-break
+  // region as a line) is placed as any single line is.
   if (rLines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, opts, textY, baseline, cjkFallback);
@@ -2552,7 +2512,7 @@ function renderQuadrant(
 
     const geom: RichCellGeom = {
       alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
-      lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet),
+      lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
     };
     if (breaksLines && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
@@ -3212,8 +3172,8 @@ function renderQuadrant(
       // A value painted as runs because of a symbol face keeps the plain
       // path's centerContinuous geometry: centred across its selection range.
       const runGeom = symbolRuns && alignH === 'centerContinuous'
-        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet) }
-        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet) };
+        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) }
+        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) };
 
       if (breaksLines && richRuns) {
         // Rich text with wrapping — shared with the off-screen pre-pass.
@@ -3228,7 +3188,7 @@ function renderQuadrant(
           paintText,
           textX,
           paintFont,
-          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf), lineRoomScale: lineRoomScale(rc.worksheet) },
+          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) },
           cs,
         );
       } else if (richRuns) {
@@ -3660,13 +3620,14 @@ function requiredAutoCellHeightPx(
   }
 
   let lineHeights: number[];
+  // The lines paint lays out. A wrapped number has those of its format's
+  // line feeds and no other. (Excel keeps the row of such a number one line
+  // high and shows one of the two lines; which one is not yet measured, so
+  // the row is fitted to both, issue #2592.)
   const maxWidth = breaksAtLineFeedsOnly(cell, xf) ? Infinity : availableWidth;
-  if (cell.value.type === 'number' || !breaksLines) {
-    // One line, as tall as its largest run. Excel does not grow a row for a
-    // number, not even for the line feed of its format in a wrapped cell: the
-    // row keeps the height of one line (control workbooks, issue #2592).
-    // (Not `Math.max(...sizes)`: a value can have more runs than a call
-    // takes arguments.)
+  if (!breaksLines) {
+    // One line, as tall as its largest run. (Not `Math.max(...sizes)`: a
+    // value can have more runs than a call takes arguments.)
     let sizePt = runs?.length ? 0 : font.size;
     for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
     lineHeights = [vMetricPx(sizePt, 1, 1.2)];

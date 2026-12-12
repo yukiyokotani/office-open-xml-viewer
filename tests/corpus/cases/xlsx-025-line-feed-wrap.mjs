@@ -20,8 +20,6 @@ const ROWS = [
   ['text, wrapText, row 36 pt: two lines', TEXT, { align: WRAP }, 3],
   ['number "USD"<LF>0, no wrap: USD12345', 12345, { numFmt: USD, align: { horizontal: 'left' } }, 1],
   ['number "USD"<LF>0, wrapText, row 36 pt: two lines', 12345, { numFmt: USD, align: { ...WRAP, horizontal: 'left' } }, 3],
-  // A number does not grow its row; a row of one line shows the first.
-  ['number "USD"<LF>0, wrapText, row 12 pt: USD', 12345, { numFmt: USD, align: { wrapText: 1, horizontal: 'left' } }, 1],
 ];
 // A General number too wide for its column is shortened, not wrapped.
 const NARROW = ['General number in column D, wrapText: one line, shortened', 1234.56789012, { align: WRAP }, 3];
