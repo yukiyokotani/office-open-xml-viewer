@@ -1667,15 +1667,16 @@ function atProbeSize(font: string): string {
  * selects for it (script fallbacks, served substitutes, deck-embedded
  * aliases), proven with the route sentinels (core fontFamilyOwningText). An
  * empty text (a break or end mark) asks which face paints a space: the first
- * face of the stack the realm has. Text painted by a CSS generic family or a
- * browser fallback face keeps the ordinary line model, as does a render
- * without a measuring context. A realm that cannot judge ownership measures
+ * face of the stack the realm has. A generic entry can own the text too:
+ * the hard default uses one, and discarding its measured ascent share
+ * changes the baseline even with unchanged a:spcPct (§21.1.2.2.11).
+ * Unattributed browser fallback keeps the ordinary line model. A realm that cannot judge ownership measures
  * only a face proven to paint the authored family itself (a deck-embedded
  * face, or an authored family installed on this host).
  *
  * `fontData` is the slot's DrawingML record of the AUTHORED face
  * (run-font-data.ts); its charset gives the #1604 Far East class (core
- * far-east-class.ts), applied to the measured box whichever face paints.
+ * far-east-class.ts), only when that face paints.
  */
 function lineMetricFor(
   family: string,
@@ -1687,16 +1688,22 @@ function lineMetricFor(
   text = '',
   paintFont?: string,
 ): PowerPointFaceMetrics | undefined {
-  if (!ctx || CSS_GENERIC_FAMILIES.has(family)) return undefined;
+  if (!ctx) return undefined;
   const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
   // Ownership does not depend on the size; the box is read at the probe size.
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
   const owner = owningFace(ctx, font, text || ' ', rc);
   const cache = renderLineFaces(rc).metrics;
   if (owner !== undefined) {
-    return owner && !owner.generic
-      ? powerPointFaceMetrics(ctx, atProbeSize(owner.font), farEast, cache) : undefined;
+    if (!owner) return undefined;
+    // A served or embedded alias identifies the same face. A generic or
+    // substitute owns its measured box but has no claim to this charset.
+    const key = fontFamilyKey(normalizeFontFamily(family, rc));
+    const ownerFarEast = farEast && !owner.generic
+      && (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key));
+    return powerPointFaceMetrics(ctx, atProbeSize(owner.font), ownerFarEast, cache);
   }
+  if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
   const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
   if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;

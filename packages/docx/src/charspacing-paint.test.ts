@@ -452,8 +452,8 @@ describe('character spacing preserves main kerning and joining paint', () => {
     const others = ['"Noto Sans Hebrew"', '"Noto Sans Thai"', '"Noto Sans Devanagari"', '"Noto Sans JP"',
       '"Noto Sans SC"', '"Noto Sans TC"', '"Noto Sans KR"'];
     const family = (/\p{Script=Arabic}/u.test(text)
-      ? ['"NotInMetrics"', '"Noto Sans"', ...arabic, 'sans-serif', ...others]
-      : ['"NotInMetrics"', '"Noto Sans"', 'sans-serif', ...others, ...arabic]).join(', ');
+      ? ['"NotInMetrics"', '"Noto Sans"', ...arabic, 'sans-serif', 'system-ui', ...others]
+      : ['"NotInMetrics"', '"Noto Sans"', 'sans-serif', 'system-ui', ...others, ...arabic]).join(', ');
     const face = style === 'bold ' ? 'normal 700' : style === 'italic ' ? 'italic 400' : 'normal 400';
     return { text, x, y: 16, font: `${face} 20px ${family}`,
       fontKerning, letterSpacing: `${letterSpacing}px` };

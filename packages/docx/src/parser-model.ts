@@ -350,7 +350,7 @@ export function producerDocumentSettings(doc: DocxDocumentModel): ProducerDocume
 
 export interface InternalDocxDocumentModel extends DocxDocumentModel {
   fontFamilyCharsets?: Record<string, string>;
-  /** §17.8.3.13 `<w:panose1>` per font-table name (20 hex digits). */
+  /** ST_Panose by family from w:panose1 or the theme font scheme. */
   fontFamilyPanoses?: Record<string, string>;
   /** §17.8.3.20 `<w:sig w:csb0>` per font-table name (OS/2 ulCodePageRange1, hex). */
   fontFamilyCodePages?: Record<string, string>;

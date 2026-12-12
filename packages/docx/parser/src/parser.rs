@@ -2430,10 +2430,13 @@ fn finish_document_in_final_section(
         font_family_classes,
         font_family_pitches,
         font_family_charsets,
-        font_family_panoses,
+        mut font_family_panoses,
         font_family_code_pages,
         font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
+    environment
+        .theme
+        .fill_missing_panoses(&mut font_family_panoses);
     // ECMA-376 §17.8.3.3-.6 — embedded fonts. The `<w:embed*>` r:ids resolve
     // through the fontTable part's OWN relationships (Part 2 §6.5.2.3).
     let embedded_fonts = font_table_path
@@ -4381,6 +4384,8 @@ pub struct ThemeColors {
     /// rFonts @asciiTheme / @hAnsiTheme / @eastAsiaTheme / @cstheme.
     /// Keys: "minor" + "major" crossed with "latin"/"ea"/"cs".
     fonts: HashMap<String, String>,
+    /// CT_TextFont PANOSE by typeface. Conflicting records yield no evidence.
+    panoses: BTreeMap<String, Option<String>>,
     /// Supplemental language/script-specific theme fonts from
     /// `<a:majorFont|minorFont><a:font script="Jpan" typeface="…"/>`.
     /// Keys: "minor/Jpan", "major/Arab", etc. ECMA-376 §17.15.1.88 maps
@@ -4410,10 +4415,27 @@ pub struct ThemeColors {
 }
 
 impl ThemeColors {
+    // Match normalizeFontMetricFamily. A differently cased theme entry
+    // must never invalidate an authoritative w:panose1 on the same face.
+    fn fill_missing_panoses(&self, table: &mut BTreeMap<String, String>) {
+        if self.panoses.is_empty() {
+            return;
+        }
+        let known: HashSet<_> = table.keys().map(|key| key.trim().to_lowercase()).collect();
+        for (family, panose) in &self.panoses {
+            if let Some(value) = panose {
+                if !known.contains(family) {
+                    table.insert(family.clone(), value.clone());
+                }
+            }
+        }
+    }
+
     fn parse(xml: &str) -> Self {
         let mut map: HashMap<String, String> = HashMap::new();
         let mut fonts: HashMap<String, String> = HashMap::new();
         let mut script_fonts: HashMap<String, String> = HashMap::new();
+        let mut panoses = BTreeMap::new();
         let format_scheme = ooxml_common::theme::ThemeFormatScheme::parse(xml);
 
         // Color slots: shared clrScheme parse; docx uppercases each hex and keys
@@ -4443,8 +4465,44 @@ impl ThemeColors {
             for (group_name, prefix) in [("majorFont", "major"), ("minorFont", "minor")] {
                 if let Some(group) = doc
                     .descendants()
-                    .find(|n| n.is_element() && n.tag_name().name() == group_name)
+                    .find(|n| n.is_element() && n.tag_name().name() == "fontScheme")
+                    .and_then(|scheme| {
+                        scheme
+                            .children()
+                            .find(|n| n.is_element() && n.tag_name().name() == group_name)
+                    })
                 {
+                    // §21.1.2.3.1/.3/.7: the theme's cs, ea and latin
+                    // axes carry the same ST_Panose as w:panose1. Keep
+                    // only the selected typeface, never a sibling axis's
+                    // data for a supplemental script font.
+                    for axis in ["latin", "ea", "cs"] {
+                        let Some(family) = fonts.get(&format!("{prefix}/{axis}")) else {
+                            continue;
+                        };
+                        let Some(value) = group
+                            .children()
+                            .find(|n| {
+                                n.is_element()
+                                    && n.tag_name().name() == axis
+                                    && ooxml_common::ns::is_a_ns(n.tag_name().namespace())
+                                    && n.attribute("typeface") == Some(family.as_str())
+                            })
+                            .and_then(|n| n.attribute("panose"))
+                            .filter(|v| v.len() == 20 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                        else {
+                            continue;
+                        };
+                        let value = value.to_ascii_uppercase();
+                        panoses
+                            .entry(family.trim().to_lowercase())
+                            .and_modify(|prior: &mut Option<String>| {
+                                if prior.as_ref() != Some(&value) {
+                                    *prior = None;
+                                }
+                            })
+                            .or_insert(Some(value));
+                    }
                     for font in group
                         .children()
                         .filter(|n| n.is_element() && n.tag_name().name() == "font")
@@ -4466,6 +4524,7 @@ impl ThemeColors {
         Self {
             map,
             fonts,
+            panoses,
             script_fonts,
             format_scheme,
             format_scheme_present: true,
@@ -5728,6 +5787,37 @@ mod font_table_tests {
             Some("variable")
         );
         assert!(!charsets.contains_key("Explicit Partial"));
+    }
+
+    #[test]
+    fn theme_panose_follows_the_face_across_axes() {
+        let theme = super::ThemeColors::parse(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <a:themeElements><a:fontScheme name="Test">
+            <a:majorFont><a:latin typeface="Book" panose="02020600000000000000"/>
+              <a:ea typeface="Conflict" panose="020B0600000000000000"/>
+              <a:cs typeface="Bad" panose="invalid"/></a:majorFont>
+            <a:minorFont><a:latin typeface="CONFLICT" panose="02020600000000000000"/>
+              <a:ea typeface=""/><a:cs typeface="Book" panose="02020600000000000000"/>
+              <a:font script="Jpan" typeface="Other"/></a:minorFont>
+          </a:fontScheme></a:themeElements></a:theme>"#,
+        );
+        assert_eq!(
+            theme.panoses["book"].as_deref(),
+            Some("02020600000000000000")
+        );
+        assert_eq!(theme.panoses["conflict"], None);
+        assert_eq!(theme.panoses.len(), 2);
+        let mut table = std::collections::BTreeMap::from([(
+            " Book ".to_owned(),
+            "020B0600000000000000".to_owned(),
+        )]);
+        theme.fill_missing_panoses(&mut table);
+        assert_eq!(table.len(), 1);
+        assert_eq!(table[" Book "], "020B0600000000000000");
+        table.clear();
+        theme.fill_missing_panoses(&mut table);
+        assert_eq!(table["book"], "02020600000000000000");
     }
 
     #[test]

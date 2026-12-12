@@ -119,7 +119,7 @@ pub struct Document {
     /// ECMA-376 §17.8.3.1 primary/alternate font name → w:charset hexadecimal byte.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub font_family_charsets: BTreeMap<String, String>,
-    /// ECMA-376 §17.8.3.13 primary/alternate font name → w:panose1 (20 hex digits).
+    /// ST_Panose by family from w:panose1 or the theme font scheme.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub font_family_panoses: BTreeMap<String, String>,
     /// ECMA-376 §17.8.3.20 primary/alternate font name → `w:sig@csb0` (the

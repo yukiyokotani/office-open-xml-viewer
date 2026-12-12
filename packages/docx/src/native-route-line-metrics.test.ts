@@ -5,7 +5,7 @@ import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
-import { measuredMetricForAuthoredClass, projectedResourceMetric } from './line-breaker/font-metrics.js';
+import { measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
 import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
 import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { DocRun, DocxDocumentModel } from './types.js';
@@ -218,7 +218,7 @@ const MEASURED: ResolvedFontMetric = Object.freeze({
 });
 
 describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
-  it("sizes every native route from the face that paints it, in the authored face's Office class", () => {
+  it("sizes every native route in the painting family's Office class", () => {
     // The class is the authored face's own document record: w:sig@csb0 bits
     // 17-20, else the w:charset; a zero csb0 records nothing.
     const source = layoutSourceStore(documentWith([run('x')], {
@@ -251,6 +251,19 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(projectedResourceMetric(farEast, 'plain')).toMatchObject({
       lineHeightRatio: 1.1, designAscentRatio: 0.9, designDescentRatio: 0.2,
     });
+  });
+
+  it('applies a code-page record only to the native family that actually paints', () => {
+    const request = { requestedFamily: 'Missing Face' };
+    const list = createFontResolver([]).resolve(request).route.familyList;
+    const line = (farEastFamilies: string[]) => {
+      const resolver = createFontResolver([], { farEastFamilies, nativeRouteMetrics: {
+        [nativeRouteMetricKey(list, 400, 'normal')]: MEASURED,
+      } });
+      return selectResourceMetric(new Map(), resolver.resolve(request), '', false);
+    };
+    expect(line(['Missing Face'])?.lineHeightRatio).toBeCloseTo(1.1);
+    expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
   });
 
   it('floors Latin interword space at the measured average width of the face that paints', () => {

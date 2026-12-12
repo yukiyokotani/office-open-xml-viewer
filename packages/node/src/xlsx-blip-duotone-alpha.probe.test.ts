@@ -66,7 +66,9 @@ function buildSynthetic(): { ws: Worksheet; styles: Styles } {
   }
 
   const image: ImageAnchor = {
-    fromCol: 1, fromColOff: 0, fromRow: 2, fromRowOff: 0,
+    // Start at the sheet origin so even a wide default digit on this
+    // host cannot move the picture's left edge into the colour probe.
+    fromCol: 0, fromColOff: 0, fromRow: 2, fromRowOff: 0,
     toCol: 5, toColOff: 0, toRow: 10, toRowOff: 0,
     nativeExtCx: 0, nativeExtCy: 0,
     imagePath: 'xl/media/image1.png',
@@ -197,7 +199,7 @@ describe.skipIf(!skia)('xlsx blip duotone + alphaModFix (issue #880)', () => {
     const duoOpaque = await render('duotone-opaque');
     const full = await render('full');
 
-    // Sample a patch well inside the picture rect (cols 1..5 × rows 2..10 in a
+    // Sample a patch well inside the picture rect (cols 0..5 × rows 2..10 in a
     // 12-col-wide 14-row viewport at ~ (colStart + 1.5 cols, rowStart + 3 rows)).
     // A 40×40 patch near the picture centre is safely interior.
     const cx = Math.round(W * 0.35);

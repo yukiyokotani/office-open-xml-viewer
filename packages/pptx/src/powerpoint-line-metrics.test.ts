@@ -496,7 +496,7 @@ describe('absent authored faces (layout follows the painting face)', () => {
   it('keeps the ordinary line model instead of the absent face\'s ascent share', () => {
     const present = baselines([paragraph([{ text: 'Ag', font: 'Yu Gothic', size: 100 }]),
       paragraph([{ text: 'Ag', font: 'Yu Gothic', size: 100 }])]);
-    // Same placement as a CSS generic family, which is never measured.
+    // This realm cannot prove ownership for either stack.
     expect(absentBaselines('Yu Gothic')).toEqual(absentBaselines('sans-serif'));
     expect(absentBaselines('Yu Gothic')).not.toEqual(present);
   });

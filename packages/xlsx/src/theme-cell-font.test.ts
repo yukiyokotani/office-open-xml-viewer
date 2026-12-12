@@ -51,10 +51,10 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     const windows = paintedFonts('Win32');
     const mac = paintedFonts('MacIntel');
     expect(mac).toEqual(windows);
-    expect(mac.get('cell0')).toMatch(/^700 15px "メイリオ", "Noto Sans", /);
-    expect(mac.get('cell1')).toMatch(/^italic 15px "游ゴシック Light", "Noto Sans", /);
+    expect(mac.get('cell0')).toMatch(/^700 15px "メイリオ", sans-serif, "Noto Sans", /);
+    expect(mac.get('cell1')).toMatch(/^italic 15px "游ゴシック Light", sans-serif, "Noto Sans", /);
     expect(mac.get('cell2')).toMatch(/^15px "游ゴシック", /);
-    expect(mac.get('cell3')).toMatch(/^15px "メイリオ", "Noto Sans", /);
+    expect(mac.get('cell3')).toMatch(/^15px "メイリオ", sans-serif, "Noto Sans", /);
   });
 
   it('keeps authored families on English Mac and Windows', () => {
@@ -63,7 +63,7 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     expect(windows.get('cell0')).toMatch(/^700 15px "Calibri", /);
     expect(windows.get('cell1')).toMatch(/^italic 15px "Arial", /);
     // A font naming no face takes the generic chain, not a library-chosen face.
-    expect(windows.get('cell3')).toMatch(/^15px "Noto Sans", /);
+    expect(windows.get('cell3')).toMatch(/^15px sans-serif, "Noto Sans", /);
   });
 
   it('keeps authored families when the theme has no Jpan entry', () => {

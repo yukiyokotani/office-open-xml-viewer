@@ -159,10 +159,10 @@ const authoredClassMetrics = [new WeakMap<object, object>(), new WeakMap<object,
 /**
  * A measured normal line (a native route's first available face, or a served
  * or application face without readable tables: `nativeRoutePrimaryFamily`
- * marks both) in the authored face's Office line class. A CSS normal line
+ * marks both) in its document line class. A CSS normal line
  * shows neither OS/2 code pages nor usWin, so the class comes from the
- * document's own record of the authored face (FontResolution.authoredFarEast,
- * core far-east-class.ts), whichever face draws: Word gives a Far East face
+ * document's record of the selected family (FontResolution.authoredFarEast,
+ * core far-east-class.ts) for a located face. Word gives a Far East face
  * 1.3 × its box with the added leading split evenly (core
  * officeFarEastMeasuredBox, over the measured Canvas font box), any other
  * face its normal line. A metric that carries its own class (parsed tables)

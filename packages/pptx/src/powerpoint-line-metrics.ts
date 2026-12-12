@@ -29,10 +29,9 @@ import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-aut
  * typo) box on Windows and the hhea or typo box on macOS; where a face's
  * tables differ, the macOS share differs from PowerPoint's, an accepted
  * font-data difference (core beliefs, Fonts). The renderer measures only a
- * face proven to paint (an embedded face of the deck, or an installed family
- * named by the run); a CSS generic family or an absent face keeps the
- * ordinary line model, since its box would describe a browser fallback, as
- * does a family registered as several faces for the run's style (core
+ * family proven to paint, including a CSS generic when the route sentinels
+ * establish ownership. Unattributed browser fallback keeps the ordinary
+ * line model, as does a family registered as several faces for the run's style (core
  * `fontBoxAmbiguous`: the box may be another face's).
  */
 
@@ -79,7 +78,7 @@ export type PowerPointFaceMetricsCache = Map<string, PowerPointFaceMetrics | nul
  * font shorthand at {@link FACE_METRICS_PROBE_PX}), or undefined when the
  * engine reports no usable font box or the box is ambiguous (the caller then
  * keeps the ordinary line model). `farEast` is the Far East class of the
- * authored face from the document's record of it (core far-east-class.ts); it
+ * painting face from the document's record of it (core far-east-class.ts); it
  * selects the #1604 Far East leading of the compatLnSpc="0" box only.
  * `cache` is the render's own cache.
  */

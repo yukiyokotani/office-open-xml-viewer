@@ -25,6 +25,7 @@ const mainStreams = JSON.parse(readFileSync(
 // 'vertical-upright' was re-recorded when CJK fallbacks moved ahead of the
 // generic only for East Asian slot text: its Latin fills gained the Latin
 // route's font string; every advance, transform and position is unchanged.
+// Only the sans font strings gained the system-ui symbol fallback.
 // All numeric fields are unrounded doubles, including retained cluster advances
 // and offsets, every transform argument, and every fill's complete paint state.
 describe('unexcluded text keeps main spacing arithmetic bit for bit', () => {
