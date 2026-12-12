@@ -230,18 +230,18 @@ impl Formatting<'_> {
     }
 
     /// MS-DOC 2.6.1 sprmCLbcCRJ on a U+000B line break (see
-    /// `Properties::direct_line_break_clears`).
-    pub(in crate::doc) fn direct_line_break_clears(
+    /// `Properties::direct_line_break_lbc`).
+    pub(in crate::doc) fn direct_line_break_lbc(
         &mut self,
         paragraph_style: usize,
         table_style: Option<TableFormattingKey>,
         fc: usize,
         prm: u16,
         prcs: &[&[u8]],
-    ) -> Result<bool, String> {
+    ) -> Result<crate::doc::character::LineBreakClear, String> {
         Ok(self
             .run_properties_with_table(paragraph_style, table_style, fc, prm, prcs)?
-            .direct_line_break_clears())
+            .direct_line_break_lbc())
     }
 
     /// Resolve the CHPX cascade of a page or column break control. MS-DOC

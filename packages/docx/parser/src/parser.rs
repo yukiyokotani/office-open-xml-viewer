@@ -3415,7 +3415,8 @@ fn selected_note_separator_story(
             !matches!(
                 run,
                 DocRun::Break {
-                    break_type: BreakType::RenderedPage
+                    break_type: BreakType::RenderedPage,
+                    ..
                 }
             ) && !revision
                 .is_some_and(|revision| matches!(revision.kind.as_str(), "deletion" | "moveFrom"))
@@ -3432,7 +3433,8 @@ fn selected_note_separator_story(
                 DocRun::Text(_)
                     | DocRun::Field(_)
                     | DocRun::Break {
-                        break_type: BreakType::Line
+                        break_type: BreakType::Line,
+                        ..
                     }
             ) || matches!(run, DocRun::Image(image) if !image.anchor)
                 // An inline VML picture.
@@ -6489,6 +6491,7 @@ fn leading_column_break_line(
     }
     let [DocRun::Break {
         break_type: BreakType::Column,
+        ..
     }, DocRun::Text(text), ..] = paragraph.runs.as_slice()
     else {
         return None;
@@ -6663,7 +6666,7 @@ impl BodyParseCursor {
                     && result.frame_pr.is_none()
                 {
                     for run in &mut result.runs {
-                        if let DocRun::Break { break_type } = run {
+                        if let DocRun::Break { break_type, .. } = run {
                             if matches!(break_type, BreakType::Page | BreakType::Column) {
                                 *break_type = BreakType::Line;
                             }
@@ -6693,6 +6696,7 @@ impl BodyParseCursor {
                     match &result.runs[0] {
                         DocRun::Break {
                             break_type: BreakType::Page,
+                            ..
                         } => Some(BreakType::Page),
                         _ => None,
                     }
@@ -7270,7 +7274,8 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
         matches!(
             r,
             DocRun::Break {
-                break_type: BreakType::Page | BreakType::Column
+                break_type: BreakType::Page | BreakType::Column,
+                ..
             }
         )
     };
@@ -7287,7 +7292,8 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
                     !matches!(
                         run,
                         DocRun::Break {
-                            break_type: BreakType::RenderedPage
+                            break_type: BreakType::RenderedPage,
+                            ..
                         }
                     )
                 })
@@ -7297,7 +7303,8 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
             !matches!(
                 r,
                 DocRun::Break {
-                    break_type: BreakType::RenderedPage
+                    break_type: BreakType::RenderedPage,
+                    ..
                 }
             )
         });
@@ -7325,6 +7332,7 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
         match &run {
             DocRun::Break {
                 break_type: BreakType::Page,
+                ..
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
@@ -7334,6 +7342,7 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
             }
             DocRun::Break {
                 break_type: BreakType::Column,
+                ..
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
@@ -7341,6 +7350,7 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
             }
             DocRun::Break {
                 break_type: BreakType::RenderedPage,
+                ..
             } => { /* ignored hint */ }
             // `chunks` is seeded with one Vec and only ever pushed to, so
             // `last_mut()` is always Some.
@@ -11200,7 +11210,20 @@ fn parse_run_inner(
                         _ => BreakType::Line,
                     })
                     .unwrap_or(BreakType::Line);
-                runs.push(DocRun::Break { break_type });
+                // §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3) only chooses where a
+                // text-wrapping break restarts; page and column breaks ignore it.
+                // `none`, an unknown value and an absent attribute are the
+                // ordinary break.
+                let clear = match break_type {
+                    BreakType::Line => match attr_w(child, "clear").as_deref() {
+                        Some("left") => Some(BreakClear::Left),
+                        Some("right") => Some(BreakClear::Right),
+                        Some("all") => Some(BreakClear::All),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                runs.push(DocRun::Break { break_type, clear });
             }
             "cr" => {
                 // ECMA-376 §17.3.3.4 <w:cr> — a carriage return. The spec defines
@@ -11211,6 +11234,7 @@ fn parse_run_inner(
                 // it fell into the `_ => {}` arm and silently vanished.
                 runs.push(DocRun::Break {
                     break_type: BreakType::Line,
+                    clear: None,
                 });
             }
             "noBreakHyphen" | "softHyphen" => {
@@ -11371,6 +11395,7 @@ fn parse_run_inner(
                 // (currently: only inside ruby-bearing paragraphs).
                 runs.push(DocRun::Break {
                     break_type: BreakType::RenderedPage,
+                    clear: None,
                 });
             }
             "ruby" => {
@@ -19987,15 +20012,19 @@ mod tests {
             })),
             2 => DocRun::Break {
                 break_type: BreakType::Line,
+                clear: None,
             },
             3 => DocRun::Break {
                 break_type: BreakType::Page,
+                clear: None,
             },
             4 => DocRun::Break {
                 break_type: BreakType::Column,
+                clear: None,
             },
             5 => DocRun::Break {
                 break_type: BreakType::RenderedPage,
+                clear: None,
             },
             _ => unreachable!(),
         };
@@ -20029,11 +20058,13 @@ mod tests {
                     para.runs.iter().rev().find(|run| !matches!(
                         run,
                         DocRun::Break {
-                            break_type: BreakType::RenderedPage
+                            break_type: BreakType::RenderedPage,
+                            ..
                         }
                     )),
                     Some(DocRun::Break {
-                        break_type: BreakType::Column
+                        break_type: BreakType::Column,
+                        ..
                     })
                 );
                 let old = old_split_para_on_page_breaks(para.clone());
@@ -22024,6 +22055,38 @@ mod tests {
     // These four elements fell into `parse_run_inner`'s `_ => {}` arm and lost
     // their visible content; each test pins the emitted model.
 
+    // §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3) belongs to text-wrapping
+    // breaks only: page and column breaks, `none` and unknown values carry none.
+    #[test]
+    fn br_clear_is_kept_on_text_wrapping_breaks_only() {
+        let base = RunFmt::default();
+        let runs = parse_para(
+            r#"<w:r><w:br w:clear="left"/><w:br w:type="textWrapping" w:clear="right"/><w:br w:clear="all"/><w:br w:clear="none"/><w:br w:clear="diagonal"/><w:br/><w:br w:type="page" w:clear="all"/><w:br w:type="column" w:clear="left"/></w:r>"#,
+            &base,
+            &StyleMap::parse(""),
+        );
+        let breaks: Vec<(BreakType, Option<BreakClear>)> = runs
+            .iter()
+            .filter_map(|r| match r {
+                DocRun::Break { break_type, clear } => Some((break_type.clone(), *clear)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            breaks,
+            vec![
+                (BreakType::Line, Some(BreakClear::Left)),
+                (BreakType::Line, Some(BreakClear::Right)),
+                (BreakType::Line, Some(BreakClear::All)),
+                (BreakType::Line, None),
+                (BreakType::Line, None),
+                (BreakType::Line, None),
+                (BreakType::Page, None),
+                (BreakType::Column, None),
+            ]
+        );
+    }
+
     // §17.3.3.4 <w:cr> — a carriage return is "identical to a break character with
     // null type and clear attributes", i.e. a text-wrapping line break.
     #[test]
@@ -22037,7 +22100,7 @@ mod tests {
         let breaks: Vec<&BreakType> = runs
             .iter()
             .filter_map(|r| match r {
-                DocRun::Break { break_type } => Some(break_type),
+                DocRun::Break { break_type, .. } => Some(break_type),
                 _ => None,
             })
             .collect();
@@ -22569,6 +22632,7 @@ mod tests {
             (
                 DocRun::Break {
                     break_type: BreakType::Line,
+                    clear: None,
                 },
                 "break",
             ),

@@ -5,6 +5,7 @@ import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
 import { containsSeaScript, seaMixedBreakOffsets } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutLine, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg, type LineBoundary, type RubyGroup, type WrapLayoutCtx } from './model.js';
+import type { BreakClear } from '../types';
 import { protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
 import { rebaseSeaBreaks } from './text-runs.js';
 import { resolveFitTextSegments } from './segment-builder.js';
@@ -298,8 +299,10 @@ export function isInklessLineItem(item: LayoutSeg): boolean {
 }
 
 export interface GapTransaction {
-  /** Continuation origin while this physical line may still take a later gap. */
-  cursor: { topY: number; left: number; right: number } | null;
+  /** Continuation origin while this physical line may still take a later
+   *  gap. `clearRestart`: the next region after a clearing break's
+   *  same-line restart (§17.18.3). */
+  cursor: { topY: number; left: number; right: number; clearRestart?: true } | null;
   /** Top requested for a new physical line (solver searches downward from it). */
   requestTopY: number;
   /** Width the next gap must offer, in solver units (incl. positive first-line indent). */
@@ -327,6 +330,10 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
+  /** The clear of the previous line's break (§17.3.3.1 `w:clear`): only a
+   * window whose cleared side(s) are free admits this line, which is then
+   * float-conditioned. */
+  clear?: BreakClear;
 }
 
 export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx) {
@@ -361,7 +368,7 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     positionReferencePt: undefined as number | null | undefined,
     firstPositioned: undefined as LayoutTextSeg | undefined,
     uniformPositionEligible: true,
-    fragmentCursor: null as { topY: number; left: number; right: number } | null,
+    fragmentCursor: null as { topY: number; left: number; right: number; clearRestart?: true } | null,
     /** Pass-local admission transaction of the line fragment being filled. */
     gapTransaction: null as GapTransaction | null,
     /** Queue item taken by the iterator and not yet committed or re-queued. */
@@ -386,6 +393,17 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineHasVisibleMetrics: false,
     /** A float narrowed, offset or moved down the current physical line. */
     lineWrapAffected: false,
+    /** §17.3.3.1 `w:clear` of the manual break whose line is being flushed. */
+    breakClear: undefined as BreakClear | undefined,
+    /** A clearing break moved the next line's top below floating objects. */
+    /** The clear a closed line's break hands to the next line's window
+     *  search (classifyClearBreak → nextLine). */
+    pendingClear: undefined as BreakClear | undefined,
+    /** A clear's line search stopped at the usable block end (pageH): the
+     *  line placed there does not fit the region, so pagination resumes the
+     *  text from that line in the next one. The rest of this measurement is
+     *  discarded and makes no further float queries. */
+    regionExhausted: false,
     /** Picture-bullet marker metric admitted to the current line (pt, px). */
     lineMarkerHeight: 0,
     lineMarkerAscent: 0,
@@ -395,6 +413,15 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineLabelShiftPx: 0,
     lineMaxWidth: maxWidth,
     lineXOffset: 0,
+    /** Absolute physical edges of the wrap window the current line fragment
+     *  was placed in (undefined while no float window was solved). Unlike
+     *  lineXOffset/lineMaxWidth they carry no first-line indent adjustment. */
+    lineWindowLeftPt: undefined as number | undefined,
+    /** Absolute band the current physical line was placed on (a hanging
+     *  first line's included), kept across its fragments. */
+    lineBandLeftPt: undefined as number | undefined,
+    lineBandRightPt: undefined as number | undefined,
+    lineWindowRightPt: undefined as number | undefined,
     /** Exclusion-free width past the paragraph's trailing indent, up to the
      *  text margin, that an aligned tab cell on this line may allocate. */
     lineMarginExtension: 0,

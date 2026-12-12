@@ -1,9 +1,13 @@
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
+  classifyClearBreak,
   skipPastTopAndBottom,
+  type ClearBreakQuery,
+  type ClearBreakAction,
   type FloatRect,
   type LineFloatReference,
+  type LineSweepHints,
   type LineWindowAdmission,
 } from './float-wrap.js';
 
@@ -24,6 +28,8 @@ export interface WrapOracle {
     /** Further admission test of a candidate window, in this query's units:
      *  `topY`, `xOffset` from `paragraphXPt`, `maxWidth`. */
     readonly admitsWindow?: LineWindowAdmission;
+    /** Events and stop line that admission test needs (LineSweepHints). */
+    readonly sweepHints?: LineSweepHints;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -37,6 +43,9 @@ export interface WrapOracle {
     readonly columnXPt: number;
     readonly columnWidthPt: number;
   }): number;
+  /** What a clearing text-wrapping break does on its own line
+   *  (`classifyClearBreak`). Absent: the boundary has no objects. */
+  clearBreak?(query: ClearBreakQuery): ClearBreakAction;
 }
 
 /** Adapt immutable scale-1 exclusion geometry to the paragraph placement
@@ -59,6 +68,7 @@ export function createFloatWrapOracle(
       columnXPt,
       columnWidthPt,
       admitsWindow,
+      sweepHints,
     }) => {
       const window = computePreparedLineFloatWindow(
         topYPt,
@@ -76,6 +86,7 @@ export function createFloatWrapOracle(
         },
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
         admitsWindow,
+        sweepHints,
       );
       return {
         topYPt: window.topY,
@@ -85,5 +96,10 @@ export function createFloatWrapOracle(
     },
     skipTopAndBottomBands: ({ yPt, columnXPt, columnWidthPt }) =>
       skipPastTopAndBottom(yPt, activeFloats, columnXPt, columnXPt + columnWidthPt),
+    clearBreak: (query) => classifyClearBreak(prepared, query, reference ?? {
+      xLeftPt: query.breakLineXPt,
+      xRightPt: query.breakLineXPt + query.breakLineWidthPt,
+      readingDirection: 'ltr',
+    }),
   };
 }

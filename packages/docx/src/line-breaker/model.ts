@@ -1,6 +1,8 @@
-import type { LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
+import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
-import { type FloatRect, type LineWindowAdmission } from '../float-layout.js';
+import {
+  type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineWindowAdmission,
+} from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
@@ -732,6 +734,8 @@ export interface LayoutLineBreak extends LayoutSegSource {
   lineBreak: true;
   fontSize: number;  // pt — used to set line height on empty lines
   measuredWidth: 0;
+  /** §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3); absent for `none`. */
+  clear?: BreakClear;
 }
 
 
@@ -863,11 +867,16 @@ export interface WrapLayoutCtx {
     columnWidthPt: number;
     /** Further admission test of a candidate window (see LineWindowAdmission). */
     admitsWindow?: LineWindowAdmission;
+    /** Events and stop line that admission test needs (LineSweepHints). */
+    sweepHints?: LineSweepHints;
   }) => {
     topYPt: number;
     xOffsetPt: number;
     maximumWidthPt: number;
   };
+  /** What a clearing text-wrapping break (§17.3.3.1 `w:clear`) does on its
+   *  own line; see `classifyClearBreak`. Paired with `lineWindow`. */
+  clearBreak?: (query: ClearBreakQuery) => ClearBreakAction;
   /** Page/reference band used by ST_WrapText `largest` (§20.4.3.7). */
   referenceXPt?: number;
   referenceWidthPt?: number;
@@ -880,7 +889,9 @@ export interface WrapLayoutCtx {
    * measurement supplies resolveLineAdvances so origins and probes include its
    * paragraph-wide allocation rather than only this fragment's metrics. */
   lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, uniformPositionAuto?: LayoutLine['uniformPositionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
-  /** Hard cap on Y to keep layout from running past the page. */
+  /** The usable block end of the region (ParagraphPlacement.clearStopYPt):
+   *  a clearing break's line search stops there and a line it places there
+   *  ends the region (breakerState.regionExhausted). */
   pageH: number;
   /** Numbered paragraph whose first line may be narrowed by a float. The
    * marker occupies the authored first-line position, so the first-line

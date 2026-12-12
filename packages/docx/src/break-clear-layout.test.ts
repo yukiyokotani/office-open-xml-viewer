@@ -1,0 +1,416 @@
+/// <reference types="node" />
+
+import { readFile } from 'node:fs/promises';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import init, { DocxArchive } from './wasm/docx_parser.js';
+import type { DocxDocumentModel } from './types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { createLayoutServices } from './layout-runtime.js';
+import { layoutDocument } from './document-layout.js';
+import { storeZip } from './conformance/generate.js';
+
+/** Every line-window query the layout makes: its top and the top it returns. */
+const lineQueries: Array<{ topYPt: number; resultYPt: number; hinted: boolean; visits: number }> = [];
+vi.mock('./layout/float-wrap.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/float-wrap.js')>();
+  return {
+    ...actual,
+    computePreparedLineFloatWindow: (
+      ...args: Parameters<typeof actual.computePreparedLineFloatWindow>
+    ) => {
+      const { window, diagnostics } = actual.computePreparedLineFloatWindowWithDiagnostics(...args);
+      lineQueries.push({
+        topYPt: args[0], resultYPt: window.topY, hinted: args[11] !== undefined,
+        visits: diagnostics.activeFloatVisitCount,
+      });
+      return window;
+    },
+  };
+});
+
+// ECMA-376 §17.3.3.1 br@clear through the parser and the production
+// paragraph layout: a 96 x 96 pt square-wrapped picture at the left margin,
+// anchored in a paragraph of exact 24 pt lines, with "A", a break and "B".
+// The line after the break starts 24 pt down, or below the picture when the
+// break clears it.
+
+const EMU = 12700;
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+  0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+  0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+const encoder = new TextEncoder();
+const xml = (body: string) => encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`);
+
+interface Placement {
+  /** Picture offset from the left margin (pt). */
+  readonly offsetPt?: number;
+  /** Extra paragraph properties (indents, direction). */
+  readonly pPr?: string;
+  /** The wrap element (default: square on both sides). */
+  readonly wrap?: string;
+  /** Picture height (pt). */
+  readonly heightPt?: number;
+  /** Picture width (pt). */
+  readonly widthPt?: number;
+  /** Text before and after the break (default "A" and "B"). */
+  readonly before?: string;
+  readonly after?: string;
+  /** Further anchor runs before "A". */
+  readonly extra?: string;
+}
+
+function docx(
+  clear: string | null,
+  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96, widthPt = 96, extra = '',
+    before = 'A', after = 'B' }: Placement = {},
+): Uint8Array {
+  const size = widthPt * EMU;
+  const height = heightPt * EMU;
+  const picture = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+    + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
+    + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+    + `<wp:extent cx="${size}" cy="${height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + `${wrap}<wp:docPr id="1" name="Picture 1"/>`
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${height}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:anchor></w:drawing></w:r>';
+  const brk = clear === null ? '<w:br/>' : `<w:br w:type="textWrapping" w:clear="${clear}"/>`;
+  const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
+    + `<w:body><w:p><w:pPr>${pPr}<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>`
+    + `${picture}${extra}<w:r><w:t>${before}</w:t></w:r><w:r>${brk}<w:t>${after}</w:t></w:r></w:p>`
+    + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
+    + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    + '</w:sectPr></w:body></w:document>';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  return storeZip(new Map([
+    ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '</Types>')],
+    ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)],
+    ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/></Relationships>`)],
+    ['word/document.xml', xml(document)],
+    ['word/media/p.png', PNG],
+  ]));
+}
+
+function measureContext(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  return {
+    get font() { return font; },
+    set font(value: string) { font = value; },
+    letterSpacing: '0px',
+    fontKerning: 'normal',
+    measureText: (text: string) => {
+      const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+      return {
+        width: [...text].length * px * 0.5,
+        fontBoundingBoxAscent: px * 0.8,
+        fontBoundingBoxDescent: px * 0.2,
+        actualBoundingBoxAscent: px * 0.8,
+        actualBoundingBoxDescent: px * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+function layoutPages(clear: string | null, placement?: Placement) {
+  const archive = new DocxArchive(docx(clear, placement));
+  let model: DocxDocumentModel;
+  try {
+    model = normalizeInternalDocumentModel(
+      JSON.parse(new TextDecoder().decode(archive.parse())),
+    ).document;
+  } finally {
+    archive.free();
+  }
+  return layoutDocument(
+    model,
+    createLayoutServices(model, { measureContext: measureContext() }),
+    { currentDateMs: 0 },
+  ).pages;
+}
+
+function layoutParagraph(clear: string | null, placement?: Placement) {
+  const paragraph = layoutPages(clear, placement)[0]!.layers.body.find((node) => node.kind === 'paragraph');
+  if (paragraph?.kind !== 'paragraph') throw new Error('no paragraph');
+  return paragraph;
+}
+
+/** Top and start of each line of the paragraph, relative to its first line. */
+function lines(clear: string | null): Array<readonly [number, number]> {
+  const { lines: placed } = layoutParagraph(clear);
+  const first = placed[0]!.bounds;
+  return placed.map(({ bounds }) => [bounds.yPt - first.yPt, bounds.xPt - 72] as const);
+}
+
+/** Each text piece's baseline and start/end from the left margin. */
+function texts(clear: string, placement: Placement): Record<string, readonly [number, number, number]> {
+  const pieces: Record<string, readonly [number, number, number]> = {};
+  for (const line of layoutParagraph(clear, placement).lines) {
+    for (const piece of line.placements) {
+      if (piece.kind !== 'text') continue;
+      const advance = piece.clusters.reduce((sum, cluster) => sum + cluster.advancePt, 0);
+      pieces[piece.text] = [piece.origin.yPt, piece.origin.xPt - 72, piece.origin.xPt + advance - 72];
+    }
+  }
+  return pieces;
+}
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+describe('w:br w:clear beside a left float', () => {
+  it.each([
+    [null, 24, 96],
+    ['none', 24, 96],
+    ['right', 24, 96],
+    ['left', 96, 0],
+    ['all', 96, 0],
+  ] as const)('clear=%s puts the second line at %i pt, %i pt in', (clear, top, start) => {
+    const placed = lines(clear);
+    expect(placed).toHaveLength(2);
+    expect(placed[0]![1]).toBeCloseTo(96, 1);
+    expect(placed[1]![0]).toBeCloseTo(top, 1);
+    expect(placed[1]![1]).toBeCloseTo(start, 1);
+  });
+});
+
+describe('float queries without a clearing break', () => {
+  // Only a clearing break's search carries sweep hints, and only a hinted
+  // query reads the active-object view (float-wrap activeFloats); every
+  // other query runs the ordinary search over the whole preparation.
+  it.each([[null, false], ['none', false], ['all', true]] as const)(
+    'clear=%s: hinted queries %s', (clear, hinted) => {
+      lineQueries.length = 0;
+      lines(clear);
+      expect(lineQueries.length).toBeGreaterThan(0);
+      expect(lineQueries.some((query) => query.hinted)).toBe(hinted);
+    },
+  );
+});
+
+describe('w:br w:clear on a hanging first line', () => {
+  // A 40 pt hanging indent: the first line starts at the margin. The picture
+  // stands 20 pt into it, so "A" takes the 20 pt region before the picture
+  // and the break has no object on its start side (§17.18.3: the text
+  // continues in the next region of the same line).
+  const hanging = '<w:ind w:start="800" w:hanging="800"/>';
+  it('clear=left continues after the picture on the same line, left to right', () => {
+    const { A: a, B: b } = texts('left', { offsetPt: 20, pPr: hanging });
+    expect(a![1]).toBeCloseTo(0, 1);
+    expect(b![0]).toBeCloseTo(a![0], 1);
+    expect(b![1]).toBeCloseTo(116, 1);
+  });
+
+  it('clear=right continues before the picture on the same line, right to left', () => {
+    // The mirror: the picture 20 pt from the right margin (468 pt text width).
+    const { A: a, B: b } = texts('right', { offsetPt: 468 - 20 - 96, pPr: `<w:bidi/>${hanging}` });
+    expect(a![2]).toBeCloseTo(468, 1);
+    expect(b![0]).toBeCloseTo(a![0], 1);
+    expect(b![2]).toBeLessThanOrEqual(468 - 20 - 96 + 1e-6);
+  });
+});
+
+describe('w:br w:clear beside overlapping pictures', () => {
+  // A 5 pt picture from the paragraph's top (72) to 692, at the margin or
+  // 100 pt in, and 160, 320 or 640 more at the same x from 96, each 0.8 pt
+  // taller than the last. The picture to 692 blocks the full-width line the
+  // clear needs all along, so the clear's search goes to its bottom without
+  // stepping through the end of every overlapping picture: the work grows
+  // linearly with them.
+  const stacked = (count: number, offsetPt: number) => Array.from({ length: count }, (_, index) => {
+    const height = 1 + 0.8 * index;
+    return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+      + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+      + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
+      + `<wp:positionV relativeFrom="page"><wp:posOffset>${96 * EMU}</wp:posOffset></wp:positionV>`
+      + `<wp:extent cx="${5 * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+      + `<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
+      + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
+      + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+      + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${5 * EMU}" cy="${Math.round(height * EMU)}"/></a:xfrm>`
+      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+      + '</wp:anchor></w:drawing></w:r>';
+  }).join('');
+  // A tight-wrapped 5 pt rectangle: 470 pt from the margin, outside the
+  // 468 pt text band, from 96 to 706 (its contour takes no line step of the
+  // band, so it does not keep the search from the bottom), or 105 pt in,
+  // inside the band, from 660 to 686 (late: the search skips to the last
+  // event before it and steps through it from there, to 696).
+  const tightRect = (xPt: number, yPt: number, heightPt: number) =>
+    '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+    + 'relativeHeight="251659000" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${xPt * EMU}</wp:posOffset></wp:positionH>`
+    + `<wp:positionV relativeFrom="page"><wp:posOffset>${yPt * EMU}</wp:posOffset></wp:positionV>`
+    + `<wp:extent cx="${5 * EMU}" cy="${heightPt * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + '<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>'
+    + '<wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>'
+    + '<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight><wp:docPr id="9999" name="Tight"/>'
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="9999" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${5 * EMU}" cy="${heightPt * EMU}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:anchor></w:drawing></w:r>';
+  const tights = { none: '', outside: tightRect(470, 96, 610), late: tightRect(105, 660, 26) } as const;
+  it.each([[0, 'none', 692], [100, 'none', 692], [0, 'outside', 692], [100, 'late', 696]] as const)(
+    'restarts clear=all with work linear in the pictures, %i pt in (tight: %s) at %i', (offsetPt, tight, restartPt) => {
+    const visits = [160, 320, 640].map((count) => {
+      lineQueries.length = 0;
+      const placed = layoutParagraph('all', {
+        offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, offsetPt) + tights[tight],
+      }).lines
+        .map((line) => [line.bounds.yPt, line.placements
+          .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
+      expect(placed.find(([, text]) => text === 'B')?.[0], `${count}`).toBeCloseTo(restartPt, 1);
+      return lineQueries.reduce((sum, query) => sum + query.visits, 0);
+    });
+    expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
+    expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
+  }, 60_000);
+});
+
+describe('w:br w:clear after a region the text skipped', () => {
+  // A 50 pt picture 30 pt from the start margin leaves a 30 pt region
+  // before it, too narrow for the first word: the word goes after the
+  // picture. That is a later region of the line (§17.18.3), so a clear of
+  // the start side is the ordinary break there, whatever the text filled.
+  const word = (letter: string) => letter.repeat(16);
+  const breakTop = (clear: string | null, rtl: boolean) => {
+    const placed = layoutParagraph(clear, {
+      offsetPt: rtl ? 468 - 30 - 50 : 30, widthPt: 50, pPr: rtl ? '<w:bidi/>' : '',
+      before: word('A'), after: word('B'),
+    }).lines.map((line) => [line.bounds.yPt, line.placements
+      .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
+    return placed.find(([, text]) => text.includes('B'))![0];
+  };
+  it.each([[false, 'left'], [true, 'right']] as const)('rtl=%s, clear=%s is the ordinary break', (rtl, clear) => {
+    expect(breakTop(clear, rtl)).toBeCloseTo(breakTop(null, rtl), 1);
+    expect(breakTop(null, rtl)).toBeCloseTo(96, 1);
+  });
+});
+
+describe('w:br w:clear beside a sloped through contour', () => {
+  // A through-wrapped triangle 48 pt outside the text margin: its sloped
+  // edge leaves the text band 48 pt below the break line, between two of
+  // the contour's vertices. The first line the clear admits starts there.
+  const through = (points: ReadonlyArray<readonly [number, number]>) =>
+    '<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="1">'
+    + points.map(([x, y], index) => `<wp:${index === 0 ? 'start' : 'lineTo'} x="${x}" y="${y}"/>`).join('')
+    + '</wp:wrapPolygon></wp:wrapThrough>';
+  it.each(['all', 'left'])('clear=%s restarts where the edge leaves the band, left to right', (clear) => {
+    const { A: a, B: b } = texts(clear, {
+      offsetPt: -48, wrap: through([[0, 0], [21600, 0], [0, 21600], [0, 0]]),
+    });
+    expect(b![0] - a![0]).toBeCloseTo(48, 1);
+    expect(b![1]).toBeCloseTo(0, 1);
+  });
+
+  it.each(['all', 'right'])('clear=%s restarts where the edge leaves the band, right to left', (clear) => {
+    const { A: a, B: b } = texts(clear, {
+      offsetPt: 468 - 48, pPr: '<w:bidi/>', wrap: through([[0, 0], [21600, 0], [21600, 21600], [0, 0]]),
+    });
+    expect(b![0] - a![0]).toBeCloseTo(48, 1);
+    expect(b![2]).toBeCloseTo(468, 1);
+  });
+});
+
+describe('w:br w:clear beside a picture that runs past the page', () => {
+  it('moves the text after clear=all on to the next page', () => {
+    // A 700 pt picture from the paragraph's top: every line left on the
+    // page is interrupted, so the restart line does not fit the page.
+    const pages = layoutPages('all', { heightPt: 700 });
+    const text = (page: (typeof pages)[number] | undefined) => (page?.layers.body ?? [])
+      .flatMap((node) => node.kind === 'paragraph' ? node.lines : [])
+      .flatMap((line) => line.placements)
+      .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []);
+    expect(text(pages[0])).toEqual(['A']);
+    expect(text(pages[1])).toEqual(['B']);
+    // B starts the next page's body (its 72 pt top margin).
+    const first = pages[1]!.layers.body.find((node) => node.kind === 'paragraph');
+    expect(first?.kind === 'paragraph' ? first.lines[0]!.bounds.yPt : null).toBeCloseTo(72, 1);
+  });
+});
+
+describe('w:br w:clear at the end of the body', () => {
+  // Letter page, 1 in margins: the body ends at 720 pt. A picture from the
+  // paragraph's top (72) down to that end interrupts every line, and 20, 40
+  // or 80 full-width pictures fill the bottom margin below it. The line
+  // after clear=all reaches the body's end: B moves to the next page, and no
+  // line query looks below 720 pt.
+  const bottomMargin = (count: number, offsetPt = 0) => Array.from({ length: count }, (_, index) => {
+    const height = 72 / count;
+    const width = 468 - offsetPt;
+    return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+      + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+      + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
+      + `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round((720 + index * height) * EMU)}</wp:posOffset></wp:positionV>`
+      + `<wp:extent cx="${width * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+      + `<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
+      + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
+      + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+      + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${width * EMU}" cy="${Math.round(height * EMU)}"/></a:xfrm>`
+      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+      + '</wp:anchor></w:drawing></w:r>';
+  }).join('');
+  it('restarts clear=left on its own baseline only, never below the body', () => {
+    // The picture stands 40 pt from the margin and leaves a 3 pt region on
+    // its right, too narrow for B: clear=left (no object on its start side)
+    // continues in that region of the break's line (§17.18.3), finds no
+    // room there and B takes the next line, as after a plain break. The
+    // same-line restart reads only the break's baseline: no query returns a
+    // top below the body's end (candidate tops strictly increase up to it).
+    for (const count of [20, 40, 80]) {
+      for (const clear of [null, 'left'] as const) {
+        lineQueries.length = 0;
+        const pages = layoutPages(clear, {
+          offsetPt: 40, widthPt: 425, heightPt: 648, extra: bottomMargin(count, 40),
+        });
+        const placed = pages[0]!.layers.body
+          .flatMap((node) => node.kind === 'paragraph' ? node.lines : [])
+          .map((line) => [line.bounds.yPt, line.placements
+            .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
+        expect(placed, `${clear} ${count}`).toEqual([[72, 'A'], [96, 'B']]);
+        expect(Math.max(...lineQueries.map(({ resultYPt }) => resultYPt)), `${clear} ${count}`)
+          .toBeLessThanOrEqual(720);
+      }
+    }
+  });
+
+  it('stops the clear at 720 pt and moves B to the next page', () => {
+    for (const count of [20, 40, 80]) {
+      lineQueries.length = 0;
+      const pages = layoutPages('all', { heightPt: 648, extra: bottomMargin(count) });
+      const text = (page: (typeof pages)[number] | undefined) => (page?.layers.body ?? [])
+        .flatMap((node) => node.kind === 'paragraph' ? node.lines : [])
+        .flatMap((line) => line.placements)
+        .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []);
+      expect(text(pages[0]), `${count}`).toEqual(['A']);
+      expect(text(pages[1]), `${count}`).toEqual(['B']);
+      const first = pages[1]!.layers.body.find((node) => node.kind === 'paragraph');
+      expect(first?.kind === 'paragraph' ? first.lines[0]!.bounds.yPt : null).toBeCloseTo(72, 1);
+      // A query's candidate tops strictly increase up to the top it
+      // returns, so no query returning at most 720 tested a top below it.
+      expect(lineQueries.length, `${count}`).toBeGreaterThan(0);
+      expect(Math.max(...lineQueries.map(({ resultYPt }) => resultYPt)), `${count}`).toBeLessThanOrEqual(720);
+      expect(lineQueries.some(({ resultYPt }) => resultYPt === 720), `${count}`).toBe(true);
+    }
+  });
+});

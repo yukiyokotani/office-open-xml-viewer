@@ -681,6 +681,7 @@ mod tests {
         let mut paragraph_value = DocParagraph::default();
         paragraph_value.runs.push(docx_model::DocRun::Break {
             break_type: docx_model::BreakType::Line,
+            clear: None,
         });
         assert!(paragraph(&paragraph_value)
             .unwrap_err()

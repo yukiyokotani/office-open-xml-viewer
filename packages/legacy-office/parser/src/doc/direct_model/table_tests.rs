@@ -519,7 +519,8 @@ fn full_cfb_body_table_retains_cell_local_page_and_column_break_runs() {
     assert!(matches!(
         paragraph.runs.as_slice(),
         [DocRun::Break {
-            break_type: docx_model::BreakType::Page
+            break_type: docx_model::BreakType::Page,
+            ..
         }]
     ));
 
@@ -536,7 +537,8 @@ fn full_cfb_body_table_retains_cell_local_page_and_column_break_runs() {
     assert!(matches!(
         paragraph.runs.as_slice(),
         [DocRun::Break {
-            break_type: docx_model::BreakType::Column
+            break_type: docx_model::BreakType::Column,
+            ..
         }]
     ));
 }

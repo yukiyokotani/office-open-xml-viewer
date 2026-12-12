@@ -1,0 +1,487 @@
+import { describe, expect, it } from 'vitest';
+import { layoutLines, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
+import type { BreakClear } from '../types.js';
+import {
+  classifyClearBreak, clearSidesFree, computePreparedLineFloatWindow, computePreparedLineFloatWindowWithDiagnostics,
+  prepareFloatWrap, type FloatRect, type LineSweepHints,
+} from './float-wrap.js';
+
+// ECMA-376 §17.3.3.1 br@clear / §17.18.3 ST_BrClear. A 200-wide paragraph
+// band with 10-high lines; every glyph is 5 wide.
+function context(): CanvasRenderingContext2D {
+  return { measureText: (text: string) => ({ width: text.length * 5,
+    fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 }) } as unknown as CanvasRenderingContext2D;
+}
+function token(text: string): LayoutTextSeg {
+  return { text, fontSize: 10, fontFamily: 'Arial', bold: false, italic: false,
+    underline: false, strikethrough: false, color: null, vertAlign: null, measuredWidth: 0 };
+}
+function br(clear?: BreakClear): LayoutSeg {
+  return { lineBreak: true, fontSize: 10, measuredWidth: 0, ...(clear ? { clear } : {}) };
+}
+function float(left: number, right: number, top = 0, bottom = 60): FloatRect {
+  return { kind: 'shape', mode: 'square', authoredWrap: 'square', imageKey: 'test',
+    imageX: left, imageY: top, imageW: right - left, imageH: bottom - top,
+    xLeft: left, xRight: right, yTop: top, yBottom: bottom, side: 'bothSides',
+    distLeft: 0, distRight: 0, distTop: 0, distBottom: 0, paraId: 0 };
+}
+function contour(
+  wrap: 'tight' | 'through', points: ReadonlyArray<readonly [number, number]>,
+): FloatRect {
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { ...float(left, right, top, bottom), authoredWrap: wrap,
+    wrapPolygon: points.map(([xPt, yPt]) => ({ xPt, yPt })) };
+}
+function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false, firstIndent = 0) {
+  // A hanging first line reaches into the column outside the start indent
+  // (left of the band left-to-right, right of it right-to-left).
+  const hanging = -Math.min(0, firstIndent);
+  const wrap: WrapLayoutCtx = { floats, paraX: 0, startPageY: 0,
+    columnXPt: rtl ? 0 : -hanging, columnWidthPt: 200 + hanging,
+    readingDirection: rtl ? 'rtl' : 'ltr', pageH: 800, lineBoxH: () => 10 };
+  return layoutLines(context(), segs, 200, firstIndent, 1, [], wrap, {}, 0,
+    undefined, undefined, undefined, undefined, rtl);
+}
+const placed = (lines: ReturnType<typeof lay>) => lines.map((line) => [line.topY, line.xOffset]);
+
+describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
+  it('all restarts on the next line no object interrupts', () => {
+    const lines = lay([token('AAAA'), br('all'), token('BBBB')], [float(0, 40)]);
+    expect(placed(lines)).toEqual([[0, 40], [60, 0]]);
+    expect(lines[1].wrapAffected).toBe(true);
+    // Through every object it meets, not only those of the break's line.
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')],
+      [float(0, 40), float(160, 200, 50, 90)]))).toEqual([[0, 40], [90, 0]]);
+  });
+
+  it('an ordinary break, none and a clear whose lines meet no object restart on the next line', () => {
+    for (const clear of [undefined, 'all', 'left', 'right'] as const) {
+      expect(placed(lay([token('AAAA'), br(clear), token('BBBB')], [float(0, 40, 100, 160)])))
+        .toEqual([[0, 0], [10, 0]]);
+    }
+    expect(placed(lay([token('AAAA'), br(), token('BBBB')], [float(0, 40)])))
+      .toEqual([[0, 40], [10, 40]]);
+    // An object starting on the next line: the break's own line is whole.
+    for (const clear of ['all', 'left'] as const) {
+      expect(placed(lay([token('AAAA'), br(clear), token('BBBB')], [float(0, 40, 10, 60)])))
+        .toEqual([[0, 0], [10, 40]]);
+    }
+  });
+
+  it('left and right clear an object on their side of the break, down to the lowest stacked one', () => {
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40), float(0, 30, 60, 100)])))
+      .toEqual([[0, 40], [100, 0]]);
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(160, 200)])))
+      .toEqual([[0, 0], [60, 0]]);
+    // An object only on the other side does not move the text: right clears
+    // nothing beside a left object; left in the first region continues in the
+    // next region of the line (below).
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(0, 40)])))
+      .toEqual([[0, 40], [10, 40]]);
+    // Later lines are judged on the cleared side only: a right object below
+    // does not hold a left clear.
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40), float(160, 200, 0, 120)])))
+      .toEqual([[0, 40], [60, 0]]);
+  });
+
+  it('left in the first region without an object on its left continues in the next region of the line', () => {
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(40, 160)])))
+      .toEqual([[0, 0], [0, 160]]);
+    // No later region on the line: the next line.
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(160, 200)])))
+      .toEqual([[0, 0], [10, 0]]);
+  });
+
+  it('left beyond the first region is the ordinary break; right and all still clear', () => {
+    const segs = (clear: BreakClear) => [token('AAAA '), token('BBBB'), br(clear), token('CCCC')];
+    expect(placed(lay(segs('left'), [float(40, 160)]))).toEqual([[0, 0], [0, 160], [10, 0]]);
+    expect(placed(lay(segs('right'), [float(40, 160)]))).toEqual([[0, 0], [0, 160], [10, 0]]);
+    expect(placed(lay(segs('all'), [float(40, 160)]))).toEqual([[0, 0], [0, 160], [60, 0]]);
+  });
+
+  it('mirrors the start side in a right-to-left paragraph', () => {
+    // right is the start side: an object on the right of the first region.
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(160, 200)], true)))
+      .toEqual([[0, 0], [60, 0]]);
+    // left is the end side: an object on the left of the break.
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40)], true)))
+      .toEqual([[0, 40], [60, 0]]);
+    // right without an object on the right: the next region, leftwards.
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(40, 160)], true)))
+      .toEqual([[0, 160], [0, 0]]);
+  });
+
+  it('reads contours with the line-window rules: a touched tight edge, a contour leaving the band', () => {
+    // A tight rectangle's bottom edge still holds a line starting on it, so
+    // the full line comes one line step later.
+    const tight = contour('tight', [[0, 0], [40, 0], [40, 60], [0, 60]]);
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')], [tight]))).toEqual([[0, 40], [70, 0]]);
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [tight]))).toEqual([[0, 40], [70, 0]]);
+    // A through contour that leaves the paragraph band (into the margin)
+    // from 20 to 60 frees the line at 20, before the object's bottom.
+    const through = contour('through', [[-60, 0], [40, 0], [40, 20], [-20, 20], [-20, 60],
+      [40, 60], [40, 80], [-60, 80]]);
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')], [through]))).toEqual([[0, 40], [20, 0]]);
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [through]))).toEqual([[0, 40], [20, 0]]);
+  });
+
+  it('reads a side on the whole band, so an object wrapping on one side still blocks the other', () => {
+    // The second object wraps text on its right only (wrapText="right"), so
+    // it excludes everything left of it: the left side is not clear at 20.
+    const rightOnly = { ...float(40, 50, 20, 60), side: 'right' };
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40, 0, 20), rightOnly])))
+      .toEqual([[0, 40], [60, 0]]);
+  });
+
+  it('reads the break line on its own band, a hanging first line included', () => {
+    // The first object narrows only the hanging part of the first line,
+    // which starts at x=-20 (offset 20 from its hanging start).
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')],
+      [float(-40, -20, 0, 20), float(0, 40, 10, 60)], false, -40))).toEqual([[0, 20], [60, 0]]);
+  });
+
+  // Every side, direction and first-line indent: the break's region is read
+  // at its physical edges, whatever indent the line's origin carries.
+  // Scenario `before`: an object at the band's start, the break after it.
+  // Scenario `after`: the break in the first region, an object after it,
+  // 25 past the start of the region's text (inside a hanging part). A
+  // cleared side is read on the window the text takes, so `right` restarts
+  // in the window after the object, which has none on its right.
+  // Scenario `narrow`: a 5-wide object at the break line's start, and on the
+  // next lines a gap at the band's start too narrow for the word.
+  // Right-to-left mirrors the band (x -> 200 - x) and the sides.
+  describe.each([['none', 0], ['firstLine', 20], ['hanging', -40]] as const)('%s indent', (_, indent) => {
+    const mirror = (rtl: boolean, l: number, r: number, top = 0, bottom = 60) =>
+      rtl ? float(200 - r, 200 - l, top, bottom) : float(l, r, top, bottom);
+    const bandStart = Math.min(0, indent);
+    const afterStart = bandStart + Math.max(0, indent) + 25;
+    // A hanging part lies outside the next line's band: the narrow object
+    // no longer interrupts it.
+    const narrowTop = indent < 0 ? 10 : 60;
+    it.each([
+      // [scenario, clear in left-to-right terms, second line top, its offset]
+      ['before', 'left', 60, 0],
+      ['before', 'right', 10, 40],
+      ['before', 'all', 60, 0],
+      ['after', 'left', 0, afterStart + 40],
+      ['after', 'right', 10, afterStart + 40],
+      ['after', 'all', 60, 0],
+      ['narrow', 'left', narrowTop, 0],
+      ['narrow', 'right', 10, indent < 0 ? 0 : 5],
+      ['narrow', 'all', narrowTop, 0],
+    ] as const)('%s, clear=%s', (scenario, clear, top, offset) => {
+      for (const rtl of [false, true]) {
+        const objects = scenario === 'before' ? [mirror(rtl, bandStart, 40)]
+          : scenario === 'after' ? [mirror(rtl, afterStart, afterStart + 40)]
+            : [mirror(rtl, bandStart, bandStart + 5, 0, 20), mirror(rtl, 10, 80, 20, 60)];
+        const side = rtl ? ({ left: 'right', right: 'left', all: 'all' } as const)[clear] : clear;
+        const lines = lay([token('AAAA'), br(side), token('BBBB')], objects, rtl, indent);
+        expect.soft(lines[1] && [lines[1].topY, lines[1].xOffset], `${rtl ? 'rtl' : 'ltr'} ${side}`)
+          .toEqual([top, rtl ? 0 : offset]);
+      }
+    });
+  });
+
+  // A line of two fragments: the start-side clear continues on the same
+  // line, and the following `all` is read on that physical line's band (a
+  // hanging part included), not on the band of its later fragment.
+  it.each([['none', 0], ['hanging', -80]] as const)('a second clear on a fragment, %s indent', (_, indent) => {
+    for (const rtl of [false, true]) {
+      const mirror = (l: number, r: number, top: number, bottom: number) =>
+        rtl ? float(200 - r, 200 - l, top, bottom) : float(l, r, top, bottom);
+      const bandStart = Math.min(0, indent);
+      const lines = lay([token('AAAA'), br(rtl ? 'right' : 'left'), token('BBBB'), br('all'), token('CCCC')],
+        [mirror(bandStart + 20, bandStart + 30, 0, 20), mirror(0, 40, 10, 60)], rtl, indent);
+      const label = rtl ? 'rtl' : 'ltr';
+      expect.soft(lines.map((line) => line.topY), label).toEqual([0, 0, 60]);
+      expect.soft(lines[2]?.xOffset, label).toBe(0);
+    }
+  });
+
+  it('stops the restart search at the usable block end', () => {
+    // An admission no window meets below the stop line: the stop line is
+    // still tested before anything below it.
+    const window = computePreparedLineFloatWindow(
+      0, 20, 10, 0, 200, prepareFloatWrap([float(0, 40, 0, 500)]), 0, 200, undefined, 20,
+      (candidate) => candidate.topY >= 300, { edgeXPts: [0], stopYPt: 300 },
+    );
+    expect(window).toEqual({ topY: 300, xOffset: 40, maxWidth: 160 });
+  });
+
+  it('ends the restart search at the stop line when nothing fits there', () => {
+    // Full-width objects from 0 down past the stop line (40): no window at
+    // or above it. The search returns the stop line itself (a line that
+    // does not fit the region, which pagination moves on) after the same
+    // few candidates, however many objects lie below.
+    const counts = [20, 40, 80].map((stacked) => {
+      const floats = [float(0, 200, 0, 40),
+        ...Array.from({ length: stacked }, (_, index) => float(0, 200, 40 + 20 * index, 60 + 20 * index))];
+      const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+        0, 20, 10, 0, 200, prepareFloatWrap(floats), 0, 200, undefined, 20,
+        () => true, { edgeXPts: [0, 200], stopYPt: 40 },
+      );
+      expect(window).toEqual({ topY: 40, xOffset: 0, maxWidth: 200 });
+      return diagnostics.evaluatedYCount;
+    });
+    expect(new Set(counts).size).toBe(1);
+    expect(counts[0]).toBeLessThanOrEqual(4);
+  });
+
+  it('visits only the objects a candidate band can meet', () => {
+    // A table cell has no block end, so a clear=all there searches past every
+    // object stacked down its left edge (5-wide, 5-high, touching). Each
+    // candidate reads only the objects its band can meet, so the work grows
+    // with the objects, not with candidates times objects.
+    const visits = [160, 320, 640].map((count) => {
+      const floats = Array.from({ length: count }, (_, index) => float(0, 5, 5 * index, 5 * index + 5));
+      const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+        0, 20, 10, 0, 200, prepareFloatWrap(floats), 0, 200, undefined, 20,
+        (candidate) => candidate.xOffset === 0 && candidate.maxWidth === 200, { edgeXPts: [0, 200] },
+      );
+      expect(window).toEqual({ topY: 5 * count, xOffset: 0, maxWidth: 200 });
+      return diagnostics.activeFloatVisitCount;
+    });
+    expect(visits[0]!).toBeLessThanOrEqual(160 * 20);
+    expect(visits[1]! / visits[0]!).toBeLessThan(2.2);
+    expect(visits[2]! / visits[1]!).toBeLessThan(2.2);
+  });
+
+  it('reads the active-object view only in a hinted search, with the same results', () => {
+    // Sweep hints with no edge and no stop change nothing but the objects
+    // each candidate reads (activeFloats), so the query must equal the
+    // ordinary one, also for a negative probe: a tight rectangle's bottom
+    // touch (y = 10 below a band at 10 probing -12) still counts.
+    let seed = 2562;
+    const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const object = (): FloatRect => {
+      const top = Math.round(random() * 120);
+      const bottom = top + 1 + Math.round(random() * 40);
+      const left = Math.round(random() * 180) - 10;
+      const right = left + 5 + Math.round(random() * 80);
+      const rect = float(left, right, top, bottom);
+      if (random() < 0.4) {
+        return { ...rect, authoredWrap: random() < 0.5 ? 'tight' : 'through', wrapPolygon: [
+          { xPt: left, yPt: top }, { xPt: right, yPt: top },
+          { xPt: right, yPt: bottom }, { xPt: left, yPt: bottom }] };
+      }
+      return random() < 0.2 ? { ...rect, mode: 'topAndBottom', authoredWrap: 'topAndBottom' } : rect;
+    };
+    const tight: FloatRect = { ...float(0, 60, 0, 10), authoredWrap: 'tight',
+      wrapPolygon: [{ xPt: 0, yPt: 0 }, { xPt: 60, yPt: 0 }, { xPt: 60, yPt: 10 }, { xPt: 0, yPt: 10 }] };
+    const cases: Array<[FloatRect[], number, number]> = [[[tight], 10, -12]];
+    for (let index = 0; index < 600; index += 1) {
+      cases.push([Array.from({ length: 1 + Math.floor(random() * 8) }, object),
+        Math.round(random() * 140), [10, 3, -4, -12, -30][Math.floor(random() * 5)]!]);
+    }
+    for (const [floats, top, probe] of cases) {
+      const prepared = prepareFloatWrap(floats);
+      const query = (hints?: { edgeXPts: [] }) => {
+        try {
+          return computePreparedLineFloatWindowWithDiagnostics(
+            top, 20, probe, 0, 200, prepared, 0, 200, undefined, 20, undefined, hints);
+        } catch (error) {
+          return String(error);
+        }
+      };
+      const ordinary = query();
+      const hinted = query({ edgeXPts: [] });
+      if (typeof ordinary === 'string' || typeof hinted === 'string') {
+        expect(hinted).toEqual(ordinary);
+        continue;
+      }
+      expect(ordinary.diagnostics.activeFloatVisitCount).toBe(0);
+      expect(hinted.window, JSON.stringify({ floats, top, probe })).toEqual(ordinary.window);
+      expect({ ...hinted.diagnostics, activeFloatVisitCount: 0 }).toEqual(ordinary.diagnostics);
+    }
+    const [example] = cases;
+    expect(computePreparedLineFloatWindowWithDiagnostics(
+      10, 20, -12, 0, 200, prepareFloatWrap(example![0]), 0, 200, undefined, 20, undefined, { edgeXPts: [] },
+    ).window.xOffset).toBe(60);
+  });
+
+  it('restarts a clear on the same line on its baseline only, in both directions', () => {
+    // An object leaves 20 at the line's start and a 3-wide region at its
+    // end, with objects stacked below it. A clear of the start side (left
+    // left-to-right, right right-to-left) with nothing on that side goes on
+    // in the next region of the break's line (§17.18.3). That region is too
+    // narrow, so the text takes the next line as after a plain break, and
+    // the restart reads only the break's baseline: the work does not grow
+    // with the stacked objects.
+    const run = (rtl: boolean, stacked: number) => {
+      const span = (left: number, right: number, top: number, bottom: number) =>
+        rtl ? float(200 - right, 200 - left, top, bottom) : float(left, right, top, bottom);
+      const floats = [span(20, 197, 0, 60),
+        ...Array.from({ length: stacked }, (_, index) => span(0, 200, 60 + 20 * index, 80 + 20 * index))];
+      const prepared = prepareFloatWrap(floats);
+      const reference = { xLeftPt: 0, xRightPt: 200, readingDirection: rtl ? 'rtl' : 'ltr' } as const;
+      let evaluated = 0;
+      const wrap: WrapLayoutCtx = {
+        floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 200,
+        readingDirection: reference.readingDirection, pageH: Number.POSITIVE_INFINITY, lineBoxH: () => 10,
+        lineWindow: (input) => {
+          const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+            input.topYPt, input.minimumStartWidthPt, input.probeHeightPt, input.paragraphXPt,
+            input.maximumWidthPt, prepared, input.columnXPt, input.columnXPt + input.columnWidthPt, reference,
+            input.squareMinimumStartWidthPt ?? input.minimumStartWidthPt, input.admitsWindow, input.sweepHints,
+          );
+          evaluated += diagnostics.evaluatedYCount;
+          return { topYPt: window.topY, xOffsetPt: window.xOffset, maximumWidthPt: window.maxWidth };
+        },
+        clearBreak: (query) => classifyClearBreak(prepared, query, reference),
+      };
+      const lines = layoutLines(context(), [token('AA'), br(rtl ? 'right' : 'left'), token('BB')], 200, 0, 1, [],
+        wrap, {}, 0, undefined, undefined, undefined, undefined, rtl);
+      return { placed: placed(lines), evaluated };
+    };
+    for (const rtl of [false, true]) {
+      const results = [20, 40, 80].map((stacked) => run(rtl, stacked));
+      for (const { placed: lines } of results) {
+        expect(lines, `rtl ${rtl}`).toEqual([[0, rtl ? 180 : 0], [10, rtl ? 180 : 0]]);
+      }
+      expect(new Set(results.map(({ evaluated }) => evaluated)).size, `rtl ${rtl}`).toBe(1);
+    }
+  });
+
+  describe('clear search over random object stacks', () => {
+    // Square objects on integer coordinates (with some topAndBottom ones)
+    // stacked disjoint, nested, overlapping or staggered, at a band edge,
+    // inside the band or straddling an edge, read left to right and right to
+    // left, for each cleared side, beside one tight contour outside the
+    // band, straddling its edge or inside it (or none), down the whole
+    // stack or a third of it. The
+    // search (sweep hints with the cleared edges) returns the top the search
+    // finds without skipping blocked spans, a top that is admitted. Without
+    // a contour taking line steps in the band (none, outside) that is the
+    // first admitted top: no top on a 0.5 pt grid before it is admitted.
+    type Pattern = 'disjoint' | 'nested' | 'overlapping' | 'staggered';
+    type Place = 'edge' | 'interior' | 'straddling';
+    const patterns = ['disjoint', 'nested', 'overlapping', 'staggered'] as const;
+    const places = ['edge', 'interior', 'straddling'] as const;
+    // Each contour runs down the whole stack or its early, middle or late
+    // third: a contour ahead of the search bounds its skips there.
+    const contours = ['none', ...(['outside', 'straddling', 'inside'] as const).flatMap((side) =>
+      (['whole', 'early', 'middle', 'late'] as const).map((part) => `${side} ${part}` as const))] as const;
+    const withContour = (floats: FloatRect[], kind: (typeof contours)[number]): FloatRect[] => {
+      if (kind === 'none') return floats;
+      const [side, part] = kind.split(' ');
+      const bottom = Math.max(...floats.map(({ yBottom }) => yBottom));
+      const [left, right] = side === 'outside' ? [205, 210] : side === 'straddling' ? [195, 205] : [100, 105];
+      const third = Math.round(bottom / 3);
+      const [top, end] = part === 'whole' ? [0, bottom] : part === 'early' ? [0, third]
+        : part === 'middle' ? [third, 2 * third] : [2 * third, bottom];
+      return [contour('tight', [[left, top], [right, top], [right, end], [left, end]]), ...floats];
+    };
+    let seed = 92;
+    const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const stack = (pattern: Pattern, count: number, place: Place): FloatRect[] => Array.from({ length: count }, (_, index) => {
+      const atLeft = random() < 0.5;
+      const width = 5 + Math.floor(random() * 60);
+      const [left, right] = place === 'interior' ? [30 + Math.floor(random() * 60), 110 + Math.floor(random() * 60)]
+        : place === 'edge' ? (atLeft ? [0, width] : [200 - width, 200])
+          : atLeft ? [-20, width] : [200 - width, 220];
+      const [top, bottom] = pattern === 'disjoint' ? [4 * index, 4 * index + 3]
+        : pattern === 'nested' ? [index, 4 * count - index]
+          : pattern === 'overlapping' ? [0, 1 + index]
+            : [2 * index, 2 * index + 7];
+      const rect = float(left, right, top, bottom);
+      return random() < 0.05 ? { ...rect, mode: 'topAndBottom', authoredWrap: 'topAndBottom' } : rect;
+    });
+    const search = (floats: FloatRect[], clear: BreakClear, rtl: boolean, reach: boolean) => {
+      const reference = { xLeftPt: 0, xRightPt: 200, readingDirection: rtl ? 'rtl' : 'ltr' } as const;
+      const admits = (window: { xOffset: number; maxWidth: number }) =>
+        clearSidesFree(clear, window.xOffset, window.xOffset + window.maxWidth, 0, 200);
+      const hints: LineSweepHints = {
+        edgeXPts: clear === 'left' ? [0] : clear === 'right' ? [200] : [0, 200],
+        ...(reach && clear !== 'right' ? { reachLeftPt: 0 } : {}),
+        ...(reach && clear !== 'left' ? { reachRightPt: 200 } : {}),
+      };
+      const prepared = prepareFloatWrap(floats);
+      const query = (top: number, given: LineSweepHints) => computePreparedLineFloatWindowWithDiagnostics(
+        top, 10, 10, 0, 200, prepared, 0, 200, reference, 10, admits, given);
+      return { query, result: query(0, hints) };
+    };
+    it('finds the first admitted top', () => {
+      for (const pattern of patterns) for (const place of places) for (const kind of contours) {
+        for (let trial = 0; trial < 3; trial += 1) {
+          const floats = withContour(stack(pattern, 2 + Math.floor(random() * 10), place), kind);
+          for (const clear of ['left', 'right', 'all'] as const) {
+            for (const rtl of [false, true]) {
+              const label = JSON.stringify({ pattern, place, kind, clear, rtl, floats: floats.map(({ xLeft, xRight, yTop, yBottom, mode }) =>
+                [xLeft, xRight, yTop, yBottom, mode]) });
+              const { query, result } = search(floats, clear, rtl, true);
+              expect(result.window, label).toEqual(search(floats, clear, rtl, false).result.window);
+              const top = result.window.topY;
+              const at = (y: number) => query(y, { stopYPt: y + Math.max(Math.abs(y) * Number.EPSILON, Number.MIN_VALUE) })
+                .window.topY === y;
+              expect(at(top), label).toBe(true);
+              if (kind.startsWith('straddling') || kind.startsWith('inside')) continue;
+              for (let y = 0; y < top; y += 0.5) expect(at(y), `${label} ${y}`).toBe(false);
+            }
+          }
+        }
+      }
+    }, 60_000);
+    it('does work near-linear in the objects', () => {
+      // Each stack alone, and beside one object down the whole stack: across
+      // the band, inside it, or at its left edge (each keeps a cleared side
+      // blocked to its bottom: all for every one, left for the edge one).
+      for (const pattern of patterns) for (const place of places) {
+        for (const clear of ['left', 'right', 'all'] as const) {
+          for (const cover of ['none', 'full', 'interior', 'edge'] as const) for (const kind of contours) {
+            const visits = [160, 320, 640].map((count) => {
+              seed = 7;
+              const long = { full: float(0, 200, 0, 8 * count), interior: float(100, 105, 0, 8 * count),
+                edge: float(0, 5, 0, 8 * count) };
+              const floats = withContour(
+                cover === 'none' ? stack(pattern, count, place) : [long[cover], ...stack(pattern, count, place)], kind);
+              return search(floats, clear, false, true).result.diagnostics.activeFloatVisitCount;
+            });
+            const label = `${pattern} ${place} ${clear} ${cover} ${kind}`;
+            expect(visits[1]! / Math.max(1, visits[0]!), label).toBeLessThan(2.5);
+            expect(visits[2]! / Math.max(1, visits[1]!), label).toBeLessThan(2.5);
+          }
+        }
+      }
+    }, 60_000);
+  });
+
+  it('makes no float query in the region after a clear reached its end', () => {
+    // A left object down to 40, the region's end, and full-width objects
+    // stacked below it. The line after the clear=all reaches the end: it is
+    // placed there (a line the region cannot hold, which pagination moves
+    // on) and the rest of the measurement queries nothing, with or without
+    // a trailing-indent extension to probe.
+    const run = (stacked: number, marginRight: number) => {
+      const floats = [float(0, 40, 0, 40),
+        ...Array.from({ length: stacked }, (_, index) => float(0, 200, 40 + 20 * index, 60 + 20 * index))];
+      const prepared = prepareFloatWrap(floats);
+      let evaluated = 0;
+      const wrap: WrapLayoutCtx = {
+        floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 260, readingDirection: 'ltr',
+        pageH: 40, lineBoxH: () => 10,
+        lineWindow: (input) => {
+          const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+            input.topYPt, input.minimumStartWidthPt, input.probeHeightPt, input.paragraphXPt,
+            input.maximumWidthPt, prepared, input.columnXPt, input.columnXPt + input.columnWidthPt, undefined,
+            input.squareMinimumStartWidthPt ?? input.minimumStartWidthPt, input.admitsWindow, input.sweepHints,
+          );
+          evaluated += diagnostics.evaluatedYCount;
+          return { topYPt: window.topY, xOffsetPt: window.xOffset, maximumWidthPt: window.maxWidth };
+        },
+        clearBreak: (query) => classifyClearBreak(prepared, query,
+          { xLeftPt: 0, xRightPt: 200, readingDirection: 'ltr' }),
+      };
+      const lines = layoutLines(context(), [token('AAAA'), br('all'), token('BBBB')], 200, 0, 1, [], wrap,
+        {}, 0, undefined, undefined, undefined, marginRight);
+      return { placed: placed(lines), evaluated };
+    };
+    for (const marginRight of [200, 260]) {
+      const results = [20, 40, 80].map((stacked) => run(stacked, marginRight));
+      for (const { placed: lines } of results) expect(lines).toEqual([[0, 40], [40, 0]]);
+      expect.soft(new Set(results.map(({ evaluated }) => evaluated)).size, `margin ${marginRight}`).toBe(1);
+      expect.soft(results[0]!.evaluated, `margin ${marginRight}`).toBeLessThanOrEqual(12);
+    }
+  });
+});

@@ -64,7 +64,8 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
             let retained = !matches!(
                 run,
                 DocRun::Break {
-                    break_type: BreakType::RenderedPage
+                    break_type: BreakType::RenderedPage,
+                    ..
                 }
             );
             retained_prefix
@@ -79,7 +80,8 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
         !matches!(
             run,
             DocRun::Break {
-                break_type: BreakType::RenderedPage
+                break_type: BreakType::RenderedPage,
+                ..
             }
         )
     });
@@ -94,7 +96,8 @@ pub fn visit_para_on_page_breaks<E>(
         matches!(
             run,
             DocRun::Break {
-                break_type: BreakType::Page | BreakType::Column
+                break_type: BreakType::Page | BreakType::Column,
+                ..
             }
         )
     };
@@ -115,8 +118,9 @@ pub fn visit_para_on_page_breaks<E>(
     let terminal_break = para.runs.iter().rev().find_map(|run| match run {
         DocRun::Break {
             break_type: BreakType::RenderedPage,
+            ..
         } => None,
-        DocRun::Break { break_type } => Some(Some(break_type.clone())),
+        DocRun::Break { break_type, .. } => Some(Some(break_type.clone())),
         _ => Some(None),
     });
     let retain_mark = match terminal_break.flatten() {
@@ -157,6 +161,7 @@ pub fn visit_para_on_page_breaks<E>(
         match run {
             DocRun::Break {
                 break_type: BreakType::Page,
+                ..
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
@@ -166,6 +171,7 @@ pub fn visit_para_on_page_breaks<E>(
             }
             DocRun::Break {
                 break_type: BreakType::Column,
+                ..
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
@@ -173,6 +179,7 @@ pub fn visit_para_on_page_breaks<E>(
             }
             DocRun::Break {
                 break_type: BreakType::RenderedPage,
+                ..
             } => {}
             run => chunks.last_mut().expect("seeded").push(run),
         }
@@ -339,9 +346,11 @@ mod tests {
                     runs: vec![
                         DocRun::Break {
                             break_type: BreakType::Page,
+                            clear: None,
                         },
                         DocRun::Break {
                             break_type: last.clone(),
+                            clear: None,
                         },
                     ],
                     ..Default::default()
@@ -364,9 +373,11 @@ mod tests {
         // not hide the terminal column break (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN).
         let hint = || DocRun::Break {
             break_type: BreakType::RenderedPage,
+            clear: None,
         };
         let column = || DocRun::Break {
             break_type: BreakType::Column,
+            clear: None,
         };
         for runs in [vec![hint(), column()], vec![column(), hint()]] {
             let pieces = split_para_on_page_breaks(
@@ -397,6 +408,7 @@ mod tests {
                         })),
                         DocRun::Break {
                             break_type: BreakType::Column,
+                            clear: None,
                         },
                     ],
                     ..Default::default()
@@ -418,9 +430,11 @@ mod tests {
                 runs: vec![
                     DocRun::Break {
                         break_type: BreakType::RenderedPage,
+                        clear: None,
                     },
                     DocRun::Break {
                         break_type: BreakType::Column,
+                        clear: None,
                     },
                 ],
                 ..Default::default()
@@ -452,13 +466,16 @@ mod tests {
             vec![
                 DocRun::Break {
                     break_type: BreakType::RenderedPage,
+                    clear: None,
                 },
                 DocRun::Break {
                     break_type: BreakType::Column,
+                    clear: None,
                 },
             ],
             vec![DocRun::Break {
                 break_type: BreakType::Column,
+                clear: None,
             }],
         ] {
             let end = runs.len();
@@ -489,9 +506,11 @@ mod tests {
                 runs: vec![
                     DocRun::Break {
                         break_type: BreakType::RenderedPage,
+                        clear: None,
                     },
                     DocRun::Break {
                         break_type: BreakType::Column,
+                        clear: None,
                     },
                 ],
                 run_revisions: vec![None, None],
@@ -525,6 +544,7 @@ mod tests {
                 })),
                 DocRun::Break {
                     break_type: BreakType::Page,
+                    clear: None,
                 },
                 DocRun::Text(Box::new(crate::TextRun {
                     text: "b".into(),
@@ -554,6 +574,7 @@ mod tests {
             } else {
                 DocRun::Break {
                     break_type: BreakType::Page,
+                    clear: None,
                 }
             });
             para.complex_field_boundaries
@@ -585,6 +606,7 @@ mod tests {
             para.runs.push(if index % 2 == 0 {
                 DocRun::Break {
                     break_type: BreakType::RenderedPage,
+                    clear: None,
                 }
             } else {
                 DocRun::Text(Box::new(crate::TextRun {
@@ -612,6 +634,7 @@ mod tests {
         for index in 0..20_000 {
             para.runs.push(DocRun::Break {
                 break_type: BreakType::Page,
+                clear: None,
             });
             para.complex_field_boundaries
                 .push(ComplexFieldBoundaryWire {
