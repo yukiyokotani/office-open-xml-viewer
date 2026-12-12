@@ -66,6 +66,16 @@ export interface FormattedCell {
   repeatAt?: number[];
   /** The section has no number placeholder, so its text shows no number. */
   literal?: boolean;
+  /** The role of each UTF-16 unit of `text`, when the section has literals:
+   *  `n` for a part of the number (sign, digit, separator, percent, exponent)
+   *  and `l` for a literal. A sign character in a literal conveys the
+   *  sign (`0;-0`, `(0)`, `"-"`) and counts as a part of the number. */
+  roles?: string;
+}
+
+/** {@link FormattedCell.roles} of one literal. */
+function literalRoles(text: string): string {
+  return text.replace(/[^]/gu, (unit) => /[-+\u2212()]/u.test(unit) ? 'n' : 'l');
 }
 
 /** A conditional-format number format: a dxf's id and code, with the
@@ -430,15 +440,16 @@ export function formatGeneralNumber(num: number, fits?: (text: string) => boolea
 }
 
 function generalNumberWithDecimal(
-  num: number, decimal: string, fits?: (text: string) => boolean, affixes?: GeneralSectionAffixes,
+  num: number, decimal: string, fits?: (text: string, roles?: string) => boolean, affixes?: GeneralSectionAffixes,
 ): string | null {
   if (!Number.isFinite(num)) return String(num);
   // A lone section carries no sign of its own: the minus leads its literals.
   const prefix = (num < 0 ? '-' : '') + (affixes?.prefix ?? '');
   const suffix = affixes?.suffix ?? '';
+  const roles = (body: string) => affixes && generalRoles(num < 0, affixes, body);
   if (num === 0) { // canonicalizes -0 to "0"
     const zero = prefix + '0' + suffix;
-    return !fits || fits(zero) ? zero : null;
+    return !fits || fits(zero, roles('0')) ? zero : null;
   }
   const value = decimalDigits(Math.abs(num));
   // A percent section shows the value times 100: shift the decimal digits.
@@ -449,9 +460,14 @@ function generalNumberWithDecimal(
     if (body === null || body === previous) continue;
     previous = body;
     const text = prefix + body.replace('.', decimal) + suffix;
-    if (!fits || fits(text)) return text;
+    if (!fits || fits(text, roles(body))) return text;
   }
   return null;
+}
+
+/** {@link FormattedCell.roles} of a General number between its section's literals. */
+function generalRoles(negative: boolean, affixes: GeneralSectionAffixes, body: string): string {
+  return (negative ? 'n' : '') + literalRoles(affixes.prefix) + 'n'.repeat(body.length) + literalRoles(affixes.suffix);
 }
 
 /** The General text without a width: the 11-character cap alone. */
@@ -495,22 +511,24 @@ export function fitGeneralNumber(
 export function refitClippedNumber(
   cell: Cell,
   formatted: FormattedCell,
-  fits: (text: string) => boolean,
+  fits: (text: string, roles?: string) => boolean,
   regionalFormat = resolveRegionalFormat(),
 ): FormattedCell {
   if (cell.value.type !== 'number' || formatted.fill) return formatted;
   if (formatted.repeatAt) {
-    let text = formatted.text;
+    let { text, roles } = formatted;
     // Whole code points: the lexer emits a surrogate pair as two units.
     for (const at of [...formatted.repeatAt].reverse()) {
-      text = text.slice(0, at) + text.slice(at + (text.codePointAt(at)! > 0xFFFF ? 2 : 1));
+      const end = at + (text.codePointAt(at)! > 0xFFFF ? 2 : 1);
+      text = text.slice(0, at) + text.slice(end);
+      roles = roles && roles.slice(0, at) + roles.slice(end);
     }
-    if (fits(text)) return { ...formatted, text };
+    if (fits(text, roles)) return { ...formatted, text, roles };
   }
   if (formatted.general || formatted.generalIfClipped) {
     const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number,
       formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, fits, formatted.generalAffixes);
-    if (text !== null) return { ...formatted, text };
+    if (text !== null) return { ...formatted, text, roles: undefined };
   }
   return { ...formatted, fill: true };
 }
@@ -972,7 +990,7 @@ function approximateFraction(frac: number, maxDenDigits: number, fixedDen: numbe
 
 /** What paint needs to know of a rendered numeric section (see the
  *  {@link FormattedCell} fields of the same names). */
-interface SectionLayout { repeatAt: number[]; literal?: boolean }
+interface SectionLayout { repeatAt: number[]; literal?: boolean; roles?: string }
 
 /**
  * Format `num` against one already-parsed numeric section. `useMagnitude`
@@ -1062,7 +1080,7 @@ function renderNumericSection(num: number, body: string, useMagnitude: boolean, 
     const fracText = fillFractionText(mFrac, lex.fracSpec);
     const expSign = e < 0 ? '-' : (lex.exp.plus ? '+' : '');
     const expText = 'E' + expSign + String(Math.abs(e)).padStart(lex.exp.width, '0');
-    return assembleFixed(lex, intText, fracText, expText, symbols.decimal, sign, layout.repeatAt);
+    return assembleFixed(lex, intText, fracText, expText, symbols.decimal, sign, layout);
   }
 
   // ── Plain fixed-point section ─────────────────────────────────────────────
@@ -1079,7 +1097,7 @@ function renderNumericSection(num: number, body: string, useMagnitude: boolean, 
   const intText = fillIntegerTemplate(intDigits, lex.intSpec, lex.grouping ? symbols.group : null);
   const fracText = fillFractionText(fracDigits, lex.fracSpec);
 
-  return assembleFixed(lex, intText, fracText, '', symbols.decimal, sign, layout.repeatAt);
+  return assembleFixed(lex, intText, fracText, '', symbols.decimal, sign, layout);
 }
 
 /**
@@ -1088,7 +1106,7 @@ function renderNumericSection(num: number, body: string, useMagnitude: boolean, 
  * literals (the `-` in a phone mask, the `(` `)` around accounting negatives)
  * land at their original positions.
  */
-function assembleFixed(lex: LexedSection, intText: string, fracText: string, expText: string, decimal: string, sign: string, repeatAt: number[]): string {
+function assembleFixed(lex: LexedSection, intText: string, fracText: string, expText: string, decimal: string, sign: string, layout: SectionLayout): string {
   // Split the pre-rendered integer text back across the intph placeholder
   // positions. We fill from the right: the last intph gets the last char of
   // intText, earlier ones the preceding chars, and the very first intph
@@ -1123,10 +1141,12 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
   const showDot = lex.fracSpec.length > 0 && (fracText.length > 0 || /[0?]/.test(lex.fracSpec));
 
   let out = sign;
+  let roles = '';
   for (let idx = 0; idx < lex.parts.length; idx++) {
     const p = lex.parts[idx];
     if (p.kind === 'lit') {
-      if (p.repeat) repeatAt.push(out.length);
+      if (p.repeat) layout.repeatAt.push(out.length);
+      roles = roles.padEnd(out.length, 'n') + literalRoles(p.text);
       out += p.text;
     } else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
@@ -1134,6 +1154,7 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
     else if (p.kind === 'percent') out += '%';
     else if (p.kind === 'exp') out += expText;
   }
+  if (roles.includes('l')) layout.roles = roles.padEnd(out.length, 'n');
   return out;
 }
 
@@ -1186,7 +1207,8 @@ function applyFormatCode(
     // A lone section carries no sign of its own: the minus leads it.
     const text = (scaled < 0 ? '-' : '') + general.prefix + (generalNumberWithDecimal(Math.abs(scaled), symbols.decimal) ?? '') + general.suffix;
     return {
-      text, generalIfClipped: true, generalDecimal: symbols.decimal, generalValue: serial, generalAffixes: general,
+      text, roles: generalRoles(scaled < 0, general, text.slice((scaled < 0 ? 1 : 0) + general.prefix.length, text.length - general.suffix.length)),
+      generalIfClipped: true, generalDecimal: symbols.decimal, generalValue: serial, generalAffixes: general,
       ...(chosen.color ? { color: chosen.color } : {}),
     };
   }
@@ -1198,6 +1220,7 @@ function applyFormatCode(
     formatted = { text: renderNumericSection(num, chosen.body, useMagnitude, symbols, layout) };
     if (layout.repeatAt.length) formatted.repeatAt = layout.repeatAt;
     if (layout.literal) formatted.literal = true;
+    if (layout.roles && !layout.literal) formatted.roles = layout.roles;
   }
   return chosen.color ? { ...formatted, color: chosen.color } : formatted;
 }

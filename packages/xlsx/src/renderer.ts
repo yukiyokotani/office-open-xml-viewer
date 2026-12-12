@@ -1890,8 +1890,9 @@ function vertAlignShift(font: CellFont, cs: number): number {
 }
 
 /** The ink of one drawn line from the left end and the top of its line box
- *  (`left > right`: blank), with its advance and the box height it stacks by. */
-interface LineInk { text: string; advance: number; left: number; right: number; top: number; bottom: number; height: number }
+ *  (`left > right`: blank), with its advance and the box height it stacks by.
+ *  `literal`: the line holds no part of the number (FormattedCell.roles). */
+interface LineInk { text: string; advance: number; left: number; right: number; top: number; bottom: number; height: number; literal?: boolean }
 
 /** {@link LineInk} of `line` in the current font and direction, measured
  *  from the glyph bounds: side bearings and blank space show nothing a clip
@@ -1942,7 +1943,7 @@ function segmentsInk(
  *  the plain path of the main loop or of the pre-pass. */
 function numberLines(
   ctx: CanvasRenderingContext2D, text: string, wrapText: boolean, symbolFace: boolean, clip: NumberClip,
-): { lines: LineInk[]; asRuns: boolean } {
+): { lines: LineInk[]; asRuns: boolean; source: string } {
   const { font, cs, cjkFallback } = clip;
   const painted = symbolFace || wrapText || font.vertAlign ? cellSymbolPaint(ctx, font, text, cs, cjkFallback) : undefined;
   const runs = painted?.runs as Run[] | undefined;
@@ -1952,7 +1953,7 @@ function numberLines(
         .map((line) => segmentsInk(ctx, line.segments, vMetricPx(line.maxFontSize, cs, 1.2), cs, cjkFallback))
       : (runs.some((run) => run.text.includes('\n')) ? richHardBreakLineMetrics(runs, font, cs) : [{ runs, heightPx: 0 }])
         .map((line) => segmentsInk(ctx, richRunSegments(ctx, line.runs, font, cs, cjkFallback), line.heightPx, cs, cjkFallback));
-    return { lines, asRuns: !wrapText };
+    return { lines, asRuns: !wrapText, source: runs.map((run) => run.text).join('') };
   }
   // The main loop draws an unwrapped super/subscript cell font reduced and
   // shifted (§18.4.14).
@@ -1968,16 +1969,32 @@ function numberLines(
   const emPx = vMetricPx((drawFont ?? font).size, cs);
   const shift = reduced ? vertAlignShift(font, cs) : 0;
   const lines = wrapText ? wrapTextLines(ctx, paintText, clip.wrapWidth) : clip.prePass ? [paintText] : paintText.split('\n');
-  return { lines: lines.map((line) => textInk(ctx, line, emPx, vMetricPx(font.size, cs, 1.2), shift)), asRuns: false };
+  return { lines: lines.map((line) => textInk(ctx, line, emPx, vMetricPx(font.size, cs, 1.2), shift)), asRuns: false, source: paintText };
+}
+
+/** Marks each line that holds no part of the number, from the token roles of
+ *  the text the lines were cut from. Lines keep the order of that text, with
+ *  only blank space between them. A painted text of another length (a
+ *  converted symbol face) keeps every line as a part of the number. */
+function markLiteralLines(lines: LineInk[], source: string, roles: string | undefined): void {
+  if (roles?.length !== source.length) return;
+  let cursor = 0;
+  for (const line of lines) {
+    const at = source.indexOf(line.text, cursor);
+    if (at < 0) return;
+    cursor = at + line.text.length;
+    line.literal = !roles.slice(at, cursor).includes('n');
+  }
 }
 
 /** Whether the lines show whole in `clip`. Each must hold its ink within the
  *  clip's extent from the anchor, to the device pixel: an outline less than
  *  half a device pixel over the edge loses no pixel. Of several stacked
- *  lines, one that carries a part of the number (a digit, or only signs,
- *  separators and an exponent mark) must also keep the middle of its ink
- *  inside the clip's height: a row too short for the block hides whole lines
- *  of it, which shows another number, while a shaved edge does not. */
+ *  lines, one that carries a part of the number must also keep the middle of
+ *  its ink inside the clip's height: a row too short for the block hides
+ *  whole lines of it, which shows another number, while a shaved edge does
+ *  not. A line of literals alone that lies wholly outside the clip's height
+ *  shows nothing to cut. */
 function linesShow(lines: readonly LineInk[], clipWidth: number, clip: NumberClip): boolean {
   const total = lines.reduce((sum, line) => sum + line.height, 0);
   const paddingY = 2;
@@ -1985,16 +2002,17 @@ function linesShow(lines: readonly LineInk[], clipWidth: number, clip: NumberCli
   let y = clip.alignV === 'top' ? paddingY
     : clip.alignV === 'center' ? (clip.height - total) / 2 : clip.height - total - paddingY;
   for (const line of lines) {
-    if (line.left <= line.right) {
+    const top = y + line.top, bottom = y + line.bottom;
+    if (line.left <= line.right && !(line.literal && (bottom <= 0 || top >= clip.height))) {
       // From the anchor to the far ink edge, against the clip's extent on that side.
       const reach = clip.align === 'left' ? line.right : clip.align === 'right' ? line.advance - line.left
         : Math.max(line.advance / 2 - line.left, line.right - line.advance / 2);
       if (reach > (clip.align === 'center' ? clipWidth / 2 : clipWidth) + halfPixel) return false;
       // Ink that crosses an edge is hidden once its middle is within half a
       // device pixel of that edge: a thin stroke snaps to one pixel row.
-      const top = y + line.top, bottom = y + line.bottom, middle = (top + bottom) / 2;
+      const middle = (top + bottom) / 2;
       const hidden = (top < 0 && middle < halfPixel) || (bottom > clip.height && middle > clip.height - halfPixel);
-      if (lines.length > 1 && hidden && /\p{Nd}|^[\s+\-\u2212.,Ee%()]+$/u.test(line.text)) return false;
+      if (lines.length > 1 && hidden && !line.literal) return false;
     }
     y += line.height;
   }
@@ -2033,11 +2051,12 @@ function fitNumberToCell(
   const fitted = ownLayout || xf.wrapText ? formatted
     : fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
   if (cell.value.type !== 'number' || fitted.fill || fitted.literal) return fitted;
-  const shows = (text: string): boolean => {
+  const shows = (text: string, roles?: string): boolean => {
     const { font, textAlign, textBaseline, direction } = ctx;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    const { lines, asRuns } = numberLines(ctx, text, !!xf.wrapText, !!symbolMeasure, clip);
+    const { lines, asRuns, source } = numberLines(ctx, text, !!xf.wrapText, !!symbolMeasure, clip);
+    markLiteralLines(lines, source, roles);
     ctx.font = font;
     ctx.textAlign = textAlign;
     ctx.textBaseline = textBaseline;
@@ -2045,7 +2064,7 @@ function fitNumberToCell(
     if (clip.spreadWidth !== undefined) ctx.letterSpacing = '0px';
     return linesShow(lines, asRuns ? clip.runsWidth ?? clip.width : clip.width, clip);
   };
-  return shows(fitted.text) ? fitted : refitClippedNumber(cell, fitted, shows, regionalFormat);
+  return shows(fitted.text, fitted.roles) ? fitted : refitClippedNumber(cell, fitted, shows, regionalFormat);
 }
 
 /** How a candidate cell text (a General number shortening) is measured: in

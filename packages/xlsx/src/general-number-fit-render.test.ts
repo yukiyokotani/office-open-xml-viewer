@@ -238,6 +238,24 @@ describe('a number that its cell would clip (issue #2592)', () => {
     expect(sign).not.toContain('12345');
   });
 
+  // Round 8: the formatter's token roles decide which stacked lines are the number.
+  it('ignores a label line that lies wholly outside the clip', () => {
+    // `USDOLLARS` is 63 px in a 48 px cell, above the 20 px row when bottom-aligned.
+    const opts = { value: 12345, formatCode: '"USDOLLARS\n"0', rowHeight: 15 };
+    expect(cell(48, { ...opts, alignV: 'bottom' })).toContain('12345');
+    expect(hashes(cell(48, { ...opts, alignV: 'top' }))).toHaveLength(1);
+    expect(hashes(cell(48, { ...opts, alignV: 'bottom', rowHeight: 30 }))).toHaveLength(1);
+  });
+
+  it('does not hide a sign that shares its line with a literal', () => {
+    const opts = { formatCode: '"$\n"0', rowHeight: 15, alignV: 'bottom' as const };
+    expect(cell(60, { ...opts, value: 12345 })).toContain('12345');
+    const negative = cell(60, { ...opts, value: -12345 });
+    expect(hashes(negative)).toHaveLength(1);
+    expect(negative).not.toContain('12345');
+    expect(cell(60, { ...opts, value: -12345, rowHeight: 30 })).toEqual(expect.arrayContaining(['-$', '12345']));
+  });
+
   // Round 6: hashes report the value from either merge path.
   it.each(both)('reports the value behind hashes in a merge (anchor offscreen: %s)', anchorOffscreen => {
     const runs: XlsxTextRunInfo[] = [];

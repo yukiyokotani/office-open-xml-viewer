@@ -85,6 +85,8 @@ describe('XLSX symbol-font cell text', () => {
     const realm = symbolRealm({ wingdings: ch => 'J'.includes(ch) });
     const { worksheet, styles } = sheet([{ font: { ...font('Wingdings'), vertAlign: opts.vertAlign },
       value: { type: 'number', number: -7 }, numFmt: opts.numFmt, xf: opts.xf }], opts.colWidth);
+    // Tall enough for two lines: a hidden line of the number is a cut of its own.
+    if (opts.numFmt.includes('\n')) { worksheet.rows[0].height = 30; worksheet.rowHeights = { 1: 30 }; }
     if (opts.merged) worksheet.mergeCells = [{ top: 1, left: 1, bottom: 1, right: 3 }];
     if (opts.icon) {
       worksheet.conditionalFormats = [{ sqref: [{ top: 0, left: 0, bottom: 10, right: 10 }], rules: [{

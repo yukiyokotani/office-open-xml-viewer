@@ -266,8 +266,14 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     const refit = (n: number, s: Styles, width: number) =>
       refitClippedNumber(numCell(n), formatCellValueWithColor(numCell(n), s), chars(width));
     // `*x` is emitted once and dropped when only the rest fits.
-    expect(formatCellValueWithColor(numCell(7), styles('*x0'))).toEqual({ text: 'x7', repeatAt: [0] });
-    expect(formatCellValueWithColor(numCell(-7), styles('0;*x(0*y)'))).toEqual({ text: 'x(7y)', repeatAt: [0, 3] });
+    expect(formatCellValueWithColor(numCell(7), styles('*x0'))).toEqual({ text: 'x7', repeatAt: [0], roles: 'ln' });
+    expect(formatCellValueWithColor(numCell(-7), styles('0;*x(0*y)'))).toEqual({ text: 'x(7y)', repeatAt: [0, 3], roles: 'lnnln' });
+    // Token roles: the sign, digits, separators, percent and exponent are the
+    // number; a sign character inside a literal conveys the sign.
+    expect(formatCellValueWithColor(numCell(-12345), styles('"$\n"0')).roles).toBe('nllnnnnn');
+    expect(formatCellValueWithColor(numCell(0.5), styles('0.0" of\n"%')).roles).toBe('nnnnlllln');
+    expect(formatCellValueWithColor(numCell(-7), styles('"USD "General')).roles).toBe('nlllln');
+    expect(formatCellValueWithColor(numCell(7), styles('0.00')).roles).toBeUndefined();
     expect(formatCellValueWithColor(numCell(7), styles('"*x"0\\*')).repeatAt).toBeUndefined();
     // A section of literals alone shows no number for the clip to change.
     expect(formatCellValueWithColor(numCell(0), styles('0;0;"zero"'))).toEqual({ text: 'zero', literal: true });
