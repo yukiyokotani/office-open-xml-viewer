@@ -5600,12 +5600,16 @@ export function drawShapeText(
   if (innerW <= 0 || innerH <= 0) return;
 
   // Font string + px size for a text run (math runs have no run-level font).
-  const textFont = (run: ShapeTextRunPiece, fontScale = 1): { font: string; px: number } => {
+  /** The CSS family list of a run: its face with the fallbacks for the
+   *  scripts of `text` (the run's own text unless a caller supplies the
+   *  fallback context it paints in). */
+  const textFamily = (run: ShapeTextRunPiece, text = run.text): string => run.symbolUnicode
+    ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
+    : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, text,
+      contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
+  const textFont = (run: ShapeTextRunPiece, fontScale = 1, family = textFamily(run)): { font: string; px: number } => {
     const size = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
     const px = size * PT_TO_PX * cs * fontScale;
-    const family = run.symbolUnicode ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
-      : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, run.text,
-        contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
     return { font: `${run.italic ? 'italic ' : ''}${run.bold ? 'bold ' : ''}${px}px ${family}`, px };
   };
   // Every text run in its painted form (symbol-encoded faces): measured,
@@ -5759,7 +5763,8 @@ export function drawShapeText(
     // per stretch of adjacent text runs; an a:br or an equation ends a
     // stretch, as in the breaker.
     const leadLength: number[] = [];
-    const leadContext: string[] = [];
+    /** The run whose remaining text holds the base of each leading fragment. */
+    const leadBase: number[] = [];
     let stretch: number[] = [];
     const segmentStretch = (): void => {
       if (stretch.length === 0) return;
@@ -5771,9 +5776,9 @@ export function drawShapeText(
       }
       const bounds = graphemeClusterOffsets(joined);
       let bound = 0;
-      // The own text of the latest run piece that opens a cluster: the
+      // The latest run whose remaining text opens a cluster: its text is the
       // fallback context of every fragment that continues that cluster.
-      let base = '';
+      let base = -1;
       stretch.forEach((index, k) => {
         const text = (p.runs[index] as Extract<import('./types.js').ShapeTextRun, { type: 'text' }>).text;
         const start = starts[k];
@@ -5782,8 +5787,8 @@ export function drawShapeText(
         const lead = start === 0 || bounds[bound] === start
           ? 0 : Math.min(bound < bounds.length ? bounds[bound] : joined.length, start + text.length) - start;
         leadLength[index] = lead;
-        leadContext[index] = base;
-        if (lead < text.length) base = text.slice(lead);
+        leadBase[index] = base;
+        if (lead < text.length) base = index;
       });
       stretch = [];
     };
@@ -5792,6 +5797,20 @@ export function drawShapeText(
       else if (run.type === 'break' || mathRenders.has(run.nodes)) segmentStretch();
     });
     segmentStretch();
+    // The family list of each run's remaining text, by face: a base context
+    // is resolved once however many fragments continue it, since script
+    // detection scans the whole context.
+    const restFamilies = new Map<string, string>();
+    const restFamily = (index: number, face: ShapeTextRunPiece): string => {
+      const key = `${index}\u0000${face.symbolUnicode ? 1 : 0}\u0000${face.fontFace ?? ''}`;
+      let family = restFamilies.get(key);
+      if (family === undefined) {
+        const base = p.runs[index] as ShapeTextRunPiece;
+        family = textFamily(face, base.text.slice(leadLength[index] ?? 0));
+        restFamilies.set(key, family);
+      }
+      return family;
+    };
     p.runs.forEach((run, index) => {
       if (run.type === 'break') { input.push({ type: 'break' }); return; }
       if (run.type === 'math') {
@@ -5808,15 +5827,15 @@ export function drawShapeText(
         return;
       }
       lastTextPt = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
-      const piece = (text: string, context: string): void => {
-        const { font, px } = textFont({ ...run, text: context });
+      const piece = (text: string, family: string): void => {
+        const { font, px } = textFont(run, 1, family);
         input.push({ type: 'text', text,
           style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
             source: run as ShapeTextRunPiece } });
       };
       const lead = leadLength[index] ?? 0;
-      if (lead > 0) piece(run.text.slice(0, lead), leadContext[index]);
-      if (lead < run.text.length || run.text === '') piece(run.text.slice(lead), run.text.slice(lead));
+      if (lead > 0) piece(run.text.slice(0, lead), restFamily(leadBase[index], run));
+      if (lead < run.text.length || run.text === '') piece(run.text.slice(lead), restFamily(index, run));
     });
     const broken = breakDrawingMlText(input, {
       maxWidth: wrap ? paraW : Infinity,

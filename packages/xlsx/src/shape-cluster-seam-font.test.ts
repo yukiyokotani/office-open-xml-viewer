@@ -45,28 +45,40 @@ describe('Excel shape text: extenders that open a run', () => {
     expect(calls).toEqual([{ text: 'か\u3099', font: kana.font }, { text: '\u03a9', font: greek.font }]);
   });
 
-  it('segments clusters once per stretch of runs, however many runs extend one cluster', () => {
-    const units = (count: number): number => {
-      let total = 0;
+  it('segments clusters and resolves the base context once, however many runs extend one cluster', () => {
+    // A long base run, then one run per mark. Segmentation (Intl.Segmenter)
+    // and script detection (the UAX #24 Script property patterns that pick
+    // the fallback stack) must both stay linear in the paragraph.
+    const work = (count: number): { segmented: number; scanned: number } => {
+      let segmented = 0;
+      let scanned = 0;
       const segment = Intl.Segmenter.prototype.segment;
-      const spy = vi.spyOn(Intl.Segmenter.prototype, 'segment').mockImplementation(function (this: Intl.Segmenter, input: string) {
-        total += input.length;
+      const test = RegExp.prototype.test;
+      const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, 'segment').mockImplementation(function (this: Intl.Segmenter, input: string) {
+        segmented += input.length;
         return segment.call(this, input);
       });
+      const testSpy = vi.spyOn(RegExp.prototype, 'test').mockImplementation(function (this: RegExp, input: string) {
+        if (this.source.includes('Script=')) scanned += String(input).length;
+        return test.call(this, input);
+      });
       try {
-        const calls = paint([run('か'), ...Array.from({ length: count }, () => run('\u3099'))], 1e9);
-        expect(calls.map((call) => call.text)).toEqual([`か${'\u3099'.repeat(count)}`]);
+        const base = `${'A'.repeat(count)}か`;
+        const calls = paint([run(base), ...Array.from({ length: count }, () => run('\u3099'))], 1e9);
+        expect(calls.map((call) => call.text).join('')).toBe(`${base}${'\u3099'.repeat(count)}`);
       } finally {
-        spy.mockRestore();
+        segmentSpy.mockRestore();
+        testSpy.mockRestore();
       }
-      return total;
+      return { segmented, scanned };
     };
-    // Linear: doubling the runs at most doubles the segmented text (plus a
-    // constant), where re-segmenting the growing cluster would quadruple it.
-    const small = units(4_000);
-    const large = units(8_000);
-    expect(large).toBeLessThanOrEqual(2 * small + 64);
-    expect(large).toBeLessThanOrEqual(8 * 8_001);
+    // Doubling the paragraph at most doubles the work (plus a constant),
+    // where re-reading the base for every mark run would quadruple it.
+    const small = work(4_000);
+    const large = work(8_000);
+    expect(large.segmented).toBeLessThanOrEqual(2 * small.segmented + 64);
+    expect(large.scanned).toBeLessThanOrEqual(2 * small.scanned + 64);
+    expect(large.scanned).toBeLessThanOrEqual(64 * 16_001);
   });
 
   it('keeps an ordinary run on its own text', () => {
