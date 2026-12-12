@@ -6589,56 +6589,125 @@ export function acquireShapeTextBoxLayout(
   // (fitInlineUnwrappedTextBoxes): its extent is settled, and this box, the
   // painted shape and the inline advance all take it.
   if (settledInlineTextBoxes.has(shape)) return acquireShapeTextBoxLayoutIn(shape, rect, options, pass());
-  const first = pass();
-  const authored = acquireShapeTextBoxLayoutIn(shape, rect, options, first);
-  if (!authored || shape.textAutofit !== 'sp') return authored;
+  const inlineExtentOf = (of: LayoutRect) => vertical ? of.heightPt : of.widthPt;
+  const layOut = (extentPt: number): UnwrappedTextBoxFit | undefined => {
+    const found = pass();
+    const layout = acquireShapeTextBoxLayoutIn(shape, vertical
+      ? { ...rect, heightPt: extentPt }
+      : { ...rect, widthPt: extentPt }, options, found);
+    return layout ? { extentPt, layout, found } : undefined;
+  };
+  const authored = layOut(inlineExtentOf(rect));
+  if (!authored || shape.textAutofit !== 'sp') return authored?.layout;
   // spAutoFit: the box holds the band its lines need and both inline insets.
   // The band grows to the container's extent at most (a line that cannot
-  // break there runs out of the fitted box).
-  const EPS = 1e-6;
-  const inlineExtentPt = vertical ? rect.heightPt : rect.widthPt;
-  const maximumGrowthPt = Math.max(0, first.maximumBandPt - first.inlineBandPt);
-  const grown = (growthPt: number, into: UnwrappedTextBoxPass) => {
-    const extentPt = first.inlineBandPt + growthPt + first.inlineInsetsPt;
-    return extentPt <= inlineExtentPt + EPS ? authored : acquireShapeTextBoxLayoutIn(shape, vertical
-      ? { ...rect, heightPt: extentPt }
-      : { ...rect, widthPt: extentPt }, options, into);
-  };
-  if (first.brokenAtMaximum) return grown(maximumGrowthPt, pass());
-  // How far each line runs past the start and the end of the authored band.
-  const overhangs = first.lines.map(([startPt, endPt]) => [
-    Math.max(0, -startPt), Math.max(0, endPt - first.inlineBandPt),
+  // break there runs out of the fitted box), and that extent is where the
+  // fit settles when a paragraph broke there. A box of the container's
+  // extent has no room to grow, so fitting it leaves it as it is.
+  if (authored.found.brokenAtMaximum) return (unwrappedTextBoxContainerFit(authored, layOut) ?? authored).layout;
+  const fitted = unwrappedTextBoxFit(authored, layOut);
+  // A fitted extent is settled only when fitting it again returns it.
+  if (fitted === authored || (!fitted.found.brokenAtMaximum && unwrappedTextBoxFit(fitted, layOut) === fitted)) {
+    return fitted.layout;
+  }
+  return (unwrappedTextBoxContainerFit(authored, layOut) ?? authored).layout;
+}
+
+type UnwrappedTextBoxFit = Readonly<{ extentPt: number; layout: TextBoxLayout; found: UnwrappedTextBoxPass }>;
+
+/** The layout of the box at its container's extent, or undefined when it has
+ * no container or already reaches that extent. */
+function unwrappedTextBoxContainerFit(
+  from: UnwrappedTextBoxFit,
+  layOut: (extentPt: number) => UnwrappedTextBoxFit | undefined,
+): UnwrappedTextBoxFit | undefined {
+  const extentPt = from.found.maximumBandPt + from.found.inlineInsetsPt;
+  return Number.isFinite(extentPt) && extentPt > from.extentPt + UNWRAPPED_FIT_TOLERANCE_PT ? layOut(extentPt) : undefined;
+}
+
+/** How far each line of a fit runs past the start and the end of its band. */
+function unwrappedTextBoxOverhangs(fit: UnwrappedTextBoxFit): (readonly [number, number])[] {
+  return fit.found.lines.map(([startPt, endPt]) => [
+    Math.max(0, -startPt), Math.max(0, endPt - fit.found.inlineBandPt),
   ] as const);
-  // Growth moves the end edge only. How far a line's two edges follow it
-  // depends on its alignment, indents and tabs, so that is measured: from
-  // the authored layout and the latest grown one, the growth that brings
-  // every line in is solved for and laid out, until a layout confirms its
-  // own growth. An overhang that growth does not reduce (a negative indent
-  // at the fixed edge) asks for none, so fitting a fitted box leaves it as
-  // it is. The first trial holds every line whichever way it is aligned.
-  let growthPt = Math.min(maximumGrowthPt, overhangs.reduce((most, [start, end]) => Math.max(most, start + end), 0));
-  let layout: TextBoxLayout | undefined = authored;
-  for (let extra = 0; extra < UNWRAPPED_FIT_EXTRA_LAYOUTS && growthPt > EPS; extra += 1) {
-    const latest = pass();
-    layout = grown(growthPt, latest);
-    if (!layout || layout === authored || latest.lines.length !== first.lines.length) return layout;
+}
+
+/** The inline extent spAutoFit gives an unwrapped text box laid out as
+ * `base`: one of the layouts it laid out, `base` included. In order:
+ * 1. the smallest extent tried, from `base` up, whose layout holds every
+ *    line in its band;
+ * 2. the smallest extent tried whose layout holds every line but for an
+ *    overhang no extent removes: a line of unchanged width that an indent
+ *    keeps outside the edge it is aligned to;
+ * 3. the container's extent, where the paragraph breaks or, when it cannot,
+ *    runs out of the box; `base` without a container.
+ * Growth moves the end edge only. How far a line's two edges follow it
+ * depends on its alignment, indents and tabs, so that is measured: from
+ * `base` and the latest grown layout, the growth that brings every line in
+ * is solved for and laid out; when that asks for no more while a line growth
+ * moves is still outside (a tab changed its width), the box grows by what is
+ * outside. At most UNWRAPPED_FIT_EXTRA_LAYOUTS layouts are tried, and one
+ * more at the container's extent. Every returned layout was laid out and
+ * tested, never extrapolated. */
+function unwrappedTextBoxFit(
+  base: UnwrappedTextBoxFit,
+  layOut: (extentPt: number) => UnwrappedTextBoxFit | undefined,
+): UnwrappedTextBoxFit {
+  const EPS = UNWRAPPED_FIT_TOLERANCE_PT;
+  const overhangs = unwrappedTextBoxOverhangs(base);
+  const outside = (fit: UnwrappedTextBoxFit, fixedStart?: readonly boolean[], fixedEnd?: readonly boolean[]) =>
+    unwrappedTextBoxOverhangs(fit).reduce((most, [start, end], index) => Math.max(
+      most, (fixedStart?.[index] ? 0 : start) + (fixedEnd?.[index] ? 0 : end)), 0);
+  const maximumGrowthPt = Math.max(0, base.found.maximumBandPt - base.found.inlineBandPt);
+  // The first trial holds every line whichever way it is aligned.
+  let growthPt = Math.min(maximumGrowthPt, outside(base));
+  if (growthPt <= EPS) return base;
+  const tried: UnwrappedTextBoxFit[] = [base];
+  // Lines whose start (end) overhang growth does not reduce.
+  let fixedStart: boolean[] = [];
+  let fixedEnd: boolean[] = [];
+  for (let extra = 0; extra < UNWRAPPED_FIT_EXTRA_LAYOUTS; extra += 1) {
+    const extentPt = base.found.inlineBandPt + growthPt + base.found.inlineInsetsPt;
+    if (extentPt <= base.extentPt + EPS || tried.some((fit) => Math.abs(fit.extentPt - extentPt) <= EPS)) break;
+    const latest = layOut(extentPt);
+    if (!latest || latest.found.lines.length !== overhangs.length || latest.found.brokenAtMaximum) break;
+    const actualGrowthPt = latest.found.inlineBandPt - base.found.inlineBandPt;
+    if (actualGrowthPt <= EPS) break;
+    tried.push(latest);
+    if (outside(latest) <= EPS) break;
     let neededPt = 0;
+    fixedStart = [];
+    fixedEnd = [];
     overhangs.forEach(([start, end], index) => {
-      const startShare = (latest.lines[index]![0] - first.lines[index]![0]) / growthPt;
-      const endShare = (latest.lines[index]![1] - first.lines[index]![1]) / growthPt;
+      const startShare = (latest.found.lines[index]![0] - base.found.lines[index]![0]) / actualGrowthPt;
+      const endShare = (latest.found.lines[index]![1] - base.found.lines[index]![1]) / actualGrowthPt;
+      // A line growth widens (a tab follows the band) is not held outside by
+      // an indent: no extent tried holds it.
+      const sameWidth = Math.abs(endShare - startShare) * actualGrowthPt <= EPS;
+      fixedStart.push(sameWidth && startShare <= 1e-3);
+      fixedEnd.push(sameWidth && endShare >= 1 - 1e-3);
       if (startShare > 1e-3) neededPt = Math.max(neededPt, start / startShare);
       if (endShare < 1 - 1e-3) neededPt = Math.max(neededPt, end / (1 - endShare));
     });
-    neededPt = Math.min(maximumGrowthPt, neededPt);
-    if (Math.abs(neededPt - growthPt) <= EPS) return layout;
-    growthPt = neededPt;
-    if (growthPt <= EPS) return authored;
+    const movable = outside(latest, fixedStart, fixedEnd);
+    growthPt = Math.min(maximumGrowthPt,
+      movable > EPS && neededPt <= actualGrowthPt + EPS ? actualGrowthPt + movable : neededPt);
+    if (growthPt <= EPS) break;
   }
-  return layout;
+  const smallest = (fits: readonly UnwrappedTextBoxFit[]) => [...fits].sort((a, b) => a.extentPt - b.extentPt)[0];
+  const holding = smallest(tried.filter((fit) => outside(fit) <= EPS))
+    ?? smallest(tried.filter((fit) => outside(fit, fixedStart, fixedEnd) <= EPS));
+  if (holding) return holding;
+  return tried.find((fit) => Math.abs(fit.found.inlineBandPt - base.found.maximumBandPt) <= EPS)
+    ?? unwrappedTextBoxContainerFit(base, layOut) ?? base;
 }
 
-/** The most layouts spAutoFit of an unwrapped text box runs beyond the
- * authored one. */
+/** Lengths closer than this are one length to the unwrapped text-box fit. */
+const UNWRAPPED_FIT_TOLERANCE_PT = 1e-4;
+
+/** The most grown layouts one fit of an unwrapped spAutoFit text box tries
+ * before it settles on one of them or on the container's extent. The fit
+ * runs once more from the extent it found, to confirm it. */
 const UNWRAPPED_FIT_EXTRA_LAYOUTS = 3;
 
 /** Inline shape runs whose text box fitInlineUnwrappedTextBoxes fitted. */

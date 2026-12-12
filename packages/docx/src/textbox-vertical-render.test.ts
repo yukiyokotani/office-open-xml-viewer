@@ -1554,6 +1554,79 @@ it.each([false, true].flatMap((bidi) => ['left', 'center', 'right', 'decimal'].m
   },
 );
 
+// Issue #2563: tabs make a line's width change with the band, so the fit only
+// settles on an extent whose layout holds its lines and that fitting again
+// returns; failing that it settles on the container's extent. With
+// horzOverflow="clip" no text of the fitted box is cut.
+it.each([
+  [true, 'left', 'A\tA\tAB', [53, 65], 'center', 40],
+  [true, 'left', 'A\tA\tAB', [53, 65], 'right', 40],
+  [true, 'right', 'A\tA\tAB', [53, 65], 'decimal', 40],
+  [false, 'left', 'A\tA\tAB', [53, 65], 'center', 40],
+  [false, 'center', 'A\tA\tAB', [30, 90], 'right', 60],
+  [true, 'center', 'A\tAB', [59], 'center', 60],
+  // The line widens with the band: no extent holds it on one line, and the
+  // box settles on the container's extent, where the paragraph breaks.
+  [true, 'left', 'AB\tA\tA\tB', [30, 90], 'left', 80],
+  [true, 'right', 'AB\tA\tA\tB', [45, 110], 'decimal', 40],
+] as const)('settles a clipped inline spAutoFit box with tabs on an extent that holds its lines (bidi %s, %s, %j at %j %s)', (
+  bidi, alignment, text, stops, tab, boxWidthPt,
+) => {
+  const { ctx } = makeMatrixCtx();
+  const para = (runs: unknown[], extra: object = {}) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs, ...extra,
+  });
+  const settings = { bidi, alignment, tabStops: stops.map((pos) => ({ pos, alignment: tab, leader: 'none' })) };
+  for (const complete of [false, true]) {
+    const fit = (widthPt: number, heightPt: number) => {
+      const shape = {
+        ...richTextbox([], null),
+        inline: true, widthPt, heightPt, textWrap: 'none', textAutofit: 'sp',
+        textHorzOverflow: 'clip', textInsetL: 8, textInsetR: 15,
+        textBlocks: [{ text, fontSizePt: 10, runs: [{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], ...settings }],
+        ...(complete ? { textBoxContent: [para([{
+          type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+          bold: false, italic: false, underline: false, strikethrough: false,
+        }], settings)] } : {}),
+      };
+      const { document } = normalizeInternalDocumentModel({
+        section: { pageWidth: 120, pageHeight: 400, marginTop: 0, marginRight: 0, marginBottom: 0,
+          marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+        body: [para([shape])],
+        headers: { default: null, first: null, even: null },
+        footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as unknown as import('./types.js').DocxDocumentModel);
+      const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+      const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+      const textBox = host.textBoxes[0]!;
+      const drawing = host.drawings.find((node) => node.textBoxIds?.includes(textBox.id))!;
+      const placed = host.lines.flatMap((line) => line.placements)
+        .find((placement) => placement.kind === 'drawing' && placement.drawingId === drawing.id)!;
+      expect(drawing.flowBounds.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+      expect(drawing.flowBounds.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+      expect(placed.bounds!.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+      expect(placed.bounds!.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+      return textBox;
+    };
+    const fitted = fit(boxWidthPt, 30);
+    expect(fitted.flowBounds.widthPt).toBeLessThanOrEqual(120 + 1e-6);
+    // Every line lies inside the horizontal clip.
+    const clip = fitted.clipBounds!;
+    const lineBoxes = fitted.story.blocks.flatMap((block) => block.kind === 'paragraph' ? block.lines : []);
+    expect(lineBoxes.length).toBeGreaterThan(0);
+    for (const line of lineBoxes) {
+      expect(line.bounds.xPt).toBeGreaterThanOrEqual(clip.xPt - 1e-3);
+      expect(line.bounds.xPt + line.bounds.widthPt).toBeLessThanOrEqual(clip.xPt + clip.widthPt + 1e-3);
+    }
+    // Fitting the fitted box again leaves it as it is.
+    const again = fit(fitted.flowBounds.widthPt, fitted.flowBounds.heightPt);
+    expect(again.flowBounds.widthPt).toBeCloseTo(fitted.flowBounds.widthPt);
+    expect(again.flowBounds.heightPt).toBeCloseTo(fitted.flowBounds.heightPt);
+  }
+});
+
 // Issue #2563: §21.1.2.1.4 spAutoFit — an inline (wp:inline) drawing whose
 // unwrapped text box grows takes the fitted extent before its line is laid
 // out, so the line, the painted shape and the text box agree.
