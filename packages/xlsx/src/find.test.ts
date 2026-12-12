@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { XlsxFindController, type FindCell } from './find.js';
-import { cellDisplayTexts, formatCellValueWithColor, formatGeneralNumber } from './number-format.js';
+import { cellDisplayTexts, formatCellValueWithColor, formatGeneralNumber, type CellDisplayTexts } from './number-format.js';
 import type { Styles, Worksheet } from './types.js';
 import { XlsxWorkbook, xlsxCellDisplayTexts } from './workbook.js';
 
@@ -180,8 +180,7 @@ describe('XlsxFindController cursor + highlights', () => {
   it('finds a General number by the shortened form paint shows (issue #2179)', async () => {
     const general = makeStyles('General');
     const pi = { row: 2, col: 3, styleIndex: 0, value: { type: 'number' as const, number: Math.PI } };
-    const [text, ...alternates] = cellDisplayTexts(pi, general);
-    const c = controllerFor([{ name: 'S', cells: [{ row: 2, col: 3, text, alternates }] }]);
+    const c = controllerFor([{ name: 'S', cells: [{ row: 2, col: 3, ...cellDisplayTexts(pi, general) }] }]);
     // The width-fitted text (e.g. an 8-character column) and the full text both match.
     const shown = formatGeneralNumber(Math.PI, (form) => form.length <= 8);
     expect(shown).toBe('3.141593');
@@ -215,14 +214,14 @@ describe('XlsxFindController cursor + highlights', () => {
       }],
     } as unknown as Worksheet;
     const hook = XlsxWorkbook.prototype[xlsxCellDisplayTexts] as
-      (this: unknown, ws: Worksheet) => (cell: typeof pi) => string[];
-    const [text, ...alternates] = hook.call({ parsedWorkbook: { styles } }, ws)(pi);
-    expect(text).toBe('3.141592654');
-    const c = controllerFor([{ name: 'S', cells: [{ row: 1, col: 1, text, alternates }] }]);
+      (this: unknown, ws: Worksheet) => (cell: typeof pi) => CellDisplayTexts;
+    const display = hook.call({ parsedWorkbook: { styles } }, ws)(pi);
+    expect(display.text).toBe('3.141592654');
+    const c = controllerFor([{ name: 'S', cells: [{ row: 1, col: 1, ...display }] }]);
     expect(await c.find('3.14159')).toHaveLength(1);
     // Without the rule the base format alone applies.
     const plain = hook.call({ parsedWorkbook: { styles } }, { ...ws, conditionalFormats: [] } as Worksheet)(pi);
-    expect(plain).toEqual(['3.14']);
+    expect(plain).toEqual({ text: '3.14' });
   });
 
   it('invalidate clears matches + cursor', async () => {
@@ -232,5 +231,76 @@ describe('XlsxFindController cursor + highlights', () => {
     expect(c.matches()).toHaveLength(0);
     expect(c.activeLocation()).toBeNull();
     expect(c.next()).toBeNull();
+  });
+});
+
+describe('the cost of a search', () => {
+  it('asks for the shorter forms only where the text has no match, up to the first that has one', async () => {
+    let asked = 0;
+    let read = 0;
+    const forms = ['12345.68', '12345.7', '12346', '1E+04'];
+    const cells: FindCell[] = [{
+      row: 1, col: 1, text: '12345.678',
+      *alternates() {
+        asked++;
+        for (const form of forms) {
+          read++;
+          yield form;
+        }
+      },
+    }];
+    const c = controllerFor([{ name: 'S', cells }]);
+    expect(await c.find('5.678')).toHaveLength(1);
+    expect(asked).toBe(0);
+    expect((await c.find('5.7')).map((match) => match.text)).toEqual(['5.7']);
+    expect([asked, read]).toEqual([1, 2]);
+  });
+
+  it('reads every form of a large sheet in bounded time', () => {
+    // 150 000 numbers under a text format, as a search without a match reads
+    // them: every form of every cell. Producing each form from a fresh pass
+    // over all eleven character budgets took over a second here.
+    const styles: Styles = {
+      fonts: [], fills: [], borders: [], dxfs: [], numFmts: [],
+      cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 49, alignH: null, alignV: null, wrapText: false }],
+    };
+    const collected = Array.from({ length: 150_000 }, (_, i) => cellDisplayTexts(
+      { row: i + 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number: i * 1.37 + 0.123 } },
+      styles, null, false, 'en-US',
+    ));
+    let forms = 0;
+    const read = (): number => {
+      const start = performance.now();
+      forms = 0;
+      for (const display of collected) for (const _ of display.alternates?.() ?? []) forms++;
+      return performance.now() - start;
+    };
+    const fastest = Math.min(read(), read(), read());
+    expect(forms).toBeGreaterThan(3 * collected.length);
+    expect(fastest).toBeLessThan(800);
+  });
+
+  it('gives the host a turn while it matches a large sheet, and stops once replaced', async () => {
+    const cells = Array.from({ length: 4096 }, (_, i) => cell(i + 1, 1, `value ${i}`));
+    let clock = 0;
+    let pauses = 0;
+    let onPause = (): void => undefined;
+    const c = new XlsxFindController(() => 1, () => 'S', () => Promise.resolve(cells), {
+      // Every reading of the clock is 5 ms after the last.
+      now: () => (clock += 5),
+      pause: async () => {
+        pauses++;
+        onPause();
+      },
+    });
+    expect(await c.find('value')).toHaveLength(4096);
+    expect(pauses).toBeGreaterThan(2);
+    expect(pauses).toBeLessThan(4096 / 256 + 1);
+    // A search replaced during a turn of the host commits nothing.
+    pauses = 0;
+    onPause = () => c.invalidate();
+    expect(await c.find('value')).toEqual([]);
+    expect(pauses).toBe(1);
+    expect(c.matches()).toEqual([]);
   });
 });

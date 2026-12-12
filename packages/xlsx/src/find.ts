@@ -33,9 +33,44 @@ export interface FindCell {
   /** Other texts the cell may display. A General number shortens to its
    *  column width at paint (ECMA-376 §18.8.30), so find also matches each
    *  shorter form; `text` is searched first, and the cell's matches come from
-   *  the first of these texts that has any, so no cell is counted twice. */
-  alternates?: readonly string[];
+   *  the first of these texts that has any, so no cell is counted twice.
+   *  They are asked for only when `text` has no match and read one at a time
+   *  up to the first that has one, so a search never holds the forms of a
+   *  whole sheet. */
+  alternates?: () => Iterable<string>;
 }
+
+/** What a search needs from its host to stay interruptible. */
+export interface FindSchedule {
+  /** A monotonic clock, in milliseconds. */
+  now(): number;
+  /** Resolves once the host has had a turn (input, paint, a newer search). */
+  pause(): Promise<void>;
+}
+
+/** How long a search matches cells before it gives the host a turn. */
+const FIND_SLICE_MS = 12;
+/** Cells matched between two readings of the clock. */
+const FIND_CLOCK_INTERVAL = 256;
+
+const hostSchedule: FindSchedule = {
+  now: () => performance.now(),
+  // A message task, not a timer: nested timers are clamped to 4 ms and
+  // throttled in a background tab.
+  pause: () => new Promise<void>((resolve) => {
+    const Channel = (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (!Channel) {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const channel = new Channel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  }),
+};
 
 /** Where an xlsx match lives: the sheet, its name, and the cell (A1 + row/col). */
 export interface XlsxMatchLocation {
@@ -69,6 +104,7 @@ export class XlsxFindController {
     private readonly _sheetName: (sheet: number) => string,
     /** Return every non-empty cell of a sheet, with its rendered display text. */
     private readonly _collectSheetCells: (sheet: number) => Promise<FindCell[]>,
+    private readonly _schedule: FindSchedule = hostSchedule,
   ) {}
 
   /** Drop matches + cursor (call on reload). */
@@ -115,7 +151,9 @@ export class XlsxFindController {
 
   /** Run a fresh query across every sheet, resetting the cursor. Matches are in
    *  document order: sheet ascending, then a sheet's cells in the order
-   *  `collectSheetCells` returns them (row-major from the parser). */
+   *  `collectSheetCells` returns them (row-major from the parser). Matching
+   *  a large sheet gives the host a turn every few milliseconds, after which
+   *  a search that a newer one or `invalidate` replaced stops. */
   async find(query: string, opts: FindMatchesOptions = {}): Promise<FindMatch<XlsxMatchLocation>[]> {
     const generation = ++this._generation;
     if (query.length === 0) {
@@ -136,18 +174,29 @@ export class XlsxFindController {
       }
       if (generation !== this._generation) return [];
       const sheetName = this._sheetName(sheet);
-      for (const cell of cells) {
-        for (const candidate of [cell.text, ...(cell.alternates ?? [])]) {
-          const index = buildTextIndex([{ text: candidate }]);
-          const hits = findMatches(index, query, opts);
-          // Each occurrence within the cell is one match (browser find-count
-          // semantics); the located text is the matched substring in original case.
-          for (const tm of hits) {
-            const slice = tm.slices[0];
-            const text = candidate.slice(slice.start, slice.end);
-            matches.push({ sheet, sheetName, row: cell.row, col: cell.col, text });
+      // Each occurrence within the cell is one match (browser find-count
+      // semantics); the located text is the matched substring in original case.
+      const matchText = (cell: FindCell, candidate: string): boolean => {
+        const hits = findMatches(buildTextIndex([{ text: candidate }]), query, opts);
+        for (const tm of hits) {
+          const slice = tm.slices[0];
+          const text = candidate.slice(slice.start, slice.end);
+          matches.push({ sheet, sheetName, row: cell.row, col: cell.col, text });
+        }
+        return hits.length > 0;
+      };
+      let sliceStart = this._schedule.now();
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (!matchText(cell, cell.text) && cell.alternates) {
+          for (const candidate of cell.alternates()) {
+            if (matchText(cell, candidate)) break;
           }
-          if (hits.length > 0) break;
+        }
+        if ((i + 1) % FIND_CLOCK_INTERVAL === 0 && this._schedule.now() - sliceStart >= FIND_SLICE_MS) {
+          await this._schedule.pause();
+          if (generation !== this._generation) return [];
+          sliceStart = this._schedule.now();
         }
       }
     }

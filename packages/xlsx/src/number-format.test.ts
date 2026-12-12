@@ -2,6 +2,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts, numberFormatPaintTexts } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
+/** Every text of a cell: its own and, for a General number, each shorter form. */
+const displayForms = (...args: Parameters<typeof cellDisplayTexts>): string[] => {
+  const display = cellDisplayTexts(...args);
+  return [display.text, ...(display.alternates?.() ?? [])];
+};
+
 const FMT_ID = 164; // first free custom id
 
 function styles(formatCode: string): Styles {
@@ -265,7 +271,7 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
   // The texts Excel shows for one value along a ladder of column widths
   // (Range.Text of control workbooks, widest column first; issue #2592).
   it('ends the forms of a value below one in its rounded integer, as Excel does', () => {
-    const forms = (n: number) => cellDisplayTexts(numCell(n), styles('General'));
+    const forms = (n: number) => displayForms(numCell(n), styles('General'));
     expect(forms(0.000123456)).toEqual(['0.000123456', '0.00012346', '0.0001235', '0.000123', '0.00012', '0.0001', '1E-04', '0']);
     expect(forms(0.1)).toEqual(['0.1', '0']);
     expect(forms(1e-7)).toEqual(['0.0000001', '1E-07', '0']);
@@ -275,11 +281,21 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(formatGeneralNumber(0.1, chars(1))).toBe('0');
   });
   it('shortens a General section between its literals, as Excel does', () => {
-    const forms = (n: number, code: string) => cellDisplayTexts(numCell(n), styles(code));
-    expect(forms(12345.678, 'General" k"')).toEqual(['12345.678 k', '12345.68 k', '12345.7 k', '12346 k']);
-    expect(forms(12345.678, '"USD "General')).toEqual(['USD 12345.678', 'USD 12345.68', 'USD 12345.7', 'USD 12346']);
+    const forms = (n: number, code: string) => displayForms(numCell(n), styles(code));
+    // After the rounded integer comes the exponential form of the same
+    // length, which plain General does not have: Excel shows `USD 1E+04` at
+    // the one column width that holds it and not `USD 12346`.
+    expect(forms(12345.678, '"USD "General')).toEqual(['USD 12345.678', 'USD 12345.68', 'USD 12345.7', 'USD 12346', 'USD 1E+04']);
+    expect(forms(12345.678, 'General')).not.toContain('1E+04');
+    // The other compositions keep that order; the controls have no column
+    // width between their last two forms.
+    expect(forms(12345.678, 'General" k"')).toEqual(['12345.678 k', '12345.68 k', '12345.7 k', '12346 k', '1E+04 k']);
     // The minus of a lone section leads its literals in every form.
-    expect(forms(-12345.678, '"USD "General')).toEqual(['-USD 12345.678', '-USD 12345.68', '-USD 12345.7', '-USD 12346']);
+    expect(forms(-12345.678, '"USD "General'))
+      .toEqual(['-USD 12345.678', '-USD 12345.68', '-USD 12345.7', '-USD 12346', '-USD 1E+04']);
+    // A longer integer already ends in a shorter exponential form, once.
+    expect(forms(123456.7, '"USD "General')).toEqual(['USD 123456.7', 'USD 123457', 'USD 1E+05']);
+    expect(forms(1234.5, '"USD "General')).toEqual(['USD 1234.5', 'USD 1235']);
     // The literals count against the width; colour, scale and sign carry over.
     const fit = (n: number, code: string, width: number) =>
       fitGeneralNumber(numCell(n), formatCellValueWithColor(numCell(n), styles(code)), chars(width));
@@ -289,34 +305,42 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(fit(-12345.678, 'General;(General)', 7).text).toBe('(12346)');
   });
   it('shows a number under @ as General: an authored code, with literals, and built-in 49', () => {
-    const general = cellDisplayTexts(numCell(12345.678), styles('General'));
-    expect(cellDisplayTexts(numCell(12345.678), styles('@'))).toEqual(general);
+    // The General forms, then `1E+04` (Range.Text at the narrowest width
+    // that shows the value; plain General has `#` there).
+    const shown = ['12345.678', '12345.68', '12345.7', '12346', '1E+04'];
+    expect(displayForms(numCell(12345.678), styles('@'))).toEqual(shown);
     // The literals of a text section belong to text, not to a number.
-    expect(cellDisplayTexts(numCell(12345.678), styles('"ID "@'))).toEqual(general);
-    expect(cellDisplayTexts(numCell(12345.678), builtinStyles(49))).toEqual(general);
-    expect(cellDisplayTexts(numCell(1234567890123), builtinStyles(49)))
+    expect(displayForms(numCell(12345.678), styles('"ID "@'))).toEqual(shown);
+    expect(displayForms(numCell(12345.678), builtinStyles(49))).toEqual(shown);
+    // The width decides between the two five-character forms.
+    const width = (text: string) => [...text].reduce((sum, ch) => sum + (ch === 'E' ? 6 : 7), 0);
+    const fitted = (max: number) => fitGeneralNumber(numCell(12345.678),
+      formatCellValueWithColor(numCell(12345.678), builtinStyles(49)), (text) => width(text) <= max).text;
+    expect(fitted(35)).toBe('12346');
+    expect(fitted(34)).toBe('1E+04');
+    expect(displayForms(numCell(1234567890123), builtinStyles(49)))
       .toEqual(['1.23457E+12', '1.2346E+12', '1.235E+12', '1.23E+12', '1.2E+12', '1E+12']);
     // A stored text keeps every character, whatever the column width.
     const stored: Cell = { row: 1, col: 1, value: { type: 'text', text: '12345.678' }, styleIndex: 0 };
-    expect(cellDisplayTexts(stored, builtinStyles(49))).toEqual(['12345.678']);
+    expect(displayForms(stored, builtinStyles(49))).toEqual(['12345.678']);
   });
   it('lists every General form a cell can display, for find', () => {
-    const forms = cellDisplayTexts(numCell(Math.PI), styles('General'));
+    const forms = displayForms(numCell(Math.PI), styles('General'));
     expect(forms[0]).toBe('3.141592654');
     expect(forms).toContain('3.141593');
     expect(forms).toContain('3');
     expect(new Set(forms).size).toBe(forms.length);
-    expect(cellDisplayTexts(numCell(-123456789012345), styles('General'))).toContain('-1.23E+14');
-    expect(cellDisplayTexts(numCell(Math.PI), styles('0.00'))).toEqual(['3.14']);
+    expect(displayForms(numCell(-123456789012345), styles('General'))).toContain('-1.23E+14');
+    expect(displayForms(numCell(Math.PI), styles('0.00'))).toEqual(['3.14']);
   });
   it('lists the forms of the effective format, a conditional-format override included', () => {
     // Base format 0.00 shows 3.14; a matched rule selecting General paints a
     // width-fitted General form such as 3.14159.
-    const viaCf = cellDisplayTexts(numCell(Math.PI), styles('0.00'), { numFmtId: 0, formatCode: null });
+    const viaCf = displayForms(numCell(Math.PI), styles('0.00'), { numFmtId: 0, formatCode: null });
     expect(viaCf[0]).toBe('3.141592654');
     expect(viaCf).toContain('3.14159');
     // And the other way round: a General base with a 0.00 override shows only 3.14.
-    expect(cellDisplayTexts(numCell(Math.PI), styles('General'), { numFmtId: 2, formatCode: '0.00' }))
+    expect(displayForms(numCell(Math.PI), styles('General'), { numFmtId: 2, formatCode: '0.00' }))
       .toEqual(['3.14']);
   });
 });

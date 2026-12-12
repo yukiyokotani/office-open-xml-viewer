@@ -77,11 +77,12 @@ export class FindAdapter {
       for (const row of ws.rows) {
         for (const cell of row.cells) {
           // The unconstrained display text under the effective number format
-          // (conditional formatting included), then each shorter General form
-          // paint may show at the cell's width (issue #2179).
-          const [text = '', ...alternates] = displayTexts(cell);
+          // (conditional formatting included); the shorter General forms
+          // paint may show at the cell's width (issue #2179) are computed
+          // only if the search asks for them.
+          const { text, alternates } = displayTexts(cell);
           if (text === '') continue;
-          cells.push(alternates.length > 0
+          cells.push(alternates
             ? { row: cell.row, col: cell.col, text, alternates }
             : { row: cell.row, col: cell.col, text });
         }

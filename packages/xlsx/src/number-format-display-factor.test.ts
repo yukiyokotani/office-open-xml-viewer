@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
+/** Every text of a cell: its own and, for a General number, each shorter form. */
+const displayForms = (...args: Parameters<typeof cellDisplayTexts>): string[] => {
+  const display = cellDisplayTexts(...args);
+  return [display.text, ...(display.alternates?.() ?? [])];
+};
+
 // An OpenDocument `number:display-factor` (ODF 1.3 Part 3 §19.346) divides
 // the displayed value by the factor. The model carries it per numeric
 // section of the code; the section is still chosen on the undivided value.
@@ -52,7 +58,14 @@ describe('section divisors', () => {
     const formatted = formatCellValueWithColor(cell, format);
     expect(formatted.text).toBe('-x1234567890%');
     expect(fitGeneralNumber(cell, formatted, text => text.length <= 8)).toMatchObject({ text: '-x1E+09%', color: '#FF0000' });
-    expect(cellDisplayTexts(cell, styles('General', [10]))).toContain('-1E+07');
+    expect(displayForms(cell, styles('General', [10]))).toContain('-1E+07');
+  });
+
+  it('keeps the literals around a value the division takes out of range', () => {
+    // 1e308 / 0.1 overflows: the non-finite text stands between the literals.
+    expect(formatCellValue(number(1e308), styles('"units "General', [0.1]))).toBe('units Infinity');
+    expect(formatCellValue(number(-1e308), styles('"units "General" x"', [0.1]))).toBe('-units Infinity x');
+    expect(formatCellValue(number(1e308), styles('General', [0.1]))).toBe('Infinity');
   });
 
   it('divides a General code', () => {
