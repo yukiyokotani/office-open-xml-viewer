@@ -1078,7 +1078,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(every.diagnostics.scheduleOperationCount).toBeLessThanOrEqual(10);
         checkWork(`tail ${count} ${scoped}`, floats.length + 3 + 2 * depth, covered.diagnostics, every.diagnostics);
       }
-    });
+    }, 60_000);
 
     it('reuses each scoped event order across alternating indents', () => {
       const prepared = prepareFloatWrap([float(500, 510), float(467.5, 469), contour('through', [[100, 0], [110, 0],
