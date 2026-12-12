@@ -628,6 +628,32 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(lines(right)[0]!.bounds.xPt).toBeCloseTo(280);
     });
 
+    // The container limit counts what ordinary wrapping counts: a paragraph's
+    // indents take part of the band.
+    it('breaks an indented paragraph that passes the container with its indent', () => {
+      const { ctx } = makeMatrixCtx();
+      const place = (indent: object) => {
+        const shape = Object.assign(richTextbox([run('AB')], null), { textWrap: 'none', textAutofit: 'none' });
+        shape.textBlocks = [{ text: 'ABCD EFGHI', fontSizePt: 10, alignment: 'left', runs: [run('ABCD EFGHI')], ...indent }];
+        const state = { ...shapeAcquisitionState(ctx, {}), parentContainer: { widthPt: 120, heightPt: 400 } };
+        return lines(acquireShapeTextBoxForTest(shape, 0, 0, 300, 100, ctx, 1, {}, state)!);
+      };
+      // The 100pt line fits the 120pt column alone, and with indents up to 20pt.
+      expect(place({})).toHaveLength(1);
+      expect(place({ indentLeft: 20 })).toHaveLength(1);
+      for (const indent of [{ indentLeft: 30 }, { indentRight: 30 }, { indentFirst: 30 },
+        { indentLeft: 15, indentRight: 15 }]) {
+        const broken = place(indent);
+        expect(broken).toHaveLength(2);
+        for (const line of broken) {
+          const text = line.placements.flatMap((p) => p.kind === 'text' ? [p.text] : []).join('').trimEnd();
+          expect(line.bounds.xPt + 10 * text.length).toBeLessThanOrEqual(120 + 1e-6);
+        }
+      }
+      // A hanging first line starts at the band's edge: 100pt still fits.
+      expect(place({ indentLeft: 30, indentFirst: -30 })).toHaveLength(1);
+    });
+
     it('breaks a vertical unwrapped body at its column height (library policy)', () => {
       expect(lines(acquire({}, 'vert', { widthPt: 400, heightPt: 120 })).length).toBeGreaterThan(1);
       expect(lines(acquire({}, 'vert', { widthPt: 400, heightPt: 400 }))).toHaveLength(1);
@@ -1295,6 +1321,61 @@ it.each([null, 'vert'] as const)('keeps a %s complete text-box story unwrapped u
   // spAutoFit (§21.1.2.1.4) grows the complete story's box along its line too.
   const fitted = acquireBox('none', 'sp').flowBounds;
   expect(mode ? fitted.heightPt : fitted.widthPt).toBeGreaterThan(10 * text.length - 1);
+});
+
+// Issue #2563: an inline unwrapped spAutoFit box whose paragraphs break at
+// the page column is fitted once: the retained text box, the painted shape
+// and the inline advance agree, indented paragraphs included.
+it.each([
+  [0, 0, 0],
+  [30, 0, 0],
+  [0, 30, 0],
+  [0, 0, 30],
+  [30, 0, -30],
+] as const)('keeps an inline unwrapped spAutoFit box, its shape and its advance equal (indents %d/%d/%d)', (
+  indentLeft, indentRight, indentFirst,
+) => {
+  const { ctx } = makeMatrixCtx();
+  const para = (runs: unknown[], indent: object = {}) => ({
+    type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs, ...indent,
+  });
+  const texts = ['ABCD EFGHI', 'ABCDE FGHIJ KLMNO']; // 100pt and 170pt
+  const indent = { indentLeft, indentRight, indentFirst };
+  for (const complete of [false, true]) {
+    const shape = {
+      ...richTextbox([], null),
+      inline: true, widthPt: 60, heightPt: 30, textWrap: 'none', textAutofit: 'sp',
+      textBlocks: texts.map((text) => ({
+        text, fontSizePt: 10, alignment: 'left', runs: [{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], ...indent,
+      })),
+      ...(complete ? { textBoxContent: texts.map((text) => para([{
+        type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+        bold: false, italic: false, underline: false, strikethrough: false,
+      }], indent)) } : {}),
+    };
+    const { document } = normalizeInternalDocumentModel({
+      // A 120pt page column.
+      section: { pageWidth: 120, pageHeight: 400, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [para([shape])],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as unknown as import('./types.js').DocxDocumentModel);
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+    const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+    const textBox = host.textBoxes[0]!;
+    const drawing = host.drawings.find((node) => node.textBoxIds?.includes(textBox.id))!;
+    const placed = host.lines.flatMap((line) => line.placements)
+      .find((placement) => placement.kind === 'drawing' && placement.drawingId === drawing.id)!;
+    // The 170pt paragraph breaks at the column, so the box takes its width.
+    expect(textBox.flowBounds.widthPt).toBeCloseTo(120);
+    expect(drawing.flowBounds.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+    expect(drawing.flowBounds.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+    expect(placed.bounds!.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+    expect(placed.bounds!.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+  }
 });
 
 // Issue #2563: §21.1.2.1.4 spAutoFit — an inline (wp:inline) drawing whose

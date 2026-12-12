@@ -6592,7 +6592,11 @@ export function acquireShapeTextBoxLayout(
   const authored = acquireShapeTextBoxLayoutIn(shape, rect, options, first);
   if (!authored || shape.textAutofit !== 'sp') return authored;
   // spAutoFit: the box holds the band its lines need and both inline insets.
-  const neededBandPt = first.inlineBandPt + first.inlineOverflowPt;
+  // The band grows to the container's extent at most: a line that cannot
+  // break there (one long word) runs out of the fitted box, so fitting a
+  // fitted box again leaves it as it is.
+  const neededBandPt = Math.min(first.inlineBandPt + first.inlineOverflowPt,
+    Math.max(first.maximumBandPt, first.inlineBandPt));
   const bandPt = first.brokenAtMaximum ? first.maximumBandPt : neededBandPt;
   const inlineExtentPt = vertical ? rect.heightPt : rect.widthPt;
   const fittedExtentPt = bandPt + first.inlineInsetsPt;
@@ -8067,16 +8071,24 @@ export function acquireParagraphResult(
 ): AcquiredParagraphResult {
   const noWrapMaximumWidthPt = options.placement.noWrapMaximumWidthPt;
   if (noWrapMaximumWidthPt !== undefined) {
-    // ParagraphPlacement.noWrapMaximumWidthPt: unbroken when every line fits
-    // the maximum, else broken at it.
+    // ParagraphPlacement.noWrapMaximumWidthPt: unbroken when the paragraph
+    // fits a band of the maximum, else broken in that band.
     const { noWrapMaximumWidthPt: _maximum, ...placement } = options.placement;
     const unbroken = acquireParagraphResult(paragraph, { ...options, placement }, continuation);
-    if (!placement.noWrap
-      || !unbroken.layout.lines.some((line) => line.bounds.widthPt > noWrapMaximumWidthPt + 1e-6)) return unbroken;
-    const { noWrap: _noWrap, ...broken } = placement;
-    return acquireParagraphResult(paragraph, {
-      ...options, placement: { ...broken, availableWidthPt: noWrapMaximumWidthPt },
+    if (!placement.noWrap || !Number.isFinite(noWrapMaximumWidthPt)) return unbroken;
+    // Without indents or a numbering marker the widest line box is all the
+    // paragraph needs of the band.
+    const { context } = options;
+    if (context.firstIndentPt === 0 && context.physicalIndentLeftPt === 0 && context.physicalIndentRightPt === 0
+      && !paragraph.numbering
+      && !unbroken.layout.lines.some((line) => line.bounds.widthPt > noWrapMaximumWidthPt + 1e-6)) return unbroken;
+    // Otherwise the ordinary line breaker decides, with the paragraph's
+    // indents, marker and tabs: it fits when wrapping in the band adds no line.
+    const { noWrap: _noWrap, ...wrapped } = placement;
+    const broken = acquireParagraphResult(paragraph, {
+      ...options, placement: { ...wrapped, availableWidthPt: noWrapMaximumWidthPt },
     }, continuation);
+    return broken.layout.lines.length === unbroken.layout.lines.length ? unbroken : broken;
   }
   if (paragraph.carriedAnchorRuns?.length) {
     let carrier = carrierParagraphs.get(paragraph);
