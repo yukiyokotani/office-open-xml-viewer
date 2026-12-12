@@ -15,7 +15,7 @@ import {
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
-import { activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
+import { activeFontSet, graphemeClusterOffsets, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import { buildStructuredStyleMap, type StructuredCellFormat } from './pivot-style.js';
@@ -5748,11 +5748,22 @@ export function drawShapeText(
       textLineRatios(style.source, style.font, text);
     const input: DrawingMlInputRun<ShapeStyle>[] = [];
     let lastTextPt = 0;
+    // The fallback stack follows the scripts of the text a run paints
+    // (fontStackFor). UAX #29 puts an extender that opens a run (a combining
+    // mark, variation selector or joiner, GB9-GB9b/GB11) into the previous
+    // run's last cluster, and the shared breaker keeps that cluster whole.
+    // So a run made only of such extenders takes the stack of the run that
+    // holds their base; a run that opens with them judges its scripts with
+    // that base cluster in front. `tail` is the last cluster of the adjacent
+    // text runs so far; an a:br or an equation ends it, as in the breaker.
+    let tail = '';
+    let tailStackText = '';
     for (const run of p.runs) {
-      if (run.type === 'break') { input.push({ type: 'break' }); continue; }
+      if (run.type === 'break') { input.push({ type: 'break' }); tail = ''; continue; }
       if (run.type === 'math') {
         const render = mathRenders.get(run.nodes);
         if (!render) continue;
+        tail = '';
         const pxSize = (run.fontSize ?? (lastTextPt || DEFAULT_FONT_SIZE)) * PT_TO_PX * cs;
         const ascent = render.ascentEm * pxSize;
         const descent = render.descentEm * pxSize;
@@ -5764,7 +5775,19 @@ export function drawShapeText(
         continue;
       }
       lastTextPt = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
-      const { font, px } = textFont(run);
+      let stackText = run.text;
+      if (run.text) {
+        const joined = tail + run.text;
+        const bounds = graphemeClusterOffsets(joined);
+        const firstEnd = bounds[0] ?? joined.length;
+        const lastStart = bounds.at(-1) ?? 0;
+        if (tail && firstEnd > tail.length) stackText = firstEnd >= joined.length ? tailStackText : joined;
+        // The new tail's base sits in this run unless the whole joined text
+        // is one cluster that began in an earlier run.
+        if (lastStart >= tail.length) tailStackText = stackText;
+        tail = joined.slice(lastStart);
+      }
+      const { font, px } = textFont({ ...run, text: stackText });
       input.push({ type: 'text', text: run.text,
         style: { kind: 'text', font, color: run.color ?? '#000000', pxSize: px, face: run.fontFace,
           source: run as ShapeTextRunPiece } });
