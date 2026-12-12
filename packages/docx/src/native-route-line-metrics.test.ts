@@ -5,6 +5,7 @@ import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
+import { docGridLineCells } from './line-breaker/line-metrics.js';
 import { measuredGridBox, measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
 import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
 import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
@@ -266,11 +267,28 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
   });
 
-  it('reserves measured boxes without CSS leading or the unused axis’s automatic leading', () => {
+  it('counts the independently resolved eastAsia floor in its own line class', () => {
+    const plain = measuredMetricForAuthoredClass({ ...MEASURED, family: 'Latin Face' }, false);
+    for (const installed of [true, false]) {
+      const request = { requestedFamily: installed ? 'Painting Face' : 'Missing Face' };
+      const list = createFontResolver([]).resolve(request).route.familyList;
+      const resolver = createFontResolver([], {
+        installedFamilies: installed ? [request.requestedFamily] : [],
+        farEastFamilies: [request.requestedFamily],
+        nativeRouteMetrics: { [nativeRouteMetricKey(list, 400, 'normal')]: MEASURED },
+      });
+      const floor = selectResourceMetric(new Map(), resolver.resolve(request), '', false);
+      const ratio = measuredGridBox(plain, floor);
+      expect(ratio).toBeCloseTo(installed ? 1.3 : 1);
+      expect(docGridLineCells(ratio! * 10, 12)).toBe(installed ? 2 : 1);
+    }
+  });
+
+  it('omits CSS leading while preserving measured and parsed Far East heights', () => {
     const plain = measuredMetricForAuthoredClass(MEASURED, false);
     const other = measuredMetricForAuthoredClass({ ...MEASURED, family: 'Other Face' }, true);
     expect(measuredGridBox(plain, { ...plain })).toBeCloseTo(1);
-    expect(measuredGridBox(plain, other)).toBeCloseTo(1);
+    expect(measuredGridBox(plain, other)).toBeCloseTo(1.3);
     expect(measuredGridBox(other, other)).toBeUndefined();
     expect(measuredGridBox(plain, { ...other, nativeRoutePrimaryFamily: undefined })).toBeCloseTo(1.3);
     expect(plain.lineHeightRatio).toBeCloseTo(1.1);

@@ -156,22 +156,20 @@ export function cssMatchedFace<T extends FaceTuple>(faces: readonly T[], weight:
 
 /** Library fallback for §17.6.5. A CSS normal line includes external
  * leading, but the grid supplies the spacing. Count the measured font box
- * without that gap. A separate useFELayout eastAsia face that paints no
- * glyphs contributes its box too, without the automatic leading for drawn
- * Far East text. Retain the projected line of a painting Far East face and
- * any parsed design heights. This changes only the cell count, never the
- * natural line used for atLeast, baseline placement or unsnapped text. */
+ * without that gap for either slot. The independently resolved useFELayout
+ * eastAsia floor keeps its own Far East projection even for Latin text.
+ * The native resolver already excludes a missing family's code-page record.
+ * This affects cell count only, never baseline placement or unsnapped text. */
 export function measuredGridBox(
   face: ResolvedFontMetric | undefined,
   floor?: ResolvedFontMetric,
 ): number | undefined {
-  const measured = (metric: ResolvedFontMetric | undefined) =>
-    metric?.nativeRoutePrimaryFamily !== undefined && metric.normalAscentRatio !== undefined
+  const withoutGap = (metric: ResolvedFontMetric | undefined) =>
+    metric?.farEastCodePage === false && (metric.normalLineGapRatio ?? 0) > 0
+      && metric.nativeRoutePrimaryFamily !== undefined && metric.normalAscentRatio !== undefined
       && metric.normalDescentRatio !== undefined ? metric.normalAscentRatio + metric.normalDescentRatio : undefined;
-  const box = face?.farEastCodePage === false && (face.normalLineGapRatio ?? 0) > 0 ? measured(face) : undefined;
-  // Both slots can select the same family through distinct CSS lists.
-  // Do not put its discarded line gap back through the second slot.
-  const other = floor?.family === face?.family ? box : measured(floor);
+  const box = withoutGap(face);
+  const other = withoutGap(floor);
   if (box === undefined && other === undefined) return undefined;
   return Math.max(box ?? face?.eastAsianLineHeightRatio ?? face?.lineHeightRatio ?? 0,
     other ?? floor?.eastAsianLineHeightRatio ?? floor?.lineHeightRatio ?? 0);
