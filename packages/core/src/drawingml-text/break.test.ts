@@ -255,16 +255,17 @@ describe('grapheme clusters across input-run seams (UAX #29)', () => {
     expect(lines(['かか', '\u3099か'], 25)).toEqual(lines(['かか\u3099か'], 25));
     expect(lines(['ab\u{1F469}\u200d', '\u{1F469}cd'], 35)).toEqual(lines(['ab\u{1F469}\u200d\u{1F469}cd'], 35));
     const result = broken([
-      { type: 'text', text: 'abce', style: 's' }, { type: 'text', text: '\u0301', style: 's' },
-      { type: 'text', text: '', style: 's' }, { type: 'text', text: 'f', style: 's' },
+      { type: 'text', text: 'abce', style: 's' }, { type: 'text', text: '', style: 's' },
+      { type: 'text', text: '\u0301', style: 's' }, { type: 'text', text: 'f', style: 's' },
     ], 45);
     expect(result.map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.sources : undefined)))
       .toEqual([
         [[{ run: 0, start: 0, end: 3 }]],
-        [[{ run: 0, start: 0, end: 1 }, { run: 1, start: 1, end: 2 }, { run: 3, start: 2, end: 3 }]],
+        [[{ run: 0, start: 0, end: 1 }, { run: 2, start: 1, end: 2 }, { run: 3, start: 2, end: 3 }]],
       ]);
-    // The empty run paints nothing and sits with the line of the atom before it.
-    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, [2]]);
+    // An empty run inside the cluster paints nothing and sits with the
+    // cluster's line.
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, [1]]);
   });
 
   it('never breaks inside a cluster that crosses a style seam', () => {
@@ -314,5 +315,26 @@ describe('kinsoku over clusters that span same-style runs', () => {
       { type: 'text', text: '日本', style: 's' }, { type: 'object', width: 0, style: 's' },
       { type: 'text', text: '、、、', style: 's' },
     ])).toEqual(['日本', '[object]、、、']);
+  });
+
+  it('leaves a leading tab with the text after it when no retraction is legal', () => {
+    const ten = (value: string): number => [...value].length * 10;
+    expect(breakDrawingMlText<string>([{ type: 'text', text: '\t日、、', style: 's' }], {
+      maxWidth: 30, defaultTabSize: 10, measureText: ten,
+    }).map((line) => line.segments.map((segment) => segment.type === 'text' ? segment.text : '\t').join('')))
+      .toEqual(['\t日、', '、']);
+  });
+});
+
+describe('empty runs across the cluster pass', () => {
+  it('keeps an empty run on its own line before a display object', () => {
+    // The empty run holds its line open, so the display object starts the
+    // next line (the host reserves a blank line for it).
+    const result = breakDrawingMlText<string>([
+      { type: 'text', text: '', style: 's' },
+      { type: 'object', width: 10, style: 's', display: true },
+    ], { maxWidth: 100, measureText: measure });
+    expect(result.map((line) => line.segments.map((segment) => segment.type))).toEqual([['text'], ['object'], []]);
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, undefined, undefined]);
   });
 });

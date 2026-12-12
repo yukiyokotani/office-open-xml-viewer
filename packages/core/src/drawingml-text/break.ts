@@ -1,6 +1,6 @@
 import { FONT_SPACE_SENTINEL } from '../internal/font-measurement-sentinels.js';
 import { isCjkBreakChar } from '../text/cjk-ranges.js';
-import { DEFAULT_KINSOKU_RULES } from '../text/kinsoku/index.js';
+import { DEFAULT_KINSOKU_RULES, kinsokuAdjustedSplit } from '../text/kinsoku/index.js';
 import { isUax14NoBreakPair, lineBreakClass } from '../text/line-break.js';
 import { containsSeaScript, graphemeClusterOffsets, seaMixedBreakOffsets } from '../text/sea-break.js';
 import { nextDrawingMlTabStop, resolveDrawingMlTabWidths, type DrawingMlTabStop } from './tab.js';
@@ -193,11 +193,20 @@ export function breakDrawingMlText<T>(
     }
     const bounds = [0, ...graphemeClusterOffsets(joined), joined.length];
     let next = 0;
+    // A run starts in the region that holds the cluster at its start. An
+    // empty run keeps its empty atom at a cluster boundary, as when each run
+    // was segmented alone: it holds its region open (a display object after
+    // it starts a new line) and is placed on a line. Inside a cluster it has
+    // no atom and is a hidden run of the cluster's line.
+    const startRun = (atBoundary: boolean): void => {
+      const { run, text, style } = pending[next++];
+      runRegion[run] = regions.length - 1;
+      if (atBoundary && text === '') pushCluster('', style, run);
+    };
     for (let b = 0; b + 1 < bounds.length; b++) {
       const from = bounds[b];
       const to = bounds[b + 1];
-      // A run starts in the region that holds the cluster at its start.
-      while (next < pending.length && runStart[next] <= from) runRegion[pending[next++].run] = regions.length - 1;
+      while (next < pending.length && runStart[next] <= from) startRun(true);
       // The last run starting at or before `from` is non-empty and holds it.
       const first = next - 1;
       const pieces: { index: number; text: string }[] = [];
@@ -205,11 +214,19 @@ export function breakDrawingMlText<T>(
         const text = joined.slice(Math.max(from, runStart[i]), Math.min(to, runStart[i] + pending[i].text.length));
         if (text.length > 0) pieces.push({ index: i, text });
       }
-      while (next < pending.length && runStart[next] < to) runRegion[pending[next++].run] = regions.length - 1;
-      if (pieces.length === 1 || /[\r\n]/u.test(joined.slice(from, to))) {
-        // One run, or CR LF (GB3) split over runs: each run's line ending
-        // keeps its own (unchanged) treatment.
-        for (const { index, text } of pieces) pushCluster(text, pending[index].style, pending[index].run);
+      if (pieces.length > 1 && /[\r\n]/u.test(joined.slice(from, to))) {
+        // CR LF (GB3) split over runs: each run's line ending keeps its own
+        // (unchanged) treatment, and so does an empty run between them.
+        for (let i = first; i < pending.length && runStart[i] < to; i++) {
+          if (i === next) startRun(true);
+          const piece = pieces.find(({ index }) => index === i);
+          if (piece) pushCluster(piece.text, pending[i].style, pending[i].run);
+        }
+        continue;
+      }
+      while (next < pending.length && runStart[next] < to) startRun(false);
+      if (pieces.length === 1) {
+        pushCluster(pieces[0].text, pending[pieces[0].index].style, pending[pieces[0].index].run);
         continue;
       }
       let previous: TextAtom<T> | null = null;
@@ -228,7 +245,7 @@ export function breakDrawingMlText<T>(
         previous = atom;
       }
     }
-    while (next < pending.length) runRegion[pending[next++].run] = regions.length - 1;
+    while (next < pending.length) startRun(true);
     pending = [];
   };
   let runIndex = 0;
@@ -972,27 +989,54 @@ export function breakDrawingMlText<T>(
         if (codeSplit - codeStart > 1 && codeSplit < chars.length) {
           const crossRun = lastRun(prev) !== next.run;
           const floor = crossRun ? kinsokuSeamFloor(split) : start + 1;
-          // Retract over whole atoms (grapheme clusters, which may hold
-          // several code points or span same-style runs) and judge kinsoku at
-          // each atom boundary by the clusters on either side (their base
-          // code points): a code-point count is no atom count. A tab or an
-          // object beside a boundary is no character, so it neither starts
-          // nor ends a line under kinsoku and the break before a tab stays.
-          // When no boundary down to the floor is legal, the greedy split
-          // stays.
-          const { enabled, lineStartForbidden, lineEndForbidden } = DEFAULT_KINSOKU_RULES;
-          const legal = (boundary: number): boolean => {
-            const before = atoms[boundary - 1];
-            const after = atoms[boundary];
-            return !(after.type === 'text' && lineStartForbidden.has(after.text.codePointAt(0)!))
-              && !(before.type === 'text' && lineEndForbidden.has(before.text.codePointAt(0)!));
-          };
-          if (enabled && !legal(split)) {
-            for (let b = split - 1; b >= floor; b--) {
-              if (legal(b)) {
-                split = b;
-                break;
+          const minCode = crossRun ? offsets[floor - kinsokuTextStart] : codeStart + 1;
+          let adjusted = kinsokuAdjustedSplit(chars, codeSplit, DEFAULT_KINSOKU_RULES, minCode);
+          if (adjusted < codeSplit) {
+            if (crossRun) {
+              // Code-point retraction must land on an atom/grapheme boundary.
+              let low = floor;
+              let high = split;
+              while (low < high) {
+                const mid = Math.floor((low + high) / 2);
+                if (offsets[mid - kinsokuTextStart] < adjusted) low = mid + 1;
+                else high = mid;
               }
+              split = low;
+            } else {
+              // A cluster that spans same-style runs is one atom holding
+              // several code points, so stepping back one atom per retracted
+              // code point (the rule for every other atom, kept unchanged)
+              // would overshoot it. When the retraction crosses such an atom,
+              // step back over whole atoms, each taking its code points (a
+              // tab or object one unit, as before). Ending inside the cluster,
+              // the boundary before it is judged again, retracting further if
+              // it is illegal; with no legal boundary the greedy split stays.
+              const { lineStartForbidden, lineEndForbidden } = DEFAULT_KINSOKU_RULES;
+              const retract = codeSplit - adjusted;
+              let remaining = retract;
+              let b = split;
+              let merged = false;
+              let walked = split;
+              for (;;) {
+                while (remaining > 0 && b > start) {
+                  const atom = atoms[b - 1];
+                  const units = offsets[b - kinsokuTextStart] - offsets[b - 1 - kinsokuTextStart];
+                  if (atom.type === 'text' && atom.pieces) merged = true;
+                  remaining -= atom.type === 'text' && units > 0 ? units : 1;
+                  b--;
+                }
+                if (b <= start) break;
+                if (remaining === 0) { walked = b; break; }
+                const code = offsets[b - kinsokuTextStart];
+                if (code < minCode) break;
+                if (!lineStartForbidden.has(chars[code].codePointAt(0)!)
+                    && !lineEndForbidden.has(chars[code - 1].codePointAt(0)!)) { walked = b; break; }
+                adjusted = kinsokuAdjustedSplit(chars, code, DEFAULT_KINSOKU_RULES, minCode);
+                if (adjusted >= code) break;
+                remaining = code - adjusted;
+              }
+              if (merged) split = walked;
+              else if (split - retract > start) split -= retract;
             }
           }
         }
