@@ -335,6 +335,10 @@ interface SelectedRow {
   readonly ownership: TableFragmentOwnership;
   readonly ranges: readonly (readonly BlockContinuationRange[])[];
   readonly clipAtPageEnd?: boolean;
+  /** Clipped at the band end because the row's own box (cell margins,
+   * spacing, rules) exceeds a band no fresh page enlarges ({@link partialRow}):
+   * its overflow takes no further page. */
+  readonly clipsOverBandBox?: true;
   /** Clipped because its authored track exceeds every band (partialRow). */
   readonly clipsAuthoredTrack?: true;
   readonly resolvedFloatingTables?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -2191,14 +2195,17 @@ function partialRow(
   if (recoversBlockedUnits) selectedCells = selectCells(freshAvailableContentHeightPt);
   if (!admissible(selectedCells)) return { selected: null, next: cursor, complete: false };
   // The same policy for the row's own box: cell margins, spacing and rules
-  // that exceed a band no fresh page enlarges leave no content band, so the
-  // row charges more than the band whatever is selected, and admission could
-  // never place it. A cell that still progresses there (a nested table takes
-  // a unit in its own empty band) is not recovered above; the fragment is
-  // clipped at the band end as a recovered one is.
-  const boxExceedsBand = !canGainPageSpace && !recoversBlockedUnits
-    && context.oversizedCellPolicy !== 'overflow-first-unit'
+  // that exceed the band leave no content band, so the row charges more than
+  // the band whatever is selected, and admission could never place it. A
+  // cell that still progresses there (a nested table takes a unit in its own
+  // empty band) is not turned away or recovered above. The row asks for a
+  // fresh band while one can give it more room, as a row with no progress
+  // does; in a band no fresh page enlarges the fragment is clipped at the
+  // band end as a recovered one is.
+  const boxOverBand = context.oversizedCellPolicy !== 'overflow-first-unit'
     && contentBandPt < -EPSILON_PT;
+  if (boxOverBand && canGainPageSpace) return { selected: null, next: cursor, complete: false };
+  const boxExceedsBand = boxOverBand && !recoversBlockedUnits;
   const complete = selectedCells.every((cell) => cell.complete);
   // An ordinary in-flow body fragment (TableFragmentContext.clipsOverBandTrack):
   // a row whose content the band holds but whose own track does not (an
@@ -2252,6 +2259,7 @@ function partialRow(
           recoversBlockedUnits || overBandTrack || boxExceedsBand,
         ),
         wholeSource,
+        ...(boxExceedsBand ? { clipsOverBandBox: true as const } : {}),
         // A recovered unit taller than the band keeps its hidden overflow
         // (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). A nested table clipped
         // for its authored track makes the row one too, so the body row
@@ -2300,6 +2308,7 @@ function partialRow(
       ranges: selectedCells.map((cell) => cell.range),
       // A recovered unit can still exceed the band; keep it inside the band.
       ...(recoversBlockedUnits || boxExceedsBand ? { clipAtPageEnd: true } : {}),
+      ...(boxExceedsBand ? { clipsOverBandBox: true as const } : {}),
       ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
         ? { clipsAuthoredTrack: true as const } : {}),
     },
@@ -2471,7 +2480,10 @@ function materializeFragment(
       // page, as at a story-narrowed page start (takeTableFragment): on an
       // ordinary page it would otherwise be counted out in pages of hidden
       // track (#2495; library policy, Word unmeasured).
-      unpaintedOverflowPt: selected.some((row) => row.clipsAuthoredTrack === true)
+      // Neither does the part of a row's own box (its cell margins) that
+      // exceeds every band: each fragment of the row repeats that box, and
+      // would count the same hidden extent out again on every page.
+      unpaintedOverflowPt: selected.some((row) => row.clipsAuthoredTrack === true || row.clipsOverBandBox === true)
         ? 0 : Math.max(0, laidOut.advancePt - clippedHeightPt),
       inkBounds: flowBounds,
       clipBounds: flowBounds,

@@ -104,3 +104,38 @@ it('keeps a row whose cell margins exactly fill the band unclipped', () => {
   expect(fragment.flowBounds.heightPt).toBe(BAND_PT);
   expect(fragment.clipBounds).toBeUndefined();
 });
+
+it.each([
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('moves such a row from a page that holds other content to a fresh page (%s)', (_name, mode) => {
+  const pages = layout(`${para('BEFORE')}${table(row(nested(1), top(101)))}${para('AFTER')}`, mode);
+  // The row's box exceeds what is left below the paragraph and a fresh page
+  // offers more room: the table starts page 2, clipped at its band end.
+  const tables = tablesOf(pages);
+  expect(tables.map((page) => page.length)).toEqual([0, 1, 0]);
+  expect(tables[1]![0]!.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
+  expect(textOf(pages[0]!)).toContain('BEFORE');
+  expect(textOf(pages[2]!)).toContain('AFTER');
+});
+
+it('moves a row whose margins exceed only the rest of the page, unclipped', () => {
+  // 60 pt of margin below nine lines: the fresh band holds the whole row.
+  const before = Array.from({ length: 9 }, (_, i) => para(`P${i + 1}`)).join('');
+  const pages = layout(`${before}${table(row(nested(1), top(60)))}${para('AFTER')}`, 15);
+  const tables = tablesOf(pages);
+  expect(tables.map((page) => page.length)).toEqual([0, 1]);
+  expect(tables[1]![0]!.clipBounds).toBeUndefined();
+  expect(tables[1]![0]!.flowBounds.heightPt).toBe(70);
+  expect(textOf(pages[1]!)).toContain('AFTER');
+});
+
+it('charges no hidden page for margins far taller than the band', () => {
+  // Every fragment repeats the 1500 pt margin. Its overflow is the same
+  // unusable box each time and takes no page of its own: one page per
+  // nested row, then the paragraph.
+  const rows = 40;
+  const pages = layout(`${table(row(nested(rows), top(1500)))}${para('AFTER')}`, 15);
+  expect(pages.length).toBeLessThanOrEqual(rows + 2);
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
+});
