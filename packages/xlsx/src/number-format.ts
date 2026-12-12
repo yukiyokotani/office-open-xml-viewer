@@ -633,55 +633,22 @@ const NO_FORMS: readonly string[] = [];
  *  text of a value out of range. */
 const GENERAL_FORM_CHARACTERS = '0123456789e+-infinity';
 
-/** What the forms of one General section are made of: which ASCII characters
- *  a form character can lowercase to, and whether a form can hold any other
- *  character. */
-interface GeneralFormAlphabet {
-  ascii: Uint8Array;
-  nonAscii: boolean;
-}
-
-function generalFormAlphabet(literals: string): GeneralFormAlphabet {
-  const ascii = new Uint8Array(128);
-  let nonAscii = false;
-  const add = (text: string): void => {
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (code < 128) ascii[code] = 1; else nonAscii = true;
-    }
-  };
-  add(GENERAL_FORM_CHARACTERS);
-  // One pass over the literals as they are and one over their lowercase:
-  // a character other than ASCII can lowercase to ASCII (the Kelvin sign).
-  add(literals);
-  if (nonAscii) add(literals.toLowerCase());
-  for (let code = 65; code <= 90; code++) if (ascii[code]) ascii[code + 32] = 1;
-  return { ascii, nonAscii };
-}
-
-/** The alphabets of the sections asked about, by their literals and decimal
- *  symbol: a search asks every number of a sheet, and a sheet has few
- *  formats. Bounded, since a workbook can declare any number of them. */
-const ALPHABET_CACHE_LIMIT = 64;
-const alphabetOf = new Map<string, GeneralFormAlphabet>();
-function cachedGeneralFormAlphabet(context: GeneralFormContext): GeneralFormAlphabet {
-  const { affixes, decimal } = context;
-  const literals = affixes ? `${affixes.prefix}${affixes.suffix}${decimal}` : decimal;
-  let alphabet = alphabetOf.get(literals);
-  if (!alphabet) {
-    if (alphabetOf.size >= ALPHABET_CACHE_LIMIT) alphabetOf.clear();
-    alphabet = generalFormAlphabet(literals);
-    alphabetOf.set(literals, alphabet);
-  }
-  return alphabet;
-}
+/** {@link GENERAL_FORM_CHARACTERS} by character code. */
+const GENERAL_FORM_ASCII = new Uint8Array(128);
+for (let i = 0; i < GENERAL_FORM_CHARACTERS.length; i++) GENERAL_FORM_ASCII[GENERAL_FORM_CHARACTERS.charCodeAt(i)] = 1;
+/** The ASCII characters one question of {@link generalFormsCanContain} still
+ *  looks for among the literals. Flags only, all cleared before it answers:
+ *  nothing of a query or of a format is kept between questions, so neither
+ *  outlives its workbook here. */
+const wanted = new Uint8Array(128);
 
 /**
  * Whether a form of {@link generalForms} shorter than `text`, the widest,
  * can contain `query` as a search folds both. A search without a match asks
  * this of every number of a sheet, so no form is produced for it, and its
- * cost is one pass over the query, itself no longer than `text` (the
- * alphabet of the section is made once, in one pass over its literals):
+ * cost is one pass over the query, itself no longer than `text`, and at most
+ * one over the section's literals (two with their lowercase), which `text`
+ * contains:
  *
  * - no form is longer than `text`, and the fold of a search keeps lengths,
  *   so a longer query is in none;
@@ -699,20 +666,50 @@ function cachedGeneralFormAlphabet(context: GeneralFormContext): GeneralFormAlph
  */
 function generalFormsCanContain(query: string, text: string, context: GeneralFormContext): boolean {
   if (query.length > text.length) return false;
-  const { ascii, nonAscii } = cachedGeneralFormAlphabet(context);
+  // The query, once: what it needs that not every form has.
+  let missing = 0;
+  let wantsNonAscii = false;
   for (let i = 0; i < query.length; i++) {
     let code = query.charCodeAt(i);
     if (code >= 128) {
       const lower = query[i].toLowerCase();
       code = lower.length === 1 ? lower.charCodeAt(0) : 128;
       if (code >= 128) {
-        if (!nonAscii) return false;
+        wantsNonAscii = true;
         continue;
       }
     } else if (code >= 65 && code <= 90) code += 32;
-    if (!ascii[code]) return false;
+    if (!GENERAL_FORM_ASCII[code] && !wanted[code]) {
+      wanted[code] = 1;
+      missing++;
+    }
   }
-  return true;
+  if (missing === 0 && !wantsNonAscii) return true;
+  // The literals, once: the lowercase of each ASCII character, and whether
+  // there is any other. Those are read again in lowercase, since a character
+  // other than ASCII can lowercase to ASCII (the Kelvin sign).
+  let nonAscii = false;
+  const read = (literals: string): void => {
+    for (let i = 0; i < literals.length; i++) {
+      let code = literals.charCodeAt(i);
+      if (code >= 128) {
+        nonAscii = true;
+        continue;
+      }
+      if (code >= 65 && code <= 90) code += 32;
+      if (wanted[code]) {
+        wanted[code] = 0;
+        missing--;
+      }
+    }
+  };
+  const { affixes, decimal } = context;
+  const parts = affixes ? [affixes.prefix, affixes.suffix, decimal] : [decimal];
+  for (const part of parts) read(part);
+  if (nonAscii && missing > 0) for (const part of parts) read(part.toLowerCase());
+  const found = missing === 0;
+  if (!found) wanted.fill(0);
+  return found && (!wantsNonAscii || nonAscii);
 }
 
 function applyFormat(

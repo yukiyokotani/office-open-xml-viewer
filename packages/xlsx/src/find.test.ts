@@ -389,6 +389,21 @@ describe('the cost of a search', () => {
     expect((await c.find(query, opts)).map((match) => match.text)).toEqual([found]);
   });
 
+  it('keeps nothing of one question about the forms of a number for the next', () => {
+    const forms = (formatCode: string, query: string): string[] => [...cellDisplayTexts(
+      { row: 1, col: 1, styleIndex: 0, value: { type: 'number', number: 12345.678 } },
+      makeStyles(formatCode), null, false, 'en-US',
+    ).alternates?.(query) ?? []];
+    // The same query, ruled in by one section's literals and out by the
+    // next one's, in either order and after a question that was ruled out.
+    expect(forms('General" kg"', 'kg')).not.toEqual([]);
+    expect(forms('General" lb"', 'kg')).toEqual([]);
+    expect(forms('General" kg"', 'kg')).not.toEqual([]);
+    expect(forms('General" lb"', 'kb')).toEqual([]);
+    expect(forms('General" kg"', 'b')).toEqual([]);
+    expect(forms('General', 'kg')).toEqual([]);
+  });
+
   it('asks about a query between long literals in time linear in their length', () => {
     // A section of n literal characters whose last is the only one the
     // query is made of, and a query of n of it: every query character is a
