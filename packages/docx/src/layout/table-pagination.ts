@@ -32,6 +32,7 @@ import {
   projectedMergeRole,
   tablePrefixTracks,
   tableRowBoundaryFootprintsPt,
+  tableRowRuleInsetsPt,
   type TablePrefixTracks,
 } from './table.js';
 import {
@@ -41,7 +42,10 @@ import {
   wordRelocatesParallelParagraphRowCut,
   wordGridFramePreservesEmptyCarrierReference,
 } from './table-compatibility.js';
+import { composeAffine, mapAffinePoint, translationAffine } from './affine.js';
+import { unionLayoutRects } from './rect-union.js';
 import type {
+  BorderSegment,
   FlowBlockPlacement,
   FloatRegistryDeltaPt,
   FloatRegistryEntryPt,
@@ -50,6 +54,7 @@ import type {
   FloatingTableReferenceFramesPt,
   LayoutRect,
   LayoutServices,
+  Matrix2DData,
   ParagraphLayout,
   ResolvedFloatingTablePlacementLayout,
   TableCellBlockInput,
@@ -207,6 +212,13 @@ export interface TableFragmentContext {
    * taller than every band of the section or than a band no fresh page
    * enlarges). */
   readonly omitsRepeatedHeaders?: true;
+  /** Set by takeTableFragment only, for the one retry of a fragment whose
+   * first source content would be consumed unpainted (#2505): in the row
+   * that starts a fresh band no page enlarges, the cells that lost their
+   * content give up the vertical margins that exhaust the band, and the
+   * row its trailing edge when the two edges alone do and no other cell
+   * showed content ({@link partialRow}). Never inherited by nested tables. */
+  readonly recoversExhaustedBand?: ExhaustedBandRecovery;
   /** An ordinary in-flow body table fragment: a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
    * ({@link partialRow}). Set by body-table-measurement.ts, and by
@@ -515,6 +527,7 @@ function nestedTableFragmentContext(
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
+    recoversExhaustedBand: _ownRowsOnly,
     pageBandBoundPt: _bodyBandsOnly, ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
@@ -831,6 +844,7 @@ function nestedWholeContext(
     narrowedBodyBand: undefined,
     wholeRowChargePt: undefined,
     omitsRepeatedHeaders: undefined,
+    recoversExhaustedBand: undefined,
     clipsOverBandTrack: undefined,
     clipsNestedOverBandTrack: undefined,
     pageBandBoundPt: undefined,
@@ -2073,9 +2087,55 @@ function selectCell(
   };
 }
 
-function partialRow(
+/** The space a row standing alone in a fragment gives to cell spacing and
+ * its own rules: above its cells, and on both edges. */
+function standaloneRowInsetsPt(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
+): Readonly<{ leadingPt: number; bothPt: number }> {
+  const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
+  const spacingPt = Math.max(0, row.cellSpacingPt) * (separated ? 2 : 1)
+    + (separated?.borderPt ?? 0);
+  const rules = tableRowRuleInsetsPt({ ...source.input, rows: [row] });
+  const leadingPt = spacingPt + (rules.top[0] ?? 0);
+  return { leadingPt, bothPt: leadingPt + spacingPt + (rules.bottom[0] ?? 0) };
+}
+
+/** TableFragmentContext.recoversExhaustedBand (#2505, library policy): a
+ * cell whose vertical margins (§17.4.68) alone fill the space inside the
+ * row's edges leaves its content no room, and a table nested in it is
+ * consumed under a zero-height clip. Such a cell gives up both margins,
+ * if it is one that lost its content; every other cell keeps its own.
+ * The page clip stays where it is, beside footnotes included. */
+function reclaimCellMargins(
+  row: TableRowLayoutInput,
+  bandPt: number,
+  cells: ReadonlySet<number>,
+): TableRowLayoutInput {
+  const exhausted = (cell: TableCellLayoutInput, index: number) => cells.has(index)
+    && cell.margins.topPt + cell.margins.bottomPt >= bandPt;
+  if (bandPt <= 0 || !row.cells.some(exhausted)) return row;
+  return {
+    ...row,
+    cells: row.cells.map((cell, index) => !exhausted(cell, index) ? cell : {
+      ...cell, margins: { ...cell.margins, topPt: 0, bottomPt: 0 },
+    }),
+  };
+}
+
+/** TableFragmentContext.recoversExhaustedBand: the cells, by position in
+ * the fragment's first source row, whose content a page clip hid whole,
+ * and whether nothing else in the fragment showed content
+ * (hiddenCellsOfFirstSourceRow). */
+type ExhaustedBandRecovery = Readonly<{
+  logicalRowIndex: number;
+  cells: ReadonlySet<number>;
+  wholeRow: boolean;
+}>;
+
+function partialRow(
+  source: RetainedTableAcquisition,
+  original: TableRowLayoutInput,
   cursor: TableFragmentCursor,
   availableHeightPt: number,
   freshAvailableHeightPt: number,
@@ -2096,12 +2156,30 @@ function partialRow(
   next: TableFragmentCursor;
   complete: boolean;
 }> {
+  // TableFragmentContext.recoversExhaustedBand, on the fresh band only.
+  // Ordinary splits reserve both edges of the row (§17.4.6). Where the
+  // edges alone fill the band, no fragment can hold content between them,
+  // whatever the height rule (§17.4.80): the leading edge is kept and the
+  // trailing one is clipped with the row (library policy, Word unmeasured).
+  // That changes the row, so it is done only when no cell showed content.
+  const recovers = context.recoversExhaustedBand?.logicalRowIndex === original.logicalRowIndex
+    && context.oversizedCellPolicy !== 'overflow-first-unit'
+    && freshAvailableHeightPt === context.freshPageHeightPt
+    ? context.recoversExhaustedBand : undefined;
+  const recovery = recovers ? standaloneRowInsetsPt(source, original) : undefined;
+  const clipTrailingEdge = recovers !== undefined && recovery !== undefined && recovers.wholeRow
+    && context.clipsOverBandTrack === true
+    && !canGainPageSpace && recovery.bothPt >= freshAvailableHeightPt;
+  const row = recovers && recovery ? reclaimCellMargins(
+    original, freshAvailableHeightPt - (clipTrailingEdge ? recovery.leadingPt : recovery.bothPt), recovers.cells,
+  ) : original;
+  if (row !== original && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   const cellCursors = row.cells.map((_, index) => cursor.cells[index] ?? emptyCellCursor());
   // Library cut model: each fragment is materialized as its own grid in which
   // every cell keeps both §17.4.68 margins, a projected segment-opening owner
   // (table.ts projectedMergeRole) included, so each fragment reserves them.
   // Splitting one cell's margins across fragments is not modeled.
-  const verticalInsetsPt = Math.max(0, ...row.cells.map((cell) => (
+  const verticalInsetsPt = Math.max(0, ...original.cells.map((cell) => (
     cell.margins.topPt + cell.margins.bottomPt
   )));
   // Standalone reservation for the established path (also the malformed-grid
@@ -2128,32 +2206,36 @@ function partialRow(
   // band, rather than charging two standalone boxes. The fresh-page probe
   // keeps only the leading headers that will repeat there. This reuses the
   // established geometry; it does not infer another Office page-cut rule.
-  const emptyFragmentRow: TableRowLayoutInput | undefined = prefixGeometry && {
+  // A row clipping its trailing edge reserves the leading one only, which
+  // even the empty prefix would not (it charges the trailing spacing).
+  const emptyFragmentRow: TableRowLayoutInput | undefined = !clipTrailingEdge && prefixGeometry ? {
     ...fragmentRow,
-    cells: fragmentRow.cells.map((cell) => ({ ...cell, blocks: [] })),
-  };
+    // The authored margins: the prefix reserves what it did before.
+    cells: original.cells.map((cell) => ({ ...cell, blocks: [] })),
+  } : undefined;
+  const edgesPt = clipTrailingEdge ? recovery.leadingPt : spacingInsetsPt + boundaryInsetsPt;
   const prefix = emptyFragmentRow && prefixGeometry?.current(emptyFragmentRow);
   const freshPrefix = emptyFragmentRow && prefixGeometry?.fresh(emptyFragmentRow);
-  const availableContentHeightPt = Math.max(
-    0,
-    prefix
-      ? context.availableHeightPt
-        - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
-      : availableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt,
-  );
-  const freshAvailableContentHeightPt = Math.max(
-    0,
-    freshPrefix
-      ? context.freshPageHeightPt
-        - (freshPrefix.flowBounds.yPt + freshPrefix.heightPt - context.placement.cursor.yPt)
-      : freshAvailableHeightPt - verticalInsetsPt - spacingInsetsPt - boundaryInsetsPt,
-  );
+  // The row reserves its largest authored pair of cell margins. A cell
+  // that gave its own up (reclaimCellMargins) has that space for its
+  // content (`reclaimedPt`); the other cells are selected as before.
+  const contentBandPt = (reclaimedPt = 0) => Math.max(0, reclaimedPt + (prefix
+    ? context.availableHeightPt
+      - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
+    : availableHeightPt - verticalInsetsPt - edgesPt));
+  const freshContentBandPt = (reclaimedPt = 0) => Math.max(0, reclaimedPt + (freshPrefix
+    ? context.freshPageHeightPt
+      - (freshPrefix.flowBounds.yPt + freshPrefix.heightPt - context.placement.cursor.yPt)
+    : freshAvailableHeightPt - verticalInsetsPt - edgesPt));
+  const availableContentHeightPt = contentBandPt();
+  const freshAvailableContentHeightPt = freshContentBandPt();
+  const reclaimedPt = (index: number) => row.cells[index] === original.cells[index] ? 0 : verticalInsetsPt;
   const selectCells = (recoveryContainmentLimitPt?: number) => row.cells.map((cell, index) => selectCell(
     source,
     cell,
     cellCursors[index]!,
-    availableContentHeightPt,
-    freshAvailableContentHeightPt,
+    contentBandPt(reclaimedPt(index)),
+    freshContentBandPt(reclaimedPt(index)),
     canGainPageSpace,
     context,
     nestedTakes,
@@ -2201,9 +2283,9 @@ function partialRow(
   // (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP), as a cell unit taller than the
   // band is. Kept whole, it would charge more than any band and admission
   // could never place it (#2495).
-  const overBandTrack = context.clipsOverBandTrack === true
+  const overBandTrack = clipTrailingEdge || (context.clipsOverBandTrack === true
     && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
-    && context.oversizedCellPolicy !== 'overflow-first-unit';
+    && context.oversizedCellPolicy !== 'overflow-first-unit');
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   // A fragment clipped at the band end must place each admitted unit where
   // admission charged it, or a line admitted inside the band would be
@@ -2234,7 +2316,7 @@ function partialRow(
     // (a centered or bottom-aligned sibling, the following blocks) past the
     // band admission placed it in. The row keeps its own id and authored
     // height either way; it occurs once.
-    const wholeSource = !recoversBlockedUnits && !overBandTrack
+    const wholeSource = row === original && !recoversBlockedUnits && !overBandTrack
       && selectedCells.every((cell) => cell.wholeSource);
     return {
       selected: {
@@ -2292,8 +2374,8 @@ function partialRow(
       ownership: 'source',
       ranges: selectedCells.map((cell) => cell.range),
       // A recovered unit can still exceed the band; keep it inside the band.
-      ...(recoversBlockedUnits ? { clipAtPageEnd: true } : {}),
-      ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
+      ...(recoversBlockedUnits || clipTrailingEdge ? { clipAtPageEnd: true } : {}),
+      ...(!recoversBlockedUnits && (clipTrailingEdge || selectedCells.some((cell) => cell.clipsAuthoredTrack))
         ? { clipsAuthoredTrack: true as const } : {}),
     },
     next: Object.freeze({
@@ -2594,6 +2676,379 @@ const TABLE_CONVERGENCE_PASS_LIMIT = 16;
  * inside its parent's passes.
  */
 export function takeTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  const result = takeSettledTableFragment(source, cursor, context);
+  // #2505, library policy: a cell of the row that starts the fragment has
+  // content and the clips show none of it, at any nesting depth
+  // (hiddenCellsOfFirstSourceRow): it would be consumed without being
+  // painted. The fragment is taken once more with those cells giving up
+  // the margins that exhaust the band
+  // (TableFragmentContext.recoversExhaustedBand), and that answer stands
+  // only if it shows ink of each such cell inside every clip, on both axes
+  // (showsRecoveredCells), and, where something else in the fragment
+  // already showed content, changes nothing else: every other cell, every
+  // row, the extent of the fragment and where the table continues are the
+  // same. Every other fragment is left as it was; so is a cell that shows
+  // anything a block of it paints: a fill or a border without text, a
+  // nested header row or one nested cell included. Nor may the answer
+  // move or remove what the fragment itself shows inside the band, the
+  // fills of its cells and its borders, read as widely as the painter may
+  // paint them (shownOwnPaint); and where a fill or an
+  // upright rule is shown there, which paints the extent of its row on
+  // this page and the next ones, the rows keep their geometry as well: a
+  // row is recovered inside the geometry its shown paint has, or not at
+  // all.
+  // A band without height shows nothing however it is retaken, and a
+  // nested table on one is retaken whenever the table around it is: it is
+  // left before its fragment is read, so that nesting does not multiply
+  // the retries.
+  if (context.emptyBodyBand === true || result.fragment === null || context.availableHeightPt <= EPSILON_PT
+    || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return result;
+  const recovery = hiddenCellsOfFirstSourceRow(result.fragment);
+  if (!recovery) return result;
+  const recovered = takeSettledTableFragment(source, cursor, Object.freeze({
+    ...context, recoversExhaustedBand: recovery,
+  }));
+  if (recovered.fragment === null || !showsRecoveredCells(recovered.fragment, recovery)) return result;
+  const shown = shownOwnPaint(result.fragment, context.availableHeightPt);
+  const kept = new Set(shownOwnPaint(recovered.fragment, context.availableHeightPt).paint);
+  return shown.paint.every((paint) => kept.has(paint))
+    && ((recovery.wholeRow && !shown.spansRows)
+      || recoversOnlyCells(result.fragment, result, recovered.fragment, recovered, recovery))
+    ? recovered : result;
+}
+
+type PaintVisibility = 'visible' | 'hidden' | 'none';
+type FragmentCell = TableLayout['rows'][number]['cells'][number];
+
+/** Whether a table has an inked line (lineHasInk) at any nesting depth, in
+ * any row and cell, header rows and their repeats included. */
+function tableHasInk(table: TableLayout): boolean {
+  return table.rows.some((row) => row.cells.some((cell) => cell.blocks.some((block) => (
+    block.layout.kind === 'table' ? tableHasInk(block.layout) : block.layout.lines.some(lineHasInk)))));
+}
+
+/** How far past its stored box the painter may paint a rule, for deciding
+ * what is shown: canvas-border.ts snaps rules to device pixels, widens a
+ * hairline to one, and floors every rail and gap of a compound, double or
+ * wavy rule at one, so the painted rule can start above the stored one. A
+ * device pixel is taken as at most one point (a scale of one pixel per
+ * point or finer at any pixel ratio; layout cannot know a coarser zoom):
+ * one for the snap and the hairline of a plain rule, three for a rule of
+ * up to five floored bands (half of them, and the snap). Generous on
+ * purpose: a rule wrongly read as shown only keeps the fragment as it
+ * was. */
+function rulePaintOutsetPt(style: BorderSegment['style']): number {
+  return style === 'solid' || style === 'dotted' || style === 'dashed' ? 1 : 3;
+}
+
+/** The largest rulePaintOutsetPt of the rules a block paints, at any
+ * nesting depth: table borders and compound frames, paragraph borders. */
+function blockRuleOutsetPt(layout: ParagraphLayout | TableLayout): number {
+  let outsetPt = Math.max(0, ...layout.borders.map((segment) => rulePaintOutsetPt(segment.style)));
+  if (layout.kind !== 'table') return outsetPt;
+  if ((layout.compoundBorderFrames ?? []).length > 0) outsetPt = 3;
+  for (const row of layout.rows) {
+    for (const cell of row.cells) {
+      for (const block of cell.blocks) outsetPt = Math.max(outsetPt, blockRuleOutsetPt(block.layout));
+    }
+  }
+  return outsetPt;
+}
+
+/** Whether the clips around a cell show anything its blocks paint. The
+ * test is the box of every block, inked or not (a paragraph's flow and
+ * ink boxes; a nested table's rows and ink box, cut to the clips of its
+ * content and border passes), widened by what the painter may add to a
+ * rule in it (blockRuleOutsetPt): `visible` when one box reaches into the
+ * clip interval, so whatever canvas-table.ts paints from that block there
+ * (a glyph, a cell fill, a border, an image, a nested header row, one
+ * nested cell) is counted without being told apart, and so is a nested
+ * table that paints nothing; a paragraph is left out only when it holds
+ * nothing to paint (no line placement or bar tab rule, fill, border, line
+ * number or object), and one with an anchored object, like a nested table
+ * that places floating tables, counts wherever its boxes are. Otherwise
+ * `hidden` when a block holds an inked line (lineHasInk), `none` when
+ * none does. Only the vertical axis is read: a
+ * box beside the clip counts as reaching it. Each box is read in the frame
+ * its block is painted in (cellBlockFrame), under the transform of a
+ * rotated cell (§17.4.72) too. `dyPt` places the table's coordinates in those
+ * of the clip interval, as canvas-table.ts paints it. Without `pageClips`
+ * only the authored clip of an exact-height cell (§17.4.80) is applied,
+ * not the clip of a table fragment at a band end. The fill and borders of
+ * the cell itself are not its content and are not read. */
+function cellPaintVisibility(
+  cell: FragmentCell,
+  dyPt: number,
+  clipStartPt: number,
+  clipEndPt: number,
+  pageClips: boolean,
+): PaintVisibility {
+  if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return 'none';
+  // What the box and every clip have in common, not each clip by itself:
+  // clips that do not meet show nothing, and neither does a box that a
+  // clip has cut to nothing.
+  const shows = (box: ClipEdges) => (
+    Math.max(dyPt + box.topPt, clipStartPt) + EPSILON_PT < Math.min(dyPt + box.bottomPt, clipEndPt));
+  const inked = cell.blocks.some(({ layout }) => (
+    layout.kind === 'table' ? tableHasInk(layout) : layout.lines.some(lineHasInk)));
+  // An exact-height cell clips its own content, and a rotated cell always
+  // does (canvas-table.ts).
+  const own = cell.clipBounds ?? (cell.verticalText ? cell.flowBounds : undefined);
+  if (own !== undefined) {
+    clipStartPt = Math.max(clipStartPt, dyPt + own.yPt);
+    clipEndPt = Math.min(clipEndPt, dyPt + own.yPt + own.heightPt);
+  }
+  for (const block of cell.blocks) {
+    const { layout } = block;
+    let box: LayoutRect;
+    if (layout.kind === 'table') {
+      if ((layout.resolvedFloatingTables ?? layout.floatingTables ?? []).length > 0) return 'visible';
+      // Its rows too, not only its boxes, which a band-end clip has cut.
+      box = outsetRect(
+        unionLayoutRects([layout.inkBounds, layout.flowBounds, ...layout.rows.map((row) => row.flowBounds)])
+          ?? layout.inkBounds,
+        blockRuleOutsetPt(layout),
+      );
+      const content = layout.clipBounds;
+      if (pageClips && content !== undefined) {
+        const clips = edgesOf(unionLayoutRects([content, layout.borderClipBounds ?? content]) ?? content);
+        const cut = cutClip(edgesOf(box), clips);
+        box = { xPt: cut.leftPt, yPt: cut.topPt, widthPt: cut.rightPt - cut.leftPt, heightPt: cut.bottomPt - cut.topPt };
+      }
+    } else {
+      // What canvas-text.ts paintParagraphContents paints from; an anchored
+      // object is placed apart from the boxes of its paragraph.
+      if (layout.drawings.length > 0 || layout.textBoxes.length > 0) return 'visible';
+      if (layout.shading === undefined && layout.borders.length === 0 && (layout.lineNumbers ?? []).length === 0
+        && layout.lines.every((line) => line.placements.length === 0 && (line.barTabRules ?? []).length === 0)) {
+        continue;
+      }
+      box = outsetRect(unionLayoutRects([layout.flowBounds, layout.inkBounds]) ?? layout.flowBounds, blockRuleOutsetPt(layout));
+    }
+    if (box.widthPt < 0 || box.heightPt < 0) continue;
+    if (shows(mapClip(cellBlockFrame(cell, block), box))) return 'visible';
+  }
+  return inked ? 'hidden' : 'none';
+}
+
+/** A rectangle as its edges, in the coordinates of a fragment. */
+type ClipEdges = Readonly<{ leftPt: number; topPt: number; rightPt: number; bottomPt: number }>;
+
+function outsetRect(rect: LayoutRect, outsetPt: number): LayoutRect {
+  return outsetPt === 0 ? rect : {
+    xPt: rect.xPt - outsetPt, yPt: rect.yPt - outsetPt,
+    widthPt: rect.widthPt + 2 * outsetPt, heightPt: rect.heightPt + 2 * outsetPt,
+  };
+}
+
+function edgesOf(rect: LayoutRect): ClipEdges {
+  return { leftPt: rect.xPt, topPt: rect.yPt, rightPt: rect.xPt + rect.widthPt, bottomPt: rect.yPt + rect.heightPt };
+}
+
+/** The box around `rect` under `frame`. Cell frames are translations and
+ * exact quarter turns (§17.4.72), under which a rectangle stays one. */
+function mapClip(frame: Matrix2DData, rect: LayoutRect): ClipEdges {
+  const from = mapAffinePoint(frame, { xPt: rect.xPt, yPt: rect.yPt });
+  const to = mapAffinePoint(frame, { xPt: rect.xPt + rect.widthPt, yPt: rect.yPt + rect.heightPt });
+  return {
+    leftPt: Math.min(from.xPt, to.xPt), topPt: Math.min(from.yPt, to.yPt),
+    rightPt: Math.max(from.xPt, to.xPt), bottomPt: Math.max(from.yPt, to.yPt),
+  };
+}
+
+function cutClip(clip: ClipEdges, by: ClipEdges | undefined): ClipEdges {
+  return by === undefined ? clip : {
+    leftPt: Math.max(clip.leftPt, by.leftPt), topPt: Math.max(clip.topPt, by.topPt),
+    rightPt: Math.min(clip.rightPt, by.rightPt), bottomPt: Math.min(clip.bottomPt, by.bottomPt),
+  };
+}
+
+/** The frame canvas-table.ts paintTableContents paints a block of a cell
+ * in, from the block's coordinates to those of the cell's table: a
+ * paragraph at the cell content origin, a nested table keeping its own
+ * offset there, and in a rotated cell (§17.4.72: tbRl, btLr and the
+ * upright vertical flows alike) both in the cell's local frame under its
+ * transform. Every reading of what a cell shows goes through it. */
+function cellBlockFrame(cell: FragmentCell, block: FragmentCell['blocks'][number]): Matrix2DData {
+  const { layout, offsetPt } = block;
+  if (cell.verticalText) {
+    return composeAffine(cell.verticalText.transform, translationAffine(
+      cell.contentBounds.xPt - layout.flowBounds.xPt, offsetPt - layout.flowBounds.yPt,
+    ));
+  }
+  return layout.kind === 'table'
+    ? translationAffine(cell.contentBounds.xPt, cell.flowBounds.yPt + offsetPt)
+    : translationAffine(
+      cell.contentBounds.xPt - layout.flowBounds.xPt, cell.flowBounds.yPt + offsetPt - layout.flowBounds.yPt,
+    );
+}
+
+/** Whether some inked placement (lineHasInk) of a table, at any nesting
+ * depth, lies inside every clip around it on both axes: the font box of a
+ * text placement, so that the leading of a taller line is not read as ink
+ * (the box of the placement where no font box is retained), and the own
+ * box of an inline object, each mapped through the frames of the cells
+ * around it (cellBlockFrame), a rotated cell's transform included. The
+ * clips are those canvas-table.ts paints under: each table fragment, each
+ * exact-height cell (§17.4.80) and each rotated cell, the content clip of
+ * each upright cell around its paragraphs (WORD_CELL_CONTENT_CLIP) and a
+ * paragraph's own. The stricter reading of cellPaintVisibility, for what
+ * a recovery must achieve: a block reaching into the clip without ink in
+ * it shows no content, and neither does ink that an indent, an offset or
+ * a rotation leaves beside the clip. The clips are intersected on the way
+ * down and the box is cut by the result, so two clips that each overlap
+ * the box and do not meet show nothing. `frame` places the table's
+ * coordinates in those of `clip`. */
+function tableShowsInk(table: TableLayout, frame: Matrix2DData, clip: ClipEdges): boolean {
+  const inside = cutClip(clip, table.clipBounds && mapClip(frame, table.clipBounds));
+  return table.rows.some((row) => row.cells.some((cell) => cellShowsInk(cell, frame, inside)));
+}
+
+function cellShowsInk(cell: FragmentCell, frame: Matrix2DData, clip: ClipEdges): boolean {
+  if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return false;
+  const own = cell.clipBounds ?? (cell.verticalText ? cell.flowBounds : undefined);
+  const inside = cutClip(clip, own && mapClip(frame, own));
+  const content = cell.verticalText || cell.contentClipBounds === undefined
+    ? inside : cutClip(inside, mapClip(frame, cell.contentClipBounds));
+  return cell.blocks.some((block) => {
+    const { layout } = block;
+    const local = composeAffine(frame, cellBlockFrame(cell, block));
+    if (layout.kind === 'table') return tableShowsInk(layout, local, inside);
+    const paragraph = cutClip(content, layout.clipBounds && mapClip(local, layout.clipBounds));
+    return layout.lines.some((line) => line.placements.some((placement) => {
+      if (placement.kind === 'text' ? placement.text.trim().length === 0 : placement.kind === 'tab') return false;
+      // The font box of a text placement, which leaves out the leading of
+      // its line; the own box of every other placement.
+      const box = mapClip(
+        local, (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds ?? line.bounds,
+      );
+      // The box cut by the intersection of every clip on the way down,
+      // which is empty where two of them do not meet.
+      const shown = cutClip(box, paragraph);
+      return shown.leftPt + EPSILON_PT < shown.rightPt && shown.topPt + EPSILON_PT < shown.bottomPt;
+    }));
+  });
+}
+
+/** Whether a recovered fragment shows ink of every cell it was taken to
+ * recover. */
+function showsRecoveredCells(fragment: TableFragmentLayout, recovery: ExhaustedBandRecovery): boolean {
+  const row = fragment.rows.find((candidate) => candidate.ownership === 'source');
+  if (!row || row.logicalRowIndex !== recovery.logicalRowIndex) return false;
+  const clip = fragment.clipBounds ? edgesOf(fragment.clipBounds) : {
+    leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
+    rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
+  };
+  const frame = translationAffine(0, 0);
+  return [...recovery.cells].every((index) => {
+    const cell = row.cells[index];
+    return cell !== undefined && cellShowsInk(cell, frame, clip);
+  });
+}
+
+/** The cells of a fragment's first source row whose content a page clip
+ * hides whole: the clips show nothing of it (cellPaintVisibility), and
+ * the authored clips alone would show some, so a cell that its own exact
+ * height hides is not one. `wholeRow`: no cell of any row of the fragment
+ * shows content. Absent when there is no such cell. */
+function hiddenCellsOfFirstSourceRow(fragment: TableFragmentLayout): ExhaustedBandRecovery | undefined {
+  const first = fragment.rows.find((candidate) => candidate.ownership === 'source');
+  if (!first) return undefined;
+  const clip = fragment.clipBounds;
+  const startPt = clip?.yPt ?? Number.NEGATIVE_INFINITY;
+  const endPt = clip ? clip.yPt + clip.heightPt : Number.POSITIVE_INFINITY;
+  const shown = (cell: FragmentCell) => (
+    cellPaintVisibility(cell, 0, startPt, endPt, true));
+  const cells = new Set<number>();
+  first.cells.forEach((cell, index) => {
+    if (shown(cell) === 'hidden' && cellPaintVisibility(
+      cell, 0, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, false,
+    ) === 'visible') cells.add(index);
+  });
+  if (cells.size === 0) return undefined;
+  const wholeRow = !fragment.rows.some((row) => row.cells.some((cell) => shown(cell) === 'visible'));
+  return { logicalRowIndex: first.logicalRowIndex, cells, wholeRow };
+}
+
+/** What a fragment itself paints inside its clips and its band, as
+ * canvas-table.ts paints it: the fill of each cell under the content
+ * clip, and each border segment and compound border frame, widened by
+ * what the painter may add to it (rulePaintOutsetPt), under the border
+ * clip, cut to what the clip and the band of `bandPt` from the
+ * fragment start show. Paint they hide whole is left out, so two
+ * fragments that differ only there read the same; so is paint past the
+ * band end, which the recovery clips with the trailing edge of its row.
+ * One entry per shown paint: a recovery must keep every entry of the
+ * fragment it replaces.
+ * `spansRows`: some shown paint follows the extent of its row, a cell fill
+ * or a rule that is not horizontal, so that the height of the row is part
+ * of what is painted, here and where the row continues. */
+function shownOwnPaint(
+  fragment: TableFragmentLayout,
+  bandPt: number,
+): Readonly<{ paint: readonly string[]; spansRows: boolean }> {
+  const everything: ClipEdges = {
+    leftPt: Number.NEGATIVE_INFINITY, topPt: Number.NEGATIVE_INFINITY,
+    rightPt: Number.POSITIVE_INFINITY, bottomPt: Number.POSITIVE_INFINITY,
+  };
+  const band = { ...everything, bottomPt: fragment.flowBounds.yPt + bandPt };
+  const content = cutClip(band, fragment.clipBounds && edgesOf(fragment.clipBounds));
+  const borderClip = fragment.borderClipBounds ?? fragment.clipBounds;
+  const border = cutClip(band, borderClip && edgesOf(borderClip));
+  const shown: string[] = [];
+  let spansRows = false;
+  const add = (paint: unknown, box: ClipEdges, clip: ClipEdges, spans: boolean) => {
+    const cut = cutClip(box, clip);
+    if (cut.leftPt + EPSILON_PT < cut.rightPt && cut.topPt + EPSILON_PT < cut.bottomPt) {
+      spansRows ||= spans;
+      // Named by its box inside the band, not by the clips of this
+      // fragment, which a recovery sets anew.
+      shown.push(JSON.stringify([paint, ...[
+        box.leftPt, box.topPt, box.rightPt, Math.min(box.bottomPt, band.bottomPt),
+      ].map((edge) => Math.round(edge * 1e6))]));
+    }
+  };
+  for (const row of fragment.rows) {
+    for (const cell of row.cells) {
+      if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
+      if (cell.background) add(cell.background, edgesOf(cell.flowBounds), content, true);
+    }
+  }
+  for (const segment of fragment.borders) {
+    const half = segment.widthPt / 2 + rulePaintOutsetPt(segment.style);
+    add([segment.color, segment.widthPt, segment.style, segment.authoredStyle], {
+      leftPt: Math.min(segment.from.xPt, segment.to.xPt) - half, topPt: Math.min(segment.from.yPt, segment.to.yPt) - half,
+      rightPt: Math.max(segment.from.xPt, segment.to.xPt) + half, bottomPt: Math.max(segment.from.yPt, segment.to.yPt) + half,
+    }, border, Math.abs(segment.from.yPt - segment.to.yPt) > EPSILON_PT);
+  }
+  for (const frame of fragment.compoundBorderFrames ?? []) add(frame.border, edgesOf(outsetRect(frame.bounds, 3)), border, true);
+  return { paint: shown, spansRows };
+}
+
+/** Whether a recovered fragment differs from the one it replaces in the
+ * recovered cells alone. */
+function recoversOnlyCells(
+  fragment: TableFragmentLayout,
+  result: TableFragmentResult,
+  recoveredFragment: TableFragmentLayout,
+  recovered: TableFragmentResult,
+  recovery: ExhaustedBandRecovery,
+): boolean {
+  const outline = (taken: TableFragmentResult, layout: TableFragmentLayout) => JSON.stringify([
+    taken.nextCursor, taken.requiresFreshPage, layout.advancePt, layout.flowBounds, layout.clipBounds ?? null,
+    layout.unpaintedOverflowPt ?? null,
+    layout.rows.map((row) => [row.flowBounds, row.heightPt, row.cells.map((cell, index) => (
+      row.ownership === 'source' && row.logicalRowIndex === recovery.logicalRowIndex && recovery.cells.has(index)
+        ? [cell.flowBounds] : cell))]),
+  ]);
+  return outline(result, fragment) === outline(recovered, recoveredFragment);
+}
+
+function takeSettledTableFragment(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
@@ -3229,7 +3684,13 @@ function takeTableFragmentPass(
         freshPageHeightPt: context.freshPageHeightPt,
         epsilonPt: EPSILON_PT,
       })) {
-        selected.push(selectedWholeRow(row, 'source', 0, true, preparedRow.resolved));
+        // This path bypasses partialRow: the same margin recovery, below
+        // the leading edge of the row (the trailing one is past the clip).
+        const recovers = context.recoversExhaustedBand;
+        const clipped = recovers?.logicalRowIndex === row.logicalRowIndex && selected.length === 0
+          && context.oversizedCellPolicy !== 'overflow-first-unit'
+          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt, recovers.cells) : row;
+        selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;
         nextCursor = rowIndex + 1 < source.input.rows.length

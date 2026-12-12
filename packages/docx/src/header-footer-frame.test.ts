@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { Canvas } from 'skia-canvas';
+import { paintTableLayout } from './paint/canvas-table.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { PaintNode } from './layout/types.js';
@@ -18,6 +20,21 @@ import type {
 // hAnchor="margin" xAlign="right"` followed by an empty paragraph.
 //
 // Stub metrics: glyph advance = charCount × fontPx, font box = 0.8/0.2 em.
+
+// Table fragments taken, observed as nested-whole-table-work.test.ts observes
+// table work: a passthrough around the table layout engine, which every
+// materialized fragment calls once. Every call still runs the real layout.
+const tableWork = vi.hoisted(() => ({ layouts: 0 }));
+vi.mock('./layout/table.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table.js')>();
+  return {
+    ...actual,
+    layoutTable: (...args: Parameters<typeof actual.layoutTable>) => {
+      tableWork.layouts += 1;
+      return actual.layoutTable(...args);
+    },
+  };
+});
 
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -1501,6 +1518,528 @@ describe('headers and footers taller than the body area before compatibility mod
         m.b * box.xPt + m.d * (box.yPt + box.heightPt) + m.f, m.b * (box.xPt + box.widthPt) + m.d * (box.yPt + box.heightPt) + m.f);
       expect(placed.clipBounds === undefined || topPt < placed.clipBounds.yPt + placed.clipBounds.heightPt).toBe(true);
       expect(pageTexts(pages).join(',')).toContain('rotated');
+    }
+  });
+
+  // #2505: on a band that cell margins, rules or cell spacing exhaust, a
+  // nested table would be consumed under a zero-height clip. Mode 15 keeps
+  // the 4pt band of the narrow stories (no whole-row rule there).
+  it('reclaims a margin above a nested row even when the outer row cannot split', () => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const outer = tableOf([{ ...row('', true), cells: [{ ...cell(''), marginTop: 4, content: [tableOf([inner]), paragraph('')] }] }]);
+    const pages = narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(pages)[0]).toBe('x');
+  });
+
+  it.each([false, true])('reserves the top border inside the cell band (cantSplit %s)', (cantSplit) => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const borders = { ...noBorders, top: { style: 'single', width: 1, color: null } };
+    const outerRow = { ...row('', cantSplit), cells: [{ ...cell(''), content: [tableOf([inner]), paragraph('')] }],
+      ...(cantSplit ? { rowHeight: 20, rowHeightRule: 'exact' } : {}) };
+    const outer = { ...tableOf([outerRow]), cellMarginTop: 3, borders };
+    expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, { compatibilityMode: 15 }))[0]).toBe('x');
+  });
+
+  const clippedNestedPages = (cantSplit: boolean, labels: string[], rule = 'exact') => {
+    const exact = { rowHeight: 20, rowHeightRule: 'exact' };
+    const inner = tableOf(labels.map(label => ({ ...row(label), ...exact })));
+    const height = rule === 'auto' ? {} : { rowHeight: 20, rowHeightRule: rule };
+    const outer = { ...row('', cantSplit), ...height, cells: [{ ...cell(''), content: [inner, paragraph('')] }] };
+    const top = { style: 'single', width: 1, color: null };
+    const borders = { ...noBorders, top, bottom: { ...top, width: 3 } };
+    const table = { ...tableOf([outer]), cellMarginTop: 4, borders };
+    return narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+  };
+
+  it.each([false, true])('ignores the bottom rule below the page clip for an exact row (cantSplit %s)', (cantSplit) => {
+    const pages = clippedNestedPages(cantSplit, ['x']);
+    expect(paintedTexts(pages)[0]).toBe('x');
+    const placed = bodyTables(pages)[0]![0]!;
+    const placedCell = placed.rows[0]!.cells[0]!;
+    expect(placedCell.blocks[0]!.offsetPt).toBeCloseTo(1);
+    expect(placedCell.clipBounds?.heightPt).toBeCloseTo(20);
+    expect(placed.clipBounds?.heightPt).toBeCloseTo(4);
+  });
+
+  it.each(['atLeast', 'auto'])('clips the %s row when both borders exhaust the band', (rule) => {
+    const pages = clippedNestedPages(false, ['x'], rule);
+    expect(paintedTexts(pages)).toEqual(['x', 'p']);
+    expect(bodyTables(pages)[0]![0]!.clipBounds?.heightPt).toBeCloseTo(4);
+  });
+
+  it('leaves room for nested content when separated spacing exhausts the band', () => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const outer = { ...row(''), cells: [{ ...cell(''), content: [tableOf([inner]), paragraph('')] }] };
+    const table = { ...tableOf([outer]), cellMarginTop: 4, __tableLayout: {
+      effectiveStyleId: null, ordinaryFlow: true,
+      grid: { authored: false, columns: [], requiredColumnCount: 0 },
+      preferredWidth: null, layout: { kind: 'fixed' }, cellSpacing: { kind: 'dxa', value: '40' },
+    } };
+    const pages = narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(pages)).toEqual(['x', 'p']);
+  });
+
+  it('keeps the trailing border outside the clip as nested rows continue', () => {
+    const pages = clippedNestedPages(false, ['x', 'y']);
+    expect(paintedTexts(pages)).toEqual(['x', 'y', 'p']);
+  });
+
+  // A 4pt margin fills the 4pt band; beside a footnote the nested table
+  // keeps its clip above the note area. A 5pt margin exceeds the band:
+  // before mode 15 the whole-row rule already shows the row, and in mode
+  // 15 the pagination did not converge.
+  it('keeps nested rows visible when the outer margin exhausts the band', () => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    for (const settings of bothModes) {
+      const outer = { ...nested([inner, row('y')]), cellMarginTop: 4 };
+      expect(paintedTexts(narrowPages({ body: [outer, paragraph('p')] }, settings))).toEqual(['x', 'y', 'p']);
+      const noted = { ...nested([{ ...inner, cells: [footnoted()] }]), cellMarginTop: 4 };
+      const pages = narrowPages({ body: [noted, paragraph('p')], footnotes: oneFootnote }, settings);
+      expect(paintedTexts(pages)).toEqual(['r1', 'p']);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+      const placed = bodyTables(pages)[0]![0]!;
+      const block = placed.rows[0]!.cells[0]!.blocks[0]!;
+      const clip = block.layout.clipBounds!;
+      const top = placed.rows[0]!.cells[0]!.flowBounds.yPt + block.offsetPt + clip.yPt;
+      expect(top).toBeCloseTo(76);
+      expect(top + clip.heightPt).toBeLessThanOrEqual(pages[0]!.layers.notes[0]!.flowBounds.yPt);
+    }
+    const over = { ...nested([inner, row('y')]), cellMarginTop: 5 };
+    expect(paintedTexts(narrowPages({ body: [over, paragraph('p')] }))).toEqual(['x,y', 'p']);
+    expect(paintedTexts(narrowPages({ body: [over, paragraph('p')] }, { compatibilityMode: 15 }))).toEqual(['x', 'y', 'p']);
+  });
+
+  // A cell beside the recovered one. The 4pt band (y 76..80), a 20pt exact
+  // row of two cells: a nested 20pt exact row "x" below a 4pt top margin,
+  // and a 2pt "V". Where the renderer before #2505 already showed "V", the
+  // cell that holds it, the rows, the fragments and the page of the
+  // paragraph after the table are its output (merge base 327b7040b; the
+  // snapshot leaves out the recovered cell alone); "x" is recovered where
+  // that leaves them so. Where "V" was lost as well, both are recovered.
+  const besideNested = (cantSplit: boolean, sibling: object) => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const data = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [
+      { ...cell(''), widthPt: 40, marginTop: 4, content: [tableOf([inner]), paragraph('')] },
+      { ...cell(''), widthPt: 40, content: [{ ...paragraph(''), runs: [textRun('V', 2)] }], ...sibling },
+    ] };
+    return narrowPages({ body: [tableOf([data]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const besideRecovered = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.map((node) => node.kind !== 'table'
+    ? [node.kind, node.flowBounds.yPt]
+    : [node.clipBounds?.heightPt ?? null, node.flowBounds.heightPt, ...node.rows.map((placed) => [
+      placed.flowBounds.yPt, placed.flowBounds.heightPt, placed.cells[1]!.flowBounds, placed.cells[1]!.contentBounds,
+      placed.cells[1]!.blocks.map((block) => placed.cells[1]!.flowBounds.yPt + block.offsetPt),
+    ])]));
+  const visibleSiblings = {
+    'no margins': {},
+    'a 1pt top and a 4pt bottom margin': { marginTop: 1, marginBottom: 4 },
+    'a 4pt bottom margin': { marginBottom: 4 },
+    'a 2pt top margin': { marginTop: 2 },
+  } as const;
+  describe.each([false, true])('beside a recovered nested table (cantSplit %s)', (cantSplit) => {
+    it.each(Object.keys(visibleSiblings) as (keyof typeof visibleSiblings)[])('leaves a visible cell with %s as it was', (name) => {
+      const pages = besideNested(cantSplit, visibleSiblings[name]);
+      expect(besideRecovered(pages)).toMatchSnapshot();
+      expect(paintedTexts(pages)[0]).toBe('x,V');
+    });
+    it.each([
+      ['a 4pt top margin', { marginTop: 4 }],
+      ['a 4pt top and a 4pt bottom margin', { marginTop: 4, marginBottom: 4 }],
+      ['a 6pt top margin', { marginTop: 6 }],
+    ] as const)('recovers a cell hidden by %s as well', (_name, sibling) => {
+      expect(paintedTexts(besideNested(cantSplit, sibling))[0]).toBe('x,V');
+    });
+    it('recovers the nested table beside an empty cell with margins', () => {
+      expect(paintedTexts(besideNested(cantSplit, { content: [paragraph('')], marginTop: 4, marginBottom: 4 }))[0]).toBe('x');
+    });
+  });
+
+  // Content inside the nested table itself. The 4pt band (y 76..80), a 20pt
+  // exact outer row of one cell with a top and a 4pt bottom margin, holding
+  // a nested table one or two levels down. A cell is recovered only when
+  // the page clip shows nothing of it at any depth: a nested header row or
+  // one nested cell that the renderer before #2505 already showed keeps
+  // the whole fragment as it was (snapshots of merge base 327b7040b).
+  const tiny = (text: string, over: object = {}) => ({
+    ...cell(''), widthPt: 40, content: [{ ...paragraph(''), runs: [textRun(text, 2)] }], ...over,
+  });
+  const exactRow = (cells: readonly object[], rowHeight = 20) => ({ ...row(''), cells, rowHeight, rowHeightRule: 'exact' });
+  const nestedContents = {
+    'a header row above a row': [{ ...exactRow([{ ...tiny('H'), widthPt: 80 }], 3), isHeader: true }, exactRow([cell('x')])],
+    'a cell beside a cell with a margin': [exactRow([tiny('H'), tiny('X', { marginTop: 2 })])],
+    'one row': [exactRow([cell('x')])],
+    'two cells with 4pt margins': [exactRow([tiny('H', { marginTop: 4 }), tiny('X', { marginTop: 4 })])],
+  } as const;
+  const deepGeometry = (node: PaintNode): unknown => node.kind !== 'table' ? [node.kind, node.flowBounds.yPt] : [
+    node.clipBounds ?? null, node.flowBounds, ...node.rows.map((placed) => [placed.flowBounds, ...placed.cells.map((placedCell) => [
+      placedCell.flowBounds, placedCell.contentBounds, placedCell.clipBounds ?? null,
+      placedCell.blocks.map((block) => [block.offsetPt, deepGeometry(block.layout as PaintNode)]),
+    ])]),
+  ];
+  const insideNested = (name: keyof typeof nestedContents, depth: number, marginTop: number, cantSplit: boolean) => {
+    const inner = tableOf(nestedContents[name]);
+    const held = depth === 1 ? inner : tableOf([exactRow([{ ...cell(''), content: [inner, paragraph('')] }])]);
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop, marginBottom: 4, content: [held, paragraph('')] }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const nestedCases = (Object.keys(nestedContents) as (keyof typeof nestedContents)[]).flatMap((name) => (
+    [1, 2].flatMap((depth) => [2, 4].flatMap((marginTop) => [true, false].map((cantSplit) => [name, depth, marginTop, cantSplit] as const)))));
+  // Unchanged: a cantSplit row whose nested table already showed content
+  // below the 2pt margin, and one whose nested cells are hidden by their
+  // own margins (a cantSplit row keeps its nested tables whole).
+  const nestedUnchanged = (name: string, marginTop: number, cantSplit: boolean) => (
+    cantSplit && (marginTop === 2 || name === 'two cells with 4pt margins'));
+  it.each(nestedCases.filter(([name, , marginTop, cantSplit]) => nestedUnchanged(name, marginTop, cantSplit)))(
+    'leaves a nested table of %s as it was (depth %s, %spt top margin, cantSplit %s)', (name, depth, marginTop, cantSplit) => {
+      const pages = insideNested(name, depth, marginTop, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  // Recovered: nothing of the cell was shown (the renderer before #2505
+  // painted no text, or did not converge for the split header row).
+  const nestedRecovered = {
+    'a header row above a row': [['H,x', '', '', '', 'p'], ['H', 'H,x', 'p']],
+    'a cell beside a cell with a margin': [['H,X', '', '', '', 'p'], ['H,X', 'p']],
+    'one row': [['x', '', '', '', 'p'], ['x', 'p']],
+    'two cells with 4pt margins': [[], ['H,X', 'p']],
+  } as const;
+  // A split header row two levels down does not converge, as before.
+  const nestedThrows = (name: string, depth: number, cantSplit: boolean) => (
+    name === 'a header row above a row' && depth === 2 && !cantSplit);
+  it.each(nestedCases.filter(([name, depth, marginTop, cantSplit]) => (
+    !nestedUnchanged(name, marginTop, cantSplit) && !nestedThrows(name, depth, cantSplit))))(
+    'recovers a nested table of %s (depth %s, %spt top margin, cantSplit %s)', (name, depth, marginTop, cantSplit) => {
+      expect(paintedTexts(insideNested(name, depth, marginTop, cantSplit))).toEqual(nestedRecovered[name][cantSplit ? 0 : 1]);
+    });
+  it.each([2, 4])('still fails to paginate a split nested header row two levels down (%spt top margin)', (marginTop) => {
+    expect(() => insideNested('a header row above a row', 2, marginTop, false)).toThrow('did not converge');
+  });
+
+  // A block that paints without ink (a fill, a border) above a nested
+  // table that the clip hides, in a cell with a 2pt top and a 4pt bottom
+  // margin: the block is shown at y=78..80, so the cell is left as it was,
+  // and the block does not move. The split row recovers "x" only where the
+  // renderer before #2505 leaves the painted block where it was.
+  const rule = { width: 1, color: '000000', style: 'single' };
+  const inklessAbove = {
+    'a nested table of a shaded cell': tableOf([exactRow([{ ...cell(''), background: 'FFFF00' }], 2)]),
+    'a nested table of a bordered cell': {
+      ...(tableOf([exactRow([cell('')], 2)]) as object),
+      borders: { top: rule, bottom: rule, left: rule, right: rule, insideH: null, insideV: null },
+    },
+    'a shaded paragraph': { ...paragraph(''), shading: 'FFFF00' },
+    'a bordered paragraph': { ...paragraph(''), borders: { top: rule, bottom: rule, left: null, right: null, between: null } },
+  } as const;
+  const belowInkless = (name: keyof typeof inklessAbove, cantSplit: boolean) => {
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: 2, marginBottom: 4,
+      content: [inklessAbove[name], tableOf([exactRow([cell('x')])]), paragraph('')],
+    }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  describe.each([true, false])('below a block that paints without ink (cantSplit %s)', (cantSplit) => {
+    it.each(Object.keys(inklessAbove) as (keyof typeof inklessAbove)[])('leaves %s and the row as they were', (name) => {
+      const pages = belowInkless(name, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  });
+
+  // Ink that an indent or a table offset leaves beside the clip is not
+  // shown: a 2pt "x" in a 40pt nested cell below a 4pt top margin. Indented
+  // 50pt it lies past the content clip of its cell, and in a nested table
+  // offset by 100pt past the clip of the 80pt exact-height cell around it;
+  // retaking the fragment would show nothing, so it is left as it was. An
+  // indent of 30pt keeps the glyph inside the clip, and it is recovered.
+  const offsetInk = (indentLeft: number, tblInd: number, cantSplit: boolean, fontSize = 2) => {
+    const inked = { ...paragraph(''), indentLeft, runs: [textRun('x', fontSize)] };
+    const inner = { ...(tableOf([exactRow([{ ...cell(''), widthPt: 40, content: [inked] }])]) as object), colWidths: [40], tblInd };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop: 4, marginBottom: 4, content: [inner, paragraph('')] }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  it.each([[50, 0, true], [50, 0, false], [0, 100, true], [0, 100, false]])(
+    'leaves ink beside the clip as it was (indent %spt, table offset %spt, cantSplit %s)', (indentLeft, tblInd, cantSplit) => {
+      const pages = offsetInk(indentLeft, tblInd, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each([[true, ['x', '', '', '', 'p']], [false, ['x', 'p']]])(
+    'recovers ink that an indent keeps inside the clip (cantSplit %s)', (cantSplit, texts) => {
+      expect(paintedTexts(offsetInk(30, 0, cantSplit))).toEqual(texts);
+    });
+
+  // Clips are intersected, not read one by one: an 8pt "x" in the 40pt
+  // nested table offset towards the right edge of the 80pt exact-height
+  // cell, with or without a negative indent that pulls it back.
+  const straddling = [70, 76, 82, 90].flatMap((tblInd) => [-4, 0].flatMap((indentLeft) => (
+    [true, false].map((cantSplit) => [tblInd, indentLeft, cantSplit] as const))));
+  // Offset 82pt with a -4pt indent, the glyph spans x=78..86 of the cell:
+  // it overlaps the cell clip (to 80) and the nested content clip (from
+  // 82), which do not meet, so nothing of it is painted and the fragment
+  // is left as it was. So is one wholly past the cell clip (82pt without
+  // indent, 90pt). Offset 70pt or 76pt, part of the glyph is inside both
+  // clips and it is recovered.
+  it.each(straddling.filter(([tblInd]) => tblInd >= 80))(
+    'leaves ink between clips that do not meet (table offset %spt, indent %spt, cantSplit %s)', (tblInd, indentLeft, cantSplit) => {
+      const pages = offsetInk(indentLeft, tblInd, cantSplit, 8);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(straddling.filter(([tblInd]) => tblInd < 80))(
+    'recovers ink inside every clip at once (table offset %spt, indent %spt, cantSplit %s)', (tblInd, indentLeft, cantSplit) => {
+      const pages = offsetInk(indentLeft, tblInd, cantSplit, 8);
+      expect(paintedTexts(pages)[0]).toBe('x');
+      expect(pages).toHaveLength(cantSplit ? 5 : 2);
+    });
+
+  // A sibling cell that paints only itself: a cell without content, with a fill, with
+  // borders or with both, beside a cell whose 4pt margins hide a nested 2pt
+  // row of "x". Where that paint is shown in the band, the row is recovered
+  // inside the geometry the paint has, or not at all: the fragments, their
+  // clips and borders, the rows, and the box and fill of every cell are
+  // pinned to the renderer before #2505 (snapshots written on its sources).
+  const ownPaints = {
+    'a fill': { background: 'FFFF00' },
+    borders: { borders: { ...noBorders, top: rule, bottom: rule, left: rule, right: rule } },
+    'a fill and borders': { background: 'FFFF00', borders: { ...noBorders, top: rule, bottom: rule, left: rule, right: rule } },
+  } as const;
+  const besideOwnPaint = (name: keyof typeof ownPaints, cantSplit: boolean, heightRule: string) => {
+    const hidden = { ...cell(''), widthPt: 40, marginTop: 4, marginBottom: 4,
+      content: [{ ...(tableOf([exactRow([tiny('x')], 2)]) as object), colWidths: [40] }, paragraph('')] };
+    const outer = { ...row('', cantSplit), cells: [hidden, { ...cell(''), widthPt: 40, content: [], ...ownPaints[name] }],
+      ...(heightRule === 'auto' ? {} : { rowHeight: 20, rowHeightRule: heightRule }) };
+    return narrowPages({
+      body: [{ ...(tableOf([outer]) as object), colWidths: [40, 40] } as unknown as BodyElement, paragraph('p')],
+    }, { compatibilityMode: 15 });
+  };
+  const ownPaintCases = (Object.keys(ownPaints) as (keyof typeof ownPaints)[]).flatMap((name) => (
+    [true, false].flatMap((cantSplit) => ['auto', 'atLeast', 'exact'].map((heightRule) => [name, cantSplit, heightRule] as const))));
+  const ownPaintOf = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.map((node) => (
+    node.kind !== 'table' ? [node.kind, node.flowBounds.yPt] : [
+      node.flowBounds, node.clipBounds ?? null, node.borderClipBounds ?? null, node.borders,
+      node.rows.map((placed) => [placed.flowBounds, placed.cells.map((placedCell) => [placedCell.flowBounds, placedCell.background ?? null])]),
+    ])));
+  // A split auto row of this shape does not paginate, as before #2505.
+  const ownPaintThrows = (cantSplit: boolean, heightRule: string) => !cantSplit && heightRule === 'auto';
+  it.each(ownPaintCases.filter(([, cantSplit, heightRule]) => !ownPaintThrows(cantSplit, heightRule)))(
+    'keeps a sibling cell of %s as it was (cantSplit %s, %s row)', (name, cantSplit, heightRule) => {
+      const pages = besideOwnPaint(name, cantSplit, heightRule);
+      expect(ownPaintOf(pages)).toMatchSnapshot();
+      // Inside that geometry "x" is shown in the atLeast row. The auto row
+      // would shrink from 10pt to 2pt and the exact row lose 4pt, under the
+      // shown fill or rules, so they are left as they were.
+      expect(paintedTexts(pages)[0]).toBe(heightRule === 'atLeast' ? 'x' : '');
+    });
+  it.each(ownPaintCases.filter(([, cantSplit, heightRule]) => ownPaintThrows(cantSplit, heightRule)))(
+    'still fails to paginate a split auto row beside a cell of %s', (name, cantSplit, heightRule) => {
+      expect(() => besideOwnPaint(name, cantSplit, heightRule)).toThrow('did not converge');
+    });
+
+  // The painter snaps rules to device pixels (canvas-border.ts), so a rule
+  // of a nested table stored just below the band can paint inside it. A
+  // nested 20pt exact row of a 1pt "x" under a blue top rule, in a 20pt
+  // exact row with 1pt top and 3pt bottom rules and a top margin that puts
+  // the nested table half a point above the band end, at it, or half a
+  // point below. What the production painter draws in blue on every page,
+  // at one and two device pixels per point, is compared with the renderer
+  // before #2505 (snapshots written on its sources) wherever that renderer
+  // shows any of the rule in the band of the first page.
+  const ruledNested = (style: string, width: number, marginTop: number, cantSplit: boolean) => {
+    const inner = { ...(tableOf([exactRow([{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('x', 1)] }] }])]) as object),
+      borders: { ...noBorders, top: { style, width, color: '0000FF' } } };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop, marginBottom: 4, content: [inner, paragraph('')] }] };
+    const top = { style: 'single', width: 1, color: null };
+    const table = { ...(tableOf([outer]) as object), borders: { ...noBorders, top, bottom: { ...top, width: 3 } } } as unknown as BodyElement;
+    return narrowPages({ body: [table, paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const bluePixelRows = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => [1, 2].map((dpr) => {
+    const canvas = new Canvas(200 * dpr, 140 * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    for (const node of page.layers.body) {
+      if (node.kind === 'table') {
+        paintTableLayout(node, { ctx: ctx as unknown as CanvasRenderingContext2D, scale: 1, dpr, resources: { paint() {} } } as never);
+      }
+    }
+    const data = ctx.getImageData(50 * dpr, 0, 1, 140 * dpr).data;
+    const rows: number[] = [];
+    for (let index = 0; index < data.length; index += 4) {
+      if (data[index + 2]! > 200 && data[index]! < 80 && data[index + 3]! > 20) rows.push(index / 4 / dpr);
+    }
+    return rows;
+  }));
+  const ruledCases = ['single', 'thick', 'double', 'triple'].flatMap((style) => [1, 2, 3].flatMap((width) => (
+    [2.5, 3, 3.5].flatMap((marginTop) => [true, false].map((cantSplit) => [style, width, marginTop, cantSplit] as const)))));
+  // Recovered: a split row under a 1pt or 2pt rule, of which the renderer
+  // before #2505 shows no pixel in the band at either ratio (its nested
+  // fragment is clipped to nothing). Every other case is left as it was.
+  const ruledRecovered = (width: number, cantSplit: boolean) => !cantSplit && width < 3;
+  it.each(ruledCases.filter(([, width, , cantSplit]) => !ruledRecovered(width, cantSplit)))(
+    'paints a nested %s rule of %spt where it was (%spt top margin, cantSplit %s)', (style, width, marginTop, cantSplit) => {
+      const pages = ruledNested(style, width, marginTop, cantSplit);
+      expect([bluePixelRows(pages), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(ruledCases.filter(([, width, , cantSplit]) => ruledRecovered(width, cantSplit)))(
+    'recovers a split row under a nested %s rule of %spt (%spt top margin, cantSplit %s)', (style, width, marginTop, cantSplit) => {
+      expect(paintedTexts(ruledNested(style, width, marginTop, cantSplit))).toEqual(['x', 'p']);
+    });
+  // The review case: a 2pt triple rule at the band end paints a rail one
+  // pixel above its stored box at one device pixel per point.
+  it('keeps the rail a snapped triple rule paints inside the band', () => {
+    const rows = bluePixelRows(ruledNested('triple', 2, 3, true));
+    expect(rows[0]).toEqual([[79], []]);
+  });
+
+  // Leading is not ink: a glyph on a line taller than its font box, in a
+  // nested table below an outer margin that exhausts the band. Retaking
+  // the fragment brings the line box into the clip; it stands only where
+  // the font box of the glyph (0.8em above and 0.2em below the baseline)
+  // reaches the clip too. Each case is pinned to the renderer before
+  // #2505 where that renderer and this one agree, which the snapshot,
+  // written on its sources, states.
+  const ledPages = (lineSpacing: object | null, fontSize: number, bandMargin: number, cantSplit: boolean) => {
+    const inked = { ...paragraph(''), lineSpacing, runs: [textRun('x', fontSize)] };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: bandMargin, marginBottom: 4,
+      content: [tableOf([exactRow([{ ...cell(''), content: [inked] }])]), paragraph('')],
+    }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const exact20 = { rule: 'exact', value: 20, explicit: true };
+  const ledCases = [exact20, null].flatMap((lineSpacing) => [2, 10].flatMap((fontSize) => (
+    [4, 6].flatMap((bandMargin) => [true, false].map((cantSplit) => (
+      [lineSpacing ? 'exact 20pt' : 'auto', fontSize, bandMargin, cantSplit, lineSpacing] as const))))));
+  // Shown by the retry: a glyph on an auto line, whose font box starts at
+  // the line top. On the exact 20pt line the font box starts 18.4pt (2pt
+  // glyph) or 8pt (10pt glyph) below it, past the 4pt band.
+  const ledShown = (name: string) => name === 'auto';
+  it.each(ledCases.filter(([name]) => !ledShown(name)))(
+    'leaves a glyph that only its leading would reach the clip (%s line, %spt glyph, %spt margin, cantSplit %s)',
+    (_name, fontSize, bandMargin, cantSplit, lineSpacing) => {
+      const pages = ledPages(lineSpacing, fontSize, bandMargin, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(ledCases.filter(([name]) => ledShown(name)))(
+    'recovers a glyph whose font box reaches the clip (%s line, %spt glyph, %spt margin, cantSplit %s)',
+    (_name, fontSize, bandMargin, cantSplit, lineSpacing) => {
+      expect(paintedTexts(ledPages(lineSpacing, fontSize, bandMargin, cantSplit))[0]).toBe('x');
+    });
+
+  // Rotated text (§17.4.72) is read where the cell transform paints it: a
+  // glyph in a rotated cell of a nested 20pt exact row, below a 4pt outer
+  // margin. The paragraph indent runs down the page in tbRl and tbRlV and
+  // up it in btLr, so it decides whether the glyph lands in the 4pt band
+  // once the nested table is retaken at the band start.
+  const turnedPages = (textDirection: string, indentLeft: number, fontSize: number, cantSplit: boolean) => {
+    const inked = { ...paragraph(''), indentLeft, runs: [textRun('x', fontSize)] };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [{
+      ...cell(''), marginTop: 4, marginBottom: 4,
+      content: [tableOf([exactRow([{ ...cell(''), textDirection, content: [inked] }])]), paragraph('')],
+    }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const turnedCases = ['tbRl', 'btLr', 'tbRlV'].flatMap((textDirection) => [0, 10, 17].flatMap((indentLeft) => (
+    [2, 6].flatMap((fontSize) => [true, false].map((cantSplit) => [textDirection, indentLeft, fontSize, cantSplit] as const)))));
+  // Shown by the retry: the glyph at the top of the 20pt cell, which is
+  // the start of a tbRl or tbRlV line (no indent) and, in btLr, 17pt along
+  // a line that starts at the cell bottom. Every other case keeps the
+  // glyph 10pt or more below the band and is left as the renderer before
+  // #2505 placed it (snapshots written on its sources).
+  const turnedShown = (textDirection: string, indentLeft: number) => indentLeft === (textDirection === 'btLr' ? 17 : 0);
+  it.each(turnedCases.filter(([textDirection, indentLeft]) => !turnedShown(textDirection, indentLeft)))(
+    'leaves rotated text that stays outside the clip (%s, %spt indent, %spt glyph, cantSplit %s)',
+    (textDirection, indentLeft, fontSize, cantSplit) => {
+      const pages = turnedPages(textDirection, indentLeft, fontSize, cantSplit);
+      expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+    });
+  it.each(turnedCases.filter(([textDirection, indentLeft]) => turnedShown(textDirection, indentLeft)))(
+    'recovers rotated text that lands in the clip (%s, %spt indent, %spt glyph, cantSplit %s)',
+    (textDirection, indentLeft, fontSize, cantSplit) => {
+      const pages = turnedPages(textDirection, indentLeft, fontSize, cantSplit);
+      expect(paintedTexts(pages)[0]).toBe('x');
+      expect(pages).toHaveLength(cantSplit ? 5 : 2);
+    });
+
+  // A one-row table of "x" inside `depth` splittable one-cell tables, each
+  // of a 20pt exact row with a 4pt top margin. A table on a band without
+  // height is not retaken, so the fragments taken grow with the depth and
+  // at most with its square, not with a power of two: before #2505 the
+  // count at depth 10 was `DEPTH_10_BEFORE` table layouts, and each level
+  // now adds one retry, which takes the levels below it once more.
+  const DEPTH_10_BEFORE = 56;
+  const deepChain = (depth: number) => {
+    let chain = tableOf([exactRow([tiny('x')])]);
+    for (let level = 0; level < depth; level += 1) {
+      chain = tableOf([exactRow([{ ...cell(''), marginTop: 4, content: [chain, paragraph('')] }])]);
+    }
+    tableWork.layouts = 0;
+    const pages = narrowPages({ body: [chain, paragraph('p')] }, { compatibilityMode: 15 });
+    return { texts: paintedTexts(pages), layouts: tableWork.layouts };
+  };
+  it.each([1, 2, 3, 5, 10])('recovers a table nested %s levels deep', (depth) => {
+    expect(deepChain(depth).texts).toEqual(['x', 'p']);
+  });
+  it('bounds the fragments taken for ten nested levels', () => {
+    const [five, ten] = [deepChain(5).layouts, deepChain(10).layouts];
+    expect(ten).toBeLessThanOrEqual(DEPTH_10_BEFORE * 4);
+    // Doubling the depth: at most the square, not the 32 times of 2^5.
+    expect(ten).toBeLessThanOrEqual(five * 4);
+  });
+
+  // A paragraph below a 3pt space before, in a cell with a 2pt top and a
+  // 4pt bottom margin. The cantSplit row is left as it was. The split row
+  // never painted "x" on any page (every fragment held the paragraph
+  // wholly past its clip): it is recovered in the fragment that holds it.
+  const spacedPages = (cantSplit: boolean) => {
+    const spaced = { ...paragraph(''), runs: [textRun('x', 2)], spaceBefore: 3, background: 'FFFF00' };
+    const outer = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact',
+      cells: [{ ...cell(''), marginTop: 2, marginBottom: 4, content: [paragraph(''), spaced] }] };
+    return narrowPages({ body: [tableOf([outer]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  it('leaves a cantSplit row whose paragraph lies below its spacing as it was', () => {
+    const pages = spacedPages(true);
+    expect([pages.map((page) => page.layers.body.map(deepGeometry)), paintedTexts(pages)]).toMatchSnapshot();
+  });
+  it('recovers a paragraph that no fragment of a split row showed', () => {
+    expect(paintedTexts(spacedPages(false)).filter((text) => text.length > 0)).toEqual(['x', 'p']);
+  });
+
+  // Where the renderer before #2505 already showed the content, the fix
+  // changes nothing: repeated header rows, vAlign (§17.4.83), cell margins
+  // and pagination are as they were. Each snapshot is that renderer's
+  // output (merge base 327b7040b) for an input of the review of the fix.
+  const geometry = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.map((node) => node.kind !== 'table'
+    ? [node.kind, node.flowBounds.yPt]
+    : [node.clipBounds?.heightPt ?? null, node.flowBounds.heightPt, ...node.rows.map((placed) => [
+      (placed as { ownership?: string }).ownership, placed.flowBounds.yPt, placed.flowBounds.heightPt,
+      ...placed.cells.map((placedCell) => placedCell.blocks.map((block) => placedCell.flowBounds.yPt + block.offsetPt)),
+    ])]));
+  const unchanged = {
+    'a 76pt header above a line cut only in its spacing': [
+      { ...row('hd', false, true), rowHeight: 76, rowHeightRule: 'exact' },
+      { ...row('', true), cells: [{ ...cell(''), content: [{ ...paragraph('x'), lineSpacing: { value: 25, rule: 'exact', explicit: true } }] }] },
+    ],
+    'a centered line of a 105pt cantSplit row': [
+      { ...row('', true), rowHeight: 105, rowHeightRule: 'exact', cells: [{ ...cell('x'), vAlign: 'center' }] },
+    ],
+    'a bottom-aligned line of a 105pt cantSplit row, cut by 5pt': [
+      { ...row('', true), rowHeight: 105, rowHeightRule: 'exact', cells: [{ ...cell('x'), vAlign: 'bottom' }] },
+    ],
+    'an 80pt header above a 110pt run and a 10pt run on one line': [
+      { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' },
+      { ...row('', true), cells: [{ ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 110), textRun('y')] }] }] },
+    ],
+    'a 120pt cantSplit row with 10pt and 90pt cell margins': [
+      { ...row('', true), rowHeight: 120, rowHeightRule: 'exact', cells: [{ ...cell('x'), marginTop: 10, marginBottom: 90 }] },
+    ],
+    'an 80pt header above four lines of a cantSplit row': [
+      { ...row('hd', false, true), rowHeight: 80, rowHeightRule: 'exact' },
+      { ...row('', true), cells: [{ ...cell(''), content: linesOf('b', 4) }] },
+    ],
+  } as const;
+  it.each(Object.keys(unchanged) as (keyof typeof unchanged)[])('leaves %s as it was', (name) => {
+    for (const settings of bothModes) {
+      const pages = narrowPages({ ...noStories, section, body: [tableOf(unchanged[name]), paragraph('p')] }, settings);
+      expect([geometry(pages), paintedTexts(pages)]).toMatchSnapshot(`${name}, mode ${settings?.compatibilityMode ?? 'none'}`);
     }
   });
 
