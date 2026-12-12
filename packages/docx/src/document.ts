@@ -325,6 +325,29 @@ export function suspendDocxBackgroundLayout(doc: DocxDocument): () => void {
   return suspension ? suspension.suspend() : () => {};
 }
 
+/**
+ * Hold `outgoing`'s background layout for one viewer load (#2544). The hold
+ * ends on whichever comes first: the load's abort (a newer load superseded it,
+ * or the viewer was destroyed) or the returned cleanup, which the viewer calls
+ * when the load settles. Releasing on abort matters: a superseded acquisition
+ * can stay pending (for example on a caller renderer that takes no signal)
+ * after the newest load has failed, and the rollback document must then resume.
+ * The cleanup is idempotent.
+ */
+export function holdOutgoingLayoutUntilAbort(
+  outgoing: DocxDocument | null,
+  signal: AbortSignal,
+): () => void {
+  if (!outgoing || signal.aborted) return () => {};
+  const release = suspendDocxBackgroundLayout(outgoing);
+  const cleanup = () => {
+    signal.removeEventListener('abort', cleanup);
+    release();
+  };
+  signal.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
+
 /** Options for {@link DocxDocument.collectPageRuns}. */
 export type CollectPageRunsOptions = Pick<
   RenderPageOptions,

@@ -20,14 +20,14 @@ const SIZE = [{ widthPt: 100, heightPt: 200 }];
  */
 
 /** A fake engine carrying the real hold, plus a background drain behind it. */
-function engineWithBackgroundLayout() {
+function engineWithBackgroundLayout(totalSteps = Number.POSITIVE_INFINITY) {
   const engine = new FakeDocxEngine(2, SIZE);
   const suspension = new PaginationSuspension();
   (engine as unknown as { _layoutSuspension: PaginationSuspension })._layoutSuspension = suspension;
   const progress = { steps: 0 };
   let stop = false;
   function* background(): Generator<number, void, void> {
-    while (!stop) {
+    while (!stop && progress.steps < totalSteps) {
       progress.steps++;
       yield progress.steps;
     }
@@ -42,6 +42,7 @@ function engineWithBackgroundLayout() {
     engine,
     suspension,
     progress,
+    completed: drain,
     finish: async () => { stop = true; await drain; },
   };
 }
@@ -119,6 +120,35 @@ describe.each(viewers)('%s reload holds the outgoing background layout (#2544)',
     expect(first.engine.destroyed).toBe(true);
     expect(first.suspension.suspended).toBe(false);
     await first.finish();
+    viewer.destroy();
+  });
+
+  it('resumes and completes the outgoing layout when the newest reload fails while a superseded one is still pending', async () => {
+    const viewer = create();
+    const first = engineWithBackgroundLayout(40);
+    // Never settles: an acquisition stuck on work that takes no abort signal.
+    const stuck = new Promise<DocxDocument>(() => {});
+    const latest = controllable();
+    vi.spyOn(DocxDocument, 'load')
+      .mockResolvedValueOnce(first.engine.asDoc())
+      .mockImplementationOnce(() => stuck)
+      .mockImplementationOnce(() => latest.promise);
+    await viewer.load('one.docx');
+
+    void viewer.load('stuck.docx');
+    await settle();
+    expect(first.suspension.suspended).toBe(true);
+    const current = viewer.load('three.docx');
+    await settle();
+    const heldAt = first.progress.steps;
+    expect(heldAt).toBeLessThan(40);
+
+    latest.reject(new Error('boom'));
+    await expect(current).rejects.toThrow('boom');
+    expect(first.suspension.suspended).toBe(false);
+    await first.completed;
+    expect(first.progress.steps).toBe(40);
+    expect(first.engine.destroyed).toBe(false);
     viewer.destroy();
   });
 

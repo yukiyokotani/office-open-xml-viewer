@@ -4,7 +4,7 @@ import {
   DocxDocument,
   docxModelSourcesConfigured,
   docxViewerLoadSignal,
-  suspendDocxBackgroundLayout,
+  holdOutgoingLayoutUntilAbort,
 } from './document';
 import type { DocxViewerLoadControl, LoadOptions } from './document';
 import {
@@ -315,11 +315,13 @@ export class DocxViewer implements ZoomableViewer {
     this._pendingRequestedView = inheritedRequestedView;
     // The outgoing document stays installed until the replacement commits (the
     // rollback above), but its main-mode background pagination must not share
-    // the thread with this load (#2544): hold it until this load settles. A
-    // committed replacement has destroyed it by then; a failed or superseded
-    // one lets it finish its own layout.
-    const outgoing = this._documentOwner.current;
-    const releaseOutgoingLayout = outgoing ? suspendDocxBackgroundLayout(outgoing) : undefined;
+    // the thread with this load (#2544): hold it until this load is aborted
+    // (superseded or destroyed) or settles. A committed replacement has
+    // destroyed it by then; a failed one lets it finish its own layout.
+    const releaseOutgoingLayout = holdOutgoingLayoutUntilAbort(
+      this._documentOwner.current,
+      loadAbort.signal,
+    );
     try {
       const doc = await this._documentOwner.replace(async () => {
         const loaded = await DocxDocument.load(source, {
@@ -413,7 +415,7 @@ export class DocxViewer implements ZoomableViewer {
       if (this._pendingLoadAbort !== loadAbort) return;
       throw err instanceof Error ? err : new Error(String(err));
     } finally {
-      releaseOutgoingLayout?.();
+      releaseOutgoingLayout();
       if (this._pendingLoadAbort === loadAbort) {
         this._pendingLoadAbort = null;
         this._pendingRequestedView = undefined;

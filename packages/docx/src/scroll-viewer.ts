@@ -33,7 +33,7 @@ import {
   DocxDocument,
   docxModelSourcesConfigured,
   docxViewerLoadSignal,
-  suspendDocxBackgroundLayout,
+  holdOutgoingLayoutUntilAbort,
 } from './document';
 import type { DocxViewerLoadControl, LoadOptions } from './document';
 import {
@@ -311,11 +311,14 @@ export class DocxScrollViewer implements ZoomableViewer {
       this._pendingRequestedView = inheritedRequestedView;
       // The outgoing document stays installed until the replacement commits,
       // but its main-mode background pagination must not share the thread
-      // with this load (#2544). finishLoad() releases the hold for every load,
-      // current or superseded: a committed replacement has destroyed the
-      // outgoing document by then, and a failed one lets it finish its layout.
-      const outgoing = this._documentOwner.current;
-      if (outgoing) this._outgoingLayoutHolds.set(loadAbort, suspendDocxBackgroundLayout(outgoing));
+      // with this load (#2544). The hold ends when this load is aborted
+      // (superseded or destroyed) or reaches finishLoad(), whichever is first:
+      // a committed replacement has destroyed the outgoing document by then,
+      // and a failed one lets it finish its layout.
+      this._outgoingLayoutHolds.set(
+        loadAbort,
+        holdOutgoingLayoutUntilAbort(this._documentOwner.current, loadAbort.signal),
+      );
       return loadAbort;
     },
     isCurrentLoad: (loadAbort) => this._pendingLoadAbort === loadAbort,
