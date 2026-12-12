@@ -8,10 +8,13 @@ import { lineEndSpaceCharged } from './atomic-units.js';
 import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
+import type { BreakClear } from '../types';
 import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
+  resolvePreparedClearBreak,
+  type ClearBreakRestart,
   type PreparedFloatWrap,
 } from '../float-layout.js';
 import { LINE_SEARCH_Y_LIMIT_PT, lineGridAfter, lineSearchPitch } from '../layout/float-wrap.js';
@@ -484,7 +487,9 @@ export function performStartLine(operationState: PassOperationState, requirement
     endsAtExclusion: false,
     snapshot: null,
     stopBefore: null,
+    ...(breakerState.clearMovedLine ? { clearMoved: true as const } : {}),
   };
+  breakerState.clearMovedLine = false;
   breakerState.gapTransaction = transaction;
   if (!cursor) openPhysicalLine(operationState);
   placeLineWindow(operationState, transaction, null);
@@ -791,7 +796,7 @@ function placeLineWindow(
   }
   // A window the floats left untouched (same top, whole band) does not make
   // the line float-conditioned; a later fragment of the same line does.
-  if (transaction.cursor || accepted.topY !== transaction.requestTopY
+  if (transaction.cursor || transaction.clearMoved || accepted.topY !== transaction.requestTopY
     || accepted.xOffset !== 0 || accepted.solverWidth !== lineBandWidth) breakerState.lineWrapAffected = true;
   breakerState.currentLineTopY = accepted.topY;
   breakerState.lineXOffset = accepted.xOffset;
@@ -1373,6 +1378,7 @@ export function performFlush(
       inlinePictureTextSingle,
       breakerState.lineLatinGridCountSingle,
     );
+    if (brTerminated && breakerState.breakClear) applyClearBreak(operationState, breakerState.breakClear);
   }
   breakerState.currentLine = [];
   breakerState.admissions = [];
@@ -1388,6 +1394,57 @@ export function performFlush(
   breakerState.lineLabelShiftPx = 0;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
   startLine(lineHeadRequirement(nextStart));
+}
+
+/** ECMA-376 §17.3.3.1 `w:clear`: once the line a clearing text-wrapping
+ * break ends is closed, move the next line's top below the floating objects
+ * the break clears, or continue in the next text region of the same line
+ * (`resolvePreparedClearBreak` holds the rule). Like line windows, it needs
+ * the observed probe bands: the first, unconstrained pass leaves it out. */
+function applyClearBreak(operationState: PassOperationState, clear: BreakClear): void {
+  const { breakerState, wrapCtx, maxWidth, baseRtl, preparedFloatWrap } = operationState;
+  if (!wrapCtx) return;
+  const lineIndex = breakerState.physicalLineIndex;
+  const breakProbe = windowProbeHeight(operationState, lineIndex);
+  const nextProbe = windowProbeHeight(operationState, lineIndex + 1);
+  if (breakProbe === undefined || nextProbe === undefined) return;
+  const line = breakerState.lines.at(-1)!;
+  const regionLeft = wrapCtx.paraX + breakerState.lineXOffset;
+  const query = {
+    clear,
+    breakLineTopYPt: line.topY ?? breakerState.currentLineTopY,
+    breakLineProbeHeightPt: breakProbe,
+    breakRegionLeftPt: regionLeft,
+    breakRegionRightPt: regionLeft + breakerState.lineMaxWidth,
+    firstRegion: breakerState.lines.at(-2)?.physicalLineIndex !== lineIndex,
+    nextTopYPt: breakerState.currentLineTopY,
+    nextProbeHeightPt: nextProbe,
+    paragraphXPt: wrapCtx.paraX,
+    maximumWidthPt: maxWidth,
+  } as const;
+  let restart: ClearBreakRestart;
+  if (wrapCtx.lineWindow) {
+    if (!wrapCtx.clearBreak) return;
+    restart = wrapCtx.clearBreak(query);
+  } else {
+    restart = resolvePreparedClearBreak(preparedFloatWrap ?? prepareFloatWrap(wrapCtx.floats), query, {
+      xLeftPt: wrapCtx.referenceXPt ?? wrapCtx.paraX,
+      xRightPt: (wrapCtx.referenceXPt ?? wrapCtx.paraX) + (wrapCtx.referenceWidthPt ?? maxWidth),
+      readingDirection: wrapCtx.readingDirection ?? (baseRtl ? 'rtl' : 'ltr'),
+    });
+  }
+  if (restart.kind === 'sameLine') {
+    // The next region of the break's line, as after a soft wrap at the
+    // region's end.
+    breakerState.fragmentCursor = {
+      topY: query.breakLineTopYPt,
+      left: regionLeft + (breakerState.isFirst ? Math.min(0, operationState.firstIndent) : 0),
+      right: query.breakRegionRightPt,
+    };
+  } else if (restart.topYPt !== breakerState.currentLineTopY) {
+    breakerState.currentLineTopY = restart.topYPt;
+    breakerState.clearMovedLine = true;
+  }
 }
 
 /** WORD_RUBY_ALIGN_PLACEMENT: only a cell its guide widens leaves the

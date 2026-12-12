@@ -307,25 +307,19 @@ pub(super) fn project(
                         .position(cp)
                         .ok_or_else(|| unsupported("Word line break outside piece table"))?;
                     // MS-DOC 2.6.1 sprmCLbcCRJ makes the break clear floating
-                    // objects (ECMA-376 17.3.3.1 br@clear). The DOCX model's
-                    // line break has no clear, as a DOCX one reads: the line
-                    // still breaks here, without moving below the objects.
-                    if formatting.direct_line_break_clears(
+                    // objects: the DOCX model's ECMA-376 17.3.3.1 br@clear.
+                    let clear = formatting.direct_line_break_clear(
                         style,
                         table_style,
                         fc,
                         piece.prm,
                         &story.prcs,
-                    )? {
-                        crate::rejection::approximated(
-                            "Word line break that clears floating objects shown as a plain line break",
-                            (),
-                        );
-                    }
+                    )?;
                     budget.push(
                         &mut paragraph.runs,
                         DocRun::Break {
                             break_type: BreakType::Line,
+                            clear,
                         },
                     )?
                 }
@@ -352,6 +346,7 @@ pub(super) fn project(
                             } else {
                                 BreakType::Column
                             },
+                            clear: None,
                         },
                     )?
                 }
@@ -654,6 +649,7 @@ pub(super) fn project(
             match paragraph.runs.as_slice() {
                 [DocRun::Break {
                     break_type: BreakType::Page,
+                    ..
                 }] => {
                     let subsumed = paragraph_index + 1 == paragraph_count
                         && ending_kind

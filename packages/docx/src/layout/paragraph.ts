@@ -7204,6 +7204,16 @@ function measurementPlacement(
         observeBand(Math.max(input.yPt, result), 0, result !== input.yPt);
         return result;
       },
+      clearBreak(query) {
+        const result = exclusionOracle.clearBreak!(query);
+        observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, false);
+        if (result.kind === 'sameLine') {
+          observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, true);
+        } else {
+          observeBand(result.topYPt, query.nextProbeHeightPt, result.topYPt !== query.nextTopYPt);
+        }
+        return result;
+      },
     } : exclusionOracle,
   };
 }

@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { layoutLines, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
+import type { BreakClear } from '../types.js';
+import type { FloatRect } from './float-wrap.js';
+
+// ECMA-376 §17.3.3.1 br@clear / §17.18.3 ST_BrClear. A 200-wide paragraph
+// band with 10-high lines; every glyph is 5 wide.
+function context(): CanvasRenderingContext2D {
+  return { measureText: (text: string) => ({ width: text.length * 5,
+    fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 }) } as unknown as CanvasRenderingContext2D;
+}
+function token(text: string): LayoutTextSeg {
+  return { text, fontSize: 10, fontFamily: 'Arial', bold: false, italic: false,
+    underline: false, strikethrough: false, color: null, vertAlign: null, measuredWidth: 0 };
+}
+function br(clear?: BreakClear): LayoutSeg {
+  return { lineBreak: true, fontSize: 10, measuredWidth: 0, ...(clear ? { clear } : {}) };
+}
+function float(left: number, right: number, top = 0, bottom = 60): FloatRect {
+  return { kind: 'shape', mode: 'square', authoredWrap: 'square', imageKey: 'test',
+    imageX: left, imageY: top, imageW: right - left, imageH: bottom - top,
+    xLeft: left, xRight: right, yTop: top, yBottom: bottom, side: 'bothSides',
+    distLeft: 0, distRight: 0, distTop: 0, distBottom: 0, paraId: 0 };
+}
+function lay(segs: LayoutSeg[], floats: FloatRect[], rtl = false) {
+  const wrap: WrapLayoutCtx = { floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 200,
+    readingDirection: rtl ? 'rtl' : 'ltr', pageH: 800, lineBoxH: () => 10 };
+  return layoutLines(context(), segs, 200, 0, 1, [], wrap, {}, 0,
+    undefined, undefined, undefined, undefined, rtl);
+}
+const placed = (lines: ReturnType<typeof lay>) => lines.map((line) => [line.topY, line.xOffset]);
+
+describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
+  it('all restarts on the next line no object interrupts', () => {
+    const lines = lay([token('AAAA'), br('all'), token('BBBB')], [float(0, 40)]);
+    expect(placed(lines)).toEqual([[0, 40], [60, 0]]);
+    expect(lines[1].wrapAffected).toBe(true);
+    // Through every object it meets, not only those of the break's line.
+    expect(placed(lay([token('AAAA'), br('all'), token('BBBB')],
+      [float(0, 40), float(160, 200, 50, 90)]))).toEqual([[0, 40], [90, 0]]);
+  });
+
+  it('an ordinary break, none and a clear whose lines meet no object restart on the next line', () => {
+    for (const clear of [undefined, 'all', 'left', 'right'] as const) {
+      expect(placed(lay([token('AAAA'), br(clear), token('BBBB')], [float(0, 40, 100, 160)])))
+        .toEqual([[0, 0], [10, 0]]);
+    }
+    expect(placed(lay([token('AAAA'), br(), token('BBBB')], [float(0, 40)])))
+      .toEqual([[0, 40], [10, 40]]);
+  });
+
+  it('left and right clear an object on their side of the break, down to the lowest stacked one', () => {
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40), float(0, 30, 60, 100)])))
+      .toEqual([[0, 40], [100, 0]]);
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(160, 200)])))
+      .toEqual([[0, 0], [60, 0]]);
+    // An object only on the other side does not move the text: right clears
+    // nothing beside a left object; left in the first region continues in the
+    // next region of the line (below).
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(0, 40)])))
+      .toEqual([[0, 40], [10, 40]]);
+    // Later lines are judged on the cleared side only: a right object below
+    // does not hold a left clear.
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40), float(160, 200, 0, 120)])))
+      .toEqual([[0, 40], [60, 0]]);
+  });
+
+  it('left in the first region without an object on its left continues in the next region of the line', () => {
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(40, 160)])))
+      .toEqual([[0, 0], [0, 160]]);
+    // No later region on the line: the next line.
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(160, 200)])))
+      .toEqual([[0, 0], [10, 0]]);
+  });
+
+  it('left beyond the first region is the ordinary break; right and all still clear', () => {
+    const segs = (clear: BreakClear) => [token('AAAA '), token('BBBB'), br(clear), token('CCCC')];
+    expect(placed(lay(segs('left'), [float(40, 160)]))).toEqual([[0, 0], [0, 160], [10, 0]]);
+    expect(placed(lay(segs('right'), [float(40, 160)]))).toEqual([[0, 0], [0, 160], [10, 0]]);
+    expect(placed(lay(segs('all'), [float(40, 160)]))).toEqual([[0, 0], [0, 160], [60, 0]]);
+  });
+
+  it('mirrors the start side in a right-to-left paragraph', () => {
+    // right is the start side: an object on the right of the first region.
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(160, 200)], true)))
+      .toEqual([[0, 0], [60, 0]]);
+    // left is the end side: an object on the left of the break.
+    expect(placed(lay([token('AAAA'), br('left'), token('BBBB')], [float(0, 40)], true)))
+      .toEqual([[0, 40], [60, 0]]);
+    // right without an object on the right: the next region, leftwards.
+    expect(placed(lay([token('AAAA'), br('right'), token('BBBB')], [float(40, 160)], true)))
+      .toEqual([[0, 160], [0, 0]]);
+  });
+});

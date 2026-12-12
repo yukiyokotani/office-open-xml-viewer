@@ -5,6 +5,7 @@ import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
 import { containsSeaScript, seaMixedBreakOffsets } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutLine, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg, type LineBoundary, type RubyGroup, type WrapLayoutCtx } from './model.js';
+import type { BreakClear } from '../types';
 import { protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
 import { rebaseSeaBreaks } from './text-runs.js';
 import { resolveFitTextSegments } from './segment-builder.js';
@@ -327,6 +328,9 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
+  /** A clearing break (§17.3.3.1 `w:clear`) moved `requestTopY` below
+   * floating objects: the line is float-conditioned. */
+  clearMoved?: true;
 }
 
 export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx) {
@@ -386,6 +390,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineHasVisibleMetrics: false,
     /** A float narrowed, offset or moved down the current physical line. */
     lineWrapAffected: false,
+    /** §17.3.3.1 `w:clear` of the manual break whose line is being flushed. */
+    breakClear: undefined as BreakClear | undefined,
+    /** A clearing break moved the next line's top below floating objects. */
+    clearMovedLine: false,
     /** Picture-bullet marker metric admitted to the current line (pt, px). */
     lineMarkerHeight: 0,
     lineMarkerAscent: 0,

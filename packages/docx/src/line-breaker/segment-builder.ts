@@ -2821,7 +2821,7 @@ function appendRunsToSegments(
       if (run.breakType === 'line') {
         // Determine font size for the line break height from surrounding text runs
         const fontSize = nearbyFontSize(runIndex);
-        segs.push({ lineBreak: true, fontSize, measuredWidth: 0 });
+        segs.push({ lineBreak: true, fontSize, measuredWidth: 0, ...(run.clear ? { clear: run.clear } : {}) });
       }
       // page/column breaks handled at the document level (splitPages)
     } else if (run.type === 'field') {

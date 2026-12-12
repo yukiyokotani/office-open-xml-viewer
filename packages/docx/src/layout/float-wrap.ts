@@ -1839,3 +1839,131 @@ export function skipPastTopAndBottom(
     y = next;
   }
 }
+
+/** ECMA-376 §17.18.3 ST_BrClear values that move text (`none` is absent). */
+export type BreakClearSide = 'left' | 'right' | 'all';
+
+/** The text-wrapping break (§17.3.3.1) that ended a line, and the line the
+ * text would take next, in the wrap context's linear unit. */
+export interface ClearBreakQuery {
+  readonly clear: BreakClearSide;
+  /** Band of the physical line the break ends. */
+  readonly breakLineTopYPt: number;
+  readonly breakLineProbeHeightPt: number;
+  /** Absolute edges of the text region (line window) holding the break. */
+  readonly breakRegionLeftPt: number;
+  readonly breakRegionRightPt: number;
+  /** The region is the first of its physical line in reading order (the
+   *  leftmost one of a left-to-right paragraph, the rightmost of a
+   *  right-to-left one). */
+  readonly firstRegion: boolean;
+  /** Top and probe height of the line the text would take after an
+   *  ordinary break. */
+  readonly nextTopYPt: number;
+  readonly nextProbeHeightPt: number;
+  /** The paragraph's indented text band. */
+  readonly paragraphXPt: number;
+  readonly maximumWidthPt: number;
+}
+
+/** Where the text after a clearing break restarts: on a later line from
+ * `topYPt` (the ordinary break's top when nothing is cleared), or in the next
+ * text region of the break's own line. */
+export type ClearBreakRestart =
+  | Readonly<{ kind: 'nextLine'; topYPt: number }>
+  | Readonly<{ kind: 'sameLine' }>;
+
+/** The objects whose exclusion meets the line band [topY, topY + probeH) in
+ * the paragraph band, with the intervals each keeps text out of: the
+ * square/tight/through set `lineWindowAtY` composes (topAndBottom objects
+ * never stand beside a line; objects outside the band interrupt none of it). */
+function bandExclusions(
+  prepared: PreparedFloatWrap,
+  topY: number,
+  probeH: number,
+  paraXLeft: number,
+  paraXRight: number,
+  reference: LineFloatReference,
+): Array<Readonly<{ yBottom: number; intervals: readonly ExactAttributedGap[] }>> {
+  const exactTop = unreducedExactFromNumber(topY);
+  const exactBottom = addUnreducedExact(exactTop, unreducedExactFromNumber(probeH));
+  const met: Array<Readonly<{ yBottom: number; intervals: readonly ExactAttributedGap[] }>> = [];
+  for (const float of prepared.floats) {
+    const { rect } = float;
+    if (rect.mode !== 'square' || rect.exemptLineTopPt === topY) continue;
+    if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) continue;
+    const edge = tightEdgeTouch(float, exactTop, exactBottom);
+    if (edge === null && !bandMeetsRectY(rect, exactTop, exactBottom)) continue;
+    const intervals = edge === null
+      ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
+      : floatBlockedIntervals(float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference);
+    if (intervals.length > 0) met.push({ yBottom: rect.yBottom, intervals });
+  }
+  return met;
+}
+
+/**
+ * ECMA-376 §17.3.3.1 `br@clear`, ST_BrClear §17.18.3: where the text after a
+ * text-wrapping break restarts when floating objects interrupt lines.
+ *
+ * - `all`: on the next line that no object interrupts (spans the full width
+ *   of the paragraph band).
+ * - `left` / `right`, named by physical side. On the paragraph's start side
+ *   (`left` left-to-right, `right` right-to-left) the break acts only in the
+ *   first text region of its line: with an object on that side of the break
+ *   the text restarts on the next line without an object on that side;
+ *   without one it advances to the next region of the same line. On the end
+ *   side the text restarts on the next line without an object on that side
+ *   when one stands there beside the break. Every other case, and any break
+ *   whose line no object intersects, is the ordinary break (`none`).
+ *
+ * An object stands on the left of the break when its exclusion starts left
+ * of the break's text region, on the right when it ends right of it; later
+ * lines are judged against the same region edges. The next line is found by
+ * stepping to the lowest bottom of the objects still met on the cleared side,
+ * so the search is bounded by the number of objects. The objects are those of
+ * the break's own page and column: a line that pagination moves on to the
+ * next one starts at its top. [MS-OI29500] §2.1.529
+ * notes that Word follows this only in Web Layout and "behaves unpredictably"
+ * in Print Layout, so the specification, not an Office rendering, is the rule.
+ */
+export function resolvePreparedClearBreak(
+  prepared: PreparedFloatWrap,
+  query: ClearBreakQuery,
+  reference: LineFloatReference,
+): ClearBreakRestart {
+  const ordinary = { kind: 'nextLine', topYPt: query.nextTopYPt } as const;
+  const paraXLeft = query.paragraphXPt;
+  const paraXRight = query.paragraphXPt + query.maximumWidthPt;
+  const regionLeft = unreducedExactFromNumber(query.breakRegionLeftPt);
+  const regionRight = unreducedExactFromNumber(query.breakRegionRightPt);
+  const onClearedSide = (interval: ExactAttributedGap): boolean =>
+    query.clear === 'all'
+    || (query.clear === 'left'
+      ? compareExactRational(interval.l, regionLeft) < 0
+      : compareExactRational(interval.r, regionRight) > 0);
+  if (query.clear !== 'all') {
+    const met = bandExclusions(prepared, query.breakLineTopYPt, query.breakLineProbeHeightPt,
+      paraXLeft, paraXRight, reference);
+    if (met.length === 0) return ordinary;
+    const besideBreak = met.some(({ intervals }) => intervals.some(onClearedSide));
+    const startSide = reference.readingDirection === 'rtl' ? 'right' : 'left';
+    if (query.clear === startSide) {
+      if (!query.firstRegion) return ordinary;
+      if (!besideBreak) return { kind: 'sameLine' };
+    } else if (!besideBreak) {
+      return ordinary;
+    }
+  }
+  let topY = query.nextTopYPt;
+  for (let step = 0; step <= prepared.floats.length; step++) {
+    let bottom = topY;
+    for (const { yBottom, intervals } of bandExclusions(prepared, topY, query.nextProbeHeightPt,
+      paraXLeft, paraXRight, reference)) {
+      if (intervals.some(onClearedSide)) bottom = Math.max(bottom, yBottom);
+    }
+    if (bottom === topY) break;
+    topY = bottom;
+  }
+  return { kind: 'nextLine', topYPt: topY };
+}

@@ -379,7 +379,7 @@ fn render_runs(
                     pieces.push(Piece::Text(f.fallback_text.clone()));
                 }
             }
-            DocRun::Break { break_type } => {
+            DocRun::Break { break_type, .. } => {
                 use crate::BreakType;
                 pieces.push(Piece::Markup(
                     match (context, break_type) {

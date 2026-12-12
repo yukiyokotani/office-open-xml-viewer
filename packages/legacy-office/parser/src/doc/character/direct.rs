@@ -261,14 +261,16 @@ impl Properties {
         })
     }
 
-    /// True when a U+000B line break with these properties must clear floating
-    /// objects (LBCOperand lbrLeft/Right/Both). The DOCX model's line break
-    /// carries no `w:clear`, so the story shows such a break as a plain line
-    /// break and records the approximation.
-    pub(in crate::doc) fn direct_line_break_clears(&self) -> bool {
-        self.direct_only
-            .line_break
-            .is_some_and(|value| value & 3 != 0)
+    /// The ECMA-376 17.3.3.1 `w:clear` of a U+000B line break with these
+    /// properties: MS-DOC 2.9.129 LBCOperand lbrLeft, lbrRight and lbrBoth
+    /// are ST_BrClear (17.18.3) left, right and all; lbrNone is `None`.
+    pub(in crate::doc) fn direct_line_break_clear(&self) -> Option<docx_model::BreakClear> {
+        match self.direct_only.line_break? & 3 {
+            1 => Some(docx_model::BreakClear::Left),
+            2 => Some(docx_model::BreakClear::Right),
+            3 => Some(docx_model::BreakClear::All),
+            _ => None,
+        }
     }
 
     /// MS-DOC 2.6.1 sprmCFOutline, sprmCFShadow, sprmCFEmboss and
@@ -1737,18 +1739,23 @@ mod tests {
     }
 
     #[test]
-    fn line_break_type_uses_its_two_documented_bits_and_clearing_stays_unsupported() {
+    fn line_break_type_uses_its_two_documented_bits_as_the_clear_side() {
         let base = Properties::default();
         // Word writes 0x7C as w:clear="none"; text characters ignore it.
         let none = applied(&[(0x2879, vec![0x7c])]);
-        assert!(!none.direct_line_break_clears());
+        assert_eq!(none.direct_line_break_clear(), None);
         assert_eq!(public_run(&none), public_run(&base));
-        for value in [1u8, 2, 3, 0x7f] {
+        for (value, clear) in [
+            (1u8, docx_model::BreakClear::Left),
+            (2, docx_model::BreakClear::Right),
+            (3, docx_model::BreakClear::All),
+            (0x7f, docx_model::BreakClear::All),
+        ] {
             let clears = applied(&[(0x2879, vec![value])]);
-            assert!(clears.direct_line_break_clears(), "{value:#x}");
+            assert_eq!(clears.direct_line_break_clear(), Some(clear), "{value:#x}");
         }
         let mut reset = applied(&[(0x2879, vec![3])]);
         reset.reset_to(&base, false);
-        assert!(!reset.direct_line_break_clears());
+        assert_eq!(reset.direct_line_break_clear(), None);
     }
 }

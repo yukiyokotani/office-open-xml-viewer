@@ -808,12 +808,17 @@ export interface NumberingInfo {
   picBulletTransform?: Pick<ImageRun, 'srcRect' | 'rotation' | 'flipH' | 'flipV'>;
 }
 
+/** ECMA-376 §17.18.3 ST_BrClear: where a text-wrapping break (§17.3.3.1)
+ *  restarts on a line a floating object interrupts. Absent is `none`, the
+ *  ordinary break. */
+export type BreakClear = 'left' | 'right' | 'all';
+
 type DocRunContent =
   | { type: 'text' } & DocxTextRun
   | { type: 'anchorHost' } & AnchorHostMetrics
   | { type: 'image' } & ImageRun
   | { type: 'chart' } & ChartRun
-  | { type: 'break'; breakType: 'line' | 'page' | 'column' }
+  | { type: 'break'; breakType: 'line' | 'page' | 'column'; clear?: BreakClear }
   | { type: 'field' } & FieldRun
   | { type: 'shape' } & ShapeRun
   | { type: 'math'; nodes: MathNode[]; display: boolean; fontSize: number; jc?: string }

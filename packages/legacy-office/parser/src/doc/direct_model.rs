@@ -2656,31 +2656,40 @@ mod tests {
     }
 
     #[test]
-    fn a_clearing_line_break_breaks_the_line_as_a_plain_one() {
-        let best_effort = || -> Vec<&'static str> {
-            crate::rejection::take_best_effort()
-                .into_iter()
-                .map(|(_, site)| site)
-                .collect()
-        };
+    fn a_clearing_line_break_carries_its_clear_side() {
+        fn break_clear(value: &serde_json::Value) -> Option<Option<serde_json::Value>> {
+            match value {
+                serde_json::Value::Object(map)
+                    if map.get("type").and_then(|t| t.as_str()) == Some("break") =>
+                {
+                    Some(map.get("clear").cloned())
+                }
+                serde_json::Value::Object(map) => map.values().find_map(break_clear),
+                serde_json::Value::Array(items) => items.iter().find_map(break_clear),
+                _ => None,
+            }
+        }
         let project = |chpx: &[u8]| {
             let bytes = source_with_control_chpx("A\u{b}B\r", 1, chpx);
-            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
-                .map(|result| serde_json::to_value(result.document).unwrap())
+            let document =
+                super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                    .map(|result| serde_json::to_value(result.document).unwrap())
+                    .unwrap();
+            break_clear(&document).expect("the line break is projected")
         };
-        let plain = project(&[]).unwrap();
-        for lbc in [1u8, 2, 3] {
-            best_effort();
-            assert_eq!(project(&[0x79, 0x28, lbc]).unwrap(), plain, "{lbc}");
+        // MS-DOC 2.9.129 LBCOperand -> ECMA-376 17.18.3 ST_BrClear.
+        for (lbc, clear) in [(1u8, "left"), (2, "right"), (3, "all")] {
+            crate::rejection::take_best_effort();
             assert_eq!(
-                best_effort(),
-                ["Word line break that clears floating objects shown as a plain line break"]
+                project(&[0x79, 0x28, lbc]),
+                Some(serde_json::json!(clear)),
+                "{lbc}"
             );
+            assert!(crate::rejection::take_best_effort().is_empty());
         }
         // lbrNone is an ordinary break.
-        best_effort();
-        assert_eq!(project(&[0x79, 0x28, 0]).unwrap(), plain);
-        assert!(best_effort().is_empty());
+        assert_eq!(project(&[0x79, 0x28, 0]), None);
+        assert_eq!(project(&[]), None);
     }
 
     #[test]

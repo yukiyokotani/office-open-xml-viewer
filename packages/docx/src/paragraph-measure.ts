@@ -25,6 +25,7 @@ import {
 } from './line-layout.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
+import type { ClearBreakQuery } from './layout/float-wrap.js';
 import type { NumberingMarkerShapeInput, WritingMode } from './layout/types.js';
 import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
@@ -674,6 +675,8 @@ export function measureParagraph(
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
         lineWindow: (input) => placement.wrap!.lineWindow(input),
+        ...(placement.wrap.clearBreak
+          ? { clearBreak: (query: ClearBreakQuery) => placement.wrap!.clearBreak!(query) } : {}),
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION (mode 15): a snapped automatic
         // single line meets floats with its centred content box; the trailing
         // grid leading below it does not reach a float.
