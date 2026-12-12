@@ -1498,6 +1498,62 @@ it.each([
   }
 });
 
+// Issue #2563: the painted shape and the inline advance of a fitted inline
+// box are the extent of the box laid out for the fit, so they agree with the
+// retained text box whatever the fit measured; a tab whose width changes with
+// the band (here in a right-to-left paragraph) is one such case.
+it.each([false, true].flatMap((bidi) => ['left', 'center', 'right', 'decimal'].map((tab) => [bidi, tab] as const)))(
+  'keeps a fitted inline box, its shape and its advance equal with a tab (bidi %s, %s stop)', (bidi, tab) => {
+    const { ctx } = makeMatrixCtx();
+    const para = (runs: unknown[], extra: object = {}) => ({
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [], runs, ...extra,
+    });
+    const text = 'A\tAB';
+    const settings = { bidi, tabStops: [{ pos: 59, alignment: tab, leader: 'none' }] };
+    for (const complete of [false, true]) {
+      const fit = (boxWidthPt: number, boxHeightPt: number) => {
+        const shape = {
+          ...richTextbox([], null),
+          inline: true, widthPt: boxWidthPt, heightPt: boxHeightPt, textWrap: 'none', textAutofit: 'sp',
+          textInsetL: 8, textInsetR: 15,
+          textBlocks: [{ text, fontSizePt: 10, alignment: 'left',
+            runs: [{ text, fontSizePt: 10, fontFamily: 'NotInMetrics' }], ...settings }],
+          ...(complete ? { textBoxContent: [para([{
+            type: 'text', text, fontSize: 10, fontFamily: 'NotInMetrics',
+            bold: false, italic: false, underline: false, strikethrough: false,
+          }], settings)] } : {}),
+        };
+        const { document } = normalizeInternalDocumentModel({
+          section: { pageWidth: 120, pageHeight: 400, marginTop: 0, marginRight: 0, marginBottom: 0,
+            marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+          body: [para([shape])],
+          headers: { default: null, first: null, even: null },
+          footers: { default: null, first: null, even: null },
+          fontFamilyClasses: {},
+        } as unknown as import('./types.js').DocxDocumentModel);
+        const layout = layoutDocument(document, createLayoutServices(document, { measureContext: ctx }), { currentDateMs: 0 });
+        const host = layout.pages[0].layers.body.find((node) => node.kind === 'paragraph')!;
+        const textBox = host.textBoxes[0]!;
+        const drawing = host.drawings.find((node) => node.textBoxIds?.includes(textBox.id))!;
+        const placed = host.lines.flatMap((line) => line.placements)
+          .find((placement) => placement.kind === 'drawing' && placement.drawingId === drawing.id)!;
+        expect(drawing.flowBounds.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+        expect(drawing.flowBounds.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+        expect(placed.bounds!.widthPt).toBeCloseTo(textBox.flowBounds.widthPt);
+        expect(placed.bounds!.heightPt).toBeCloseTo(textBox.flowBounds.heightPt);
+        return textBox.flowBounds;
+      };
+      const fitted = fit(60, 30);
+      expect(fitted.widthPt).toBeLessThanOrEqual(120 + 1e-6);
+      // Fitting the fitted box again leaves it as it is.
+      const again = fit(fitted.widthPt, fitted.heightPt);
+      expect(again.widthPt).toBeCloseTo(fitted.widthPt);
+      expect(again.heightPt).toBeCloseTo(fitted.heightPt);
+    }
+  },
+);
+
 // Issue #2563: §21.1.2.1.4 spAutoFit — an inline (wp:inline) drawing whose
 // unwrapped text box grows takes the fitted extent before its line is laid
 // out, so the line, the painted shape and the text box agree.

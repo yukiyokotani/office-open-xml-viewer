@@ -6585,6 +6585,10 @@ export function acquireShapeTextBoxLayout(
     inlineBandPt: 0, inlineInsetsPt: 0, lines: [],
     maximumBandPt: Number.POSITIVE_INFINITY, brokenAtMaximum: false,
   });
+  // An inline drawing was fitted before its line was laid out
+  // (fitInlineUnwrappedTextBoxes): its extent is settled, and this box, the
+  // painted shape and the inline advance all take it.
+  if (settledInlineTextBoxes.has(shape)) return acquireShapeTextBoxLayoutIn(shape, rect, options, pass());
   const first = pass();
   const authored = acquireShapeTextBoxLayoutIn(shape, rect, options, first);
   if (!authored || shape.textAutofit !== 'sp') return authored;
@@ -6594,36 +6598,51 @@ export function acquireShapeTextBoxLayout(
   const EPS = 1e-6;
   const inlineExtentPt = vertical ? rect.heightPt : rect.widthPt;
   const maximumGrowthPt = Math.max(0, first.maximumBandPt - first.inlineBandPt);
-  const fitted = (growthPt: number, into: UnwrappedTextBoxPass) => {
+  const grown = (growthPt: number, into: UnwrappedTextBoxPass) => {
     const extentPt = first.inlineBandPt + growthPt + first.inlineInsetsPt;
     return extentPt <= inlineExtentPt + EPS ? authored : acquireShapeTextBoxLayoutIn(shape, vertical
       ? { ...rect, heightPt: extentPt }
       : { ...rect, widthPt: extentPt }, options, into);
   };
-  // How far each line runs past the start and the end of the band.
+  if (first.brokenAtMaximum) return grown(maximumGrowthPt, pass());
+  // How far each line runs past the start and the end of the authored band.
   const overhangs = first.lines.map(([startPt, endPt]) => [
     Math.max(0, -startPt), Math.max(0, endPt - first.inlineBandPt),
   ] as const);
-  // First the growth that holds every line whichever way it is aligned.
-  const trialGrowthPt = first.brokenAtMaximum ? maximumGrowthPt
-    : Math.min(maximumGrowthPt, overhangs.reduce((most, [start, end]) => Math.max(most, start + end), 0));
-  const second = pass();
-  const trial = fitted(trialGrowthPt, second);
-  if (trial === authored || first.brokenAtMaximum || second.lines.length !== first.lines.length) return trial;
-  // Growth moves the end edge only, and a line follows it by a share set by
-  // its alignment (none at the start, half when centred, all at the end),
-  // read here from how far the trial moved the line. An overhang that growth
-  // does not reduce (a negative indent at the fixed edge) asks for none, so
-  // fitting a fitted box leaves it as it is.
-  let growthPt = 0;
-  overhangs.forEach(([start, end], index) => {
-    const share = Math.min(1, Math.max(0, (second.lines[index]![0] - first.lines[index]![0]) / trialGrowthPt));
-    if (share > 1e-3) growthPt = Math.max(growthPt, start / share);
-    if (share < 1 - 1e-3) growthPt = Math.max(growthPt, end / (1 - share));
-  });
-  growthPt = Math.min(maximumGrowthPt, growthPt);
-  return Math.abs(growthPt - trialGrowthPt) <= EPS ? trial : fitted(growthPt, pass());
+  // Growth moves the end edge only. How far a line's two edges follow it
+  // depends on its alignment, indents and tabs, so that is measured: from
+  // the authored layout and the latest grown one, the growth that brings
+  // every line in is solved for and laid out, until a layout confirms its
+  // own growth. An overhang that growth does not reduce (a negative indent
+  // at the fixed edge) asks for none, so fitting a fitted box leaves it as
+  // it is. The first trial holds every line whichever way it is aligned.
+  let growthPt = Math.min(maximumGrowthPt, overhangs.reduce((most, [start, end]) => Math.max(most, start + end), 0));
+  let layout: TextBoxLayout | undefined = authored;
+  for (let extra = 0; extra < UNWRAPPED_FIT_EXTRA_LAYOUTS && growthPt > EPS; extra += 1) {
+    const latest = pass();
+    layout = grown(growthPt, latest);
+    if (!layout || layout === authored || latest.lines.length !== first.lines.length) return layout;
+    let neededPt = 0;
+    overhangs.forEach(([start, end], index) => {
+      const startShare = (latest.lines[index]![0] - first.lines[index]![0]) / growthPt;
+      const endShare = (latest.lines[index]![1] - first.lines[index]![1]) / growthPt;
+      if (startShare > 1e-3) neededPt = Math.max(neededPt, start / startShare);
+      if (endShare < 1 - 1e-3) neededPt = Math.max(neededPt, end / (1 - endShare));
+    });
+    neededPt = Math.min(maximumGrowthPt, neededPt);
+    if (Math.abs(neededPt - growthPt) <= EPS) return layout;
+    growthPt = neededPt;
+    if (growthPt <= EPS) return authored;
+  }
+  return layout;
 }
+
+/** The most layouts spAutoFit of an unwrapped text box runs beyond the
+ * authored one. */
+const UNWRAPPED_FIT_EXTRA_LAYOUTS = 3;
+
+/** Inline shape runs whose text box fitInlineUnwrappedTextBoxes fitted. */
+const settledInlineTextBoxes = new WeakSet<object>();
 
 /** Whether a shape is an unwrapped spAutoFit text box, whose fitted extent
  * (acquireShapeTextBoxLayout) an inline drawing must take before its line is
@@ -6691,9 +6710,9 @@ function fitInlineUnwrappedTextBoxes(
         acquireCompleteStory: options.acquireCompleteStory,
         ...(column ? { parentContainer: column } : {}),
       });
-      if (!box || (Math.abs(box.flowBounds.widthPt - run.widthPt) < 1e-6
-        && Math.abs(box.flowBounds.heightPt - run.heightPt) < 1e-6)) return null;
-      return { widthPt: box.flowBounds.widthPt, heightPt: box.flowBounds.heightPt };
+      // Every fitted run takes the extent of the box laid out here, changed
+      // or not: the retained box is laid out in it and is not fitted again.
+      return box ? { widthPt: box.flowBounds.widthPt, heightPt: box.flowBounds.heightPt } : null;
     });
     if (fitKey !== undefined) {
       if (!byKey) byParagraph!.set(paragraph, byKey = new Map());
@@ -6711,7 +6730,10 @@ function fitInlineUnwrappedTextBoxes(
     ...paragraph,
     runs: Object.freeze(paragraph.runs.map((run, runIndex) => {
       const extent = extents[runIndex];
-      return extent ? Object.freeze({ ...run, ...extent }) : run;
+      if (!extent) return run;
+      const settled = Object.freeze({ ...run, ...extent });
+      settledInlineTextBoxes.add(settled);
+      return settled;
     })),
   }) as ParagraphAcquisitionInput;
   if (projections.size >= FITTED_INLINE_EXTENT_KEYS_PER_PARAGRAPH) projections.clear();
