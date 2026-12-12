@@ -3036,48 +3036,55 @@ function repeatedHeadersLeaveNextUnitOut(
   if (!fragment) return false;
   if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
   if (source.input.rows[cursor.rowIndex]?.heightRule === 'exact') return false;
-  // The extent the next unit needs, not the one a clip leaves it, below
-  // header rows repeated by this table or by a table the unit is nested in.
-  // Measured with one table repeating header rows above the unit. Where
-  // two or more on the way to it do, which of them stay is unmeasured:
-  // all repeat as before the rule.
-  const repeated = { tables: 0 };
-  const leftOut = nextUnitLeftOut(source, cursor, result.nextCursor, fragment, true, repeated);
-  if (repeated.tables !== 1) return false;
-  const short = fragment.clipBounds !== undefined
-    || fragment.advancePt > context.availableHeightPt + EPSILON_PT
-    || leftOut;
+  // The extent the next unit needs, not the one a clip leaves it.
+  const paths = nextUnitPaths(
+    source, cursor, result.nextCursor, fragment,
+    fragment.clipBounds !== undefined || fragment.advancePt > context.availableHeightPt + EPSILON_PT,
+  );
+  // Measured with one table repeating header rows, above a unit it holds.
+  // Two or more repeating tables in the fragment, nested in one another or
+  // in cells side by side, are unmeasured: all repeat as before the rule.
+  // So does the one table when the unit left out is not below its header
+  // rows (a unit of a table beside it).
+  const repeating = new Set(paths.flatMap((path) => path.repeating));
+  if (repeating.size !== 1) return false;
+  if (!paths.some((path) => path.leftOut && path.repeating.length === 1)) return false;
   // A fragment that refers to footnotes is unmeasured and decided as before.
-  return short && footnoteIdsInRetainedSlice(fragment).length === 0;
+  return footnoteIdsInRetainedSlice(fragment).length === 0;
 }
 
-/** Whether `table`, the fragment taken from `start`, leaves out part of the
- * next unit of the table: the rest of the row at `start` when it is a
- * cantSplit row, else the unit its cells continue with, which is the next
- * unit of a table nested there, at any depth (measured: nested rows are
- * units). A nested fragment clipped in its own band left its unit out
- * inside a row that reports no clip of its own. An exact row is outside the
- * rule (unmeasured), at every depth. */
-function nextUnitLeftOut(
+/** One way from a table fragment down to a next unit of it: the fragments
+ * on the way that repeat header rows, and whether the unit is left out. */
+interface NextUnitPath {
+  readonly repeating: readonly TableLayout[];
+  readonly leftOut: boolean;
+}
+
+/** The next units of `table`, the fragment taken from `start`: the rest of
+ * the row at `start` when it is a cantSplit row, else the units its cells
+ * continue with, each the next unit of a table nested there, at any depth
+ * (measured: nested rows are units). A unit is left out when its cantSplit
+ * row is unfinished, or when its nested fragment is clipped in its own band
+ * inside a row that reports no clip of its own (`clipped`, for the
+ * outermost fragment). An exact row is outside the rule (unmeasured), at
+ * every depth. */
+function nextUnitPaths(
   source: RetainedTableAcquisition,
   start: TableFragmentCursor,
   next: TableFragmentCursor | null,
   table: TableLayout,
-  outermost: boolean,
-  /** Counts the tables on the way to the unit that repeat header rows. */
-  repeated: { tables: number },
-): boolean {
+  clipped: boolean,
+): NextUnitPath[] {
+  const repeating = (table.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership === 'repeated-header'
+    ? [table] : [];
   const row = source.input.rows[start.rowIndex];
-  if (!row || row.heightRule === 'exact') return false;
-  if ((table.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership === 'repeated-header') {
-    repeated.tables += 1;
-  }
+  if (!row || row.heightRule === 'exact') return [{ repeating, leftOut: false }];
   const continues = next !== null && next.rowIndex === start.rowIndex;
-  let leftOut = (!outermost && table.clipBounds !== undefined) || (row.cantSplit === true && continues);
+  const leftOut = clipped || (row.cantSplit === true && continues);
   const rowLayout = table.rows.find((candidate) => (
     (candidate as Partial<TableRowFragmentLayout>).ownership !== 'repeated-header'
   ));
-  // Every cell is visited: each may hold header rows on the way to its unit.
+  const paths: NextUnitPath[] = [];
   row.cells.forEach((cell, index) => {
     const cellStart = start.cells[index] ?? emptyCellCursor();
     const block = nextFlowBlockAt(cell, cellStart);
@@ -3088,11 +3095,13 @@ function nextUnitLeftOut(
     const cellNext = continues ? next.cells[index] : undefined;
     const nestedNext = cellNext && cellNext.nestedCursor !== null && nextFlowBlockAt(cell, cellNext) === block
       ? cellNext.nestedCursor : null;
-    if (nextUnitLeftOut(
-      nested, cellStart.nestedCursor ?? startTableFragmentCursor(), nestedNext, nestedLayout, false, repeated,
-    )) leftOut = true;
+    for (const path of nextUnitPaths(
+      nested, cellStart.nestedCursor ?? startTableFragmentCursor(), nestedNext, nestedLayout,
+      nestedLayout.clipBounds !== undefined,
+    )) paths.push({ repeating: [...repeating, ...path.repeating], leftOut: path.leftOut });
   });
-  return leftOut;
+  if (paths.length === 0 || leftOut) paths.push({ repeating, leftOut });
+  return paths;
 }
 
 /** Whether the row can be fragmented unit by unit: a cell of its own starts
@@ -3557,6 +3566,7 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
+        fitsBandWithoutHeaderRows: wholeHeightPt <= context.freshPageHeightPt + EPSILON_PT,
         hasSelectableUnit: () => tableRowHasSelectableUnits(source, row, context.chargeSourceScan),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,

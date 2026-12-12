@@ -45,6 +45,14 @@ const table = (rows: string, grouped = false) => `<w:tbl><w:tblPr>${grouped ? '<
   <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
   </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
 const CANT_SPLIT = '<w:cantSplit/>';
+/** A one-row table of two cells side by side, each holding `left` and
+ * `right` (tables of half the width, and the end-of-cell paragraph). */
+const half = (rows: string) => table(rows).replaceAll('w:w="3200"', 'w:w="1600"');
+const sideBySide = (left: string, right: string, trPr = '') => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="1600"/></w:tblGrid><w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${[left, right].map((content) => (
+    `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr>${half(content)}<w:p/></w:tc>`
+  )).join('')}</w:tr></w:tbl>`;
 
 /** `narrowed`: a five-line header from 26pt and a five-line footer ending
  * 10pt above the page edge leave the body 4pt (76pt to 80pt) of its band. */
@@ -354,7 +362,7 @@ describe('rows without a selectable unit', () => {
 
   // Deterministic pseudo-random tables (mulberry32) of one to three rows,
   // each a cell-less row, an empty cell, a vMerge-only row, lines, or a row
-  // holding a table of such rows, with and without cantSplit: every one
+  // holding a table of such rows or two of them side by side, with and without cantSplit: every one
   // lays out, in both modes, with the paragraph after the table on its
   // last page.
   it('lays out every generated table of unit-less rows', () => {
@@ -376,19 +384,28 @@ describe('rows without a selectable unit', () => {
         const tall = random() < 0.7 ? AT_LEAST : '';
         const trPr = cantSplit ? `${CANT_SPLIT}${tall}` : '';
         const unitLess = cantSplit || !inCantSplit ? trPr : tall;
-        const kind = Math.floor(random() * (depth < 2 ? 7 : 5));
+        const kind = Math.floor(random() * (depth < 2 ? 7 : 5)) + (depth === 0 && random() < 0.12 ? 10 : 0);
         if (kind === 0) { open = false; return cellLess(unitLess); }
         if (kind === 1) { open = false; return emptyCell(unitLess); }
         if (kind === 2) { open = true; return merged(unitLess, 'restart', random() < 0.5 ? '<w:p/>' : lines(`M${at}`, 12)); }
         if (kind === 3 && open) return merged(unitLess, 'continue', '<w:p/>');
         open = false;
+        // Two tables in cells side by side, in a row of a nested table.
+        if (kind >= 10) {
+          return row(`${sideBySide(nestedRows(depth + 2, false), nestedRows(depth + 2, false), trPr)}<w:p/>`);
+        }
         if (kind >= 5) {
           const before = random() < 0.5 ? lines(`B${at}`, 1 + Math.floor(random() * 11)) : '';
-          return row(`${before}${table(rowsOf(depth + 1, cantSplit).join(''))}<w:p/>`, trPr);
+          return row(`${before}${table(nestedRows(depth + 1, cantSplit))}<w:p/>`, trPr);
         }
         return row(lines(`L${at}`, 1 + Math.floor(random() * 14)), trPr);
       });
     };
+    // Some nested tables start with a 10pt repeated header row.
+    const nestedRows = (depth: number, inCantSplit: boolean) => [
+      ...(random() < 0.4 ? [row(para(`H${depth}`), '<w:tblHeader/><w:trHeight w:val="200" w:hRule="exact"/>')] : []),
+      ...rowsOf(depth, inCantSplit),
+    ].join('');
     for (let index = 0; index < 200; index += 1) {
       const rows = rowsOf(0, false);
       // The same rows as one table, and as two adjacent tables of one style
@@ -487,6 +504,35 @@ describe('header rows of nested tables', () => {
     const pages = layout(`${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`))}${para('AFTER')}`, 15);
     expect(textsOf(pages)[1]).toMatch(/^OH,NH,N01/);
   });
+
+  it('mode 15: keeps header rows beside a table whose unit is left out', () => {
+    // Two tables side by side. The left one repeats its header row above a
+    // row that fits; the right one, without header rows, continues with a
+    // 250pt line. The unit left out is not below the header row.
+    const tall = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="5000" w:lineRule="exact"/></w:pPr><w:r><w:t>B2</w:t></w:r></w:p>';
+    const left = row(para('AH'), HEADER + exact(20)) + row(para('A1'), exact(80)) + row(para('A2'));
+    const right = row(para('B1'), exact(100)) + row(tall);
+    const pages = layout(`${sideBySide(left, right)}${para('AFTER')}`, 15);
+    expect(textsOf(pages)[1]).toBe('AH,A2,B2');
+  });
+
+  it('mode 15: header rows repeated by tables side by side all repeat, as before the rule', () => {
+    // Both tables repeat a 20pt header row; the right one continues with a
+    // 90pt cantSplit row, clipped at the band end below its header row.
+    const left = row(para('AH'), HEADER + exact(20)) + row(para('A1'), exact(80)) + row(para('A2'));
+    const right = row(para('BH'), HEADER + exact(20)) + row(para('B1'), exact(80)) + row(lines('N', 9), CANT_SPLIT);
+    const pages = layout(`${sideBySide(left, right)}${para('AFTER')}`, 15);
+    expect(textsOf(pages).slice(1)).toEqual(['AH,A2,BH,N01,N02,N03,N04,N05,N06,N07,N08,N09', 'AFTER']);
+    // The two exact header cells, and the right table at its band end
+    // (its header row and 80pt of the row).
+    expect([...JSON.stringify(tableOf(pages[1]!)).matchAll(/"clipBounds":\{[^}]*"heightPt":([\d.]+)/g)].map((match) => Number(match[1])))
+      .toEqual([20, 20, BAND_PT]);
+    expect(tableOf(pages[1]!)!.flowBounds.heightPt).toBe(BAND_PT);
+  });
+
+  // Control r3-HHside-m15 (staged 033): which header rows Word keeps, and
+  // where the cantSplit row goes, with header rows repeated side by side.
+  it.todo('keeps the header rows Word keeps when tables side by side repeat them (r3-HHside-m15)');
 
   // Controls r3-HH2-m15 and r3-HH2-pre (staged 031 and 032): which header
   // rows Word keeps when two nesting levels repeat them and the next unit
