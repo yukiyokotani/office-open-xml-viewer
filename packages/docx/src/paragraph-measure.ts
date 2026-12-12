@@ -85,11 +85,14 @@ export interface ParagraphPlacement {
   readonly startYPt: number;
   readonly paragraphXPt: number;
   readonly availableWidthPt: number;
+  readonly maximumYPt: number;
   /** The usable block end of the region the paragraph is placed in (the
    *  body/column end the paginator uses, a story's or text box's content
-   *  end; unbounded in a table cell). A clearing break's line search stops
-   *  there (WrapLayoutCtx.pageH). */
-  readonly maximumYPt: number;
+   *  end), where a clearing break's line search stops (WrapLayoutCtx.pageH).
+   *  Absent: unbounded (a table cell, measured in its own frame, grows and
+   *  pagination splits its row). Keyed only for a paragraph with a clearing
+   *  break, the only one it can change. */
+  readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
@@ -707,7 +710,7 @@ export function measureParagraph(
           inlinePictureTextSingle,
           latinGridCountSingle,
         ),
-        pageH: placement.maximumYPt,
+        pageH: placement.clearStopYPt ?? Number.POSITIVE_INFINITY,
       }
     : undefined;
   const lineFit = wordJustifiedLineFit(

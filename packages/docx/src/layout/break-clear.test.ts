@@ -229,6 +229,25 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     expect(counts[0]).toBeLessThanOrEqual(4);
   });
 
+  it('visits only the objects a candidate band can meet', () => {
+    // A table cell has no block end, so a clear=all there searches past every
+    // object stacked down its left edge (5-wide, 5-high, touching). Each
+    // candidate reads only the objects its band can meet, so the work grows
+    // with the objects, not with candidates times objects.
+    const visits = [160, 320, 640].map((count) => {
+      const floats = Array.from({ length: count }, (_, index) => float(0, 5, 5 * index, 5 * index + 5));
+      const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+        0, 20, 10, 0, 200, prepareFloatWrap(floats), 0, 200, undefined, 20,
+        (candidate) => candidate.xOffset === 0 && candidate.maxWidth === 200, { edgeXPts: [0, 200] },
+      );
+      expect(window).toEqual({ topY: 5 * count, xOffset: 0, maxWidth: 200 });
+      return diagnostics.activeFloatVisitCount;
+    });
+    expect(visits[0]!).toBeLessThanOrEqual(160 * 20);
+    expect(visits[1]! / visits[0]!).toBeLessThan(2.2);
+    expect(visits[2]! / visits[1]!).toBeLessThan(2.2);
+  });
+
   it('makes no float query in the region after a clear reached its end', () => {
     // A left object down to 40, the region's end, and full-width objects
     // stacked below it. The line after the clear=all reaches the end: it is

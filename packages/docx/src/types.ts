@@ -813,12 +813,19 @@ export interface NumberingInfo {
  *  ordinary break. */
 export type BreakClear = 'left' | 'right' | 'all';
 
+/** Parser-private facts of a break run, carried on the wire beside the
+ *  public `DocRun` break (not part of the public model): layout input only. */
+export interface BreakRunLayoutFacts {
+  /** §17.3.3.1 `w:br@w:clear`. */
+  readonly clear?: BreakClear;
+}
+
 type DocRunContent =
   | { type: 'text' } & DocxTextRun
   | { type: 'anchorHost' } & AnchorHostMetrics
   | { type: 'image' } & ImageRun
   | { type: 'chart' } & ChartRun
-  | { type: 'break'; breakType: 'line' | 'page' | 'column'; clear?: BreakClear }
+  | { type: 'break'; breakType: 'line' | 'page' | 'column' }
   | { type: 'field' } & FieldRun
   | { type: 'shape' } & ShapeRun
   | { type: 'math'; nodes: MathNode[]; display: boolean; fontSize: number; jc?: string }

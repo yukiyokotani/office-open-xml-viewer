@@ -222,6 +222,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'FieldRun<type=field>.fontFamilyHighAnsi: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.fontHint: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.fontSizeCs: missing-in-ts': 'typography acquisition input',
+    'DocRun<type=break>.clear: missing-in-ts': 'line-breaker input (BreakRunLayoutFacts, types.ts)',
     'FieldRun<type=field>.fontSlots: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.italicCs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langBidi: missing-in-ts': 'typography acquisition input',

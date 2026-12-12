@@ -564,6 +564,35 @@ describe('paragraph acquisition cache', () => {
     expect(key(32)).not.toBe(key(92));
   });
 
+  it('keys the clear stop only for a paragraph with a clearing break', () => {
+    // A footnote reserve moves the region's usable end (clearStopYPt) on
+    // every page that carries a note; a paragraph without a clearing break
+    // cannot read it, so its exact key (and its cache hit) stays put.
+    const services = scopedServices();
+    const cache = paragraphAcquisitionCacheOf(services)!;
+    const key = (paragraph: DocParagraph, clearStopYPt: number | undefined) => {
+      const base = options(services);
+      return paragraphAcquisitionCacheKey(cache, paragraphAcquisitionInput(paragraph, source), {
+        ...base,
+        placement: {
+          ...base.placement,
+          ...(clearStopYPt === undefined ? {} : { clearStopYPt }),
+        },
+      });
+    };
+    const plain = textParagraph();
+    expect(key(plain, 733.9)).toBe(key(plain, 761.9));
+    expect(key(plain, 733.9)).toBe(key(plain, undefined));
+    const lineBreak = { ...plain, runs: [...plain.runs, { type: 'break', breakType: 'line' } as DocRun] };
+    expect(key(lineBreak, 733.9)).toBe(key(lineBreak, 761.9));
+    const clearing = {
+      ...plain,
+      runs: [...plain.runs, { type: 'break', breakType: 'line', clear: 'all' } as DocRun],
+    };
+    expect(key(clearing, 733.9)).not.toBe(key(clearing, 761.9));
+    expect(key(clearing, 733.9)).not.toBe(key(clearing, undefined));
+  });
+
   it('retains only the two most recent placements for one paragraph input', () => {
     const services = scopedServices();
     const input = paragraphAcquisitionInput(textParagraph(), source);

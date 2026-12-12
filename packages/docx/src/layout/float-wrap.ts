@@ -241,6 +241,18 @@ const sweepEventCache = new WeakMap<PreparedFloatWrap, Map<number, readonly numb
  * (FloatRect.leastBoundedGapPt): only then do objects outside the
  * paragraph's band take part in a line window. Read once per preparation. */
 const leastGapPreparations = new WeakMap<PreparedFloatWrap, boolean>();
+/** Whether a square rectangle bounds its gaps with a least width: only then
+ * does a slab take the column-wide least-gap roots
+ * (appendPhysicalLeastGapRoots). Read once per preparation. */
+const squareLeastGapPreparations = new WeakMap<PreparedFloatWrap, boolean>();
+function hasSquareLeastBoundedGap(prepared: PreparedFloatWrap): boolean {
+  let known = squareLeastGapPreparations.get(prepared);
+  if (known === undefined) {
+    known = prepared.floats.some(({ rect }) => rect.mode === 'square' && (rect.leastBoundedGapPt ?? 0) > 0);
+    squareLeastGapPreparations.set(prepared, known);
+  }
+  return known;
+}
 function hasLeastBoundedGap(prepared: PreparedFloatWrap): boolean {
   let known = leastGapPreparations.get(prepared);
   if (known === undefined) {
@@ -1118,6 +1130,10 @@ export interface LineFloatSweepDiagnostics {
   readonly localRootCandidateCount: number;
   readonly localRootEventCount: number;
   readonly evaluatedYCount: number;
+  /** Objects handed to the per-candidate scans (the active sets of
+   *  `activeFloats`, one per scan): near-linear in the objects a query's
+   *  bands meet, not candidates times all objects. */
+  readonly activeFloatVisitCount: number;
 }
 
 interface MutableLineFloatSweepDiagnostics {
@@ -1129,6 +1145,7 @@ interface MutableLineFloatSweepDiagnostics {
   localRootCandidateCount: number;
   localRootEventCount: number;
   evaluatedYCount: number;
+  activeFloatVisitCount: number;
 }
 
 function exactAffineValueAt(boundary: AffineBoundary, y: number): ExactRational {
@@ -1365,7 +1382,7 @@ function appendPhysicalLeastGapRoots(
   roots: number[],
   diagnostics: MutableLineFloatSweepDiagnostics | null,
 ): void {
-  if (!prepared.floats.some(({ rect }) => rect.mode === 'square' && (rect.leastBoundedGapPt ?? 0) > 0)) return;
+  if (!hasSquareLeastBoundedGap(prepared)) return;
   const leftPt = Number.isFinite(columnXLeftPt) ? Math.min(columnXLeftPt, paraXLeft) : paraXLeft;
   const rightPt = Number.isFinite(columnXRightPt) ? Math.max(columnXRightPt, paraXRight) : paraXRight;
   const intervals: AffineBlockedInterval[] = [];
@@ -1550,6 +1567,71 @@ function nextLocalSweepEvent(
   return Math.min(...roots);
 }
 
+/** How far past a band's block extent an object still joins the active
+ * set (`activeFloats`). Wider than every vertical tolerance of the band
+ * tests (BAND_START_TOLERANCE_PT, exact edge touches); an extra object is
+ * tested as usual and changes nothing. */
+const ACTIVE_FLOAT_MARGIN_PT = 1;
+
+const floatTopOrders = new WeakMap<PreparedFloatWrap, readonly number[]>();
+
+/**
+ * The objects of `prepared` a line search with nondecreasing candidate tops
+ * needs: `view(floor, y)` holds, in their prepared order, every object whose
+ * block extent can meet a band [t, t + probeH] for floor <= t <= y. Objects
+ * join in top order and leave once they end above `floor`, so a search's
+ * total work is the objects each candidate meets, not all of them each time.
+ * The view keeps the preparation's least-gap facts (hasLeastBoundedGap,
+ * hasSquareLeastBoundedGap): they are properties of the whole column, not of
+ * the objects a band meets. A preparation with an unordered (NaN) block
+ * extent is used whole.
+ */
+function activeFloats(
+  prepared: PreparedFloatWrap,
+  probeH: number,
+  diagnostics: MutableLineFloatSweepDiagnostics | null,
+): (floor: number, y: number) => PreparedFloatWrap {
+  if (prepared.floats.some(({ rect }) => Number.isNaN(rect.yTop) || Number.isNaN(rect.yBottom))
+    || Number.isNaN(probeH)) {
+    return () => {
+      if (diagnostics) diagnostics.activeFloatVisitCount += prepared.floats.length;
+      return prepared;
+    };
+  }
+  let order = floatTopOrders.get(prepared);
+  if (!order) {
+    order = Object.freeze(prepared.floats.map((_, index) => index)
+      .sort((left, right) => prepared.floats[left]!.rect.yTop - prepared.floats[right]!.rect.yTop));
+    floatTopOrders.set(prepared, order);
+  }
+  const leastGap = hasLeastBoundedGap(prepared);
+  const squareLeastGap = hasSquareLeastBoundedGap(prepared);
+  let next = 0;
+  let members: number[] = [];
+  let view: PreparedFloatWrap | null = null;
+  return (floor, y) => {
+    let changed = false;
+    const reach = y + probeH + ACTIVE_FLOAT_MARGIN_PT;
+    while (next < order.length && prepared.floats[order[next]!]!.rect.yTop <= reach) {
+      members.push(order[next]!);
+      next += 1;
+      changed = true;
+    }
+    const kept = members.filter((index) =>
+      prepared.floats[index]!.rect.yBottom >= floor - ACTIVE_FLOAT_MARGIN_PT);
+    if (kept.length !== members.length) changed = true;
+    members = kept;
+    if (!view || changed) {
+      members.sort((left, right) => left - right);
+      view = { floats: members.map((index) => prepared.floats[index]!) };
+      leastGapPreparations.set(view, leastGap);
+      squareLeastGapPreparations.set(view, squareLeastGap);
+    }
+    if (diagnostics) diagnostics.activeFloatVisitCount += view.floats.length;
+    return view;
+  };
+}
+
 /** Resource limit on ordinary tight line steps per line query (library
  * policy, not an OOXML rule). Within it every grid position is tested; past
  * it, a step jumps to the first grid position below the tight polygons the
@@ -1657,10 +1739,16 @@ function computePreparedLineFloatWindowCore(
       diagnostics.compilePairMembershipVisitCount += polygon.compilePairMembershipVisitCount;
     }
   }
+  // Every candidate reads only the objects whose block extent can meet the
+  // band it tests (`activeFloats`), so a query costs O(n log n) for the
+  // order plus the objects each candidate actually meets, not n per
+  // candidate. Candidates only move down from `floor`.
+  let floor = topY;
+  const active = activeFloats(prepared, probeH, diagnostics);
   const evaluate = (candidateY: number) => {
     if (diagnostics) diagnostics.evaluatedYCount += 1;
     return lineWindowAtY(
-      candidateY, probeH, paraXLeft, paraXRight, maxWidth, prepared,
+      candidateY, probeH, paraXLeft, paraXRight, maxWidth, active(floor, candidateY),
       columnXLeftPt, columnXRightPt, reference,
       polygonRequiredWidth, squareRequiredWidth, admitsWindow,
     );
@@ -1717,7 +1805,7 @@ function computePreparedLineFloatWindowCore(
   const pitch = Math.abs(topY) <= LINE_SEARCH_Y_LIMIT_PT ? lineSearchPitch(probeH) : null;
   const tightAt = (y: number): boolean =>
     pitch !== null && Math.abs(y) <= LINE_SEARCH_Y_LIMIT_PT
-    && bandMeetsTightPolygon(prepared, y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
+    && bandMeetsTightPolygon(active(floor, y), y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
   const gridAfter = (y: number): number =>
     lineGridAfter(topY, pitch!, Math.min(y, LINE_SEARCH_Y_LIMIT_PT));
   let stepBudget = TIGHT_LINE_STEP_LIMIT;
@@ -1726,7 +1814,7 @@ function computePreparedLineFloatWindowCore(
       stepBudget -= 1;
       return gridAfter(y);
     }
-    const bottom = lowestMetTightBottom(prepared, y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
+    const bottom = lowestMetTightBottom(active(floor, y), y, probeH, paraXLeft, paraXRight, reference.stepThroughPolygons === true);
     return gridAfter(bottom === null ? y : Math.max(bottom, y));
   };
   let cursor = topY;
@@ -1750,7 +1838,7 @@ function computePreparedLineFloatWindowCore(
         nextOnGrid = true;
       } else {
         const localEvent = nextLocalSweepEvent(
-          cursor, upper, probeH, paraXLeft, paraXRight, prepared,
+          cursor, upper, probeH, paraXLeft, paraXRight, active(floor, upper),
           columnXLeftPt, columnXRightPt, reference,
           polygonRequiredWidth, squareRequiredWidth, diagnostics, hints?.edgeXPts,
         );
@@ -1777,6 +1865,7 @@ function computePreparedLineFloatWindowCore(
     const window = evaluate(next);
     if (window) return window;
     cursor = next;
+    floor = next;
     cursorOnGrid = nextOnGrid;
   }
 }
@@ -1836,6 +1925,7 @@ export function computePreparedLineFloatWindowWithDiagnostics(
     localRootCandidateCount: 0,
     localRootEventCount: 0,
     evaluatedYCount: 0,
+    activeFloatVisitCount: 0,
   };
   const window = computePreparedLineFloatWindowCore(
     topY, polygonRequiredWidth, probeH, paraX, maxWidth, prepared,

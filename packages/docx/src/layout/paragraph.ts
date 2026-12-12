@@ -83,7 +83,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration } from './paint-compatibility.js';
-import type { DocRun, ShapeRun } from '../types.js';
+import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
   computeLineSourceCellOrder,
@@ -6687,6 +6687,7 @@ export function acquireShapeTextBoxLayout(
         paragraphXPt: contentBounds.xPt + insets.leftPt,
         availableWidthPt: Math.max(0, contentBounds.widthPt - insets.leftPt - insets.rightPt),
         maximumYPt: contentBounds.yPt + contentBounds.heightPt - insets.bottomPt,
+        clearStopYPt: contentBounds.yPt + contentBounds.heightPt - insets.bottomPt,
         // The shared flow fold above owns the complete inter-paragraph gap.
         // Paragraph acquisition therefore starts at the resolved content edge.
         suppressSpaceBefore: true,
@@ -7342,8 +7343,13 @@ function paragraphAcquisitionKey(
     run.type === 'shape' && run.textBoxInput?.kind === 'complete');
   const {
     wrap,
+    clearStopYPt,
     ...plainPlacement
   } = options.placement;
+  // The clear stop changes only a paragraph with a clearing break (§17.3.3.1
+  // w:clear); every other paragraph keeps its key without it.
+  const clears = !lineOnly && paragraph.runs.some((run) =>
+    run.type === 'break' && (run as BreakRunLayoutFacts).clear !== undefined);
   const context = options.context;
   const environment = options.environment;
   // Decimal acquisition consumes the active provider before final placement.
@@ -7411,6 +7417,7 @@ function paragraphAcquisitionKey(
           plainPlacement.suppressSpaceBefore,
           plainPlacement.noWrap ?? false,
           wrapIdentity,
+          ...(clears ? [clearStopYPt ?? null] : []),
         ],
     [
       context.lineGrid.active,
