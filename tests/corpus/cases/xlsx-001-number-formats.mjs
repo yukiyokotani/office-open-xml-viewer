@@ -48,10 +48,10 @@ export default {
     const s = sheet({
       id: 'xlsx-001',
       title: 'Number formats',
-      verify: 'Verify: column D shows the value of column C through the format code in column F; numbers flush right.',
+      verify: 'Verify: D applies the format in F. In narrow G, General shortens and fixed decimals show hashes.',
       // Column E is a gutter: it separates the flush-right numbers of D from the
       // flush-left codes of F.
-      cols: [['A', MARGIN_COL], ['B', 2 * MODULE], ['C', MODULE], ['D', MODULE], ['E', MARGIN_COL], ['F', 2 * MODULE]],
+      cols: [['A', MARGIN_COL], ['B', 2 * MODULE], ['C', MODULE], ['D', MODULE], ['E', MARGIN_COL], ['F', 2 * MODULE], ['G', MODULE / 2]],
     });
     const head = FIRST_ROW;
     s.set(`B${head}`, 'Quantity', { font: 'captionBold' });
@@ -67,6 +67,9 @@ export default {
       s.set(`D${r}`, value, numFmt === null ? {} : { numFmt });
       s.set(`F${r}`, code);
     });
+    s.set(`G${head}`, 'Narrow', { font: 'captionBold', align: { horizontal: 'right' } });
+    s.set(`G${head + 1}`, ROWS[0][1]);
+    s.set(`G${head + 2}`, ROWS[1][1], { numFmt: '0.000000' });
     return s.build();
   },
 };

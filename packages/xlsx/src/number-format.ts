@@ -46,13 +46,16 @@ export interface FormattedCell {
   color?: string;
   /** Paint '#' across the available cell width, rather than a literal hash. */
   fill?: boolean;
+  /** A numeric source displayed as text or a literal-only section. */
+  textOnly?: boolean;
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
   general?: boolean;
   /** Decimal symbol for the width-dependent forms of an authored General. */
   generalDecimal?: string;
-  /** Value of a composed General section after sign and scale handling. */
+  /** Value of a composed General section after sign and divisor handling. */
   generalValue?: number;
+  generalAffixes?: NonNullable<ReturnType<typeof generalSectionAffixes>>;
 }
 
 /** A conditional-format number format: a dxf's id and code, with the
@@ -410,23 +413,32 @@ function generalForBudget(value: DecimalDigits, budget: number): string | null {
  * Narrower budgets first drop rounded decimal places, then switch to
  * exponential form as the §18.8.30 conditions require. Without `fits`, only
  * the cap applies (the text of a wide enough column). Returns `null` when no
- * form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps the shortest form).
+ * form fits (§18.8.30 then shows "#").
  */
 export function formatGeneralNumber(num: number, fits?: (text: string) => boolean, regionalFormat = resolveRegionalFormat()): string | null {
   return generalNumberWithDecimal(num, numberFormatSymbols(undefined, regionalFormat).decimal, fits);
 }
 
-function generalNumberWithDecimal(num: number, decimal: string, fits?: (text: string) => boolean): string | null {
+function generalNumberWithDecimal(
+  num: number, decimal: string, fits?: (text: string) => boolean, affixes?: FormattedCell['generalAffixes'],
+): string | null {
   if (!Number.isFinite(num)) return String(num);
-  if (num === 0) return !fits || fits('0') ? '0' : null; // canonicalizes -0 to "0"
-  const sign = num < 0 ? '-' : '';
+  // A single section takes the sign before its prefix. Canonicalize -0.
+  const prefix = (num < 0 ? '-' : '') + (affixes?.prefix ?? '');
+  const suffix = affixes?.suffix ?? '';
+  if (num === 0) {
+    const zero = prefix + '0' + suffix;
+    return !fits || fits(zero) ? zero : null;
+  }
   const value = decimalDigits(Math.abs(num));
+  // Shift decimal digits so percent scaling cannot overflow a finite value.
+  value.exp += (affixes?.percent ? 2 : 0) - 3 * (affixes?.commaScale ?? 0);
   let previous: string | null = null;
   for (let budget = GENERAL_MAX_CHARS; budget >= 1; budget--) {
     const body = generalForBudget(value, budget);
     if (body === null || body === previous) continue;
     previous = body;
-    const text = sign + body.replace('.', decimal);
+    const text = prefix + body.replace('.', decimal) + suffix;
     if (!fits || fits(text)) return text;
   }
   return null;
@@ -439,10 +451,8 @@ function formatGeneralText(num: number, regionalFormat: string): string {
 
 /**
  * Shortens a General number to its available width, as
- * {@link formatGeneralNumber} specifies (§18.8.30). When even the shortest
- * form does not fit, that shortest form is kept (and clipped by paint) rather
- * than replaced by Excel's "#" fill, so a value is never hidden. Every other
- * number format, non-numeric cells and texts that fit are returned unchanged.
+ * {@link formatGeneralNumber} specifies (§18.8.30). Signal the paint-only
+ * hash fill if even the shortest form cannot fit.
  */
 export function fitGeneralNumber(
   cell: Cell,
@@ -451,14 +461,9 @@ export function fitGeneralNumber(
   regionalFormat = resolveRegionalFormat(),
 ): FormattedCell {
   if (cell.value.type !== 'number' || !formatted.general || fits(formatted.text)) return formatted;
-  let shortest: string | null = null;
-  const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, (candidate) => {
-    shortest = candidate;
-    return fits(candidate);
-  });
-  const shown = text ?? shortest;
-  if (shown === null) return formatted;
-  return { ...formatted, text: shown };
+  const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number,
+    formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, fits, formatted.generalAffixes);
+  return text === null ? { ...formatted, fill: true } : { ...formatted, text };
 }
 
 /**
@@ -482,7 +487,7 @@ export function cellDisplayTexts(
   generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, (candidate) => {
     forms.push(candidate);
     return false;
-  });
+  }, formatted.generalAffixes);
   return forms.length > 0 ? forms : [formatted.text];
 }
 
@@ -508,16 +513,17 @@ function applyFormat(
   // word "General" instead of the value (issue #358).
   if (formatCode && formatCode.trim().toLowerCase() === 'general') {
     const divisor = sectionDivisor(divisors, 0);
-    // Width fitting re-derives the General forms from the cell's own value,
-    // so only an undivided General stays fittable.
     const decimal = numberFormatSymbols(locales?.[0], regionalFormat).decimal;
     const text = generalNumberWithDecimal(num / divisor, decimal) ?? '';
-    if (divisor !== 1) return { text };
+    if (divisor !== 1) return { text, general: true, generalDecimal: decimal, generalValue: num / divisor };
     return locales?.[0] ? { text, general: true, generalDecimal: decimal } : { text, general: true };
   }
   // §18.8.30 implies a built-in code when no numFmt is authored. An explicit
   // code (including a differential format layered by §18.8.15) takes precedence
   // over that fallback, even when its numFmtId also names a built-in format.
+  if (formatCode?.trim() === '@' || (!formatCode && numFmtId === 49)) {
+    return { textOnly: true, text: String(num).replace('.', numberFormatSymbols(undefined, regionalFormat).decimal) };
+  }
   if (formatCode) return applyFormatCode(num, formatCode, date1904, divisors, locales, regionalFormat);
   const builtinFmt = BUILTIN_DATE_FMT[numFmtId];
   if (builtinFmt) return dateFormattedCell(formatExcelDateTime(num, builtinFmt, date1904, regionalFormat), num, date1904);
@@ -527,8 +533,6 @@ function applyFormat(
   // sign-section semantics match exactly.
   const builtinNumeric = BUILTIN_NUMERIC_FMT[numFmtId];
   if (builtinNumeric) return applyFormatCode(num, builtinNumeric, date1904, undefined, undefined, regionalFormat);
-  // `@` shows the stored number as text, with the regional decimal separator.
-  if (numFmtId === 49) return { text: String(num).replace('.', numberFormatSymbols(undefined, regionalFormat).decimal) };
   // 0 (General) and every unknown id.
   return { text: formatGeneralText(num, regionalFormat), general: true };
 }
@@ -918,9 +922,7 @@ function approximateFraction(frac: number, maxDenDigits: number, fixedDen: numbe
  * Format `num` against one already-parsed numeric section. `useMagnitude`
  * strips the sign (the negative section supplies its own minus / parentheses).
  */
-function renderNumericSection(num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols): string {
-  const lex = lexSection(body);
-
+function renderNumericSection(num: number, lex: LexedSection, useMagnitude: boolean, symbols: NumberSymbols): string {
   let value = useMagnitude ? Math.abs(num) : num;
   if (lex.hasPercent) value = value * 100;
   if (lex.commaScale > 0) value = value / Math.pow(1000, lex.commaScale);
@@ -1112,20 +1114,21 @@ function applyFormatCode(
   // General between the section's literals (§18.8.30).
   const general = generalSectionAffixes(chosen.body);
   if (general) {
-    if (locale && divisor === 1 && chosen.body.trim().toLowerCase() === 'general') {
-      const text = generalNumberWithDecimal(serial, symbols.decimal) ?? '';
-      return {
-        text, general: true, generalDecimal: symbols.decimal, generalValue: serial,
-        ...(chosen.color ? { color: chosen.color } : {}),
-      };
-    }
-    const scaled = general.percent ? serial * 100 : serial;
-    // A lone section carries no sign of its own: the minus leads it.
-    const text = (scaled < 0 ? '-' : '') + general.prefix + (generalNumberWithDecimal(Math.abs(scaled), symbols.decimal) ?? '') + general.suffix;
-    return chosen.color ? { text, color: chosen.color } : { text };
+    // Select the section and scale once. Every width candidate must carry
+    // the same literals, sign and decimal symbol (§18.8.30).
+    return {
+      text: generalNumberWithDecimal(serial, symbols.decimal, undefined, general) ?? '',
+      general: true, generalDecimal: symbols.decimal, generalValue: serial, generalAffixes: general,
+      ...(chosen.color ? { color: chosen.color } : {}),
+    };
   }
-  const formatted = isDateFormatSection(chosen.body)
-    ? dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904)
-    : { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
+  let formatted: FormattedCell;
+  if (isDateFormatSection(chosen.body)) {
+    formatted = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904);
+  } else {
+    const lex = lexSection(chosen.body);
+    formatted = { text: renderNumericSection(num, lex, useMagnitude, symbols) };
+    if (!lex.intSpec && !lex.fracSpec && !lex.fraction) formatted.textOnly = true;
+  }
   return chosen.color ? { ...formatted, color: chosen.color } : formatted;
 }

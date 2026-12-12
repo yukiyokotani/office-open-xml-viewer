@@ -290,7 +290,13 @@ export function formatChartValLabel(
   // that carries the sign itself.
   const general = generalSectionAffixes(selected.section.body);
   if (general) {
-    const scaled = general.percent ? v * 100 : v;
+    // Combine percent and comma scaling before converting back to a
+    // number so an intermediate product or divisor cannot overflow.
+    let scaled = v;
+    if (general.commaScale) {
+      const [mantissa, exponent] = v.toExponential().split('e');
+      scaled = Number(mantissa + 'e' + (Number(exponent) + (general.percent ? 2 : 0) - 3 * general.commaScale));
+    } else if (general.percent) scaled *= 100;
     const shown = explicitNegative ? Math.abs(scaled) : scaled;
     return plainLabel((shown < 0 ? '-' : '') + general.prefix + formatGeneralChartVal(Math.abs(shown), symbols.decimal) + general.suffix);
   }

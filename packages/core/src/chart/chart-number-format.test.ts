@@ -55,6 +55,9 @@ describe('formatChartValWithCode — percent & null', () => {
     // literal pattern. LibreOffice charts emit <c:numFmt formatCode="General">,
     // which must render the value — not the literal text "General" (issue #358).
     expect(formatChartValWithCode(7507, 'General')).toBe('7507');
+    expect(formatChartValWithCode(2500000, 'General,," M"')).toBe('2.5 M');
+    expect(formatChartValWithCode(1e307, 'General,%')).toBe('1e+306%');
+    expect(formatChartValWithCode(25, 'General","')).toBe('25,');
     expect(formatChartValWithCode(7507, 'general')).toBe('7507');
     expect(formatChartValWithCode(0.5, ' General ')).toBe('0.5');
   });
