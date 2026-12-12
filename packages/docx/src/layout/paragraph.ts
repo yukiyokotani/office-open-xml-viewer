@@ -407,6 +407,8 @@ export interface MeasuredUnavailableResourcePlanSegment {
   /** WORD_CELL_CONTENT_CLIP: as the VML picture it stands for. */
   readonly escapesCellClip?: true;
   readonly drawingId: string;
+  /** The run whose placeholder drawing this line owns. */
+  readonly sourceRunIndex: number;
 }
 
 export interface MeasuredInlineDrawingPlanSegment {
@@ -422,6 +424,8 @@ export interface MeasuredInlineDrawingPlanSegment {
    * cell, painted outside the cell content clip. */
   readonly escapesCellClip?: true;
   readonly drawingId: string;
+  /** The run whose shape drawing this line owns. */
+  readonly sourceRunIndex: number;
 }
 
 export interface MeasuredAnchorHostPlanSegment {
@@ -2115,6 +2119,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         kind: 'drawing',
         range: segment.range,
         drawingId: segment.drawingId,
+        sourceRunIndex: segment.sourceRunIndex,
         bounds: {
           xPt: xPt + (segment.leftOffsetPt ?? 0),
           yPt: line.baselinePt + segment.topOffsetPt,
@@ -4674,6 +4679,7 @@ function planMeasuredLines(
             range: { start: segmentOffset, end: segmentOffset + occurrenceLength },
             ...(ruleEscapesCellClip ? { escapesCellClip: true as const } : {}),
             drawingId: `${paragraphId}:drawing:${runIndex ?? 0}`,
+            sourceRunIndex: runIndex ?? 0,
             measuredWidthPt: image.measuredWidth,
             widthPt: objectWidthPt,
             heightPt: objectHeightPt,
@@ -4726,6 +4732,7 @@ function planMeasuredLines(
             ...(escapesCellClip ? { escapesCellClip: true as const } : {}),
             ...(effectLeftPt ? { leftOffsetPt: effectLeftPt } : {}),
             drawingId: unavailableDrawingId(source, runIndex ?? 0),
+            sourceRunIndex: runIndex ?? 0,
           });
           sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
           continue;
@@ -8848,6 +8855,19 @@ export function acquireRetainedFrameGroup(
 }
 
 /** Projects an already-acquired line partition without measuring a second time. */
+type InlineDrawingPlacement = Extract<ParagraphPlacement, { kind: 'drawing' }> & { readonly sourceRunIndex: number };
+
+let inlineDrawingOwnershipProbe: ((visit: 'line' | 'placement' | 'owned') => void) | undefined;
+
+/** Internal module test seam; it is intentionally not re-exported by the
+ * package root. Observes the lines, placements and owned inline drawings a
+ * paragraph fragment visits to acquire its inline drawings. */
+export function __test_observeInlineDrawingOwnership(
+  probe: ((visit: 'line' | 'placement' | 'owned') => void) | undefined,
+): void {
+  inlineDrawingOwnershipProbe = probe;
+}
+
 export function paragraphLayoutFromMeasurement(
   paragraph: ParagraphAcquisitionInput, options: ParagraphAcquisitionOptions,
   measured: MeasuredParagraph,
@@ -9011,41 +9031,41 @@ function projectAcquiredParagraph(
       lines = [{ ...lines[0], placements: [...markerPlacements, ...lines[0].placements] }, ...lines.slice(1)];
     }
   }
-  // Drawing placements by id, built once on first use: one search per inline
-  // drawing would be quadratic in a paragraph of many (horizontal rules).
-  // The anchored resource placements added to `lines` below have ids of
-  // their own that are never looked up here.
-  let drawingPlacements: Map<string, Readonly<{
-    placement: Extract<ParagraphPlacement, { kind: 'drawing' }>;
-    lineTopPt: number;
-  }>> | undefined;
-  const drawingPlacementEntry = (drawingId: string) => {
-    if (!drawingPlacements) {
-      drawingPlacements = new Map();
-      for (const line of lines) {
-        for (const placement of line.placements) {
-          if (placement.kind === 'drawing' && !drawingPlacements.has(placement.drawingId)) {
-            drawingPlacements.set(placement.drawingId, { placement, lineTopPt: line.bounds.yPt });
-          }
-        }
+  // Inline drawings are line content: a line's drawing placements name the
+  // runs whose drawings it owns (DrawingPlacement.sourceRunIndex), recorded
+  // when the line was laid out. A fragment acquires exactly the drawings of
+  // the lines it keeps. A continuation is measured to the paragraph end but
+  // keeps only the lines that start above its page bottom (the next page
+  // acquires the rest again), so it stops at its first line below it; the
+  // fragment that starts the paragraph keeps every line it measured. The
+  // owned placements, ordered by run, are consumed in step with the run walk
+  // below, so drawings keep source order without any search.
+  const ownedInlineDrawings: InlineDrawingPlacement[] = [];
+  for (const line of lines) {
+    if (options.continuesFromPrevious && line.bounds.yPt >= options.placement.maximumYPt) break;
+    inlineDrawingOwnershipProbe?.('line');
+    for (const placement of line.placements) {
+      inlineDrawingOwnershipProbe?.('placement');
+      if (placement.kind === 'drawing' && placement.sourceRunIndex !== undefined) {
+        ownedInlineDrawings.push(placement as InlineDrawingPlacement);
       }
     }
-    return drawingPlacements.get(drawingId);
-  };
-  const drawingPlacement = (drawingId: string) => drawingPlacementEntry(drawingId)?.placement;
-  // A continuation is measured to the paragraph end but keeps only lines that
-  // start above its page bottom; the next page acquires the rest again, so
-  // drawings of later lines would be acquired once per page for nothing.
-  const continuationOwnsInlineDrawing = (drawingId: string) => {
-    const entry = drawingPlacementEntry(drawingId);
-    return entry !== undefined && entry.lineTopPt < options.placement.maximumYPt;
-  };
+  }
+  ownedInlineDrawings.sort((left, right) => left.sourceRunIndex - right.sourceRunIndex);
+  let nextOwnedInlineDrawing = 0;
   paragraph.runs.forEach((run, runIndex) => {
     const source = runSource(options.source, runIndex);
+    let ownedPlacement: InlineDrawingPlacement | undefined;
+    while (ownedInlineDrawings[nextOwnedInlineDrawing]?.sourceRunIndex !== undefined
+      && ownedInlineDrawings[nextOwnedInlineDrawing]!.sourceRunIndex <= runIndex) {
+      const owned = ownedInlineDrawings[nextOwnedInlineDrawing++]!;
+      inlineDrawingOwnershipProbe?.('owned');
+      if (owned.sourceRunIndex === runIndex) ownedPlacement ??= owned;
+    }
     if (run.type === 'unavailableDrawing' && run.anchorAcquisitionInput === undefined) {
       const drawingId = unavailableDrawingId(options.source, runIndex);
-      const placement = drawingPlacement(drawingId);
-      if (placement?.kind === 'drawing') {
+      const placement = ownedPlacement;
+      if (placement) {
         // A line-clipped placeholder shows only the part of its box inside
         // the line, as the clipped picture does.
         const clip = placement.lineClip;
@@ -9106,18 +9126,18 @@ function projectAcquiredParagraph(
         }, ...lines.slice(1)];
       }
     }
-    // A continuation fragment (its lines begin after the source start) owns
-    // the inline shapes placed on the lines it can keep; a shape that is not
-    // inline stays with the fragment that starts the paragraph.
-    if (run.type === 'shape' && !run.anchorAcquisitionInput && (!options.continuesFromPrevious
-      || (run.inline === true && continuationOwnsInlineDrawing(`${options.id}:drawing:${runIndex}`)))) {
+    // An inline shape belongs to the fragment whose kept line owns it; a
+    // shape that is not inline stays with the fragment that starts the
+    // paragraph.
+    if (run.type === 'shape' && run.inline === true && !run.anchorAcquisitionInput
+      && !options.continuesFromPrevious && !ownedPlacement) {
+      throw new Error(`Inline shape ${options.id}:drawing:${runIndex} has no retained line placement`);
+    }
+    if (run.type === 'shape' && !run.anchorAcquisitionInput
+      && (run.inline === true ? ownedPlacement !== undefined : !options.continuesFromPrevious)) {
       // Resolve the point-space box once. Shape panel paint, retained textbox
       // flow, and the line's drawing placement must own identical geometry.
-      const drawingId = `${options.id}:drawing:${runIndex}`;
-      const inlinePlacement = run.inline === true ? drawingPlacement(drawingId) : undefined;
-      if (run.inline === true && !inlinePlacement) {
-        throw new Error(`Inline shape ${drawingId} has no retained line placement`);
-      }
+      const inlinePlacement = run.inline === true ? ownedPlacement : undefined;
       const authoredShapeRect = inlinePlacement?.bounds ?? resolvedShapeLayoutRect(run, options);
       const textBoxId = `${options.id}:textbox:${runIndex}`;
       // The box rides this paragraph's flow, so its story's page frames

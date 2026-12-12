@@ -10,6 +10,7 @@ import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayout } from './layout/types.js';
 import { expandHorizontalRuleLines } from './paragraph-measure.js';
 import { paintLayoutPageContent } from './paint/canvas-page.js';
+import { __test_observeInlineDrawingOwnership } from './layout/paragraph.js';
 import type { LayoutSeg } from './line-layout.js';
 import type { ParagraphLayoutSource } from './layout/text.js';
 
@@ -234,38 +235,40 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     expect(writes(4_000)).toBeLessThanOrEqual(small * 4 + 8);
   });
 
-  it('retains the drawings of a rule-heavy paragraph in work linear in the rules', () => {
-    // Elements visited by Array find and flatMap over a whole layout: looking
-    // each inline drawing's placement up across all lines grows with the
-    // square of the rules.
+  it('acquires the drawings of a rule-heavy paragraph from its lines in work linear in the rules', () => {
+    // Every line, placement and owned drawing a fragment visits to acquire
+    // its inline drawings, over a whole layout of every page.
     const visits = (rules: number) => {
       const body = paragraph(Array.from({ length: rules }, () => text('x') + rule('o:hrnoshade="t"', 'width:0;height:1pt')).join(''));
-      const { find, flatMap } = Array.prototype;
-      let count = 0;
-      Array.prototype.find = function (this: unknown[], ...args: Parameters<typeof find>) {
-        count += this.length;
-        return find.apply(this, args);
-      } as typeof find;
-      Array.prototype.flatMap = function (this: unknown[], ...args: Parameters<typeof flatMap>) {
-        count += this.length;
-        return flatMap.apply(this, args);
-      } as typeof flatMap;
+      const counts = { line: 0, placement: 0, owned: 0 };
+      __test_observeInlineDrawingOwnership((visit) => { counts[visit] += 1; });
       let pages: ReturnType<typeof layoutPages>;
-      try { pages = layoutPages(body); } finally {
-        Array.prototype.find = find;
-        Array.prototype.flatMap = flatMap;
-      }
+      try { pages = layoutPages(body); } finally { __test_observeInlineDrawingOwnership(undefined); }
       // Every rule keeps a retained drawing on the page that places it.
       const perPage = retainedRules(pages);
       expect(perPage.length).toBeGreaterThan(1);
       expect(perPage.every(({ placed, drawn }) => placed > 0 && drawn === placed)).toBe(true);
       expect(perPage.reduce((sum, { drawn }) => sum + drawn, 0)).toBe(rules);
-      return count;
+      // Each rule makes two lines (its text and itself). The first fragment
+      // visits every line it measured; each continuation only those it
+      // keeps, so every line is visited about twice and every drawing is
+      // acquired about twice, whatever the page count.
+      expect(counts.line).toBeLessThanOrEqual(rules * 5);
+      expect(counts.placement).toBeLessThanOrEqual(rules * 5);
+      expect(counts.owned).toBeLessThanOrEqual(rules * 3);
+      return counts;
     };
-    // Both sizes span several pages, so each pays for pagination alike.
-    const small = visits(200);
-    expect(visits(800)).toBeLessThan(small * 5);
-  });
+    // All sizes span several pages, so each pays for pagination alike.
+    const sizes = [200, 800, 3200].map(visits);
+    for (let index = 1; index < sizes.length; index += 1) {
+      const [smaller, larger] = [sizes[index - 1]!, sizes[index]!];
+      for (const visit of ['line', 'placement', 'owned'] as const) {
+        expect(larger[visit]).toBeGreaterThan(0);
+        expect(larger[visit]).toBeLessThan(smaller[visit] * 5);
+      }
+    }
+    // 3,200 rules lay out many pages.
+  }, 60_000);
 
   it('paints the rules of a paragraph continued on the next page', () => {
     // Shaded rules: each paints its groove as filled #a0a0a0 rectangles.
