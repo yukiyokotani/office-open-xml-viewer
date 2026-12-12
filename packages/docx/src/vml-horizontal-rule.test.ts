@@ -149,11 +149,22 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
       paragraph(rule('o:hralign="center" o:hrstd="t"')),
       paragraph(rule('o:hralign="center" o:hrstd="t" o:hrnoshade="t"')),
     ].join(''));
+    const [shaded, flat] = bodyParagraphs(page).map((block) => rules(block)[0]!);
     const fills = bodyParagraphs(page).map((block) => block.drawings[0]!.commands
-      .flatMap((command) => command.kind === 'fill-rect' ? [[command.fill, command.deviceHairlineEdge]] : []));
+      .flatMap((command) => command.kind === 'fill-rect'
+        ? [[command.fill, ...[command.rect.xPt, command.rect.yPt, command.rect.widthPt, command.rect.heightPt]
+          .map((value) => Number(value.toFixed(4)))]] : []));
+    // The 1.5pt default rule keeps its fill between 0.24pt edges (Word's PDF strips).
+    const { xPt: x, yPt: y, widthPt: w, heightPt: h } = shaded!;
+    const at = (...values: number[]) => values.map((value) => Number(value.toFixed(4)));
+    expect(h).toBe(3);
     expect(fills[0]).toEqual([
-      ['#e3e3e3', 'right'], ['#a0a0a0', 'left'], ['#a0a0a0', 'top'], ['#e3e3e3', 'bottom'],
+      ['#e3e3e3', ...at(x + w - 0.24, y, 0.24, h)],
+      ['#a0a0a0', ...at(x, y, 0.24, h)],
+      ['#a0a0a0', ...at(x, y, w, 0.24)],
+      ['#e3e3e3', ...at(x, y + h - 0.24, w, 0.24)],
     ]);
+    expect(flat).toBeDefined();
     expect(fills[1]).toEqual([]);
   });
 
@@ -205,5 +216,32 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     };
     const small = writes(1_000);
     expect(writes(4_000)).toBeLessThanOrEqual(small * 4 + 8);
+  });
+
+  it('retains the drawings of a rule-heavy paragraph in work linear in the rules', () => {
+    // Elements visited by Array find and flatMap over a whole layout: looking
+    // each inline drawing's placement up across all lines grows with the
+    // square of the rules.
+    const visits = (rules: number) => {
+      const body = paragraph(Array.from({ length: rules }, () => text('x') + rule('o:hrnoshade="t"', 'width:0;height:1pt')).join(''));
+      const { find, flatMap } = Array.prototype;
+      let count = 0;
+      Array.prototype.find = function (this: unknown[], ...args: Parameters<typeof find>) {
+        count += this.length;
+        return find.apply(this, args);
+      } as typeof find;
+      Array.prototype.flatMap = function (this: unknown[], ...args: Parameters<typeof flatMap>) {
+        count += this.length;
+        return flatMap.apply(this, args);
+      } as typeof flatMap;
+      try { layout(body); } finally {
+        Array.prototype.find = find;
+        Array.prototype.flatMap = flatMap;
+      }
+      return count;
+    };
+    // Both sizes span several pages, so each pays for pagination alike.
+    const small = visits(200);
+    expect(visits(800)).toBeLessThan(small * 5);
   });
 });

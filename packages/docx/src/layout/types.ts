@@ -155,9 +155,6 @@ export type DrawingPaintCommand =
       kind: 'fill-rect';
       rect: LayoutRect;
       fill: string;
-      /** Paint only a band one device pixel thick along this inner edge of
-       * `rect` (the 3-D edge of a shaded VML horizontal rule). */
-      deviceHairlineEdge?: 'top' | 'bottom' | 'left' | 'right';
     }>
   | Readonly<{
       kind: 'stroke-rect';
@@ -725,7 +722,8 @@ export interface DrawingPlacement {
    * relative to `bounds.yPt`. */
   readonly lineClip?: Readonly<{ topPt: number; bottomPt: number }>;
   /** WORD_CELL_CONTENT_CLIP: the placeholder of a VML picture escapes the cell
-   * content clip like that picture. */
+   * content clip like that picture; WORD_VML_HORIZONTAL_RULE_LINE: so does a
+   * horizontal rule, which overflows its cell. */
   readonly escapesCellClip?: true;
   readonly advancePt: number;
 }

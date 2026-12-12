@@ -36,7 +36,7 @@ export const WORD_VML_HORIZONTAL_RULE_SHADING = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows',
   },
-  description: 'ECMA-376 Part 4 §19.1.2 gives a horizontal rule (o:hr) 3-D shading unless o:hrnoshade is true and leaves its appearance unspecified. Word paints the rule fill in both cases and, for a shaded rule only, a groove one device pixel wide inside its edges: top and left #A0A0A0, bottom and right #E3E3E3 (the Windows default 3-D shadow and 3-D light colours), whatever the fill, with the top-right corner dark and the bottom-left corner light. Evidence: Windows PDF export of synthetic controls with 1.5pt #A0A0A0 and 12pt #FF0000 rules, shaded and hrnoshade: identical fills, and 0.24pt edges at 0.627 and 0.89 grey on the shaded rules only.',
+  description: 'ECMA-376 Part 4 §19.1.2 gives a horizontal rule (o:hr) 3-D shading unless o:hrnoshade is true and leaves its appearance unspecified. Word paints the rule fill in both cases and, for a shaded rule only, a groove 0.24pt wide inside its edges: top and left #A0A0A0, bottom and right #E3E3E3 (the Windows default 3-D shadow and 3-D light colours), whatever the fill, with the top-right corner dark and the bottom-left corner light. Evidence: Windows PDF export of synthetic controls with 1.5pt #A0A0A0 and 12pt #FF0000 rules, shaded and hrnoshade: identical fills, and 0.24pt edges at 0.627 and 0.89 grey on the shaded rules only. The groove keeps that point thickness at every zoom and resolution: no control establishes a device-pixel rule on screen.',
 });
 
 export const WORD_TRACK_CHANGE_AUTHOR_PALETTE = defineCompatibilityRule({

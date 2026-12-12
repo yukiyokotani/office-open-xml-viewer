@@ -418,6 +418,9 @@ export interface MeasuredInlineDrawingPlanSegment {
   readonly topOffsetPt: number;
   /** Relative paint offset from the pen position; the advance is unchanged. */
   readonly leftOffsetPt?: number;
+  /** WORD_VML_HORIZONTAL_RULE_LINE: a horizontal rule overflows its table
+   * cell, painted outside the cell content clip. */
+  readonly escapesCellClip?: true;
   readonly drawingId: string;
 }
 
@@ -2122,8 +2125,7 @@ export function planLine(input: PlanLineInput): LineLayout {
           topPt: line.topPt - (line.baselinePt + segment.topOffsetPt),
           bottomPt: line.topPt + line.advancePt - (line.baselinePt + segment.topOffsetPt),
         } } : {}),
-        ...(segment.kind === 'unavailable-resource' && segment.escapesCellClip
-          ? { escapesCellClip: true as const } : {}),
+        ...(segment.escapesCellClip ? { escapesCellClip: true as const } : {}),
         advancePt: segment.measuredWidthPt,
       });
     } else if (segment.kind === 'anchor-host') {
@@ -4664,9 +4666,13 @@ function planMeasuredLines(
         const [objectWidthPt, objectHeightPt] = image.objectSizePt ?? [image.widthPt, image.heightPt];
         if (image.inlineShape) {
           const leftOffsetPt = (image.inlineOffsetXPt ?? 0) + effectLeftPt;
+          // Only a cell paragraph (a nested source path) has a cell clip to escape.
+          const ruleEscapesCellClip = source.path.length > 1
+            && (sourceRun as Partial<ParagraphShapeRun> | undefined)?.horizontalRule !== undefined;
           segments.push({
             kind: 'inline-drawing',
             range: { start: segmentOffset, end: segmentOffset + occurrenceLength },
+            ...(ruleEscapesCellClip ? { escapesCellClip: true as const } : {}),
             drawingId: `${paragraphId}:drawing:${runIndex ?? 0}`,
             measuredWidthPt: image.measuredWidth,
             widthPt: objectWidthPt,
@@ -5111,19 +5117,24 @@ function resolvedShapeLayoutRect(
 }
 
 /** The 3-D shading of a VML horizontal rule (Part 4 §19.1.2, `o:hrnoshade`
- * false), WORD_VML_HORIZONTAL_RULE_SHADING: after the fill, a one-device-pixel
- * groove inside the edges, top and left #A0A0A0, bottom and right #E3E3E3,
- * painted so that the top-right corner is dark and the bottom-left light. */
+ * false), WORD_VML_HORIZONTAL_RULE_SHADING: after the fill, a 0.24pt groove
+ * inside the edges, top and left #A0A0A0, bottom and right #E3E3E3, painted
+ * so that the top-right corner is dark and the bottom-left light. */
 function horizontalRuleShading(rect: LayoutRect): DrawingPaintCommand[] {
   const shadow = '#a0a0a0';
   const light = '#e3e3e3';
+  const acrossX = Math.min(HORIZONTAL_RULE_GROOVE_PT, rect.widthPt);
+  const acrossY = Math.min(HORIZONTAL_RULE_GROOVE_PT, rect.heightPt);
   return [
-    { kind: 'fill-rect', rect, fill: light, deviceHairlineEdge: 'right' },
-    { kind: 'fill-rect', rect, fill: shadow, deviceHairlineEdge: 'left' },
-    { kind: 'fill-rect', rect, fill: shadow, deviceHairlineEdge: 'top' },
-    { kind: 'fill-rect', rect, fill: light, deviceHairlineEdge: 'bottom' },
+    { kind: 'fill-rect', fill: light, rect: { ...rect, xPt: rect.xPt + rect.widthPt - acrossX, widthPt: acrossX } },
+    { kind: 'fill-rect', fill: shadow, rect: { ...rect, widthPt: acrossX } },
+    { kind: 'fill-rect', fill: shadow, rect: { ...rect, heightPt: acrossY } },
+    { kind: 'fill-rect', fill: light, rect: { ...rect, yPt: rect.yPt + rect.heightPt - acrossY, heightPt: acrossY } },
   ];
 }
+
+/** WORD_VML_HORIZONTAL_RULE_SHADING groove thickness, in points. */
+const HORIZONTAL_RULE_GROOVE_PT = 0.24;
 
 function drawingForShape(
   shape: Extract<ParagraphAcquisitionInput['runs'][number], { type: 'shape' }>,
@@ -9000,13 +9011,29 @@ function projectAcquiredParagraph(
       lines = [{ ...lines[0], placements: [...markerPlacements, ...lines[0].placements] }, ...lines.slice(1)];
     }
   }
+  // Drawing placements by id, built once on first use: one search per inline
+  // drawing would be quadratic in a paragraph of many (horizontal rules).
+  // The anchored resource placements added to `lines` below have ids of
+  // their own that are never looked up here.
+  let drawingPlacements: Map<string, Extract<ParagraphPlacement, { kind: 'drawing' }>> | undefined;
+  const drawingPlacement = (drawingId: string) => {
+    if (!drawingPlacements) {
+      drawingPlacements = new Map();
+      for (const line of lines) {
+        for (const placement of line.placements) {
+          if (placement.kind === 'drawing' && !drawingPlacements.has(placement.drawingId)) {
+            drawingPlacements.set(placement.drawingId, placement);
+          }
+        }
+      }
+    }
+    return drawingPlacements.get(drawingId);
+  };
   paragraph.runs.forEach((run, runIndex) => {
     const source = runSource(options.source, runIndex);
     if (run.type === 'unavailableDrawing' && run.anchorAcquisitionInput === undefined) {
       const drawingId = unavailableDrawingId(options.source, runIndex);
-      const placement = lines
-        .flatMap((line) => line.placements)
-        .find((candidate) => candidate.kind === 'drawing' && candidate.drawingId === drawingId);
+      const placement = drawingPlacement(drawingId);
       if (placement?.kind === 'drawing') {
         // A line-clipped placeholder shows only the part of its box inside
         // the line, as the clipped picture does.
@@ -9072,10 +9099,7 @@ function projectAcquiredParagraph(
       // Resolve the point-space box once. Shape panel paint, retained textbox
       // flow, and the line's drawing placement must own identical geometry.
       const drawingId = `${options.id}:drawing:${runIndex}`;
-      const inlinePlacement = run.inline === true
-        ? lines.flatMap((line) => line.placements).find((placement) =>
-            placement.kind === 'drawing' && placement.drawingId === drawingId)
-        : undefined;
+      const inlinePlacement = run.inline === true ? drawingPlacement(drawingId) : undefined;
       if (run.inline === true && !inlinePlacement) {
         throw new Error(`Inline shape ${drawingId} has no retained line placement`);
       }
