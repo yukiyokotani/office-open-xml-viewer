@@ -55,7 +55,10 @@ const ARABIC_TAIL_GROUP: ScriptFallbackGroup = { script: 'arabic', families: ARA
  * before a browser's generic family can paint it.
  */
 function tailStack(variant: 'sans' | 'serif', cjk: CjkLang | null, fallback?: CjkLang): FallbackFamilyStack {
-  const generic = variant === 'serif' ? 'serif' : 'sans-serif';
+  // Common symbols that the sans face lacks should try the host UI
+  // repertoire before a full-width glyph in an unrelated script face.
+  // Explicit script groups still move ahead of both generics.
+  const generic = variant === 'serif' ? 'serif' : 'sans-serif, system-ui';
   const cjkGroup = cjkFallbackGroup(cjk ?? fallback ?? 'jp', variant);
   const [latin, ...scripts] = nonCjkFallbackGroups(variant);
   if (cjk == null) return { lead: latin!.families, generic, after: [...scripts, cjkGroup, ARABIC_TAIL_GROUP] };
@@ -78,12 +81,12 @@ export function serifTail(cjk: CjkLang | null, fallback?: CjkLang): string {
 /** Resolve a requested font-family name to a CSS font-family string with
  *  appropriate fallback chain.
  *
- *  Every face is classified by the same rule over `word/fontTable.xml` data,
+ *  Every face is classified by the same rule over document font data,
  *  never by its name:
  *  - generic class: `<w:family>` (§17.8.3.10, ST_FontFamily §17.18.30) with
  *    `<w:pitch>` (§17.8.3.14): `roman` -> serif, `swiss` -> sans-serif, a
- *    `fixed` pitch -> monospace; anything else (script, decorative, auto,
- *    variable-pitch modern, or a face absent from the table) -> sans-serif.
+ *    `fixed` pitch -> monospace. PANOSE from the table or theme can supply
+ *    a missing or auto class. The default is sans-serif.
  *  - CJK language: `<w:charset>` (§17.8.3.2; JIS/Hangul/Johab/GB2312/Big5),
  *    else the document/viewer CJK fallback.
  *  - Arabic charset (0xB2): the Arabic Noto fallbacks lead the tail.

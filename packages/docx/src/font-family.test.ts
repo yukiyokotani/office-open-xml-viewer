@@ -264,3 +264,15 @@ describe('normalizeFontFamily — w:altName names (§17.8.3.1)', () => {
   });
 
 });
+
+it('tries UI symbols before unrelated scripts while preserving a CJK face’s own coverage', () => {
+  const latin = normalizeFontFamilyUncached('Body', { Body: 'swiss' });
+  expect(latin).toMatch(/sans-serif, system-ui, .*"Noto Sans JP"/u);
+  const cjk = normalizeFontFamilyUncached('Body', { Body: 'swiss' }, {}, undefined, { Body: '80' });
+  expect(cjk).toMatch(/"Noto Sans JP".*sans-serif, system-ui/u);
+});
+
+it('uses the normalized theme PANOSE when choosing the generic for a mixed-case family', async () => {
+  const { classifyDocxFontGeneric } = await import('./layout/text.js');
+  expect(classifyDocxFontGeneric('Body Face', {}, {}, { 'body face': '02020600000000000000' })).toBe('serif');
+});

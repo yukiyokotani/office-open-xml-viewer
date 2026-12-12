@@ -1112,7 +1112,8 @@ export function classifyDocxFontGeneric(
   return cssGenericFamily(genericClassFromFontData({
     familyClass: ownValue(fontFamilyClasses, family),
     pitch: ownValue(fontFamilyPitches, family),
-    panose: ownValue(fontFamilyPanoses, family),
+    // Theme records use the normalized family key to disambiguate axes.
+    panose: ownValue(fontFamilyPanoses, family) ?? ownValue(fontFamilyPanoses, family.trim().toLowerCase()),
   }));
 }
 
