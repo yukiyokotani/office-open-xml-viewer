@@ -1586,7 +1586,7 @@ export class XlsxWorkbook {
    *  width, so find matches any of them. The conditional formats are compiled
    *  once per call. Every cell has an empty text before the workbook is
    *  loaded. */
-  [xlsxCellDisplayTexts](ws: Worksheet): (cell: Cell) => { text: string; alternates?: () => Iterable<string> } {
+  [xlsxCellDisplayTexts](ws: Worksheet): (cell: Cell) => { text: string; alternates?: (query?: string) => Iterable<string> } {
     const parsed = this.parsedWorkbook;
     if (!parsed) return () => ({ text: '' });
     const styles = parsed.styles;

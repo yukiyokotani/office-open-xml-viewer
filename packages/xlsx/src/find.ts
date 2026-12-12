@@ -36,8 +36,9 @@ export interface FindCell {
    *  the first of these texts that has any, so no cell is counted twice.
    *  They are asked for only when `text` has no match and read one at a time
    *  up to the first that has one, so a search never holds the forms of a
-   *  whole sheet. */
-  alternates?: () => Iterable<string>;
+   *  whole sheet. The query is passed so that a cell none of whose forms can
+   *  contain it produces none. */
+  alternates?: (query?: string) => Iterable<string>;
 }
 
 /** The cells of one sheet, in document order. A search reads them one at a
@@ -174,6 +175,12 @@ export class XlsxFindController {
 
     const sheets = this._sheetCount();
     const matches: XlsxResolvedMatch[] = [];
+    const caseSensitive = opts.caseSensitive ?? false;
+    // The query as the index searches for it, where that is its lowercase.
+    // (A query or a text whose lowercase changes its length is left to the
+    // index, which folds it by code point.)
+    const needle = caseSensitive ? query : query.toLowerCase();
+    const direct = needle.length === query.length;
     for (let sheet = 0; sheet < sheets; sheet++) {
       let cells: FindSheetCells;
       try {
@@ -187,7 +194,16 @@ export class XlsxFindController {
         const sheetName = this._sheetName(sheet);
         // Each occurrence within the cell is one match (browser find-count
         // semantics); the located text is the matched substring in original case.
+        // Most texts have no match, so a text is first tested as the index
+        // would search it and indexed only when that finds the query: the
+        // fold of the index keeps the length of every text, so a query that
+        // is not in the folded text has no match in its index either.
         const matchText = (cell: FindCell, candidate: string): boolean => {
+          if (candidate === '') return false;
+          if (direct) {
+            const searched = caseSensitive ? candidate : candidate.toLowerCase();
+            if (searched.length === candidate.length && !searched.includes(needle)) return false;
+          }
           const hits = findMatches(buildTextIndex([{ text: candidate }]), query, opts);
           for (const tm of hits) {
             const slice = tm.slices[0];
@@ -205,7 +221,7 @@ export class XlsxFindController {
           for (let next = reader.next(); !next.done; next = reader.next()) {
             const cell = next.value;
             if (!matchText(cell, cell.text) && cell.alternates) {
-              for (const candidate of cell.alternates()) {
+              for (const candidate of cell.alternates(query)) {
                 if (matchText(cell, candidate)) break;
               }
             }

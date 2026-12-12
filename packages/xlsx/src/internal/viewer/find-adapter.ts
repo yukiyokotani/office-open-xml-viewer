@@ -88,8 +88,9 @@ export class FindAdapter {
             // (conditional formatting included); the shorter General forms
             // paint may show at the cell's width (issue #2179) are computed
             // only if the search asks for them.
+            // A cell that shows nothing is passed on as well: the search
+            // takes its turns of the host between the cells it reads.
             const { text, alternates } = displayTexts(cell);
-            if (text === '') continue;
             yield alternates
               ? { row: cell.row, col: cell.col, text, alternates }
               : { row: cell.row, col: cell.col, text };

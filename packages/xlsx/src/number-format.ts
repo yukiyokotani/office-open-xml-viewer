@@ -307,48 +307,65 @@ const GENERAL_MAX_CHARS = 11;
 const GENERAL_EXPONENTIAL_MAX_DECIMALS = 5;
 const GENERAL_SOURCE_DIGITS = 15;
 
-/** A positive finite value as 15 significant decimal digits `d0.d1d2… × 10^exp`. */
-interface DecimalDigits { digits: number[]; exp: number }
+/** A positive finite value as 15 significant decimal digits `d0.d1d2… × 10^exp`,
+ *  the digits as a string: every General form is a few slices of it. */
+interface DecimalDigits { digits: string; exp: number }
 
 function decimalDigits(abs: number): DecimalDigits {
-  const [mantissa, exponent] = abs.toExponential(GENERAL_SOURCE_DIGITS - 1).split('e');
+  // `d.dddddddddddddde±x`
+  const text = abs.toExponential(GENERAL_SOURCE_DIGITS - 1);
   return {
-    digits: mantissa.replace('.', '').split('').map(Number),
-    exp: Number(exponent),
+    digits: text[0] + text.slice(2, GENERAL_SOURCE_DIGITS + 1),
+    exp: Number(text.slice(GENERAL_SOURCE_DIGITS + 2)),
   };
+}
+
+const ZEROS = '0'.repeat(32);
+const zeros = (count: number): string => (count <= ZEROS.length ? ZEROS.slice(0, count) : '0'.repeat(count));
+
+/** `text` without its trailing zeros. */
+function withoutTrailingZeros(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 48) end--;
+  return end === text.length ? text : text.slice(0, end);
 }
 
 /** Rounds `value` half-up to `count` significant digits. `count === 0` rounds
  *  to the decade above the leading digit: one unit there, or zero (no digits);
  *  a negative count is zero. */
 function roundSignificant(value: DecimalDigits, count: number): DecimalDigits {
-  if (count < 0) return { digits: [], exp: value.exp };
-  const kept = value.digits.slice(0, count);
-  if ((value.digits[count] ?? 0) < 5) return { digits: kept, exp: value.exp };
-  let i = kept.length - 1;
-  for (; i >= 0; i--) {
-    if (kept[i] === 9) kept[i] = 0;
-    else { kept[i] += 1; break; }
-  }
+  if (count < 0) return { digits: '', exp: value.exp };
+  const { digits } = value;
+  if (count >= digits.length) return value;
+  const kept = digits.slice(0, count);
+  if (digits.charCodeAt(count) < 53) return { digits: kept, exp: value.exp };
+  // Add one unit in the last kept place: the nines at the end turn to zeros.
+  let i = count - 1;
+  while (i >= 0 && kept.charCodeAt(i) === 57) i--;
   // Carry out of the leading digit (or count === 0 rounding up): 10^(exp+1).
-  if (i < 0) return { digits: [1], exp: value.exp + 1 };
-  return { digits: kept, exp: value.exp };
+  if (i < 0) return { digits: '1', exp: value.exp + 1 };
+  return {
+    digits: kept.slice(0, i) + String.fromCharCode(kept.charCodeAt(i) + 1) + zeros(count - 1 - i),
+    exp: value.exp,
+  };
 }
 
 /** Fixed-point text of `value` rounded to `decimals` places, trailing
  *  fractional zeros dropped; `null` when the rounded value is zero. */
 function fixedText(value: DecimalDigits, decimals: number): string | null {
   const { digits, exp } = roundSignificant(value, value.exp + 1 + decimals);
-  if (!digits.some(d => d !== 0)) return null;
-  const digitAt = (power: number): number => {
-    const index = exp - power;
-    return index >= 0 && index < digits.length ? digits[index] : 0;
-  };
-  let intPart = '';
-  for (let power = Math.max(exp, 0); power >= 0; power--) intPart += digitAt(power);
-  let frac = '';
-  for (let power = -1; power >= -decimals; power--) frac += digitAt(power);
-  frac = frac.replace(/0+$/, '');
+  if (withoutTrailingZeros(digits) === '') return null;
+  let intPart: string;
+  let frac: string;
+  if (exp >= 0) {
+    // The digits down to the units place, then those after it.
+    intPart = digits.length > exp ? digits.slice(0, exp + 1) : digits + zeros(exp + 1 - digits.length);
+    frac = digits.slice(exp + 1, exp + 1 + decimals);
+  } else {
+    intPart = '0';
+    frac = (zeros(-exp - 1) + digits).slice(0, decimals);
+  }
+  frac = withoutTrailingZeros(frac);
   return frac ? `${intPart}.${frac}` : intPart;
 }
 
@@ -387,7 +404,7 @@ function generalExponential(value: DecimalDigits, budget: number): string | null
   if (budget < 5) return null;
   for (let decimals = Math.min(GENERAL_EXPONENTIAL_MAX_DECIMALS, Math.max(0, budget - 6)); decimals >= 0; decimals--) {
     const { digits, exp } = roundSignificant(value, decimals + 1);
-    const frac = digits.slice(1).join('').replace(/0+$/, '');
+    const frac = withoutTrailingZeros(digits.slice(1));
     const text = `${digits[0]}${frac ? `.${frac}` : ''}${formatExcelExponent(exp)}`;
     if (text.length <= budget) return text;
   }
@@ -408,7 +425,7 @@ function generalForBudget(value: DecimalDigits, budget: number): string | null {
   if (fixed === null || exponential === null) return fixed ?? exponential;
   // Negative exponent: keep fixed point while it shows every significant
   // digit, or while exponential form would not show more of them.
-  const significant = value.digits.join('').replace(/0+$/, '').length;
+  const significant = withoutTrailingZeros(value.digits).length;
   const fixedDigits = shownDigits(fixed);
   if (fixedDigits >= significant) return fixed;
   return shownDigits(exponential) > fixedDigits ? exponential : fixed;
@@ -425,14 +442,31 @@ interface GeneralFormContext {
   composed?: boolean;
 }
 
+/** The widest General form of a positive finite value where that is the
+ *  number as written (to General's 15 significant digits): up to eleven
+ *  characters without an exponent hold every digit, so no character budget
+ *  rounds it. `null` for any other value. */
+function writtenGeneralForm(abs: number): string | null {
+  let written = String(abs);
+  // Binary noise past the 15 digits General works on (205500.82299999997):
+  // the number those digits write, which a double holds exactly.
+  if (written.length > GENERAL_SOURCE_DIGITS) written = String(Number(abs.toPrecision(GENERAL_SOURCE_DIGITS)));
+  return written.length <= GENERAL_MAX_CHARS && !written.includes('e') ? written : null;
+}
+
+/** The length of the rounded integer after which Excel was measured to show
+ *  a composed General's exponential form of the same length (see
+ *  {@link generalForms}). */
+const MEASURED_TIE_DIGITS = 5;
+
 /**
  * The texts Excel's General format has for a number (ECMA-376 §18.8.30),
  * widest first. Each character budget from the 11-character cap (sign
  * excluded) down to one has a single General form: narrower budgets first
  * drop rounded decimal places, then switch to exponential form as the
- * §18.8.30 conditions require. A value below one ends in its rounded integer,
- * `0`: Excel shows that where neither a decimal nor an exponential form fits
- * (issue #2592).
+ * §18.8.30 conditions require. A positive value below one ends in its
+ * rounded integer, `0`: Excel shows that where neither a decimal nor an
+ * exponential form fits (issue #2592).
  *
  * A composed General (a number under a text format, or a section with
  * literals) also has, after a rounded integer of five digits, the exponential
@@ -444,49 +478,58 @@ interface GeneralFormContext {
  * (`79312345`, whose same-length exponential would be `7.93E+07`) and a
  * percent section keep the plain General sequence until they are measured.
  *
- * The forms are produced one at a time, so a caller that stops at the first
- * it accepts pays for no other.
+ * A number has a dozen forms at most, so they are a list; `limit` stops at
+ * the first few (the text of a wide enough column is the first alone).
  */
-/** The length of the rounded integer after which Excel was measured to show
- *  a composed General's exponential form of the same length (see
- *  {@link generalForms}). */
-const MEASURED_TIE_DIGITS = 5;
-
-function* generalForms(num: number, context: GeneralFormContext): Generator<string, void, undefined> {
+function generalForms(num: number, context: GeneralFormContext, limit = Infinity): string[] {
   const { decimal, affixes } = context;
   // A lone section carries no sign of its own: the minus leads its literals.
   const prefix = (num < 0 ? '-' : '') + (affixes?.prefix ?? '');
   const suffix = affixes?.suffix ?? '';
-  if (!Number.isFinite(num)) {
-    yield prefix + String(Math.abs(num)) + suffix;
-    return;
+  // A percent section shows the value times 100, and what does not survive
+  // that multiplication is shown as it is.
+  if (!Number.isFinite(affixes?.percent ? num * 100 : num)) {
+    return [prefix + String(Math.abs(affixes?.percent ? num * 100 : num)) + suffix];
   }
   const form = (body: string): string => prefix + (decimal === '.' ? body : body.replace('.', decimal)) + suffix;
-  if (num === 0) {
-    yield form('0'); // canonicalizes -0 to "0"
-    return;
-  }
-  const value = decimalDigits(Math.abs(num));
-  // A percent section shows the value times 100: shift the decimal digits.
-  if (affixes?.percent) value.exp += 2;
+  if (num === 0) return [form('0')]; // canonicalizes -0 to "0"
+  const abs = Math.abs(num);
+  const forms: string[] = [];
   let budget = GENERAL_MAX_CHARS;
-  while (budget >= 1) {
+  // The text of a wide enough column is for most values the number as
+  // written; the decimal digits are taken only for a form after that.
+  const written = affixes?.percent ? null : writtenGeneralForm(abs);
+  if (written !== null) {
+    forms.push(form(written));
+    if (limit <= 1) return forms;
+    budget = written.length - 1;
+  }
+  const value = decimalDigits(abs);
+  // The value times 100, by shifting its decimal digits.
+  if (affixes?.percent) value.exp += 2;
+  const tie = (body: string): void => {
+    if (!context.composed || affixes?.percent || body.length !== MEASURED_TIE_DIGITS || !/^\d+$/.test(body)) return;
+    const exponential = generalExponential(value, MEASURED_TIE_DIGITS);
+    if (exponential?.length === MEASURED_TIE_DIGITS) forms.push(form(exponential));
+  };
+  if (written !== null) tie(written);
+  while (budget >= 1 && forms.length < limit) {
     const body = generalForBudget(value, budget);
     if (body === null) {
       budget--;
       continue;
     }
-    yield form(body);
-    if (context.composed && !affixes?.percent && body.length === MEASURED_TIE_DIGITS && /^\d+$/.test(body)) {
-      const exponential = generalExponential(value, MEASURED_TIE_DIGITS);
-      if (exponential?.length === MEASURED_TIE_DIGITS) yield form(exponential);
-    }
+    forms.push(form(body));
+    tie(body);
     // A form shorter than its budget is the form of every budget down to its
     // own length: each budget takes the longest form it holds.
     budget = Math.min(budget, body.length) - 1;
   }
-  // A value that rounds to zero has no digit left to show.
-  if (value.exp < -1 || (value.exp === -1 && value.digits[0] < 5)) yield form('0');
+  // A value that rounds to zero has no digit left to show. Only a positive
+  // one is measured: what Excel shows for a negative one (`-0`, `0`, `#`) is
+  // not, so it has no such form.
+  if (num > 0 && (value.exp < -1 || (value.exp === -1 && value.digits.charCodeAt(0) < 53))) forms.push(form('0'));
+  return forms;
 }
 
 /** The first General form of `num` that `fits` accepts ({@link generalForms}),
@@ -494,8 +537,9 @@ function* generalForms(num: number, context: GeneralFormContext): Generator<stri
  *  when no form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps
  *  the shortest form). */
 function firstGeneralForm(num: number, context: GeneralFormContext, fits?: (text: string) => boolean): string | null {
+  if (!fits) return generalForms(num, context, 1)[0] ?? null;
   for (const text of generalForms(num, context)) {
-    if (!fits || fits(text)) return text;
+    if (fits(text)) return text;
   }
   return null;
 }
@@ -549,8 +593,10 @@ export interface CellDisplayTexts {
   /** The unconstrained text: what a wide enough column shows. */
   text: string;
   /** Each further form a General number can shorten to, widest first.
-   *  Produced on demand, one at a time. Absent when there is none. */
-  alternates?: () => Iterable<string>;
+   *  Produced when asked for. Absent when there is none. With a
+   *  `query`, none when no form can contain it: the forms are made of the
+   *  characters of numbers and of the literals of the format. */
+  alternates?: (query?: string) => Iterable<string>;
 }
 
 /**
@@ -575,12 +621,31 @@ export function cellDisplayTexts(
   const context = generalFormContext(formatted, regionalFormat);
   return {
     text: formatted.text,
-    *alternates() {
-      for (const form of generalForms(value, context)) {
-        if (form !== formatted.text) yield form;
-      }
-    },
+    alternates: (query) => (query !== undefined && !generalFormsCanContain(query, context)
+      ? NO_FORMS
+      : generalForms(value, context).filter((form) => form !== formatted.text)),
   };
+}
+
+const NO_FORMS: readonly string[] = [];
+
+/** The characters every General form is made of besides its decimal symbol
+ *  and the literals of its section, in the case a search folds to. `infinity`
+ *  is the text of a value out of range. */
+const GENERAL_FORM_CHARACTERS = '0123456789e+-infinity';
+
+/** Whether a form of {@link generalForms} can contain `query`: whether each
+ *  of its characters is one a form is made of. A search for a word asks this
+ *  of every number of a sheet, so it is a scan of the query and no form is
+ *  produced. Case is ignored, which only lets more queries through. */
+function generalFormsCanContain(query: string, context: GeneralFormContext): boolean {
+  for (let i = 0; i < query.length; i++) {
+    const ch = query[i].toLowerCase();
+    if (GENERAL_FORM_CHARACTERS.includes(ch) || context.decimal.toLowerCase().includes(ch)) continue;
+    const { affixes } = context;
+    if (!affixes || !(affixes.prefix + affixes.suffix).toLowerCase().includes(ch)) return false;
+  }
+  return true;
 }
 
 function applyFormat(

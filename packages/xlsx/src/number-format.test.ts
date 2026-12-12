@@ -279,6 +279,25 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(forms(12345.678)).toEqual(['12345.678', '12345.68', '12345.7', '12346']);
     expect(forms(99999.99)).toEqual(['99999.99', '100000', '1E+05']);
     expect(formatGeneralNumber(0.1, chars(1))).toBe('0');
+    // Only positive values are measured: a negative one has no such form,
+    // and nothing is shown for it where no other form fits.
+    expect(forms(-0.1)).toEqual(['-0.1']);
+    expect(forms(-0.000123456).at(-1)).toBe('-1E-04');
+    expect(formatGeneralNumber(-0.1, chars(2), 'en-US')).toBeNull();
+  });
+  it('shows what a percent section multiplies out of range as it is', () => {
+    const forms = (n: number, code: string) => displayForms(numCell(n), styles(code));
+    expect(forms(1e307, 'General%')).toEqual(['Infinity%']);
+    expect(forms(-1e307, '"x"General%')).toEqual(['-xInfinity%']);
+    expect(forms(1e305, 'General%')).toEqual(['1E+307%']);
+  });
+  it('writes the widest form of a number of binary noise from its 15 digits', () => {
+    const forms = (n: number) => displayForms(numCell(n), styles('General'));
+    expect(forms(150000 * 1.37 + 0.123)[0]).toBe('205500.123');
+    expect(forms(0.1 + 0.2)).toEqual(['0.3', '0']);
+    expect(forms(1 / 3)[0]).toBe('0.333333333');
+    expect(forms(123456789012)[0]).toBe('1.23457E+11');
+    expect(forms(12345678901)[0]).toBe('12345678901');
   });
   it('shortens a General section between its literals, as Excel does', () => {
     const forms = (n: number, code: string) => displayForms(numCell(n), styles(code));
