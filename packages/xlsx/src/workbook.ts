@@ -1581,13 +1581,14 @@ export class XlsxWorkbook {
 
   /** @internal For one worksheet, each cell's displayed text under its
    *  effective number format, conditional formatting's override included (as
-   *  paint resolves it), followed by each shorter form a General number can
-   *  display at a narrower column (ECMA-376 §18.8.30); paint picks one by
+   *  paint resolves it), with each shorter form a General number can display
+   *  at a narrower column (ECMA-376 §18.8.30) on demand; paint picks one by
    *  width, so find matches any of them. The conditional formats are compiled
-   *  once per call. Every cell yields `[]` before the workbook is loaded. */
-  [xlsxCellDisplayTexts](ws: Worksheet): (cell: Cell) => string[] {
+   *  once per call. Every cell has an empty text before the workbook is
+   *  loaded. */
+  [xlsxCellDisplayTexts](ws: Worksheet): (cell: Cell) => { text: string; alternates?: (query?: string) => Iterable<string> } {
     const parsed = this.parsedWorkbook;
-    if (!parsed) return () => [];
+    if (!parsed) return () => ({ text: '' });
     const styles = parsed.styles;
     const cf = ws.conditionalFormats?.length ? compileCf(ws) : null;
     return (cell) => {
