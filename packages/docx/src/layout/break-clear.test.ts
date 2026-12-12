@@ -348,6 +348,59 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     ).window.xOffset).toBe(60);
   });
 
+  it('reads distant contour events only once across same-line clear restarts', () => {
+    const events = polygonWrap.polygonLineTopEventYPts;
+    let reads = 0;
+    const spy = vi.spyOn(polygonWrap, 'polygonLineTopEventYPts').mockImplementation((polygon, height, work) => {
+      const before = work.scheduleEventReadCount;
+      const result = events(polygon, height, work);
+      reads += work.scheduleEventReadCount - before;
+      return result;
+    });
+    try {
+      const counts = [4, 16, 36, 64].map((n) => {
+        reads = 0;
+        const floats: FloatRect[] = [];
+        const segments: LayoutSeg[] = [];
+        const expected = [];
+        for (let i = 0; i < n; i++) {
+          const x = 20 + 160 * i / n;
+          const y = 10 * i;
+          floats.push(float(x, x + 1, y, y + 1), contour('through', [
+            [195, 700], [198, 700],
+            ...Array.from({ length: Math.sqrt(n) }, (_, j) => [197 + j % 2, 701 + j] as const),
+            [198, 789], [195, 789],
+          ]));
+          segments.push(token('A'), br('left'), token('B'), br());
+          expected.push([y, 0], [y, x + 1]);
+        }
+        expect(placed(lay(segments, floats)).slice(0, 2 * n)).toEqual(expected);
+        return reads;
+      });
+      // One ordinary height schedule, two reads per distinct vertex height.
+      const base = [32, 192, 576, 1280];
+      expect(counts).toEqual(base);
+      expect(counts.slice(1).map((count, i) => count / counts[i]!))
+        .toEqual(base.slice(1).map((count, i) => count / base[i]!));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reports a blocked baseline without consulting a cold or warm schedule', () => {
+    const prepared = prepareFloatWrap([float(0, 200), contour('through', [[0, 100], [50, 100], [0, 200]])]);
+    const query = (hints?: LineSweepHints) => computePreparedLineFloatWindowWithDiagnostics(
+      10, 5, 10, 0, 200, prepared, 0, 200, undefined, 5, undefined, hints);
+    for (const warm of [false, true]) {
+      if (warm) expect(query().diagnostics.scheduleEventReadCount).toBeGreaterThan(0);
+      const { window, diagnostics } = query({ stopYPt: 10 });
+      expect(window.topY).toBeGreaterThan(10);
+      expect(diagnostics).toMatchObject({ evaluatedYCount: 1, scheduleOperationCount: 0,
+        scheduleEventReadCount: 0, contourReadCount: 0 });
+      expect(query({ stopYPt: 10, stopIsPageEnd: true }).window).toEqual({ topY: 10, xOffset: 0, maxWidth: 200 });
+    }
+  });
+
   it('restarts a clear on the same line on its baseline only, in both directions', () => {
     // An object leaves 20 at the line's start and a 3-wide region at its
     // end, with objects stacked below it. A clear of the start side (left

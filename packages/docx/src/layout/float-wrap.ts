@@ -1073,8 +1073,11 @@ export interface LineSweepHints {
   /** Absolute x positions (band edges) whose crossing by an object's
    *  boundary can change the admission: each is a sweep event. */
   readonly edgeXPts?: readonly number[];
-  /** A line top the search tests as a candidate before any lower one. */
+  /** Last candidate top. Equal to the starting top for a baseline-only
+   *  probe, which signals a miss by returning a later top. */
   readonly stopYPt?: number;
+  /** At the page end pagination needs a full band even on a miss. */
+  readonly stopIsPageEnd?: boolean;
   /** Physical edges every window the caller admits reaches above the stop
    *  line (a clearing break's cleared band edges, `clearSidesFree`): its
    *  left edge `paraX + xOffset` is at most `reachLeftPt +
@@ -3119,6 +3122,23 @@ function computePreparedLineFloatWindowCore(
   const paraXLeft = paraX;
   const paraXRight = paraX + maxWidth;
   const whole = prepared;
+  const stop = hints?.stopYPt;
+  if (stop !== undefined && topY >= stop) {
+    // One candidate. lineWindowAtY tests block overlap before projecting a
+    // contour. Don't build a scope or event order for each fragment band.
+    if (diagnostics) {
+      diagnostics.evaluatedYCount += 1;
+      diagnostics.activeFloatVisitCount += whole.floats.length;
+    }
+    const window = lineWindowAtY(topY, probeH, paraXLeft, paraXRight, maxWidth, whole,
+      columnXLeftPt, columnXRightPt, reference, polygonRequiredWidth, squareRequiredWidth, admitsWindow);
+    if (window) return window;
+    // Baseline callers discard a later top. Preserve that miss signal
+    // without evaluating a second band or accepting a blocked full width.
+    const missY = topY === stop && !hints?.stopIsPageEnd
+      ? topY + Math.max(Math.abs(topY) * Number.EPSILON, Number.MIN_VALUE) : topY;
+    return { topY: missY, xOffset: 0, maxWidth };
+  }
   // A clearing break's search (the only caller with sweep hints) reads only
   // the objects its band and column can meet (`bandScopedPreparation`), so
   // objects beside the band add no candidates to it. Past the last event of
@@ -3166,10 +3186,8 @@ function computePreparedLineFloatWindowCore(
   // window fits there the whole band at that line is returned, as past the
   // last event below. A line there does not fit the region, so pagination
   // moves it on; nothing below the stop line is scanned.
-  const stop = hints?.stopYPt;
   const structuralEvents = eventWindow(schedule.events, topY, stop ?? Number.POSITIVE_INFINITY, counters);
   const stopped = (y: number) => evaluate(y) ?? { topY: y, xOffset: 0, maxWidth };
-  if (stop !== undefined && topY >= stop) return { topY, xOffset: 0, maxWidth };
   // One candidate walk, WORD_TIGHT_WRAP_LINE_STEP_ADVANCE and
   // WORD_THROUGH_WRAP_LINE_STEP_ADVANCE included ("tight" below covers both
   // polygon kinds when enabled; tightEdgeTouch stays tight-only). Every

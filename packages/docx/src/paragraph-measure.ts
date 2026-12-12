@@ -344,6 +344,7 @@ export function measureParagraph(
         const hanging = Math.min(0, authored);
         const band = placement.wrap.lineWindow({
           topYPt: markTopPt, minimumStartWidthPt: 0, squareMinimumStartWidthPt: 0,
+          sweepHints: { stopYPt: markTopPt },
           probeHeightPt: markAdvancePt,
           paragraphXPt: paragraphXPt + (context.baseRtl ? 0 : hanging),
           maximumWidthPt: paragraphWidthPt - hanging,

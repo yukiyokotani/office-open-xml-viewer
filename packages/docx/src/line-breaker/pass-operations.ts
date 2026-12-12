@@ -683,20 +683,14 @@ function placeLineWindow(
   const clearHints: LineSweepHints | undefined = clear === undefined ? undefined : {
     edgeXPts: clear === 'left' ? [lineBandX]
       : clear === 'right' ? [lineBandX + lineBandWidth] : [lineBandX, lineBandX + lineBandWidth],
-    ...(Number.isFinite(wrapCtx.pageH) ? { stopYPt: wrapCtx.pageH } : {}),
+    ...(Number.isFinite(wrapCtx.pageH) ? { stopYPt: wrapCtx.pageH, stopIsPageEnd: true } : {}),
     // clearAdmits holds only for windows reaching these band edges.
     ...(clear === 'right' ? {} : { reachLeftPt: lineBandX }),
     ...(clear === 'left' ? {} : { reachRightPt: lineBandX + lineBandWidth }),
   };
-  // A query of one baseline only: its stop line lies just below `topY`, so
-  // a window there is returned as found and anything else comes back on a
-  // later top, which the caller discards. Used where a clear's line takes
-  // only a window on the baseline it already has (the same-line restart, and
-  // the trailing-indent probe of a cleared line): no top below it is
-  // searched.
-  const baselineOnly = (topY: number): LineSweepHints => ({
-    stopYPt: topY + Math.max(Math.abs(topY) * Number.EPSILON, Number.MIN_VALUE),
-  });
+  // A later gap (including a same-line clear, §17.18.3) and a trailing
+  // indent can only extend the line already placed on this baseline.
+  const baselineOnly = (topY: number): LineSweepHints => ({ stopYPt: topY });
   const query = (topY: number, x: number, width: number, height: number,
     requiredWidth = transaction.requirement, givenAdmits?: LineWindowAdmission, textWindow = true,
     baselineHints?: LineSweepHints) => {
@@ -780,6 +774,7 @@ function placeLineWindow(
     let window = query(topY, x, width, height, low, undefined, true, baselineHints);
     if (holds(window)) return window;
     const bound = query(topY, x, width, height, high, undefined, true, baselineHints);
+    if (baselineHints) return bound;
     const pitch = lineSearchPitch(height);
     while (pitch !== null && window.topY < bound.topY && Math.abs(window.topY) <= LINE_SEARCH_Y_LIMIT_PT
       && Math.abs(topY) <= LINE_SEARCH_Y_LIMIT_PT && retrySteps > 0) {
@@ -802,7 +797,7 @@ function placeLineWindow(
       // (§17.18.3: the text continues in the next region of the break's
       // line); without a window there the next line is placed as usual.
       const next = lineQuery(cursor.topY, left, right - left, probeH,
-        cursor.clearRestart ? baselineOnly(cursor.topY) : undefined);
+        baselineOnly(cursor.topY));
       if (next.topY === cursor.topY && next.maxWidth >= requirementOf(left, next)) {
         // A strictly smaller unvisited band gives monotonic horizontal
         // progress; the column and largest-side reference never shrink.
@@ -894,7 +889,7 @@ function placeLineWindow(
     breakerState.lineMarginExtension = extension;
   } else {
     const free = query(accepted.topY, wrapCtx.paraX + maxWidth, extension, extensionProbeH, extension,
-      undefined, false, transaction.clear ? baselineOnly(accepted.topY) : undefined);
+      undefined, false, baselineOnly(accepted.topY));
     breakerState.lineMarginExtension = free.topY === accepted.topY && free.xOffset === 0
       && free.maxWidth >= extension ? extension : 0;
   }
@@ -1528,7 +1523,7 @@ function applyClearBreak(operationState: PassOperationState, clear: BreakClear):
     // The next region of the break's line, as after a soft wrap at the
     // region's end.
     breakerState.fragmentCursor = {
-      topY: query.breakLineTopYPt, left: regionLeft, right: regionRight, clearRestart: true,
+      topY: query.breakLineTopYPt, left: regionLeft, right: regionRight,
     };
   } else if (action === 'nextLine') {
     // The next line's window search applies the clear (placeLineWindow).
