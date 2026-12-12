@@ -27,8 +27,8 @@ function realm(
     // character.
     return GENERIC.has(family) || (libraryFaces && !family.startsWith('Absent'));
   };
-  const box = (family: string, text: string) => family === installedLatin ? latinBox
-    : family === served ? [0.9, 0.3] : GENERIC.has(family) ? (/\p{Script=Han}/u.test(text) ? [0.95, 0.25] : [0.7, 0.3]) : [1.0, 0.25];
+  const box = (family: string) => family === installedLatin ? latinBox
+    : family === served ? [0.9, 0.3] : GENERIC.has(family) ? [0.7, 0.3] : [1.0, 0.25];
   const ctx = {
     font: '',
     textBaseline: 'alphabetic',
@@ -57,7 +57,7 @@ function realm(
         }
       }
       const [ascent, descent] = sentinelLead
-        ? [sentinelLead.ascent / SENTINEL_UPM, sentinelLead.descent / SENTINEL_UPM] : box(lead, text);
+        ? [sentinelLead.ascent / SENTINEL_UPM, sentinelLead.descent / SENTINEL_UPM] : box(lead);
       // Canvas reports the font box from the current textBaseline.
       const shift = ctx.textBaseline === 'top' ? -ascent! * size
         : ctx.textBaseline === 'middle' ? -(ascent! - descent!) * size / 2 : 0;
@@ -172,17 +172,6 @@ describe('PowerPoint line metric of the painting face', () => {
       expect(metricOf(ctx, paragraph('Ab', 'Latin Face'), rc, 'A')?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
       expect(ctx.textBaseline).toBe(baseline);
     }
-  });
-
-  it('probes generic owners with the cluster and keeps equal boxes together', () => {
-    const ctx = realm('Latin Face', '__served', false);
-    const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
-    const para = paragraph('Ab一二', 'sans-serif');
-    const [line] = layoutParagraph(ctx, para, 1e6, 24, '#000', 1 / 12700, 0, false, false, 1, undefined, rc);
-    expect(line!.segments.map(s => [s.text, s.lineMetric?.glyph])).toEqual([
-      ['Ab', { ascent: 0.7, descent: 0.3 }],
-      ['一二', { ascent: 0.95, descent: 0.25 }],
-    ]);
   });
 
   it('uses the measured generic owner for both the hard default and a missing face', () => {

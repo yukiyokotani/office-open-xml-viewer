@@ -1,5 +1,4 @@
-import { canvasClusterFontBox } from '@silurus/ooxml-core/internal/font-sources';
-import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
+import { canvasFontFaceBox, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
 import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
 
 /**
@@ -43,9 +42,9 @@ export interface ExcelLineBox {
 }
 
 /**
- * Everything PowerPoint's two line models need from one face. Generic CSS
- * families can resolve to different faces by script, so their cache keys
- * include the cluster that established ownership.
+ * Everything PowerPoint's two line models need from one face. Instances are
+ * interned per Canvas font and Far East class, so two segments compare equal
+ * exactly when they size a line with the same face.
  */
 export interface PowerPointFaceMetrics {
   /** #1610 ascent share of the 1.2 × size line box. */
@@ -88,17 +87,15 @@ export function powerPointFaceMetrics(
   font: string,
   farEast: boolean,
   cache: PowerPointFaceMetricsCache = new Map(),
-  genericCluster?: string,
 ): PowerPointFaceMetrics | undefined {
-  const face = `${farEast ? 1 : 0}\0${font}`;
-  const key = genericCluster === undefined ? face : `cluster\0${face}\0${genericCluster}`;
+  const key = `${farEast ? 1 : 0}\0${font}`;
   const cached = cache.get(key);
   if (cached !== undefined) {
     cache.delete(key);
     cache.set(key, cached);
     return cached ?? undefined;
   }
-  const metrics = measureFaceMetrics(context, font, farEast, genericCluster ?? 'M');
+  const metrics = measureFaceMetrics(context, font, farEast);
   cache.set(key, metrics);
   if (cache.size > SHARE_CACHE_LIMIT) {
     const oldest = cache.keys().next().value;
@@ -111,9 +108,8 @@ function measureFaceMetrics(
   context: CanvasFontBoxProbeContext,
   font: string,
   farEast: boolean,
-  cluster: string,
 ): PowerPointFaceMetrics | null {
-  const glyph = canvasClusterFontBox(context, font, cluster);
+  const glyph = canvasFontFaceBox(context, font);
   if (!glyph || !(glyph.ascent > 0 && glyph.descent >= 0)) return null;
   const share = glyph.ascent / (glyph.ascent + glyph.descent);
   if (!(share > 0 && share < 1)) return null;

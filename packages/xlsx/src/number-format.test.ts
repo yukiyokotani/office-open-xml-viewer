@@ -241,34 +241,26 @@ describe('General format — fitting the available width (ECMA-376 §18.8.30, is
     expect(formatGeneralNumber(123456789.123456, em(4400))).toBe('1.23E+08');
     expect(formatGeneralNumber(123456789.123456, em(4600))).toBe('123456789');
   });
-  it('shortens only General numbers and marks overflow for painting', () => {
+  it('shortens only General numbers and never hides a value', () => {
     const fit = chars(8);
     const general = formatCellValueWithColor(numCell(Math.PI), styles('General'));
     expect(fitGeneralNumber(numCell(Math.PI), general, fit)).toEqual({ text: '3.141593', general: true });
     const builtin = formatCellValueWithColor(numCell(Math.PI), builtinStyles(0));
     expect(fitGeneralNumber(numCell(Math.PI), builtin, fit)).toEqual({ text: '3.141593', general: true });
-    // Explicit formats keep their text, too wide or not.
+    // Explicit formats keep their text, too wide or not (Excel's "###" for them is not drawn).
     const fixed = formatCellValueWithColor(numCell(123456.789), styles('0.000'));
     expect(fitGeneralNumber(numCell(123456.789), fixed, fit)).toBe(fixed);
     const red = formatCellValueWithColor(numCell(123456.789), styles('[Red]0.000'));
     expect(fitGeneralNumber(numCell(123456.789), red, fit)).toBe(red);
-    // When no form fits, retain the original text and signal the hash fill.
+    // When no form fits, the shortest one is kept instead of a "#" fill.
     const bigGeneral = formatCellValueWithColor(numCell(123456789), styles('General'));
-    expect(fitGeneralNumber(numCell(123456789), bigGeneral, chars(4))).toEqual({ ...bigGeneral, fill: true });
+    expect(fitGeneralNumber(numCell(123456789), bigGeneral, chars(4))).toEqual({ text: '1E+08', general: true });
     expect(fitGeneralNumber(numCell(0.3), formatCellValueWithColor(numCell(0.3), styles('General')), chars(1)))
-      .toEqual({ text: '0.3', general: true, fill: true });
+      .toEqual({ text: '0.3', general: true });
     expect(fitGeneralNumber(numCell(Math.PI), general, chars(1))).toEqual({ text: '3', general: true });
     const text: Cell = { row: 1, col: 1, value: { type: 'text', text: 'a long text value' }, styleIndex: 0 };
     const textFormatted = formatCellValueWithColor(text, styles('General'));
     expect(fitGeneralNumber(text, textFormatted, fit)).toBe(textFormatted);
-  });
-  it('shortens color-qualified General and distinguishes text and literals from numeric formats', () => {
-    const cell = numCell(123456789);
-    const colored = formatCellValueWithColor(cell, styles('[Red]General'));
-    expect(fitGeneralNumber(cell, colored, chars(5))).toMatchObject({ text: '1E+08', color: '#FF0000' });
-    for (const format of [builtinStyles(49), styles('@'), styles('"literal"')]) {
-      expect(formatCellValueWithColor(cell, format).textOnly).toBe(true);
-    }
   });
   it('lists every General form a cell can display, for find', () => {
     const forms = cellDisplayTexts(numCell(Math.PI), styles('General'));
