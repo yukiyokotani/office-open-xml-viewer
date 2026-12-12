@@ -989,25 +989,31 @@ export interface LineSweepHints {
   /** A line top the search tests as a candidate before any lower one. */
   readonly stopYPt?: number;
   /** Physical edges every window the caller admits reaches above the stop
-   *  line (a clearing break's cleared band edges, `clearSidesFree`): while
-   *  one object's blocked span covers such an edge no window is admitted,
-   *  so the search goes straight to that object's bottom
-   *  (`coveredEdgeBottom`). */
+   *  line (a clearing break's cleared band edges, `clearSidesFree`). Where
+   *  they are the queried band's own edges, a window there is one free gap
+   *  from that edge at least the required width wide (both edges: the whole
+   *  band), so while a fixed object blocks part of that span nothing is
+   *  admitted and the search goes straight to that object's bottom
+   *  (`requiredSpanBlockedBottom`). */
   readonly reachLeftPt?: number;
   readonly reachRightPt?: number;
 }
 
 /**
  * The lowest bottom of the objects that, on the band at `topY`, keep every
- * window from reaching a required edge (LineSweepHints.reachLeftPt /
- * reachRightPt) for as long as they meet the band, or null. Only objects
- * whose blocking does not change down their extent count: a square
- * rectangle without contour or exempt line whose blocked span covers the
- * edge from the band's own edge (a gap the band starts beside cannot
- * reach past it), and a topAndBottom object of the column. Each meets every
- * later band down to its bottom, so no candidate before it is admitted.
+ * admitted window (LineSweepHints.reachLeftPt / reachRightPt) out for as
+ * long as they meet the band, or null. An admitted window reaches the
+ * required edges, so it is the free gap from the band's edge (both edges:
+ * the whole band), at least as wide as the solver's least requirement
+ * (MIN_LINE_GAP, the polygon and square widths): an object blocking part of
+ * that span refuses it. Only objects whose blocking does not change down
+ * their extent count: a square rectangle without contour or exempt line,
+ * and a topAndBottom object of the column. Each meets every later band down
+ * to its bottom, so no candidate before it is admitted. Edges other than
+ * the queried band's (a band solved on the column, `indentsFromFloats`)
+ * give no span: null.
  */
-function coveredEdgeBottom(
+function requiredSpanBlockedBottom(
   prepared: PreparedFloatWrap,
   topY: number,
   probeH: number,
@@ -1016,12 +1022,24 @@ function coveredEdgeBottom(
   columnXLeftPt: number,
   columnXRightPt: number,
   reference: LineFloatReference,
+  polygonRequiredWidth: number,
+  squareRequiredWidth: number,
   hints: LineSweepHints,
 ): number | null {
+  const reachLeft = hints.reachLeftPt !== undefined;
+  const reachRight = hints.reachRightPt !== undefined;
+  if ((reachLeft && hints.reachLeftPt !== paraXLeft) || (reachRight && hints.reachRightPt !== paraXRight)) {
+    return null;
+  }
+  const least = Math.max(MIN_LINE_GAP, Math.min(polygonRequiredWidth, squareRequiredWidth));
+  if (!(least >= MIN_LINE_GAP)) return null;
+  // The span every admitted window holds, narrowed by the margin so an
+  // object only touching it does not count.
+  const spanLeft = unreducedExactFromNumber((reachLeft ? paraXLeft : paraXRight - least) + REQUIRED_SPAN_MARGIN_PT);
+  const spanRight = unreducedExactFromNumber((reachRight ? paraXRight : paraXLeft + least) - REQUIRED_SPAN_MARGIN_PT);
+  if (compareExactRational(spanRight, spanLeft) <= 0) return null;
   const exactTop = unreducedExactFromNumber(topY);
   const exactBottom = addUnreducedExact(exactTop, unreducedExactFromNumber(probeH));
-  const exactLeft = unreducedExactFromNumber(paraXLeft);
-  const exactRight = unreducedExactFromNumber(paraXRight);
   let lowest: number | null = null;
   for (const float of prepared.floats) {
     const { rect } = float;
@@ -1035,14 +1053,9 @@ function coveredEdgeBottom(
     if (rect.mode !== 'square' || float.polygon || rect.exemptLineTopPt !== undefined) continue;
     if (!bandMeetsRectY(rect, exactTop, exactBottom)) continue;
     if (!floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)) continue;
-    const covers = floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
-      .some(({ l, r }) => (hints.reachLeftPt !== undefined
-        && compareExactRational(l, exactLeft) <= 0
-        && compareExactRational(r, unreducedExactFromNumber(hints.reachLeftPt + COVERED_EDGE_MARGIN_PT)) >= 0)
-        || (hints.reachRightPt !== undefined
-          && compareExactRational(r, exactRight) >= 0
-          && compareExactRational(l, unreducedExactFromNumber(hints.reachRightPt - COVERED_EDGE_MARGIN_PT)) <= 0));
-    if (covers) lowest = rect.yBottom;
+    const blocks = floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference)
+      .some(({ l, r }) => compareExactRational(l, spanRight) < 0 && compareExactRational(r, spanLeft) > 0);
+    if (blocks) lowest = rect.yBottom;
   }
   return lowest;
 }
@@ -1054,9 +1067,10 @@ function hasLineSteppingContour(prepared: PreparedFloatWrap, reference: LineFloa
     polygon !== null && (polygon.kind === 'tight' || reference.stepThroughPolygons === true));
 }
 
-/** How far past a required edge an object's blocked span must reach to
- * cover it: far wider than the 1e-9 pt a window's edge is compared with. */
-const COVERED_EDGE_MARGIN_PT = 1e-6;
+/** How far inside the required span an object's blocked span must reach
+ * to block it: far wider than the 1e-9 pt a window's edge is compared with
+ * and the rounding of a gap to a window. */
+const REQUIRED_SPAN_MARGIN_PT = 1e-6;
 
 /** Caller test of a candidate window beyond its width requirement (the
  * window as `lineWindowAtY` would return it). Used for a numbered first line,
@@ -1894,8 +1908,9 @@ function computePreparedLineFloatWindowCore(
   // topY is grid position 0.
   let cursorOnGrid = true;
   let structuralIndex = 0;
-  // A required edge an object covers (LineSweepHints.reachLeftPt / Right)
-  // admits nothing before that object's bottom, a structural event: the
+  // A fixed object blocking the span every admitted window holds
+  // (LineSweepHints.reachLeftPt / Right, `requiredSpanBlockedBottom`)
+  // admits nothing before its bottom, a structural event: the
   // walk goes there directly, as the sweep would after refusing every
   // event in between. Only where no line-stepping contour takes part in
   // the skipped range, so the walk's state there is the sweep's.
@@ -1907,8 +1922,8 @@ function computePreparedLineFloatWindowCore(
     let next: number;
     let nextOnGrid: boolean;
     const jump = covered
-      ? coveredEdgeBottom(active!(floor, cursor), cursor, probeH, paraXLeft, paraXRight,
-        columnXLeftPt, columnXRightPt, reference, hints!)
+      ? requiredSpanBlockedBottom(active!(floor, cursor), cursor, probeH, paraXLeft, paraXRight,
+        columnXLeftPt, columnXRightPt, reference, polygonRequiredWidth, squareRequiredWidth, hints!)
       : null;
     if (jump !== null && jump > cursor
       && !(pitch !== null && hasLineSteppingContour(active!(floor, jump), reference))) {

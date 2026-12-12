@@ -230,16 +230,17 @@ describe('w:br w:clear on a hanging first line', () => {
 });
 
 describe('w:br w:clear beside overlapping pictures', () => {
-  // A 5 pt picture at the margin from the paragraph's top (72) to 692, and
-  // 160, 320 or 640 more at the same x from 96, each 0.8 pt taller than the
-  // last. The picture to 692 covers the cleared edge all along, so the
-  // clear's search goes to its bottom without stepping through the end of
-  // every overlapping picture: the work grows linearly with them.
-  const stacked = (count: number) => Array.from({ length: count }, (_, index) => {
+  // A 5 pt picture from the paragraph's top (72) to 692, at the margin or
+  // 100 pt in, and 160, 320 or 640 more at the same x from 96, each 0.8 pt
+  // taller than the last. The picture to 692 blocks the full-width line the
+  // clear needs all along, so the clear's search goes to its bottom without
+  // stepping through the end of every overlapping picture: the work grows
+  // linearly with them.
+  const stacked = (count: number, offsetPt: number) => Array.from({ length: count }, (_, index) => {
     const height = 1 + 0.8 * index;
     return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
       + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
-      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+      + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
       + `<wp:positionV relativeFrom="page"><wp:posOffset>${96 * EMU}</wp:posOffset></wp:positionV>`
       + `<wp:extent cx="${5 * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
       + `<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
@@ -249,10 +250,12 @@ describe('w:br w:clear beside overlapping pictures', () => {
       + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
       + '</wp:anchor></w:drawing></w:r>';
   }).join('');
-  it('restarts clear=all at 692 with work linear in the pictures', () => {
+  it.each([0, 100])('restarts clear=all at 692 with work linear in the pictures, %i pt in', (offsetPt) => {
     const visits = [160, 320, 640].map((count) => {
       lineQueries.length = 0;
-      const placed = layoutParagraph('all', { widthPt: 5, heightPt: 620, extra: stacked(count) }).lines
+      const placed = layoutParagraph('all', {
+        offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, offsetPt),
+      }).lines
         .map((line) => [line.bounds.yPt, line.placements
           .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
       expect(placed.find(([, text]) => text === 'B')?.[0], `${count}`).toBeCloseTo(692, 1);
