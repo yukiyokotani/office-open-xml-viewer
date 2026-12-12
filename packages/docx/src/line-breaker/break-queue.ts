@@ -299,8 +299,10 @@ export function isInklessLineItem(item: LayoutSeg): boolean {
 }
 
 export interface GapTransaction {
-  /** Continuation origin while this physical line may still take a later gap. */
-  cursor: { topY: number; left: number; right: number } | null;
+  /** Continuation origin while this physical line may still take a later
+   *  gap. `clearRestart`: the next region after a clearing break's
+   *  same-line restart (§17.18.3). */
+  cursor: { topY: number; left: number; right: number; clearRestart?: true } | null;
   /** Top requested for a new physical line (solver searches downward from it). */
   requestTopY: number;
   /** Width the next gap must offer, in solver units (incl. positive first-line indent). */
@@ -366,7 +368,7 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     positionReferencePt: undefined as number | null | undefined,
     firstPositioned: undefined as LayoutTextSeg | undefined,
     uniformPositionEligible: true,
-    fragmentCursor: null as { topY: number; left: number; right: number } | null,
+    fragmentCursor: null as { topY: number; left: number; right: number; clearRestart?: true } | null,
     /** Pass-local admission transaction of the line fragment being filled. */
     gapTransaction: null as GapTransaction | null,
     /** Queue item taken by the iterator and not yet committed or re-queued. */

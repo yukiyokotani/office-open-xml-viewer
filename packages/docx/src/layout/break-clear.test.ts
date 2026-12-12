@@ -301,6 +301,49 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     ).window.xOffset).toBe(60);
   });
 
+  it('restarts a clear on the same line on its baseline only, in both directions', () => {
+    // An object leaves 20 at the line's start and a 3-wide region at its
+    // end, with objects stacked below it. A clear of the start side (left
+    // left-to-right, right right-to-left) with nothing on that side goes on
+    // in the next region of the break's line (§17.18.3). That region is too
+    // narrow, so the text takes the next line as after a plain break, and
+    // the restart reads only the break's baseline: the work does not grow
+    // with the stacked objects.
+    const run = (rtl: boolean, stacked: number) => {
+      const span = (left: number, right: number, top: number, bottom: number) =>
+        rtl ? float(200 - right, 200 - left, top, bottom) : float(left, right, top, bottom);
+      const floats = [span(20, 197, 0, 60),
+        ...Array.from({ length: stacked }, (_, index) => span(0, 200, 60 + 20 * index, 80 + 20 * index))];
+      const prepared = prepareFloatWrap(floats);
+      const reference = { xLeftPt: 0, xRightPt: 200, readingDirection: rtl ? 'rtl' : 'ltr' } as const;
+      let evaluated = 0;
+      const wrap: WrapLayoutCtx = {
+        floats, paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 200,
+        readingDirection: reference.readingDirection, pageH: Number.POSITIVE_INFINITY, lineBoxH: () => 10,
+        lineWindow: (input) => {
+          const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
+            input.topYPt, input.minimumStartWidthPt, input.probeHeightPt, input.paragraphXPt,
+            input.maximumWidthPt, prepared, input.columnXPt, input.columnXPt + input.columnWidthPt, reference,
+            input.squareMinimumStartWidthPt ?? input.minimumStartWidthPt, input.admitsWindow, input.sweepHints,
+          );
+          evaluated += diagnostics.evaluatedYCount;
+          return { topYPt: window.topY, xOffsetPt: window.xOffset, maximumWidthPt: window.maxWidth };
+        },
+        clearBreak: (query) => classifyClearBreak(prepared, query, reference),
+      };
+      const lines = layoutLines(context(), [token('AA'), br(rtl ? 'right' : 'left'), token('BB')], 200, 0, 1, [],
+        wrap, {}, 0, undefined, undefined, undefined, undefined, rtl);
+      return { placed: placed(lines), evaluated };
+    };
+    for (const rtl of [false, true]) {
+      const results = [20, 40, 80].map((stacked) => run(rtl, stacked));
+      for (const { placed: lines } of results) {
+        expect(lines, `rtl ${rtl}`).toEqual([[0, rtl ? 180 : 0], [10, rtl ? 180 : 0]]);
+      }
+      expect(new Set(results.map(({ evaluated }) => evaluated)).size, `rtl ${rtl}`).toBe(1);
+    }
+  });
+
   it('makes no float query in the region after a clear reached its end', () => {
     // A left object down to 40, the region's end, and full-width objects
     // stacked below it. The line after the clear=all reaches the end: it is

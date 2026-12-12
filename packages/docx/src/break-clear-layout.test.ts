@@ -57,15 +57,17 @@ interface Placement {
   readonly wrap?: string;
   /** Picture height (pt). */
   readonly heightPt?: number;
+  /** Picture width (pt). */
+  readonly widthPt?: number;
   /** Further anchor runs before "A". */
   readonly extra?: string;
 }
 
 function docx(
   clear: string | null,
-  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96, extra = '' }: Placement = {},
+  { offsetPt = 0, pPr = '', wrap = '<wp:wrapSquare wrapText="bothSides"/>', heightPt = 96, widthPt = 96, extra = '' }: Placement = {},
 ): Uint8Array {
-  const size = 96 * EMU;
+  const size = widthPt * EMU;
   const height = heightPt * EMU;
   const picture = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
     + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
@@ -268,20 +270,45 @@ describe('w:br w:clear at the end of the body', () => {
   // or 80 full-width pictures fill the bottom margin below it. The line
   // after clear=all reaches the body's end: B moves to the next page, and no
   // line query looks below 720 pt.
-  const bottomMargin = (count: number) => Array.from({ length: count }, (_, index) => {
+  const bottomMargin = (count: number, offsetPt = 0) => Array.from({ length: count }, (_, index) => {
     const height = 72 / count;
+    const width = 468 - offsetPt;
     return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
       + `relativeHeight="${251659265 + index}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
-      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+      + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
       + `<wp:positionV relativeFrom="page"><wp:posOffset>${Math.round((720 + index * height) * EMU)}</wp:posOffset></wp:positionV>`
-      + `<wp:extent cx="${468 * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+      + `<wp:extent cx="${width * EMU}" cy="${Math.round(height * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
       + `<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="${index + 2}" name="Picture ${index + 2}"/>`
       + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 2}" name="p.png"/>`
       + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
-      + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${468 * EMU}" cy="${Math.round(height * EMU)}"/></a:xfrm>`
+      + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${width * EMU}" cy="${Math.round(height * EMU)}"/></a:xfrm>`
       + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
       + '</wp:anchor></w:drawing></w:r>';
   }).join('');
+  it('restarts clear=left on its own baseline only, never below the body', () => {
+    // The picture stands 40 pt from the margin and leaves a 3 pt region on
+    // its right, too narrow for B: clear=left (no object on its start side)
+    // continues in that region of the break's line (§17.18.3), finds no
+    // room there and B takes the next line, as after a plain break. The
+    // same-line restart reads only the break's baseline: no query returns a
+    // top below the body's end (candidate tops strictly increase up to it).
+    for (const count of [20, 40, 80]) {
+      for (const clear of [null, 'left'] as const) {
+        lineQueries.length = 0;
+        const pages = layoutPages(clear, {
+          offsetPt: 40, widthPt: 425, heightPt: 648, extra: bottomMargin(count, 40),
+        });
+        const placed = pages[0]!.layers.body
+          .flatMap((node) => node.kind === 'paragraph' ? node.lines : [])
+          .map((line) => [line.bounds.yPt, line.placements
+            .flatMap((piece) => piece.kind === 'text' ? [piece.text] : []).join('')] as const);
+        expect(placed, `${clear} ${count}`).toEqual([[72, 'A'], [96, 'B']]);
+        expect(Math.max(...lineQueries.map(({ resultYPt }) => resultYPt)), `${clear} ${count}`)
+          .toBeLessThanOrEqual(720);
+      }
+    }
+  });
+
   it('stops the clear at 720 pt and moves B to the next page', () => {
     for (const count of [20, 40, 80]) {
       lineQueries.length = 0;
