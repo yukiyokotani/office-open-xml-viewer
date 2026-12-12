@@ -1,6 +1,6 @@
 {
   "name": "@silurus/ooxml-site",
-  "version": "0.91.0",
+  "version": "0.92.0",
   "private": true,
   "type": "module",
   "description": "Showcase / marketing site for @silurus/ooxml",
