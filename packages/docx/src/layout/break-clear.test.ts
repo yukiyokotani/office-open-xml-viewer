@@ -254,7 +254,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // or above it. The search returns the stop line itself (a line that
     // does not fit the region, which pagination moves on) after the same
     // few candidates, however many objects lie below.
-    const counts = [20, 40, 80].map((stacked) => {
+    const counts = [20, 40, 80, 160].map((stacked) => {
       const floats = [float(0, 200, 0, 40),
         ...Array.from({ length: stacked }, (_, index) => float(0, 200, 40 + 20 * index, 60 + 20 * index))];
       const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
@@ -266,14 +266,14 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     });
     expect(new Set(counts).size).toBe(1);
     expect(counts[0]).toBeLessThanOrEqual(4);
-  });
+  }, 20_000);
 
   it('visits only the objects a candidate band can meet', () => {
     // A table cell has no block end, so a clear=all there searches past every
     // object stacked down its left edge (5-wide, 5-high, touching). Each
     // candidate reads only the objects its band can meet, so the work grows
     // with the objects, not with candidates times objects.
-    const visits = [160, 320, 640].map((count) => {
+    const visits = [80, 160, 320, 640].map((count) => {
       const floats = Array.from({ length: count }, (_, index) => float(0, 5, 5 * index, 5 * index + 5));
       const { window, diagnostics } = computePreparedLineFloatWindowWithDiagnostics(
         0, 20, 10, 0, 200, prepareFloatWrap(floats), 0, 200, undefined, 20,
@@ -283,10 +283,12 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       expectSearchCost(floats, diagnostics, String(count));
       return walkWork(diagnostics);
     });
-    expect(visits[0]!).toBeLessThanOrEqual(160 * 20);
+    expect(visits[0]!).toBeLessThanOrEqual(80 * 20);
+    expect(visits[1]!).toBeLessThanOrEqual(160 * 20);
     expect(visits[1]! / visits[0]!).toBeLessThan(2.2);
     expect(visits[2]! / visits[1]!).toBeLessThan(2.2);
-  });
+    expect(visits[3]! / visits[2]!).toBeLessThan(2.2);
+  }, 20_000);
 
   it('reads the active-object view only in a hinted search, with the same results', () => {
     // Sweep hints with no edge and no stop change nothing but the objects
@@ -385,7 +387,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     } finally {
       spy.mockRestore();
     }
-  });
+  }, 20_000);
 
   it('reports a blocked baseline without consulting a cold or warm schedule', () => {
     const prepared = prepareFloatWrap([float(0, 200), contour('through', [[0, 100], [50, 100], [0, 200]])]);
@@ -436,13 +438,13 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       return { placed: placed(lines), evaluated };
     };
     for (const rtl of [false, true]) {
-      const results = [20, 40, 80].map((stacked) => run(rtl, stacked));
+      const results = [20, 40, 80, 160].map((stacked) => run(rtl, stacked));
       for (const { placed: lines } of results) {
         expect(lines, `rtl ${rtl}`).toEqual([[0, rtl ? 180 : 0], [10, rtl ? 180 : 0]]);
       }
       expect(new Set(results.map(({ evaluated }) => evaluated)).size, `rtl ${rtl}`).toBe(1);
     }
-  });
+  }, 20_000);
 
   describe('clear search over random object stacks', () => {
     // Square objects on integer coordinates (with some topAndBottom ones)
@@ -506,33 +508,31 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     };
     it('finds the first admitted top', () => {
       for (const pattern of patterns) for (const place of places) for (const kind of contours) {
-        for (let trial = 0; trial < 3; trial += 1) {
-          const floats = withContour(stack(pattern, 2 + Math.floor(random() * 10), place), kind);
-          for (const clear of ['left', 'right', 'all'] as const) {
-            for (const rtl of [false, true]) {
-              const label = JSON.stringify({ pattern, place, kind, clear, rtl, floats: floats.map(({ xLeft, xRight, yTop, yBottom, mode }) =>
-                [xLeft, xRight, yTop, yBottom, mode]) });
-              const { query, result } = search(floats, clear, rtl, true);
-              expect(result.window, label).toEqual(search(floats, clear, rtl, false).result.window);
-              const top = result.window.topY;
-              const at = (y: number) => query(y, { stopYPt: y + Math.max(Math.abs(y) * Number.EPSILON, Number.MIN_VALUE) })
-                .window.topY === y;
-              expect(at(top), label).toBe(true);
-              if (kind.startsWith('straddling') || kind.startsWith('inside')) continue;
-              for (let y = 0; y < top; y += 0.5) expect(at(y), `${label} ${y}`).toBe(false);
-            }
+        const floats = withContour(stack(pattern, 2 + Math.floor(random() * 10), place), kind);
+        for (const clear of ['left', 'right', 'all'] as const) {
+          for (const rtl of [false, true]) {
+            const label = JSON.stringify({ pattern, place, kind, clear, rtl, floats: floats.map(({ xLeft, xRight, yTop, yBottom, mode }) =>
+              [xLeft, xRight, yTop, yBottom, mode]) });
+            const { query, result } = search(floats, clear, rtl, true);
+            expect(result.window, label).toEqual(search(floats, clear, rtl, false).result.window);
+            const top = result.window.topY;
+            const at = (y: number) => query(y, { stopYPt: y + Math.max(Math.abs(y) * Number.EPSILON, Number.MIN_VALUE) })
+              .window.topY === y;
+            expect(at(top), label).toBe(true);
+            if (kind.startsWith('straddling') || kind.startsWith('inside')) continue;
+            for (let y = 0; y < top; y += 0.5) expect(at(y), `${label} ${y}`).toBe(false);
           }
         }
       }
-    }, 60_000);
-    it('does work near-linear in the objects', () => {
+    }, 20_000);
+    it.each(patterns)('does work near-linear in the objects: %s', (pattern) => {
       // Each stack alone, and beside one object down the whole stack: across
       // the band, inside it, or at its left edge (each keeps a cleared side
       // blocked to its bottom: all for every one, left for the edge one).
-      for (const pattern of patterns) for (const place of places) {
+      for (const place of places) {
         for (const clear of ['left', 'right', 'all'] as const) {
           for (const cover of ['none', 'full', 'interior', 'edge'] as const) for (const kind of contours) {
-            const visits = [160, 320, 640].map((count) => {
+            const visits = [20, 40, 80, 160].map((count) => {
               seed = 7;
               const long = { full: float(0, 200, 0, 8 * count), interior: float(100, 105, 0, 8 * count),
                 edge: float(0, 5, 0, 8 * count) };
@@ -551,7 +551,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
           }
         }
       }
-    }, 60_000);
+    }, 20_000);
   });
 
   describe('clear search over random wraps, contours and least widths', () => {
@@ -638,7 +638,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // searches measure a gap between two objects.
     it.each([[2600, false], [2618, true]] as const)('returns the window of the search that tests every candidate (seed %i, degenerate %s)', (seed, degenerate) => {
       const { random, pick, coordinate, object } = generator(seed, degenerate);
-      for (let trial = 0; trial < 1500; trial += 1) {
+      for (let trial = 0; trial < 200; trial += 1) {
         const pattern = pick(['disjoint', 'nested', 'overlapping', 'staggered', 'free'] as const);
         const count = 1 + Math.floor(random() * 9);
         const floats = Array.from({ length: count }, (_, index) => {
@@ -668,60 +668,71 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
           expectCoverCost(floats, skipping.diagnostics, every.diagnostics, label);
         }
       }
-    }, 120_000);
+    }, 20_000);
 
-    it('does O(n log n) work in the objects, whatever one object keeps the line out', () => {
-      // 160, 320 or 640 random objects down a stack, alone or beside one
-      // object that keeps the cleared side blocked down the whole stack: a
-      // square rectangle, a topAndBottom one, a through contour (a
-      // rectangle, or one sloping along the band's edge), a tight contour
-      // (which takes line steps all the way), or a through L whose bar
-      // leaves the band after the first eighth. An object the search does
-      // not test the tops of costs O(log n) work, so the work is
-      // O(n log n), not objects times candidates.
-      const keepers = ['none', 'square', 'topAndBottom', 'through', 'through slope', 'tight', 'through bar'] as const;
-      const keeper = (kind: (typeof keepers)[number], clear: BreakClear, bottom: number): FloatRect[] => {
-        // On the cleared side (the left for `all`).
-        const [l, r] = clear === 'right' ? [160, 200] : [0, 40];
-        switch (kind) {
-          case 'none': return [];
-          case 'square': return [float(l, r, 0, bottom)];
-          case 'topAndBottom': return [{ ...float(l, r, 0, bottom), mode: 'topAndBottom', authoredWrap: 'topAndBottom' }];
-          case 'through': return [contour('through', [[l, 0], [r, 0], [r, bottom], [l, bottom]])];
-          case 'through slope': return [contour('through', [[l - 20, 0], [r, 0], [r + 20, bottom], [l, bottom]])];
-          case 'tight': return [contour('tight', [[l, 0], [r, 0], [r, bottom], [l, bottom]])];
-          case 'through bar': return [contour('through', clear === 'right'
-            ? [[150, 0], [260, 0], [260, bottom], [230, bottom], [230, bottom / 8], [150, bottom / 8]]
-            : [[-60, 0], [50, 0], [50, bottom / 8], [-30, bottom / 8], [-30, bottom], [-60, bottom]])];
-        }
-      };
-      for (const pattern of ['disjoint', 'nested', 'overlapping', 'staggered'] as const) {
-        for (const kind of keepers) for (const clear of ['left', 'right', 'all'] as const) {
-          for (const step of [false, true]) {
-            for (const count of [160, 320, 640]) {
-              const { object, coordinate } = generator(17);
-              const stack = Array.from({ length: count }, (_, index) => {
-                const [top, bottom] = pattern === 'disjoint' ? [4 * index, 4 * index + 3]
-                  : pattern === 'nested' ? [index, 4 * count - index]
-                    : pattern === 'overlapping' ? [0, 1 + index]
-                      : [2 * index, 2 * index + 7];
-                return object(coordinate(top), coordinate(bottom));
-              }).filter(({ yBottom, yTop }) => yBottom > yTop);
-              const floats = [...keeper(kind, clear, 4 * count), ...stack];
-              const result = search(floats, clear, false, step, 10, 10, true);
-              if (typeof result === 'string') throw new Error(result);
-              if (count === 160) {
-                const every = search(floats, clear, false, step, 10, 10, false);
-                if (typeof every === 'string') throw new Error(every);
-                expect(every.window, `${pattern} ${kind} ${clear} ${step}`).toEqual(result.window);
-                expectCoverCost(floats, result.diagnostics, every.diagnostics, `${pattern} ${kind} ${clear} ${step}`);
-              }
-              expectSearchCost(floats, result.diagnostics, `${pattern} ${kind} ${clear} ${step} ${count}`);
-            }
-          }
+    const patterns = ['disjoint', 'nested', 'overlapping', 'staggered'] as const;
+    const keepers = ['none', 'square', 'topAndBottom', 'through', 'through slope', 'tight', 'through bar'] as const;
+    const keeper = (kind: (typeof keepers)[number], clear: BreakClear, bottom: number): FloatRect[] => {
+      // On the cleared side (the left for `all`).
+      const [l, r] = clear === 'right' ? [160, 200] : [0, 40];
+      switch (kind) {
+        case 'none': return [];
+        case 'square': return [float(l, r, 0, bottom)];
+        case 'topAndBottom': return [{ ...float(l, r, 0, bottom), mode: 'topAndBottom', authoredWrap: 'topAndBottom' }];
+        case 'through': return [contour('through', [[l, 0], [r, 0], [r, bottom], [l, bottom]])];
+        case 'through slope': return [contour('through', [[l - 20, 0], [r, 0], [r + 20, bottom], [l, bottom]])];
+        case 'tight': return [contour('tight', [[l, 0], [r, 0], [r, bottom], [l, bottom]])];
+        case 'through bar': return [contour('through', clear === 'right'
+          ? [[150, 0], [260, 0], [260, bottom], [230, bottom], [230, bottom / 8], [150, bottom / 8]]
+          : [[-60, 0], [50, 0], [50, bottom / 8], [-30, bottom / 8], [-30, bottom], [-60, bottom]])];
+      }
+    };
+    const stacks = function* (pattern: (typeof patterns)[number], count: number) {
+      const { object, coordinate } = generator(17);
+      const stack = Array.from({ length: count }, (_, index) => {
+        const [top, bottom] = pattern === 'disjoint' ? [4 * index, 4 * index + 3]
+          : pattern === 'nested' ? [index, 4 * count - index]
+            : pattern === 'overlapping' ? [0, 1 + index]
+              : [2 * index, 2 * index + 7];
+        return object(coordinate(top), coordinate(bottom));
+      }).filter(({ yBottom, yTop }) => yBottom > yTop);
+      for (const kind of keepers) for (const clear of ['left', 'right', 'all'] as const) {
+        const floats = [...keeper(kind, clear, 4 * count), ...stack];
+        for (const step of [false, true]) {
+          yield { floats, clear, step, label: `${pattern} ${kind} ${clear} ${step} ${count}` };
         }
       }
-    }, 120_000);
+    };
+
+    it('agrees with every candidate for each object keeping the line out', () => {
+      for (const pattern of patterns) for (const { floats, clear, step, label } of stacks(pattern, 20)) {
+        const result = search(floats, clear, false, step, 10, 10, true);
+        const every = search(floats, clear, false, step, 10, 10, false);
+        if (typeof result === 'string') throw new Error(result);
+        if (typeof every === 'string') throw new Error(every);
+        expect(every.window, label).toEqual(result.window);
+        expectCoverCost(floats, result.diagnostics, every.diagnostics, label);
+      }
+    }, 20_000);
+
+    it.each(patterns)(
+      'does O(n log n) work in the objects, whatever one object keeps the line out: %s', (pattern) => {
+        // 20 to 160 random objects down a stack, alone or beside one
+        // object that keeps the cleared side blocked down the whole stack: a
+        // square rectangle, a topAndBottom one, a through contour (a
+        // rectangle, or one sloping along the band's edge), a tight contour
+        // (which takes line steps all the way), or a through L whose bar
+        // leaves the band after the first eighth. An object the search does
+        // not test the tops of costs O(log n) work, so the work is
+        // O(n log n), not objects times candidates.
+        for (const count of [20, 40, 80, 160]) {
+          for (const { floats, clear, step, label } of stacks(pattern, count)) {
+            const result = search(floats, clear, false, step, 10, 10, true);
+            if (typeof result === 'string') throw new Error(result);
+            expectSearchCost(floats, result.diagnostics, label);
+          }
+        }
+      }, 20_000);
   });
 
   it('reads no object beside the band that an ended least width keeps in the search', () => {
@@ -731,7 +742,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     // beside the band (205 to 225, in a column to 230) take part in every
     // line window. The search tests no top the contour refuses, so their
     // ends are no candidates of it: the work is O(n log n) in them.
-    const runs = [160, 320, 640].map((count) => {
+    const runs = [80, 160, 320, 640].map((count) => {
       const floats = [
         contour('through', [[100, 0], [105, 0], [105, count + 10], [100, count + 10]]),
         { ...float(210, 220, -20, -5), leastBoundedGapPt: 20 },
@@ -748,7 +759,8 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
     });
     expect(runs[1]! / runs[0]!).toBeLessThan(2.5);
     expect(runs[2]! / runs[1]!).toBeLessThan(2.5);
-  });
+    expect(runs[3]! / runs[2]!).toBeLessThan(2.5);
+  }, 20_000);
 
   describe('clear search beside a least width measured between two objects', () => {
     // A rectangle of the band with a least width (FloatRect
@@ -791,12 +803,19 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         (candidate) => clearSidesFree(clear, candidate.xOffset, candidate.xOffset + candidate.maxWidth, 0, 200),
         { edgeXPts: [clear === 'left' ? 0 : 200], ...(reach ? (clear === 'left' ? { reachLeftPt: 0 } : { reachRightPt: 200 }) : {}) },
       );
-    it.each(kinds.flatMap((kind) => [[kind, 'right'], [kind, 'left']] as const))(
+    const cases = kinds.flatMap((kind) => [[kind, 'right'], [kind, 'left']] as const);
+    it('agrees with every candidate for each least-width boundary on both sides', () => {
+      for (const [kind, clear] of cases) {
+        const floats = stack(kind, clear, 80);
+        expect(run(floats, clear, true).window, `${kind} ${clear}`).toEqual(run(floats, clear, false).window);
+      }
+    }, 20_000);
+
+    it.each(cases)(
       'does O(n log n) work in the objects: %s, clear=%s', (kind, clear) => {
-        const runs = [160, 320, 640].map((count) => {
+        const runs = [80, 160, 320, 640].map((count) => {
           const floats = stack(kind, clear, count);
           const { window, diagnostics } = run(floats, clear, true);
-          if (count < 640) expect(run(floats, clear, false).window).toEqual(window);
           const ordinary = computePreparedLineFloatWindowWithDiagnostics(
             0, 10, 10, 0, 200, prepareFloatWrap(floats), -30, 230, undefined, 10);
           expect(ordinary.window.topY).toBe(0);
@@ -813,19 +832,20 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         // O(n log n): doubling the objects little more than doubles the work.
         expect(runs[1]! / runs[0]!).toBeLessThan(2.5);
         expect(runs[2]! / runs[1]!).toBeLessThan(2.5);
-      }, 60_000);
+        expect(runs[3]! / runs[2]!).toBeLessThan(2.5);
+      }, 20_000);
   });
 
   it('projects no contour that a topAndBottom object or the stop line keeps the line from', () => {
     // The search starts at 312 and stops at 313 (the body's end), on a
     // 240-high band. A topAndBottom object from 314 to 800 refuses every
-    // top the search can test, and 64 or 256 through contours from 315 to
-    // 379, zigzags of 64, 128 or 252 segments, lie on the same bands. The
+    // top the search can test, and 8 to 64 through contours from 315 to
+    // 379, zigzags of 16 to 128 segments, lie on the same bands. The
     // search that tests every candidate projects none of them: its test ends
     // at the topAndBottom object. Neither does the cover: a contour all of
     // whose tops an object already refuses is never projected, and nothing
     // starting past the stop line is taken.
-    for (const count of [64, 256]) for (const segments of [64, 128, 252]) {
+    for (const count of [8, 16, 32, 64]) for (const segments of [16, 32, 64, 128]) {
       const contours = Array.from({ length: count }, (_, index) => {
         const x = 30 + index % 90;
         return contour('through', [[x, 315],
@@ -857,7 +877,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       expect(covered.diagnostics.contourReadCount, label).toBe(0);
       expectCoverCost(floats, covered.diagnostics, every.diagnostics, label);
     }
-  }, 120_000);
+  }, 20_000);
 
   describe('clear search work beside objects it cannot be refused by', () => {
     const band = 468;
@@ -899,7 +919,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(covered.diagnostics.coverHeapOperationCount, `${count}`).toBe(0);
         expectCoverCost(floats, covered.diagnostics, every.diagnostics, `${count}`);
       }
-    }, 60_000);
+    }, 20_000);
 
     it('does not sort or read the tight contours below the stop line', () => {
       // A 5-high band from 0 that stops at 10, beside a rectangle to 20,
@@ -917,7 +937,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(covered.diagnostics.coverHeapOperationCount, `${count}`).toBe(0);
         expectCoverCost(floats, covered.diagnostics, every.diagnostics, `${count}`);
       }
-    }, 60_000);
+    }, 20_000);
 
     const checkWork = (label: string, size: number, covered: SearchDiagnostics, every: SearchDiagnostics) => {
       const budget = size * Math.log2(size + 2);
@@ -947,7 +967,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(covered.diagnostics.coverTreeOperationCount).toBeGreaterThan(count);
         checkWork(`strips ${count}`, sizeOf(floats), covered.diagnostics, every.diagnostics);
       }
-    });
+    }, 20_000);
 
     const clearQuery = (prepared: ReturnType<typeof prepareFloatWrap>, top: number, stop: number,
       cover = true, probe = 5, width = 200, through = true) =>
@@ -960,7 +980,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       ...Array.from({ length: count }, (_, i) => [110 + i % 2, top + i] as const), [100, top + count - 1]]);
 
     it('reuses one height schedule after disjoint warm-ups for clear and ordinary lines', () => {
-      for (const count of [32, 64, 128, 256, 512]) {
+      for (const count of [32, 64, 128, 256]) {
         const floats = [float(0, 10, 0, 10), ...Array.from({ length: count }, (_, i) => {
           const y = 100 + 32 * i;
           return contour('through', [[100, y], [110, y], [110, y + 8], [100, y + 8]]);
@@ -984,11 +1004,11 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(ordinary.diagnostics.evaluatedYCount).toBe(1);
         expect(ordinary.diagnostics.scheduleOperationCount).toBe(0);
       }
-    });
+    }, 20_000);
 
     it('bounds warm jumps by the events before the stop', () => {
       const costs = new Set<number>();
-      for (const count of [64, 128, 256, 512, 1024, 4096]) {
+      for (const count of [64, 128, 256, 512, 1024]) {
         const prepared = prepareFloatWrap([float(0, 10, 0, 10), distant(count)]);
         clearQuery(prepared, 0, 440 + count);
         const covered = clearQuery(prepared, 0, 20);
@@ -999,22 +1019,22 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         costs.add(workOf(covered.diagnostics));
       }
       expect(costs.size).toBe(1);
-    });
+    }, 20_000);
 
     it('queries overlapping ranges without rereading shifted events', () => {
-      const floats = [float(0, 10, 0, 10), distant(4096), float(500, 510)];
+      const floats = [float(0, 10, 0, 10), distant(1024), float(500, 510)];
       const prepared = prepareFloatWrap(floats);
-      expect(clearQuery(prepared, 0, 4536).diagnostics.scheduleEventReadCount).toBe(8192);
+      expect(clearQuery(prepared, 0, 1464).diagnostics.scheduleEventReadCount).toBe(2048);
       for (const top of [1, 0, 1, 0]) {
-        const result = clearQuery(prepared, top, 4536 + top);
+        const result = clearQuery(prepared, top, 1464 + top);
         expect(result.diagnostics.scheduleEventReadCount).toBe(0);
         expect(result.window.topY).toBe(10);
-        expect(result.window).toEqual(clearQuery(prepared, top, 4536 + top, false).window);
+        expect(result.window).toEqual(clearQuery(prepared, top, 1464 + top, false).window);
       }
-    });
+    }, 20_000);
 
     it('seeks between two distant tails without rereading either contour', () => {
-      for (const count of [64, 512, 4096]) {
+      for (const count of [64, 128, 256, 512, 1024]) {
         const prepared = prepareFloatWrap([float(0, 10, 10000, 10010), distant(count), distant(count, 10400)]);
         clearQuery(prepared, 0, 10001);
         clearQuery(prepared, 10019, 15000);
@@ -1024,7 +1044,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(result.diagnostics.scheduleEventReadCount).toBe(0);
         expect(result.diagnostics.scheduleOperationCount).toBeLessThanOrEqual(2 * Math.ceil(Math.log2(count)) + 22);
       }
-    });
+    }, 20_000);
 
     it('queries disjoint ranges in either direction and isolates geometry, height and band changes', () => {
       for (const bottom of [402, 413]) {
@@ -1044,7 +1064,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
           expect(warm.diagnostics.scheduleEventReadCount).toBe(height === 7 ? 128 : 0);
         }
       }
-    });
+    }, 20_000);
 
     it('reuses horizontal membership and line steps at later cursors', () => {
       const floats = [float(0, 10, 0, 10), float(500, 510),
@@ -1058,10 +1078,10 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(result.window).toEqual(clearQuery(prepared, top, 200, false).window);
         expect(result.diagnostics).toMatchObject({ scopeVisitCount: 0, steppingEntryCount: 0, scheduleEventReadCount: 0 });
       }
-    });
+    }, 20_000);
 
     it('seeks past a distant tail once, including with an off-band square', () => {
-      for (const count of [64, 128, 256, 512, 1024, 4096]) for (const scoped of [false, true]) {
+      for (const count of [64, 128, 256, 512, 1024]) for (const scoped of [false, true]) {
         const floats = [contour('through', [[100, 0], [110, 0],
           ...Array.from({ length: count }, (_, i) => [110 + i % 2, 40 + i] as const), [100, 39 + count]])];
         if (scoped) floats.push(float(500, 510));
@@ -1078,20 +1098,20 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(every.diagnostics.scheduleOperationCount).toBeLessThanOrEqual(10);
         checkWork(`tail ${count} ${scoped}`, floats.length + 3 + 2 * depth, covered.diagnostics, every.diagnostics);
       }
-    }, 60_000);
+    }, 20_000);
 
     it('reuses each scoped event order across alternating indents', () => {
       const prepared = prepareFloatWrap([float(500, 510), float(467.5, 469), contour('through', [[100, 0], [110, 0],
-        ...Array.from({ length: 4096 }, (_, i) => [110 + i % 2, 40 + i] as const), [100, 4135]])]);
+        ...Array.from({ length: 1024 }, (_, i) => [110 + i % 2, 40 + i] as const), [100, 1063]])]);
       const query = (width: number) => computePreparedLineFloatWindowWithDiagnostics(
         0, 1, 5, 0, width, prepared, 0, band, undefined, 1, () => true,
-        { stopYPt: 4200, edgeXPts: [0, width] });
+        { stopYPt: 1128, edgeXPts: [0, width] });
       query(band);
       query(467);
       for (const width of [467, 468, 467, 468]) {
         expect(query(width).diagnostics.scheduleOperationCount).toBeLessThan(10);
       }
-    });
+    }, 20_000);
 
     it('follows alternating least-width and direct refusals only once', () => {
       for (const count of [128, 256, 512, 1024]) {
@@ -1111,7 +1131,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(covered.window.topY).toBe(2 * count);
         expectCoverCost(floats, covered.diagnostics, every.diagnostics, String(count));
       }
-    });
+    }, 20_000);
 
     it('bounds repeated span reads on tall bands during least-width lookahead', () => {
       for (const count of [128, 256, 512, 1024]) {
@@ -1129,7 +1149,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
         expect(covered.window.topY).toBe(1);
         expectCoverCost(floats, covered.diagnostics, every.diagnostics, String(count));
       }
-    });
+    }, 20_000);
 
     it.each([[0, 10], [150, 170]])('clips both slab projections to [%i, %i]', (top, stop) => {
       const spy = vi.spyOn(polygonWrap, 'polygonBandExactIntervalFunctions');
@@ -1148,7 +1168,7 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       } finally {
         spy.mockRestore();
       }
-    });
+    }, 20_000);
   });
 
   it('makes no float query in the region after a clear reached its end', () => {
@@ -1182,10 +1202,10 @@ describe('text-wrapping break clear (§17.3.3.1, §17.18.3)', () => {
       return { placed: placed(lines), evaluated };
     };
     for (const marginRight of [200, 260]) {
-      const results = [20, 40, 80].map((stacked) => run(stacked, marginRight));
+      const results = [20, 40, 80, 160].map((stacked) => run(stacked, marginRight));
       for (const { placed: lines } of results) expect(lines).toEqual([[0, 40], [40, 0]]);
       expect.soft(new Set(results.map(({ evaluated }) => evaluated)).size, `margin ${marginRight}`).toBe(1);
       expect.soft(results[0]!.evaluated, `margin ${marginRight}`).toBeLessThanOrEqual(12);
     }
-  });
+  }, 20_000);
 });

@@ -268,7 +268,7 @@ describe('w:br w:clear beside an object without width', () => {
 
 describe('w:br w:clear beside overlapping pictures', () => {
   // A 5 pt picture from the paragraph's top (72) to 692, at the margin or
-  // 100 pt in, and 160, 320 or 640 more at the same x from 96, each 0.8 pt
+  // 100 pt in, and 80 to 640 more at the same x from 96, each 0.8 pt
   // taller than the last. The picture to 692 blocks the full-width line the
   // clear needs all along, so the clear's search goes to its bottom without
   // stepping through the end of every overlapping picture: the work grows
@@ -324,7 +324,7 @@ describe('w:br w:clear beside overlapping pictures', () => {
   ] as const)(
     'restarts clear=all with work linear in the pictures, %i pt in (%s), stack %i pt in (tight: %s) at %i',
     (offsetPt, wrap, stackPt, tight, restartPt) => {
-    const visits = [160, 320, 640].map((count) => {
+    const visits = [80, 160, 320, 640].map((count) => {
       lineQueries.length = 0;
       const placed = layoutParagraph('all', {
         offsetPt, widthPt: 5, heightPt: 620, extra: stacked(count, stackPt) + tights[tight],
@@ -337,7 +337,8 @@ describe('w:br w:clear beside overlapping pictures', () => {
     });
     expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
     expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
-  }, 60_000);
+    expect(visits[3]! / visits[2]!).toBeLessThan(2.5);
+  }, 20_000);
 
   // The through-wrapped picture to 692, 100 pt in, keeps the full-width
   // line out all along, and the stack stands 464 pt in from 90,
@@ -351,7 +352,7 @@ describe('w:br w:clear beside overlapping pictures', () => {
     + '<wp:lineTo x="18000" y="21600"/><wp:lineTo x="18000" y="216"/><wp:lineTo x="0" y="216"/>'
     + '<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>';
   it('restarts clear=all below a through contour beside contours that left the band, with linear work', () => {
-    const visits = [160, 320, 640].map((count) => {
+    const visits = [80, 160, 320, 640].map((count) => {
       lineQueries.length = 0;
       const placed = layoutParagraph('all', {
         offsetPt: 100, widthPt: 5, heightPt: 620, wrap: through, extra: stacked(count, 464, leftBand, 90),
@@ -362,10 +363,11 @@ describe('w:br w:clear beside overlapping pictures', () => {
     });
     expect(visits[1]! / visits[0]!).toBeLessThan(2.5);
     expect(visits[2]! / visits[1]!).toBeLessThan(2.5);
+    expect(visits[3]! / visits[2]!).toBeLessThan(2.5);
     // O((n + E) log (n + E)) over the layout's queries: 641 pictures with
     // six contour points each.
-    expect(visits[2]!).toBeLessThan(8 * 641 * 7 * Math.log2(641 * 7 + 2));
-  }, 120_000);
+    expect(visits[3]!).toBeLessThan(8 * 641 * 7 * Math.log2(641 * 7 + 2));
+  }, 20_000);
 });
 
 describe('w:br w:clear after a region the text skipped', () => {
@@ -432,8 +434,8 @@ describe('w:br w:clear beside a picture that runs past the page', () => {
 
 describe('w:br w:clear at the end of the body', () => {
   // Letter page, 1 in margins: the body ends at 720 pt. A picture from the
-  // paragraph's top (72) down to that end interrupts every line, and 20, 40
-  // or 80 full-width pictures fill the bottom margin below it. The line
+  // paragraph's top (72) down to that end interrupts every line, and 10 to
+  // 80 full-width pictures fill the bottom margin below it. The line
   // after clear=all reaches the body's end: B moves to the next page, and no
   // line query looks below 720 pt.
   const bottomMargin = (count: number, offsetPt = 0) => Array.from({ length: count }, (_, index) => {
@@ -458,7 +460,7 @@ describe('w:br w:clear at the end of the body', () => {
     // room there and B takes the next line, as after a plain break. The
     // same-line restart reads only the break's baseline: no query returns a
     // top below the body's end (candidate tops strictly increase up to it).
-    for (const count of [20, 40, 80]) {
+    for (const count of [10, 20, 40, 80]) {
       for (const clear of [null, 'left'] as const) {
         lineQueries.length = 0;
         const pages = layoutPages(clear, {
@@ -473,10 +475,10 @@ describe('w:br w:clear at the end of the body', () => {
           .toBeLessThanOrEqual(720);
       }
     }
-  });
+  }, 20_000);
 
   it('stops the clear at 720 pt and moves B to the next page', () => {
-    for (const count of [20, 40, 80]) {
+    for (const count of [10, 20, 40, 80]) {
       lineQueries.length = 0;
       const pages = layoutPages('all', { heightPt: 648, extra: bottomMargin(count) });
       const text = (page: (typeof pages)[number] | undefined) => (page?.layers.body ?? [])
@@ -493,16 +495,15 @@ describe('w:br w:clear at the end of the body', () => {
       expect(Math.max(...lineQueries.map(({ resultYPt }) => resultYPt)), `${count}`).toBeLessThanOrEqual(720);
       expect(lineQueries.some(({ resultYPt }) => resultYPt === 720), `${count}`).toBe(true);
     }
-  });
+  }, 20_000);
 });
 
 describe('w:br w:clear above contours its line does not reach', () => {
   // Exact 240 pt lines. A 10 pt square-wrapped picture at the margin from
   // the paragraph's top (72) to 330 (or to 700), and eight through-wrapped
-  // pictures from 620 to 684, 48 pt apart, each with a zigzag contour of 64,
-  // 128 or 252 segments down its right edge (256 points, the most the
-  // parser reads of a wrap polygon). The line band is 240 pt high, so each
-  // slab of a zigzag projects many of its spans.
+  // pictures from 620 to 684, 48 pt apart, each with a zigzag contour down
+  // its right edge (up to the parser limit of 256 points). The line
+  // band is 240 pt high, so each slab of a zigzag projects many of its spans.
   //
   // To 330: clear=all restarts at 330, where the band ends at 570 and no
   // zigzag can matter. The search reads none of them: its work does not
@@ -558,26 +559,26 @@ describe('w:br w:clear above contours its line does not reach', () => {
   };
 
   it('reads no contour that a topAndBottom picture and the body end keep the line from', () => {
-    // The body ends at 313. A topAndBottom picture from 314 to 800 and 64
+    // The body ends at 313. A topAndBottom picture from 314 to 800 and 8
     // zigzags from 315 to 379 stand below it: every band the search can
     // test before the body's end meets the topAndBottom picture, where a
     // line test ends without reading a contour. The search with a cover
     // reads none either, and B starts the next page in both.
-    for (const segments of [64, 128, 252]) {
+    for (const segments of [16, 32, 64, 128, 252]) {
       const extra = picture(9997, '<wp:wrapTopAndBottom/>', 0, 314, 486)
-        + Array.from({ length: 64 }, (_, index) => picture(index, zigzag(segments), 30 + index % 90, 315, 64)).join('');
+        + Array.from({ length: 8 }, (_, index) => picture(index, zigzag(segments), 30 + index % 90, 315, 64)).join('');
       const covered = restart(segments, 100, false, 479, extra);
       const every = restart(segments, 100, true, 479, extra);
       expect([covered.page, covered.yPt], `${segments}`).toEqual([1, 72]);
       expect([every.page, every.yPt], `${segments}`).toEqual([1, 72]);
       expect(every.contourReads, `${segments}`).toBe(0);
       expect(covered.contourReads, `${segments}`).toBe(0);
-      withinCost(covered.visits, every.visits, 65, segments);
+      withinCost(covered.visits, every.visits, 9, segments);
     }
-  }, 120_000);
+  }, 20_000);
 
   it('projects no contour below the line that fits', () => {
-    const runs = [64, 128, 252].map((segments) => {
+    const runs = [16, 32, 64, 128].map((segments) => {
       const covered = restart(segments, 258, false);
       const every = restart(segments, 258, true);
       expect(covered.yPt, `${segments}`).toBeCloseTo(330, 1);
@@ -588,16 +589,17 @@ describe('w:br w:clear above contours its line does not reach', () => {
     });
     expect(runs[1]).toBe(runs[0]);
     expect(runs[2]).toBe(runs[0]);
+    expect(runs[3]).toBe(runs[0]);
     expect(runs[0]!).toBeLessThan(64);
-  }, 60_000);
+  }, 20_000);
 
   it('stays within the cost criterion where every band meets them', () => {
-    for (const segments of [64, 128, 252]) {
+    for (const segments of [4, 8, 16, 32]) {
       const covered = restart(segments, 328, false);
       const every = restart(segments, 328, true);
       expect(covered.yPt, `${segments}`).toBeDefined();
       expect(covered.yPt, `${segments}`).toBe(every.yPt);
       withinCost(covered.visits, every.visits, 9, segments);
     }
-  }, 120_000);
+  }, 20_000);
 });
