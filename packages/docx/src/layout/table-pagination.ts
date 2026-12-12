@@ -209,11 +209,12 @@ export interface TableFragmentContext {
    * enlarges). */
   readonly omitsRepeatedHeaders?: true;
   /** Set by takeTableFragment only, for the one retry of a fragment whose
-   * first source content would be consumed unpainted (#2505): the row
-   * that starts a fresh band no page enlarges gives up the vertical cell
-   * margins that exhaust it, and its trailing edge when the two edges
-   * alone do ({@link partialRow}). Never inherited by nested tables. */
-  readonly recoversExhaustedBand?: true;
+   * first source content would be consumed unpainted (#2505): in the row
+   * that starts a fresh band no page enlarges, the cells that lost their
+   * content give up the vertical margins that exhaust the band, and the
+   * row its trailing edge when the two edges alone do and no other cell
+   * showed content ({@link partialRow}). Never inherited by nested tables. */
+  readonly recoversExhaustedBand?: ExhaustedBandRecovery;
   /** An ordinary in-flow body table fragment: a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
    * ({@link partialRow}). Set by body-table-measurement.ts, and by
@@ -2099,17 +2100,33 @@ function standaloneRowInsetsPt(
 /** TableFragmentContext.recoversExhaustedBand (#2505, library policy): a
  * cell whose vertical margins (§17.4.68) alone fill the space inside the
  * row's edges leaves its content no room, and a table nested in it is
- * consumed under a zero-height clip. Such a cell gives up both margins;
- * the page clip stays where it is, beside footnotes included. */
-function reclaimCellMargins(row: TableRowLayoutInput, bandPt: number): TableRowLayoutInput {
-  if (bandPt <= 0 || !row.cells.some((cell) => cell.margins.topPt + cell.margins.bottomPt >= bandPt)) return row;
+ * consumed under a zero-height clip. Such a cell gives up both margins,
+ * if it is one that lost its content; every other cell keeps its own.
+ * The page clip stays where it is, beside footnotes included. */
+function reclaimCellMargins(
+  row: TableRowLayoutInput,
+  bandPt: number,
+  cells: ReadonlySet<number>,
+): TableRowLayoutInput {
+  const exhausted = (cell: TableCellLayoutInput, index: number) => cells.has(index)
+    && cell.margins.topPt + cell.margins.bottomPt >= bandPt;
+  if (bandPt <= 0 || !row.cells.some(exhausted)) return row;
   return {
     ...row,
-    cells: row.cells.map((cell) => cell.margins.topPt + cell.margins.bottomPt < bandPt ? cell : {
+    cells: row.cells.map((cell, index) => !exhausted(cell, index) ? cell : {
       ...cell, margins: { ...cell.margins, topPt: 0, bottomPt: 0 },
     }),
   };
 }
+
+/** TableFragmentContext.recoversExhaustedBand: the cells, by position in
+ * the fragment's first source row, whose first content lay wholly past the
+ * clip, and whether no other cell of that row showed content. */
+type ExhaustedBandRecovery = Readonly<{
+  logicalRowIndex: number;
+  cells: ReadonlySet<number>;
+  wholeRow: boolean;
+}>;
 
 function partialRow(
   source: RetainedTableAcquisition,
@@ -2139,14 +2156,17 @@ function partialRow(
   // edges alone fill the band, no fragment can hold content between them,
   // whatever the height rule (§17.4.80): the leading edge is kept and the
   // trailing one is clipped with the row (library policy, Word unmeasured).
-  const recovery = context.recoversExhaustedBand === true
+  // That changes the row, so it is done only when no cell showed content.
+  const recovers = context.recoversExhaustedBand?.logicalRowIndex === original.logicalRowIndex
     && context.oversizedCellPolicy !== 'overflow-first-unit'
     && freshAvailableHeightPt === context.freshPageHeightPt
-    ? standaloneRowInsetsPt(source, original) : undefined;
-  const clipTrailingEdge = recovery !== undefined && context.clipsOverBandTrack === true
+    ? context.recoversExhaustedBand : undefined;
+  const recovery = recovers ? standaloneRowInsetsPt(source, original) : undefined;
+  const clipTrailingEdge = recovers !== undefined && recovery !== undefined && recovers.wholeRow
+    && context.clipsOverBandTrack === true
     && !canGainPageSpace && recovery.bothPt >= freshAvailableHeightPt;
-  const row = recovery ? reclaimCellMargins(
-    original, freshAvailableHeightPt - (clipTrailingEdge ? recovery.leadingPt : recovery.bothPt),
+  const row = recovers && recovery ? reclaimCellMargins(
+    original, freshAvailableHeightPt - (clipTrailingEdge ? recovery.leadingPt : recovery.bothPt), recovers.cells,
   ) : original;
   if (row !== original && canGainPageSpace) return { selected: null, next: cursor, complete: false };
   const cellCursors = row.cells.map((_, index) => cursor.cells[index] ?? emptyCellCursor());
@@ -2154,7 +2174,7 @@ function partialRow(
   // every cell keeps both §17.4.68 margins, a projected segment-opening owner
   // (table.ts projectedMergeRole) included, so each fragment reserves them.
   // Splitting one cell's margins across fragments is not modeled.
-  const verticalInsetsPt = Math.max(0, ...row.cells.map((cell) => (
+  const verticalInsetsPt = Math.max(0, ...original.cells.map((cell) => (
     cell.margins.topPt + cell.margins.bottomPt
   )));
   // Standalone reservation for the established path (also the malformed-grid
@@ -2185,31 +2205,32 @@ function partialRow(
   // even the empty prefix would not (it charges the trailing spacing).
   const emptyFragmentRow: TableRowLayoutInput | undefined = !clipTrailingEdge && prefixGeometry ? {
     ...fragmentRow,
-    cells: fragmentRow.cells.map((cell) => ({ ...cell, blocks: [] })),
+    // The authored margins: the prefix reserves what it did before.
+    cells: original.cells.map((cell) => ({ ...cell, blocks: [] })),
   } : undefined;
   const edgesPt = clipTrailingEdge ? recovery.leadingPt : spacingInsetsPt + boundaryInsetsPt;
   const prefix = emptyFragmentRow && prefixGeometry?.current(emptyFragmentRow);
   const freshPrefix = emptyFragmentRow && prefixGeometry?.fresh(emptyFragmentRow);
-  const availableContentHeightPt = Math.max(
-    0,
-    prefix
-      ? context.availableHeightPt
-        - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
-      : availableHeightPt - verticalInsetsPt - edgesPt,
-  );
-  const freshAvailableContentHeightPt = Math.max(
-    0,
-    freshPrefix
-      ? context.freshPageHeightPt
-        - (freshPrefix.flowBounds.yPt + freshPrefix.heightPt - context.placement.cursor.yPt)
-      : freshAvailableHeightPt - verticalInsetsPt - edgesPt,
-  );
+  // The row reserves its largest authored pair of cell margins. A cell
+  // that gave its own up (reclaimCellMargins) has that space for its
+  // content (`reclaimedPt`); the other cells are selected as before.
+  const contentBandPt = (reclaimedPt = 0) => Math.max(0, reclaimedPt + (prefix
+    ? context.availableHeightPt
+      - (prefix.flowBounds.yPt + prefix.heightPt - context.placement.cursor.yPt)
+    : availableHeightPt - verticalInsetsPt - edgesPt));
+  const freshContentBandPt = (reclaimedPt = 0) => Math.max(0, reclaimedPt + (freshPrefix
+    ? context.freshPageHeightPt
+      - (freshPrefix.flowBounds.yPt + freshPrefix.heightPt - context.placement.cursor.yPt)
+    : freshAvailableHeightPt - verticalInsetsPt - edgesPt));
+  const availableContentHeightPt = contentBandPt();
+  const freshAvailableContentHeightPt = freshContentBandPt();
+  const reclaimedPt = (index: number) => row.cells[index] === original.cells[index] ? 0 : verticalInsetsPt;
   const selectCells = (recoveryContainmentLimitPt?: number) => row.cells.map((cell, index) => selectCell(
     source,
     cell,
     cellCursors[index]!,
-    availableContentHeightPt,
-    freshAvailableContentHeightPt,
+    contentBandPt(reclaimedPt(index)),
+    freshContentBandPt(reclaimedPt(index)),
     canGainPageSpace,
     context,
     nestedTakes,
@@ -2655,18 +2676,46 @@ export function takeTableFragment(
   context: TableFragmentContext,
 ): TableFragmentResult {
   const result = takeSettledTableFragment(source, cursor, context);
-  // #2505, library policy: the first source content of the fragment, at
-  // any nesting depth, lies wholly past the clip and would be consumed
-  // without being painted. The fragment is taken once more with the
-  // margins and the trailing edge that exhaust the band given up
+  // #2505, library policy: the first source content of some cell of the
+  // fragment, at any nesting depth, lies wholly past the clip and would be
+  // consumed without being painted. The fragment is taken once more with
+  // those cells giving up the margins that exhaust the band
   // (TableFragmentContext.recoversExhaustedBand), and that answer stands
-  // only if it shows the content. Every other fragment is left as it was.
-  if (context.emptyBodyBand === true || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
-    || !firstSourceContentPastClip(result)) return result;
+  // only if it shows their content and, where another cell of the row
+  // already showed its own, changes nothing else: every other cell, every
+  // row, the extent of the fragment and where the table continues are the
+  // same. Every other fragment is left as it was.
+  if (context.emptyBodyBand === true || result.fragment === null
+    || context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return result;
+  const found = { logicalRowIndex: undefined as number | undefined, past: new Set<number>(), inside: false };
+  if (firstSourceContentAgainstClip(result.fragment, 0, Number.POSITIVE_INFINITY, found) !== 'past'
+    || found.logicalRowIndex === undefined) return result;
+  const recovery = { logicalRowIndex: found.logicalRowIndex, cells: found.past, wholeRow: !found.inside };
   const recovered = takeSettledTableFragment(source, cursor, Object.freeze({
-    ...context, recoversExhaustedBand: true as const,
+    ...context, recoversExhaustedBand: recovery,
   }));
-  return recovered.fragment !== null && !firstSourceContentPastClip(recovered) ? recovered : result;
+  return recovered.fragment !== null && !firstSourceContentPastClip(recovered)
+    && (recovery.wholeRow || recoversOnlyCells(result.fragment, result, recovered.fragment, recovered, recovery))
+    ? recovered : result;
+}
+
+/** Whether a recovered fragment differs from the one it replaces in the
+ * recovered cells alone. */
+function recoversOnlyCells(
+  fragment: TableFragmentLayout,
+  result: TableFragmentResult,
+  recoveredFragment: TableFragmentLayout,
+  recovered: TableFragmentResult,
+  recovery: ExhaustedBandRecovery,
+): boolean {
+  const outline = (taken: TableFragmentResult, layout: TableFragmentLayout) => JSON.stringify([
+    taken.nextCursor, taken.requiresFreshPage, layout.advancePt, layout.flowBounds, layout.clipBounds ?? null,
+    layout.unpaintedOverflowPt ?? null,
+    layout.rows.map((row) => [row.flowBounds, row.heightPt, row.cells.map((cell, index) => (
+      row.ownership === 'source' && row.logicalRowIndex === recovery.logicalRowIndex && recovery.cells.has(index)
+        ? [cell.flowBounds] : cell))]),
+  ]);
+  return outline(result, fragment) === outline(recovered, recoveredFragment);
 }
 
 function takeSettledTableFragment(
@@ -2810,6 +2859,9 @@ function firstSourceContentAgainstClip(
   table: TableLayout,
   dyPt: number,
   clipEndPt: number,
+  /** Told the row read, each of its cells found `past` and whether one was
+   * found `inside` (every cell is then read). */
+  found?: { logicalRowIndex?: number; past: Set<number>; inside: boolean },
 ): 'past' | 'inside' | 'none' {
   const endPt = table.clipBounds === undefined
     ? clipEndPt : Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
@@ -2820,8 +2872,9 @@ function firstSourceContentAgainstClip(
     return ownership === undefined ? candidate.repeatedHeader !== true : ownership === 'source';
   });
   if (!row) return 'none';
+  if (found) found.logicalRowIndex = (row as Partial<TableRowFragmentLayout>).logicalRowIndex;
   let inside = false;
-  for (const cell of row.cells) {
+  for (const [cellIndex, cell] of row.cells.entries()) {
     if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') continue;
     let state: 'past' | 'inside' | 'none' = 'none';
     // An exact-height cell clips its own content (canvas-table.ts).
@@ -2851,10 +2904,14 @@ function firstSourceContentAgainstClip(
       }
       if (state !== 'none') break;
     }
-    if (state === 'past') return 'past';
+    if (state === 'past') {
+      if (!found) return 'past';
+      found.past.add(cellIndex);
+    }
     if (state === 'inside') inside = true;
   }
-  return inside ? 'inside' : 'none';
+  if (found) found.inside = inside;
+  return found && found.past.size > 0 ? 'past' : inside ? 'inside' : 'none';
 }
 
 /** Whether the first source content of a fragment would be consumed without
@@ -3307,9 +3364,10 @@ function takeTableFragmentPass(
       })) {
         // This path bypasses partialRow: the same margin recovery, below
         // the leading edge of the row (the trailing one is past the clip).
-        const clipped = context.recoversExhaustedBand === true && selected.length === 0
+        const recovers = context.recoversExhaustedBand;
+        const clipped = recovers?.logicalRowIndex === row.logicalRowIndex && selected.length === 0
           && context.oversizedCellPolicy !== 'overflow-first-unit'
-          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt) : row;
+          ? reclaimCellMargins(row, availablePt - standaloneRowInsetsPt(source, row).leadingPt, recovers.cells) : row;
         selected.push(selectedWholeRow(clipped, 'source', 0, true, preparedRow.resolved));
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;

@@ -1,5 +1,321 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a visible cell with a 1pt top and a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        24,
+        {
+          "heightPt": 24,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 19,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 77,
+        },
+        [
+          77,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a visible cell with a 2pt top margin as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        20,
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 18,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 78,
+        },
+        [
+          78,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a visible cell with a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        24,
+        {
+          "heightPt": 24,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        [
+          76,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit false) > leaves a visible cell with no margins as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        20,
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        [
+          76,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a visible cell with a 1pt top and a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        24,
+        {
+          "heightPt": 24,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 19,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 77,
+        },
+        [
+          77,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a visible cell with a 2pt top margin as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        20,
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 18,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 78,
+        },
+        [
+          78,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a visible cell with a 4pt bottom margin as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        24,
+        {
+          "heightPt": 24,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        [
+          76,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
+exports[`headers and footers taller than the body area before compatibility mode 15 > beside a recovered nested table (cantSplit true) > leaves a visible cell with no margins as it was 1`] = `
+[
+  [
+    [
+      4,
+      4,
+      [
+        76,
+        20,
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        {
+          "heightPt": 20,
+          "widthPt": 40,
+          "xPt": 60,
+          "yPt": 76,
+        },
+        [
+          76,
+        ],
+      ],
+    ],
+  ],
+  [],
+  [],
+  [],
+  [
+    [
+      "paragraph",
+      76,
+    ],
+  ],
+]
+`;
+
 exports[`headers and footers taller than the body area before compatibility mode 15 > leaves a 76pt header above a line cut only in its spacing as it was > a 76pt header above a line cut only in its spacing, mode 15 1`] = `
 [
   [

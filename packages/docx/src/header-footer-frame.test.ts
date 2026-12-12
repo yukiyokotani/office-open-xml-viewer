@@ -1592,6 +1592,51 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(paintedTexts(narrowPages({ body: [over, paragraph('p')] }, { compatibilityMode: 15 }))).toEqual(['x', 'y', 'p']);
   });
 
+  // A cell beside the recovered one. The 4pt band (y 76..80), a 20pt exact
+  // row of two cells: a nested 20pt exact row "x" below a 4pt top margin,
+  // and a 2pt "V". Where the renderer before #2505 already showed "V", the
+  // cell that holds it, the rows, the fragments and the page of the
+  // paragraph after the table are its output (merge base 327b7040b; the
+  // snapshot leaves out the recovered cell alone); "x" is recovered where
+  // that leaves them so. Where "V" was lost as well, both are recovered.
+  const besideNested = (cantSplit: boolean, sibling: object) => {
+    const inner = { ...row('x'), rowHeight: 20, rowHeightRule: 'exact' };
+    const data = { ...row('', cantSplit), rowHeight: 20, rowHeightRule: 'exact', cells: [
+      { ...cell(''), widthPt: 40, marginTop: 4, content: [tableOf([inner]), paragraph('')] },
+      { ...cell(''), widthPt: 40, content: [{ ...paragraph(''), runs: [textRun('V', 2)] }], ...sibling },
+    ] };
+    return narrowPages({ body: [tableOf([data]), paragraph('p')] }, { compatibilityMode: 15 });
+  };
+  const besideRecovered = (pages: ReturnType<typeof pagesOf>) => pages.map((page) => page.layers.body.map((node) => node.kind !== 'table'
+    ? [node.kind, node.flowBounds.yPt]
+    : [node.clipBounds?.heightPt ?? null, node.flowBounds.heightPt, ...node.rows.map((placed) => [
+      placed.flowBounds.yPt, placed.flowBounds.heightPt, placed.cells[1]!.flowBounds, placed.cells[1]!.contentBounds,
+      placed.cells[1]!.blocks.map((block) => placed.cells[1]!.flowBounds.yPt + block.offsetPt),
+    ])]));
+  const visibleSiblings = {
+    'no margins': {},
+    'a 1pt top and a 4pt bottom margin': { marginTop: 1, marginBottom: 4 },
+    'a 4pt bottom margin': { marginBottom: 4 },
+    'a 2pt top margin': { marginTop: 2 },
+  } as const;
+  describe.each([false, true])('beside a recovered nested table (cantSplit %s)', (cantSplit) => {
+    it.each(Object.keys(visibleSiblings) as (keyof typeof visibleSiblings)[])('leaves a visible cell with %s as it was', (name) => {
+      const pages = besideNested(cantSplit, visibleSiblings[name]);
+      expect(besideRecovered(pages)).toMatchSnapshot();
+      expect(paintedTexts(pages)[0]).toBe('x,V');
+    });
+    it.each([
+      ['a 4pt top margin', { marginTop: 4 }],
+      ['a 4pt top and a 4pt bottom margin', { marginTop: 4, marginBottom: 4 }],
+      ['a 6pt top margin', { marginTop: 6 }],
+    ] as const)('recovers a cell hidden by %s as well', (_name, sibling) => {
+      expect(paintedTexts(besideNested(cantSplit, sibling))[0]).toBe('x,V');
+    });
+    it('recovers the nested table beside an empty cell with margins', () => {
+      expect(paintedTexts(besideNested(cantSplit, { content: [paragraph('')], marginTop: 4, marginBottom: 4 }))[0]).toBe('x');
+    });
+  });
+
   // Where the renderer before #2505 already showed the content, the fix
   // changes nothing: repeated header rows, vAlign (§17.4.83), cell margins
   // and pagination are as they were. Each snapshot is that renderer's
