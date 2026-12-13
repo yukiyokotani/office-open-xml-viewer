@@ -148,10 +148,8 @@ describe('sheet render index reuse across frames', () => {
     advance = 9;
     renderViewport(ctx, ws, st, VIEWPORT);
     expect(getSheetRenderCache(ws, st)).toBe(entry);
-    // Row headers paint single digits; the value is the only longer number.
-    const value = drawn.filter((d) => d.text.length > 1 && /^[\d.E+#]+$/.test(d.text)).map((d) => d.text);
-    expect(value).toHaveLength(1);
-    expect(value[0]).not.toBe('12345.678');
+    // The wider advances are measured again: the value no longer shows whole.
+    expect(drawn.some((d) => d.text === '12345.678')).toBe(false);
   });
 
   it('keeps one index per worksheet instance across sheet switches', () => {

@@ -44,8 +44,16 @@ function cellValueText(value: CellValue): string {
 export interface FormattedCell {
   text: string;
   color?: string;
-  /** Paint '#' across the available cell width, rather than a literal hash. */
+  /** Paint '#' across the available cell width, rather than `text`: a date
+   *  or time with no display (`text` is then "#"), or, set by paint, a number
+   *  wider than its cell (`text` stays the value). */
   fill?: boolean;
+  /** `text` without the one copy of its format's `*x` repeat character
+   *  (§18.8.30), when it has one. The repeat only fills spare width: Excel
+   *  shows `12` under `*x0` and `0*-` in a column too narrow for `x12` and
+   *  `12-` (control workbooks, issue #2592), so this is the text a cell must
+   *  hold. */
+  required?: string;
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
   general?: boolean;
@@ -535,17 +543,40 @@ function generalForms(num: number, context: GeneralFormContext, limit = Infinity
  *  or the widest without `fits`: the text of a wide enough column. `null`
  *  when no form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps
  *  the shortest form). */
-function firstGeneralForm(num: number, context: GeneralFormContext, fits?: (text: string) => boolean): string | null {
+function firstGeneralForm(num: number, context: GeneralFormContext, fits?: GeneralFormFits): string | null {
   if (!fits) return generalForms(num, context, 1)[0] ?? null;
+  const test = generalFormTest(num, context, fits);
   for (const text of generalForms(num, context)) {
-    if (fits(text)) return text;
+    if (test(text)) return text;
   }
   return null;
 }
 
+/**
+ * Whether a General form fits its cell. `text` is the whole form;
+ * `numberChars` counts the characters of its number part (digits, decimal
+ * symbol and exponent, without the sign and the section's literals) and
+ * `affixes` is that sign and those literals, the same for every form of one
+ * number. Excel budgets the number part by its character count and the rest
+ * by its width (issue #2592; `internal/number-cell-width.ts`).
+ */
+export type GeneralFormFits = (text: string, numberChars: number, affixes: string) => boolean;
+
+/** `fits` for the forms of `num` ({@link generalForms}), which all stand
+ *  between the same sign and literals. */
+function generalFormTest(num: number, context: GeneralFormContext, fits: GeneralFormFits): (text: string) => boolean {
+  const lead = (num < 0 ? 1 : 0) + (context.affixes?.prefix.length ?? 0);
+  const tail = context.affixes?.suffix.length ?? 0;
+  let affixes: string | undefined;
+  return (text) => {
+    affixes ??= text.slice(0, lead) + text.slice(text.length - tail);
+    return fits(text, text.length - lead - tail, affixes);
+  };
+}
+
 /** Formats a number the way Excel's General format does (§18.8.30): the first
  *  of its forms that `fits` accepts ({@link firstGeneralForm}). */
-export function formatGeneralNumber(num: number, fits?: (text: string) => boolean, regionalFormat = resolveRegionalFormat()): string | null {
+export function formatGeneralNumber(num: number, fits?: GeneralFormFits, regionalFormat = resolveRegionalFormat()): string | null {
   return firstGeneralForm(num, { decimal: numberFormatSymbols(undefined, regionalFormat).decimal }, fits);
 }
 
@@ -565,22 +596,27 @@ function formatGeneralText(num: number, regionalFormat: string): string {
 
 /**
  * Shortens a General number to its available width, as
- * {@link formatGeneralNumber} specifies (§18.8.30). When even the shortest
- * form does not fit, that shortest form is kept (and clipped by paint) rather
- * than replaced by Excel's "#" fill, so a value is never hidden. Every other
- * number format, non-numeric cells and texts that fit are returned unchanged.
+ * {@link formatGeneralNumber} specifies (§18.8.30). When no form fits, the
+ * shortest is returned: whether the cell then shows Excel's "#" fill is the
+ * caller's, which saw the last answer of `fits`. Every other number format,
+ * non-numeric cells and texts that fit are returned unchanged.
  */
 export function fitGeneralNumber(
   cell: Cell,
   formatted: FormattedCell,
-  fits: (text: string) => boolean,
+  fits: GeneralFormFits,
   regionalFormat = resolveRegionalFormat(),
 ): FormattedCell {
-  if (cell.value.type !== 'number' || !formatted.general || fits(formatted.text)) return formatted;
+  if (cell.value.type !== 'number' || !formatted.general) return formatted;
+  const value = formatted.generalValue ?? cell.value.number;
+  const context = generalFormContext(formatted, regionalFormat);
+  // The text of a wide enough column is the first form: most numbers fit as
+  // they are, and no other form is produced for them.
+  if (generalFormTest(value, context, fits)(formatted.text)) return formatted;
   let shortest: string | null = null;
-  const text = firstGeneralForm(formatted.generalValue ?? cell.value.number, generalFormContext(formatted, regionalFormat), (candidate) => {
+  const text = firstGeneralForm(value, context, (candidate, numberChars, affixes) => {
     shortest = candidate;
-    return fits(candidate);
+    return fits(candidate, numberChars, affixes);
   });
   const shown = text ?? shortest;
   if (shown === null) return formatted;
@@ -933,7 +969,7 @@ type SecPart =
  * modifiers) into a `LexedSection`. Currency `[$sym-LCID]` brackets that
  * survived `parseFormatSection` are expanded here to their literal symbol.
  */
-function lexSection(body: string): LexedSection {
+function lexSection(body: string, omitRepeat = false): LexedSection {
   const parts: SecPart[] = [];
   let intSpec = '';
   let fracSpec = '';
@@ -987,7 +1023,16 @@ function lexSection(body: string): LexedSection {
       // `*x` — repeat x to fill the column width (§18.8.30 p.1784). No column
       // width is available in this pure formatter, so emit a single x (Excel's
       // minimum). Layout-driven fill is out of scope for the display string.
-      pushLit(body[i + 1] ?? '');
+      // With `omitRepeat` the token stays where it is and emits nothing: an
+      // empty literal, which separates its neighbours as the one copy does.
+      const repeated = body[i + 1] ?? '';
+      if (repeated) {
+        pushLit(repeated);
+        if (omitRepeat) {
+          const literal = parts[parts.length - 1] as { kind: 'lit'; text: string };
+          literal.text = literal.text.slice(0, -repeated.length);
+        }
+      }
       i += 2;
     } else if (ch === '#' || ch === '0' || ch === '?') {
       if (inFrac) { fracSpec += ch; parts.push({ kind: 'fracph', ph: ch }); }
@@ -1138,8 +1183,10 @@ function approximateFraction(frac: number, maxDenDigits: number, fixedDen: numbe
  * Format `num` against one already-parsed numeric section. `useMagnitude`
  * strips the sign (the negative section supplies its own minus / parentheses).
  */
-function renderNumericSection(num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols): string {
-  const lex = lexSection(body);
+function renderNumericSection(
+  num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols, omitRepeat = false,
+): string {
+  const lex = lexSection(body, omitRepeat);
 
   let value = useMagnitude ? Math.abs(num) : num;
   if (lex.hasPercent) value = value * 100;
@@ -1343,8 +1390,19 @@ function applyFormatCode(
       ...(chosen.color ? { color: chosen.color } : {}),
     };
   }
-  const formatted = isDateFormatSection(chosen.body)
-    ? dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904)
-    : { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
-  return chosen.color ? { ...formatted, color: chosen.color } : formatted;
+  if (isDateFormatSection(chosen.body)) {
+    // A date section never shows its `*x` repeat character, so its text is
+    // already what the cell must hold.
+    const date = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904);
+    return chosen.color ? { ...date, color: chosen.color } : date;
+  }
+  const formatted: FormattedCell = { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
+  if (chosen.color) formatted.color = chosen.color;
+  if (chosen.body.includes('*')) {
+    // The same tokens with the repeat emitting nothing. The section is not
+    // rewritten: removing `*x` from it would join the tokens around it.
+    const required = renderNumericSection(num, chosen.body, useMagnitude, symbols, true);
+    if (required !== formatted.text) formatted.required = required;
+  }
+  return formatted;
 }

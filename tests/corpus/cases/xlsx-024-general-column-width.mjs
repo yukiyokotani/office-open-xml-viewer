@@ -8,7 +8,8 @@ const { MARGIN_COL, MODULE, FIRST_ROW } = XLSX;
 // exponential format. Excel does the same for a General section with literal
 // text, which stays around every form, and for a number under the text
 // format `@`, which has no numeric section of its own. A value below one
-// ends in its rounded integer.
+// ends in its rounded integer. Where not even the shortest form fits with
+// its literals (`25 mm`), "#" fills the cell.
 // [quantity, value, number format: built-in id, format code, or null for General]
 const ROWS = [
   ['Inches per metre', 39.37007874, null],
@@ -36,7 +37,7 @@ export default {
     const s = sheet({
       id: 'xlsx-024',
       title: 'General numbers and column width',
-      verify: 'Verify: F shows the number of D in a shorter General form that fits 6 characters; literals stay.',
+      verify: 'Verify: F shows the number of D in a shorter General form that fits, literals kept; # where none fits (mm).',
       // Column E is a gutter between the two flush-right number columns.
       cols: [['A', MARGIN_COL], ['B', 2 * MODULE], ['C', 1.5 * MODULE], ['D', MODULE], ['E', MARGIN_COL], ['F', MODULE / 2]],
     });
