@@ -75,6 +75,14 @@ export interface DocxCompatProfile {
    * `__plainTableRowPagination`.
    * @compatRule word-repeated-header-row-admission */
   readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows';
+  /** The header rows (§17.4.49) of a table nested in a table cell: Word
+   * lays them out once, as ordinary rows of the nested table, in every
+   * compatibility mode (`once`). A model under the producer setting
+   * `__plainTableRowPagination` repeats them as those of any table
+   * (`repeat`; OpenDocument 1.3 part 3 §9.1.7 repeats the header rows of a
+   * table that does not fit a page and excepts no nested table).
+   * @compatRule word-nested-table-header-rows-once */
+  readonly nestedTableHeaderRows: 'once' | 'repeat';
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -382,6 +390,7 @@ export function buildDocxCompatProfile(
       : preMode15 ? 'whole' : 'continue',
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true || preMode15
       ? 'header-rows' : 'next-unit',
+    nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,

@@ -53,6 +53,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   layoutServices(state: State): LayoutServices | undefined;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
   splitsChangedBorderBox(state: State): boolean;
+  /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
+  nestedTablesRepeatHeaderRows?(state: State): boolean;
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
@@ -1006,7 +1008,10 @@ export function acquireRetainedTable<State>(
       // keeps the first-row anchor even when subsequent margins differ.
       indentPt: member.rowTranslationsPt[rowIndex] ?? tableIndentPt,
       cells,
-      repeatedHeader: rowFormat?.repeatedHeader ?? row.isHeader === true,
+      // `word-nested-table-header-rows-once`: the header rows of a table in
+      // a table cell are ordinary rows of it.
+      repeatedHeader: (owner.kind !== 'cell' || dependencies.nestedTablesRepeatHeaderRows?.(outerState) === true)
+        && (rowFormat?.repeatedHeader ?? row.isHeader === true),
     };
   });
   const input = snapshotPlainData<TableLayoutInput>({
