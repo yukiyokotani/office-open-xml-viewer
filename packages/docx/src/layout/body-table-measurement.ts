@@ -2897,14 +2897,28 @@ function measureOwnerSegmentedTable(
       ? withRepeatedHeaderPages(retained.input, cursor, request.location.pageIndex, next)
       : next
   );
-  const toSource = (local: TableCursor): TableCursor =>
-    carried(Object.freeze({ ...local, rowIndex: local.rowIndex + shift }));
-  const nextSegment = segment.rowEnd < retained.input.rows.length
-    ? owner.continuation(
-        carried(Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) })),
-        { ownerSegmentEntry: 'same-region' },
-      )
-    : null;
+  // Called only on the continuation of the fragment actually placed, so a
+  // record covers the rows it placed. The local cursor's own record (its
+  // acquisition's rows, takeTableFragment) is replaced by the source one.
+  const toSource = (local: TableCursor): TableCursor => {
+    const { headerPages: _localRows, ...rest } = local;
+    return carried(Object.freeze({
+      ...rest,
+      rowIndex: local.rowIndex + shift,
+      ...(cursor.headerPages ? { headerPages: cursor.headerPages } : {}),
+    }));
+  };
+  // The next segment's start, once a fragment has placed this segment to its
+  // end: built only then, never ahead of the measurement, where it would
+  // record the segment's remaining rows as placed on this page.
+  const nextSegment = (): BodyTableContinuationCursor | null => (
+    segment.rowEnd < retained.input.rows.length
+      ? owner.continuation(
+          carried(Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) })),
+          { ownerSegmentEntry: 'same-region' },
+        )
+      : null
+  );
   const movedEntry = atSegmentStart && segment.rowStart > 0
     ? { ownerSegmentEntry: 'fresh-region' as const }
     : {};
@@ -2940,7 +2954,7 @@ function measureOwnerSegmentedTable(
     ...inFlowFragmentCharge(result, fragment),
     nextCursor: result.nextCursor
       ? owner.continuation(toSource(result.nextCursor), {})
-      : nextSegment,
+      : nextSegment(),
   });
 }
 
@@ -3007,7 +3021,9 @@ function measureOwnerHost(
     leadingRows: readonly TableRowLayoutInput[];
     toLocal: (cursor: TableCursor) => TableCursor;
     toSource: (cursor: TableCursor) => TableCursor;
-    nextSegment: BodyTableContinuationCursor | null;
+    /** The next segment's start; call only once a fragment placed this
+     * segment to its end. */
+    nextSegment: () => BodyTableContinuationCursor | null;
     movedEntry: Readonly<{ ownerSegmentEntry?: OwnerSegmentEntry }>;
   }>,
 ): TableMeasureResult {
@@ -3189,7 +3205,7 @@ function measureOwnerHost(
     blockExtentPt: 0,
     nextCursor: result.nextCursor
       ? owner.continuation(at.toSource(result.nextCursor), { floatingContinuationFrame: 'fresh-text' })
-      : at.nextSegment,
+      : at.nextSegment(),
     ...(entries.length === 0 ? {} : {
       flowRegistryDelta: Object.freeze({
         floats: floatingTableRegistryDelta(base, entries, paragraphId + hostEntries.length),

@@ -240,9 +240,11 @@ export interface TableFragmentContext {
   readonly copiedHeaderFieldPageIndex?: number;
   /** DocxCompatProfile.repeatedHeaderRowFields is `first-occurrence`
    * (WORD_REPEATED_HEADER_ROW_FIELD_COPY), passed by every body table path
-   * (body-table-measurement.ts repeatedHeaderRowFieldPolicy). Absent (a note
-   * table, an OpenDocument model): a repeated header row shows the fields of
-   * its own page, and no cursor carries the first page. */
+   * (body-table-measurement.ts repeatedHeaderRowFieldPolicy), and not
+   * inherited by nested fragments (nestedTableFragmentContext), which repeat
+   * no header row. Absent (a note table, an OpenDocument model): a repeated
+   * header row shows the fields of its own page, and no cursor carries the
+   * first page. */
   readonly repeatedHeaderRowFields?: 'first-occurrence';
   /** An ordinary in-flow body table, a group of adjacent tables (§17.4.37)
    * included, and the tables nested in it (body-table-measurement.ts
@@ -672,7 +674,14 @@ function nestedTableFragmentContext(
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
     repeatedHeaderRowAdmission: _outermostOnly,
-    pageBandBoundPt: _bodyBandsOnly, ...inherited
+    pageBandBoundPt: _bodyBandsOnly,
+    // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
+    // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
+    // are off only under __plainTableRowPagination, compat-profile.ts), so
+    // its cursors record no first pages, which each of its probe takes would
+    // only copy.
+    repeatedHeaderRowFields: _outermostFieldsOnly, repeatedHeaderFieldPages: _ownCursorOnly,
+    ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
