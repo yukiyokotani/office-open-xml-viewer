@@ -13,7 +13,7 @@ import type { CellValue, Styles, Worksheet } from './types.js';
 const EM: Record<string, number> = { '.': 0.25, E: 0.46, '+': 0.46, '-': 0.3, ' ': 0.25 };
 const advance = (text: string, px: number) => [...text].reduce((sum, ch) => sum + (EM[ch] ?? 0.5) * px, 0);
 
-interface Painted { texts: string[]; scaleX: number[]; reported: string[] }
+interface Painted { texts: string[]; scaleX: number[]; x: number[]; reported: string[] }
 
 /** Paints one cell (A1) in a column `px` wide at 100 % and returns the texts
  *  drawn in it, with the horizontal scale each was drawn at. */
@@ -23,13 +23,14 @@ function paint(opts: {
   cellScale?: number;
   /** A1 is merged over A1:B1; `px` is the width of each column. */
   merged?: boolean;
+  canvasWidth?: number;
 }): Painted {
-  const out: Painted = { texts: [], scaleX: [], reported: [] };
+  const out: Painted = { texts: [], scaleX: [], x: [], reported: [] };
   const noop = () => {};
   let scale = 1;
   const saved: number[] = [];
   const target: Record<string | symbol, unknown> = {
-    canvas: { width: 2000, height: 600 },
+    canvas: { width: opts.canvasWidth ?? 2000, height: 600 },
     font: '10px sans-serif',
     measureText(this: { font: string }, text: string) {
       return { width: advance(text, Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10)) };
@@ -37,7 +38,7 @@ function paint(opts: {
     save: () => { saved.push(scale); },
     restore: () => { scale = saved.pop() ?? 1; },
     transform: (a: number) => { scale *= a; },
-    fillText: (text: string) => { out.texts.push(text); out.scaleX.push(scale); },
+    fillText: (text: string, x: number) => { out.texts.push(text); out.scaleX.push(scale); out.x.push(x); },
   };
   const ctx = new Proxy(target, {
     get: (target, key) => key in target ? target[key] : noop,
@@ -69,9 +70,12 @@ function paint(opts: {
   renderViewport(ctx, ws, styles, { row: 1, col: 1, rows: 1, cols: 2 },
     { cellScale: opts.cellScale, onTextRun: (run) => out.reported.push(run.text) });
   // The column and row headers are drawn after the cells.
-  const headers = out.texts.splice(-3);
-  out.scaleX.splice(-3);
-  expect(headers).toEqual(['A', 'B', '1']);
+  // (A narrow canvas has no header of column B.)
+  const expected = opts.canvasWidth === undefined ? ['A', 'B', '1'] : ['A', '1'];
+  const headers = out.texts.splice(-expected.length);
+  out.scaleX.splice(-expected.length);
+  out.x.splice(-expected.length);
+  expect(headers).toEqual(expected);
   return out;
 }
 
@@ -218,6 +222,24 @@ describe('the repeat character and the line feed of a format', () => {
     expect(shown({ value: number(12), formatCode, px })).toEqual([repeated]);
   });
 
+  it('omits the repeat character without joining the tokens beside it', () => {
+    // Dropping `*-` from the code would leave `000`, `"a""b"0`: here the
+    // tokens stay apart, and only the repeat character goes.
+    expect(shown({ value: number(12), formatCode: '0*-00', px: 30 })).toEqual(['0-12']);
+    expect(shown({ value: number(12), formatCode: '0*-00', px: 29 })).toEqual(['012']);
+    expect(shown({ value: number(12), formatCode: '0*-00', px: 25 })).toEqual(['##']);
+    expect(shown({ value: number(1234), formatCode: '#,##0*x" kg"', px: 200 })).toEqual(['1,234x kg']);
+  });
+
+  it('never shows the repeat character of a date section, and keeps its fields', () => {
+    // `m*-mmmm`: a month number and a month name. Without the token between
+    // them the code would read `mmmmm`, the initial of the month.
+    expect(shown({ value: number(45292), formatCode: 'm*-mmmm', px: 200 })).toEqual(['1January']);
+    expect(shown({ value: number(45292), formatCode: 'm*-mmmm', size: 16, px: 94 })).toEqual(['1January']);
+    expect(shown({ value: number(45292), formatCode: 'm*-mmmm', size: 16, px: 93 })).toEqual(['#######']);
+    expect(shown({ value: number(45292), formatCode: 'm*-mmmm', px: 30 })[0]).toMatch(/^#+$/);
+  });
+
   it('counts the line feed of 00<LF>000 as a digit, though the value is one line', () => {
     // Five digits show from 40 px; with the line feed, from 47.
     expect(shown({ value: number(12345), formatCode: '00000', px: 40 })).toEqual(['12345']);
@@ -233,6 +255,26 @@ describe('the marks of a "#" fill', () => {
     const filled = paint({ value: number(123456789), formatCode: '0', size: 8, px: 31 });
     expect(filled.texts).toEqual(['#####']);
     expect(filled.scaleX[0]).toBeCloseTo(27 / 27.5, 10);
+  });
+
+  it('keeps the count, the origin and the spacing of the marks where the canvas cuts the cell', () => {
+    const cell = { value: number(123456789), formatCode: '0', size: 8, px: 31 };
+    const whole = paint(cell);
+    // The first mark starts 3 px into the cell.
+    const cellX = whole.x[0] - 3;
+    // A canvas that ends inside the trailing inset of the cell cuts no mark.
+    for (const cut of [1, 2, 3]) {
+      const cropped = paint({ ...cell, canvasWidth: cellX + 31 - cut });
+      expect(cropped.texts, `${cut} px cut`).toEqual(['#####']);
+      expect(cropped.scaleX).toEqual(whole.scaleX);
+      expect(cropped.x).toEqual(whole.x);
+    }
+    // One that ends inside the fourth mark (5.4 px each) leaves out the fifth
+    // and moves nothing.
+    const fourth = paint({ ...cell, canvasWidth: cellX + 3 + 20 });
+    expect(fourth.texts).toEqual(['####']);
+    expect(fourth.scaleX).toEqual(whole.scaleX);
+    expect(fourth.x).toEqual(whole.x);
   });
 
   it('paints the one mark a narrow column holds at 50 % zoom', () => {

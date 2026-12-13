@@ -2018,12 +2018,13 @@ function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddi
  * Formatting APIs expose only '#'; painting repeats it in the cell and keeps
  * the marker horizontal even for wrapped or rotated cells.
  *
- * With `count`, the marks the width test counted are painted, all of them,
- * after `reservedW` (indent, icon) and narrowed into the cell where Canvas
- * paints them wider; none leaves the cell empty. Without it (a cell the
- * width test does not cover), as many as the visible cell width holds.
- * Either way the allocation is bounded by the target canvas, for huge or
- * offscreen merges.
+ * With `count`, the marks the width test counted are laid out after
+ * `reservedW` (indent, icon) and narrowed into the cell where Canvas paints
+ * them wider; none leaves the cell empty. Their count, origin and spacing do
+ * not depend on the canvas, which only bounds the marks that are drawn.
+ * Without `count` (a cell the width test does not cover), as many as the
+ * visible cell width holds. Either way the allocation is bounded by the
+ * target canvas, for huge or offscreen merges.
  */
 function drawHashFill(
   ctx: CanvasRenderingContext2D,
@@ -2037,17 +2038,24 @@ function drawHashFill(
   const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
   if (painted.font !== font) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
   const hashWidth = ctx.measureText(painted.text).width;
-  let left = Math.max(0, cx) + padding;
+  let left: number;
   let marks: number;
-  const visible = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
-  if (count !== undefined && cx >= 0 && cx + cellW <= ctx.canvas.width && cellW > reservedW) {
-    // The whole cell is on the canvas: the counted marks, from the inset the
-    // cell has room for to one pixel from its right edge.
+  if (count !== undefined && cellW > reservedW && hashWidth > 0) {
+    // The counted marks, from the inset the cell has room for to one pixel
+    // from its right edge, wherever the canvas cuts the cell: the canvas
+    // only bounds which of them are drawn.
     const inset = Math.min(padding, (cellW - reservedW) / 4);
-    left = cx + reservedW + inset;
-    marks = count;
-    condenseToCell(ctx, marks * hashWidth, cellW - reservedW - inset - Math.min(1, inset), left);
+    const origin = cx + reservedW + inset;
+    const room = cellW - reservedW - inset - Math.min(1, inset);
+    const step = Math.min(hashWidth, room / count);
+    const first = Math.max(0, Math.floor(-origin / step));
+    marks = Math.min(count, Math.ceil((ctx.canvas.width - origin) / step)) - first;
+    if (!(marks > 0)) return;
+    condenseToCell(ctx, count * hashWidth, room, origin);
+    left = origin + first * hashWidth;
   } else {
+    left = Math.max(0, cx) + padding;
+    const visible = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
     if (visible <= 0) return;
     marks = hashWidth > 0 ? Math.min(count ?? Infinity, Math.max(1, Math.floor(visible / hashWidth))) : 1;
   }

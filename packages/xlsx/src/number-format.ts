@@ -969,7 +969,7 @@ type SecPart =
  * modifiers) into a `LexedSection`. Currency `[$sym-LCID]` brackets that
  * survived `parseFormatSection` are expanded here to their literal symbol.
  */
-function lexSection(body: string): LexedSection {
+function lexSection(body: string, omitRepeat = false): LexedSection {
   const parts: SecPart[] = [];
   let intSpec = '';
   let fracSpec = '';
@@ -1023,7 +1023,16 @@ function lexSection(body: string): LexedSection {
       // `*x` — repeat x to fill the column width (§18.8.30 p.1784). No column
       // width is available in this pure formatter, so emit a single x (Excel's
       // minimum). Layout-driven fill is out of scope for the display string.
-      pushLit(body[i + 1] ?? '');
+      // With `omitRepeat` the token stays where it is and emits nothing: an
+      // empty literal, which separates its neighbours as the one copy does.
+      const repeated = body[i + 1] ?? '';
+      if (repeated) {
+        pushLit(repeated);
+        if (omitRepeat) {
+          const literal = parts[parts.length - 1] as { kind: 'lit'; text: string };
+          literal.text = literal.text.slice(0, -repeated.length);
+        }
+      }
       i += 2;
     } else if (ch === '#' || ch === '0' || ch === '?') {
       if (inFrac) { fracSpec += ch; parts.push({ kind: 'fracph', ph: ch }); }
@@ -1174,8 +1183,10 @@ function approximateFraction(frac: number, maxDenDigits: number, fixedDen: numbe
  * Format `num` against one already-parsed numeric section. `useMagnitude`
  * strips the sign (the negative section supplies its own minus / parentheses).
  */
-function renderNumericSection(num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols): string {
-  const lex = lexSection(body);
+function renderNumericSection(
+  num: number, body: string, useMagnitude: boolean, symbols: NumberSymbols, omitRepeat = false,
+): string {
+  const lex = lexSection(body, omitRepeat);
 
   let value = useMagnitude ? Math.abs(num) : num;
   if (lex.hasPercent) value = value * 100;
@@ -1379,39 +1390,19 @@ function applyFormatCode(
       ...(chosen.color ? { color: chosen.color } : {}),
     };
   }
-  const isDate = isDateFormatSection(chosen.body);
-  const render = (body: string): string => isDate
-    ? formatExcelDateTime(serial, body, date1904, regionalFormat, locale)
-    : renderNumericSection(num, body, useMagnitude, symbols);
-  const text = render(chosen.body);
-  const formatted: FormattedCell = isDate ? dateFormattedCell(text, serial, date1904) : { text };
+  if (isDateFormatSection(chosen.body)) {
+    // A date section never shows its `*x` repeat character, so its text is
+    // already what the cell must hold.
+    const date = dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904);
+    return chosen.color ? { ...date, color: chosen.color } : date;
+  }
+  const formatted: FormattedCell = { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
   if (chosen.color) formatted.color = chosen.color;
-  if (!formatted.fill && chosen.body.includes('*')) {
-    const required = render(withoutRepeatFill(chosen.body));
-    if (required !== text) formatted.required = required;
+  if (chosen.body.includes('*')) {
+    // The same tokens with the repeat emitting nothing. The section is not
+    // rewritten: removing `*x` from it would join the tokens around it.
+    const required = renderNumericSection(num, chosen.body, useMagnitude, symbols, true);
+    if (required !== formatted.text) formatted.required = required;
   }
   return formatted;
-}
-
-/** A section body without its `*x` repeat tokens (§18.8.30), which stand
- *  outside quoted text, escapes, brackets and `_x` paddings. */
-function withoutRepeatFill(body: string): string {
-  let out = '';
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (ch === '*') {
-      i++;
-    } else if (ch === '\\' || ch === '_') {
-      out += body.slice(i, i + 2);
-      i++;
-    } else if (ch === '"' || ch === '[') {
-      const end = body.indexOf(ch === '"' ? '"' : ']', i + 1);
-      const stop = end < 0 ? body.length : end + 1;
-      out += body.slice(i, stop);
-      i = stop - 1;
-    } else {
-      out += ch;
-    }
-  }
-  return out;
 }
