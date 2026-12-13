@@ -104,7 +104,7 @@ function installFindWorkbook(
   Object.assign(workbook, {
     isHidden: () => false,
     tabColors: [],
-    [xlsxCellDisplayTexts]: () => (cell: { value: { text: string } }) => [cell.value.text],
+    [xlsxCellDisplayTexts]: () => (cell: { value: { text: string } }) => ({ text: cell.value.text }),
     acquireWorksheetLease: (index: number) => search.acquire(index),
     acquireWorksheetPreviewLease: async (index: number) => {
       const acquired = await requests[index].promise;

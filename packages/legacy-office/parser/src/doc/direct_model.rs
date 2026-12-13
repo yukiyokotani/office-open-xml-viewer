@@ -2656,31 +2656,67 @@ mod tests {
     }
 
     #[test]
-    fn a_clearing_line_break_breaks_the_line_as_a_plain_one() {
+    fn a_clearing_line_break_keeps_only_the_both_sides_clear() {
+        fn break_clear(value: &serde_json::Value) -> Option<Option<serde_json::Value>> {
+            match value {
+                serde_json::Value::Object(map)
+                    if map.get("type").and_then(|t| t.as_str()) == Some("break") =>
+                {
+                    Some(map.get("clear").cloned())
+                }
+                serde_json::Value::Object(map) => map.values().find_map(break_clear),
+                serde_json::Value::Array(items) => items.iter().find_map(break_clear),
+                _ => None,
+            }
+        }
         let best_effort = || -> Vec<&'static str> {
             crate::rejection::take_best_effort()
                 .into_iter()
                 .map(|(_, site)| site)
                 .collect()
         };
-        let project = |chpx: &[u8]| {
-            let bytes = source_with_control_chpx("A\u{b}B\r", 1, chpx);
-            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
-                .map(|result| serde_json::to_value(result.document).unwrap())
+        // An RTL paragraph (sprmPFBiDi) must not turn the logical sides into
+        // physical ones either.
+        let project = |chpx: &[u8], rtl: bool| {
+            let text = "A\u{b}B\r";
+            let mut bytes = source_with_control_chpx(text, 1, chpx);
+            if rtl {
+                bytes = super::table_tests::with_papx(
+                    &bytes,
+                    &[(0, text.encode_utf16().count(), vec![0x41, 0x24, 1])],
+                );
+            }
+            let document =
+                super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                    .map(|result| serde_json::to_value(result.document).unwrap())
+                    .unwrap();
+            if rtl {
+                assert!(document.to_string().contains("\"bidi\":true"));
+            }
+            break_clear(&document).expect("the line break is projected")
         };
-        let plain = project(&[]).unwrap();
-        for lbc in [1u8, 2, 3] {
+        for rtl in [false, true] {
+            // MS-DOC 2.9.129 lbrBoth is ECMA-376 17.18.3 `all`.
             best_effort();
-            assert_eq!(project(&[0x79, 0x28, lbc]).unwrap(), plain, "{lbc}");
             assert_eq!(
-                best_effort(),
-                ["Word line break that clears floating objects shown as a plain line break"]
+                project(&[0x79, 0x28, 3], rtl),
+                Some(serde_json::json!("all"))
             );
+            assert!(best_effort().is_empty());
+            // lbrLeft/lbrRight have no ST_BrClear equivalent.
+            for lbc in [1u8, 2] {
+                best_effort();
+                assert_eq!(project(&[0x79, 0x28, lbc], rtl), None, "{lbc} {rtl}");
+                assert_eq!(
+                    best_effort(),
+                    ["Word line break that clears floating objects on one side shown as a plain line break"]
+                );
+            }
+            // lbrNone is an ordinary break.
+            best_effort();
+            assert_eq!(project(&[0x79, 0x28, 0], rtl), None);
+            assert!(best_effort().is_empty());
         }
-        // lbrNone is an ordinary break.
-        best_effort();
-        assert_eq!(project(&[0x79, 0x28, 0]).unwrap(), plain);
-        assert!(best_effort().is_empty());
     }
 
     #[test]

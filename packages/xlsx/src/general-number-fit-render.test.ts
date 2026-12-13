@@ -7,15 +7,19 @@ import type { Styles, Worksheet } from './types.js';
  *  with the merge still visible (issue #2179). */
 function paint(opts: {
   value: number; anchorOffscreen: boolean; charWidth: number;
-  icon?: boolean; wrap?: boolean; formatCode?: string;
+  icon?: boolean; wrap?: boolean; formatCode?: string; alignH?: 'left';
+  /** Receives the fill colour of each filled path and the x of each text. */
+  record?: { fills: unknown[]; textX: number[] };
 }): string[] {
   const texts: string[] = [];
   const noop = () => {};
-  const ctx = new Proxy({
+  const target: Record<string | symbol, unknown> = {
     canvas: { width: 600, height: 300 },
     measureText: (text: string) => ({ width: text.length * 7 }),
-    fillText: (text: string) => texts.push(text),
-  } as Record<string | symbol, unknown>, {
+    fillText: (text: string, x: number) => { texts.push(text); opts.record?.textX.push(x); },
+    fill: () => { opts.record?.fills.push(target.fillStyle); },
+  };
+  const ctx = new Proxy(target, {
     get: (target, key) => key in target ? target[key] : noop,
     set: (target, key, value) => { target[key] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
@@ -24,6 +28,7 @@ function paint(opts: {
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
       fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : 0, wrapText: opts.wrap === true,
+      alignH: opts.alignH ?? null,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
   };
@@ -72,6 +77,21 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     const plain = paint({ value: Math.PI, anchorOffscreen: true, charWidth: 3 }).find((t) => t.startsWith('3'));
     const iconed = paint({ value: Math.PI, anchorOffscreen: true, charWidth: 3, icon: true }).find((t) => t.startsWith('3'));
     expect((iconed ?? '').length).toBeLessThan((plain ?? '').length);
+  });
+
+  it('paints the icon and insets the text whether the anchor is on screen or not', () => {
+    const seen = (anchorOffscreen: boolean, icon: boolean) => {
+      const record = { fills: [] as unknown[], textX: [] as number[] };
+      paint({ value: 7, anchorOffscreen, charWidth: 3, icon, alignH: 'left', record });
+      return { fills: record.fills.length, textX: record.textX[0] };
+    };
+    const inset = both.map((anchorOffscreen) => {
+      const plain = seen(anchorOffscreen, false), iconed = seen(anchorOffscreen, true);
+      expect(iconed.fills, `icon painted (anchor offscreen: ${anchorOffscreen})`).toBe(plain.fills + 1);
+      return iconed.textX - plain.textX;
+    });
+    expect(inset[0]).toBeGreaterThan(0);
+    expect(inset[1]).toBe(inset[0]);
   });
 
   it.each(both)('keeps the shortest form instead of a "#" fill (anchor offscreen: %s)', (anchorOffscreen) => {
