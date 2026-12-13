@@ -14,9 +14,7 @@ import type { RichCellGeom } from './renderer.js';
 // `drawWrappedRichText` used to resolve ONE cell-wide first-strong direction over
 // the whole joined run text and apply it to every LF paragraph, so a wrapped cell
 // whose paragraph 1 is LTR-first and paragraph 2 is RTL-first rendered paragraph 2
-// under the wrong (paragraph-1) base direction. The non-wrap hard-break path
-// (`drawMultiLineRichText` → `drawRichLine`) already resolves per LF line; this
-// covers the wrap path.
+// under the wrong (paragraph-1) base direction.
 
 const BASE: CellFont = {
   bold: false,

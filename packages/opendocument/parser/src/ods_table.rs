@@ -150,6 +150,7 @@ fn copy_value(value: &CellValue) -> CellValue {
             runs,
             phonetic_runs,
             phonetic_pr,
+            explicit_breaks,
         } => CellValue::Text {
             text: text.clone(),
             runs: runs.clone(),
@@ -162,6 +163,7 @@ fn copy_value(value: &CellValue) -> CellValue {
                 })
                 .collect(),
             phonetic_pr: phonetic_pr.clone(),
+            explicit_breaks: *explicit_breaks,
         },
     }
 }
@@ -1393,7 +1395,7 @@ fn cell_value(
                 match string_value {
                     Some(value) if value != text => text_value(value.to_string(), None),
                     _ if value_type.is_none() && text.is_empty() => CellValue::Empty,
-                    _ => text_value(text, runs),
+                    _ => paragraph_text_value(text, runs),
                 }
             } else if value_type == Some("string") {
                 text_value(String::new(), None)
@@ -1406,8 +1408,23 @@ fn cell_value(
     Ok(read(value, formula))
 }
 
+/// A scalar string (`office:string-value`): its line feeds are characters.
 fn text_value(text: String, runs: Option<Vec<Run>>) -> CellValue {
     CellValue::Text {
+        text,
+        runs,
+        phonetic_runs: Vec::new(),
+        phonetic_pr: None,
+        explicit_breaks: false,
+    }
+}
+
+/// The text of a cell's paragraphs ([`rich_text`]): each line feed in it is
+/// the boundary of a `text:p` or a `text:line-break` (§6.1.5), which starts
+/// a line whatever `fo:wrap-option` says.
+fn paragraph_text_value(text: String, runs: Option<Vec<Run>>) -> CellValue {
+    CellValue::Text {
+        explicit_breaks: text.contains('\n'),
         text,
         runs,
         phonetic_runs: Vec::new(),

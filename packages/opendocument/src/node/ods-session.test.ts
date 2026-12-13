@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildOdsFixture } from '../ods-fixture.js';
 import { testOdsSource } from '../test-sources.js';
+import { renderViewport } from '../../../xlsx/src/renderer.ts';
 import {
   fitGeneralNumber, formatCellValue, formatCellValueWithColor, installImageBitmapShim, installOffscreenCanvasShim, materializeXlsxWorkbook,
   renderWorksheetViewport, skia, skiaFactory,
@@ -197,6 +198,64 @@ describe('ODS through the XLSX Node session', () => {
     expect(sheets[0]!.rows[0]!.cells.map(c => c.col)).toEqual([1, 2, 3]);
     expect(sheets[0]!.hyperlinks).toEqual([{ col: 2, row: 1, url: 'https://example.test/', location: null, display: null }]);
     expect(sheets[0]!.definedNames).toEqual([{ name: 'Area', formula: 'S!$A$1:$B$1' }]);
+  });
+
+  it('marks the breaks of a cell\'s paragraphs on its text', async () => {
+    // The paragraphs and line breaks of a cell become line feeds, which
+    // start a line with or without fo:wrap-option (ODF 1.3 Part 3 §9.1.4,
+    // §6.1.5); the value says so for the renderer.
+    const { workbook, sheets } = await open(buildOdsFixture({
+      body: '<table:table table:name="S"><table:table-column/>'
+        + '<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p>second<text:line-break/>third</text:p></table:table-cell>'
+        + '<table:table-cell office:value-type="string"><text:p>one line</text:p></table:table-cell>'
+        + '<table:table-cell office:value-type="string" office:string-value="scalar&#10;string"><text:p>shown</text:p></table:table-cell></table:table-row></table:table>',
+    }));
+    const [broken, single, scalar] = sheets[0]!.rows[0]!.cells;
+    expect(broken!.value).toEqual({ type: 'text', text: 'first\nsecond\nthird', explicitBreaks: true });
+    expect(workbook.workbookIndex.styles.cellXfs[broken!.styleIndex ?? 0]?.wrapText ?? false).toBe(false);
+    expect(single!.value).toEqual({ type: 'text', text: 'one line' });
+    // A string value that is not its paragraphs is a scalar: no boundaries.
+    expect(scalar!.value).toEqual({ type: 'text', text: 'scalar\nstring' });
+  });
+
+  it('paints the lines of a cell of explicit breaks in the font of its style', async () => {
+    // Underline, strike-through and superscript on the cell style of a cell
+    // without fo:wrap-option whose paragraph has a line break.
+    const paintCell = async (textProperties: string) => {
+      const { workbook, sheets } = await open(buildOdsFixture({
+        automaticStyles: `<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default"><style:text-properties ${textProperties}/></style:style>`,
+        body: '<table:table table:name="S"><table:table-column/>'
+          + '<table:table-row><table:table-cell table:style-name="ce1" office:value-type="string"><text:p>one<text:line-break/>two</text:p></table:table-cell></table:table-row></table:table>',
+      }));
+      const drawn: Array<{ text: string; y: number; font: string }> = [];
+      let strokes = 0;
+      const noop = () => {};
+      const ctx = new Proxy({
+        canvas: { width: 600, height: 300 },
+        measureText: (text: string) => ({ width: [...text].length * 7 }),
+        fillText(this: { font: string }, text: string, _x: number, y: number) { drawn.push({ text, y, font: this.font }); },
+        stroke() { strokes++; },
+      } as Record<string | symbol, unknown>, {
+        get: (target, key) => key in target ? target[key] : noop,
+        set: (target, key, value) => { target[key] = value; return true; },
+      }) as unknown as CanvasRenderingContext2D;
+      const before = strokes;
+      renderViewport(ctx, { ...sheets[0], rowHeights: { 1: 45 } } as never, workbook.workbookIndex.styles, { row: 1, col: 1, rows: 1, cols: 1 }, { showGridlines: false } as never);
+      const lines = drawn.filter((d) => d.text === 'one' || d.text === 'two');
+      const px = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1]);
+      return { lines: lines.map((d) => d.text), y: lines.map((d) => d.y), px: lines.map((d) => px(d.font)), strokes: strokes - before };
+    };
+    const plain = await paintCell('fo:color="#000000"');
+    const styled = await paintCell('style:text-underline-style="solid" style:text-line-through-style="solid" style:text-position="super 58%"');
+    expect(plain.lines).toEqual(['one', 'two']);
+    expect(styled.lines).toEqual(['one', 'two']);
+    // Superscript: smaller glyphs, raised; both lines.
+    expect(styled.px[0]).toBeLessThan(plain.px[0]!);
+    expect(styled.px[1]).toBe(styled.px[0]);
+    expect(styled.y[0]).toBeLessThan(plain.y[0]!);
+    expect(styled.y[1]! - styled.y[0]!).toBe(plain.y[1]! - plain.y[0]!);
+    // The underline and the strike are drawn.
+    expect(styled.strokes - plain.strokes).toBeGreaterThanOrEqual(2);
   });
 
   it('anchors images and reads chart objects from their cell ranges', async () => {

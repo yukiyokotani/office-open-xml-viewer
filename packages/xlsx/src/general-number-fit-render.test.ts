@@ -106,10 +106,10 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect(texts).toContain('123456.789');
   });
 
-  it.each(both)('leaves a wrapped cell to the wrap painter (anchor offscreen: %s)', (anchorOffscreen) => {
-    const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1, wrap: true });
-    expect(hashes(texts)).toHaveLength(0);
-    expect(texts).not.toContain('1E+08');
-    expect(texts.join('')).toContain('123456789');
+  it.each(both)('shortens in a wrapped cell too: a number does not wrap (anchor offscreen: %s)', (anchorOffscreen) => {
+    // Excel shows a General number at the same widths with Wrap Text on and off.
+    const wrapped = paint({ value: Math.PI, anchorOffscreen, charWidth: 3, wrap: true });
+    expect(wrapped).toContain('3.1415927');
+    expect(wrapped).not.toContain('3.141592654');
   });
 });
