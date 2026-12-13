@@ -5235,30 +5235,6 @@ function* paginateBodyPassSteps(
           // A table nested in the row clipped for its own authored track
           // (TableFragmentContext.clipsNestedOverBandTrack) leaves the body
           // fragment itself unclipped; it is retried the same way.
-          // WORD_OVER_BAND_EXACT_ROW (`clip`, before mode 15): a row of exact
-          // height clipped at the band end keeps that clip beside its notes.
-          // The notes keep their place at the foot of the band and are
-          // painted over the row: the fragment occupies and charges only the
-          // band they leave (its flow extent), and its clip, cells and rows
-          // stay where the band placed them, painted past that extent as an
-          // unclipped exact row is painted past its band.
-          if (acquired.exactRowBandClip === true && !state.flow.pageHasContent && availableBlockExtentPt > 0
-            && acquired.blockExtentPt > availableBlockExtentPt) {
-            acquired = Object.freeze({
-              ...acquired,
-              layout: Object.freeze({
-                ...acquired.layout,
-                flowBounds: Object.freeze({ ...acquired.layout.flowBounds, heightPt: availableBlockExtentPt }),
-              }),
-              blockExtentPt: availableBlockExtentPt,
-            });
-            lastFootnoteAdmission = Object.freeze({
-              ids: notes.ids,
-              reservePt: notes.reservePt,
-              chargePt: flowChargePt(acquired) + notes.reservePt,
-            });
-            continue;
-          }
           const authoredTrackRetry = acquired.clipsAuthoredTrack === true
             && !state.flow.pageHasContent && availableBlockExtentPt > 0;
           acquired = (atStoryNarrowedPageStart && !state.flow.pageHasContent

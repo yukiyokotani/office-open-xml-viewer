@@ -2034,7 +2034,6 @@ function inFlowFragmentCharge(
     blockExtentPt: fragment.advancePt,
     ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
-    ...(result.exactRowBandClip ? { exactRowBandClip: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
       : {}),

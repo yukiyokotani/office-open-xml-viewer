@@ -387,42 +387,6 @@ function linesReferToFootnote(lines: readonly LineLayout[]): boolean {
   )));
 }
 
-/** Whether a footnote reference mark in `table` is not wholly painted: its
- * box reaches past the end of a clip around it (the table's own or an
- * enclosing one; the clips this is asked about end at or above the page
- * edge, WORD_OVER_BAND_EXACT_ROW `clip`). Each paragraph is visited once. */
-export function footnoteReferencePastClip(table: TableLayout): boolean {
-  return referencePastClip(table, 0, Number.POSITIVE_INFINITY);
-}
-
-function referencePastClip(table: TableLayout, dyPt: number, clipEndPt: number): boolean {
-  const endPt = table.clipBounds === undefined
-    ? clipEndPt : Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
-  return table.rows.some((row) => row.cells.some((cell) => cell.blocks.some((block) => {
-    const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
-    const layout = block.layout;
-    if (layout.kind === 'table') return referencePastClip(layout, blockDyPt, endPt);
-    if (layout.kind !== 'paragraph') return false;
-    const lineDyPt = blockDyPt - layout.flowBounds.yPt;
-    return layout.lines.some((line) => line.placements.some((placement) => (
-      (placement.kind === 'text' || placement.kind === 'anchor-host')
-      && placement.noteReference?.kind === 'footnote'
-      && lineDyPt + markBottomPt(placement) > endPt + 1e-6
-    )));
-  })));
-}
-
-/** The bottom of a reference mark's box in its paragraph. The mark's own
- * glyph ink is not compared: the whole font box (TextPlacement
- * highlightBounds, else the placement's box) is, so a mark any part of whose
- * font box the clip cuts counts as not wholly painted. */
-function markBottomPt(
-  placement: Extract<LineLayout['placements'][number], { kind: 'text' | 'anchor-host' }>,
-): number {
-  const box = (placement.kind === 'text' ? placement.highlightBounds : undefined) ?? placement.bounds;
-  return box.yPt + box.heightPt;
-}
-
 export function footnoteIdsInRetainedLines(lines: readonly LineLayout[]): readonly string[] {
   return noteIdsInRetainedLines(lines, 'footnote');
 }

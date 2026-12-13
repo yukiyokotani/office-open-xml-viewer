@@ -3,23 +3,17 @@ import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
-import type { TableLayout } from './layout/types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
-// WORD_OVER_BAND_EXACT_ROW, `clip`: whether the band-end clip hides a
-// footnote reference mark is checked once per outermost fragment, and only
-// for a clipped exact row that refers to a footnote. Count the paragraphs
-// that check visits, and the lines that the presence check (does the row
-// refer to a footnote) reads: linear in the size of the table, whatever the
-// nesting depth and the number of references, and no clip check without
-// footnote references.
-const work = vi.hoisted(() => ({ calls: 0, paragraphs: 0, presenceLines: 0 }));
+// WORD_OVER_BAND_EXACT_ROW: a row of exact height the band does not hold
+// is asked first whether it refers to a footnote (such a row keeps the
+// earlier path). Count the lines that presence check reads: linear in the
+// size of the table, whatever the nesting depth and the number of
+// references.
+const work = vi.hoisted(() => ({ presenceLines: 0 }));
 vi.mock(import('./layout/note-reference-ownership.js'), async (importOriginal) => {
   const original = await importOriginal();
-  const paragraphsOf = (table: TableLayout): number => table.rows.reduce((sum, row) => sum + row.cells.reduce(
-    (cellSum, cell) => cellSum + cell.blocks.reduce((blockSum, block) => blockSum
-      + (block.layout.kind === 'table' ? paragraphsOf(block.layout) : block.layout.kind === 'paragraph' ? 1 : 0), 0), 0), 0);
   // The presence check reads the retained layout through a stand-in (one
   // per object, so its own cache still holds) that counts each line it reads.
   const standIns = new WeakMap<object, object>();
@@ -43,11 +37,6 @@ vi.mock(import('./layout/note-reference-ownership.js'), async (importOriginal) =
     ...original,
     refersToFootnote: (slice: Parameters<typeof original.refersToFootnote>[0]) =>
       original.refersToFootnote(counted(slice)),
-    footnoteReferencePastClip: (table: TableLayout) => {
-      work.calls += 1;
-      work.paragraphs += paragraphsOf(table);
-      return original.footnoteReferencePastClip(table);
-    },
   };
 });
 
@@ -111,22 +100,10 @@ function layout(depth: number, leaves: number, footnotes: 'none' | 'first' | 'la
     },
   } as unknown as CanvasRenderingContext2D;
   const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
-  work.calls = 0;
-  work.paragraphs = 0;
   work.presenceLines = 0;
   const pages = layoutDocument(document, services, { currentDateMs: 0 }).pages;
   return { pages, ...work };
 }
-
-it('checks a clipped exact row for hidden footnote marks in linear work', () => {
-  const small = layout(8, 128, 'first');
-  const large = layout(16, 256, 'first');
-  // The check ran, on the outermost fragments only.
-  expect(small.calls).toBeGreaterThan(0);
-  expect(large.calls).toBe(small.calls);
-  // Twice the paragraphs and depth: at most about twice the visits.
-  expect(large.paragraphs).toBeLessThanOrEqual(2 * small.paragraphs + 2 * 16 * small.calls);
-});
 
 it.each(['first', 'last', 'every', 'none'] as const)('asks whether a row refers to a footnote in linear work (%s)', (footnotes) => {
   const small = layout(8, 128, footnotes);
@@ -134,8 +111,4 @@ it.each(['first', 'last', 'every', 'none'] as const)('asks whether a row refers 
   expect(small.presenceLines).toBeGreaterThan(0);
   // Twice the lines, depth and references: at most twice the lines read.
   expect(large.presenceLines).toBeLessThanOrEqual(2 * small.presenceLines);
-});
-
-it('does not check a clipped exact row without footnote references', () => {
-  expect(layout(16, 256, 'none').calls).toBe(0);
 });

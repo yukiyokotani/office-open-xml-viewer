@@ -213,59 +213,9 @@ describe('a nested exact row the band does not hold', () => {
     expect(textsOf(before)).toEqual([`OH,${range('A', 1, 8)}`, `OH,${range('N', 1, 9)}`, 'OH,N2,R3,AFTER']);
     expect(clipsOf(before[1]!, 90, 20)).toEqual([[0, 80]]);
   });
-
-  it('without compatibilityMode: keeps a footnote of its first line on its page', () => {
-    // The row is clipped once at the band end, and its note stays on page 1
-    // at the foot of the band, painted over the row.
-    const body = `${table(nestedRow(row(lines('N', 12, true), exact(120)) + row(para('N2'))) + row(para('R2')))}${para('AFTER')}`;
-    const pages = layout(body, { footnote: true });
-    expect(textsOf(pages)).toEqual([range('N', 1, 12).replace('N01', 'N01,1'), 'N2,R2,AFTER']);
-    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
-    expect(clipsOf(pages[0]!, 120)).toEqual([[0, BAND_PT]]);
-    const [note] = pages[0]!.layers.notes;
-    expect(note!.flowBounds.yPt + note!.flowBounds.heightPt).toBeCloseTo(120);
-    // The body occupies only the band the note leaves.
-    const placed = tableOf(pages[0]!)!;
-    expect(placed.flowBounds.yPt + placed.flowBounds.heightPt).toBeCloseTo(note!.flowBounds.yPt);
-  });
 });
 
 describe('rows kept on the earlier path', () => {
-  it('without compatibilityMode: a row whose footnote reference lies past the band end is continued as before', () => {
-    // The reference on line 11 of an exact 120pt row would be clipped away
-    // with its note on page 1 (unmeasured): the row is continued, and the
-    // reference and its note are on page 2.
-    const referenced = Array.from({ length: 12 }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === 10)).join('');
-    const pages = layout(`${table(row(referenced, exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true });
-    expect(textsOf(pages)).toEqual([range('L', 1, 10), `L11,1,L12,R2,AFTER`]);
-    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
-  });
-
-  it('without compatibilityMode: a row whose footnote mark the band end cuts is continued as before', () => {
-    // A 101pt band: line 11 starts at 120pt, inside the clip at 121pt, but
-    // its superscript mark is not wholly painted there.
-    const referenced = Array.from({ length: 12 }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === 10)).join('');
-    const pages = layout(`${table(row(referenced, exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true, pageHeight: 2820 });
-    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
-    expect(textsOf(pages)[1]).toMatch(/^L11,1,L12,R2,AFTER/);
-  });
-
-  it('without compatibilityMode: a row below a header row that refers to a footnote is continued as before', () => {
-    // A 160pt page with a 100pt band and a 20pt header row: painted from its
-    // top for one band, the exact 140pt row would show lines 1-10 to 140pt
-    // and cut the mark on line 11 at 141pt. A row below header rows that
-    // refers to a footnote keeps the earlier path: its reference is painted
-    // on the page of its note.
-    const referenced = Array.from({ length: 14 }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === 10)).join('');
-    const body = `${table(row(para('H'), HEADER + exact(20)) + row(lines('A', 2)) + row(referenced, exact(140)) + row(para('R3')))}${para('AFTER')}`;
-    const pages = layout(body, { footnote: true, pageHeight: 3200, bottomMargin: 800 });
-    expect(textsOf(pages)).toEqual([
-      `H,${range('A', 1, 2)}`, `H,${range('L', 1, 8)}`, `H,L09,L10,L11,1,L12,L13,L14`, 'H,R3,AFTER',
-    ]);
-    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 0, 1, 0]);
-    expect(tableOf(pages[2]!)!.clipBounds).toBeUndefined();
-  });
-
   it.each(MODES)('a row that opens a vertical merge continues in the merge (%s)', (_name, mode) => {
     // An exact 120pt row whose left cell opens a merge of thirteen lines,
     // the right cell RA; the next row continues the merge beside RB.
@@ -277,17 +227,58 @@ describe('rows kept on the earlier path', () => {
     expect(textsOf(pages)).toEqual([`${range('L', 1, 10)},RA`, `${range('L', 11, 13)},RB,R3L,R3R,AFTER`]);
   });
 
-  it('mode 15: a row that refers to a footnote is continued as before', () => {
-    // The row is cut at the band its note leaves and continues on page 2.
-    const body = `${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`;
-    const pages = layout(body, { mode: 15, footnote: true });
-    expect(textsOf(pages)).toEqual([range('L', 1, 8).replace('L01', 'L01,1'), `${range('L', 9, 12)},R2,AFTER`]);
-    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
-  });
-
   it('the producer setting that states no Word rules continues the row as before', () => {
     const body = `${table(row(lines('L', 12), exact(120)) + row(para('R2')))}${para('AFTER')}`;
     const pages = layout(body, { mode: 15, plain: true });
     expect(textsOf(pages)).toEqual([range('L', 1, 10), `${range('L', 11, 12)},R2,AFTER`]);
+  });
+});
+
+// A row of exact height that refers to a footnote, at any depth, keeps the
+// earlier path in every mode: each layout below is the one the paginator
+// gave before WORD_OVER_BAND_EXACT_ROW (pages and notes, the row cut between
+// its lines where the band ends). Word's note placement beside such a row
+// (in mode 15 on the next page; before it at the foot of the band, painted
+// over a row clipped at the band end) is left to a follow-up.
+describe('a row of exact height that refers to a footnote', () => {
+  const referencedAt = (count: number, at: number) =>
+    Array.from({ length: count }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === at - 1)).join('');
+  const notesOf = (pages: Pages) => pages.map((page) => page.layers.notes.map((note) => [note.flowBounds.yPt, note.flowBounds.heightPt]));
+
+  it.each(MODES)('nested, with the reference on its first line (%s)', (_name, mode) => {
+    const pages = layout(`${table(nestedRow(row(lines('N', 12, true), exact(120)) + row(para('N2'))) + row(para('R2')))}${para('AFTER')}`, { footnote: true, mode });
+    expect(textsOf(pages)).toEqual([range('N', 1, 8).replace('N01', 'N01,1'), `${range('N', 9, 12)},N2,R2,AFTER`]);
+    expect(notesOf(pages)).toEqual([[[100, 20]], []]);
+  });
+
+  it.each(MODES)('with the reference on its first line (%s)', (_name, mode) => {
+    const pages = layout(`${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true, mode });
+    expect(textsOf(pages)).toEqual([range('L', 1, 8).replace('L01', 'L01,1'), `${range('L', 9, 12)},R2,AFTER`]);
+    expect(notesOf(pages)).toEqual([[[100, 20]], []]);
+  });
+
+  it.each([[2800, 100], [2820, 101]] as const)('with the reference on line 11, a %i-twip page', (pageHeight, noteTopPt) => {
+    const pages = layout(`${table(row(referencedAt(12, 11), exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true, pageHeight });
+    expect(textsOf(pages)).toEqual([range('L', 1, 10), 'L11,1,L12,R2,AFTER']);
+    expect(notesOf(pages)).toEqual([[], [[noteTopPt, 20]]]);
+  });
+
+  it.each(MODES)('below a repeated header row (%s)', (_name, mode) => {
+    // A 160pt page with a 100pt band, a 20pt header row and an exact 140pt
+    // row with the reference on line 11.
+    const body = `${table(row(para('H'), HEADER + exact(20)) + row(lines('A', 2)) + row(referencedAt(14, 11), exact(140)) + row(para('R3')))}${para('AFTER')}`;
+    const pages = layout(body, { footnote: true, mode, pageHeight: 3200, bottomMargin: 800 });
+    expect(textsOf(pages)).toEqual([
+      `H,${range('A', 1, 2)},${range('L', 1, 6)}`, `H,${range('L', 7, 10)},L11,1,L12`, `H,${range('L', 13, 14)},R3,AFTER`,
+    ]);
+    expect(notesOf(pages)).toEqual([[], [[100, 20]], []]);
+  });
+
+  it.each(MODES)('in the second of two adjacent tables (%s)', (_name, mode) => {
+    // A 130pt page with a 100pt band.
+    const body = `${table(row(para('T1')))}${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`;
+    const pages = layout(body, { footnote: true, mode, pageHeight: 2600, bottomMargin: 200 });
+    expect(textsOf(pages)).toEqual([`T1,${range('L', 1, 7).replace('L01', 'L01,1')}`, `${range('L', 8, 12)},R2,AFTER`]);
+    expect(notesOf(pages)).toEqual([[[100, 20]], []]);
   });
 });
