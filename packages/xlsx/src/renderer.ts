@@ -2021,7 +2021,9 @@ function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddi
  * With `count`, the marks the width test counted are laid out after
  * `reservedW` (indent, icon) and narrowed into the cell where Canvas paints
  * them wider; none leaves the cell empty. Their count, origin and spacing do
- * not depend on the canvas, which only bounds the marks that are drawn.
+ * not depend on the canvas, which only bounds the marks that are drawn:
+ * `canvasW` is its width in the pixels of `cx` (CSS pixels, not the backing
+ * store's `ctx.canvas.width`).
  * Without `count` (a cell the width test does not cover), as many as the
  * visible cell width holds. Either way the allocation is bounded by the
  * target canvas, for huge or offscreen merges.
@@ -2030,7 +2032,7 @@ function drawHashFill(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number, cellW: number, cellH: number,
   alignV: string, font: CellFont, cs: number, cjkFallback?: CjkLang,
-  count?: number, reservedW = 0,
+  count?: number, reservedW = 0, canvasW = ctx.canvas.width,
 ): void {
   if (count === 0) return;
   const padding = 3;
@@ -2049,13 +2051,13 @@ function drawHashFill(
     const room = cellW - reservedW - inset - Math.min(1, inset);
     const step = Math.min(hashWidth, room / count);
     const first = Math.max(0, Math.floor(-origin / step));
-    marks = Math.min(count, Math.ceil((ctx.canvas.width - origin) / step)) - first;
+    marks = Math.min(count, Math.ceil((canvasW - origin) / step)) - first;
     if (!(marks > 0)) return;
     condenseToCell(ctx, count * hashWidth, room, origin);
     left = origin + first * hashWidth;
   } else {
     left = Math.max(0, cx) + padding;
-    const visible = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
+    const visible = Math.min(cx + cellW, canvasW) - padding - left;
     if (visible <= 0) return;
     marks = hashWidth > 0 ? Math.min(count ?? Infinity, Math.max(1, Math.floor(visible / hashWidth))) : 1;
   }
@@ -2675,7 +2677,7 @@ function renderQuadrant(
     ctx.clip();
 
     if (formatted.fill) {
-      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount, leftPad - paddingX);
+      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount, leftPad - paddingX, rc.canvasW);
       ctx.restore();
       continue;
     }
@@ -3284,7 +3286,7 @@ function renderQuadrant(
       ctx.clip();
 
       if (formatted.fill) {
-        drawHashFill(ctx, drawX, cy, drawW, cellH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount, leftPad - paddingX);
+        drawHashFill(ctx, drawX, cy, drawW, cellH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount, leftPad - paddingX, rc.canvasW);
         ctx.restore();
         // A number too wide for its cell is still the cell's text.
         if (!unfitted.fill) reportTextRun();

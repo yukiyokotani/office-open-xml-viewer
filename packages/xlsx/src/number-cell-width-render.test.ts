@@ -23,14 +23,16 @@ function paint(opts: {
   cellScale?: number;
   /** A1 is merged over A1:B1; `px` is the width of each column. */
   merged?: boolean;
+  /** The width of the viewport in CSS px, and its device pixel ratio. */
   canvasWidth?: number;
+  dpr?: number;
 }): Painted {
   const out: Painted = { texts: [], scaleX: [], x: [], reported: [] };
   const noop = () => {};
   let scale = 1;
   const saved: number[] = [];
   const target: Record<string | symbol, unknown> = {
-    canvas: { width: opts.canvasWidth ?? 2000, height: 600 },
+    canvas: { width: (opts.canvasWidth ?? 2000) * (opts.dpr ?? 1), height: 600 * (opts.dpr ?? 1) },
     font: '10px sans-serif',
     measureText(this: { font: string }, text: string) {
       return { width: advance(text, Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10)) };
@@ -68,7 +70,7 @@ function paint(opts: {
     freezeRows: 0, freezeCols: 0, images: [], charts: [], conditionalFormats: [],
   } as unknown as Worksheet;
   renderViewport(ctx, ws, styles, { row: 1, col: 1, rows: 1, cols: 2 },
-    { cellScale: opts.cellScale, onTextRun: (run) => out.reported.push(run.text) });
+    { cellScale: opts.cellScale, dpr: opts.dpr, onTextRun: (run) => out.reported.push(run.text) });
   // The column and row headers are drawn after the cells.
   // (A narrow canvas has no header of column B.)
   const expected = opts.canvasWidth === undefined ? ['A', 'B', '1'] : ['A', '1'];
@@ -262,19 +264,22 @@ describe('the marks of a "#" fill', () => {
     const whole = paint(cell);
     // The first mark starts 3 px into the cell.
     const cellX = whole.x[0] - 3;
-    // A canvas that ends inside the trailing inset of the cell cuts no mark.
-    for (const cut of [1, 2, 3]) {
-      const cropped = paint({ ...cell, canvasWidth: cellX + 31 - cut });
-      expect(cropped.texts, `${cut} px cut`).toEqual(['#####']);
-      expect(cropped.scaleX).toEqual(whole.scaleX);
-      expect(cropped.x).toEqual(whole.x);
+    // Whatever the device pixel ratio of the backing store.
+    for (const dpr of [0.5, 0.8, 1, 1.25, 2]) {
+      // A canvas that ends inside the trailing inset of the cell cuts no mark.
+      for (const cut of [1, 2, 3]) {
+        const cropped = paint({ ...cell, canvasWidth: cellX + 31 - cut, dpr });
+        expect(cropped.texts, `${cut} px cut at ${dpr}`).toEqual(['#####']);
+        expect(cropped.scaleX).toEqual(whole.scaleX);
+        expect(cropped.x).toEqual(whole.x);
+      }
+      // One that ends inside the fourth mark (5.4 px each) leaves out the
+      // fifth and moves nothing.
+      const fourth = paint({ ...cell, canvasWidth: cellX + 3 + 20, dpr });
+      expect(fourth.texts, `at ${dpr}`).toEqual(['####']);
+      expect(fourth.scaleX).toEqual(whole.scaleX);
+      expect(fourth.x).toEqual(whole.x);
     }
-    // One that ends inside the fourth mark (5.4 px each) leaves out the fifth
-    // and moves nothing.
-    const fourth = paint({ ...cell, canvasWidth: cellX + 3 + 20 });
-    expect(fourth.texts).toEqual(['####']);
-    expect(fourth.scaleX).toEqual(whole.scaleX);
-    expect(fourth.x).toEqual(whole.x);
   });
 
   it('paints the one mark a narrow column holds at 50 % zoom', () => {
