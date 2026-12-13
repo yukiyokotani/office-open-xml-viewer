@@ -221,6 +221,11 @@ export interface SpreadsheetCellRichLine<F extends { size: number }> {
  * from the plain-text `wrapTextLines`, whose `split('\n')` yields `['']`: an
  * empty cell has no glyphs, so reserving a line for it would only mis-anchor the
  * (non-existent) text.
+ *
+ * With no width to break at (`maxWidth` is `Infinity`) the lines are those the
+ * hard breaks make, and each run's part of a line is one segment: nothing is
+ * fitted, so the text is measured once, and a segment keeps its text together
+ * for shaping (a base letter with its combining marks, a Thai word).
  */
 export function layoutSpreadsheetCellRichLines<R extends { text: string }, F extends { size: number }>(
   ctx: CanvasRenderingContext2D,
@@ -263,6 +268,28 @@ export function layoutSpreadsheetCellRichLines<R extends { text: string }, F ext
     }
     flush();
   };
+
+  if (maxWidth === Infinity) {
+    for (const run of runs) {
+      const font = applyRunFont(baseFont, run);
+      const parts = run.text.split('\n');
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) {
+          flushRegion();
+          paraIdx++;
+        }
+        const text = parts[i];
+        if (!text) continue;
+        lastTextPt = font.size;
+        setDrawFont(font, text);
+        cur.push({ text, font, width: ctx.measureText(text).width });
+        if (font.size > curMaxSize) curMaxSize = font.size;
+      }
+    }
+    // As below: the last region, unless the value is empty.
+    if (cur.length > 0 || lines.length > 0) flushRegion();
+    return lines;
+  }
 
   const push = (text: string, font: F) => {
     if (!text) return;

@@ -482,6 +482,7 @@ mod tests {
                     runs: None,
                     phonetic_runs: Vec::new(),
                     phonetic_pr: None,
+                    explicit_breaks: false,
                 },
                 style_index: Some(0),
                 formula: None,

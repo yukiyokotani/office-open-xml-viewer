@@ -1542,12 +1542,52 @@ function resolveXf(styles: Styles, styleIndex: number): { font: CellFont; fill: 
   return { font, fill, border, xf };
 }
 
+/**
+ * Whether a cell value is laid out in lines: under Wrap Text (§18.8.1), which
+ * is what lets a SpreadsheetML value break at all, or as a text whose line
+ * feeds are the boundaries of its content (`explicitBreaks`: the paragraphs
+ * and line breaks of an OpenDocument cell). Every other value is one line
+ * ({@link unwrappedLineText}).
+ */
+function cellBreaksLines(cell: Cell, xf: CellXf): boolean {
+  return xf.wrapText || (cell.value.type === 'text' && cell.value.explicitBreaks === true);
+}
+
+/**
+ * The text of a value that is one line ({@link cellBreaksLines}) as it is
+ * painted: a line feed neither breaks the line nor takes room. Excel paints
+ * the text "top<LF>bottom" without Wrap Text as "topbottom" and the format
+ * `"USD"<LF>0` as "USD12345", whatever the row height and vertical alignment
+ * (control workbooks, issue #2592). The value itself, as `onTextRun` reports
+ * it, keeps its line feeds.
+ */
+function unwrappedLineText(text: string): string {
+  return text.includes('\n') ? text.replace(/\n/g, '') : text;
+}
+
+/** {@link unwrappedLineText} for rich runs; a run of line feeds alone goes. */
+function unwrappedLineRuns(runs: Run[]): Run[] {
+  if (!runs.some((run) => run.text.includes('\n'))) return runs;
+  return runs.map((run) => ({ ...run, text: unwrappedLineText(run.text) })).filter((run) => run.text !== '');
+}
+
+/** The rich runs a cell paints: those of its text, on one line unless the
+ *  value breaks lines ({@link cellBreaksLines}). */
+function paintedCellRuns(cell: Cell, breaksLines: boolean): Run[] | undefined {
+  const runs = cell.value.type === 'text' ? cell.value.runs : undefined;
+  return runs && !breaksLines ? unwrappedLineRuns(runs) : runs;
+}
+
+/** The lines of a value that breaks lines: each line feed starts a line, and
+ *  a line too wide for `maxWidth` breaks again. */
 function wrapTextLines(
   ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
   measureWidth?: (value: string) => number,
 ): string[] {
+  // No width to break at: the lines are those the line feeds make. Fitting
+  // them to an unbounded width would measure every prefix of every line.
+  if (maxWidth === Infinity) return text.split('\n');
   const lines: string[] = [];
-  // Hard line breaks (\n from Alt+Enter) always split regardless of wrapText.
   for (const paragraph of text.split('\n')) {
     lines.push(...wrapParagraphLines(ctx, paragraph, maxWidth, measureWidth));
   }
@@ -1611,6 +1651,25 @@ export interface RichCellGeom {
   leftPad: number;
   paddingX: number;
   paddingY: number;
+  /** The value breaks only at its line feeds, never at the cell width (see
+   *  {@link breaksAtLineFeedsOnly}). */
+  lineFeedsOnly?: boolean;
+}
+
+/**
+ * Whether a value that breaks lines ({@link cellBreaksLines}) does so only at
+ * its line feeds. A number does not wrap: Excel shows `00" "000`, a long date
+ * and `"Total amount: "0` on one line with Wrap Text on, and the two lines of
+ * `"USD"<LF>0` (control workbooks, issue #2592). A text of explicit breaks
+ * without Wrap Text is the other case.
+ */
+function breaksAtLineFeedsOnly(cell: Cell, xf: CellXf): boolean {
+  return cell.value.type === 'number' || !xf.wrapText;
+}
+
+/** The width a value that breaks lines breaks them at. */
+function wrapWidth(geom: RichCellGeom): number {
+  return geom.lineFeedsOnly ? Infinity : geom.cellW - geom.leftPad - geom.paddingX;
 }
 
 /** Underline / strike decoration y for a run on a line, given the line's text
@@ -1774,63 +1833,6 @@ function drawRichLine(
   drawRichSegments(ctx, segs, geom, cs, dpr, opts, textY, baseline, cjkFallback);
 }
 
-/**
- * Draw a single line of rich text (no hard break) with per-run fonts, anchored
- * by the cell's alignV-dependent baseline — `'top'` at the top padding,
- * `'middle'` at the cell centre, `'bottom'` at the bottom padding — exactly how
- * Excel paints a one-line rich cell. Shared by the in-viewport draw path and the
- * off-screen-anchor merge pre-pass so a merged rich cell renders identically
- * whether or not its anchor is scrolled out of view.
- */
-function drawSingleLineRichText(
-  ctx: CanvasRenderingContext2D,
-  runs: Run[],
-  baseFont: CellFont,
-  geom: RichCellGeom,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number } = {},
-  cjkFallback?: CjkLang,
-): void {
-  const { baseline, textY } = singleLineVerticalAnchor(geom);
-  drawRichLine(ctx, runs, baseFont, geom, cs, dpr, opts, textY, baseline, cjkFallback);
-}
-
-/**
- * Lay out and draw rich text with hard line breaks (LF / Alt+Enter) in a
- * non-wrapped cell. Runs are split at every LF into lines; a blank line from
- * consecutive / leading / trailing breaks reserves one single-line height (the
- * cell analog of PR #585 / docx #582), sized from the nearest preceding text
- * run. Each line is drawn at a `'top'` baseline (matching the wrap rich path)
- * and the whole block is anchored vertically by `alignV` over its summed height.
- */
-function drawMultiLineRichText(
-  ctx: CanvasRenderingContext2D,
-  runs: Run[],
-  baseFont: CellFont,
-  geom: RichCellGeom,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number } = {},
-  cjkFallback?: CjkLang,
-): void {
-  const { alignV, cy, cellH, paddingY } = geom;
-
-  const lines = richHardBreakLineMetrics(runs, baseFont, cs);
-  const totalH = lines.reduce((sum, line) => sum + line.heightPx, 0);
-
-  let yy: number;
-  if (alignV === 'top') yy = cy + paddingY;
-  else if (alignV === 'center') yy = cy + (cellH - totalH) / 2;
-  else yy = cy + cellH - totalH - paddingY;
-
-  for (const line of lines) {
-    // A blank line draws nothing but still reserves its height.
-    if (line.runs.length > 0) drawRichLine(ctx, line.runs, baseFont, geom, cs, dpr, opts, yy, 'top', cjkFallback);
-    yy += line.heightPx;
-  }
-}
-
 /** ECMA-376 §18.3.1.13 col@width: a column's pixel width is its text area plus
  *  "4 pixels of margin padding (two on each side), plus 1 pixel padding for
  *  the gridlines". */
@@ -1839,9 +1841,11 @@ const COLUMN_TEXT_PADDING_PX = 5;
 /** Shortens a General number to the column's text area (§18.3.1.13, less
  *  `reservedW` for indent or an icon-set icon), measured in the cell's current
  *  `ctx.font` (§18.8.30, issue #2179; see {@link fitGeneralNumber}). Every other
- *  number format keeps its text. Shrink-to-fit cells scale instead, rotated or
- *  stacked text has no horizontal width to fit, and wrapped cells keep the text
- *  their automatic row height was measured with, so those keep their text. */
+ *  number format keeps its text. Shrink-to-fit cells scale instead and rotated
+ *  or stacked text has no horizontal width to fit, so those keep their text.
+ *  Wrap Text changes nothing: a number does not wrap
+ *  ({@link breaksAtLineFeedsOnly}), and Excel shortens it in a wrapped cell at
+ *  the same widths. The text is measured as one line. */
 function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
@@ -1852,9 +1856,9 @@ function fitNumberToCell(
   measure: (text: string) => number = (text) => ctx.measureText(text).width,
   regionalFormat?: string,
 ): FormattedCell {
-  if (xf.shrinkToFit || xf.textRotation || xf.wrapText) return formatted;
+  if (xf.shrinkToFit || xf.textRotation) return formatted;
   const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
-  return fitGeneralNumber(cell, formatted, (text) => measure(text) <= availableW, regionalFormat);
+  return fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, regionalFormat);
 }
 
 /** How a candidate cell text (a General number shortening) is measured: in
@@ -1896,16 +1900,13 @@ function drawHashFill(
 }
 
 /**
- * Draw rich text (mixed-font runs, ECMA-376 §18.4.4 r) in a NON-wrapped cell.
- * A break-free value is one alignV-anchored line ({@link drawSingleLineRichText});
- * a value with a hard break is laid out as multiple lines
- * ({@link drawMultiLineRichText}).
- *
- * §18.8.1 (CT_CellAlignment @wrapText) governs only soft-wrapping; it says
- * nothing about hard breaks. Rendering a literal LF (Alt+Enter, preserved in the
- * run text via §18.4.12 t @xml:space) as a line break even when wrapText is off
- * is undocumented Excel runtime behavior — matched here for parity with the
- * plain-text non-wrap path and the wrap rich-text path (#585).
+ * Draw rich text (mixed-font runs, ECMA-376 §18.4.4 r) in a NON-wrapped cell:
+ * one line with per-run fonts, line feeds included ({@link unwrappedLineRuns}),
+ * anchored by the cell's alignV-dependent baseline (`'top'` at the top padding,
+ * `'middle'` at the cell centre, `'bottom'` at the bottom padding). Shared by
+ * the in-viewport draw path and the off-screen-anchor merge pre-pass so a
+ * merged rich cell renders identically whether or not its anchor is scrolled
+ * out of view.
  */
 export function drawNonWrapRichText(
   ctx: CanvasRenderingContext2D,
@@ -1917,11 +1918,8 @@ export function drawNonWrapRichText(
   opts: { fontColor?: string | null; readingOrder?: number } = {},
   cjkFallback?: CjkLang,
 ): void {
-  if (runs.some((r) => r.text.includes('\n'))) {
-    drawMultiLineRichText(ctx, runs, baseFont, geom, cs, dpr, opts, cjkFallback);
-  } else {
-    drawSingleLineRichText(ctx, runs, baseFont, geom, cs, dpr, opts, cjkFallback);
-  }
+  const { baseline, textY } = singleLineVerticalAnchor(geom);
+  drawRichLine(ctx, unwrappedLineRuns(runs), baseFont, geom, cs, dpr, opts, textY, baseline, cjkFallback);
 }
 
 /** Lay out and draw a plain wrap-enabled cell value. A value that does not
@@ -1937,13 +1935,13 @@ export function drawWrappedPlainText(
   geom: RichCellGeom,
   cs: number,
 ): void {
-  const { alignV, cy, cellH, leftPad, paddingX, paddingY } = geom;
-  const available = geom.cellW - leftPad - paddingX;
+  const { alignV, cy, cellH, paddingY } = geom;
   // Wrap and paint with the same resolved Canvas face. A fixed-height cell
   // may clip lines when a substitute is wider, as it would with any wider
   // installed face; narrowing glyphs to an unrelated font's advances makes
   // the substitute itself look distorted and can conceal overflow.
-  const lines = wrapTextLines(ctx, text, available);
+  const lines = wrapTextLines(ctx, text, wrapWidth(geom));
+  const lineH = vMetricPx(font.size, cs, 1.2);
   if (lines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     ctx.textBaseline = baseline;
@@ -1951,7 +1949,6 @@ export function drawWrappedPlainText(
     return;
   }
 
-  const lineH = vMetricPx(font.size, cs, 1.2);
   const totalTextH = lines.length * lineH;
   let startY: number;
   if (alignV === 'top') startY = cy + paddingY;
@@ -1991,9 +1988,9 @@ export function drawWrappedRichText(
   cjkFallback?: CjkLang,
 ): void {
   const { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY } = geom;
-  const rLines = layoutRichTextLines(ctx, runs, baseFont, cs, cellW - leftPad - paddingX, cjkFallback);
-  // layoutRichTextLines preserves leading, trailing, and consecutive hard-break
-  // regions, so exactly one produced line also proves there was no hard break.
+  const rLines = layoutRichTextLines(ctx, runs, baseFont, cs, wrapWidth(geom), cjkFallback);
+  // A value that did not break (layoutRichTextLines keeps every hard-break
+  // region as a line) is placed as any single line is.
   if (rLines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, opts, textY, baseline, cjkFallback);
@@ -2493,8 +2490,10 @@ function renderQuadrant(
     // in the main loop.
     const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX,
       cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
-    const text = formatted.text;
-    // The value as it paints (symbol-encoded faces, symbol-paint.ts).
+    // The value as it paints: one line unless it breaks lines, in its painted
+    // form (symbol-encoded faces, symbol-paint.ts).
+    const breaksLines = cellBreaksLines(cell, xf);
+    const text = breaksLines ? formatted.text : unwrappedLineText(formatted.text);
     const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
     if (painted.font !== fontForDraw) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
 
@@ -2515,7 +2514,7 @@ function renderQuadrant(
     else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
 
     // Text layout mirrors the main loop's merged-anchor path (see the
-    // `xf.wrapText` branches below): wrapped cells split into lines via
+    // `breaksLines` branches below): such cells split into lines via
     // wrapTextLines / layoutRichTextLines and flow vertically per alignV.
     // Using the same code keeps the off-screen-anchor pre-pass and the
     // in-viewport-anchor path identical, so a merged cell renders the same
@@ -2523,7 +2522,7 @@ function renderQuadrant(
     // Rich runs take the table style's font color by the measured run rule
     // (richRunsWithTableColor); runs without <rPr> through the base font.
     const tableRunColor = tableRunFontColor(styleFormat, xf);
-    const rawRuns = cell.value.type === 'text' ? cell.value.runs : undefined;
+    const rawRuns = paintedCellRuns(cell, breaksLines);
     const richBaseFont = tableRunColor != null ? { ...fontForDraw, color: tableRunColor } : fontForDraw;
     const colouredRuns = rawRuns && richRunsWithTableColor(rawRuns, tableRunColor);
     // A plain value in two faces paints as runs (symbolRichRuns), as in the
@@ -2534,38 +2533,40 @@ function renderQuadrant(
     const runs = symbolRuns ?? colouredRuns;
     const hasRichText = runs && runs.length > 0;
 
-    if (xf.wrapText && hasRichText) {
+    const geom: RichCellGeom = {
+      alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
+      lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
+    };
+    if (breaksLines && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
       // renders identical wrapped rich text — per-run fonts, super/subscript,
       // underline/strike, and bidi (previously this pre-pass drew only plain
       // per-segment fonts).
       drawWrappedRichText(
         ctx, runs, runBase,
-        { alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY },
+        geom,
         cs, dpr, { fontColor: cf.fontColor, readingOrder: xf.readingOrder }, cjkFallback
       );
-    } else if (xf.wrapText) {
+    } else if (breaksLines) {
       drawWrappedPlainText(
         ctx,
         painted.text,
         textX,
         painted.font,
-        { alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY },
+        geom,
         cs,
       );
     } else if (hasRichText) {
       // Non-wrap rich text — same helper as the in-viewport path so an
-      // off-screen-anchored merge renders identical per-run text (single line, or
-      // multiple lines on a hard break) instead of joined base-font text.
+      // off-screen-anchored merge renders identical per-run text on one line
+      // instead of joined base-font text.
       drawNonWrapRichText(
         ctx, runs, runBase,
-        { alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY },
+        geom,
         cs, dpr, { fontColor: cf.fontColor, readingOrder: xf.readingOrder }, cjkFallback
       );
     } else {
-      const { baseline, textY } = singleLineVerticalAnchor({
-        alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
-      });
+      const { baseline, textY } = singleLineVerticalAnchor(geom);
       ctx.textBaseline = baseline;
       ctx.fillText(painted.text, textX, textY);
     }
@@ -2916,9 +2917,11 @@ function renderQuadrant(
         cellTextMeasure(ctx, fontForDraw, cs, cjkFallback),
         rc.regionalFormat,
       );
-      const text = formatted.text;
-      // The value as it paints: every measurement below and every paint use
-      // this one form and font (symbol-encoded faces, symbol-paint.ts).
+      // The value as it paints: one line unless it breaks lines. Every
+      // measurement below and every paint use this one form and font
+      // (symbol-encoded faces, symbol-paint.ts).
+      const breaksLines = cellBreaksLines(cell, xf);
+      const text = breaksLines ? formatted.text : unwrappedLineText(formatted.text);
       const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
       const paintFont = painted.font;
       const paintText = painted.text;
@@ -2927,7 +2930,7 @@ function renderQuadrant(
       // (richRunsWithTableColor), in their painted form; runs in a
       // symbol-encoded face are measured run by run (symbolRichRuns).
       const tableRunColor = tableRunFontColor(styleFormat, xf);
-      const rawRuns = cell.value.type === 'text' ? cell.value.runs : undefined;
+      const rawRuns = paintedCellRuns(cell, breaksLines);
       const richBaseFont = tableRunColor != null ? { ...fontForDraw, color: tableRunColor } : fontForDraw;
       const colouredRuns = rawRuns && richRunsWithTableColor(rawRuns, tableRunColor);
       // A plain value in two faces paints as runs of the cell font, in the
@@ -2953,13 +2956,12 @@ function renderQuadrant(
       let drawX = alignH === 'centerContinuous' ? centerContinuousX : cx;
       let drawW = alignH === 'centerContinuous' ? centerContinuousW : cellW;
       // Excel only overflows text into adjacent empty cells; numeric values
-      // that don't fit are rendered as "####" (they never spill). Cells
-      // containing hard line breaks render multi-line in place, so they don't
-      // overflow either. centerContinuous overflows symmetrically across the
+      // that don't fit are rendered as "####" (they never spill). A value
+      // that breaks lines stays in its cell.
+      // centerContinuous overflows symmetrically across the
       // selection range — text stays centered on the original range, but the
       // clip rect extends into adjacent empty cells when the text is wider.
-      const hasHardBreak = text.includes('\n');
-      if (!mergeInfo && !xf.wrapText && !xf.textRotation && !isNumeric && !hasHardBreak) {
+      if (!mergeInfo && !breaksLines && !xf.textRotation && !isNumeric) {
         const textW = valueWidth();
         const isCenterCont = alignH === 'centerContinuous';
         const textPx = isCenterCont ? textW + paddingX * 2 : textW + leftPad + paddingX;
@@ -3041,7 +3043,7 @@ function renderQuadrant(
           if (symbolRuns) runs = Array.from({ length: reps }, () => symbolRuns).flat();
         }
       }
-      if (alignH === 'distributed' || (alignH === 'justify' && !xf.wrapText && !hasHardBreak)) {
+      if (alignH === 'distributed' || (alignH === 'justify' && !breaksLines)) {
         const innerW = Math.max(1, cellW - paddingX * 2);
         const naturalW = symbolSegments ? valueWidth() : ctx.measureText(painted.paint(drawText)).width;
         // One gap per authored character: a converted symbol may carry VS15.
@@ -3064,7 +3066,7 @@ function renderQuadrant(
         // the range (and any overflow extension into empty neighbours).
         textX = centerContinuousX + centerContinuousW / 2;
         textAlign = 'center';
-      } else if (alignH === 'distributed' || (alignH === 'justify' && !xf.wrapText && !hasHardBreak)) {
+      } else if (alignH === 'distributed' || (alignH === 'justify' && !breaksLines)) {
         // Distribute characters evenly: first hugs left edge, last hugs right.
         textX = cx + paddingX;
         textAlign = 'left';
@@ -3185,10 +3187,10 @@ function renderQuadrant(
       // A value painted as runs because of a symbol face keeps the plain
       // path's centerContinuous geometry: centred across its selection range.
       const runGeom = symbolRuns && alignH === 'centerContinuous'
-        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY }
-        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY };
+        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) }
+        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) };
 
-      if (xf.wrapText && richRuns) {
+      if (breaksLines && richRuns) {
         // Rich text with wrapping — shared with the off-screen pre-pass.
         drawWrappedRichText(
           ctx, richRuns, runBase,
@@ -3201,15 +3203,13 @@ function renderQuadrant(
           paintText,
           textX,
           paintFont,
-          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY },
+          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) },
           cs,
         );
       } else if (richRuns) {
-        // Non-wrap rich text: per-run fonts, honoring hard breaks (Alt+Enter LF;
-        // ECMA-376 §18.8.1 — Excel renders breaks even with wrapText off). The
-        // shared helper draws a break-free value as a single alignV-anchored line
-        // and a value with breaks as multiple lines, keeping this in-viewport
-        // path and the off-screen-anchor pre-pass identical.
+        // Non-wrap rich text: per-run fonts on one alignV-anchored line. The
+        // shared helper keeps this in-viewport path and the off-screen-anchor
+        // pre-pass identical.
         drawNonWrapRichText(
           ctx, richRuns, runBase,
           runGeom,
@@ -3273,16 +3273,19 @@ function renderQuadrant(
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + tW, sy); ctx.stroke();
           ctx.restore();
         }
-        // Hard line breaks (\n from Alt+Enter) render as multiple lines even
-        // when wrapText is false — this matches Excel's behavior.
-        if (paintText.includes('\n')) {
+        if (breaksLines && paintText.includes('\n')) {
+          // A plain text of explicit breaks without Wrap Text (an
+          // OpenDocument cell of paragraphs): its lines, in the cell's font
+          // as resolved above. The cell-level super/subscript size and
+          // shift apply to every line; the underline and strike above are
+          // drawn once, as for one line.
           const lines = paintText.split('\n');
           const lineH = vMetricPx(font.size, cs, 1.2);
           const totalTextH = lines.length * lineH;
-          let startY: number;
-          if (alignV === 'top') { startY = cy + paddingY; ctx.textBaseline = 'top'; }
-          else if (alignV === 'center') { startY = cy + (cellH - totalTextH) / 2; ctx.textBaseline = 'top'; }
-          else { startY = cy + cellH - totalTextH - paddingY; ctx.textBaseline = 'top'; }
+          const startY = alignV === 'top' ? cy + paddingY
+            : alignV === 'center' ? cy + (cellH - totalTextH) / 2
+            : cy + cellH - totalTextH - paddingY;
+          ctx.textBaseline = 'top';
           for (let li = 0; li < lines.length; li++) {
             ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
           }
@@ -3299,13 +3302,14 @@ function renderQuadrant(
       // and its String Item carries phonetic runs, stamp the reading across the
       // top of the cell over the base glyphs. Drawn inside the cell clip (so an
       // over-tall reading clips like Excel) and skipped for stacked/rotated
-      // text (which return early above) and hard-break multi-line values
+      // text (which return early above) and values with a line feed
       // (furigana over wrapped lines is not a shape Excel produces for
-      // phonetic cells). `baseLeftX` follows where the base text is drawn:
+      // phonetic cells, and the phonetic runs index the value with its line
+      // feeds). `baseLeftX` follows where the base text is drawn:
       // left/general anchors at the text start; center/right shift by the
       // measured base width.
       const phRuns = cell.value.type === 'text' ? cell.value.phoneticRuns : undefined;
-      if (cell.showPhonetic && phRuns && phRuns.length > 0 && !text.includes('\n')) {
+      if (cell.showPhonetic && phRuns && phRuns.length > 0 && !formatted.text.includes('\n')) {
         const baseFontStr = buildFont(ctx, paintFont, cs, cjkFallback, paintText);
         const baseTextW = symbolSegments ? valueWidth() : measureInFont(ctx, paintText, baseFontStr);
         let baseLeftX: number;
@@ -3331,14 +3335,15 @@ function renderQuadrant(
 
       ctx.restore();
 
-      if (text && rc.textRuns) {
+      if (formatted.text && rc.textRuns) {
         const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
         const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
         if (!runs.has(key)) {
           runs.set(key, {
             sheetName: rc.worksheet.name,
             cellRef: formatA1(rowIndex, colIndex),
-            text,
+            // The value keeps the line feeds that an unwrapped cell does not paint.
+            text: formatted.text,
             x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
             y: cy,
             width: cellW,
@@ -3592,43 +3597,6 @@ function layeredCellFont(
     : { ...base, bold, italic, underline, strike };
 }
 
-function richHardBreakLineMetrics(
-  runs: Run[],
-  baseFont: CellFont,
-  cs: number,
-): Array<{ runs: Run[]; heightPx: number }> {
-  const lineRuns: Run[][] = [[]];
-  for (const run of runs) {
-    const parts = run.text.split('\n');
-    for (let index = 0; index < parts.length; index++) {
-      if (index > 0) lineRuns.push([]);
-      if (parts[index] !== '') lineRuns[lineRuns.length - 1].push({ ...run, text: parts[index] });
-    }
-  }
-
-  let lastTextPt = baseFont.size;
-  return lineRuns.map((line) => {
-    if (line.length === 0) {
-      return {
-        runs: line,
-        heightPx: vMetricPx(lastTextPt || DEFAULT_FONT_SIZE, cs, 1.2),
-      };
-    }
-    let maxPt = 0;
-    for (const run of line) {
-      const font = applyRunFont(baseFont, run);
-      if (font.size > maxPt) {
-        maxPt = font.size;
-      }
-      lastTextPt = font.size;
-    }
-    return {
-      runs: line,
-      heightPx: vMetricPx(maxPt, cs, 1.2),
-    };
-  });
-}
-
 function requiredAutoCellHeightPx(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
@@ -3637,24 +3605,23 @@ function requiredAutoCellHeightPx(
   xf: CellXf,
   cellWidthPx: number,
   mdw: number,
-  iconSet: CfResult['iconSet'],
-  currentRowHeightPx: number,
+  breaksLines: boolean,
   cjkFallback?: CjkLang,
 ): number {
   const paddingX = 3;
   const paddingY = 2;
   const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
   const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
-  // Keep the wrapping width identical to paint: icon-set cells reserve their
-  // current icon square plus 4px. The icon itself scales with the row height,
-  // so the row solver below iterates this monotonic dependency to a fixed point.
-  const iconPad = cellIconPad(iconSet, cellWidthPx, currentRowHeightPx);
-  const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
+  // The wrapping width of paint. An icon-set icon narrows only a number's
+  // text area, and a number is one line (below).
+  const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0);
   const availableWidth = Math.max(1, cellWidthPx - leftPad - paddingX);
-  const rawRuns = cell.value.type === 'text' ? cell.value.runs : undefined;
+  const rawRuns = paintedCellRuns(cell, breaksLines);
   const rotation = xf.textRotation ?? 0;
   // Measured exactly as paint measures: the painted form and font of the
-  // value and of each rich run (symbol-paint.ts).
+  // value and of each rich run (symbol-paint.ts), on one line unless the
+  // value breaks lines (cellBreaksLines).
+  if (!breaksLines) text = unwrappedLineText(text);
   const painted = cellSymbolPaint(ctx, font, text, 1, cjkFallback);
   const symbolRuns = symbolRichRuns(ctx, rawRuns, font, 1, cjkFallback, painted);
   const runs = symbolRuns ?? rawRuns;
@@ -3686,19 +3653,24 @@ function requiredAutoCellHeightPx(
   }
 
   let lineHeights: number[];
-  if (xf.wrapText && runs?.length) {
-    lineHeights = layoutRichTextLines(ctx, runs, font, 1, availableWidth, cjkFallback)
+  // The lines paint lays out. A wrapped number has those of its format's
+  // line feeds and no other. (Excel keeps the row of such a number one line
+  // high and shows one of the two lines; which one is not yet measured, so
+  // the row is fitted to both, issue #2592.)
+  const maxWidth = breaksAtLineFeedsOnly(cell, xf) ? Infinity : availableWidth;
+  if (!breaksLines) {
+    // One line, as tall as its largest run. (Not `Math.max(...sizes)`: a
+    // value can have more runs than a call takes arguments.)
+    let sizePt = runs?.length ? 0 : font.size;
+    for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
+    lineHeights = [vMetricPx(sizePt, 1, 1.2)];
+  } else if (runs?.length) {
+    lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
       .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
-  } else if (xf.wrapText) {
+  } else {
     ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
     const lineHeight = vMetricPx(font.size, 1, 1.2);
-    lineHeights = wrapTextLines(ctx, painted.text, availableWidth).map(() => lineHeight);
-  } else if (runs?.length) {
-    lineHeights = richHardBreakLineMetrics(runs, font, 1).map((line) => line.heightPx);
-  } else {
-    const lineCount = Math.max(1, text.split('\n').length);
-    const lineHeight = vMetricPx(font.size, 1, 1.2);
-    lineHeights = Array.from({ length: lineCount }, () => lineHeight);
+    lineHeights = wrapTextLines(ctx, painted.text, maxWidth).map(() => lineHeight);
   }
 
   const textHeight = lineHeights.reduce((sum, height) => sum + height, 0);
@@ -3714,9 +3686,8 @@ function cellCanGrowAutomaticRow(
   xf: CellXf,
   defaultFontLineHeightPx: number,
 ): boolean {
-  if (xf.wrapText || (xf.textRotation ?? 0) > 0) return true;
+  if (cellBreaksLines(cell, xf) || (xf.textRotation ?? 0) > 0) return true;
   if (cell.value.type === 'text') {
-    if (cell.value.text.includes('\n')) return true;
     for (const run of cell.value.runs ?? []) {
       const runFont = applyRunFont(font, run);
       if (vMetricPx(runFont.size, 1, 1.2) > defaultFontLineHeightPx) {
@@ -3742,7 +3713,8 @@ function cellCanGrowAutomaticRow(
  * compatibility contract here: explicit/hidden heights and a manually set
  * sheet default win, merged cells do not drive auto-fit, and unmerged cells use
  * the exact same Canvas wrapping, rich-run line metrics, font fallback, and
- * rotation geometry as cell paint. The sheet-default distinction was verified
+ * rotation geometry as cell paint. Only text that breaks lines
+ * (cellBreaksLines) has more than one: a number is one line. The sheet-default distinction was verified
  * with an Office boundary workbook that varied only sheetFormatPr@customHeight.
  * The function mutates only a viewer/render-owned worksheet projection.
  * Standalone calls default to the calling realm’s regional format.
@@ -3790,14 +3762,6 @@ export function applyAutoRowHeights(
         Object.hasOwn(worksheet.rowHeights, row.index)
       ) continue;
       let requiredPx = defaultHeightPx;
-      const iconMeasurements: Array<{
-        cell: Cell;
-        text: string;
-        font: CellFont;
-        xf: CellXf;
-        cellWidthPx: number;
-        iconSet: CfResult['iconSet'];
-      }> = [];
       for (const cell of row.cells) {
         const key = `${row.index}:${cell.col}`;
         if (
@@ -3821,63 +3785,9 @@ export function applyAutoRowHeights(
         if (!text || (text === '0' && worksheet.showZeros === false)) continue;
         const cellWidthPx = geometry.col.sizeOf(cell.col);
         requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
-          ctx,
-          cell,
-          text,
-          measuredFont,
-          xf,
-          cellWidthPx,
-          geometry.maximumDigitWidth,
-          cf.iconSet,
-          Math.ceil(requiredPx), cjkFallback
+          ctx, cell, text, measuredFont, xf, cellWidthPx, geometry.maximumDigitWidth,
+          cellBreaksLines(cell, xf), cjkFallback,
         ));
-        if (cf.iconSet) {
-          iconMeasurements.push({ cell, text, font: measuredFont, xf, cellWidthPx, iconSet: cf.iconSet });
-        }
-      }
-      // Icon size depends on the final row height used by paint. Re-evaluate
-      // icon-bearing cells until their reserved width and row height agree.
-      // The relation is monotonic and saturates once the icon reaches the cell
-      // width. The hard bound prevents malformed input from creating an
-      // unbounded loop; the final conservative pass uses that saturated width.
-      let converged = iconMeasurements.length === 0;
-      for (let iteration = 0; !converged && iteration < 32; iteration++) {
-        // Paint receives the integer CSS-pixel row size reconstructed from the
-        // derived point height. Resolve every icon against that same candidate,
-        // not the pre-rounded floating measurement, or a 0.1px difference can
-        // cross the icon's round() boundary and add an unmeasured wrap line.
-        const candidateHeightPx = Math.ceil(requiredPx);
-        let nextRequiredPx = requiredPx;
-        for (const measurement of iconMeasurements) {
-          nextRequiredPx = Math.max(nextRequiredPx, requiredAutoCellHeightPx(
-            ctx,
-            measurement.cell,
-            measurement.text,
-            measurement.font,
-            measurement.xf,
-            measurement.cellWidthPx,
-            geometry.maximumDigitWidth,
-            measurement.iconSet,
-            candidateHeightPx, cjkFallback
-          ));
-        }
-        requiredPx = nextRequiredPx;
-        converged = Math.ceil(requiredPx) === candidateHeightPx;
-      }
-      if (!converged) {
-        for (const measurement of iconMeasurements) {
-          requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
-            ctx,
-            measurement.cell,
-            measurement.text,
-            measurement.font,
-            measurement.xf,
-            measurement.cellWidthPx,
-            geometry.maximumDigitWidth,
-            measurement.iconSet,
-            measurement.cellWidthPx, cjkFallback
-          ));
-        }
       }
       const roundedPx = Math.ceil(requiredPx);
       if (roundedPx > defaultHeightPx) {
@@ -4094,14 +4004,14 @@ function virtualizedTextOverflowOverscan(
     const { font, xf } = resolveXf(styles, effectiveCellStyleIndex(worksheet, cell, col));
     const cf = evaluateCf(cell, row, col, cfContext, styles.dxfs ?? []);
     const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
-    const text = formatted.text;
+    // Only a value of one line spills (unwrappedLineText), as paint draws it.
+    const text = unwrappedLineText(formatted.text);
     if (
-      !text ||
+      !formatted.text ||
       (text === '0' && worksheet.showZeros === false) ||
       cell.value.type === 'number' ||
-      xf.wrapText ||
-      !!xf.textRotation ||
-      text.includes('\n')
+      cellBreaksLines(cell, xf) ||
+      !!xf.textRotation
     ) return false;
 
     const styleFormat = structuredStyleMap.get(key);
@@ -4120,8 +4030,7 @@ function virtualizedTextOverflowOverscan(
     const cellH = rowAxis.sizeOf(row);
     const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
-    const symbolRuns = symbolRichRuns(ctx, cell.value.type === 'text' ? cell.value.runs : undefined,
-      effectiveFont, cs, cjkFallback, painted);
+    const symbolRuns = symbolRichRuns(ctx, paintedCellRuns(cell, false), effectiveFont, cs, cjkFallback, painted);
     const textPx = (symbolRuns
       ? richRunSegments(ctx, symbolRuns, effectiveFont, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
       : ctx.measureText(painted.text).width) + leftPad + paddingX;
