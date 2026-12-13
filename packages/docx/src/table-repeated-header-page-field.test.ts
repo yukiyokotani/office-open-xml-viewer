@@ -47,7 +47,7 @@ function layout(body: string, compatibilityMode?: 15, plainTableRowPagination = 
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
-    </w:docDefaults></w:styles>`],
+    </w:docDefaults><w:style w:type="table" w:styleId="Grid"><w:name w:val="Grid"/></w:style></w:styles>`],
     ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
     </w:compat></w:settings>`] as [string, string]] : []),
@@ -148,4 +148,72 @@ it('evaluates PAGE on each page under the OpenDocument producer setting', () => 
     pages.map((page) => `Pg ${page.pageNumber.displayNumber}Header`),
   );
   expect(firstRowOf(pages[1]!)?.heightPt).toBe(20);
+});
+
+const textOf = (item: unknown) => {
+  const texts: string[] = [];
+  JSON.stringify(item, (_key, value) => {
+    if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
+    return value;
+  });
+  return texts.join('');
+};
+
+it.each([
+  ['before mode 15', undefined],
+  ['mode 15', 15 as const],
+])('repeats each header row with the PAGE result of its own first page (%s)', (_name, mode) => {
+  // Eight filler lines leave 20 pt on page 9: the first 20 pt header row
+  // lands there, the second starts page 10. Each repeats with the page it
+  // first showed.
+  const filler = Array.from({ length: 8 }, () => para(text('filler'))).join('');
+  const header = (label: string) => row(para(PAGE), para(text(label)) + para(text(' second line')), true);
+  const pages = layout(filler + table(header('H1') + header('H2') + bodyRows(20)), mode);
+  const leading = pages.map((page) => tableOf(page)?.rows.slice(0, 2).map((laidOut) => [textOf(laidOut), (laidOut as { ownership?: string }).ownership]));
+  expect(leading[0]).toEqual([['9H1 second line', 'source']]);
+  expect(leading[1]![0]).toEqual(['10H2 second line', 'source']);
+  expect(leading.length).toBeGreaterThan(2);
+  for (const later of leading.slice(2)) {
+    expect(later).toEqual([['9H1 second line', 'repeated-header'], ['10H2 second line', 'repeated-header']]);
+  }
+});
+
+it('repeats a header row of an adjacent-table group with the PAGE result of its first page', () => {
+  // Two adjacent tables of one table style form one logical table (§17.4.37).
+  const styled = (xml: string) => xml.replace('<w:tblPr>', '<w:tblPr><w:tblStyle w:val="Grid"/>');
+  const pages = layout(styled(table(row(para(PAGE), para(text('Header')), true) + bodyRows(5))) + styled(table(bodyRows(20))), 15);
+  expect(tableOf(pages[0]!)!.rows.some((laidOut) => laidOut.source.path[0] === 1)).toBe(true);
+  expect(pages.map(firstRowOf).map((first) => first?.text)).toEqual(pages.map(() => '9Header'));
+});
+
+it('keeps the copied PAGE result in a rotated cell laid out again at its fragment length', () => {
+  // A 30 pt exact header row whose tbRl cell is merged into the next 30 pt
+  // row: each fragment lays the rotated lines out again at its own length.
+  const height = '<w:trHeight w:val="600" w:hRule="exact"/>';
+  const rotated = (first: boolean) => `<w:tc><w:tcPr><w:tcW w:w="360" w:type="dxa"/><w:textDirection w:val="tbRl"/><w:vMerge${
+    first ? ' w:val="restart"' : ''}/></w:tcPr>${first ? para(PAGE) : para('')}</w:tc>`;
+  const header = `<w:tr><w:trPr><w:tblHeader/>${height}</w:trPr>${rotated(true)}${cell(2840, para(text('Header')))}</w:tr>`;
+  const merged = `<w:tr><w:trPr>${height}</w:trPr>${rotated(false)}${cell(2840, para(text('Merged')))}</w:tr>`;
+  const pages = layout(table(header + merged + bodyRows(20)), 15);
+  expect(pages.length).toBeGreaterThan(2);
+  expect(pages.map(firstRowOf).map((first) => first?.text)).toEqual(pages.map(() => '9Header'));
+});
+
+it('keeps per-page PAGE results in a positioned table directly in a repeated header row', () => {
+  // Not measured in Word: a §17.4.57 positioned child of a repeated header
+  // row is resolved by its final frame for the page of the repetition and
+  // shows that page's number, as before WORD_REPEATED_HEADER_ROW_FIELD_COPY.
+  const floating = nestedTable(para(PAGE)).replace('<w:tblPr>',
+    '<w:tblPr><w:tblpPr w:horzAnchor="text" w:vertAnchor="text" w:tblpX="0" w:tblpY="0"/>');
+  const pages = layout(table(row(floating + para(''), para(text('Header')), true) + bodyRows(20)), 15);
+  const numbers = pages.map((page) => {
+    const found: string[] = [];
+    JSON.stringify(tableOf(page), (_key, value) => {
+      if (value?.kind === 'text' && /^\d+$/.test(value.text)) found.push(value.text);
+      return value;
+    });
+    return found;
+  });
+  expect(pages.length).toBeGreaterThan(2);
+  expect(numbers.map((found) => [...new Set(found)])).toEqual(pages.map((page) => [String(page.pageNumber.displayNumber)]));
 });

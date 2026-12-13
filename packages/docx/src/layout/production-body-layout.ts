@@ -333,6 +333,7 @@ function buildMeasureState(
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
+      withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,

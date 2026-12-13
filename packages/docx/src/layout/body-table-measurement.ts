@@ -51,7 +51,7 @@ import {
   acceptTableAnchorReferenceRefinement,
   startTableFragmentCursor,
   takeTableFragment,
-  withRepeatedHeaderPage,
+  withRepeatedHeaderPages,
   type PageDependentTableBlockRequest,
   type TableFragmentContext,
 } from './table-pagination.js';
@@ -2282,6 +2282,11 @@ function measureAdjacentGroupAt(
       displayPageNumber: request.location.pageIndex + 1,
       occurrenceId: `${combined.input.id}:body:${request.location.pageIndex}`,
     },
+    // Page-dependent cell paragraphs are re-acquired for the page as in an
+    // in-flow table, a repeated header row's with the page of its first
+    // occurrence (WORD_REPEATED_HEADER_ROW_FIELD_COPY).
+    reacquirePageDependentBlock: (blockRequest) =>
+      operations.reacquireBodyTableBlock(context.state, context.dependencies.source, blockRequest),
     // Placed at the cursor like an in-flow table.
     pagePlacement: nestedPagePlacement(context, operations, bodyPageFrames(context.state), {
       xPt: request.location.availableBounds.xPt,
@@ -2884,12 +2889,12 @@ function measureOwnerSegmentedTable(
   const toLocal = (source: TableCursor): TableCursor =>
     Object.freeze({ ...source, rowIndex: source.rowIndex - shift });
   // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a continuation, within this segment
-  // or into the next one, carries the page of the source table's first
-  // fragment, which a segment's own acquisition may not know (its header
+  // or into the next one, carries the first page of each header row of the
+  // source table, which a segment's own acquisition may not know (its header
   // rows are a prefix only when it continues the source).
   const carried = (next: TableCursor): TableCursor => (
     context.state.layoutSettings.compat.repeatedHeaderRowFields === 'first-occurrence'
-      ? withRepeatedHeaderPage(retained.input, cursor, request.location.pageIndex, next)
+      ? withRepeatedHeaderPages(retained.input, cursor, request.location.pageIndex, next)
       : next
   );
   const toSource = (local: TableCursor): TableCursor =>
