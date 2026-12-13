@@ -342,8 +342,9 @@ export interface ProducerDocumentSettings {
   /** With `__libreOfficeLineBoxes`: AddExternalLeading off (no line gap). */
   readonly __libreOfficeNoExternalLeading?: boolean;
   /** A cantSplit row no band holds keeps the band-end clip, and header rows
-   *  repeat wherever they fit, without word-over-page-cant-split-clip and
-   *  word-repeated-header-row-admission. */
+   *  repeat wherever they fit, those of nested tables included, without
+   *  word-over-page-cant-split-clip, word-repeated-header-row-admission and
+   *  word-nested-table-header-rows-once. */
   readonly __plainTableRowPagination?: boolean;
 }
 

@@ -1869,7 +1869,8 @@ type InFlowTableFragment =
 
 /** WORD_OVER_PAGE_CANT_SPLIT_CLIP and WORD_REPEATED_HEADER_ROW_ADMISSION for
  * an ordinary in-flow body table, a group of adjacent tables (§17.4.37)
- * included, and for the tables nested in it, by compatibility mode.
+ * included, by compatibility mode. The tables nested in it take the first
+ * and repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE).
  * Floating tables and tables in notes are placed by their own rules and
  * are given neither. */
 function wordTableRowPolicies(

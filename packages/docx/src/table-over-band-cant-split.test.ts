@@ -17,19 +17,6 @@ import { initSync, parse_docx } from './wasm/docx_parser.js';
 // that reaches such a row. `clips`: every such row keeps the band-end clip
 // it had before word-over-page-cant-split-clip decided by mode.
 const admissions = vi.hoisted(() => ({ count: 0, clips: false }));
-// Counts the table fragments laid out: one for each take that places rows,
-// at every nesting depth, and for each probe of a selection.
-const fragments = vi.hoisted(() => ({ count: 0 }));
-vi.mock('./layout/table-acquisition.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./layout/table-acquisition.js')>();
-  return {
-    ...actual,
-    layoutTableFragment: (...args: Parameters<typeof actual.layoutTableFragment>) => {
-      fragments.count += 1;
-      return actual.layoutTableFragment(...args);
-    },
-  };
-});
 vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./layout/table-compatibility.js')>();
   return {
@@ -70,32 +57,28 @@ const sideBySide = (left: string, right: string, trPr = '') => `<w:tbl><w:tblPr>
 
 /** `narrowed`: a five-line header from 26pt and a five-line footer ending
  * 10pt above the page edge leave the body 4pt (76pt to 80pt) of its band.
- * `columns`: two columns of 80pt. `footnote`: the text of footnote 1.
  * `plain`: the row pagination of a producer that states no Word mode rules
  * (ProducerDocumentSettings.__plainTableRowPagination), the one every table
  * had before the mode rules. */
 function layout(
   body: string, compatibilityMode?: 15, narrowed = false,
-  { columns = false, footnote, plain = false }: { columns?: boolean; footnote?: string; plain?: boolean } = {},
+  { plain = false }: { plain?: boolean } = {},
 ) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
-      ${footnote ? `<Relationship Id="footnotes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
       ${narrowed ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/><Relationship Id="footer" Type="${rel}/footer" Target="footer1.xml"/>` : ''}
     </Relationships>`],
     ...(narrowed ? [
       ['word/header1.xml', `<w:hdr xmlns:w="${w}">${lines('HD', 5)}</w:hdr>`] as [string, string],
       ['word/footer1.xml', `<w:ftr xmlns:w="${w}">${lines('FT', 5)}</w:ftr>`] as [string, string],
     ] : []),
-    ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}"><w:footnote w:id="1">${para(footnote)}</w:footnote></w:footnotes>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       ${narrowed ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>' : ''}
       <w:pgSz w:w="4000" w:h="2800"/>
       <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="${narrowed ? 520 : 0}" w:footer="${narrowed ? 200 : 0}" w:gutter="0"/>
-      ${columns ? '<w:cols w:num="2" w:space="0"/>' : ''}
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
@@ -534,51 +517,69 @@ describe('adjacent same-style tables', () => {
   });
 });
 
-// WORD_REPEATED_HEADER_ROW_ADMISSION is decided once, by the outermost table.
+// WORD_NESTED_TABLE_HEADER_ROWS_ONCE: a table nested in a table cell repeats
+// no header rows; they are its ordinary rows. Windows Word controls of #2505
+// (rounds 3 and 4), each with identical results in compatibility mode 15 and
+// without a compatibility setting. The end-of-cell paragraph is a 10pt line
+// here (1pt in the controls), which moves what follows the nested table.
 describe('header rows of nested tables', () => {
   const HEADER = '<w:tblHeader/>';
   const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+  const MODES = [['mode 15', 15], ['no compatibility mode', undefined]] as const;
+  /** One-line rows `prefix`01.. */
+  const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => row(para(`${prefix}${String(i + 1).padStart(2, '0')}`))).join('');
 
-  it.each([7, 9])('mode 15: header rows repeated at two nesting levels all repeat above a %i-line cantSplit row, as before the rule', (count) => {
-    // Page 1 holds OH, NH and six lines. On page 2 the nested cantSplit row
-    // fits a band without the header rows (seven lines fit below either
-    // one, nine below neither), not the 60pt below both: both repeat, and
-    // the row keeps the band-end clip, on that page only.
-    const nested = table(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6)) + row(lines('N', count), CANT_SPLIT));
-    const pages = layout(`${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`))}${para('AFTER')}`, 15);
-    expect(textsOf(pages)[1]).toBe(`OH,NH,${range('N', 1, count)}`);
-    expect(textsOf(pages).filter((text) => text.includes('N0'))).toHaveLength(1);
+  it.each(MODES)('shows one nested header row once (%s; r4-NH1)', (_name, mode) => {
+    const nested = table(row(para('NH'), HEADER) + rows('N', 30));
+    const pages = layout(`${table(row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual([`NH,${range('N', 1, 9)}`, range('N', 10, 19), range('N', 20, 29), 'N30,R2,AFTER']);
   });
 
-  it('mode 15: keeps header rows beside a table whose unit is left out', () => {
-    // Two tables side by side. The left one repeats its header row above a
-    // row that fits; the right one, without header rows, continues with a
-    // 250pt line. The unit left out is not below the header row.
-    const tall = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="5000" w:lineRule="exact"/></w:pPr><w:r><w:t>B2</w:t></w:r></w:p>';
-    const left = row(para('AH'), HEADER + exact(20)) + row(para('A1'), exact(80)) + row(para('A2'));
-    const right = row(para('B1'), exact(100)) + row(tall);
-    const pages = layout(`${sideBySide(left, right)}${para('AFTER')}`, 15);
-    expect(textsOf(pages)[1]).toBe('AH,A2,B2');
+  it.each(MODES)('shows two nested header rows once (%s; r4-NH2)', (_name, mode) => {
+    const nested = table(row(para('NH1'), HEADER) + row(para('NH2'), HEADER) + rows('N', 30));
+    const pages = layout(`${table(row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual([`NH1,NH2,${range('N', 1, 8)}`, range('N', 9, 18), range('N', 19, 28), 'N29,N30,R2,AFTER']);
   });
 
-  it('mode 15: header rows repeated by tables side by side all repeat, as before the rule', () => {
-    // Both tables repeat a 20pt header row; the right one continues with a
-    // 90pt cantSplit row, clipped at the band end below its header row.
+  it.each(MODES)('repeats the outer header row alone while the nested table continues (%s; r4-NHc)', (_name, mode) => {
+    const nested = table(row(para('NH'), HEADER) + rows('N', 25));
+    const pages = layout(`${table(row(para('OH'), HEADER) + row(`${lines('P', 12)}${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual([`OH,${range('P', 1, 9)}`, `OH,P10,P11,P12,NH,${range('N', 1, 5)}`, `OH,${range('N', 6, 14)}`, `OH,${range('N', 15, 23)}`, 'OH,N24,N25,R2,AFTER']);
+  });
+
+  it.each(MODES)('repeats an outer header row with the nested table it holds (%s; r4-NHin)', (_name, mode) => {
+    const nested = table(row(para('NH'), HEADER) + row(para('NB')));
+    const pages = layout(`${table(row(`${nested}<w:p/>`, HEADER) + rows('R', 30))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual([`NH,NB,${range('R', 1, 8)}`, `NH,NB,${range('R', 9, 16)}`, `NH,NB,${range('R', 17, 24)}`, `NH,NB,${range('R', 25, 30)},AFTER`]);
+  });
+
+  it.each(MODES)('keeps the rows of tables side by side level (%s; r4-NHsd)', (_name, mode) => {
+    const pages = layout(`${sideBySide(rows('A', 30), row(para('BH'), HEADER) + rows('B', 29))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual([`${range('A', 1, 10)},BH,${range('B', 1, 9)}`, `${range('A', 11, 20)},${range('B', 10, 19)}`, `${range('A', 21, 30)},${range('B', 20, 29)}`, 'AFTER']);
+  });
+
+  it.each(MODES)('places a nested cantSplit row whole below the outer header row alone (%s; r3-HH2)', (_name, mode) => {
+    // NC (70pt) fits below OH or NH (80pt left), not below both (60pt).
+    const nested = table(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6)) + row(lines('C', 7), CANT_SPLIT));
+    const pages = layout(`${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`, mode);
+    expect(textsOf(pages)).toEqual([`OH,NH,${range('A', 1, 6)}`, `OH,${range('C', 1, 7)},R2`, 'AFTER']);
+  });
+
+  it('mode 15: repeats no header row of tables side by side (r3-HHside-m15)', () => {
+    // N (90pt) fits the band without BH, not the 80pt below it.
     const left = row(para('AH'), HEADER + exact(20)) + row(para('A1'), exact(80)) + row(para('A2'));
     const right = row(para('BH'), HEADER + exact(20)) + row(para('B1'), exact(80)) + row(lines('N', 9), CANT_SPLIT);
     const pages = layout(`${sideBySide(left, right)}${para('AFTER')}`, 15);
-    expect(textsOf(pages).slice(1)).toEqual(['AH,A2,BH,N01,N02,N03,N04,N05,N06,N07,N08,N09', 'AFTER']);
-    // The two exact header cells, and the right table at its band end
-    // (its header row and 80pt of the row).
-    expect([...JSON.stringify(tableOf(pages[1]!)).matchAll(/"clipBounds":\{[^}]*"heightPt":([\d.]+)/g)].map((match) => Number(match[1])))
-      .toEqual([20, 20, BAND_PT]);
-    expect(tableOf(pages[1]!)!.flowBounds.heightPt).toBe(BAND_PT);
+    expect(textsOf(pages)).toEqual(['AH,A1,BH,B1', `A2,${range('N', 1, 9)},AFTER`]);
   });
 
-  // Word control r3-HHside-m15: neither nested table repeats its header
-  // rows on page 2, and the cantSplit row is whole there. Not implemented
-  // here: the header rows of nested tables repeat as before the rules.
-  it.todo('repeats no header rows of tables nested side by side (r3-HHside-m15)');
+  it('repeats them under the producer setting of a model that states no Word rules', () => {
+    // OpenDocument 1.3 part 3 section 9.1.7 repeats the header rows of a
+    // table that does not fit a page and excepts no nested table.
+    const nested = table(row(para('NH'), HEADER) + rows('N', 30));
+    const pages = layout(`${table(row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`, 15, false, { plain: true });
+    expect(textsOf(pages)).toEqual([`NH,${range('N', 1, 9)}`, `NH,${range('N', 10, 18)}`, `NH,${range('N', 19, 27)}`, 'NH,N28,N29,N30,R2,AFTER']);
+  });
 
   it.each([['exact', undefined], ['exact', 15], ['atLeast', undefined], ['atLeast', 15]] as const)('a group keeps the %s track of a row without cantSplit as before (mode %s)', (rule, mode) => {
     // Adjacent tables of one style (§17.4.37): a 100pt row, then a 250pt
@@ -597,109 +598,6 @@ describe('header rows of nested tables', () => {
     });
     expect(offsets).toEqual([240]);
   });
-
-  it('mode 15: the fragment taken with the clip below two repeating tables is final, whatever it repeats', () => {
-    // Page 2: both header rows repeat above a cantSplit row of seven lines
-    // beside one bottom-aligned line. Taken with the clip, that line lies at
-    // the clip end and the nested header rows are left out to show it, so
-    // one table repeats: the fragment stands and is not decided again.
-    const cell = (content: string, tcPr = '') => `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/>${tcPr}</w:tcPr>${content}</w:tc>`;
-    const wide = (content: string, trPr: string) => row(content, trPr).replace('</w:tcPr>', '<w:gridSpan w:val="2"/></w:tcPr>');
-    const nested = table(wide(para('NH'), HEADER + exact(20)) + wide(lines('A', 6), exact(60))
-      + `<w:tr><w:trPr>${CANT_SPLIT}</w:trPr>${cell(lines('N', 7))}${cell(para('B'), '<w:vAlign w:val="bottom"/>')}</w:tr>`)
-      .replace('<w:gridCol w:w="3200"/>', '<w:gridCol w:w="1600"/><w:gridCol w:w="1600"/>');
-    const body = `${table(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`))}${para('AFTER')}`;
-    const pages = layout(body, 15);
-    expect(textsOf(pages).at(-1)).toContain('AFTER');
-    admissions.clips = true;
-    try {
-      expect(JSON.stringify(pages)).toBe(JSON.stringify(layout(body, 15)));
-    } finally {
-      admissions.clips = false;
-    }
-    expect(JSON.stringify(pages)).toBe(JSON.stringify(layout(body, 15, false, { plain: true })));
-  });
-
-  it.each([
-    ['two columns', { columns: true }, ''],
-    ['a footnote', { footnote: 'NOTE' }, '<w:p><w:r><w:t>F</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'],
-  ] as const)('mode 15: two repeating tables cost at most one extra take for each take, with %s', (_name, options, reference) => {
-    // Tables of a column's width; each column, and each footnote remeasure
-    // of a page, takes the table again, with or without the rule.
-    const nested = half(row(para('NH'), HEADER + exact(20)) + row(lines('A', 6))
-      + row(`${reference}${lines('N', 9)}`, CANT_SPLIT) + row(lines('M', 12), CANT_SPLIT) + row(para('N2')));
-    const body = `${half(row(para('OH'), HEADER + exact(20)) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`;
-    const taken = (plain: boolean) => {
-      fragments.count = 0;
-      const pages = layout(body, 15, false, { ...options, plain });
-      expect(textsOf(pages).at(-1)).toContain('AFTER');
-      return { pages: JSON.stringify(pages), count: fragments.count };
-    };
-    const before = taken(true);
-    const now = taken(false);
-    expect(now.pages).toBe(before.pages);
-    expect(now.count).toBeGreaterThan(before.count);
-    expect(now.count).toBeLessThanOrEqual(2 * before.count);
-  });
-
-  it.each(['outer', 'inner'] as const)('mode 15: a cantSplit row keeps the clip below two repeating tables when the %s one is spaced and bordered', (placement) => {
-    // An AutoFit table with 2pt cell spacing and 0.5pt borders: leaving its
-    // header rows out frees less than they charge, and its rows need more
-    // than their lines. The rule counts the repeating tables, whatever the
-    // row would need without them.
-    const spaced = (rows: string) => table(rows).replace('<w:tblLayout w:type="fixed"/>', `<w:tblLayout w:type="autofit"/>
-      <w:tblCellSpacing w:w="40" w:type="dxa"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => (
-        `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
-      )).join('')}</w:tblBorders>`);
-    const [outerTable, innerTable] = placement === 'outer' ? [spaced, table] : [table, spaced];
-    for (let count = 5; count <= 12; count += 1) {
-      const nested = innerTable(row(para('NH'), HEADER) + row(lines('A', 6)) + row(lines('N', count), CANT_SPLIT) + row(para('N2')));
-      const body = `${outerTable(row(para('OH'), HEADER) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`;
-      const pages = layout(body, 15);
-      expect(textsOf(pages).some((text) => text.startsWith('OH,NH,N01')), `${count} lines`).toBe(true);
-      admissions.clips = true;
-      try {
-        expect(JSON.stringify(pages), `${count} lines`).toBe(JSON.stringify(layout(body, 15)));
-      } finally {
-        admissions.clips = false;
-      }
-    }
-  });
-
-  it('mode 15: a cantSplit row a band without header rows holds keeps the clip below two repeating tables', () => {
-    // Deterministic pseudo-random header heights and row lengths
-    // (mulberry32): page 1 is filled by both header rows and the lines; the
-    // nested cantSplit row starts page 2 below both. Whatever it needs, up
-    // to the band, the layout is the one with the band-end clip.
-    let seed = 0x2608b;
-    const random = () => {
-      seed = (seed + 0x6D2B79F5) | 0;
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-    for (let index = 0; index < 60; index += 1) {
-      const outer = 10 * (1 + Math.floor(random() * 3));
-      const inner = 10 * (1 + Math.floor(random() * 3));
-      const count = 1 + Math.floor(random() * 10);
-      const nested = table(row(para('NH'), HEADER + exact(inner)) + row(lines('A', (BAND_PT - outer - inner) / 10))
-        + row(lines('N', count), CANT_SPLIT) + row(para('N2')));
-      const body = `${table(row(para('OH'), HEADER + exact(outer)) + row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`;
-      const byMode = JSON.stringify(layout(body, 15));
-      admissions.clips = true;
-      try {
-        expect(byMode, `case ${index}: ${outer}/${inner}/${count}`).toBe(JSON.stringify(layout(body, 15)));
-      } finally {
-        admissions.clips = false;
-      }
-    }
-  }, 60_000);
-
-  // Word controls r3-HH2-m15 and r3-HH2-pre: in both modes page 2 repeats
-  // the outer table's header rows only, and the nested cantSplit row is
-  // whole below them. Not implemented here: the header rows of nested
-  // tables repeat as before the rules.
-  it.todo('repeats the header rows of the outer table only (r3-HH2-m15, r3-HH2-pre)');
 
   it('selects a cantSplit row nested below header rows in work linear in the depth', () => {
     const passes = (depth: number) => {

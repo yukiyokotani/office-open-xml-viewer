@@ -178,28 +178,20 @@ export interface TableFragmentContext {
    * band holds (WORD_OVER_PAGE_CANT_SPLIT_CLIP). `continue`: fragmented as a
    * row without cantSplit. `whole`: placed whole and unclipped, once,
    * charging the band; what the page does not show is on no page. Absent
-   * (every other table context, unmeasured): clipped at the band end; so is
-   * every such row of a fragment in which two or more tables repeat header
-   * rows (takeTableFragment). */
+   * (every other table context, unmeasured): clipped at the band end. */
   readonly overBandCantSplitRow?: 'continue' | 'whole';
-  /** Set by takeTableFragment for the tables nested in a table that decides
-   * WORD_REPEATED_HEADER_ROW_ADMISSION (`repeatedHeaderRowAdmission:
-   * 'next-unit'`): the outermost table decides once, so no nested table
-   * replays its own selections. The rule applies where exactly one table on
-   * the way to the next unit repeats header rows (repeatedHeadersLeaveNextUnitOut).
-   * `keep`: the trial with the header rows. `drop`: the fragment without
-   * them. */
-  readonly ancestorHeaderRowAdmission?: 'keep' | 'drop';
   /** Set by nestedTableFragmentContext under `overBandCantSplitRow:
    * 'continue'`: a selection that cannot advance from a fresh band returns
    * no fragment instead of failing, so the parent row decides. */
   readonly reportsNoProgress?: true;
-  /** An ordinary in-flow body table and the tables nested in it
-   * (body-table-measurement.ts, from
+  /** An ordinary in-flow body table (body-table-measurement.ts, from
    * DocxCompatProfile.repeatedHeaderRowAdmission): `next-unit` repeats the
    * header rows only above a next unit that fits below them
    * (WORD_REPEATED_HEADER_ROW_ADMISSION, takeTableFragment). Absent or
-   * `header-rows`: they are repeated whenever they fit the band. */
+   * `header-rows`: they are repeated whenever they fit the band. Not passed
+   * to nested tables (nestedTableFragmentContext): under the Word rules
+   * they repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE), so the
+   * one table that repeats any decides. */
   readonly repeatedHeaderRowAdmission?: 'next-unit' | 'header-rows';
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
@@ -605,6 +597,7 @@ function nestedTableFragmentContext(
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
+    repeatedHeaderRowAdmission: _outermostOnly,
     pageBandBoundPt: _bodyBandsOnly, ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
@@ -2805,64 +2798,13 @@ export function takeTableFragment(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentResult {
-  const result = takeTableFragmentInBand(source, cursor, context);
-  // WORD_OVER_PAGE_CANT_SPLIT_CLIP (`continue`) is measured with at most one
-  // table repeating header rows above the row, where
-  // WORD_REPEATED_HEADER_ROW_ADMISSION decides those rows first. A fragment
-  // in which two or more tables repeat header rows, nested in one another
-  // or in cells side by side, is unmeasured: every cantSplit row of it keeps
-  // the band-end clip. Decided once, on the fragment taken with `continue`
-  // (after its header admission, which leaves either every header row out
-  // or all of them in). The fragment then taken with the clip is final and
-  // is not counted again, though its own header recovery
-  // (headersCrowdOutSource) may leave it fewer repeating tables: it is the
-  // answer every such fragment had before the rule, so the two policies
-  // cannot alternate. Decided by the outermost table alone (a nested
-  // context reports no progress), and the nested tables of the second take
-  // inherit the clip and decide nothing. Cost: at most one extra take for
-  // each table take, a constant factor; a table taken once for each column
-  // or for each footnote remeasure of a page is charged for each of them.
-  if (context.overBandCantSplitRow !== 'continue' || context.reportsNoProgress === true
-    || result.fragment === null || !twoTablesRepeatHeaderRows(result.fragment)) return result;
-  return takeTableFragmentInBand(source, cursor, Object.freeze({ ...context, overBandCantSplitRow: undefined }));
-}
-
-/** Whether two or more tables of the fragment, itself and the tables nested
- * in its cells at any depth, start with repeated header rows. Stops at the
- * second. */
-function twoTablesRepeatHeaderRows(fragment: TableLayout): boolean {
-  let repeating = 0;
-  const visit = (table: TableLayout): boolean => {
-    if ((table.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership === 'repeated-header') {
-      repeating += 1;
-      if (repeating === 2) return true;
-    }
-    return table.rows.some((row) => row.cells.some((cell) => cell.blocks.some((block) => (
-      block.layout.kind === 'table' && visit(block.layout)
-    ))));
-  };
-  return visit(fragment);
-}
-
-function takeTableFragmentInBand(
-  source: RetainedTableAcquisition,
-  cursor: TableFragmentCursor,
-  context: TableFragmentContext,
-): TableFragmentResult {
   if (context.emptyBodyBand === true) {
     const { clipsNestedOverBandTrack: _ordinaryPagesOnly, ...rowContext } = context;
     return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, rowContext));
   }
   if (context.narrowedBodyBand === undefined) {
-    // WORD_REPEATED_HEADER_ROW_ADMISSION is decided by the outermost table,
-    // for itself and the tables nested in it (ancestorHeaderRowAdmission).
-    const decides = context.repeatedHeaderRowAdmission === 'next-unit' && context.compatibility === 'word'
-      && context.ancestorHeaderRowAdmission === undefined;
-    const result = takeTableFragmentPasses(source, cursor, decides
-      ? Object.freeze({ ...context, ancestorHeaderRowAdmission: 'keep' as const })
-      : context.ancestorHeaderRowAdmission === 'drop' && context.omitsRepeatedHeaders !== true
-        ? Object.freeze({ ...context, omitsRepeatedHeaders: true as const })
-        : context);
+    const decides = context.repeatedHeaderRowAdmission === 'next-unit' && context.compatibility === 'word';
+    const result = takeTableFragmentPasses(source, cursor, context);
     // §17.4.49 repeats the header rows at the top of each page, which header
     // rows taller than every band of the section cannot be: every page would
     // ask for the next one and the table would never progress (#2495). They
@@ -2886,14 +2828,10 @@ function takeTableFragmentInBand(
       ...context, omitsRepeatedHeaders: true as const,
     }));
     if (repeatedHeadersExceedFreshBand.has(result)) return withoutHeaders();
-    // WORD_REPEATED_HEADER_ROW_ADMISSION: all or nothing, by the next unit,
-    // for the header rows of this table or of the one table the unit is
-    // nested in that repeats any: one fragment with them, and at most one
-    // without.
+    // WORD_REPEATED_HEADER_ROW_ADMISSION: all or nothing, by the next unit:
+    // one fragment with the header rows, and at most one without.
     if (decides && repeatedHeadersLeaveNextUnitOut(source, cursor, result, context)) {
-      const retried = takeTableFragmentPasses(source, cursor, Object.freeze({
-        ...context, omitsRepeatedHeaders: true as const, ancestorHeaderRowAdmission: 'drop' as const,
-      }));
+      const retried = withoutHeaders();
       return retried.fragment === null ? result : retried;
     }
     if (!headersCrowdOutSource(result, context)) return result;
@@ -3088,72 +3026,54 @@ function repeatedHeadersLeaveNextUnitOut(
   if (!fragment) return false;
   if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
   if (source.input.rows[cursor.rowIndex]?.heightRule === 'exact') return false;
+  // Without repeated header rows there is nothing to leave out.
+  if ((fragment.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership !== 'repeated-header') return false;
   // The extent the next unit needs, not the one a clip leaves it.
-  const paths = nextUnitPaths(
+  if (!nextUnitLeftOut(
     source, cursor, result.nextCursor, fragment,
     fragment.clipBounds !== undefined || fragment.advancePt > context.availableHeightPt + EPSILON_PT,
-  );
-  // Measured with one table repeating header rows, above a unit it holds.
-  // Two or more repeating tables in the fragment, nested in one another or
-  // in cells side by side, are unmeasured: all repeat as before the rule.
-  // So does the one table when the unit left out is not below its header
-  // rows (a unit of a table beside it).
-  const repeating = new Set(paths.flatMap((path) => path.repeating));
-  if (repeating.size !== 1) return false;
-  if (!paths.some((path) => path.leftOut && path.repeating.length === 1)) return false;
+  )) return false;
   // A fragment that refers to footnotes is unmeasured and decided as before.
   return footnoteIdsInRetainedSlice(fragment).length === 0;
 }
 
-/** One way from a table fragment down to a next unit of it: the fragments
- * on the way that repeat header rows, and whether the unit is left out. */
-interface NextUnitPath {
-  readonly repeating: readonly TableLayout[];
-  readonly leftOut: boolean;
-}
-
-/** The next units of `table`, the fragment taken from `start`: the rest of
- * the row at `start` when it is a cantSplit row, else the units its cells
- * continue with, each the next unit of a table nested there, at any depth
- * (measured: nested rows are units). A unit is left out when its cantSplit
- * row is unfinished, or when its nested fragment is clipped in its own band
- * inside a row that reports no clip of its own (`clipped`, for the
- * outermost fragment). An exact row is outside the rule (unmeasured), at
- * every depth. */
-function nextUnitPaths(
+/** Whether a next unit of `table`, the fragment taken from `start`, is left
+ * out: the rest of the row at `start` when it is a cantSplit row, else the
+ * units its cells continue with, each the next unit of a table nested
+ * there, at any depth (measured: nested rows are units). A unit is left out
+ * when its cantSplit row is unfinished, or when its nested fragment is
+ * clipped in its own band inside a row that reports no clip of its own
+ * (`clipped`, for the outermost fragment). An exact row is outside the rule
+ * (unmeasured), at every depth. */
+function nextUnitLeftOut(
   source: RetainedTableAcquisition,
   start: TableFragmentCursor,
   next: TableFragmentCursor | null,
   table: TableLayout,
   clipped: boolean,
-): NextUnitPath[] {
-  const repeating = (table.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership === 'repeated-header'
-    ? [table] : [];
+): boolean {
   const row = source.input.rows[start.rowIndex];
-  if (!row || row.heightRule === 'exact') return [{ repeating, leftOut: false }];
+  if (!row || row.heightRule === 'exact') return false;
   const continues = next !== null && next.rowIndex === start.rowIndex;
-  const leftOut = clipped || (row.cantSplit === true && continues);
+  if (clipped || (row.cantSplit === true && continues)) return true;
   const rowLayout = table.rows.find((candidate) => (
     (candidate as Partial<TableRowFragmentLayout>).ownership !== 'repeated-header'
   ));
-  const paths: NextUnitPath[] = [];
-  row.cells.forEach((cell, index) => {
+  return row.cells.some((cell, index) => {
     const cellStart = start.cells[index] ?? emptyCellCursor();
     const block = nextFlowBlockAt(cell, cellStart);
     const nested = block && source.nestedById[block.layout.id];
     const nestedLayout = nested
       && rowLayout?.cells[index]?.blocks.find((candidate) => candidate.layout.kind === 'table')?.layout;
-    if (!nested || nestedLayout?.kind !== 'table') return;
+    if (!nested || nestedLayout?.kind !== 'table') return false;
     const cellNext = continues ? next.cells[index] : undefined;
     const nestedNext = cellNext && cellNext.nestedCursor !== null && nextFlowBlockAt(cell, cellNext) === block
       ? cellNext.nestedCursor : null;
-    for (const path of nextUnitPaths(
+    return nextUnitLeftOut(
       nested, cellStart.nestedCursor ?? startTableFragmentCursor(), nestedNext, nestedLayout,
       nestedLayout.clipBounds !== undefined,
-    )) paths.push({ repeating: [...repeating, ...path.repeating], leftOut: path.leftOut });
+    );
   });
-  if (paths.length === 0 || leftOut) paths.push({ repeating, leftOut });
-  return paths;
 }
 
 /** Whether the row can be fragmented unit by unit: a cell of its own starts
