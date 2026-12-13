@@ -51,6 +51,7 @@ import {
   acceptTableAnchorReferenceRefinement,
   startTableFragmentCursor,
   takeTableFragment,
+  withRepeatedHeaderPage,
   type PageDependentTableBlockRequest,
   type TableFragmentContext,
 } from './table-pagination.js';
@@ -1700,6 +1701,7 @@ function takeUprightTableRows(
     },
     services,
     compatibility: 'word',
+    ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
     oversizedRowPolicy: 'atomic',
     keepsOverBandFragment: 'floating-table',
     page: {
@@ -1882,6 +1884,15 @@ function wordTableRowPolicies(
   };
 }
 
+/** WORD_REPEATED_HEADER_ROW_FIELD_COPY for every body table path (in flow,
+ * adjacent group, floating, owner host, upright), by DocxCompatProfile. A
+ * table in a note is laid out without it (footnote-table-fragmentation.ts). */
+function repeatedHeaderRowFieldPolicy(
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'repeatedHeaderRowFields'>,
+): Pick<TableFragmentContext, 'repeatedHeaderRowFields'> {
+  return compat.repeatedHeaderRowFields === 'first-occurrence' ? { repeatedHeaderRowFields: 'first-occurrence' } : {};
+}
+
 /** One ordinary-flow fragment of a retained table at the request cursor,
  * admitted against the committed page registry like any block. */
 function takeInFlowTableFragment(
@@ -1934,6 +1945,7 @@ function takeInFlowTableFragment(
     },
     services,
     compatibility: 'word',
+    ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,
@@ -2259,6 +2271,7 @@ function measureAdjacentGroupAt(
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
+    ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
     // §17.4.37: the group is one table and takes the measured row rules of
     // one (takeInFlowTableFragment). Its other rows keep their authored
     // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
@@ -2638,6 +2651,7 @@ function convergeFloatingParentTransaction(
           },
           services,
           compatibility: 'word',
+          ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
           oversizedRowPolicy: 'atomic',
           keepsOverBandFragment: 'floating-table',
           page: {
@@ -2869,11 +2883,20 @@ function measureOwnerSegmentedTable(
   const shift = segment.rowStart - leadingRows.length;
   const toLocal = (source: TableCursor): TableCursor =>
     Object.freeze({ ...source, rowIndex: source.rowIndex - shift });
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a continuation, within this segment
+  // or into the next one, carries the page of the source table's first
+  // fragment, which a segment's own acquisition may not know (its header
+  // rows are a prefix only when it continues the source).
+  const carried = (next: TableCursor): TableCursor => (
+    context.state.layoutSettings.compat.repeatedHeaderRowFields === 'first-occurrence'
+      ? withRepeatedHeaderPage(retained.input, cursor, request.location.pageIndex, next)
+      : next
+  );
   const toSource = (local: TableCursor): TableCursor =>
-    Object.freeze({ ...local, rowIndex: local.rowIndex + shift });
+    carried(Object.freeze({ ...local, rowIndex: local.rowIndex + shift }));
   const nextSegment = segment.rowEnd < retained.input.rows.length
     ? owner.continuation(
-        Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) }),
+        carried(Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) })),
         { ownerSegmentEntry: 'same-region' },
       )
     : null;
@@ -3059,6 +3082,7 @@ function measureOwnerHost(
       },
       services,
       compatibility: 'word',
+      ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
       oversizedRowPolicy: 'atomic',
       keepsOverBandFragment: 'floating-table',
       page: {

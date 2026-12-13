@@ -83,6 +83,13 @@ export interface DocxCompatProfile {
    * table that does not fit a page and excepts no nested table).
    * @compatRule word-nested-table-header-rows-once */
   readonly nestedTableHeaderRows: 'once' | 'repeat';
+  /** The fields of a header row (§17.4.49) repeated on a later page: Word
+   * shows the results of the row's first occurrence in every compatibility
+   * mode (`first-occurrence`). A model under the producer setting
+   * `__plainTableRowPagination` evaluates them on each page (`each-page`;
+   * OpenDocument 1.3 part 3 §9.1.7 and §7.3.4 state no copy).
+   * @compatRule word-repeated-header-row-field-copy */
+  readonly repeatedHeaderRowFields: 'first-occurrence' | 'each-page';
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -391,6 +398,7 @@ export function buildDocxCompatProfile(
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true || preMode15
       ? 'header-rows' : 'next-unit',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
+    repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,

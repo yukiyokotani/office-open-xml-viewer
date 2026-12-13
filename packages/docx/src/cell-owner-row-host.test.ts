@@ -1432,6 +1432,27 @@ describe('cell-owner row host at the production layout boundary', () => {
       .toMatchObject({ xPt: 150, yPt: 300 });
   });
 
+  it('repeats a segmented table header row with the PAGE result of its first page', () => {
+    // WORD_REPEATED_HEADER_ROW_FIELD_COPY across owner segments: a later
+    // ordinary segment that continues the source table repeats its header
+    // row, whose PAGE field keeps page 1's result.
+    const pageField = {
+      type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '?',
+      bold: false, italic: false, underline: false, strikethrough: false, fontSize: 10,
+      color: null, fontFamily: 'NotInMetrics', background: null, vertAlign: null,
+    } as unknown as DocParagraph['runs'][number];
+    const header = paragraph('hb');
+    header.runs.push(pageField);
+    const headerRow = row([cell([paragraph('ha') as CellElement]), cell([header as CellElement])], { isHeader: true });
+    const host = markerRow('x', { block: 0, framePr: frame({ x: 150, y: 300 }) });
+    const ordinary = Array.from({ length: 12 }, (_, index) => markerRow(`o${index}`, null));
+    const result = layout([table([headerRow, host, ...ordinary])]);
+    const headerTexts = result.pages.map((_, pageIndex) => runs(result, pageIndex)
+      .filter((box) => box.path.join().startsWith('0,0,1') && box.text !== 'hb').map((box) => box.text).join(''));
+    expect(result.pages.length).toBeGreaterThan(1);
+    expect(headerTexts).toEqual(result.pages.map(() => '1'));
+  });
+
   const occurrences = (result: DocumentLayout) => result.pages.flatMap((_, pageIndex) =>
     tables(result, pageIndex).flatMap((fragment) => fragment.rows
       // A row split across regions keeps one first (fragmentIndex 0) source

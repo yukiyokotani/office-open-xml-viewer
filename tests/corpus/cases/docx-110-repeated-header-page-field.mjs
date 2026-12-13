@@ -4,12 +4,11 @@ import { docxPackage, header } from '../lib/docx.mjs';
 // A PAGE field (ECMA-376 §17.16.5.44) in a table header row (w:tblHeader,
 // §17.4.49) that repeats on two more pages. Page numbering starts at 9
 // (w:pgNumType/@w:start), so the table runs over pages 9, 10 and 11.
-// Expected in Word, from controls on a smaller page and not yet verified for
-// this file (its Office reference PDFs are pending): the header row is
-// repeated as it was laid out on the table's first page, so the field reads
-// 9 on every page, and a PAGE field in the paragraph after the table is
-// evaluated on its own page and reads 11. A consumer that evaluates the
-// field again for each repetition prints 10 and 11 in the header.
+// Word for Windows and Mac (the reference PDFs) repeat the header row as it
+// was laid out on the table's first page, so the field reads 9 on every page,
+// and a PAGE field in the paragraph after the table is evaluated on its own
+// page and reads 11. A consumer that evaluates the field again for each
+// repetition prints 10 and 11 in the header.
 const { LINE, LIVE_W } = DOCX;
 const ROWS = 130;
 

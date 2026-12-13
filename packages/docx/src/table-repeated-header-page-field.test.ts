@@ -32,7 +32,7 @@ const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"
   </w:tblPr><w:tblGrid><w:gridCol w:w="360"/><w:gridCol w:w="2840"/></w:tblGrid>${rows}</w:tbl>`;
 const bodyRows = (count: number) => Array.from({ length: count }, (_, i) => row(para(''), para(text(`R${i + 1}`)))).join('');
 
-function layout(body: string, compatibilityMode?: 15) {
+function layout(body: string, compatibilityMode?: 15, plainTableRowPagination = false) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -53,6 +53,8 @@ function layout(body: string, compatibilityMode?: 15) {
     </w:compat></w:settings>`] as [string, string]] : []),
   ]);
   const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  // The producer setting of the OpenDocument reader.
+  if (plainTableRowPagination) Object.assign(document, { settings: { ...document.settings, __plainTableRowPagination: true } });
   const measureContext = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
     measureText(this: { font: string }, value: string) {
@@ -116,4 +118,34 @@ it('takes the first page of the table, not of the document', () => {
   expect(pages).toHaveLength(3);
   expect(firstRowOf(pages[1]!)).toEqual({ text: '10Header', heightPt: 10 });
   expect(firstRowOf(pages[2]!)).toEqual({ text: '10Header', heightPt: 10 });
+});
+
+const nestedTable = (content: string) => `<w:tbl><w:tblPr><w:tblW w:w="360" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="360"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="360" w:type="dxa"/></w:tcPr>${content}</w:tc></w:tr></w:tbl>`;
+
+it.each([
+  ['before mode 15', undefined, 1],
+  ['mode 15', 15 as const, 1],
+  ['mode 15, two levels deep', 15 as const, 2],
+])('copies PAGE in a table nested in a repeated header row (%s)', (_name, mode, depth) => {
+  // Word controls: PAGE in a table nested in a header row shows the first
+  // page's result on every repetition, in both modes.
+  let content = para(`${text('Pg ')}${PAGE}`);
+  for (let level = 0; level < depth; level += 1) content = `${nestedTable(content)}${para('')}`;
+  const pages = layout(table(row(content, para(text('Header')), true) + bodyRows(20)), mode);
+  expect(pages.length).toBeGreaterThan(2);
+  const first = firstRowOf(pages[0]!);
+  expect(first?.text).toBe('Pg 9Header');
+  expect(pages.map(firstRowOf)).toEqual(pages.map(() => first));
+});
+
+it('evaluates PAGE on each page under the OpenDocument producer setting', () => {
+  // OpenDocument 1.3 states no copy of repeated header rows (part 3 §9.1.7,
+  // the page number field §7.3.4): the row is laid out for each page.
+  const pages = layout(table(row(para(`${text('Pg ')}${PAGE}`), para(text('Header')), true) + bodyRows(20)), 15, true);
+  expect(pages.map(firstRowOf).map((first) => first?.text)).toEqual(
+    pages.map((page) => `Pg ${page.pageNumber.displayNumber}Header`),
+  );
+  expect(firstRowOf(pages[1]!)?.heightPt).toBe(20);
 });
