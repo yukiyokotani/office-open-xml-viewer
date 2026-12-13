@@ -887,6 +887,22 @@
     "source": "97edefcfe83d785f4a0582903f58d92f815a71d7a19cec6ff81f5ba503a8945a",
     "pdf": "c08f7c84f79ce303f46f1acd883cd5b1a35cbedda2223851fe7dde8977e040a8"
   },
+  "docx-114-exact-row-over-page.mac.pdf": {
+    "source": "ab189729bdd0fb5415efe1ba34ac84682442f4143ae500d78101c01a5a68e427",
+    "pdf": "c41eab8c36cefc5d176a1b7d2d35633191a599957896916152c8f27a1a38b638"
+  },
+  "docx-114-exact-row-over-page.win.pdf": {
+    "source": "ab189729bdd0fb5415efe1ba34ac84682442f4143ae500d78101c01a5a68e427",
+    "pdf": "1de9dabf63a5150e9d2a3e429fca1963a6e0c6f1064bf99df0aa34bc34fecbef"
+  },
+  "docx-115-exact-row-over-page-no-compat.mac.pdf": {
+    "source": "d86b68daac5c87cfc6a2411ed64ac2cb3cc2807b311958f952b8eaea9b3aea88",
+    "pdf": "df3fa333156f40bcdaa99a3f19bb12ec4cbed5c96e41c09d4a26311c01e5ac73"
+  },
+  "docx-115-exact-row-over-page-no-compat.win.pdf": {
+    "source": "d86b68daac5c87cfc6a2411ed64ac2cb3cc2807b311958f952b8eaea9b3aea88",
+    "pdf": "aa1c14ad8307936303bb02c72d81371072f4a59ec9d9be1279fa47dbe20125f4"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
