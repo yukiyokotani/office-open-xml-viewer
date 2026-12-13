@@ -3441,6 +3441,23 @@ function rowRefersToFootnote(source: RetainedTableAcquisition, row: TableRowLayo
 }
 const rowsReferringToFootnotes = new WeakMap<TableRowLayoutInput, boolean>();
 
+/** The context the tables nested in `row` are taken in, on every page of the
+ * row. A row of exact height that refers to a footnote is outside
+ * WORD_OVER_BAND_EXACT_ROW (wordOverBandExactRow), and so is all it holds:
+ * its nested tables, at any depth, are taken without the rule, as before
+ * it. The answer is the row's cached one, and the nested contexts inherit
+ * it, so no level asks again. */
+function exactRowSubtreeContext(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  context: TableFragmentContext,
+): TableFragmentContext {
+  if (context.overBandExactRow === undefined || row.heightRule !== 'exact') return context;
+  if (!rowRefersToFootnote(source, row)) return context;
+  const { overBandExactRow: _ruleOff, ...rest } = context;
+  return Object.freeze(rest);
+}
+
 
 function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
   const fragment = result.fragment;
@@ -3777,6 +3794,9 @@ function takeTableFragmentPass(
     // continuation, a zero-height row); the next row starts the next page.
     if (context.emptyBodyBand === true && selected.some((item) => item.ownership === 'source')) break;
     const ownership: TableFragmentOwnership = 'source';
+    // The context this row's nested content is taken in, on every page of
+    // the row (exactRowSubtreeContext).
+    const subtreeContext = exactRowSubtreeContext(source, source.input.rows[rowIndex]!, context);
     const rowCursor = rowIndex === cursor.rowIndex
       ? cursor
       : Object.freeze({ rowIndex, rowFragmentIndex: 0, cells: Object.freeze([]) });
@@ -3789,7 +3809,7 @@ function takeTableFragmentPass(
     const position = selected.length;
     const hint = hints.get(position);
     const acquiredRow = placeRowNestedContent(
-      source, occurrenceRow, () => selected.map((item) => item.input), ownership, context,
+      source, occurrenceRow, () => selected.map((item) => item.input), ownership, subtreeContext,
       pageOriginTracks, rowCursor, undefined, frameAt(position, hint?.placed),
     );
     placedAt.set(position, acquiredRow);
@@ -3799,7 +3819,7 @@ function takeTableFragmentPass(
       acquiredRow,
       ownership,
       trackAt(position, context.availableHeightPt - availablePt, wholeInput),
-      context,
+      subtreeContext,
       floatRegistry,
       floatParagraphId,
       rowCursor,
@@ -4028,8 +4048,8 @@ function takeTableFragmentPass(
     // TableFragmentContext.clipsSplitCantSplitRowTrack.
     const rowContext = context.clipsSplitCantSplitRowTrack === true && row.cantSplit
       && context.overBandCantSplitRow === 'continue' && (splitCantSplitRowIndex === rowIndex || !canTakeWhole)
-      ? Object.freeze({ ...context, clipsOverBandTrack: true as const, clipsNestedOverBandTrack: true as const })
-      : context;
+      ? Object.freeze({ ...subtreeContext, clipsOverBandTrack: true as const, clipsNestedOverBandTrack: true as const })
+      : subtreeContext;
     const selectionOf = (candidate: TableRowLayoutInput) => partialRow(
       source, candidate, rowCursor, availablePt, freshSourceHeightPt, canGainPageSpace, rowContext,
       nestedTakes, prefixGeometry,
@@ -4042,7 +4062,7 @@ function takeTableFragmentPass(
     const continuing = rowCursor.rowFragmentIndex > 0;
     const cutRow = rowNeedsPageOrigins(source, occurrenceRow, context.chargeSourceScan)
       ? placeRowNestedContent(
-        source, occurrenceRow, () => selected.map((item) => item.input), ownership, context,
+        source, occurrenceRow, () => selected.map((item) => item.input), ownership, subtreeContext,
         pageOriginTracks, rowCursor, cutOf, frameAt(position, hint?.cut),
       )
       : acquiredRow;
@@ -4069,7 +4089,7 @@ function takeTableFragmentPass(
         cutRow,
         ownership,
         cutTrack,
-        context,
+        subtreeContext,
         floatRegistry,
         floatParagraphId,
         rowCursor,

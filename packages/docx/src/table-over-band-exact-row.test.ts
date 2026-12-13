@@ -274,6 +274,30 @@ describe('a row of exact height that refers to a footnote', () => {
     expect(notesOf(pages)).toEqual([[], [[100, 20]], []]);
   });
 
+  it.each(MODES)('holding a nested exact row, with the reference after the nested table (%s)', (_name, mode) => {
+    // An exact 290pt row holds a nested exact 250pt row of 25 lines; the
+    // reference follows the nested table in the same cell. The rule is off
+    // for everything the outer row holds: the nested row is cut between its
+    // lines on three pages, as before, with the note on page 3.
+    const body = `${table(row(`${table(row(lines('N', 25), exact(250)))}${para('X', true)}`, exact(290)) + row(para('R2')))}${para('AFTER')}`;
+    const pages = layout(body, { footnote: true, mode });
+    expect(textsOf(pages)).toEqual([range('N', 1, 10), range('N', 11, 20), `${range('N', 21, 25)},X,1,R2,AFTER`]);
+    expect(notesOf(pages)).toEqual([[], [], [[100, 20]]]);
+    // Each page's tables, outer then nested: [top, height] of the flow box.
+    const tables = pages.map((page) => {
+      const boxes: [number, number, ...number[]][] = [];
+      JSON.stringify(page.layers.body, (_key, value) => {
+        if (value && typeof value === 'object' && value.kind === 'table') {
+          const clip = value.clipBounds ? [value.clipBounds.yPt, value.clipBounds.heightPt] : [];
+          boxes.push([value.flowBounds.yPt, value.flowBounds.heightPt, ...clip]);
+        }
+        return value;
+      });
+      return boxes;
+    });
+    expect(tables).toEqual([[[20, 100], [0, 100]], [[20, 100], [0, 100]], [[20, 70], [0, 50]]]);
+  });
+
   it.each(MODES)('in the second of two adjacent tables (%s)', (_name, mode) => {
     // A 130pt page with a 100pt band.
     const body = `${table(row(para('T1')))}${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`;
