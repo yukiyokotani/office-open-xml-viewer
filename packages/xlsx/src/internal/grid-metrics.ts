@@ -3,6 +3,13 @@ import { PT_TO_PX } from '@silurus/ooxml-core';
 /** ECMA-376 §18.3.1.13 fallback when the default font's MDW is unavailable. */
 export const MDW_FALLBACK = 8;
 
+/** ECMA-376 §18.3.1.13: the padding a column width carries beside its
+ *  characters at 96 DPI, "4 pixels of margin padding (two on each side), plus
+ *  1 pixel padding for the gridlines". The column encoders below allot it, and
+ *  the width test of a number cell takes the same amount back
+ *  (`number-cell-width.ts`). */
+export const COLUMN_PADDING_PX = 5;
+
 /** Convert an OOXML column width (maximum-digit-width units) to CSS pixels. */
 export function colWidthToPx(width: number, mdw: number = MDW_FALLBACK): number {
   return Math.trunc(((256 * width + Math.trunc(128 / mdw)) / 256) * mdw);
@@ -12,7 +19,7 @@ export function colWidthToPx(width: number, mdw: number = MDW_FALLBACK): number 
  *  stored width, using the normative 5 px padding at the current MDW. Then
  *  decode it with the stored-width formula. Both steps truncate. */
 export function uiColWidthToPx(chars: number, mdw: number = MDW_FALLBACK): number {
-  const stored = Math.trunc(((chars * mdw + 5) / mdw) * 256) / 256;
+  const stored = Math.trunc(((chars * mdw + COLUMN_PADDING_PX) / mdw) * 256) / 256;
   return colWidthToPx(stored, mdw);
 }
 
@@ -31,7 +38,7 @@ export function uiColWidthToPx(chars: number, mdw: number = MDW_FALLBACK): numbe
  *
  *  Layout is independent of the viewer OS; Windows Excel is the reference. */
 export function baseColWidthToPx(baseWidth: number, mdw: number): number {
-  return Math.ceil(Math.round(baseWidth * mdw + 5) / 8) * 8;
+  return Math.ceil(Math.round(baseWidth * mdw + COLUMN_PADDING_PX) / 8) * 8;
 }
 
 /** In-memory inverse used by the viewer's resize interaction. */

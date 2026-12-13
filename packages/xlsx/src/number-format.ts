@@ -48,6 +48,12 @@ export interface FormattedCell {
    *  or time with no display (`text` is then "#"), or, set by paint, a number
    *  wider than its cell (`text` stays the value). */
   fill?: boolean;
+  /** `text` without the one copy of its format's `*x` repeat character
+   *  (§18.8.30), when it has one. The repeat only fills spare width: Excel
+   *  shows `12` under `*x0` and `0*-` in a column too narrow for `x12` and
+   *  `12-` (control workbooks, issue #2592), so this is the text a cell must
+   *  hold. */
+  required?: string;
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
   general?: boolean;
@@ -1373,8 +1379,39 @@ function applyFormatCode(
       ...(chosen.color ? { color: chosen.color } : {}),
     };
   }
-  const formatted = isDateFormatSection(chosen.body)
-    ? dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904)
-    : { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
-  return chosen.color ? { ...formatted, color: chosen.color } : formatted;
+  const isDate = isDateFormatSection(chosen.body);
+  const render = (body: string): string => isDate
+    ? formatExcelDateTime(serial, body, date1904, regionalFormat, locale)
+    : renderNumericSection(num, body, useMagnitude, symbols);
+  const text = render(chosen.body);
+  const formatted: FormattedCell = isDate ? dateFormattedCell(text, serial, date1904) : { text };
+  if (chosen.color) formatted.color = chosen.color;
+  if (!formatted.fill && chosen.body.includes('*')) {
+    const required = render(withoutRepeatFill(chosen.body));
+    if (required !== text) formatted.required = required;
+  }
+  return formatted;
+}
+
+/** A section body without its `*x` repeat tokens (§18.8.30), which stand
+ *  outside quoted text, escapes, brackets and `_x` paddings. */
+function withoutRepeatFill(body: string): string {
+  let out = '';
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '*') {
+      i++;
+    } else if (ch === '\\' || ch === '_') {
+      out += body.slice(i, i + 2);
+      i++;
+    } else if (ch === '"' || ch === '[') {
+      const end = body.indexOf(ch === '"' ? '"' : ']', i + 1);
+      const stop = end < 0 ? body.length : end + 1;
+      out += body.slice(i, stop);
+      i = stop - 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
 }

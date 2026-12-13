@@ -1,3 +1,5 @@
+import { COLUMN_PADDING_PX } from './grid-metrics.js';
+
 /**
  * The width test of a number cell: whether its text shows, which form a
  * General number takes, and how many `#` stand in for a text that does not
@@ -13,11 +15,12 @@
  *
  * - Excel measures a cell's text in whole pixels of its own font: a digit of
  *   the cell font takes its rounded advance, the rounding the column grid
- *   applies to the normal font. A browser paints unhinted advances at a
- *   rounded font size, so a measured advance is scaled by
- *   `digitWidth / painted digit advance` before it is compared.
+ *   applies to the normal font, and every other glyph its advance at the
+ *   font's exact size, rounded. A browser paints unhinted advances at a
+ *   rounded font size, so the measured advances are converted before they
+ *   are compared ({@link excelAdvance}).
  * - The text area of a cell is its width less a padding that follows the
- *   cell font ({@link numberCellPadding}).
+ *   cell font ({@link numberCellMetric}).
  * - General takes the first of its forms whose number part has at most
  *   `max(N, 5)` characters, where
  *   `N = floor((text area - advance(sign and literals)) / digitWidth)`:
@@ -25,11 +28,10 @@
  *   as a digit. The form must then also fit by its advance.
  * - Any other text shows when its advance fits; otherwise `#` fills the text
  *   area, and nothing is painted when not one `#` fits.
- *
- * Over the cell-font ladders, with the unhinted advances a browser measures,
- * this reproduces Excel in 7,785 of 7,920 cells. The misses are one or two
- * ladder steps wide, where the scaled advance of a sign, a literal or `E+`
- * differs from Excel's whole-pixel one.
+ * - A line feed of a number format takes room in the test though the value
+ *   is one line: the thresholds of `00<LF>000`, `"USD"<LF>0` and `"$"<LF>0`
+ *   sit 10 to 16 px above those of the same text without it, at a digit
+ *   width of 15. It is counted as one digit width.
  */
 
 /** How a number cell's font measures against its cell. Pixels at the cell
@@ -39,11 +41,16 @@ export interface NumberCellMetric {
    *  font's maximum digit advance rounded as the column grid rounds the
    *  normal font's (§18.3.1.13). */
   digitWidth: number;
-  /** Multiplies an advance measured in the painted font to give the advance
-   *  Excel's whole-pixel digits would have. */
-  advanceScale: number;
+  /** Multiplies the advance of digits measured in the painted font to give
+   *  the advance Excel's whole-pixel digits have. */
+  digitScale: number;
+  /** Multiplies the advance of any other text measured in the painted font
+   *  to give its advance at the font's exact size. */
+  textScale: number;
   /** The width of the cell that is not text area. */
   padding: number;
+  /** The pixel advances are whole multiples of: the cell scale. */
+  pixel: number;
 }
 
 /** A tolerance for sums of measured glyph advances, which are single
@@ -51,52 +58,74 @@ export interface NumberCellMetric {
 const ADVANCE_EPSILON_PX = 1e-3;
 
 /**
- * The padding of a cell whose font has the integer digit width `digitWidth`
- * (CSS px at 100 %): two margins of a quarter digit width, rounded up, and
- * one pixel for the gridline.
- *
- * Provenance: fitted to Excel, not specified. §18.3.1.13 gives a fixed
- * "4 pixels of margin padding (two on each side), plus 1 pixel padding for
- * the gridlines", which is this expression at the digit widths 5 to 8 of the
- * usual normal fonts. Excel's column widths at 200 % carry 9 px for a normal
- * font of digit width 15 and 11 px for 17, and its General ladders in a cell
- * font of digit width 11, 15, 17 and 22 fit best with 7, 9, 11-12 and 14 px
- * (about 0.6 digit widths); this expression gives 7, 9, 11 and 13. It is
- * used rather than a proportional factor because it is the padding the
- * column grid itself was measured to carry: a cell in the normal font can
- * then never have less text area than the characters its column was sized
- * for, at any digit width.
- */
-export function numberCellPadding(digitWidth: number): number {
-  return 2 * Math.ceil(digitWidth / 4) + 1;
-}
-
-/** §18.3.1.13: the padding of a column, for a font that cannot be measured. */
-const UNMEASURED_PADDING_PX = 5;
-
-/**
  * The metric of a cell font from its maximum digit advance at the exact
  * size (`size pt × 96 / 72` px, unscaled: what the column grid measures for
  * the normal font) and at the painted size (`paintedDigitAdvance`, at the
- * cell scale `cs`). A font whose digits cannot be measured is taken as it
- * paints, with the §18.3.1.13 padding and no character budget.
+ * cell scale `cs`), under a normal font of the digit width
+ * `normalDigitWidth` (the grid's, unscaled).
+ *
+ * Padding. A cell in the normal font has exactly the padding the column
+ * encoding allots ({@link COLUMN_PADDING_PX}), so a column sized to hold
+ * `n` characters always shows `n` digits of the normal font. A cell in
+ * another font has that padding times the ratio of the two digit widths.
+ * Provenance: the ratio is fitted to Excel, not specified. Excel's columns
+ * at 200 % carry 9 px for a normal font of digit width 15, and its General
+ * ladders in a cell font of digit width 11, 22 and 17 under that normal
+ * font fit best with 7, 14 and 11-12 px; the ratio gives 6.6, 13.2 and
+ * 10.2. Over those ladders (7,920 cells) the rule reproduces Excel in
+ * 7,851 cells with the unhinted advances a browser measures.
+ *
+ * A font whose digits cannot be measured is taken as it paints, with the
+ * normal font's padding and no character budget.
  */
-export function numberCellMetric(exactDigitAdvance: number, paintedDigitAdvance: number, cs = 1): NumberCellMetric {
-  const digitWidth = Math.round(exactDigitAdvance);
-  if (!(digitWidth > 0) || !(paintedDigitAdvance > 0)) {
-    return { digitWidth: 0, advanceScale: 1, padding: UNMEASURED_PADDING_PX * cs };
+export function numberCellMetric(font: {
+  /** Maximum digit advance at the exact size and at the painted size. */
+  exactDigitAdvance: number; paintedDigitAdvance: number;
+  /** The exact font size over the painted one, both at the cell scale. */
+  exactOverPaintedSize: number;
+  normalDigitWidth: number;
+  cs?: number;
+}): NumberCellMetric {
+  const cs = font.cs ?? 1;
+  const digitWidth = Math.round(font.exactDigitAdvance);
+  if (!(digitWidth > 0) || !(font.paintedDigitAdvance > 0)) {
+    return { digitWidth: 0, digitScale: 1, textScale: 1, padding: COLUMN_PADDING_PX * cs, pixel: cs };
   }
   return {
     digitWidth: digitWidth * cs,
-    advanceScale: (digitWidth * cs) / paintedDigitAdvance,
-    padding: numberCellPadding(digitWidth) * cs,
+    digitScale: (digitWidth * cs) / font.paintedDigitAdvance,
+    textScale: font.exactOverPaintedSize,
+    padding: COLUMN_PADDING_PX * cs * (font.normalDigitWidth > 0 ? digitWidth / font.normalDigitWidth : 1),
+    pixel: cs,
   };
+}
+
+/** The measured advances of a text as the width test takes them: its digits
+ *  and everything else apart, and the line feeds it holds. */
+export interface NumberTextAdvance { digits: number; rest: number; lineFeeds?: number }
+
+/**
+ * The advance Excel's whole-pixel text measurement gives a text. Its digits
+ * scale to the cell font's digit width; the rest scales to the font's exact
+ * size and is rounded to a pixel, as a sign or a literal was measured to
+ * move a threshold (`-`: 9 px, `USD `: 57 px at 200 % in Calibri 11, their
+ * rounded advances); a line feed counts one digit width.
+ *
+ * Not reproduced: Excel's hinted advance of a single glyph can be a pixel
+ * off its rounded outline advance (Calibri 11 at 200 %: `E` and `+` are 14 px
+ * each, 28 px where the outlines round to 29), so `1E+05` shows in Excel one
+ * device pixel below where it shows here.
+ */
+export function excelAdvance(advance: NumberTextAdvance, metric: NumberCellMetric): number {
+  const rest = advance.rest * metric.textScale;
+  const whole = metric.pixel > 0 ? Math.round(rest / metric.pixel - ADVANCE_EPSILON_PX) * metric.pixel : rest;
+  return advance.digits * metric.digitScale + whole + (advance.lineFeeds ?? 0) * metric.digitWidth;
 }
 
 /** Whether a text of the measured `advance` shows in a text area of
  *  `available` px. */
-export function numberTextFits(advance: number, metric: NumberCellMetric, available: number): boolean {
-  return advance * metric.advanceScale <= available + ADVANCE_EPSILON_PX;
+export function numberTextFits(advance: NumberTextAdvance, metric: NumberCellMetric, available: number): boolean {
+  return excelAdvance(advance, metric) <= available + ADVANCE_EPSILON_PX;
 }
 
 /** The fewest characters a General number is always budgeted: Excel shows a
@@ -105,17 +134,17 @@ export function numberTextFits(advance: number, metric: NumberCellMetric, availa
 const GENERAL_MIN_CHARS = 5;
 
 /** The number of characters the number part of a General form may have in a
- *  text area of `available` px, `affixAdvance` being the measured advance of
- *  its sign and literals. */
-export function generalCharBudget(affixAdvance: number, metric: NumberCellMetric, available: number): number {
+ *  text area of `available` px, `affixes` being the measured advance of its
+ *  sign and literals. */
+export function generalCharBudget(affixes: NumberTextAdvance, metric: NumberCellMetric, available: number): number {
   if (!(metric.digitWidth > 0)) return Infinity;
-  const chars = Math.floor((available - affixAdvance * metric.advanceScale + ADVANCE_EPSILON_PX) / metric.digitWidth);
+  const chars = Math.floor((available - excelAdvance(affixes, metric) + ADVANCE_EPSILON_PX) / metric.digitWidth);
   return Math.max(chars, GENERAL_MIN_CHARS);
 }
 
 /** How many `#` of the measured advance `hashAdvance` fill a text area of
  *  `available` px: none when not one fits, and the cell is then empty. */
 export function hashFillCount(hashAdvance: number, metric: NumberCellMetric, available: number): number {
-  const width = hashAdvance * metric.advanceScale;
+  const width = hashAdvance * metric.textScale;
   return width > 0 ? Math.max(0, Math.floor((available + ADVANCE_EPSILON_PX) / width)) : 0;
 }

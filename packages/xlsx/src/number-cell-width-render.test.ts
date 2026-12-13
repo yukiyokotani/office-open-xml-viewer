@@ -99,9 +99,9 @@ describe('a number in a column sized to it', () => {
   });
 
   it('counts the literals of the format', () => {
-    // "USD " is 1.75 em: 24.5 px in Excel's digit widths, with five digits 59.5.
-    expect(shown({ value: number(12345), formatCode: '"USD "0', px: 65 })).toEqual(['USD 12345']);
-    expect(shown({ value: number(12345), formatCode: '"USD "0', px: 64 })).toEqual(['########']);
+    // "USD " is 1.75 em: 26 px at the exact size, with five digits 61.
+    expect(shown({ value: number(12345), formatCode: '"USD "0', px: 66 })).toEqual(['USD 12345']);
+    expect(shown({ value: number(12345), formatCode: '"USD "0', px: 65 })).toEqual(['########']);
   });
 
   it('tests a date and a section of literals alone like any number', () => {
@@ -116,8 +116,8 @@ describe('a number in a column sized to it', () => {
   });
 
   it('paints nothing when not one "#" fits', () => {
-    expect(shown({ value: number(12345), formatCode: '0', px: 12 })).toEqual(['#']);
-    expect(shown({ value: number(12345), formatCode: '0', px: 11 })).toEqual([]);
+    expect(shown({ value: number(12345), formatCode: '0', px: 13 })).toEqual(['#']);
+    expect(shown({ value: number(12345), formatCode: '0', px: 12 })).toEqual([]);
   });
 
   it('still reports the value of a cell filled with "#"', () => {
@@ -152,14 +152,14 @@ describe('a General number', () => {
   });
 
   it('moves every threshold of a negative number by the advance of its sign', () => {
-    // The hyphen is 0.3 em: 4.2 px in Excel's digit widths.
-    expect(shown({ value: number(-12345.678), px: 59 })).toEqual(['-12345.7']);
-    expect(shown({ value: number(-12345.678), px: 58 })).toEqual(['-12346']);
+    // The hyphen is 0.3 em: 4 px at the exact size, rounded.
+    expect(shown({ value: number(-12345.678), px: 58 })).toEqual(['-12345.7']);
+    expect(shown({ value: number(-12345.678), px: 57 })).toEqual(['-12346']);
   });
 
   it('moves them by the advance of the literals of its section', () => {
-    expect(shown({ value: number(12345.678), formatCode: '"USD "General', px: 79 })).toEqual(['USD 12345.7']);
-    expect(shown({ value: number(12345.678), formatCode: '"USD "General', px: 78 })).toEqual(['USD 12346']);
+    expect(shown({ value: number(12345.678), formatCode: '"USD "General', px: 80 })).toEqual(['USD 12345.7']);
+    expect(shown({ value: number(12345.678), formatCode: '"USD "General', px: 79 })).toEqual(['USD 12346']);
   });
 
   it('shows a five-character form wherever its advance fits', () => {
@@ -183,27 +183,62 @@ describe('a number in a cell font other than the normal font', () => {
   it('budgets a smaller font by its own digit width', () => {
     // 8 pt: digit width 5, so nine characters fit where the normal font has seven.
     expect(shown({ value: number(12345.678), size: 8, px: 54 })).toEqual(['12345.678']);
-    expect(shown({ value: number(12345.678), size: 8, px: 49 })).toEqual(['12345.68']);
+    expect(shown({ value: number(12345.678), size: 8, px: 49 })).toEqual(['12345.678']);
+    expect(shown({ value: number(12345.678), size: 8, px: 48 })).toEqual(['12345.68']);
   });
 
   it('budgets a larger font by its own digit width and padding', () => {
-    // 16 pt: digit width 11 and 7 px of padding.
+    // 16 pt: digit width 11 and 5 x 11 / 7 px of padding.
     expect(shown({ value: number(12345.678), size: 16, px: 54 })).toEqual(['####']);
-    expect(shown({ value: number(12345.678), size: 16, px: 62 })).toEqual(['12346']);
-    expect(shown({ value: number(12345.678), size: 16, px: 61 })).toEqual(['####']);
-    expect(shown({ value: number(12345.678), size: 16, px: 83 })).toEqual(['12346']);
-    expect(shown({ value: number(12345.678), size: 16, px: 84 })).toEqual(['12345.7']);
+    expect(shown({ value: number(12345.678), size: 16, px: 63 })).toEqual(['12346']);
+    expect(shown({ value: number(12345.678), size: 16, px: 62 })).toEqual(['#####']);
+    expect(shown({ value: number(12345.678), size: 16, px: 84 })).toEqual(['12346']);
+    expect(shown({ value: number(12345.678), size: 16, px: 85 })).toEqual(['12345.7']);
   });
 
   it('does not narrow a font whose painted digits are narrower than counted', () => {
     // 16 pt paints at 21 px: 10.5 px a digit against a digit width of 11.
-    expect(paint({ value: number(12345), formatCode: '0', size: 16, px: 62 }).scaleX).toEqual([1]);
+    expect(paint({ value: number(12345), formatCode: '0', size: 16, px: 63 }).scaleX).toEqual([1]);
   });
 
   it('measures a superscript cell at the size it paints', () => {
     // 0.65 x 11 pt: digit width 5, painted at 10 px.
-    expect(shown({ value: number(12345), formatCode: '0', vertAlign: 'superscript', px: 30 })).toEqual(['12345']);
-    expect(shown({ value: number(12345), formatCode: '0', vertAlign: 'superscript', px: 29 })[0]).toMatch(/^#+$/);
+    expect(shown({ value: number(12345), formatCode: '0', vertAlign: 'superscript', px: 29 })).toEqual(['12345']);
+    expect(shown({ value: number(12345), formatCode: '0', vertAlign: 'superscript', px: 28 })[0]).toMatch(/^#+$/);
+  });
+});
+
+describe('the repeat character and the line feed of a format', () => {
+  // Excel shows 12 under `*x0` and `0*-` from the width of its two digits;
+  // the repeat character appears only where there is room for it.
+  it.each([['*x0', 'x12', 26], ['0*-', '12-', 23]])('does not count the repeat character of %s', (formatCode, repeated, px) => {
+    expect(shown({ value: number(12), formatCode, px: 18 })).toEqual(['#']);
+    expect(shown({ value: number(12), formatCode, px: 19 })).toEqual(['12']);
+    expect(shown({ value: number(12), formatCode, px: px - 1 })).toEqual(['12']);
+    expect(shown({ value: number(12), formatCode, px })).toEqual([repeated]);
+  });
+
+  it('counts the line feed of 00<LF>000 as a digit, though the value is one line', () => {
+    // Five digits show from 40 px; with the line feed, from 47.
+    expect(shown({ value: number(12345), formatCode: '00000', px: 40 })).toEqual(['12345']);
+    expect(shown({ value: number(12345), formatCode: '00\n000', px: 46 })).toEqual(['#####']);
+    expect(shown({ value: number(12345), formatCode: '00\n000', px: 47 })).toEqual(['12345']);
+  });
+});
+
+describe('the marks of a "#" fill', () => {
+  it('paints every mark the width test counted, narrowed into the cell', () => {
+    // 8 pt: five marks of 5.33 px count in 27.4 px; painted they are 27.5 px
+    // in the 27 px from the inset to one pixel from the edge.
+    const filled = paint({ value: number(123456789), formatCode: '0', size: 8, px: 31 });
+    expect(filled.texts).toEqual(['#####']);
+    expect(filled.scaleX[0]).toBeCloseTo(27 / 27.5, 10);
+  });
+
+  it('paints the one mark a narrow column holds at 50 % zoom', () => {
+    // 14 px at 100 % is 7 px: 4.5 px of text area, one mark of 3.67 px.
+    expect(shown({ value: number(12345), formatCode: '0', px: 14, cellScale: 0.5 })).toEqual(['#']);
+    expect(shown({ value: number(12345), formatCode: '0', px: 12, cellScale: 0.5 })).toEqual([]);
   });
 });
 
@@ -220,10 +255,17 @@ describe('what the "#" fill leaves alone', () => {
     expect(shown({ value: number(12345), formatCode: '0', px: 20, rotation: 90 })).toEqual(['12345']);
   });
 
-  it.each(['fill', 'justify', 'distributed'])('keeps a number under %s alignment, which was not measured', (alignH) => {
+  it.each(['fill', 'justify', 'distributed'])('fits a number under %s alignment, which was not measured, as before', (alignH) => {
     expect(shown({ value: number(12345), formatCode: '0', px: 20, alignH })).toEqual(['12345']);
-    // General still takes its shortest form there.
-    expect(shown({ value: number(123456789), px: 20, alignH })).toEqual(['1E+08']);
+    // General goes by the painted advance against 5 px of padding, without
+    // the character budget: `12345.68` is 56.25 px painted, over the 56 px
+    // of a 61 px cell that hold it by the width test of the other alignments.
+    expect(shown({ value: number(12345.678), px: 61, alignH })).toEqual(['12345.7']);
+    expect(shown({ value: number(12345.678), px: 61 })).toEqual(['12345.68']);
+    // Its shortest form stays where none fits, and nothing is narrowed.
+    const narrow = paint({ value: number(123456789), px: 20, alignH });
+    expect(narrow.texts).toEqual(['1E+08']);
+    expect(narrow.scaleX).toEqual([1]);
   });
 
   it('tests a wrapped number as one line', () => {

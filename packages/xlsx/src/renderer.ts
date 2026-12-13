@@ -43,7 +43,7 @@ import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
-import { generalCharBudget, hashFillCount, numberCellMetric, numberTextFits, type NumberCellMetric } from './internal/number-cell-width.js';
+import { generalCharBudget, hashFillCount, numberCellMetric, numberTextFits, type NumberCellMetric, type NumberTextAdvance } from './internal/number-cell-width.js';
 import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
@@ -66,6 +66,7 @@ import { isOptionalImageUnavailable } from './internal/optional-image-fallback.j
 import { getWorksheetPolicy, inheritWorksheetPolicy } from './worksheet-policy-context.js';
 import { rotatedImageBounds } from './internal/image-anchor-transform.js';
 import {
+  COLUMN_PADDING_PX,
   MDW_FALLBACK,
   colWidthToPx,
   pxToColWidth,
@@ -1837,10 +1838,15 @@ function drawRichLine(
   drawRichSegments(ctx, segs, geom, cs, dpr, opts, textY, baseline, cjkFallback);
 }
 
-/** The horizontal alignments Excel's `#` fill was measured under (general,
+/** The horizontal alignments Excel's width test was measured under (general,
  *  left, right, center and center across selection; control workbooks, issue
- *  #2592). A number under any other alignment keeps its text. */
+ *  #2592). A number under any other alignment (fill, justify, distributed) is
+ *  fitted as before that test: General by its measured advance against the
+ *  §18.3.1.13 padding, any other format unchanged, never a `#` fill. */
 const HASH_FILL_ALIGNMENTS: ReadonlySet<string> = new Set(['left', 'right', 'center', 'centerContinuous']);
+
+const DIGITS = /\d/g;
+const NON_DIGITS = /\D/g;
 
 /** A number cell after the width test of `internal/number-cell-width.ts`. */
 interface NumberCellFit {
@@ -1860,7 +1866,7 @@ interface NumberCellFit {
  *  `measure`, scales its painted digits to the exact size instead. */
 function numberCellFontMetric(
   ctx: CanvasRenderingContext2D, metrics: Map<string, NumberCellMetric>,
-  font: CellFont, cs: number, cjkFallback: CjkLang | undefined,
+  font: CellFont, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
   measure?: (text: string) => number,
 ): NumberCellMetric {
   const key = `${font.size}|${ctx.font}`;
@@ -1873,16 +1879,19 @@ function numberCellFontMetric(
     };
     const painted = maxDigit(measure ?? ((digit) => ctx.measureText(digit).width));
     const exactPx = font.size * PT_TO_PX;
+    const exactOverPaintedSize = exactPx * cs / Math.max(1, Math.round(exactPx * cs));
     let exact: number;
     if (measure) {
-      exact = painted * exactPx / Math.max(1, Math.round(exactPx * cs));
+      exact = painted * exactOverPaintedSize / cs;
     } else {
       const previous = ctx.font;
       ctx.font = buildFont(ctx, font, 1, cjkFallback, '0', exactPx);
       exact = maxDigit((digit) => ctx.measureText(digit).width);
       ctx.font = previous;
     }
-    metric = numberCellMetric(exact, painted, cs);
+    metric = numberCellMetric({
+      exactDigitAdvance: exact, paintedDigitAdvance: painted, exactOverPaintedSize, normalDigitWidth, cs,
+    });
     metrics.set(key, metric);
   }
   return metric;
@@ -1903,7 +1912,7 @@ function numberCellFontMetric(
  */
 function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
-  rc: Pick<RenderContext, 'numberMetrics' | 'cs' | 'regionalFormat'>,
+  rc: Pick<RenderContext, 'numberMetrics' | 'cs' | 'regionalFormat' | 'mdw'>,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
@@ -1914,12 +1923,17 @@ function fitNumberToCell(
   cjkFallback?: CjkLang,
 ): NumberCellFit {
   if (cell.value.type !== 'number' || xf.shrinkToFit || xf.textRotation) return { formatted };
+  if (!HASH_FILL_ALIGNMENTS.has(alignH)) {
+    const measure = cellTextMeasure(ctx, font, rc.cs, cjkFallback) ?? ((text: string) => ctx.measureText(text).width);
+    const availableW = cellW - reservedW - COLUMN_PADDING_PX;
+    return { formatted: fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, rc.regionalFormat) };
+  }
   const fitFont = vertAlignDrawFont(font);
   const cellFont = ctx.font;
   if (fitFont !== font) ctx.font = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
-  const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, symbolMeasure);
+  const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
   const availableW = cellW - reservedW - metric.padding;
   const hashCount = () => hashFillCount(measure('#'), metric, availableW);
   let fit: NumberCellFit;
@@ -1927,9 +1941,22 @@ function fitNumberToCell(
     fit = { formatted, hashCount: hashCount() };
   } else {
     let advance = 0;
+    // The digits of a text and the rest of it are measured apart: Excel
+    // gives them different widths (excelAdvance).
+    const advanceOf = (line: string): NumberTextAdvance => {
+      const rest = line.replace(DIGITS, '');
+      return {
+        digits: rest.length === line.length ? 0 : measure(rest ? line.replace(NON_DIGITS, '') : line),
+        rest: rest ? measure(rest) : 0,
+      };
+    };
     const fits = (text: string): boolean => {
-      advance = measure(unwrappedLineText(text));
-      return numberTextFits(advance, metric, availableW);
+      // One line, as it paints; its line feeds still take room in the test.
+      const line = unwrappedLineText(text);
+      const measured = advanceOf(line);
+      advance = measured.digits + measured.rest;
+      measured.lineFeeds = text.length - line.length;
+      return numberTextFits(measured, metric, availableW);
     };
     let shown: boolean;
     let fitted = formatted;
@@ -1937,17 +1964,20 @@ function fitNumberToCell(
       let budget: number | undefined;
       shown = false;
       fitted = fitGeneralNumber(cell, formatted, (text, numberChars, affixes) => {
-        budget ??= generalCharBudget(affixes ? measure(affixes) : 0, metric, availableW);
+        budget ??= generalCharBudget(advanceOf(affixes), metric, availableW);
         return shown = numberChars <= budget && fits(text);
       }, rc.regionalFormat);
     } else {
       shown = fits(formatted.text);
+      // The repeat character of `*x` is no part of what the cell must hold.
+      if (!shown && formatted.required !== undefined && (shown = fits(formatted.required))) {
+        fitted = { ...formatted, text: formatted.required };
+      }
     }
     if (shown) fit = { formatted: fitted, shownAdvance: advance };
     // The value stays the cell's text (`onTextRun` reports it); paint fills
     // the cell with '#'.
-    else if (HASH_FILL_ALIGNMENTS.has(alignH)) fit = { formatted: { ...formatted, fill: true }, hashCount: hashCount() };
-    else fit = { formatted: fitted };
+    else fit = { formatted: { ...formatted, fill: true }, hashCount: hashCount() };
   }
   if (fitFont !== font) ctx.font = cellFont;
   return fit;
@@ -1985,11 +2015,15 @@ function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddi
 
 /** The `#` fill of a number that does not show: an invalid date or time
  * (issue #1710) or a text wider than its cell (issue #2592).
- * Formatting APIs expose only '#'; painting repeats it across the visible
- * cell width, bounded by the target canvas for huge or offscreen merges, and
- * by `count` when the width test counted the marks (none leaves the cell
- * empty). The marker stays horizontal even for wrapped or
- * rotated cells and starts after `reservedW` (indent, icon).
+ * Formatting APIs expose only '#'; painting repeats it in the cell and keeps
+ * the marker horizontal even for wrapped or rotated cells.
+ *
+ * With `count`, the marks the width test counted are painted, all of them,
+ * after `reservedW` (indent, icon) and narrowed into the cell where Canvas
+ * paints them wider; none leaves the cell empty. Without it (a cell the
+ * width test does not cover), as many as the visible cell width holds.
+ * Either way the allocation is bounded by the target canvas, for huge or
+ * offscreen merges.
  */
 function drawHashFill(
   ctx: CanvasRenderingContext2D,
@@ -1999,20 +2033,24 @@ function drawHashFill(
 ): void {
   if (count === 0) return;
   const padding = 3;
-  const left = Math.max(0, cx) + padding + reservedW;
-  const available = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
-  if (available <= 0) return;
   // The marker is text in the cell font like any value (symbol-paint.ts).
   const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
   if (painted.font !== font) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
   const hashWidth = ctx.measureText(painted.text).width;
-  // The marks the visible width holds as Canvas paints them, to one pixel
-  // from the right edge when they were counted: at most the count of the
-  // width test, and one narrowed mark where that test holds one and the
-  // painted width none.
-  const room = count === undefined ? available : available + padding - 1;
-  const marks = hashWidth > 0 ? Math.max(1, Math.min(count ?? Infinity, Math.floor(room / hashWidth))) : 1;
-  if (count !== undefined) condenseToCell(ctx, marks * hashWidth, room, left);
+  let left = Math.max(0, cx) + padding;
+  let marks: number;
+  const visible = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
+  if (count !== undefined && cx >= 0 && cx + cellW <= ctx.canvas.width && cellW > reservedW) {
+    // The whole cell is on the canvas: the counted marks, from the inset the
+    // cell has room for to one pixel from its right edge.
+    const inset = Math.min(padding, (cellW - reservedW) / 4);
+    left = cx + reservedW + inset;
+    marks = count;
+    condenseToCell(ctx, marks * hashWidth, cellW - reservedW - inset - Math.min(1, inset), left);
+  } else {
+    if (visible <= 0) return;
+    marks = hashWidth > 0 ? Math.min(count ?? Infinity, Math.max(1, Math.floor(visible / hashWidth))) : 1;
+  }
   ctx.textAlign = 'left';
   const { baseline, textY } = singleLineVerticalAnchor({
     alignH: 'left', alignV, cx, cy, cellW, cellH,
