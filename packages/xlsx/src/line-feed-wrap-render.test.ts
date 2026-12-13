@@ -95,8 +95,13 @@ describe('a line feed without Wrap Text', () => {
     const { drawn } = paint({ value: { type: 'text', text: 'top\nbottom', runs: [{ text: 'top\n', font: bold }, { text: 'bottom' }] } });
     expect(texts(drawn)).toEqual(['top', 'bottom']);
     expect(drawn[1].y).toBe(drawn[0].y);
-    // "bottom" starts where "top" ends.
-    expect(drawn[1].x - drawn[0].x).toBe(3 * 7);
+    // The horizontal position of "bottom" is not asserted: Excel for Windows
+    // left a gap of about 0.58 em after the line feed of a bold run (one
+    // measured sample, close to the advance of the font's .notdef glyph),
+    // while a plain text and a number format leave none. This renderer gives
+    // the line feed no width; the gap is a known difference until measured
+    // per font.
+    expect(drawn[1].x).toBeGreaterThan(drawn[0].x);
   });
 
   it.each([{}, { rowHeight: 45 }])('paints a number whose format has one on one line (%o)', (layout) => {
