@@ -1,0 +1,212 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { TableLayout } from './layout/types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
+
+// WORD_OVER_BAND_EXACT_ROW: a row of exact height (§17.4.80) that the band
+// does not hold is one unit, never cut between its lines. Each case below is
+// the synthetic shape of a Windows Word PDF control of #2505: a 200x140pt
+// page with 20pt margins, a 100pt body band of exact 10pt lines.
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+const BAND_PT = 100;
+const NOTE_REF = '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>';
+const para = (text: string, reference = false) =>
+  `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r>${reference ? NOTE_REF : ''}</w:p>`;
+const lines = (prefix: string, count: number, referenceOnFirst = false) => Array.from({ length: count }, (_, i) => (
+  para(`${prefix}${String(i + 1).padStart(2, '0')}`, referenceOnFirst && i === 0))).join('');
+const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
+const HEADER = '<w:tblHeader/>';
+const cell = (content: string, tcPr = '', width = 3200) =>
+  `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${tcPr}</w:tcPr>${content}</w:tc>`;
+const row = (content: string, trPr = '') => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${cell(content)}</w:tr>`;
+const table = (rows: string, columns = [3200]) => `<w:tbl><w:tblPr><w:tblW w:w="${columns.reduce((a, b) => a + b, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid>${columns.map((width) => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid>${rows}</w:tbl>`;
+/** A row holding a nested table of `rows`, then the end-of-cell paragraph. */
+const nestedRow = (rows: string, trPr = '') => row(`${table(rows)}<w:p/>`, trPr);
+
+type Options = Readonly<{ mode?: 15; footnote?: boolean; plain?: boolean }>;
+function layout(body: string, { mode, footnote = false, plain = false }: Options = {}) {
+  const separator = (role: string, id: number) =>
+    `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:footnote>`;
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      ${mode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
+    </Relationships>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
+      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+    </w:sectPr></w:body></w:document>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
+      <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
+      <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
+    </w:docDefaults></w:styles>`],
+    ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}<w:footnote w:id="1">${para('NOTE')}</w:footnote></w:footnotes>`] as [string, string]] : []),
+    ...(mode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+    </w:compat></w:settings>`] as [string, string]] : []),
+  ]);
+  const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+  const document = plain ? { ...parsed, settings: { ...parsed.settings, __plainTableRowPagination: true } } : parsed;
+  const measureContext = {
+    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+    measureText(this: { font: string }, text: string) {
+      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+      return {
+        width: [...text].length * em / 2,
+        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+      };
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
+  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+}
+
+type Pages = ReturnType<typeof layout>;
+/** The texts laid out on each page, in order (painted or past a clip). */
+const textsOf = (pages: Pages) => pages.map((page) => {
+  const texts: string[] = [];
+  JSON.stringify(page.layers.body, (_key, value) => {
+    if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
+    return value;
+  });
+  return texts.join(',');
+});
+const tableOf = (page: Pages[number]) => page.layers.body.find((node): node is TableLayout => node.kind === 'table');
+/** The clips of the page's body tables, nested ones included, as [top,
+ * height], but for `tracksPt`: the clips of exact rows' own tracks. */
+const clipsOf = (page: Pages[number], ...tracksPt: number[]) => {
+  const clips: [number, number][] = [];
+  JSON.stringify(page.layers.body, (key, value) => {
+    if (key === 'clipBounds' && value && !tracksPt.includes(value.heightPt)) clips.push([value.yPt, value.heightPt]);
+    return value;
+  });
+  return clips;
+};
+const range = (prefix: string, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${prefix}${String(from + i).padStart(2, '0')}`).join(',');
+const MODES = [['without compatibilityMode', undefined], ['mode 15', 15 as const]] as const;
+
+describe('an exact row the band does not hold', () => {
+  it.each(MODES)('moves whole to a fresh band that holds it (%s)', (_name, mode) => {
+    // An exact 20pt row of two lines with 10pt left on the page.
+    const pages = layout(`${lines('P', 9)}${table(row(lines('L', 2), exact(20)) + row(para('R2')))}${para('AFTER')}`, { mode });
+    expect(textsOf(pages)).toEqual([range('P', 1, 9), `${range('L', 1, 2)},R2,AFTER`]);
+  });
+
+  it.each([
+    ...MODES.map(([name, mode]) => [name, mode, ''] as const),
+    ...MODES.map(([name, mode]) => [`${name}, cantSplit`, mode, '<w:cantSplit/>'] as const),
+  ])('is placed once, the next row on the next page (%s)', (_name, mode, cantSplit) => {
+    // Exact 120pt and 250pt rows of twelve and twenty-five lines.
+    for (const [heightPt, count] of [[120, 12], [250, 25]] as const) {
+      const pages = layout(`${table(row(lines('L', count), cantSplit + exact(heightPt)) + row(para('R2')))}${para('AFTER')}`, { mode });
+      expect(textsOf(pages)).toEqual([range('L', 1, count), 'R2,AFTER']);
+      const placed = tableOf(pages[0]!)!;
+      // It charges the band; mode 15 paints it past the band, an omitted
+      // mode clips it at the band end.
+      expect(placed.flowBounds.heightPt).toBe(BAND_PT);
+      expect(placed.clipBounds?.heightPt).toBe(mode ? undefined : BAND_PT);
+    }
+  });
+
+  it.each(MODES)('moves to a fresh band from below other content (%s)', (_name, mode) => {
+    const pages = layout(`${lines('P', 3)}${table(row(lines('L', 12), exact(120)) + row(para('R2')))}${para('AFTER')}`, { mode });
+    expect(textsOf(pages)).toEqual([range('P', 1, 3), range('L', 1, 12), 'R2,AFTER']);
+    expect(tableOf(pages[1]!)!.clipBounds?.heightPt).toBe(mode ? undefined : BAND_PT);
+  });
+
+  it.each([[120, 12], [250, 25]] as const)('below a repeated header row: %ipt (both modes)', (heightPt, count) => {
+    // A 20pt header row and a row of two lines on page 1; the exact row does
+    // not fit the 80pt below the header row on page 2. Mode 15 leaves the
+    // header row out of that page; an omitted mode keeps it and paints the
+    // row unclipped below it. The header row returns on page 3.
+    const body = `${table(row(para('H'), HEADER + exact(20)) + row(lines('A', 2)) + row(lines('L', count), exact(heightPt)) + row(para('R3')))}${para('AFTER')}`;
+    const mode15 = layout(body, { mode: 15 });
+    expect(textsOf(mode15)).toEqual([`H,${range('A', 1, 2)}`, range('L', 1, count), 'H,R3,AFTER']);
+    expect(tableOf(mode15[1]!)!.clipBounds).toBeUndefined();
+    const before = layout(body);
+    expect(textsOf(before)).toEqual([`H,${range('A', 1, 2)}`, `H,${range('L', 1, count)}`, 'H,R3,AFTER']);
+    expect(tableOf(before[1]!)!.clipBounds).toBeUndefined();
+  });
+});
+
+describe('a nested exact row the band does not hold', () => {
+  it.each(MODES)('is a unit of the row that holds it (%s)', (_name, mode) => {
+    // A nested exact 120pt row, then a nested row and an outer row.
+    const pages = layout(`${table(nestedRow(row(lines('N', 12), exact(120)) + row(para('N2'))) + row(para('R2')))}${para('AFTER')}`, { mode });
+    expect(textsOf(pages)).toEqual([range('N', 1, 12), 'N2,R2,AFTER']);
+    // Mode 15 paints it unclipped; an omitted mode clips it at the band end.
+    expect(clipsOf(pages[0]!, 120)).toEqual(mode ? [] : [[0, BAND_PT]]);
+  });
+
+  it('below an outer repeated header row', () => {
+    // A 20pt outer header row and an outer row of eight lines fill page 1;
+    // the next outer row holds a nested exact 90pt row of nine lines and a
+    // nested row, which the 80pt below the header row does not hold.
+    const body = `${table(row(para('OH'), HEADER + exact(20)) + row(lines('A', 8))
+      + nestedRow(row(lines('N', 9), exact(90)) + row(para('N2'))) + row(para('R3')))}${para('AFTER')}`;
+    // Mode 15: page 2 without the header row, the nested row whole with the
+    // nested row after it; the header row returns on page 3.
+    const mode15 = layout(body, { mode: 15 });
+    expect(textsOf(mode15)).toEqual([`OH,${range('A', 1, 8)}`, `${range('N', 1, 9)},N2`, 'OH,R3,AFTER']);
+    expect(clipsOf(mode15[1]!, 90, 20)).toEqual([]);
+    // An omitted mode: the header row kept, the nested row clipped at the
+    // band end (80pt in its cell), the nested row after it on page 3.
+    const before = layout(body);
+    expect(textsOf(before)).toEqual([`OH,${range('A', 1, 8)}`, `OH,${range('N', 1, 9)}`, 'OH,N2,R3,AFTER']);
+    expect(clipsOf(before[1]!, 90, 20)).toEqual([[0, 80]]);
+  });
+
+  it('without compatibilityMode: keeps a footnote of its first line on its page', () => {
+    // The row is clipped once and its note stays on page 1; the clip is at
+    // the band its note leaves (see WORD_OVER_BAND_EXACT_ROW).
+    const body = `${table(nestedRow(row(lines('N', 12, true), exact(120)) + row(para('N2'))) + row(para('R2')))}${para('AFTER')}`;
+    const pages = layout(body, { footnote: true });
+    expect(textsOf(pages)).toEqual([range('N', 1, 12).replace('N01', 'N01,1'), 'N2,R2,AFTER']);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+    const [[topPt, heightPt]] = clipsOf(pages[0]!, 120) as [[number, number]];
+    expect(topPt + heightPt).toBeLessThan(BAND_PT);
+  });
+});
+
+describe('rows kept on the earlier path', () => {
+  it.each(MODES)('a row that opens a vertical merge continues in the merge (%s)', (_name, mode) => {
+    // An exact 120pt row whose left cell opens a merge of thirteen lines,
+    // the right cell RA; the next row continues the merge beside RB.
+    const merged = (content: string, value: string) => cell(content, `<w:vMerge w:val="${value}"/>`, 1600);
+    const rows = `<w:tr><w:trPr>${exact(120)}</w:trPr>${merged(lines('L', 13), 'restart')}${cell(para('RA'), '', 1600)}</w:tr>`
+      + `<w:tr>${merged('<w:p/>', 'continue')}${cell(para('RB'), '', 1600)}</w:tr>`
+      + `<w:tr>${cell(para('R3L'), '', 1600)}${cell(para('R3R'), '', 1600)}</w:tr>`;
+    const pages = layout(`${table(rows, [1600, 1600])}${para('AFTER')}`, { mode });
+    expect(textsOf(pages)).toEqual([`${range('L', 1, 10)},RA`, `${range('L', 11, 13)},RB,R3L,R3R,AFTER`]);
+  });
+
+  it('mode 15: a row that refers to a footnote is continued as before', () => {
+    // The row is cut at the band its note leaves and continues on page 2.
+    const body = `${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`;
+    const pages = layout(body, { mode: 15, footnote: true });
+    expect(textsOf(pages)).toEqual([range('L', 1, 8).replace('L01', 'L01,1'), `${range('L', 9, 12)},R2,AFTER`]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+  });
+
+  it('the producer setting that states no Word rules continues the row as before', () => {
+    const body = `${table(row(lines('L', 12), exact(120)) + row(para('R2')))}${para('AFTER')}`;
+    const pages = layout(body, { mode: 15, plain: true });
+    expect(textsOf(pages)).toEqual([range('L', 1, 10), `${range('L', 11, 12)},R2,AFTER`]);
+  });
+});

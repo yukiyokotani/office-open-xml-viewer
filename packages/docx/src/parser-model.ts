@@ -343,8 +343,8 @@ export interface ProducerDocumentSettings {
   readonly __libreOfficeNoExternalLeading?: boolean;
   /** A cantSplit row no band holds keeps the band-end clip, and header rows
    *  repeat wherever they fit, those of nested tables included, without
-   *  word-over-page-cant-split-clip, word-repeated-header-row-admission and
-   *  word-nested-table-header-rows-once. */
+   *  word-over-page-cant-split-clip, word-repeated-header-row-admission,
+   *  word-nested-table-header-rows-once and word-over-band-exact-row. */
   readonly __plainTableRowPagination?: boolean;
 }
 

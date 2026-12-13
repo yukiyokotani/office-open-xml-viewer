@@ -1202,13 +1202,14 @@ describe('headers and footers taller than the body area before compatibility mod
   const bothModes = [undefined, { compatibilityMode: 15 }] as const;
   const tall = (heightPt: number, content: object) => ({ ...row(''), cells: [content], rowHeight: heightPt, rowHeightRule: 'exact' });
 
-  // A 250pt exact row holding a 110pt line: clipped at the band end, its
-  // 150pt overflow one hidden page, the next row on page 3.
-  it('keeps the hidden overflow of a clipped exact row on an ordinary page', () => {
+  // word-over-band-exact-row: a 250pt exact row holding a 110pt line is
+  // one unit: placed once, its overflow on no page, the next row on page 2.
+  // Before mode 15 it is clipped at the band end; mode 15 paints it whole.
+  it('places an over-band exact row once on an ordinary page', () => {
     for (const settings of bothModes) {
       const pages = ordinaryPages([tall(250, { ...cell(''), content: [{ ...paragraph(''), runs: [textRun('X', 110)] }] }), row('r2')], settings);
-      expect(bodyTops(pages)).toEqual([[['X', 20]], [], [['r2', 20], ['p', 30]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      expect(bodyTops(pages)).toEqual([[['X', 20]], [['r2', 20], ['p', 30]]]);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBe(settings ? undefined : 100);
     }
   });
 
@@ -1226,17 +1227,18 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
-  // #2495, ordinary pages in every mode. An exact row holding one 10pt line
-  // whose track exceeds the 100pt band that every page offers is clipped at
-  // the band end like a cell unit taller than the band (above), but charges
-  // only the band: its overflow takes no further page, as at a story-narrowed
-  // page start, so the next row starts page 2 whatever the track (kept whole,
-  // admission could never place it).
-  it.each([110, 250])('clips a %spt exact row of one line at the band and charges only the band', (heightPt) => {
+  // #2495, ordinary pages in every mode, now word-over-band-exact-row: an
+  // exact row holding one 10pt line whose track exceeds the 100pt band that
+  // every page offers charges only the band: its overflow takes no further
+  // page, so the next row starts page 2 whatever the track (kept whole,
+  // admission could never place it). Clipped at the band end before mode 15.
+  it.each([110, 250])('places a %spt exact row of one line once and charges only the band', (heightPt) => {
     for (const settings of bothModes) {
       const pages = ordinaryPages([tall(heightPt, cell('x')), row('r2')], settings);
       expect(bodyTops(pages)).toEqual([[['x', 20]], [['r2', 20], ['p', 30]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      const placed = pages[0]!.layers.body[0]!;
+      expect(placed.clipBounds?.heightPt).toBe(settings ? undefined : 100);
+      expect(placed.flowBounds.heightPt).toBeCloseTo(100);
     }
   });
 
@@ -1272,25 +1274,27 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
   });
 
-  // The band shows the top of the clipped track, so a centred or bottom
-  // vAlign (§17.4.83) cell is laid out from its top there, as a recovered
-  // unit is: aligned against the 110pt track, its line would lie past the
-  // clip and never be painted.
-  it.each(['center', 'bottom'])('lays out a %s-aligned cell of a clipped exact row from its top', (vAlign) => {
+  // Before mode 15 the band shows the top of the clipped track, so a centred
+  // or bottom vAlign (§17.4.83) cell is laid out from its top there, as a
+  // recovered unit is: aligned against the 110pt track, its line would lie
+  // past the clip and never be painted. Mode 15 paints the row whole, and
+  // the cell keeps its alignment in the 110pt track.
+  it.each([['center', 70], ['bottom', 120]] as const)('lays out a %s-aligned cell of a clipped exact row from its top', (vAlign, alignedTopPt) => {
     for (const settings of bothModes) {
       const pages = ordinaryPages([tall(110, { ...cell('x'), vAlign }), row('r2')], settings);
       const placed = pages[0]!.layers.body[0]!;
-      expect(placed.kind === 'table' && placed.rows[0]!.cells[0]!.contentBounds.yPt).toBeCloseTo(20);
-      const line = placed.kind === 'table' ? placed.rows[0]!.cells[0]!.blocks[0]! : undefined;
-      expect(line?.offsetPt).toBeCloseTo(0);
-      expect(bodyTops(pages)).toEqual([[['x', 20]], [['r2', 20], ['p', 30]]]);
+      const placedCell = placed.kind === 'table' ? placed.rows[0]!.cells[0]! : undefined;
+      const line = placedCell?.blocks[0];
+      expect(placedCell!.flowBounds.yPt + line!.offsetPt).toBeCloseTo(settings ? alignedTopPt : 20);
+      expect(bodyTops(pages).slice(1)).toEqual([[['r2', 20], ['p', 30]]]);
     }
   });
 
   // A repeated header row whose authored height exceeds the margin band no
-  // page can repeat: it is placed once as the first row (clipped at the band
-  // end), and the rows after it are paginated without it. Before #2495 every
-  // page asked for a fresh one.
+  // page can repeat: it is placed once as the first row (an exact one
+  // clipped at the band end before mode 15 and painted whole in mode 15,
+  // word-over-band-exact-row; an atLeast one clipped), and the rows after it
+  // are paginated without it. Before #2495 every page asked for a fresh one.
   it.each([
     ['exact', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'exact' }],
     ['atLeast', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'atLeast' }],
@@ -1298,18 +1302,21 @@ describe('headers and footers taller than the body area before compatibility mod
     for (const settings of bothModes) {
       const pages = ordinaryPages([header, row('a'), row('b')], settings);
       expect(bodyTops(pages).slice(1)).toEqual([[['a', 20], ['b', 30], ['p', 40]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBe(_rule === 'exact' && settings ? undefined : 100);
     }
   });
 
   // A 190pt exact row of one 110pt line with a footnote reserving 16pt:
-  // clipped at the 100pt band, its 90pt overflow within the next page, where
-  // the next row starts.
+  // clipped, its overflow on no page, the next row on page 2. In mode 15
+  // (a footnoted row, outside word-over-band-exact-row) the over-band line
+  // is a recovered unit clipped at the 100pt band; before mode 15 the row
+  // is selected by word-over-band-exact-row and, beside its note, clipped
+  // at the 84pt band its note leaves (library-over-page-table-cell-unit-clip).
   it('keeps the overflow accounting of a clipped footnoted exact row on an ordinary page', () => {
     for (const settings of bothModes) {
       const pages = ordinaryPages([tall(190, footnoted(110)), row('r2')], settings);
       expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(settings ? 100 : 84);
       expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
     }
   });
@@ -1402,13 +1409,19 @@ describe('headers and footers taller than the body area before compatibility mod
     ['a nested table with an auto header row taller than every band', () => ({
       body: [nested([autoHeader(), ...sourceRows(15)]), paragraph('p')],
     }), twelveThenRows],
-    ['an owner-segmented table with a header row between the two bands', () => ({
-      ...threeLineHeader, body: [ownerSegmented(), paragraph('p')],
-    }), ['hd,fr,x', rowsFrom(0, 7), `${rowsFrom(8, 14)},p`]],
   ] as const)('ends the pagination of %s', (_name, over, expected) => {
     for (const settings of bothModes) {
       expect(pageTexts(narrowPages({ ...noStories, section, ...over() }, settings))).toEqual(expected);
     }
+  });
+  // In mode 15 the 95pt exact header row past the 80pt band is one fragment
+  // painted whole (word-over-band-exact-row), and the row with the frame
+  // starts page 2; before mode 15 the story-narrowed page start places the
+  // first row segment beside it, as before.
+  it('ends the pagination of an owner-segmented table with a header row between the two bands', () => {
+    const over = { ...noStories, section, ...threeLineHeader, body: [ownerSegmented(), paragraph('p')] };
+    expect(pageTexts(narrowPages(over))).toEqual(['hd,fr,x', rowsFrom(0, 7), `${rowsFrom(8, 14)},p`]);
+    expect(pageTexts(narrowPages(over, { compatibilityMode: 15 }))).toEqual(['hd', `fr,x,${rowsFrom(0, 7)}`, `${rowsFrom(8, 14)},p`]);
   });
 
   // word-over-page-cant-split-clip: before mode 15 the cantSplit header row
@@ -1550,9 +1563,12 @@ describe('headers and footers taller than the body area before compatibility mod
   });
 
   // Header rows stay where leaving them out would not help: a floating
-  // table admits a 105pt exact row intact below its 15pt header row, and a
-  // 25pt exact cantSplit row clips its second cell's text (30pt top margin)
-  // with or without the 80pt header row above it.
+  // table admits a 105pt exact row intact below its 15pt header row. A 25pt
+  // exact cantSplit row (its second cell's text hidden by its own clip, a
+  // 30pt top margin) does not fit the 20pt below the 80pt header row: it is
+  // one unit (word-over-band-exact-row), placed below the header rows
+  // before mode 15 and, in mode 15, on a page without them
+  // (word-repeated-header-row-admission, as for a cantSplit row above).
   it('repeats the header row of a floating table above an over-band exact row', () => {
     const header = { ...row('', false, true), cells: [{ ...cell('Label'), widthPt: 40 }, { ...cell('Value'), widthPt: 40 }] };
     const body = [header, ...sourceRows(8).map((source) => ({ ...source, cells: [{ ...source.cells[0]!, colSpan: 2 }] })),
@@ -1562,7 +1578,7 @@ describe('headers and footers taller than the body area before compatibility mod
       expect(paintedTexts(pages)[1]!.startsWith('Label,Value')).toBe(true);
     }
   });
-  it('repeats the header row above an exact cell whose own clip hides its text either way', () => {
+  it('places an exact cell whose own clip hides its text below the header row before mode 15 only', () => {
     const header = {
       ...row('', false, true), rowHeight: 80, rowHeightRule: 'exact',
       cells: [{ ...cell('Code'), widthPt: 40 }, { ...cell('Qty'), widthPt: 40 }],
@@ -1571,10 +1587,10 @@ describe('headers and footers taller than the body area before compatibility mod
       ...row('', true), rowHeight: 25, rowHeightRule: 'exact',
       cells: [{ ...cell('V'), widthPt: 40 }, { ...cell('hidden'), marginTop: 30, widthPt: 40 }],
     };
-    for (const settings of bothModes) {
-      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, settings);
-      expect(paintedTexts(pages)[1]!.startsWith('Code,Qty,V')).toBe(true);
-    }
+    const before = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] });
+    expect(paintedTexts(before)[1]!.startsWith('Code,Qty,V')).toBe(true);
+    const mode15Pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(mode15Pages)[1]!.startsWith('V')).toBe(true);
   });
 
   // A nested table whose own 95pt header row and 6pt top margin leave the
