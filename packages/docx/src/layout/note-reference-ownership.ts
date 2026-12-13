@@ -366,9 +366,31 @@ function noteIdsInRetainedSlice(
   return Object.freeze([...new Set(ids)]);
 }
 
+/** Whether `slice` refers to a footnote at any depth. Stops at the first
+ * reference; a table's answer is kept, so asking again for a table, or for
+ * one that holds it, visits none of its paragraphs again. */
+export function refersToFootnote(slice: ParagraphLayout | TableLayout): boolean {
+  if (slice.kind === 'paragraph') return linesReferToFootnote(slice.lines);
+  const known = tablesReferringToFootnotes.get(slice);
+  if (known !== undefined) return known;
+  const result = slice.rows.some((row) => row.cells.some((cell) => cell.blocks.some((block) => (
+    block.layout.kind === 'paragraph' || block.layout.kind === 'table' ? refersToFootnote(block.layout) : false
+  ))));
+  tablesReferringToFootnotes.set(slice, result);
+  return result;
+}
+const tablesReferringToFootnotes = new WeakMap<TableLayout, boolean>();
+
+function linesReferToFootnote(lines: readonly LineLayout[]): boolean {
+  return lines.some((line) => line.placements.some((placement) => (
+    (placement.kind === 'text' || placement.kind === 'anchor-host') && placement.noteReference?.kind === 'footnote'
+  )));
+}
+
 /** Whether a footnote reference mark in `table` is not wholly painted: its
- * glyph box reaches past the end of a clip around it (the table's own or an
- * enclosing one). Each paragraph is visited once. */
+ * box reaches past the end of a clip around it (the table's own or an
+ * enclosing one; the clips this is asked about end at or above the page
+ * edge, WORD_OVER_BAND_EXACT_ROW `clip`). Each paragraph is visited once. */
 export function footnoteReferencePastClip(table: TableLayout): boolean {
   return referencePastClip(table, 0, Number.POSITIVE_INFINITY);
 }
@@ -390,8 +412,10 @@ function referencePastClip(table: TableLayout, dyPt: number, clipEndPt: number):
   })));
 }
 
-/** The bottom of a reference mark's glyph box in its paragraph: the font
- * box (TextPlacement.highlightBounds), else the placement's box. */
+/** The bottom of a reference mark's box in its paragraph. The mark's own
+ * glyph ink is not compared: the whole font box (TextPlacement
+ * highlightBounds, else the placement's box) is, so a mark any part of whose
+ * font box the clip cuts counts as not wholly painted. */
 function markBottomPt(
   placement: Extract<LineLayout['placements'][number], { kind: 'text' | 'anchor-host' }>,
 ): number {

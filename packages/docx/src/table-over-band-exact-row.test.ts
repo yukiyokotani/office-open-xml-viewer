@@ -48,8 +48,10 @@ const stubMeasure = {
   },
 } as unknown as CanvasRenderingContext2D;
 
-type Options = Readonly<{ mode?: 15; footnote?: boolean; plain?: boolean; pageHeight?: number }>;
-function layout(body: string, { mode, footnote = false, plain = false, pageHeight = 2800 }: Options = {}) {
+type Options = Readonly<{ mode?: 15; footnote?: boolean; plain?: boolean; pageHeight?: number; bottomMargin?: number }>;
+function layout(body: string, {
+  mode, footnote = false, plain = false, pageHeight = 2800, bottomMargin = 400,
+}: Options = {}) {
   const separator = (role: string, id: number) =>
     `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:footnote>`;
   const bytes = storedZip([
@@ -61,7 +63,7 @@ function layout(body: string, { mode, footnote = false, plain = false, pageHeigh
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       <w:pgSz w:w="4000" w:h="${pageHeight}"/>
-      <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+      <w:pgMar w:top="400" w:right="400" w:bottom="${bottomMargin}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
@@ -246,6 +248,22 @@ describe('rows kept on the earlier path', () => {
     const pages = layout(`${table(row(referenced, exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true, pageHeight: 2820 });
     expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
     expect(textsOf(pages)[1]).toMatch(/^L11,1,L12,R2,AFTER/);
+  });
+
+  it('without compatibilityMode: a row below a header row that refers to a footnote is continued as before', () => {
+    // A 160pt page with a 100pt band and a 20pt header row: painted from its
+    // top for one band, the exact 140pt row would show lines 1-10 to 140pt
+    // and cut the mark on line 11 at 141pt. A row below header rows that
+    // refers to a footnote keeps the earlier path: its reference is painted
+    // on the page of its note.
+    const referenced = Array.from({ length: 14 }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === 10)).join('');
+    const body = `${table(row(para('H'), HEADER + exact(20)) + row(lines('A', 2)) + row(referenced, exact(140)) + row(para('R3')))}${para('AFTER')}`;
+    const pages = layout(body, { footnote: true, pageHeight: 3200, bottomMargin: 800 });
+    expect(textsOf(pages)).toEqual([
+      `H,${range('A', 1, 2)}`, `H,${range('L', 1, 8)}`, `H,L09,L10,L11,1,L12,L13,L14`, 'H,R3,AFTER',
+    ]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 0, 1, 0]);
+    expect(tableOf(pages[2]!)!.clipBounds).toBeUndefined();
   });
 
   it.each(MODES)('a row that opens a vertical merge continues in the merge (%s)', (_name, mode) => {

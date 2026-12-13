@@ -34,7 +34,9 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
-import { footnoteIdsInRetainedSlice, footnoteReferencePastClip } from './note-reference-ownership.js';
+import {
+  footnoteIdsInRetainedSlice, footnoteReferencePastClip, refersToFootnote,
+} from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
   wordOverBandExactRow,
@@ -3474,8 +3476,8 @@ function rowRefersToFootnote(source: RetainedTableAcquisition, row: TableRowLayo
   if (known !== undefined) return known;
   const result = row.cells.some((cell) => cell.blocks.some((block) => {
     const nested = source.nestedById[block.layout.id];
-    if (nested) return footnoteIdsInRetainedSlice(nested.layout).length > 0;
-    return block.layout.kind === 'paragraph' && footnoteIdsInRetainedSlice(block.layout).length > 0;
+    if (nested) return refersToFootnote(nested.layout);
+    return block.layout.kind === 'paragraph' && refersToFootnote(block.layout);
   }));
   rowsReferringToFootnotes.set(row, result);
   return result;
@@ -3909,7 +3911,8 @@ function takeTableFragmentPass(
     // does not show continues in the following rows of the merge; where it
     // continues for a row taller than the page is unmeasured), in mode 15 a
     // row that refers to a footnote (its note placement is not modeled by
-    // note admission), every table context that does not pass the policy,
+    // note admission) and before it such a row below repeated header rows
+    // (painted past the band beside its notes, unmeasured), every table context that does not pass the policy,
     // and repeated header rows that leave the row no room at all
     // (unmeasured, as for cantSplit).
     if (canTakeWhole && row.heightRule === 'exact' && context.overBandExactRow !== undefined
