@@ -34,7 +34,7 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
-import { footnoteIdsInRetainedLines, footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
+import { footnoteIdsInRetainedSlice, footnoteReferencePastClip } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
   wordOverBandExactRow,
@@ -277,6 +277,8 @@ export interface TableFragmentContext {
    * (WORD_OVER_BAND_EXACT_ROW, wordOverBandExactRow). Absent (every other
    * table context, unmeasured): the row is selected as before. */
   readonly overBandExactRow?: 'unclipped' | 'band-clip';
+  /** The context of a table nested in a cell (nestedTableFragmentContext). */
+  readonly nestedFragment?: true;
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
   /** Recovery-only debit before immutable source scans, including cache misses.
@@ -522,6 +524,11 @@ interface SelectedRow {
    * any depth (WORD_OVER_BAND_EXACT_ROW, `clip`;
    * {@link TableFragmentResult.exactRowBandClip}). */
   readonly exactBandClip?: true;
+  /** A row of exact height placed whole past the band below repeated header
+   * rows (WORD_OVER_BAND_EXACT_ROW, `clip-from-row-top`): the fragment is
+   * painted to this extent from its top, the header rows and one fresh band
+   * of the row. */
+  readonly exactClipPt?: number;
   /** The row's own box (cell margins, spacing, rules) exceeds a band no fresh
    * page enlarges ({@link partialRow}). Every fragment of the row repeats
    * that box, so what {@link materializeFragment} clips of it takes no
@@ -725,6 +732,7 @@ function nestedTableFragmentContext(
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
     ...inherited,
+    nestedFragment: true as const,
     ...(context.clipsNestedOverBandTrack ? { clipsOverBandTrack: true as const } : {}),
     ...(inherited.overBandCantSplitRow === 'whole' && !parentRowCanBeWhole
       ? { overBandCantSplitRow: undefined } : {}),
@@ -2840,6 +2848,13 @@ function materializeFragment(
   // band does below.
   const pastBandHeightPt = !emptyBand && !clipAtPageEnd && paintsPastBand
     ? Math.min(laidOut.advancePt, Math.max(0, context.availableHeightPt)) : undefined;
+  // A row of exact height below repeated header rows is painted past the
+  // band from its top for one fresh band (SelectedRow.exactClipPt,
+  // WORD_OVER_BAND_EXACT_ROW `clip-from-row-top`).
+  const exactClipPt = pastBandHeightPt === undefined ? undefined
+    : selected.find((row) => row.exactClipPt !== undefined)?.exactClipPt;
+  const exactClipBounds = exactClipPt !== undefined && laidOut.advancePt > exactClipPt + EPSILON_PT
+    ? Object.freeze({ ...laidOut.flowBounds, heightPt: exactClipPt }) : undefined;
   const flowBounds = clipAtPageEnd
     ? { ...laidOut.flowBounds, heightPt: clippedHeightPt }
     : laidOut.flowBounds;
@@ -2894,6 +2909,11 @@ function materializeFragment(
       // rows and paragraphs after the row start on the next page however
       // far the row runs past the band (word-over-page-cant-split-clip).
       unpaintedOverflowPt: Math.max(0, Math.min(laidOut.advancePt - pastBandHeightPt, context.freshPageHeightPt)),
+    } : {}),
+    ...(exactClipBounds ? {
+      inkBounds: exactClipBounds,
+      clipBounds: exactClipBounds,
+      borderClipBounds: pageEndClipBounds(laidOut.inkBounds, exactClipBounds),
     } : {}),
     ...(clipAtPageEnd ? {
       unpaintedOverflowPt: chargesHiddenOverflow ? Math.max(0, laidOut.advancePt - clippedHeightPt) : 0,
@@ -3103,32 +3123,16 @@ function takeTableFragmentOnPage(
   const result = takeTableFragmentOnPageWith(source, cursor, context);
   // WORD_OVER_BAND_EXACT_ROW, `clip`: the band-end clip beside the notes of
   // the row (TableFragmentResult.exactRowBandClip) is measured for a
-  // reference the clip shows. A reference the clip hides would leave its
-  // note on the page without its mark; that case is unmeasured, and the
-  // fragment is taken again without the rule, as before it. Walked only for
-  // such a fragment.
-  return result.exactRowBandClip === true && result.fragment !== null
-    && footnoteReferencePastClip(result.fragment, 0, Number.POSITIVE_INFINITY)
+  // reference the clip shows. A reference mark the clip hides, wholly or in
+  // part, would leave its note on the page without its mark; that case is
+  // unmeasured, and the fragment is taken again without the rule, as before
+  // it. Checked once, on the outermost fragment (a nested table's clip ends
+  // inside the one around it), and only for a fragment whose clipped exact
+  // row refers to a footnote (SelectedRow.exactBandClip).
+  return context.nestedFragment !== true && result.exactRowBandClip === true && result.fragment !== null
+    && footnoteReferencePastClip(result.fragment)
     ? takeTableFragmentOnPageWith(source, cursor, Object.freeze({ ...context, overBandExactRow: undefined }))
     : result;
-}
-
-/** Whether a line that holds a footnote reference starts at or past the end
- * of a clip around it (the table's own or an enclosing one), where it is not
- * painted. `dyPt` places the table's coordinates in the outermost
- * fragment's. */
-function footnoteReferencePastClip(table: TableLayout, dyPt: number, clipEndPt: number): boolean {
-  const endPt = table.clipBounds === undefined
-    ? clipEndPt : Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
-  return table.rows.some((placedRow) => placedRow.cells.some((cell) => cell.blocks.some((block) => {
-    const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
-    const layout = block.layout;
-    if (layout.kind === 'table') return footnoteReferencePastClip(layout, blockDyPt, endPt);
-    if (layout.kind !== 'paragraph') return false;
-    const lineDyPt = blockDyPt - layout.flowBounds.yPt;
-    return layout.lines.some((line) => lineDyPt + line.bounds.yPt + EPSILON_PT >= endPt
-      && footnoteIdsInRetainedLines([line]).length > 0);
-  })));
 }
 
 function takeTableFragmentOnPageWith(
@@ -3937,13 +3941,22 @@ function takeTableFragmentPass(
               wholeSource: false,
               exactPastBand: true as const,
             }
+          // Below repeated header rows: painted past the band from the row's
+          // top for the height of a fresh band, the header rows above it.
+          : exactRow === 'clip-from-row-top'
+          ? {
+              ...selectedWholeRow(topAligned, 'source', 0, false, preparedRow.resolved),
+              wholeSource: false,
+              exactPastBand: true as const,
+              exactClipPt: context.availableHeightPt - availablePt + context.freshPageHeightPt,
+            }
           // The clip is of the authored track: the overflow takes no
           // further page (materializeFragment chargesHiddenOverflow).
           : {
               ...selectedWholeRow(topAligned, 'source', 0, true, preparedRow.resolved),
               wholeSource: false,
               clipsAuthoredTrack: true as const,
-              exactBandClip: true as const,
+              ...(rowRefersToFootnote(source, row) ? { exactBandClip: true as const } : {}),
             });
         floatRegistry = preparedRow.registry;
         floatParagraphId = preparedRow.nextParagraphId;

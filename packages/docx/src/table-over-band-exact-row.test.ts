@@ -36,8 +36,20 @@ const table = (rows: string, columns = [3200]) => `<w:tbl><w:tblPr><w:tblW w:w="
 /** A row holding a nested table of `rows`, then the end-of-cell paragraph. */
 const nestedRow = (rows: string, trPr = '') => row(`${table(rows)}<w:p/>`, trPr);
 
-type Options = Readonly<{ mode?: 15; footnote?: boolean; plain?: boolean }>;
-function layout(body: string, { mode, footnote = false, plain = false }: Options = {}) {
+const stubMeasure = {
+  font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+  measureText(this: { font: string }, text: string) {
+    const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+    return {
+      width: [...text].length * em / 2,
+      fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+      actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+    };
+  },
+} as unknown as CanvasRenderingContext2D;
+
+type Options = Readonly<{ mode?: 15; footnote?: boolean; plain?: boolean; pageHeight?: number }>;
+function layout(body: string, { mode, footnote = false, plain = false, pageHeight = 2800 }: Options = {}) {
   const separator = (role: string, id: number) =>
     `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:footnote>`;
   const bytes = storedZip([
@@ -48,7 +60,7 @@ function layout(body: string, { mode, footnote = false, plain = false }: Options
       ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
-      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgSz w:w="4000" w:h="${pageHeight}"/>
       <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
@@ -62,18 +74,7 @@ function layout(body: string, { mode, footnote = false, plain = false }: Options
   ]);
   const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
   const document = plain ? { ...parsed, settings: { ...parsed.settings, __plainTableRowPagination: true } } : parsed;
-  const measureContext = {
-    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
-    measureText(this: { font: string }, text: string) {
-      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
-      return {
-        width: [...text].length * em / 2,
-        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
-        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
-      };
-    },
-  } as unknown as CanvasRenderingContext2D;
-  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
+  const services = createLayoutServices(document, { measureContext: stubMeasure, allowFootnoteContinuation: true });
   return layoutDocument(document, services, { currentDateMs: 0 }).pages;
 }
 
@@ -149,14 +150,38 @@ describe('an exact row the band does not hold', () => {
     // A 20pt header row and a row of two lines on page 1; the exact row does
     // not fit the 80pt below the header row on page 2. Mode 15 leaves the
     // header row out of that page; an omitted mode keeps it and paints the
-    // row unclipped below it. The header row returns on page 3.
+    // row from its top for one band height (40-140pt, here the page edge).
+    // The header row returns on page 3.
     const body = `${table(row(para('H'), HEADER + exact(20)) + row(lines('A', 2)) + row(lines('L', count), exact(heightPt)) + row(para('R3')))}${para('AFTER')}`;
     const mode15 = layout(body, { mode: 15 });
     expect(textsOf(mode15)).toEqual([`H,${range('A', 1, 2)}`, range('L', 1, count), 'H,R3,AFTER']);
     expect(tableOf(mode15[1]!)!.clipBounds).toBeUndefined();
     const before = layout(body);
     expect(textsOf(before)).toEqual([`H,${range('A', 1, 2)}`, `H,${range('L', 1, count)}`, 'H,R3,AFTER']);
-    expect(tableOf(before[1]!)!.clipBounds).toBeUndefined();
+    const clip = tableOf(before[1]!)!.clipBounds!;
+    expect([clip.yPt, clip.heightPt]).toEqual([20, 20 + BAND_PT]);
+  });
+
+  it('without compatibilityMode: paints a row below a header row for one band from its top (docx-115)', () => {
+    // The public specimen: on page 5 a one-line (12pt) header row heads an
+    // exact 70-line row on a 720pt band. Word paints lines 1-60 of the row,
+    // not the lines the page would hold below the bottom margin.
+    const bytes = readFileSync(new URL('../public/corpus/docx-115-exact-row-over-page-no-compat.docx', import.meta.url));
+    const document = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+    const pages = layoutDocument(document, createLayoutServices(document, { measureContext: stubMeasure }), { currentDateMs: 0 }).pages;
+    const placed = tableOf(pages[4]!)!;
+    const clipEndPt = placed.clipBounds!.yPt + placed.clipBounds!.heightPt;
+    const painted: string[] = [];
+    for (const placedRow of placed.rows) for (const cell of placedRow.cells) for (const block of cell.blocks) {
+      const layout = block.layout;
+      if (layout.kind !== 'paragraph') continue;
+      for (const line of layout.lines) {
+        if (cell.flowBounds.yPt + block.offsetPt - layout.flowBounds.yPt + line.bounds.yPt + 1e-6 >= clipEndPt) continue;
+        painted.push(line.placements.flatMap((item) => (item.kind === 'text' ? [item.text] : [])).join(''));
+      }
+    }
+    expect(painted[0]).toBe('B header row');
+    expect(painted.slice(1)).toEqual(Array.from({ length: 60 }, (_, i) => `B row 2 (exact, 70 lines), line ${i + 1} of 70`));
   });
 });
 
@@ -212,6 +237,15 @@ describe('rows kept on the earlier path', () => {
     const pages = layout(`${table(row(referenced, exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true });
     expect(textsOf(pages)).toEqual([range('L', 1, 10), `L11,1,L12,R2,AFTER`]);
     expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
+  });
+
+  it('without compatibilityMode: a row whose footnote mark the band end cuts is continued as before', () => {
+    // A 101pt band: line 11 starts at 120pt, inside the clip at 121pt, but
+    // its superscript mark is not wholly painted there.
+    const referenced = Array.from({ length: 12 }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === 10)).join('');
+    const pages = layout(`${table(row(referenced, exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true, pageHeight: 2820 });
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
+    expect(textsOf(pages)[1]).toMatch(/^L11,1,L12,R2,AFTER/);
   });
 
   it.each(MODES)('a row that opens a vertical merge continues in the merge (%s)', (_name, mode) => {
