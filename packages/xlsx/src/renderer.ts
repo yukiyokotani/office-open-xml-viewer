@@ -43,6 +43,7 @@ import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
+import { generalCharBudget, hashFillCount, numberCellMetric, numberTextFits, type NumberCellMetric } from './internal/number-cell-width.js';
 import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
@@ -1140,9 +1141,12 @@ function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): Resolv
   return selected;
 }
 
-function buildFont(ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = ''): string {
+function buildFont(
+  ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = '',
+  /** The font size in px: the painted one unless a measurement needs another. */
+  sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs)),
+): string {
   const style = font.italic ? 'italic ' : '';
-  const sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs));
   const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
   const weight = selected.weight === 400 ? '' : `${selected.weight} `;
   if ((font as SymbolCellFont).symbolUnicode) return `${style}${weight}${sizePx}px ${contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)}`;
@@ -1833,32 +1837,120 @@ function drawRichLine(
   drawRichSegments(ctx, segs, geom, cs, dpr, opts, textY, baseline, cjkFallback);
 }
 
-/** ECMA-376 §18.3.1.13 col@width: a column's pixel width is its text area plus
- *  "4 pixels of margin padding (two on each side), plus 1 pixel padding for
- *  the gridlines". */
-const COLUMN_TEXT_PADDING_PX = 5;
+/** The horizontal alignments Excel's `#` fill was measured under (general,
+ *  left, right, center and center across selection; control workbooks, issue
+ *  #2592). A number under any other alignment keeps its text. */
+const HASH_FILL_ALIGNMENTS: ReadonlySet<string> = new Set(['left', 'right', 'center', 'centerContinuous']);
 
-/** Shortens a General number to the column's text area (§18.3.1.13, less
- *  `reservedW` for indent or an icon-set icon), measured in the cell's current
- *  `ctx.font` (§18.8.30, issue #2179; see {@link fitGeneralNumber}). Every other
- *  number format keeps its text. Shrink-to-fit cells scale instead and rotated
- *  or stacked text has no horizontal width to fit, so those keep their text.
- *  Wrap Text changes nothing: a number does not wrap
- *  ({@link breaksAtLineFeedsOnly}), and Excel shortens it in a wrapped cell at
- *  the same widths. The text is measured as one line. */
+/** A number cell after the width test of `internal/number-cell-width.ts`. */
+interface NumberCellFit {
+  formatted: FormattedCell;
+  /** The `#` a hash fill paints, when the cell was tested: none leaves the
+   *  cell empty. */
+  hashCount?: number;
+  /** The measured one-line advance of a text the test accepted. It can be
+   *  wider than the cell paints ({@link condenseToCell}). */
+  shownAdvance?: number;
+}
+
+/** The metric of the font a number cell is measured in, which is the
+ *  context's current font. Measured once per font of a render: the digits at
+ *  the painted size and at the exact size the column grid measures the normal
+ *  font at ({@link computeMdw}). A symbol-encoded face, measured through
+ *  `measure`, scales its painted digits to the exact size instead. */
+function numberCellFontMetric(
+  ctx: CanvasRenderingContext2D, metrics: Map<string, NumberCellMetric>,
+  font: CellFont, cs: number, cjkFallback: CjkLang | undefined,
+  measure?: (text: string) => number,
+): NumberCellMetric {
+  const key = `${font.size}|${ctx.font}`;
+  let metric = metrics.get(key);
+  if (!metric) {
+    const maxDigit = (width: (digit: string) => number): number => {
+      let max = 0;
+      for (const digit of '0123456789') max = Math.max(max, width(digit));
+      return max;
+    };
+    const painted = maxDigit(measure ?? ((digit) => ctx.measureText(digit).width));
+    const exactPx = font.size * PT_TO_PX;
+    let exact: number;
+    if (measure) {
+      exact = painted * exactPx / Math.max(1, Math.round(exactPx * cs));
+    } else {
+      const previous = ctx.font;
+      ctx.font = buildFont(ctx, font, 1, cjkFallback, '0', exactPx);
+      exact = maxDigit((digit) => ctx.measureText(digit).width);
+      ctx.font = previous;
+    }
+    metric = numberCellMetric(exact, painted, cs);
+    metrics.set(key, metric);
+  }
+  return metric;
+}
+
+/**
+ * Tests a number against its cell (`internal/number-cell-width.ts`; issues
+ * #2179 and #2592): a General number takes the first of its forms that fits
+ * ({@link fitGeneralNumber}), and a number whose text does not fit is marked
+ * for the `#` fill. The cell is `cellW` wide less `reservedW` for indent or
+ * an icon-set icon, and the text is measured as one line in `font`, the
+ * cell's font at the size it paints (a super- or subscript cell at its
+ * reduced size, as Excel measures it).
+ *
+ * Shrink-to-fit cells scale instead and rotated or stacked text has no
+ * horizontal width to fit, so those keep their text. Wrap Text changes
+ * nothing: a number does not wrap ({@link breaksAtLineFeedsOnly}).
+ */
 function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
+  rc: Pick<RenderContext, 'numberMetrics' | 'cs' | 'regionalFormat'>,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
+  font: CellFont,
+  alignH: string,
   cellW: number,
   reservedW: number,
-  measure: (text: string) => number = (text) => ctx.measureText(text).width,
-  regionalFormat?: string,
-): FormattedCell {
-  if (xf.shrinkToFit || xf.textRotation) return formatted;
-  const availableW = cellW - reservedW - COLUMN_TEXT_PADDING_PX;
-  return fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, regionalFormat);
+  cjkFallback?: CjkLang,
+): NumberCellFit {
+  if (cell.value.type !== 'number' || xf.shrinkToFit || xf.textRotation) return { formatted };
+  const fitFont = vertAlignDrawFont(font);
+  const cellFont = ctx.font;
+  if (fitFont !== font) ctx.font = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
+  const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
+  const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
+  const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, symbolMeasure);
+  const availableW = cellW - reservedW - metric.padding;
+  const hashCount = () => hashFillCount(measure('#'), metric, availableW);
+  let fit: NumberCellFit;
+  if (formatted.fill) {
+    fit = { formatted, hashCount: hashCount() };
+  } else {
+    let advance = 0;
+    const fits = (text: string): boolean => {
+      advance = measure(unwrappedLineText(text));
+      return numberTextFits(advance, metric, availableW);
+    };
+    let shown: boolean;
+    let fitted = formatted;
+    if (formatted.general) {
+      let budget: number | undefined;
+      shown = false;
+      fitted = fitGeneralNumber(cell, formatted, (text, numberChars, affixes) => {
+        budget ??= generalCharBudget(affixes ? measure(affixes) : 0, metric, availableW);
+        return shown = numberChars <= budget && fits(text);
+      }, rc.regionalFormat);
+    } else {
+      shown = fits(formatted.text);
+    }
+    if (shown) fit = { formatted: fitted, shownAdvance: advance };
+    // The value stays the cell's text (`onTextRun` reports it); paint fills
+    // the cell with '#'.
+    else if (HASH_FILL_ALIGNMENTS.has(alignH)) fit = { formatted: { ...formatted, fill: true }, hashCount: hashCount() };
+    else fit = { formatted: fitted };
+  }
+  if (fitFont !== font) ctx.font = cellFont;
+  return fit;
 }
 
 /** How a candidate cell text (a General number shortening) is measured: in
@@ -1871,32 +1963,63 @@ function cellTextMeasure(
     ? (text) => measureCellText(ctx, font, text, cs, cjkFallback) : undefined;
 }
 
-/** Invalid date/time display follows Excel's hash fill (issue #1710).
- * Formatting APIs expose only '#'; painting repeats it in the visible cell
- * width. Bound the allocation by the target canvas, including huge/offscreen
- * merges, and keep the marker horizontal even for wrapped/rotated cells.
+/**
+ * Narrows the context horizontally about `pivotX` so that a text of the
+ * measured `advance` takes `room` px. The width test of a number is in
+ * Excel's whole-pixel digit widths, and Canvas paints the same digits a few
+ * percent wider (`internal/number-cell-width.ts`): a number Excel shows in a
+ * column sized to it would otherwise be cut by the cell's clip. The scale is
+ * bounded below by about the ratio of the two digit widths.
+ */
+function condenseToCell(ctx: CanvasRenderingContext2D, advance: number | undefined, room: number, pivotX: number): void {
+  if (advance === undefined || !(room > 0) || advance <= room) return;
+  const scale = room / advance;
+  ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
+}
+
+/** The width a one-line number may paint in a cell `cellW` wide: to one
+ *  pixel from the edge it runs toward (both edges when centred). */
+function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddingX: number): number {
+  return alignH === 'center' || alignH === 'centerContinuous' ? cellW - 2 : cellW - reservedW - paddingX - 1;
+}
+
+/** The `#` fill of a number that does not show: an invalid date or time
+ * (issue #1710) or a text wider than its cell (issue #2592).
+ * Formatting APIs expose only '#'; painting repeats it across the visible
+ * cell width, bounded by the target canvas for huge or offscreen merges, and
+ * by `count` when the width test counted the marks (none leaves the cell
+ * empty). The marker stays horizontal even for wrapped or
+ * rotated cells and starts after `reservedW` (indent, icon).
  */
 function drawHashFill(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number, cellW: number, cellH: number,
   alignV: string, font: CellFont, cs: number, cjkFallback?: CjkLang,
+  count?: number, reservedW = 0,
 ): void {
+  if (count === 0) return;
   const padding = 3;
-  const left = Math.max(0, cx) + padding;
+  const left = Math.max(0, cx) + padding + reservedW;
   const available = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
   if (available <= 0) return;
   // The marker is text in the cell font like any value (symbol-paint.ts).
   const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
   if (painted.font !== font) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
   const hashWidth = ctx.measureText(painted.text).width;
-  const count = hashWidth > 0 ? Math.max(1, Math.floor(available / hashWidth)) : 1;
+  // The marks the visible width holds as Canvas paints them, to one pixel
+  // from the right edge when they were counted: at most the count of the
+  // width test, and one narrowed mark where that test holds one and the
+  // painted width none.
+  const room = count === undefined ? available : available + padding - 1;
+  const marks = hashWidth > 0 ? Math.max(1, Math.min(count ?? Infinity, Math.floor(room / hashWidth))) : 1;
+  if (count !== undefined) condenseToCell(ctx, marks * hashWidth, room, left);
   ctx.textAlign = 'left';
   const { baseline, textY } = singleLineVerticalAnchor({
     alignH: 'left', alignV, cx, cy, cellW, cellH,
     leftPad: padding, paddingX: padding, paddingY: 2,
   });
   ctx.textBaseline = baseline;
-  ctx.fillText(painted.paint('#'.repeat(count)), left, textY);
+  ctx.fillText(painted.paint('#'.repeat(marks)), left, textY);
 }
 
 /**
@@ -2132,6 +2255,9 @@ interface RenderContext {
    *  (ECMA-376 §18.3.1.13). Used by `colWidthToPx` to convert character-
    *  unit column widths into pixels. */
   mdw: number;
+  /** The metric of each font a number cell of this render was measured in
+   *  ({@link numberCellFontMetric}). */
+  numberMetrics: Map<string, NumberCellMetric>;
   /** Sheet-level right-to-left grid mirror (ECMA-376 §18.3.1.87
    *  `<sheetView rightToLeft>`). When true the whole grid is mirrored:
    *  column A sits at the right edge, columns flow right-to-left, and the
@@ -2488,8 +2614,8 @@ function renderQuadrant(
     const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + cellIconPad(cf.iconSet, cW, cH);
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const formatted = fitNumberToCell(ctx, cell, unfitted, xf, cW, leftPad - paddingX,
-      cellTextMeasure(ctx, fontForDraw, cs, cjkFallback), rc.regionalFormat);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, leftPad - paddingX, cjkFallback);
+    const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
     const breaksLines = cellBreaksLines(cell, xf);
@@ -2503,7 +2629,7 @@ function renderQuadrant(
     ctx.clip();
 
     if (formatted.fill) {
-      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback);
+      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount, leftPad - paddingX);
       ctx.restore();
       continue;
     }
@@ -2512,6 +2638,9 @@ function renderQuadrant(
     if (alignH === 'right') { textX = aCx + cW - paddingX; ctx.textAlign = 'right'; }
     else if (alignH === 'center') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
     else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
+    if (!text.includes('\n')) {
+      condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, cW, leftPad - paddingX, paddingX), textX);
+    }
 
     // Text layout mirrors the main loop's merged-anchor path (see the
     // `breaksLines` branches below): such cells split into lines via
@@ -2911,12 +3040,12 @@ function renderQuadrant(
       // A General number shortens to the width its alignment gives the text
       // (merged cells use the merged width, centerContinuous its range) rather
       // than being clipped (issue #2179).
-      const formatted = fitNumberToCell(
-        ctx, cell, unfitted, xf,
+      const fit = fitNumberToCell(
+        ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
         alignH === 'centerContinuous' ? centerContinuousW : cellW, leftPad - paddingX,
-        cellTextMeasure(ctx, fontForDraw, cs, cjkFallback),
-        rc.regionalFormat,
+        cjkFallback,
       );
+      const formatted = fit.formatted;
       // The value as it paints: one line unless it breaks lines. Every
       // measurement below and every paint use this one form and font
       // (symbol-encoded faces, symbol-paint.ts).
@@ -3079,6 +3208,27 @@ function renderQuadrant(
       const isStacked = rotation === 255;
       const isRotated = rotation > 0 && rotation !== 255;
 
+      const reportTextRun = (): void => {
+        if (formatted.text && rc.textRuns) {
+          const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
+          const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
+          if (!runs.has(key)) {
+            runs.set(key, {
+              sheetName: rc.worksheet.name,
+              cellRef: formatA1(rowIndex, colIndex),
+              // The value keeps the line feeds that an unwrapped cell does not paint.
+              text: formatted.text,
+              x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
+              y: cy,
+              width: cellW,
+              height: cellH,
+              row: rowIndex,
+              col: colIndex,
+            });
+          }
+        }
+      };
+
       // Draw icon set icon (before text clip block)
       paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH);
 
@@ -3088,8 +3238,10 @@ function renderQuadrant(
       ctx.clip();
 
       if (formatted.fill) {
-        drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, cjkFallback);
+        drawHashFill(ctx, drawX, cy, drawW, cellH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount, leftPad - paddingX);
         ctx.restore();
+        // A number too wide for its cell is still the cell's text.
+        if (!unfitted.fill) reportTextRun();
         return;
       }
 
@@ -3163,6 +3315,9 @@ function renderQuadrant(
             : cx + leftPad;
           ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
         }
+      } else if (!text.includes('\n')) {
+        // A number the width test shows, painted wider than its cell.
+        condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, drawW, leftPad - paddingX, paddingX), textX);
       }
 
       ctx.textAlign = textAlign;
@@ -3335,24 +3490,7 @@ function renderQuadrant(
 
       ctx.restore();
 
-      if (formatted.text && rc.textRuns) {
-        const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
-        const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
-        if (!runs.has(key)) {
-          runs.set(key, {
-            sheetName: rc.worksheet.name,
-            cellRef: formatA1(rowIndex, colIndex),
-            // The value keeps the line feeds that an unwrapped cell does not paint.
-            text: formatted.text,
-            x: owned ? cx : mirrorX(ltrCx + rc.textRunPane.ownerShiftX, cellW),
-            y: cy,
-            width: cellW,
-            height: cellH,
-            row: rowIndex,
-            col: colIndex,
-          });
-        }
-      }
+      reportTextRun();
       });
     }
   }
@@ -4324,6 +4462,7 @@ export function renderViewport(
     selectionLastCol: Number.POSITIVE_INFINITY,
     textRuns: opts.onTextRun ? { owned: new Map(), foreign: new Map() } : undefined,
     mdw,
+    numberMetrics: new Map(),
     rtl: worksheet.rightToLeft === true,
     canvasW,
     threeD: opts.threeD,

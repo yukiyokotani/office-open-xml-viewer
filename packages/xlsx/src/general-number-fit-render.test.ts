@@ -94,16 +94,17 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     expect(inset[1]).toBe(inset[0]);
   });
 
-  it.each(both)('keeps the shortest form instead of a "#" fill (anchor offscreen: %s)', (anchorOffscreen) => {
+  it.each(both)('fills the cell with "#" when no form fits (anchor offscreen: %s)', (anchorOffscreen) => {
+    // Three 1-character columns: 21 px, 16 px of text area, two 7 px marks.
     const texts = paint({ value: 123456789, anchorOffscreen, charWidth: 1 });
-    expect(hashes(texts)).toHaveLength(0);
-    expect(texts).toContain('1E+08');
+    expect(hashes(texts)).toEqual(['##']);
+    expect(texts).not.toContain('1E+08');
   });
 
-  it.each(both)('leaves an explicit format unchanged when too wide (anchor offscreen: %s)', (anchorOffscreen) => {
+  it.each(both)('fills the cell with "#" for an explicit format too wide (anchor offscreen: %s)', (anchorOffscreen) => {
     const texts = paint({ value: 123456.789, anchorOffscreen, charWidth: 1, formatCode: '0.000' });
-    expect(hashes(texts)).toHaveLength(0);
-    expect(texts).toContain('123456.789');
+    expect(hashes(texts)).toEqual(['##']);
+    expect(texts).not.toContain('123456.789');
   });
 
   it.each(both)('shortens in a wrapped cell too: a number does not wrap (anchor offscreen: %s)', (anchorOffscreen) => {

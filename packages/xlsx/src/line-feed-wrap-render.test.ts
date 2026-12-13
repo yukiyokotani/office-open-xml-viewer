@@ -265,10 +265,11 @@ describe('a block and the automatic height of its row', () => {
     const { drawn } = paint({ value: number(12345), formatCode: '"USD"\n0', wrap: true, autoFit: true });
     expect(texts(drawn)).toEqual(['USD', '12345']);
     expect(drawn[0].y).toBeGreaterThanOrEqual(HEADER_H);
-    // A number without a line feed is one line however narrow its column.
+    // A number without a line feed is one line however narrow its column:
+    // too narrow for it, the row keeps the height of the one line of '#'.
     const narrow = paint({ value: number(12345), formatCode: '00" "000', wrap: true, charWidth: 3, autoFit: true }).drawn;
     const single = paint({ value: text('x'), wrap: true, autoFit: true }).drawn[0];
-    expect(narrow.map((d) => [d.text, d.y, d.baseline])).toEqual([['12 345', single.y, single.baseline]]);
+    expect(narrow.map((d) => [d.text, d.y, d.baseline])).toEqual([['##', single.y, single.baseline]]);
   });
 });
 
@@ -290,10 +291,15 @@ describe('Wrap Text', () => {
     ['"Total amount: "0', 12345, 'Total amount: 12345'],
     ['dddd, mmmm dd, yyyy', 45000, 'Wednesday, March 15, 2023'],
   ])('does not break a number at a space: %s', (formatCode, value, shown) => {
-    // Three characters wide: a text of these words would wrap.
-    const { drawn } = paint({ value: number(value), formatCode, wrap: true, charWidth: 3, rowHeight: 45 });
-    expect(texts(drawn)).toEqual([shown]);
+    // Three characters wide: a text of these words would wrap. The number is
+    // tested as one line, so it does not fit and '#' fills the cell (Excel
+    // shows each of these at the same widths with Wrap Text on and off).
+    const { drawn, reported } = paint({ value: number(value), formatCode, wrap: true, charWidth: 3, rowHeight: 45 });
+    expect(texts(drawn)).toEqual(['##']);
+    expect(reported).toEqual([shown]);
     expect(texts(paint({ value: text(shown), wrap: true, charWidth: 3, rowHeight: 45 }).drawn).length).toBeGreaterThan(1);
+    // Wide enough for the one line, it is that line.
+    expect(texts(paint({ value: number(value), formatCode, wrap: true, charWidth: 30, rowHeight: 45 }).drawn)).toEqual([shown]);
   });
 
   it('shortens a General number as it does without Wrap Text', () => {

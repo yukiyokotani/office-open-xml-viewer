@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest';
+import { renderViewport } from './renderer.js';
+import type { CellValue, Styles, Worksheet } from './types.js';
+
+// Which text a number cell shows at which column width. The oracles are
+// Range.Text of control workbooks in Excel for Windows (issue #2592): ladders
+// of column widths under 11 pt Calibri and Noto Sans normal fonts, and General
+// ladders in a cell font of 8, 11 and 16 pt. They are restated here with a
+// synthetic font so the thresholds are exact: a digit is half an em, which at
+// 11 pt is 7.33 px exact (digit width 7, the column grid's) and 7.5 px as
+// painted at 15 px.
+
+const EM: Record<string, number> = { '.': 0.25, E: 0.46, '+': 0.46, '-': 0.3, ' ': 0.25 };
+const advance = (text: string, px: number) => [...text].reduce((sum, ch) => sum + (EM[ch] ?? 0.5) * px, 0);
+
+interface Painted { texts: string[]; scaleX: number[]; reported: string[] }
+
+/** Paints one cell (A1) in a column `px` wide at 100 % and returns the texts
+ *  drawn in it, with the horizontal scale each was drawn at. */
+function paint(opts: {
+  value: CellValue; px: number; formatCode?: string; numFmtId?: number;
+  size?: number; alignH?: string; shrink?: boolean; rotation?: number; wrap?: boolean; vertAlign?: 'superscript';
+  cellScale?: number;
+  /** A1 is merged over A1:B1; `px` is the width of each column. */
+  merged?: boolean;
+}): Painted {
+  const out: Painted = { texts: [], scaleX: [], reported: [] };
+  const noop = () => {};
+  let scale = 1;
+  const saved: number[] = [];
+  const target: Record<string | symbol, unknown> = {
+    canvas: { width: 2000, height: 600 },
+    font: '10px sans-serif',
+    measureText(this: { font: string }, text: string) {
+      return { width: advance(text, Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10)) };
+    },
+    save: () => { saved.push(scale); },
+    restore: () => { scale = saved.pop() ?? 1; },
+    transform: (a: number) => { scale *= a; },
+    fillText: (text: string) => { out.texts.push(text); out.scaleX.push(scale); },
+  };
+  const ctx = new Proxy(target, {
+    get: (target, key) => key in target ? target[key] : noop,
+    set: (target, key, value) => { target[key] = value; return true; },
+  }) as unknown as CanvasRenderingContext2D;
+  const font = (size: number, vertAlign?: string) =>
+    ({ name: 'Synthetic', size, bold: false, italic: false, underline: false, strike: false, color: null, vertAlign });
+  const numFmtId = opts.numFmtId ?? (opts.formatCode ? 164 : 0);
+  const styles = {
+    fonts: [font(11), font(opts.size ?? 11, opts.vertAlign)],
+    fills: [], borders: [], dxfs: [],
+    cellXfs: [{
+      fontId: 1, fillId: 0, borderId: 0, numFmtId, alignH: opts.alignH ?? null,
+      shrinkToFit: opts.shrink === true, textRotation: opts.rotation, wrapText: opts.wrap === true,
+    }],
+    numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
+  } as unknown as Styles;
+  // The stored width of a column `px` wide under a digit width of 7.
+  const width = opts.px / 7;
+  const ws = {
+    name: 'Sheet1',
+    rows: [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value: opts.value }] }],
+    colWidths: { 1: width, 2: width }, rowHeights: {},
+    defaultColWidth: 8.43, defaultRowHeight: 15,
+    defaultFontFamily: 'Synthetic', defaultFontSize: 11,
+    mergeCells: opts.merged ? [{ top: 1, left: 1, bottom: 1, right: 2 }] : [],
+    freezeRows: 0, freezeCols: 0, images: [], charts: [], conditionalFormats: [],
+  } as unknown as Worksheet;
+  renderViewport(ctx, ws, styles, { row: 1, col: 1, rows: 1, cols: 2 },
+    { cellScale: opts.cellScale, onTextRun: (run) => out.reported.push(run.text) });
+  // The column and row headers are drawn after the cells.
+  const headers = out.texts.splice(-3);
+  out.scaleX.splice(-3);
+  expect(headers).toEqual(['A', 'B', '1']);
+  return out;
+}
+
+const number = (value: number): CellValue => ({ type: 'number', number: value });
+const shown = (opts: Parameters<typeof paint>[0]) => paint(opts).texts;
+
+describe('a number in a column sized to it', () => {
+  it('shows five digits at five digit widths and the padding, and "#" one pixel below', () => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 40 })).toEqual(['12345']);
+    expect(shown({ value: number(12345), formatCode: '0', px: 39 })).toEqual(['####']);
+  });
+
+  it('narrows the digits Canvas paints wider than the column grid counts them', () => {
+    // 37.5 px of painted digits in the 36 px between the paddings.
+    const fitted = paint({ value: number(12345), formatCode: '0', px: 40 });
+    expect(fitted.scaleX[0]).toBeCloseTo(36 / 37.5, 10);
+    expect(fitted.scaleX[0]).toBeGreaterThan(7 / 7.5);
+    // With room to spare nothing is narrowed.
+    expect(paint({ value: number(12345), formatCode: '0', px: 60 }).scaleX).toEqual([1]);
+  });
+
+  it.each(['left', 'right', 'center'])('decides the same under %s alignment', (alignH) => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 40, alignH })).toEqual(['12345']);
+    expect(shown({ value: number(12345), formatCode: '0', px: 39, alignH })).toEqual(['####']);
+  });
+
+  it('counts the literals of the format', () => {
+    // "USD " is 1.75 em: 24.5 px in Excel's digit widths, with five digits 59.5.
+    expect(shown({ value: number(12345), formatCode: '"USD "0', px: 65 })).toEqual(['USD 12345']);
+    expect(shown({ value: number(12345), formatCode: '"USD "0', px: 64 })).toEqual(['########']);
+  });
+
+  it('tests a date and a section of literals alone like any number', () => {
+    expect(shown({ value: number(45000), formatCode: 'yyyy-mm-dd', px: 30 })).toEqual(['###']);
+    expect(shown({ value: number(1), formatCode: '"overdue"', px: 30 })).toEqual(['###']);
+    expect(shown({ value: number(1), formatCode: '"overdue"', px: 60 })).toEqual(['overdue']);
+  });
+
+  it('uses the merged width', () => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 20, merged: true })).toEqual(['12345']);
+    expect(shown({ value: number(12345), formatCode: '0', px: 19, merged: true })).toEqual(['####']);
+  });
+
+  it('paints nothing when not one "#" fits', () => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 12 })).toEqual(['#']);
+    expect(shown({ value: number(12345), formatCode: '0', px: 11 })).toEqual([]);
+  });
+
+  it('still reports the value of a cell filled with "#"', () => {
+    expect(paint({ value: number(12345), formatCode: '0', px: 30 }).reported).toEqual(['12345']);
+  });
+
+  it('decides the same at another zoom', () => {
+    for (const cellScale of [2, 3]) {
+      expect(shown({ value: number(12345), formatCode: '0', px: 40, cellScale })).toEqual(['12345']);
+      expect(shown({ value: number(12345), formatCode: '0', px: 39, cellScale })).toEqual(['####']);
+      expect(shown({ value: number(12345.678), px: 54, cellScale })).toEqual(['12345.7']);
+      expect(shown({ value: number(12345.678), px: 53, cellScale })).toEqual(['12346']);
+    }
+  });
+});
+
+describe('a General number', () => {
+  it('takes a form by its character count: a decimal point counts as a digit', () => {
+    // Seven characters at 7 x 7 + 5 px, though the advance of `12345.7` (six
+    // digits and a narrow point) would fit from 51 px.
+    expect(shown({ value: number(12345.678), px: 54 })).toEqual(['12345.7']);
+    expect(shown({ value: number(12345.678), px: 53 })).toEqual(['12346']);
+    expect(shown({ value: number(12345.678), px: 61 })).toEqual(['12345.68']);
+    expect(shown({ value: number(12345.678), px: 68 })).toEqual(['12345.678']);
+    expect(shown({ value: number(12345.678), px: 67 })).toEqual(['12345.68']);
+  });
+
+  it('counts the characters of an exponential form the same way', () => {
+    expect(shown({ value: number(12345678.9), px: 54 })).toEqual(['1.2E+07']);
+    expect(shown({ value: number(12345678.9), px: 53 })).toEqual(['1E+07']);
+    expect(shown({ value: number(12345678.9), px: 61 })).toEqual(['12345679']);
+  });
+
+  it('moves every threshold of a negative number by the advance of its sign', () => {
+    // The hyphen is 0.3 em: 4.2 px in Excel's digit widths.
+    expect(shown({ value: number(-12345.678), px: 59 })).toEqual(['-12345.7']);
+    expect(shown({ value: number(-12345.678), px: 58 })).toEqual(['-12346']);
+  });
+
+  it('moves them by the advance of the literals of its section', () => {
+    expect(shown({ value: number(12345.678), formatCode: '"USD "General', px: 79 })).toEqual(['USD 12345.7']);
+    expect(shown({ value: number(12345.678), formatCode: '"USD "General', px: 78 })).toEqual(['USD 12346']);
+  });
+
+  it('shows a five-character form wherever its advance fits', () => {
+    // `E+` is narrower than two digits: `1E+05` fits one pixel below five digits.
+    expect(shown({ value: number(123456.78), px: 39 })).toEqual(['1E+05']);
+    expect(shown({ value: number(123456.78), px: 38 })).toEqual(['####']);
+    // Plain General has no exponential form of the length of its integer;
+    // a number under a text format does.
+    expect(shown({ value: number(12345.678), px: 40 })).toEqual(['12346']);
+    expect(shown({ value: number(12345.678), px: 39 })).toEqual(['####']);
+    expect(shown({ value: number(12345.678), numFmtId: 49, px: 39 })).toEqual(['1E+04']);
+  });
+
+  it('shows the rounded 0 of a small value rather than "#"', () => {
+    expect(shown({ value: number(0.000123456), px: 30 })).toEqual(['0']);
+  });
+});
+
+describe('a number in a cell font other than the normal font', () => {
+  // The column is seven characters of the 11 pt normal font: 54 px.
+  it('budgets a smaller font by its own digit width', () => {
+    // 8 pt: digit width 5, so nine characters fit where the normal font has seven.
+    expect(shown({ value: number(12345.678), size: 8, px: 54 })).toEqual(['12345.678']);
+    expect(shown({ value: number(12345.678), size: 8, px: 49 })).toEqual(['12345.68']);
+  });
+
+  it('budgets a larger font by its own digit width and padding', () => {
+    // 16 pt: digit width 11 and 7 px of padding.
+    expect(shown({ value: number(12345.678), size: 16, px: 54 })).toEqual(['####']);
+    expect(shown({ value: number(12345.678), size: 16, px: 62 })).toEqual(['12346']);
+    expect(shown({ value: number(12345.678), size: 16, px: 61 })).toEqual(['####']);
+    expect(shown({ value: number(12345.678), size: 16, px: 83 })).toEqual(['12346']);
+    expect(shown({ value: number(12345.678), size: 16, px: 84 })).toEqual(['12345.7']);
+  });
+
+  it('does not narrow a font whose painted digits are narrower than counted', () => {
+    // 16 pt paints at 21 px: 10.5 px a digit against a digit width of 11.
+    expect(paint({ value: number(12345), formatCode: '0', size: 16, px: 62 }).scaleX).toEqual([1]);
+  });
+
+  it('measures a superscript cell at the size it paints', () => {
+    // 0.65 x 11 pt: digit width 5, painted at 10 px.
+    expect(shown({ value: number(12345), formatCode: '0', vertAlign: 'superscript', px: 30 })).toEqual(['12345']);
+    expect(shown({ value: number(12345), formatCode: '0', vertAlign: 'superscript', px: 29 })[0]).toMatch(/^#+$/);
+  });
+});
+
+describe('what the "#" fill leaves alone', () => {
+  it('never fills a text', () => {
+    expect(shown({ value: { type: 'text', text: '12345' }, px: 20 })).toEqual(['12345']);
+  });
+
+  it('never fills a shrink-to-fit cell', () => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 20, shrink: true })).toEqual(['12345']);
+  });
+
+  it('keeps rotated numbers as they were: their test is the row height, not implemented', () => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 20, rotation: 90 })).toEqual(['12345']);
+  });
+
+  it.each(['fill', 'justify', 'distributed'])('keeps a number under %s alignment, which was not measured', (alignH) => {
+    expect(shown({ value: number(12345), formatCode: '0', px: 20, alignH })).toEqual(['12345']);
+    // General still takes its shortest form there.
+    expect(shown({ value: number(123456789), px: 20, alignH })).toEqual(['1E+08']);
+  });
+
+  it('tests a wrapped number as one line', () => {
+    expect(shown({ value: number(12345), formatCode: '00" "000', px: 30, wrap: true })).toEqual(['###']);
+  });
+});
