@@ -831,6 +831,14 @@
     "source": "19d894cfa309dbc69b55b31f00f233642d812671dce421ef87dc1836d10736f5",
     "pdf": "32bf6750af2dafdacb5728da6b024b7d08ecda84fd443e78a162e5d925074b2d"
   },
+  "docx-107-break-clear.mac.pdf": {
+    "source": "2023e0d6f98e453da911439f1127953e10df92fabd804676b010d30a58a1efca",
+    "pdf": "526a07e31fa5c3995ccc7405d61bc95490b2f9f84a8cfe7fcce5776762f8cf44"
+  },
+  "docx-107-break-clear.win.pdf": {
+    "source": "2023e0d6f98e453da911439f1127953e10df92fabd804676b010d30a58a1efca",
+    "pdf": "27d6db9c40e3838bfd053b00b836421d9ea8e53b2354a60ede1cee161de159de"
+  },
   "docx-108-horizontal-rules.mac.pdf": {
     "source": "c0a6cc68d6aaf46595e563d2ba185c82f2c9a219415a3cc1b5a51880ff76f5b9",
     "pdf": "a51abc04d926b23e646e3631e112419b1104f3a11be7d18879ddc47ad3eeac97"
@@ -839,6 +847,14 @@
     "source": "c0a6cc68d6aaf46595e563d2ba185c82f2c9a219415a3cc1b5a51880ff76f5b9",
     "pdf": "141bcfcb7feb4516eac1fe3b098894073b4d89a3c7defc1af8b2f8b6e80fd4a7"
   },
+  "docx-109-nested-table-over-page-cell-margin.mac.pdf": {
+    "source": "c7f237f6cb06918b8fd0a0949a81970e225a0166887eb9e533b5b474951e82c1",
+    "pdf": "54adb63a120626276bb77a9621a47dbe2a0c2ec1f57d72c73e6e78dd4e1693bd"
+  },
+  "docx-109-nested-table-over-page-cell-margin.win.pdf": {
+    "source": "c7f237f6cb06918b8fd0a0949a81970e225a0166887eb9e533b5b474951e82c1",
+    "pdf": "e3368ed379d175285aee38267decdd6c69de96bb0671817c244bcc5beb04b207"
+  },
   "docx-110-repeated-header-page-field.mac.pdf": {
     "source": "b854cb4d213c62b25ca37be1cc4b3d236ea8e36d2cc26cb291197746ae2e3d05",
     "pdf": "6df9912be142733e7fc2c3eaaae465ebb025695adecd4e06bf8bb616a95e371b"
@@ -846,6 +862,30 @@
   "docx-110-repeated-header-page-field.win.pdf": {
     "source": "b854cb4d213c62b25ca37be1cc4b3d236ea8e36d2cc26cb291197746ae2e3d05",
     "pdf": "76b3f2805e35c6f12336786d78c4ed6e666a36aacf3eeb8ee90e5dc991807ecb"
+  },
+  "docx-111-cant-split-row-over-page.mac.pdf": {
+    "source": "18d089e1d40639c57996b66089950ca18973a987b896dcab40821ac4f482eb0e",
+    "pdf": "5a78c620d9b7701bcf2aeaf9436cdffb9887e7e05c30f18b1c412bde084108fd"
+  },
+  "docx-111-cant-split-row-over-page.win.pdf": {
+    "source": "18d089e1d40639c57996b66089950ca18973a987b896dcab40821ac4f482eb0e",
+    "pdf": "5fb1f2cbdec029828ca6faaded7fe71113256ad79a478fdf9225c6bc59523ed0"
+  },
+  "docx-112-repeated-header-above-over-page-row.mac.pdf": {
+    "source": "447f8cc76a1f3d3176825651263ee967ce5e362861a3646ed91a7808b03952d5",
+    "pdf": "b900e696f1858afee3bc77ba3ae22353f97479ce58bc918861b17733032c056b"
+  },
+  "docx-112-repeated-header-above-over-page-row.win.pdf": {
+    "source": "447f8cc76a1f3d3176825651263ee967ce5e362861a3646ed91a7808b03952d5",
+    "pdf": "4bf8a8777ae1924d104f5e7e5efa5735343dec3387a834f0f1053f5c7d3e11ca"
+  },
+  "docx-113-nested-table-header-rows.mac.pdf": {
+    "source": "97edefcfe83d785f4a0582903f58d92f815a71d7a19cec6ff81f5ba503a8945a",
+    "pdf": "547c452c3c3c624c75fcc6887fe88e6d0443fc76ef7d698cca9f30b580de2212"
+  },
+  "docx-113-nested-table-header-rows.win.pdf": {
+    "source": "97edefcfe83d785f4a0582903f58d92f815a71d7a19cec6ff81f5ba503a8945a",
+    "pdf": "c08f7c84f79ce303f46f1acd883cd5b1a35cbedda2223851fe7dde8977e040a8"
   },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",

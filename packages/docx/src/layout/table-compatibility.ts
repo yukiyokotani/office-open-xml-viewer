@@ -457,7 +457,36 @@ export const WORD_OVER_PAGE_CANT_SPLIT_CLIP = defineCompatibilityRule({
     kind: 'microsoft-note',
     reference: '[MS-OI29500] §2.1.120',
   },
-  description: 'Word starts an over-page cantSplit row on a fresh page and clips its overflow instead of synthesizing a row continuation. The note does not distinguish a nested row; as a library reading without an Office measurement, the page of a nested row is the fresh band of its table: the content band of the enclosing cell on a fresh page, not the page band, which no nested table inside a cell with margins, rules or repeated headers is ever given.',
+  description: 'A cantSplit row (§17.4.6) taller than a page band cannot be kept on one page. The Microsoft note states that Word then cuts the row off instead of continuing it; Windows Word (16.0.20625) PDF controls measure what that means by compatibility mode (#2505): a 200x140pt page with 20pt margins, exact 10pt lines, cantSplit rows of automatic height with 11 and 25 lines. In both modes the row first moves to a fresh page when it does not start one. Compatibility mode 15: cantSplit is then ignored; the row is fragmented line by line exactly as the same row without cantSplit (10 + 1 lines, 10 + 10 + 5 lines), below a repeated header row and inside a nested table as well, and nothing is cut off. Without a compatibility setting (an earlier mode): the row is placed whole, once, from the band start past the band end; it is not clipped at the band end (the 11-line row shows all its lines, 10pt into the bottom margin; the 25-line row runs to the page edge, and its remaining lines are on no page); it has no continuation and its overflow takes no page, so the next row starts the next page. Below a repeated header row the header is kept and the row is placed whole under it. A nested cantSplit row that no band holds makes the row that holds it one whole fragment in the same way, the rows of the nested table after it included. atLeast rows behave as rows of automatic height. Rule (table-pagination.ts takeTableFragmentPass, materializeFragment; DocxCompatProfile.overBandCantSplitRow): for an ordinary in-flow body table and the tables nested in it, a cantSplit row of automatic or atLeast height that a band no fresh page enlarges does not hold is fragmented as a splittable row in mode 15, and before mode 15 placed whole and unclipped in a fragment that charges its band. Unmeasured, kept as before (the row clipped at the band end): a row of exact height in either mode, which is decided with the exact rows; a table in a header, footer, note or text box story and a floating or vertical upright table; before mode 15, a row that holds such a nested row and was already continued from an earlier page. Authored modes 11, 12 and 14 are not measured and follow the omitted mode. The part of a whole row that lies past the band still counts one continuation page before a following authored page break (word-over-page-cell-break-occupancy) and never more than one, so the rows and paragraphs after it start on the next page however far it runs past the band, as measured; how many pages an authored page break then skips when the row runs more than one band past the page is not measured.',
+});
+
+/** Consumed by table-pagination.ts takeTableFragment
+ * (repeatedHeadersLeaveNextUnitOut) through
+ * TableFragmentContext.repeatedHeaderRowAdmission. */
+export const WORD_REPEATED_HEADER_ROW_ADMISSION = defineCompatibilityRule({
+  id: 'word-repeated-header-row-admission',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2505-repeated-header-row-admission',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365 (16.0.20625)',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.49 repeats the header rows of a table at the top of each page it continues on, and does not say what happens when they leave no room for the content below them. Windows Word PDF controls (#2505; a 200x140pt page with a 100pt body band of exact 10pt lines) show that the repeated header rows are all or nothing on each page, never split, shortened or clipped, and that the test differs by compatibility mode. In compatibility mode 15 they are repeated only when the next unit of the table fits below them: the next line of a row that may split, or the whole rest of a cantSplit row, also of one that is itself being fragmented because no band holds it. Otherwise that page is laid out without them from the band start (a 61pt header row above a 40pt cantSplit row, 101pt in a 100pt band, is left out; a 60pt one is kept), and they return on a later page as soon as the test passes. Before mode 15, or with no compatibilityMode, they are repeated whenever the header rows themselves fit the band, and the row below them is placed there and runs past the band. In both, the first occurrence is always placed, and an automatic header row taller than the band is fragmented there like a body row and not repeated afterwards. Rule (table-pagination.ts takeTableFragment), for an ordinary in-flow body table (the tables nested in it repeat no header rows: word-nested-table-header-rows-once), on a band the next page does not enlarge: in mode 15 the fragment selected with the repeated header rows is replaced by the one without them when the first source row below them is clipped at the band end, exceeds the band, or is a cantSplit row whose rest the fragment does not complete. Before mode 15 the header rows are kept as selected, and library-over-page-table-cell-unit-clip keeps leaving them out only where the content below them would start at or past the clip and be painted on no page (Word paints it past the band; the clip is library policy). Unmeasured, kept as before in every mode: an exact row below repeated header rows, a header exactly as tall as the band before mode 15, and every other table context (floating, note, story-narrowed page start).',
+});
+
+/** Consumed by table-acquisition.ts acquireRetainedTable (the row inputs of
+ * a cell-owned table) through DocxCompatProfile.nestedTableHeaderRows. */
+export const WORD_NESTED_TABLE_HEADER_ROWS_ONCE = defineCompatibilityRule({
+  id: 'word-nested-table-header-rows-once',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2505-nested-table-header-rows',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365 (16.0.20625)',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.49 repeats the rows marked tblHeader at the top of each page a table continues on and does not except a table nested in a table cell; [MS-OI29500] has no note on it. Windows Word PDF controls (#2505; a 200x140pt page with a 100pt body band of exact 10pt lines, each in compatibility mode 15 and with no compatibilityMode, with identical results) show that a nested table never repeats them: a nested table of one header row and 30 one-line rows in a table without header rows shows the header row once, where the nested table starts, and ten rows on each later page; so does one with two header rows; in a table whose own header row repeats on all five pages, the nested header row is shown once, on the page where the nested table starts in the middle of its cell, and nine nested rows follow below the outer header row on each later page; of two nested tables in cells side by side, one with a header row and one without, the rows stay level on every page; a nested cantSplit row that would fit below one of an outer and a nested header row but not below both is placed whole below the outer one alone. A header row of the outermost table repeats with everything it holds, a nested table and that table\'s own header row included. Rule (table-acquisition.ts acquireRetainedTable): the rows of a table owned by a table cell, at any depth and in every story, are never repeated header rows; where the nested table starts they are laid out as its ordinary rows. Only the outermost table of a cell hierarchy repeats header rows, which is what word-repeated-header-row-admission and word-over-page-cant-split-clip decide for. A table that is the root of a text box story inside a cell is not cell-owned and is unmeasured.',
 });
 
 /** Consumed by table-pagination.ts partialRow (the re-selection, the
@@ -885,14 +914,29 @@ export function tableFragmentPastBandPt(
   return keepsOverBandFragment === undefined ? Math.max(0, extentPt - bandPt) : 0;
 }
 
-export function wordClipsOverPageCantSplitRow(input: Readonly<{
+export function wordOverPageCantSplitRow(input: Readonly<{
   compatibility: 'word' | 'standard';
   availableHeightPt: number;
   freshPageHeightPt: number;
   epsilonPt: number;
-}>): boolean {
-  return input.compatibility === 'word'
-    && input.availableHeightPt + input.epsilonPt >= input.freshPageHeightPt;
+  heightRule: 'auto' | 'atLeast' | 'exact';
+  /** TableFragmentContext.overBandCantSplitRow. */
+  policy: 'continue' | 'whole' | undefined;
+  /** Whether the row holds units a continuation can pass; asked only where
+   * the answer decides. */
+  hasSelectableUnit: () => boolean;
+}>): 'continue' | 'whole' | 'clip' | null {
+  if (input.compatibility !== 'word'
+    || input.availableHeightPt + input.epsilonPt < input.freshPageHeightPt) return null;
+  // An exact row is one fragment in every mode; its extent is decided with
+  // the exact rows, not here.
+  if (input.heightRule === 'exact') return 'clip';
+  // Fragmenting needs a unit to continue from and a later band to continue
+  // in: a row without one, and a page followed by bands of no height, keep
+  // the clip. Both are outside the measured controls (bands of 4pt and more).
+  if (input.policy === 'continue'
+    && (input.freshPageHeightPt <= input.epsilonPt || !input.hasSelectableUnit())) return 'clip';
+  return input.policy ?? 'clip';
 }
 
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.

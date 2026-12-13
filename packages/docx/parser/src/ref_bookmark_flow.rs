@@ -412,6 +412,7 @@ pub(crate) fn apply_matching_leading_break(
         if insertions.get(next_insertion) == Some(&index) {
             rebuilt.push(DocRun::Break {
                 break_type: BreakType::Page,
+                clear: None,
             });
             next_insertion += 1;
         }

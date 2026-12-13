@@ -1065,6 +1065,12 @@ export type CellValue =
        *  alignment) for the furigana above. Absent when the `<si>` had no
        *  `<phoneticPr>`. */
       phoneticPr?: PhoneticProperties;
+      /** The line feeds of `text` are the boundaries of the cell's display
+       *  content (the paragraphs and line breaks of an OpenDocument cell),
+       *  which start a line whatever the cell's `wrapText`. Absent for a
+       *  SpreadsheetML string, whose line feeds break a line only under
+       *  `wrapText` (ECMA-376 §18.8.1). */
+      explicitBreaks?: boolean;
     }
   | { type: 'number'; number: number }
   | { type: 'bool'; bool: boolean }

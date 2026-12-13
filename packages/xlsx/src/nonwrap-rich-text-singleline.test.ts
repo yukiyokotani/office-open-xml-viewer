@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { drawNonWrapRichText } from './renderer.js';
 import type { CellFont, Run } from './types.js';
 
-// Companion to nonwrap-rich-text-hard-break.test.ts. `drawNonWrapRichText` is the
+// `drawNonWrapRichText` is the
 // single entry point for NON-wrapped rich-text cells; both the in-viewport draw
 // path and the off-screen-anchor merge pre-pass route through it so they render
 // identically (the off-screen pre-pass previously drew a break-free rich cell as
@@ -11,7 +11,7 @@ import type { CellFont, Run } from './types.js';
 // must draw each run with its own font/color (ECMA-376 §18.4.4 r / §18.4.7 rPr)
 // and anchor the single line with the cell's alignV-dependent baseline
 // ('top' / 'middle' / 'bottom'), matching the legacy in-viewport single-line
-// path it now shares — NOT the 'top'-only multi-line model used for hard breaks.
+// path it now shares.
 
 const BASE: CellFont = {
   bold: false,

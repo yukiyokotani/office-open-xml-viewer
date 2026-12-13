@@ -59,6 +59,30 @@ export interface DocxCompatProfile {
    * page whose interval a header or footer narrows whole past the band.
    * @compatRule word-story-narrowed-band-row-first-unit */
   readonly storyNarrowedBandRowFirstUnit: boolean;
+  /** A cantSplit row of automatic or atLeast height that no page band
+   * holds: compatibility mode 15 (and any later mode) fragments it as a row
+   * without cantSplit (`continue`); an earlier or omitted mode places it
+   * whole, once, past the band end (`whole`). Word only: under a producer
+   * setting (`__plainTableRowPagination`, the OpenDocument reader) the row
+   * keeps the band-end clip (`clip`).
+   * @compatRule word-over-page-cant-split-clip */
+  readonly overBandCantSplitRow: 'continue' | 'whole' | 'clip';
+  /** When the header rows of a continued table (§17.4.49) are repeated on a
+   * page: compatibility mode 15 (and any later mode) repeats them only when
+   * the next unit of the table fits below them (`next-unit`); an earlier or
+   * omitted mode repeats them whenever they fit the band themselves
+   * (`header-rows`), as does a model under the producer setting
+   * `__plainTableRowPagination`.
+   * @compatRule word-repeated-header-row-admission */
+  readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows';
+  /** The header rows (§17.4.49) of a table nested in a table cell: Word
+   * lays them out once, as ordinary rows of the nested table, in every
+   * compatibility mode (`once`). A model under the producer setting
+   * `__plainTableRowPagination` repeats them as those of any table
+   * (`repeat`; OpenDocument 1.3 part 3 §9.1.7 repeats the header rows of a
+   * table that does not fit a page and excepts no nested table).
+   * @compatRule word-nested-table-header-rows-once */
+  readonly nestedTableHeaderRows: 'once' | 'repeat';
   /**
    * Compatibility mode 15 keeps the section after a continuous break on a
    * page that already holds footnotes, independent of footnoteLayoutLikeWW8.
@@ -326,7 +350,11 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
   | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'>>
-  & { readonly __footnoteColumnBands?: boolean; readonly __wholeHeaderFooterStories?: boolean };
+  & {
+    readonly __footnoteColumnBands?: boolean;
+    readonly __wholeHeaderFooterStories?: boolean;
+    readonly __plainTableRowPagination?: boolean;
+  };
 
 /** Build the profile of one document. Pure, O(1) and allocation-light: it
  * is called once per document at the model boundary (body input and layout
@@ -358,6 +386,11 @@ export function buildDocxCompatProfile(
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
+    overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
+      : preMode15 ? 'whole' : 'continue',
+    repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true || preMode15
+      ? 'header-rows' : 'next-unit',
+    nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
     pageBreakBeforeSuppressesTopSpacing: mode15,

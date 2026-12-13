@@ -332,6 +332,7 @@ function buildMeasureState(
       // text-box table keep the group.
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -392,6 +393,8 @@ function buildMeasureState(
               startYPt: cellState.y,
               paragraphXPt: 0,
               availableWidthPt: paragraphWidthPt,
+              // No clearStopYPt: a cell's content has no block end while it
+              // is measured (the row grows and pagination splits it later).
               maximumYPt: cellState.pageH,
               suppressSpaceBefore: topBorder.suppressSpaceBefore,
             },
@@ -691,6 +694,9 @@ function acquireBodyParagraphAtLocation(
         paragraphXPt: location.availableBounds.xPt,
         availableWidthPt: availableInlineExtentPt,
         maximumYPt: state.pageH,
+        // The active body/column region's usable end, as the paginator
+        // computes it (block end less the footnote reserve).
+        clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
       },
       measurer: { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
@@ -1446,6 +1452,7 @@ function layoutBodyStory(
           ...(placement.container.noWrap && placement.container.noWrapMaximumWidthPt !== undefined
             ? { noWrapMaximumWidthPt: placement.container.noWrapMaximumWidthPt } : {}),
           maximumYPt: placement.availableBounds.yPt + placement.availableBounds.heightPt,
+          clearStopYPt: placement.availableBounds.yPt + placement.availableBounds.heightPt,
           suppressSpaceBefore: topBorder.suppressSpaceBefore,
         },
         measurer: {

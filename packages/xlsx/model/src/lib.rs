@@ -1926,6 +1926,14 @@ pub enum CellValue {
         /// ECMA-376 §18.4.3 phonetic display properties for the furigana above.
         #[serde(skip_serializing_if = "Option::is_none")]
         phonetic_pr: Option<PhoneticProperties>,
+        /// The line feeds of `text` are the boundaries of the cell's display
+        /// content: the `text:p` paragraphs and `text:line-break` elements
+        /// of an OpenDocument cell (ODF 1.3 Part 3 §9.1.4, §6.1.5), which
+        /// start a line whatever the cell's `wrap_text`. `false` for a
+        /// SpreadsheetML string, whose line feeds break a line only under
+        /// `wrapText` (§18.8.1).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        explicit_breaks: bool,
     },
     Number {
         number: f64,

@@ -20,7 +20,7 @@ const FONTS = {
 };
 
 /** Built-in number formats (ECMA-376 Part 1, §18.8.30) used by the corpus. */
-export const BUILTIN_NUMFMT = { 3: '#,##0', 10: '0.00%', 12: '# ?/?', 14: 'mm-dd-yy' };
+export const BUILTIN_NUMFMT = { 3: '#,##0', 10: '0.00%', 12: '# ?/?', 14: 'mm-dd-yy', 49: '@' };
 
 const colIndex = (letters) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 const splitRef = (ref) => {
@@ -94,7 +94,9 @@ class Styles {
     }).join('');
     const numFmts = this.numFmts.length
       ? `<numFmts count="${this.numFmts.length}">${this.numFmts
-        .map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(code)}"/>`).join('')}</numFmts>`
+        // A line feed in an attribute value is a character reference, or
+        // XML normalizes it to a space.
+        .map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(code).replace(/\n/g, '&#10;')}"/>`).join('')}</numFmts>`
       : '';
     const xfs = this.xfs.map((x) => {
       const a = {

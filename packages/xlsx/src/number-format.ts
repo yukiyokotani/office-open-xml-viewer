@@ -53,7 +53,15 @@ export interface FormattedCell {
   generalDecimal?: string;
   /** Value of a composed General section after sign and scale handling. */
   generalValue?: number;
+  /** The literals around the General keyword of the section, which every
+   *  width-dependent form keeps. */
+  generalAffixes?: GeneralSectionAffixes;
+  /** The General number is shown through a text format (`@`, built-in 49) or
+   *  between literals; see {@link generalForms} for what that changes. */
+  generalComposed?: boolean;
 }
+
+type GeneralSectionAffixes = NonNullable<ReturnType<typeof generalSectionAffixes>>;
 
 /** A conditional-format number format: a dxf's id and code, with the
  *  section divisors of an OpenDocument display factor. */
@@ -299,48 +307,65 @@ const GENERAL_MAX_CHARS = 11;
 const GENERAL_EXPONENTIAL_MAX_DECIMALS = 5;
 const GENERAL_SOURCE_DIGITS = 15;
 
-/** A positive finite value as 15 significant decimal digits `d0.d1d2… × 10^exp`. */
-interface DecimalDigits { digits: number[]; exp: number }
+/** A positive finite value as 15 significant decimal digits `d0.d1d2… × 10^exp`,
+ *  the digits as a string: every General form is a few slices of it. */
+interface DecimalDigits { digits: string; exp: number }
 
 function decimalDigits(abs: number): DecimalDigits {
-  const [mantissa, exponent] = abs.toExponential(GENERAL_SOURCE_DIGITS - 1).split('e');
+  // `d.dddddddddddddde±x`
+  const text = abs.toExponential(GENERAL_SOURCE_DIGITS - 1);
   return {
-    digits: mantissa.replace('.', '').split('').map(Number),
-    exp: Number(exponent),
+    digits: text[0] + text.slice(2, GENERAL_SOURCE_DIGITS + 1),
+    exp: Number(text.slice(GENERAL_SOURCE_DIGITS + 2)),
   };
+}
+
+const ZEROS = '0'.repeat(32);
+const zeros = (count: number): string => (count <= ZEROS.length ? ZEROS.slice(0, count) : '0'.repeat(count));
+
+/** `text` without its trailing zeros. */
+function withoutTrailingZeros(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 48) end--;
+  return end === text.length ? text : text.slice(0, end);
 }
 
 /** Rounds `value` half-up to `count` significant digits. `count === 0` rounds
  *  to the decade above the leading digit: one unit there, or zero (no digits);
  *  a negative count is zero. */
 function roundSignificant(value: DecimalDigits, count: number): DecimalDigits {
-  if (count < 0) return { digits: [], exp: value.exp };
-  const kept = value.digits.slice(0, count);
-  if ((value.digits[count] ?? 0) < 5) return { digits: kept, exp: value.exp };
-  let i = kept.length - 1;
-  for (; i >= 0; i--) {
-    if (kept[i] === 9) kept[i] = 0;
-    else { kept[i] += 1; break; }
-  }
+  if (count < 0) return { digits: '', exp: value.exp };
+  const { digits } = value;
+  if (count >= digits.length) return value;
+  const kept = digits.slice(0, count);
+  if (digits.charCodeAt(count) < 53) return { digits: kept, exp: value.exp };
+  // Add one unit in the last kept place: the nines at the end turn to zeros.
+  let i = count - 1;
+  while (i >= 0 && kept.charCodeAt(i) === 57) i--;
   // Carry out of the leading digit (or count === 0 rounding up): 10^(exp+1).
-  if (i < 0) return { digits: [1], exp: value.exp + 1 };
-  return { digits: kept, exp: value.exp };
+  if (i < 0) return { digits: '1', exp: value.exp + 1 };
+  return {
+    digits: kept.slice(0, i) + String.fromCharCode(kept.charCodeAt(i) + 1) + zeros(count - 1 - i),
+    exp: value.exp,
+  };
 }
 
 /** Fixed-point text of `value` rounded to `decimals` places, trailing
  *  fractional zeros dropped; `null` when the rounded value is zero. */
 function fixedText(value: DecimalDigits, decimals: number): string | null {
   const { digits, exp } = roundSignificant(value, value.exp + 1 + decimals);
-  if (!digits.some(d => d !== 0)) return null;
-  const digitAt = (power: number): number => {
-    const index = exp - power;
-    return index >= 0 && index < digits.length ? digits[index] : 0;
-  };
-  let intPart = '';
-  for (let power = Math.max(exp, 0); power >= 0; power--) intPart += digitAt(power);
-  let frac = '';
-  for (let power = -1; power >= -decimals; power--) frac += digitAt(power);
-  frac = frac.replace(/0+$/, '');
+  if (withoutTrailingZeros(digits) === '') return null;
+  let intPart: string;
+  let frac: string;
+  if (exp >= 0) {
+    // The digits down to the units place, then those after it.
+    intPart = digits.length > exp ? digits.slice(0, exp + 1) : digits + zeros(exp + 1 - digits.length);
+    frac = digits.slice(exp + 1, exp + 1 + decimals);
+  } else {
+    intPart = '0';
+    frac = (zeros(-exp - 1) + digits).slice(0, decimals);
+  }
+  frac = withoutTrailingZeros(frac);
   return frac ? `${intPart}.${frac}` : intPart;
 }
 
@@ -374,9 +399,12 @@ function generalFixed(value: DecimalDigits, budget: number): string | null {
  *  significant digits, trailing zeros dropped), or `null` when even `dE+xx`
  *  does not fit. */
 function generalExponential(value: DecimalDigits, budget: number): string | null {
-  for (let decimals = GENERAL_EXPONENTIAL_MAX_DECIMALS; decimals >= 0; decimals--) {
+  // `dE+xx` is the shortest there is, and each mantissa decimal past the
+  // first costs a character more than `d.dE+xx`: no wider rounding fits.
+  if (budget < 5) return null;
+  for (let decimals = Math.min(GENERAL_EXPONENTIAL_MAX_DECIMALS, Math.max(0, budget - 6)); decimals >= 0; decimals--) {
     const { digits, exp } = roundSignificant(value, decimals + 1);
-    const frac = digits.slice(1).join('').replace(/0+$/, '');
+    const frac = withoutTrailingZeros(digits.slice(1));
     const text = `${digits[0]}${frac ? `.${frac}` : ''}${formatExcelExponent(exp)}`;
     if (text.length <= budget) return text;
   }
@@ -392,44 +420,142 @@ function shownDigits(text: string): number {
  *  (§18.8.30 conditions for switching to exponential format). */
 function generalForBudget(value: DecimalDigits, budget: number): string | null {
   const fixed = generalFixed(value, budget);
+  if (fixed !== null && value.exp >= 0) return fixed;
   const exponential = generalExponential(value, budget);
   if (fixed === null || exponential === null) return fixed ?? exponential;
-  if (value.exp >= 0) return fixed;
   // Negative exponent: keep fixed point while it shows every significant
   // digit, or while exponential form would not show more of them.
-  const significant = value.digits.join('').replace(/0+$/, '').length;
+  const significant = withoutTrailingZeros(value.digits).length;
   const fixedDigits = shownDigits(fixed);
   if (fixedDigits >= significant) return fixed;
   return shownDigits(exponential) > fixedDigits ? exponential : fixed;
 }
 
-/**
- * Formats a number the way Excel's General format does (ECMA-376 §18.8.30).
- * Each character budget from the 11-character cap (sign excluded) down to one
- * has a single General form; the first that `fits` accepts is the display.
- * Narrower budgets first drop rounded decimal places, then switch to
- * exponential form as the §18.8.30 conditions require. Without `fits`, only
- * the cap applies (the text of a wide enough column). Returns `null` when no
- * form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps the shortest form).
- */
-export function formatGeneralNumber(num: number, fits?: (text: string) => boolean, regionalFormat = resolveRegionalFormat()): string | null {
-  return generalNumberWithDecimal(num, numberFormatSymbols(undefined, regionalFormat).decimal, fits);
+/** What stands around the forms of a General number: the decimal symbol, the
+ *  literals of its section, and whether it is composed (see
+ *  {@link generalForms}). */
+interface GeneralFormContext {
+  decimal: string;
+  /** The literals of a General section (§18.8.30), which stand around every
+   *  form and are measured with it; its `%` scales the value. */
+  affixes?: GeneralSectionAffixes;
+  composed?: boolean;
 }
 
-function generalNumberWithDecimal(num: number, decimal: string, fits?: (text: string) => boolean): string | null {
-  if (!Number.isFinite(num)) return String(num);
-  if (num === 0) return !fits || fits('0') ? '0' : null; // canonicalizes -0 to "0"
-  const sign = num < 0 ? '-' : '';
-  const value = decimalDigits(Math.abs(num));
-  let previous: string | null = null;
-  for (let budget = GENERAL_MAX_CHARS; budget >= 1; budget--) {
+/** The widest General form of a positive finite value where that is the
+ *  number as written (to General's 15 significant digits): up to eleven
+ *  characters without an exponent hold every digit, so no character budget
+ *  rounds it. `null` for any other value. */
+function writtenGeneralForm(abs: number): string | null {
+  let written = String(abs);
+  // Binary noise past the 15 digits General works on (205500.82299999997):
+  // the number those digits write, which a double holds exactly.
+  // (The largest doubles round up out of range there, to `Infinity`: such a
+  // text is no number as written, like one with an exponent.)
+  if (written.length > GENERAL_SOURCE_DIGITS) written = String(Number(abs.toPrecision(GENERAL_SOURCE_DIGITS)));
+  return written.length <= GENERAL_MAX_CHARS && /^[\d.]+$/.test(written) ? written : null;
+}
+
+/** The length of the rounded integer after which Excel was measured to show
+ *  a composed General's exponential form of the same length (see
+ *  {@link generalForms}). */
+const MEASURED_TIE_DIGITS = 5;
+
+/**
+ * The texts Excel's General format has for a number (ECMA-376 §18.8.30),
+ * widest first. Each character budget from the 11-character cap (sign
+ * excluded) down to one has a single General form: narrower budgets first
+ * drop rounded decimal places, then switch to exponential form as the
+ * §18.8.30 conditions require. A positive value below one ends in its
+ * rounded integer, `0`: Excel shows that where neither a decimal nor an
+ * exponential form fits (issue #2592).
+ *
+ * A composed General (a number under a text format, or a section with
+ * literals) also has, after a rounded integer of five digits, the exponential
+ * form of the same length, where plain General takes only a shorter one:
+ * Excel shows `1E+04` and `USD 1E+04` for 12345.678 at the one width that
+ * holds it and not `12346`, and `#` there under plain General (control
+ * workbooks, issue #2592). Which of the two shows is the caller's width test.
+ * Five digits is the only length Excel has been measured at: a longer integer
+ * (`79312345`, whose same-length exponential would be `7.93E+07`) and a
+ * percent section keep the plain General sequence until they are measured.
+ *
+ * A number has a dozen forms at most, so they are a list; `limit` stops at
+ * the first few (the text of a wide enough column is the first alone).
+ */
+function generalForms(num: number, context: GeneralFormContext, limit = Infinity): string[] {
+  const { decimal, affixes } = context;
+  // A lone section carries no sign of its own: the minus leads its literals.
+  const prefix = (num < 0 ? '-' : '') + (affixes?.prefix ?? '');
+  const suffix = affixes?.suffix ?? '';
+  // A percent section shows the value times 100: the product is the number
+  // whose digits are shown, and one out of range is shown as it is.
+  if (affixes?.percent) num *= 100;
+  if (!Number.isFinite(num)) return [prefix + String(Math.abs(num)) + suffix];
+  const form = (body: string): string => prefix + (decimal === '.' ? body : body.replace('.', decimal)) + suffix;
+  if (num === 0) return [form('0')]; // canonicalizes -0 to "0"
+  const abs = Math.abs(num);
+  const forms: string[] = [];
+  let budget = GENERAL_MAX_CHARS;
+  // The text of a wide enough column is for most values the number as
+  // written; the decimal digits are taken only for a form after that.
+  const written = writtenGeneralForm(abs);
+  if (written !== null) {
+    forms.push(form(written));
+    if (limit <= 1) return forms;
+    budget = written.length - 1;
+  }
+  const value = decimalDigits(abs);
+  const tie = (body: string): void => {
+    if (!context.composed || affixes?.percent || body.length !== MEASURED_TIE_DIGITS || !/^\d+$/.test(body)) return;
+    const exponential = generalExponential(value, MEASURED_TIE_DIGITS);
+    if (exponential?.length === MEASURED_TIE_DIGITS) forms.push(form(exponential));
+  };
+  if (written !== null) tie(written);
+  while (budget >= 1 && forms.length < limit) {
     const body = generalForBudget(value, budget);
-    if (body === null || body === previous) continue;
-    previous = body;
-    const text = sign + body.replace('.', decimal);
-    if (!fits || fits(text)) return text;
+    if (body === null) {
+      budget--;
+      continue;
+    }
+    forms.push(form(body));
+    tie(body);
+    // A form shorter than its budget is the form of every budget down to its
+    // own length: each budget takes the longest form it holds.
+    budget = Math.min(budget, body.length) - 1;
+  }
+  // A value that rounds to zero has no digit left to show. Only a positive
+  // one is measured: what Excel shows for a negative one (`-0`, `0`, `#`) is
+  // not, so it has no such form.
+  if (num > 0 && (value.exp < -1 || (value.exp === -1 && value.digits.charCodeAt(0) < 53))) forms.push(form('0'));
+  return forms;
+}
+
+/** The first General form of `num` that `fits` accepts ({@link generalForms}),
+ *  or the widest without `fits`: the text of a wide enough column. `null`
+ *  when no form fits (§18.8.30 then shows "#"; {@link fitGeneralNumber} keeps
+ *  the shortest form). */
+function firstGeneralForm(num: number, context: GeneralFormContext, fits?: (text: string) => boolean): string | null {
+  if (!fits) return generalForms(num, context, 1)[0] ?? null;
+  for (const text of generalForms(num, context)) {
+    if (fits(text)) return text;
   }
   return null;
+}
+
+/** Formats a number the way Excel's General format does (§18.8.30): the first
+ *  of its forms that `fits` accepts ({@link firstGeneralForm}). */
+export function formatGeneralNumber(num: number, fits?: (text: string) => boolean, regionalFormat = resolveRegionalFormat()): string | null {
+  return firstGeneralForm(num, { decimal: numberFormatSymbols(undefined, regionalFormat).decimal }, fits);
+}
+
+/** The context of the forms a formatted General cell shortens to. */
+function generalFormContext(formatted: FormattedCell, regionalFormat: string): GeneralFormContext {
+  return {
+    decimal: formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal,
+    affixes: formatted.generalAffixes,
+    composed: formatted.generalComposed,
+  };
 }
 
 /** The General text without a width: the 11-character cap alone. */
@@ -452,7 +578,7 @@ export function fitGeneralNumber(
 ): FormattedCell {
   if (cell.value.type !== 'number' || !formatted.general || fits(formatted.text)) return formatted;
   let shortest: string | null = null;
-  const text = generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, (candidate) => {
+  const text = firstGeneralForm(formatted.generalValue ?? cell.value.number, generalFormContext(formatted, regionalFormat), (candidate) => {
     shortest = candidate;
     return fits(candidate);
   });
@@ -461,13 +587,25 @@ export function fitGeneralNumber(
   return { ...formatted, text: shown };
 }
 
+/** The texts a cell can display: see {@link cellDisplayTexts}. */
+export interface CellDisplayTexts {
+  /** The unconstrained text: what a wide enough column shows. */
+  text: string;
+  /** Each further form a General number can shorten to, widest first.
+   *  Produced when asked for. Absent when there is none. With a
+   *  `query`, none when no form can contain it: the forms are made of the
+   *  characters of numbers and of the literals of the format. */
+  alternates?: (query?: string) => Iterable<string>;
+}
+
 /**
  * Every text a cell can display under its effective number format (the
- * conditional-formatting override included): one entry, or, for a General
- * number, each distinct form {@link fitGeneralNumber} can shorten it to,
- * widest first with the unconstrained text leading. Find indexes these,
- * because the shown form depends on the column width and font, which only
- * paint knows.
+ * conditional-formatting override included): its text and, for a General
+ * number, each distinct form {@link fitGeneralNumber} can shorten it to.
+ * Find matches these, because the shown form depends on the column width and
+ * font, which only paint knows. The shorter forms are not computed until
+ * asked for: Find asks only for a cell whose text does not match, and stops
+ * at the first form that does.
  */
 export function cellDisplayTexts(
   cell: Cell,
@@ -475,15 +613,97 @@ export function cellDisplayTexts(
   cfNumFmt?: { numFmtId: number; formatCode: string | null } | null,
   date1904 = false,
   regionalFormat = resolveRegionalFormat(),
-): string[] {
+): CellDisplayTexts {
   const formatted = formatCellValueWithColor(cell, styles, cfNumFmt, date1904, undefined, regionalFormat);
-  if (cell.value.type !== 'number' || !formatted.general) return [formatted.text];
-  const forms: string[] = [];
-  generalNumberWithDecimal(formatted.generalValue ?? cell.value.number, formatted.generalDecimal ?? numberFormatSymbols(undefined, regionalFormat).decimal, (candidate) => {
-    forms.push(candidate);
-    return false;
-  });
-  return forms.length > 0 ? forms : [formatted.text];
+  if (cell.value.type !== 'number' || !formatted.general) return { text: formatted.text };
+  const value = formatted.generalValue ?? cell.value.number;
+  const context = generalFormContext(formatted, regionalFormat);
+  return {
+    text: formatted.text,
+    alternates: (query) => (query !== undefined && !generalFormsCanContain(query, formatted.text, context)
+      ? NO_FORMS
+      : generalForms(value, context).filter((form) => form !== formatted.text)),
+  };
+}
+
+const NO_FORMS: readonly string[] = [];
+
+/** The ASCII characters every General form is made of besides its decimal
+ *  symbol and the literals of its section, in lowercase. `infinity` is the
+ *  text of a value out of range. */
+const GENERAL_FORM_CHARACTERS = '0123456789e+-infinity';
+
+/** {@link GENERAL_FORM_CHARACTERS} by character code. */
+const GENERAL_FORM_ASCII = new Uint8Array(128);
+for (let i = 0; i < GENERAL_FORM_CHARACTERS.length; i++) GENERAL_FORM_ASCII[GENERAL_FORM_CHARACTERS.charCodeAt(i)] = 1;
+/**
+ * Whether a form of {@link generalForms} shorter than `text`, the widest,
+ * can contain `query` as a search folds both. A search without a match asks
+ * this of every number of a sheet, so no form is produced for it, and its
+ * cost is one pass over the query, itself no longer than `text`, and at most
+ * one over the section's literals (two with their lowercase), which `text`
+ * contains:
+ *
+ * - no form is longer than `text`, and the fold of a search keeps lengths,
+ *   so a longer query is in none;
+ * - a query character that lowercases to an ASCII character is in a form
+ *   only if a form character lowercases to it, and what a form is made of is
+ *   known: digits, signs, `E`, the decimal symbol and the section's literals.
+ *   Lowercasing to ASCII does not depend on the neighbouring characters, so
+ *   this holds however the whole text is folded;
+ * - any other query character is ruled out only when every form is ASCII.
+ *   The fold of a non-ASCII text can depend on its context (a final sigma)
+ *   or leave a character as it is (one whose lowercase is longer), so such a
+ *   query is left to the search itself.
+ *
+ * Case is ignored throughout, which only lets more queries through.
+ */
+function generalFormsCanContain(query: string, text: string, context: GeneralFormContext): boolean {
+  if (query.length > text.length) return false;
+  // The query, once: the ASCII characters it needs that not every form has,
+  // one bit each in four words. They are this question's own: a question
+  // that fails, or that another one interrupts, leaves nothing for the next.
+  let w0 = 0;
+  let w1 = 0;
+  let w2 = 0;
+  let w3 = 0;
+  let wantsNonAscii = false;
+  for (let i = 0; i < query.length; i++) {
+    let code = query.charCodeAt(i);
+    if (code >= 128) {
+      const lower = query[i].toLowerCase();
+      code = lower.length === 1 ? lower.charCodeAt(0) : 128;
+      if (code >= 128) {
+        wantsNonAscii = true;
+        continue;
+      }
+    } else if (code >= 65 && code <= 90) code += 32;
+    if (GENERAL_FORM_ASCII[code]) continue;
+    const bit = 1 << (code & 31);
+    if (code < 32) w0 |= bit; else if (code < 64) w1 |= bit; else if (code < 96) w2 |= bit; else w3 |= bit;
+  }
+  if ((w0 | w1 | w2 | w3) === 0 && !wantsNonAscii) return true;
+  // The literals, once: the lowercase of each ASCII character, and whether
+  // there is any other. Those are read again in lowercase, since a character
+  // other than ASCII can lowercase to ASCII (the Kelvin sign).
+  let nonAscii = false;
+  const read = (literals: string): void => {
+    for (let i = 0; i < literals.length; i++) {
+      let code = literals.charCodeAt(i);
+      if (code >= 128) {
+        nonAscii = true;
+        continue;
+      }
+      if (code >= 65 && code <= 90) code += 32;
+      const keep = ~(1 << (code & 31));
+      if (code < 32) w0 &= keep; else if (code < 64) w1 &= keep; else if (code < 96) w2 &= keep; else w3 &= keep;
+    }
+  };
+  const { affixes, decimal } = context;
+  const parts = affixes ? [affixes.prefix, affixes.suffix, decimal] : [decimal];
+  for (const part of parts) read(part);
+  if (nonAscii && (w0 | w1 | w2 | w3) !== 0) for (const part of parts) read(part.toLowerCase());
+  return (w0 | w1 | w2 | w3) === 0 && (!wantsNonAscii || nonAscii);
 }
 
 function applyFormat(
@@ -508,11 +728,10 @@ function applyFormat(
   // word "General" instead of the value (issue #358).
   if (formatCode && formatCode.trim().toLowerCase() === 'general') {
     const divisor = sectionDivisor(divisors, 0);
-    // Width fitting re-derives the General forms from the cell's own value,
-    // so only an undivided General stays fittable.
     const decimal = numberFormatSymbols(locales?.[0], regionalFormat).decimal;
-    const text = generalNumberWithDecimal(num / divisor, decimal) ?? '';
-    if (divisor !== 1) return { text };
+    const text = firstGeneralForm(num / divisor, { decimal }) ?? '';
+    // Width fitting re-derives the General forms from the divided value.
+    if (divisor !== 1) return { text, general: true, generalDecimal: decimal, generalValue: num / divisor };
     return locales?.[0] ? { text, general: true, generalDecimal: decimal } : { text, general: true };
   }
   // §18.8.30 implies a built-in code when no numFmt is authored. An explicit
@@ -527,8 +746,9 @@ function applyFormat(
   // sign-section semantics match exactly.
   const builtinNumeric = BUILTIN_NUMERIC_FMT[numFmtId];
   if (builtinNumeric) return applyFormatCode(num, builtinNumeric, date1904, undefined, undefined, regionalFormat);
-  // `@` shows the stored number as text, with the regional decimal separator.
-  if (numFmtId === 49) return { text: String(num).replace('.', numberFormatSymbols(undefined, regionalFormat).decimal) };
+  // 49 (`@`) has no numeric section: like an authored `@` code, a number
+  // under it shows as General.
+  if (numFmtId === 49) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true };
   // 0 (General) and every unknown id.
   return { text: formatGeneralText(num, regionalFormat), general: true };
 }
@@ -1093,7 +1313,8 @@ function applyFormatCode(
   // Positional (positive;negative;zero) or condition-driven selection, the
   // text section left out (§18.8.30); shared with chart labels.
   const selected = selectFormatSection(num, formatCode);
-  if (selected === null) return { text: formatGeneralText(num, regionalFormat), general: true };
+  // A code with a text section alone (`@`, `"ID "@`): the number shows as General.
+  if (selected === null) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true };
   // No criterion met and no else → Excel shows "#" across the cell.
   if (selected === 'none') return { text: '#' };
   const { section: chosen, useMagnitude } = selected;
@@ -1112,17 +1333,15 @@ function applyFormatCode(
   // General between the section's literals (§18.8.30).
   const general = generalSectionAffixes(chosen.body);
   if (general) {
-    if (locale && divisor === 1 && chosen.body.trim().toLowerCase() === 'general') {
-      const text = generalNumberWithDecimal(serial, symbols.decimal) ?? '';
-      return {
-        text, general: true, generalDecimal: symbols.decimal, generalValue: serial,
-        ...(chosen.color ? { color: chosen.color } : {}),
-      };
-    }
-    const scaled = general.percent ? serial * 100 : serial;
-    // A lone section carries no sign of its own: the minus leads it.
-    const text = (scaled < 0 ? '-' : '') + general.prefix + (generalNumberWithDecimal(Math.abs(scaled), symbols.decimal) ?? '') + general.suffix;
-    return chosen.color ? { text, color: chosen.color } : { text };
+    // A lone section carries no sign of its own: the minus leads it. The
+    // literals stay around each shorter form a narrow cell takes.
+    const composed = general.prefix !== '' || general.suffix !== '';
+    const text = firstGeneralForm(serial, { decimal: symbols.decimal, affixes: general }) ?? '';
+    return {
+      text, general: true, generalDecimal: symbols.decimal, generalValue: serial, generalAffixes: general,
+      ...(composed ? { generalComposed: true } : {}),
+      ...(chosen.color ? { color: chosen.color } : {}),
+    };
   }
   const formatted = isDateFormatSection(chosen.body)
     ? dateFormattedCell(formatExcelDateTime(serial, chosen.body, date1904, regionalFormat, locale), serial, date1904)

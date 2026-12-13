@@ -576,6 +576,9 @@ describe('body tables under headers and footers taller than the body area', () =
       fontFamilyClasses: {},
     };
     const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    // The later body bands have no height: the cantSplit row keeps the
+    // band-end clip in mode 15 too (word-over-page-cant-split-clip fragments
+    // a row only where a later band has room; unmeasured here).
     expect(pages.map((page) => page.layers.body.map((node) => [node.kind, node.flowBounds.yPt, node.flowBounds.heightPt])))
       .toEqual([[['table', 20, 100]], [['paragraph', 140, 0]]]);
   });
@@ -1211,7 +1214,8 @@ describe('headers and footers taller than the body area before compatibility mod
 
   // An 84pt exact repeated header row, then a row of one 110pt line with a
   // footnote reserving 16pt: page 2 repeats the header and paints the first
-  // 16pt of the row below it, with its footnote.
+  // 16pt of the row below it, with its footnote. A fragment that refers to
+  // footnotes is outside word-repeated-header-row-admission (unmeasured).
   it('repeats the header above a clipped footnoted row on an ordinary page', () => {
     for (const settings of bothModes) {
       const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
@@ -1388,10 +1392,6 @@ describe('headers and footers taller than the body area before compatibility mod
     ['a cantSplit header row between the two bands', () => ({
       ...threeLineHeader, body: [tableOf([exactHeader(true), ...sourceRows(15, true)]), paragraph('p')],
     }), headerThenRows],
-    // Kept whole, the cantSplit row is clipped at the band end on page 1.
-    ['a cantSplit auto header row taller than every band', () => ({
-      body: [tableOf([autoHeader(true), ...sourceRows(15, true)]), paragraph('p')],
-    }), [lineTexts(12), rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]],
     ['a floating table with a header row between the two bands', () => ({
       ...threeLineHeader, body: [floating([exactHeader(), ...sourceRows(15)]), paragraph('p')],
     }), headerThenRows],
@@ -1409,6 +1409,17 @@ describe('headers and footers taller than the body area before compatibility mod
     for (const settings of bothModes) {
       expect(pageTexts(narrowPages({ ...noStories, section, ...over() }, settings))).toEqual(expected);
     }
+  });
+
+  // word-over-page-cant-split-clip: before mode 15 the cantSplit header row
+  // is placed whole, once, past the band end; in mode 15 it splits as the
+  // auto header row above does. It is not repeated in either.
+  it.each([
+    [undefined, [lineTexts(12), rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]],
+    [{ compatibilityMode: 15 }, twelveThenRows],
+  ] as const)('ends the pagination of a cantSplit auto header row taller than every band (%o)', (settings, expected) => {
+    const body = [tableOf([autoHeader(true), ...sourceRows(15, true)]), paragraph('p')];
+    expect(pageTexts(narrowPages({ ...noStories, section, body }, settings))).toEqual(expected);
   });
 
   // A 100pt exact header row fills the 100pt band that every page offers:
@@ -1482,9 +1493,13 @@ describe('headers and footers taller than the body area before compatibility mod
   });
 
   // A cantSplit row of rotated text (§17.4.72) with a 6pt top margin below
-  // a 95pt header row: the text box starts past the band end. The row is
-  // painted on page 2 without the header row, its text inside the clip.
-  it('leaves out a repeated header row above rotated cell text past the band end', () => {
+  // a 95pt header row: the text box starts past the band end. In mode 15 the
+  // row does not fit below the header row and is painted on page 2 without
+  // it, its text inside the clip (word-repeated-header-row-admission).
+  // Before mode 15 the header row fits the band and is repeated, and the
+  // row is placed whole below it, past the band end and unclipped
+  // (word-over-page-cant-split-clip).
+  it('places rotated cell text below a repeated header row by mode', () => {
     const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
     const rotated = { ...row('', true), cells: [{ ...marginCell('rotated'), textDirection: 'tbRl' }] };
     for (const settings of bothModes) {
@@ -1492,6 +1507,12 @@ describe('headers and footers taller than the body area before compatibility mod
       const placed = pages[1]!.layers.body[0]!;
       expect(placed.kind).toBe('table');
       if (placed.kind !== 'table') continue;
+      if (settings === undefined) {
+        expect(placed.rows.map((placedRow) => placedRow.repeatedHeader === true)).toEqual([true, false]);
+        expect(placed.clipBounds).toBeUndefined();
+        expect(pageTexts(pages).join(',')).toContain('rotated');
+        continue;
+      }
       expect(placed.rows.map((placedRow) => placedRow.repeatedHeader === true)).not.toContain(true);
       // The rotated content box, mapped into the table as canvas-table.ts paints it.
       const placedCell = placed.rows[0]!.cells[0]!;
@@ -1517,10 +1538,15 @@ describe('headers and footers taller than the body area before compatibility mod
       cells: [{ ...cell('Code'), widthPt: 40 }, { ...cell('Qty'), widthPt: 40 }],
     };
     const data = { ...row('', true), cells: [{ ...cell('V'), widthPt: 40 }, { ...blank, widthPt: 40 }] };
-    for (const settings of bothModes) {
-      const pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, settings);
-      expect(paintedTexts(pages)).toEqual(['Code,Qty', 'Code,Qty,V', 'P']);
-    }
+    // Before mode 15 the header rows fit the band and are repeated; the
+    // cantSplit row below them is placed whole past the band end, so a cell
+    // of spaces is painted too. In mode 15 the row (31pt) does not fit below
+    // them and the page is laid out without them
+    // (word-repeated-header-row-admission).
+    const before = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, undefined);
+    expect(paintedTexts(before).map((text) => text.replace(/,\s+$/, ''))).toEqual(['Code,Qty', 'Code,Qty,V', 'P']);
+    const mode15Pages = narrowPages({ ...noStories, section, body: [tableOf([header, data]), paragraph('P')] }, { compatibilityMode: 15 });
+    expect(paintedTexts(mode15Pages).map((text) => text.replace(/,\s+(?=,|$)/, ''))).toEqual(['Code,Qty', 'V,P']);
   });
 
   // Header rows stay where leaving them out would not help: a floating
