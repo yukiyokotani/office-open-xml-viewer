@@ -3415,7 +3415,8 @@ fn selected_note_separator_story(
             !matches!(
                 run,
                 DocRun::Break {
-                    break_type: BreakType::RenderedPage
+                    break_type: BreakType::RenderedPage,
+                    ..
                 }
             ) && !revision
                 .is_some_and(|revision| matches!(revision.kind.as_str(), "deletion" | "moveFrom"))
@@ -3432,7 +3433,8 @@ fn selected_note_separator_story(
                 DocRun::Text(_)
                     | DocRun::Field(_)
                     | DocRun::Break {
-                        break_type: BreakType::Line
+                        break_type: BreakType::Line,
+                        ..
                     }
             ) || matches!(run, DocRun::Image(image) if !image.anchor)
                 // An inline VML picture.
@@ -5263,6 +5265,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_line_boxes: false,
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
+        plain_table_row_pagination: false,
     })
 }
 
@@ -6489,6 +6492,7 @@ fn leading_column_break_line(
     }
     let [DocRun::Break {
         break_type: BreakType::Column,
+        ..
     }, DocRun::Text(text), ..] = paragraph.runs.as_slice()
     else {
         return None;
@@ -6663,7 +6667,7 @@ impl BodyParseCursor {
                     && result.frame_pr.is_none()
                 {
                     for run in &mut result.runs {
-                        if let DocRun::Break { break_type } = run {
+                        if let DocRun::Break { break_type, .. } = run {
                             if matches!(break_type, BreakType::Page | BreakType::Column) {
                                 *break_type = BreakType::Line;
                             }
@@ -6693,6 +6697,7 @@ impl BodyParseCursor {
                     match &result.runs[0] {
                         DocRun::Break {
                             break_type: BreakType::Page,
+                            ..
                         } => Some(BreakType::Page),
                         _ => None,
                     }
@@ -7270,7 +7275,8 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
         matches!(
             r,
             DocRun::Break {
-                break_type: BreakType::Page | BreakType::Column
+                break_type: BreakType::Page | BreakType::Column,
+                ..
             }
         )
     };
@@ -7287,7 +7293,8 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
                     !matches!(
                         run,
                         DocRun::Break {
-                            break_type: BreakType::RenderedPage
+                            break_type: BreakType::RenderedPage,
+                            ..
                         }
                     )
                 })
@@ -7297,7 +7304,8 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
             !matches!(
                 r,
                 DocRun::Break {
-                    break_type: BreakType::RenderedPage
+                    break_type: BreakType::RenderedPage,
+                    ..
                 }
             )
         });
@@ -7325,6 +7333,7 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
         match &run {
             DocRun::Break {
                 break_type: BreakType::Page,
+                ..
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
@@ -7334,6 +7343,7 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
             }
             DocRun::Break {
                 break_type: BreakType::Column,
+                ..
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
@@ -7341,6 +7351,7 @@ fn old_split_para_on_page_breaks(para: DocParagraph) -> Vec<OldParaPiece> {
             }
             DocRun::Break {
                 break_type: BreakType::RenderedPage,
+                ..
             } => { /* ignored hint */ }
             // `chunks` is seeded with one Vec and only ever pushed to, so
             // `last_mut()` is always Some.
@@ -11200,7 +11211,20 @@ fn parse_run_inner(
                         _ => BreakType::Line,
                     })
                     .unwrap_or(BreakType::Line);
-                runs.push(DocRun::Break { break_type });
+                // §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3) only chooses where a
+                // text-wrapping break restarts; page and column breaks ignore it.
+                // `none`, an unknown value and an absent attribute are the
+                // ordinary break.
+                let clear = match break_type {
+                    BreakType::Line => match attr_w(child, "clear").as_deref() {
+                        Some("left") => Some(BreakClear::Left),
+                        Some("right") => Some(BreakClear::Right),
+                        Some("all") => Some(BreakClear::All),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                runs.push(DocRun::Break { break_type, clear });
             }
             "cr" => {
                 // ECMA-376 §17.3.3.4 <w:cr> — a carriage return. The spec defines
@@ -11211,6 +11235,7 @@ fn parse_run_inner(
                 // it fell into the `_ => {}` arm and silently vanished.
                 runs.push(DocRun::Break {
                     break_type: BreakType::Line,
+                    clear: None,
                 });
             }
             "noBreakHyphen" | "softHyphen" => {
@@ -11371,6 +11396,7 @@ fn parse_run_inner(
                 // (currently: only inside ruby-bearing paragraphs).
                 runs.push(DocRun::Break {
                     break_type: BreakType::RenderedPage,
+                    clear: None,
                 });
             }
             "ruby" => {
@@ -15747,6 +15773,15 @@ fn parse_vml_pict_shape(
             run.inline = true;
             run.inline_offset_x_pt = offset_x_pt;
             run.inline_offset_y_pt = offset_y_pt;
+        } else if run.vml_horizontal_rule.take().is_some() {
+            // Word inserts a horizontal rule only as an inline object; an
+            // absolutely positioned `o:hr` has no rule layout here, so it
+            // keeps its shape box and stays disclosed.
+            run.text_box_content.push(TextBoxBlockWire::Unsupported {
+                kind: "unsupportedTextBoxBlock".into(),
+                q_name: "v:shape".into(),
+                source_path: vec![run.text_box_content.len()],
+            });
         }
         run
     })
@@ -15979,10 +16014,25 @@ fn parse_vml_shape(
             coordinates.css_length(style, "height").unwrap_or(0.0),
         )
     };
+    // A horizontal rule with an `o:hrpct` length takes its width from layout;
+    // Word writes such a rule with `width:0`. Only a preset box can be sized
+    // later: a custom path's or a line's coordinates resolve against the
+    // authored extent, so such a rule keeps its own width (as `o:hrpct="0"`).
+    let resizable_box = !is_line_geometry
+        && preset_geometry.is_some()
+        && vml_geometry::path_source(shape, shape_type).is_none();
+    let horizontal_rule =
+        vml_geometry::horizontal_rule(shape, shape_type).map(|rule| VmlHorizontalRule {
+            width_fraction: rule.width_fraction.filter(|_| resizable_box),
+            ..rule
+        });
+    let layout_width = horizontal_rule
+        .as_ref()
+        .is_some_and(|rule| rule.width_fraction.is_some());
     if width_pt < 0.0
         || height_pt < 0.0
         || (is_line_geometry && width_pt == 0.0 && height_pt == 0.0)
-        || (!is_line_geometry && (width_pt == 0.0 || height_pt == 0.0))
+        || (!is_line_geometry && ((width_pt == 0.0 && !layout_width) || height_pt == 0.0))
     {
         return None;
     }
@@ -16172,7 +16222,7 @@ fn parse_vml_shape(
         || malformed_text_rects
         || unacquired_wrap_polygon
         || resolved_fill.incomplete
-        || vml_geometry::incomplete_leaf(shape, shape_type)
+        || vml_geometry::incomplete_leaf(shape, shape_type, true)
     {
         // Malformed path/formula input must not erase otherwise available text
         // or paint a substitute rectangle. Retain the story and disclose only
@@ -16345,6 +16395,7 @@ fn parse_vml_shape(
         text_inset_r,
         text_inset_b,
         anchor_acquisition,
+        vml_horizontal_rule: horizontal_rule,
         ..Default::default()
     })
 }
@@ -20019,15 +20070,19 @@ mod tests {
             })),
             2 => DocRun::Break {
                 break_type: BreakType::Line,
+                clear: None,
             },
             3 => DocRun::Break {
                 break_type: BreakType::Page,
+                clear: None,
             },
             4 => DocRun::Break {
                 break_type: BreakType::Column,
+                clear: None,
             },
             5 => DocRun::Break {
                 break_type: BreakType::RenderedPage,
+                clear: None,
             },
             _ => unreachable!(),
         };
@@ -20061,11 +20116,13 @@ mod tests {
                     para.runs.iter().rev().find(|run| !matches!(
                         run,
                         DocRun::Break {
-                            break_type: BreakType::RenderedPage
+                            break_type: BreakType::RenderedPage,
+                            ..
                         }
                     )),
                     Some(DocRun::Break {
-                        break_type: BreakType::Column
+                        break_type: BreakType::Column,
+                        ..
                     })
                 );
                 let old = old_split_para_on_page_breaks(para.clone());
@@ -22056,6 +22113,38 @@ mod tests {
     // These four elements fell into `parse_run_inner`'s `_ => {}` arm and lost
     // their visible content; each test pins the emitted model.
 
+    // §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3) belongs to text-wrapping
+    // breaks only: page and column breaks, `none` and unknown values carry none.
+    #[test]
+    fn br_clear_is_kept_on_text_wrapping_breaks_only() {
+        let base = RunFmt::default();
+        let runs = parse_para(
+            r#"<w:r><w:br w:clear="left"/><w:br w:type="textWrapping" w:clear="right"/><w:br w:clear="all"/><w:br w:clear="none"/><w:br w:clear="diagonal"/><w:br/><w:br w:type="page" w:clear="all"/><w:br w:type="column" w:clear="left"/></w:r>"#,
+            &base,
+            &StyleMap::parse(""),
+        );
+        let breaks: Vec<(BreakType, Option<BreakClear>)> = runs
+            .iter()
+            .filter_map(|r| match r {
+                DocRun::Break { break_type, clear } => Some((break_type.clone(), *clear)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            breaks,
+            vec![
+                (BreakType::Line, Some(BreakClear::Left)),
+                (BreakType::Line, Some(BreakClear::Right)),
+                (BreakType::Line, Some(BreakClear::All)),
+                (BreakType::Line, None),
+                (BreakType::Line, None),
+                (BreakType::Line, None),
+                (BreakType::Page, None),
+                (BreakType::Column, None),
+            ]
+        );
+    }
+
     // §17.3.3.4 <w:cr> — a carriage return is "identical to a break character with
     // null type and clear attributes", i.e. a text-wrapping line break.
     #[test]
@@ -22069,7 +22158,7 @@ mod tests {
         let breaks: Vec<&BreakType> = runs
             .iter()
             .filter_map(|r| match r {
-                DocRun::Break { break_type } => Some(break_type),
+                DocRun::Break { break_type, .. } => Some(break_type),
                 _ => None,
             })
             .collect();
@@ -22601,6 +22690,7 @@ mod tests {
             (
                 DocRun::Break {
                     break_type: BreakType::Line,
+                    clear: None,
                 },
                 "break",
             ),
@@ -38525,6 +38615,62 @@ mod vml_pict_tests {
         let offset = |shape: &ShapeRun| (shape.inline_offset_x_pt, shape.inline_offset_y_pt);
         assert_eq!(offset(&shapes[0]), (20.0, 10.0));
         assert_eq!(offset(&shapes[1]), (0.0, 0.0));
+    }
+
+    /// Part 4 §19.1.2 `o:hr`: an inline rule is acquired with its length
+    /// ([MS-OI29500] §2.1.1790: hrpct in tenths of a percent, default 1000, 0 = own
+    /// width) and ST_HrAlign alignment instead of the unsupported marker; an
+    /// absolutely positioned rule stays disclosed.
+    #[test]
+    fn inline_vml_horizontal_rule_is_acquired() {
+        let body = format!(
+            r##"<w:document{ns}><w:body>
+              <w:p><w:r><w:pict><v:rect style="width:0;height:1.5pt" o:hralign="center" o:hrstd="t" o:hr="t" fillcolor="#a0a0a0" stroked="f"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="width:0;height:3pt" o:hrpct="500" o:hralign="right" o:hrstd="t" o:hrnoshade="t" o:hr="t" fillcolor="#12bfd8" stroked="f"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="width:120pt;height:2pt" o:hrpct="0" o:hr="t" stroked="f"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="width:0;height:2pt" o:hrpct="1500" o:hralign="middle" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect style="position:absolute;width:100pt;height:2pt" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:shape style="width:50pt;height:2pt" coordsize="10,10" path="m,l10,,10,10,,10xe" o:hrpct="500" o:hr="t"/></w:pict></w:r></w:p>
+              <w:p><w:r><w:pict><v:rect xmlns:z="urn:example:foreign" style="width:100pt;height:2pt" z:hr="t" z:hrpct="500"/></w:pict></w:r></w:p>
+            </w:body></w:document>"##,
+            ns = VML_NS,
+        );
+        let shapes = shape_runs(&body, &HashMap::new());
+        assert_eq!(shapes.len(), 7);
+        let rule = |shape: &ShapeRun| {
+            shape
+                .vml_horizontal_rule
+                .as_ref()
+                .map(|rule| (rule.width_fraction, rule.align.clone()))
+        };
+        assert!(shapes[..4]
+            .iter()
+            .all(|shape| shape.inline && shape.text_box_content.is_empty()));
+        assert_eq!(rule(&shapes[0]), Some((Some(1.0), "center".into())));
+        assert_eq!(shapes[0].height_pt, 1.5);
+        assert!(matches!(
+            shapes[0].fill.as_ref(),
+            Some(ShapeFill::Solid { color }) if color.eq_ignore_ascii_case("a0a0a0")
+        ));
+        assert_eq!(rule(&shapes[1]), Some((Some(0.5), "right".into())));
+        assert_eq!(rule(&shapes[2]), Some((None, "left".into())));
+        assert_eq!(shapes[2].width_pt, 120.0);
+        assert_eq!(rule(&shapes[3]), Some((Some(1.0), "left".into())));
+        assert_eq!(rule(&shapes[4]), None);
+        assert!(!shapes[4].inline);
+        assert_eq!(shapes[4].text_box_content.len(), 1);
+        // A custom path resolves against its authored extent: own width.
+        assert_eq!(rule(&shapes[5]), Some((None, "left".into())));
+        assert_eq!(shapes[5].width_pt, 50.0);
+        // o:hrnoshade is kept; it defaults to false (a shaded rule).
+        let no_shade =
+            |shape: &ShapeRun| shape.vml_horizontal_rule.as_ref().map(|rule| rule.no_shade);
+        assert_eq!(no_shade(&shapes[0]), Some(false));
+        assert_eq!(no_shade(&shapes[1]), Some(true));
+        // Only the Office namespace makes a rule; a foreign `hr` stays an
+        // unknown attribute and is disclosed as before.
+        assert_eq!(rule(&shapes[6]), None);
+        assert_eq!(shapes[6].text_box_content.len(), 1);
     }
 
     /// ECMA-376 Part 4's transitional VML schema places `textpathok` on

@@ -10,6 +10,7 @@ import { layoutDocument } from './document-layout.js';
 import { layoutDocumentInput } from './layout/document.js';
 import { layoutSourceStoreOf } from './layout/runtime-state.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
+import * as paginationWorkBudget from './layout/pagination-work-budget.js';
 import type { LayoutOptions } from './layout/options.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, NoteLayout, PaintNode } from './layout/types.js';
@@ -346,3 +347,26 @@ it('does not scan the incoming body for anchors on each drained tail page', () =
   expect(long.tailPages).toBeGreaterThan(short.tailPages + 3);
   expect(long.reads).toBe(short.reads);
 }, 60_000);
+
+// A note reserve moves the usable end of the pages it lands on. Only a
+// clearing break (§17.3.3.1 w:clear) reads that end, so a chain of plain
+// paragraphs must reacquire exactly as often as before the clear stop existed
+// (#2562): the count below is the merge-base count of this document.
+it('does not reacquire a keep-with-next chain when a note reserve moves the usable end', () => {
+  const misses: { misses: number }[] = [];
+  const createBudget = paginationWorkBudget.createPaginationWorkBudget;
+  const factory = vi.spyOn(paginationWorkBudget, 'createPaginationWorkBudget').mockImplementation(source => {
+    const budget = createBudget(source);
+    misses.push(budget);
+    return budget;
+  });
+  try {
+    const body = Array.from({ length: 40 }, (_, i) => exactLine(run(`body ${i}`) + (i === 5 ? ref(1) : ''), 19))
+      .join('').replaceAll('<w:pPr>', '<w:pPr><w:keepNext/>');
+    const model = parse(body + `<w:sectPr>${a4Geometry}</w:sectPr>`, noteXml(1, exactLine(run('note 0'))), mode15);
+    render(model);
+  } finally {
+    factory.mockRestore();
+  }
+  expect(misses.reduce((sum, budget) => sum + budget.misses, 0)).toBe(47);
+});

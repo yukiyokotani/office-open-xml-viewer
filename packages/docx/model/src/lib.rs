@@ -768,6 +768,16 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub libre_office_no_external_leading: bool,
+    /// Private producer flag (never set by the DOCX parsers): Word's measured
+    /// table row rules (word-over-page-cant-split-clip,
+    /// word-repeated-header-row-admission) do not apply. A row that may not
+    /// split and that no page band holds keeps the band-end clip, and header
+    /// rows repeat wherever they fit.
+    #[serde(
+        rename = "__plainTableRowPagination",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub plain_table_row_pagination: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
@@ -1943,6 +1953,12 @@ pub enum DocRun {
     #[serde(rename_all = "camelCase")]
     Break {
         break_type: BreakType,
+        /// ECMA-376 §17.3.3.1 `w:br@w:clear` (ST_BrClear, §17.18.3): where a
+        /// text-wrapping break restarts beside floating objects. Only set on a
+        /// `Line` break; `None` is `none` (and the attribute's absence), an
+        /// ordinary break to the next line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clear: Option<BreakClear>,
     },
     Field(Box<FieldRun>),
     // Boxed: ShapeRun is by far the largest Run variant; boxing keeps the
@@ -2353,6 +2369,26 @@ pub struct VmlSkew {
     pub absolute_perspective: bool,
 }
 
+/// A VML horizontal rule (ECMA-376 Part 4 §19.1.2, `o:hr` on every shape element). The rule is an
+/// inline object whose length depends on the width it is laid out in, so
+/// layout, not the parser, resolves its box.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct VmlHorizontalRule {
+    /// `o:hrpct` as a fraction of the page width without margins
+    /// ([MS-OI29500] §2.1.1790 notes ss/tt/uu: tenths of a percent,
+    /// 0..=1000, default 1000).
+    /// `None` for `o:hrpct="0"` (note fff): the length is the shape's own
+    /// `width`.
+    pub width_fraction: Option<f64>,
+    /// `o:hrnoshade` (default false): the rule has no 3-D shading.
+    pub no_shade: bool,
+    /// `o:hralign` (Part 4 §19.2.3.16 ST_HrAlign): "left" (default),
+    /// "center" or "right".
+    pub align: String,
+}
+
 /// Part 4 §§19.2.2.1/.6/.17/.29/.32: an independent edge pen.
 /// Defaults belong to this pen, never to its parent v:stroke.
 #[derive(Serialize, Debug, Clone)]
@@ -2415,6 +2451,13 @@ pub struct ShapeRun {
         skip_serializing_if = "Option::is_none"
     )]
     pub inline_group_rotation: Option<f64>,
+    /// Part 4 §19.1.2 `o:hr`: this inline VML shape is a horizontal rule.
+    /// Parser-private; layout sizes and aligns the rule in its line.
+    #[serde(
+        rename = "__vmlHorizontalRule",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub vml_horizontal_rule: Option<VmlHorizontalRule>,
     /// ECMA-376 §20.4.2.6 `wp:effectExtent` of an inline (`wp:inline`) shape,
     /// [left, top, right, bottom] in points; `None` for anchors and zero.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4271,6 +4314,21 @@ pub enum BreakType {
     /// runs). Kept distinct from `Page` only so the stripping stays explicit.
     /// Serialized as `renderedPage` for the TS side.
     RenderedPage,
+}
+
+/// ECMA-376 §17.18.3 ST_BrClear: the restart location of a text-wrapping
+/// break (§17.3.3.1) on a line that a floating object interrupts. `none`, the
+/// ordinary break, is represented by the absence of a value.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum BreakClear {
+    /// Restart on the next line not interrupted by any floating object.
+    All,
+    /// Restart in the next text region unblocked on the left.
+    Left,
+    /// Restart in the next text region unblocked on the right.
+    Right,
 }
 
 // ===== Table =====

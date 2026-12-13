@@ -716,13 +716,19 @@ export interface DrawingPlacement {
   readonly kind: 'drawing';
   readonly range: TextRange;
   readonly drawingId: LayoutNodeId;
+  /** Parsed run occurrence of an inline drawing (shape or unavailable
+   * picture placeholder) laid out on this line. The line owns that drawing:
+   * a paragraph fragment acquires it from the lines it keeps. Absent on the
+   * placements of drawings that are not line content. */
+  readonly sourceRunIndex?: number;
   readonly bounds: LayoutRect;
   /** An unavailable picture's placeholder clipped to its line like the
    * picture (ResourcePlacement.lineClip): top and bottom of the line box
    * relative to `bounds.yPt`. */
   readonly lineClip?: Readonly<{ topPt: number; bottomPt: number }>;
   /** WORD_CELL_CONTENT_CLIP: the placeholder of a VML picture escapes the cell
-   * content clip like that picture. */
+   * content clip like that picture; WORD_VML_HORIZONTAL_RULE_LINE: so does a
+   * horizontal rule, which overflows its cell. */
   readonly escapesCellClip?: true;
   readonly advancePt: number;
 }

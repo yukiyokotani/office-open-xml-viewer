@@ -33,9 +33,55 @@ export interface FindCell {
   /** Other texts the cell may display. A General number shortens to its
    *  column width at paint (ECMA-376 §18.8.30), so find also matches each
    *  shorter form; `text` is searched first, and the cell's matches come from
-   *  the first of these texts that has any, so no cell is counted twice. */
-  alternates?: readonly string[];
+   *  the first of these texts that has any, so no cell is counted twice.
+   *  They are asked for only when `text` has no match and read one at a time
+   *  up to the first that has one, so a search never holds the forms of a
+   *  whole sheet. The query is passed so that a cell none of whose forms can
+   *  contain it produces none. */
+  alternates?: (query?: string) => Iterable<string>;
 }
+
+/** The cells of one sheet, in document order. A search reads them one at a
+ *  time, giving the host a turn between slices, so a source that produces a
+ *  cell's text as it is read (a generator over the worksheet) keeps the
+ *  formatting of a large sheet interruptible as well. */
+export interface FindSheetCells extends Iterable<FindCell> {
+  /** Called once the search has stopped reading, whether it finished, failed
+   *  or was replaced: releases what the source holds (a worksheet lease). */
+  release?(): void;
+}
+
+/** What a search needs from its host to stay interruptible. */
+export interface FindSchedule {
+  /** A monotonic clock, in milliseconds. */
+  now(): number;
+  /** Resolves once the host has had a turn (input, paint, a newer search). */
+  pause(): Promise<void>;
+}
+
+/** How long a search matches cells before it gives the host a turn. */
+const FIND_SLICE_MS = 12;
+/** Cells matched between two readings of the clock. */
+const FIND_CLOCK_INTERVAL = 256;
+
+const hostSchedule: FindSchedule = {
+  now: () => performance.now(),
+  // A message task, not a timer: nested timers are clamped to 4 ms and
+  // throttled in a background tab.
+  pause: () => new Promise<void>((resolve) => {
+    const Channel = (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (!Channel) {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const channel = new Channel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  }),
+};
 
 /** Where an xlsx match lives: the sheet, its name, and the cell (A1 + row/col). */
 export interface XlsxMatchLocation {
@@ -68,7 +114,8 @@ export class XlsxFindController {
     private readonly _sheetCount: () => number,
     private readonly _sheetName: (sheet: number) => string,
     /** Return every non-empty cell of a sheet, with its rendered display text. */
-    private readonly _collectSheetCells: (sheet: number) => Promise<FindCell[]>,
+    private readonly _collectSheetCells: (sheet: number) => Promise<FindSheetCells>,
+    private readonly _schedule: FindSchedule = hostSchedule,
   ) {}
 
   /** Drop matches + cursor (call on reload). */
@@ -115,7 +162,9 @@ export class XlsxFindController {
 
   /** Run a fresh query across every sheet, resetting the cursor. Matches are in
    *  document order: sheet ascending, then a sheet's cells in the order
-   *  `collectSheetCells` returns them (row-major from the parser). */
+   *  `collectSheetCells` returns them (row-major from the parser). Reading
+   *  and matching a large sheet gives the host a turn every few milliseconds,
+   *  after which a search that a newer one or `invalidate` replaced stops. */
   async find(query: string, opts: FindMatchesOptions = {}): Promise<FindMatch<XlsxMatchLocation>[]> {
     const generation = ++this._generation;
     if (query.length === 0) {
@@ -126,29 +175,67 @@ export class XlsxFindController {
 
     const sheets = this._sheetCount();
     const matches: XlsxResolvedMatch[] = [];
+    const caseSensitive = opts.caseSensitive ?? false;
+    // The query as the index searches for it, where that is its lowercase.
+    // (A query or a text whose lowercase changes its length is left to the
+    // index, which folds it by code point.)
+    const needle = caseSensitive ? query : query.toLowerCase();
+    const direct = needle.length === query.length;
     for (let sheet = 0; sheet < sheets; sheet++) {
-      let cells: FindCell[];
+      let cells: FindSheetCells;
       try {
         cells = await this._collectSheetCells(sheet);
       } catch (error) {
         if (generation !== this._generation) return [];
         throw error;
       }
-      if (generation !== this._generation) return [];
-      const sheetName = this._sheetName(sheet);
-      for (const cell of cells) {
-        for (const candidate of [cell.text, ...(cell.alternates ?? [])]) {
-          const index = buildTextIndex([{ text: candidate }]);
-          const hits = findMatches(index, query, opts);
-          // Each occurrence within the cell is one match (browser find-count
-          // semantics); the located text is the matched substring in original case.
+      try {
+        if (generation !== this._generation) return [];
+        const sheetName = this._sheetName(sheet);
+        // Each occurrence within the cell is one match (browser find-count
+        // semantics); the located text is the matched substring in original case.
+        // Most texts have no match, so a text is first tested as the index
+        // would search it and indexed only when that finds the query: the
+        // fold of the index keeps the length of every text, so a query that
+        // is not in the folded text has no match in its index either.
+        const matchText = (cell: FindCell, candidate: string): boolean => {
+          if (candidate === '') return false;
+          if (direct) {
+            const searched = caseSensitive ? candidate : candidate.toLowerCase();
+            if (searched.length === candidate.length && !searched.includes(needle)) return false;
+          }
+          const hits = findMatches(buildTextIndex([{ text: candidate }]), query, opts);
           for (const tm of hits) {
             const slice = tm.slices[0];
             const text = candidate.slice(slice.start, slice.end);
             matches.push({ sheet, sheetName, row: cell.row, col: cell.col, text });
           }
-          if (hits.length > 0) break;
+          return hits.length > 0;
+        };
+        let sliceStart = this._schedule.now();
+        let read = 0;
+        // The source is read by hand, not with for…of, so that a turn of the
+        // host can be taken between two cells.
+        const reader = cells[Symbol.iterator]();
+        try {
+          for (let next = reader.next(); !next.done; next = reader.next()) {
+            const cell = next.value;
+            if (!matchText(cell, cell.text) && cell.alternates) {
+              for (const candidate of cell.alternates(query)) {
+                if (matchText(cell, candidate)) break;
+              }
+            }
+            if (++read % FIND_CLOCK_INTERVAL === 0 && this._schedule.now() - sliceStart >= FIND_SLICE_MS) {
+              await this._schedule.pause();
+              if (generation !== this._generation) return [];
+              sliceStart = this._schedule.now();
+            }
+          }
+        } finally {
+          reader.return?.();
         }
+      } finally {
+        cells.release?.();
       }
     }
     if (generation !== this._generation) return [];

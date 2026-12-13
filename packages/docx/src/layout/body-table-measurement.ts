@@ -1701,6 +1701,7 @@ function takeUprightTableRows(
     services,
     compatibility: 'word',
     oversizedRowPolicy: 'atomic',
+    keepsOverBandFragment: 'floating-table',
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: state.displayPageNumber ?? request.location.pageIndex + 1,
@@ -1866,6 +1867,20 @@ type InFlowTableFragment =
       fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>;
     }>;
 
+/** WORD_OVER_PAGE_CANT_SPLIT_CLIP and WORD_REPEATED_HEADER_ROW_ADMISSION for
+ * an ordinary in-flow body table, a group of adjacent tables (§17.4.37)
+ * included, and for the tables nested in it, by compatibility mode.
+ * Floating tables and tables in notes are placed by their own rules and
+ * are given neither. */
+function wordTableRowPolicies(
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission'>,
+): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission'> {
+  return {
+    overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
+    repeatedHeaderRowAdmission: compat.repeatedHeaderRowAdmission,
+  };
+}
+
 /** One ordinary-flow fragment of a retained table at the request cursor,
  * admitted against the committed page registry like any block. */
 function takeInFlowTableFragment(
@@ -1888,6 +1903,7 @@ function takeInFlowTableFragment(
     // So does a table nested in its rows, on a page no story narrows at its
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
+    ...wordTableRowPolicies(state.layoutSettings.compat),
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
     // vertical section, along either page axis.
@@ -2242,6 +2258,11 @@ function measureAdjacentGroupAt(
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
+    // §17.4.37: the group is one table and takes the measured row rules of
+    // one (takeInFlowTableFragment). Its other rows keep their authored
+    // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
+    clipsSplitCantSplitRowTrack: true,
+    ...wordTableRowPolicies(context.state.layoutSettings.compat),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,
@@ -2617,6 +2638,7 @@ function convergeFloatingParentTransaction(
           services,
           compatibility: 'word',
           oversizedRowPolicy: 'atomic',
+          keepsOverBandFragment: 'floating-table',
           page: {
             physicalPageIndex: request.location.pageIndex,
             displayPageNumber: state.displayPageNumber ?? request.location.pageIndex + 1,
@@ -3037,6 +3059,7 @@ function measureOwnerHost(
       services,
       compatibility: 'word',
       oversizedRowPolicy: 'atomic',
+      keepsOverBandFragment: 'floating-table',
       page: {
         physicalPageIndex: request.location.pageIndex,
         displayPageNumber: state.displayPageNumber ?? request.location.pageIndex + 1,

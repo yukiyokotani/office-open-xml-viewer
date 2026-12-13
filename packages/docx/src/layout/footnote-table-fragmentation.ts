@@ -76,6 +76,8 @@ export function partitionFootnoteTable(
     // not fitted page/row dimensions.
     freshPageHeightPt: minimum ? 0 : Number.MAX_VALUE,
     ...(minimum ? { oversizedCellPolicy: 'overflow-first-unit' as const } : {}),
+    // Note admission decides what a band holds (TableFragmentContext.keepsOverBandFragment).
+    keepsOverBandFragment: 'note',
     compatibility: 'standard', services,
     placement: { container: { id: table.flowDomainId, kind: 'footnote', bounds },
       cursor: { xPt: bounds.xPt, yPt: bounds.yPt }, availableBounds: bounds },

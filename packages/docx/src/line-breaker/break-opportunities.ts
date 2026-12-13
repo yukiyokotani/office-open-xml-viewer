@@ -226,7 +226,10 @@ function processQueuedSegment(
   if ('lineBreak' in seg) {
     // The line being flushed ends at a MANUAL break (§17.3.3.1) — mark it so a
     // justified paragraph left-aligns it like its final line (§17.18.44).
+    // Its `w:clear` decides where the next line restarts (performFlush).
+    breakerState.breakClear = seg.clear;
     flush(seg.fontSize, true);
+    breakerState.breakClear = undefined;
     breakerState.trailingBreakFontSize = seg.fontSize;
     return;
   }

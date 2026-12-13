@@ -20,11 +20,14 @@ import {
   type LineBoundary,
   type LayoutLine,
   type LayoutImageSeg,
+  type LayoutLineBreak,
+  type LayoutSeg,
   type LineLayoutEnvironment,
   type WrapLayoutCtx,
 } from './line-layout.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
+import type { ClearBreakQuery } from './layout/float-wrap.js';
 import type { NumberingMarkerShapeInput, WritingMode } from './layout/types.js';
 import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
@@ -48,6 +51,11 @@ export { createFloatWrapOracle } from './layout/float-wrap-oracle.js';
 export type { WrapOracle } from './layout/float-wrap-oracle.js';
 
 export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
+  /** Page width without the left and right margins of the paragraph's
+   * section (section-logical), the base of a horizontal rule's `o:hrpct`
+   * (WORD_VML_HORIZONTAL_RULE_PERCENT). Absent where no page frame is known;
+   * the paragraph's own width then stands in. */
+  readonly horizontalRuleReferenceWidthPt?: number;
   /** Recovery windows need source-run cuts independent of field display width. */
   readonly retainSourceRunBoundaries?: boolean;
   readonly documentHasEastAsianText: boolean;
@@ -85,6 +93,13 @@ export interface ParagraphPlacement {
   readonly paragraphXPt: number;
   readonly availableWidthPt: number;
   readonly maximumYPt: number;
+  /** The usable block end of the region the paragraph is placed in (the
+   *  body/column end the paginator uses, a story's or text box's content
+   *  end), where a clearing break's line search stops (WrapLayoutCtx.pageH).
+   *  Absent: unbounded (a table cell, measured in its own frame, grows and
+   *  pagination splits its row). Keyed only for a paragraph with a clearing
+   *  break, the only one it can change. */
+  readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
@@ -336,6 +351,7 @@ export function measureParagraph(
         const hanging = Math.min(0, authored);
         const band = placement.wrap.lineWindow({
           topYPt: markTopPt, minimumStartWidthPt: 0, squareMinimumStartWidthPt: 0,
+          sweepHints: { stopYPt: markTopPt },
           probeHeightPt: markAdvancePt,
           paragraphXPt: paragraphXPt + (context.baseRtl ? 0 : hanging),
           maximumWidthPt: paragraphWidthPt - hanging,
@@ -412,6 +428,17 @@ export function measureParagraph(
     autoSpaceDN: paragraph.autoSpaceDN,
   });
   if (segments.length === 0) return measureMarkOnly(true);
+  if (segments.some((segment) => horizontalRuleOf(paragraph, segment) !== undefined)) {
+    expandHorizontalRuleLines(segments, paragraph, {
+      continuation: continuation !== undefined,
+      paragraphWidthPt,
+      firstIndentPt: context.firstIndentPt,
+      referenceWidthPt: environment.horizontalRuleReferenceWidthPt === undefined
+        ? paragraphWidthPt
+        : Math.max(0, environment.horizontalRuleReferenceWidthPt
+          - context.physicalIndentLeftPt - context.physicalIndentRightPt),
+    });
+  }
   const pictureMarkerHeightPt = firstLinePictureMarkerHeightPt;
   if (pictureMarkerSegmentHeightPt !== undefined) {
     // WORD_PICTURE_BULLET_LINE_PARTICIPATION: a picture bullet takes part in
@@ -679,6 +706,8 @@ export function measureParagraph(
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
         lineWindow: (input) => placement.wrap!.lineWindow(input),
+        ...(placement.wrap.clearBreak
+          ? { clearBreak: (query: ClearBreakQuery) => placement.wrap!.clearBreak!(query) } : {}),
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION (mode 15): a snapped automatic
         // single line meets floats with its centred content box; the trailing
         // grid leading below it does not reach a float.
@@ -705,7 +734,7 @@ export function measureParagraph(
           inlinePictureTextSingle,
           latinGridCountSingle,
         ),
-        pageH: placement.maximumYPt,
+        pageH: placement.clearStopYPt ?? Number.POSITIVE_INFINITY,
       }
     : undefined;
   const lineFit = wordJustifiedLineFit(
@@ -885,6 +914,89 @@ export function measureParagraph(
     ),
     placement: recordedPlacement,
   };
+}
+
+function horizontalRuleOf(
+  paragraph: ParagraphLayoutSource,
+  segment: LayoutSeg,
+): ParagraphShapeRun['horizontalRule'] {
+  if (!('imagePath' in segment) || segment.inlineShape !== true || segment.sourceRunIndex === undefined) return undefined;
+  return (paragraph.runs[segment.sourceRunIndex] as Partial<ParagraphShapeRun> | undefined)?.horizontalRule;
+}
+
+/** Sizes every VML horizontal rule (Part 4 §19.1.2 `o:hr`) in `segments` and
+ * gives it a line of its own (WORD_VML_HORIZONTAL_RULE_LINE), in one forward
+ * pass that rebuilds the array in place. `referenceWidthPt` is the base of
+ * `o:hrpct` (WORD_VML_HORIZONTAL_RULE_PERCENT, less the paragraph indents);
+ * where no page frame is known the paragraph's own width stands in. */
+export function expandHorizontalRuleLines(
+  segments: LayoutSeg[],
+  paragraph: ParagraphLayoutSource,
+  input: Readonly<{ continuation: boolean; paragraphWidthPt: number; firstIndentPt: number; referenceWidthPt: number }>,
+): void {
+  const expanded: LayoutSeg[] = [];
+  for (const [segmentIndex, segment] of segments.entries()) {
+    const rule = horizontalRuleOf(paragraph, segment);
+    if (!rule) {
+      const previous = expanded.at(-1);
+      if (previous && !('lineBreak' in segment) && !('lineBreak' in previous)
+        && horizontalRuleOf(paragraph, previous) !== undefined) expanded.push(ruleBreak(previous, segment));
+      expanded.push(segment);
+      continue;
+    }
+    const image = segment as LayoutImageSeg;
+    // A rule that opens the paragraph is on its first line, which the
+    // first-line or hanging indent (§17.3.1.12) narrows or widens; any other
+    // rule is on a continuation line.
+    const lineWidthPt = segmentIndex === 0 && !input.continuation
+      ? Math.max(1, input.paragraphWidthPt - input.firstIndentPt) : input.paragraphWidthPt;
+    const box = horizontalRuleBox(
+      rule, image.widthPt, image.heightPt, input.referenceWidthPt, input.paragraphWidthPt, lineWidthPt,
+    );
+    image.widthPt = box.widthPt;
+    image.objectSizePt = box.objectSizePt;
+    // A position:relative offset still moves the painted rule (§19.1.2.19).
+    const offsetPt = (image.inlineOffsetXPt ?? 0) + box.alignOffsetPt;
+    if (offsetPt) image.inlineOffsetXPt = offsetPt;
+    const previous = expanded.at(-1);
+    if (previous && !('lineBreak' in previous)) expanded.push(ruleBreak(previous, segment));
+    expanded.push(segment);
+  }
+  segments.length = 0;
+  for (const segment of expanded) segments.push(segment);
+}
+
+/** Line box of a VML horizontal rule (Part 4 §19.1.2 `o:hr`). Length:
+ * `o:hrpct` of `referenceWidthPt` (WORD_VML_HORIZONTAL_RULE_PERCENT and
+ * WORD_VML_HORIZONTAL_RULE_LINE); with `o:hrpct="0"` the shape's own `width`.
+ * `o:hralign` (ST_HrAlign §19.2.3.16, default left) places it in a box
+ * `alignWidthPt` wide from the line start (WORD_VML_HORIZONTAL_RULE_LINE). The
+ * segment is exactly the line it sits on, `lineWidthPt`, so paragraph
+ * alignment finds no free space; the rule may paint past it, like any
+ * oversized inline object. */
+export function horizontalRuleBox(
+  rule: NonNullable<ParagraphShapeRun['horizontalRule']>,
+  authoredWidthPt: number,
+  heightPt: number,
+  referenceWidthPt: number,
+  alignWidthPt: number,
+  lineWidthPt: number,
+): { widthPt: number; objectSizePt: readonly [number, number]; alignOffsetPt: number } {
+  const ruleWidthPt = Math.max(0, rule.widthFraction === null ? authoredWidthPt : referenceWidthPt * rule.widthFraction);
+  const freePt = Math.max(0, alignWidthPt - ruleWidthPt);
+  return {
+    widthPt: lineWidthPt,
+    objectSizePt: [ruleWidthPt, heightPt],
+    alignOffsetPt: rule.align === 'center' ? freePt / 2 : rule.align === 'right' ? freePt : 0,
+  };
+}
+
+/** The forced break between a rule and the content beside it
+ * (WORD_VML_HORIZONTAL_RULE_LINE). It never ends an empty line; its size is
+ * the text's for the empty-line fallback only. */
+function ruleBreak(before: LayoutSeg, after: LayoutSeg): LayoutLineBreak {
+  const fontSize = 'fontSize' in before ? before.fontSize : 'fontSize' in after ? after.fontSize : 0;
+  return { lineBreak: true, fontSize, measuredWidth: 0 };
 }
 
 /** A model source's paragraph that compresses justified spaces as Word's

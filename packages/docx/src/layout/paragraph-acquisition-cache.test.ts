@@ -151,6 +151,36 @@ function options(
 }
 
 describe('paragraph acquisition cache', () => {
+  it('reacquires a percentage horizontal rule when the page text width changes on a warm cache', () => {
+    const services = scopedServices();
+    const ruleParagraph = (): DocParagraph => ({ ...textParagraph(), runs: [{
+      type: 'shape', inline: true, widthPt: 0, heightPt: 2, zOrder: 0,
+      anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false,
+      subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
+      textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      __vmlHorizontalRule: { widthFraction: 0.5, noShade: false, align: 'left' },
+    } as unknown as DocRun] });
+    const input = paragraphAcquisitionInput(ruleParagraph(), source);
+    const at = (marginWidthPt: number, startYPt: number) => options(services, {
+      placement: { startYPt, paragraphXPt: 72, availableWidthPt: 200, maximumYPt: 720, suppressSpaceBefore: false },
+      anchorFrames: {
+        page: null, column: null, pageParity: null,
+        margin: { xPt: 72, yPt: 72, widthPt: marginWidthPt, heightPt: 648 },
+      },
+    });
+    const ruleWidth = (result: ReturnType<typeof acquireParagraphResult>) => result.layout.drawings.map((drawing) => {
+      const command = drawing.commands.find((entry) => entry.kind === 'drawingml-shape');
+      return command?.kind === 'drawingml-shape' ? command.plan.rect.w : null;
+    });
+    expect(ruleWidth(acquireParagraphResult(input, at(400, 72)))).toEqual([200]);
+    // A moved paragraph misses the exact result but may reuse its lines; the
+    // reused lines must agree with a cold acquisition at the new page width.
+    const warm = ruleWidth(acquireParagraphResult(input, at(500, 92)));
+    const cold = ruleWidth(acquireParagraphResult(paragraphAcquisitionInput(ruleParagraph(), source), at(500, 92)));
+    expect(cold).toEqual([250]);
+    expect(warm).toEqual(cold);
+  });
+
   // Issue #2563: the inline spAutoFit fit of an unwrapped text box is keyed
   // by what reaches measurement, not by the fresh environment each
   // acquisition allocates, so an equivalent acquisition fits nothing again
@@ -631,6 +661,35 @@ describe('paragraph acquisition cache', () => {
     );
     // `word-layout-in-cell-reference-box`: the cell box height places the anchor.
     expect(key(32)).not.toBe(key(92));
+  });
+
+  it('keys the clear stop only for a paragraph with a clearing break', () => {
+    // A footnote reserve moves the region's usable end (clearStopYPt) on
+    // every page that carries a note; a paragraph without a clearing break
+    // cannot read it, so its exact key (and its cache hit) stays put.
+    const services = scopedServices();
+    const cache = paragraphAcquisitionCacheOf(services)!;
+    const key = (paragraph: DocParagraph, clearStopYPt: number | undefined) => {
+      const base = options(services);
+      return paragraphAcquisitionCacheKey(cache, paragraphAcquisitionInput(paragraph, source), {
+        ...base,
+        placement: {
+          ...base.placement,
+          ...(clearStopYPt === undefined ? {} : { clearStopYPt }),
+        },
+      });
+    };
+    const plain = textParagraph();
+    expect(key(plain, 733.9)).toBe(key(plain, 761.9));
+    expect(key(plain, 733.9)).toBe(key(plain, undefined));
+    const lineBreak = { ...plain, runs: [...plain.runs, { type: 'break', breakType: 'line' } as DocRun] };
+    expect(key(lineBreak, 733.9)).toBe(key(lineBreak, 761.9));
+    const clearing = {
+      ...plain,
+      runs: [...plain.runs, { type: 'break', breakType: 'line', clear: 'all' } as DocRun],
+    };
+    expect(key(clearing, 733.9)).not.toBe(key(clearing, 761.9));
+    expect(key(clearing, 733.9)).not.toBe(key(clearing, undefined));
   });
 
   it('retains only the two most recent placements for one paragraph input', () => {

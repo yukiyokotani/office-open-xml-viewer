@@ -27,6 +27,18 @@ export const WORD_CLASSIC_CHART_SPACE_FRAME = defineCompatibilityRule({
   description: 'For classic DOCX charts with omitted direct frame properties, the complete ST_Style 1..48 matrix uses 10pt rounded chart-space corners; omitted style and styles 1..40 use a 0.5pt #898989 outline, while styles 41..48 use no outline. Direct roundedCorners and line paint remain authoritative, followed by a linked chartStyle chartArea role.',
 });
 
+export const WORD_VML_HORIZONTAL_RULE_SHADING = defineCompatibilityRule({
+  id: 'word-vml-horizontal-rule-shading',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2579-horizontal-rule-controls',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 Part 4 §19.1.2 gives a horizontal rule (o:hr) 3-D shading unless o:hrnoshade is true and leaves its appearance unspecified. Word paints the rule fill in both cases and, for a shaded rule only, a groove 0.24pt wide inside its edges: top and left #A0A0A0, bottom and right #E3E3E3 (the Windows default 3-D shadow and 3-D light colours), whatever the fill, with the top-right corner dark and the bottom-left corner light. Evidence: Windows PDF export of synthetic controls with 1.5pt #A0A0A0 and 12pt #FF0000 rules, shaded and hrnoshade: identical fills, and 0.24pt edges at 0.627 and 0.89 grey on the shaded rules only. The groove keeps that point thickness at every zoom and resolution: no control establishes a device-pixel rule on screen.',
+});
+
 export const WORD_TRACK_CHANGE_AUTHOR_PALETTE = defineCompatibilityRule({
   id: 'word-track-change-author-palette',
   evidence: {

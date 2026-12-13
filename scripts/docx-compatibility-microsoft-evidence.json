@@ -134,6 +134,10 @@
         {
           "id": "2.1.1347",
           "title": "Part 1 Section 20.1.10.85, ST_TextWrappingType (Text Wrapping Types)"
+        },
+        {
+          "id": "2.1.1790",
+          "title": "Part 4 Section 19.1.2.1, arc (Arc Segment)"
         }
       ]
     },

@@ -189,6 +189,20 @@ describe('word-cell-content-clip', () => {
     expect(legacy!.clips).toEqual([]);
   });
 
+  it('paints a horizontal rule that overflows its cell outside the cell clip', () => {
+    // word-vml-horizontal-rule-line: 100% of the 468pt page text width in a
+    // 216pt cell. Its shading groove is filled rectangles, recorded as inks.
+    const table = layoutTable('<w:p><w:r><w:pict><v:rect style="width:0;height:3pt" o:hr="t" o:hrstd="t" '
+      + 'fillcolor="#000000" stroked="f"/></w:pict></w:r></w:p>');
+    const cell = table.rows[0]!.cells[0]!;
+    const cellRightPt = cell.flowBounds.xPt + cell.flowBounds.widthPt;
+    const { inks } = paintTable(table);
+    const outside = inks.filter((ink) => ink.xPt > cellRightPt);
+    // The right-edge groove strip lies past the cell and is painted unclipped.
+    expect(outside.length).toBeGreaterThan(0);
+    expect(outside.every((ink) => ink.clips === 0)).toBe(true);
+  });
+
   it('keeps a picture that overlaps a neighbouring line inside the cell unclipped by that line', () => {
     const table = layoutTable(exactLine(drawingml(0)) + exactLine(drawingml(0)));
     const [, second] = paintTable(table).painted;
