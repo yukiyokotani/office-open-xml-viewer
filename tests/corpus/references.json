@@ -839,13 +839,25 @@
     "source": "c0a6cc68d6aaf46595e563d2ba185c82f2c9a219415a3cc1b5a51880ff76f5b9",
     "pdf": "141bcfcb7feb4516eac1fe3b098894073b4d89a3c7defc1af8b2f8b6e80fd4a7"
   },
+  "docx-109-nested-table-over-page-cell-margin.mac.pdf": {
+    "source": "c7f237f6cb06918b8fd0a0949a81970e225a0166887eb9e533b5b474951e82c1",
+    "pdf": "54adb63a120626276bb77a9621a47dbe2a0c2ec1f57d72c73e6e78dd4e1693bd"
+  },
   "docx-109-nested-table-over-page-cell-margin.win.pdf": {
     "source": "c7f237f6cb06918b8fd0a0949a81970e225a0166887eb9e533b5b474951e82c1",
     "pdf": "e3368ed379d175285aee38267decdd6c69de96bb0671817c244bcc5beb04b207"
   },
+  "docx-111-cant-split-row-over-page.mac.pdf": {
+    "source": "18d089e1d40639c57996b66089950ca18973a987b896dcab40821ac4f482eb0e",
+    "pdf": "5a78c620d9b7701bcf2aeaf9436cdffb9887e7e05c30f18b1c412bde084108fd"
+  },
   "docx-111-cant-split-row-over-page.win.pdf": {
     "source": "18d089e1d40639c57996b66089950ca18973a987b896dcab40821ac4f482eb0e",
     "pdf": "5fb1f2cbdec029828ca6faaded7fe71113256ad79a478fdf9225c6bc59523ed0"
+  },
+  "docx-112-repeated-header-above-over-page-row.mac.pdf": {
+    "source": "447f8cc76a1f3d3176825651263ee967ce5e362861a3646ed91a7808b03952d5",
+    "pdf": "b900e696f1858afee3bc77ba3ae22353f97479ce58bc918861b17733032c056b"
   },
   "docx-112-repeated-header-above-over-page-row.win.pdf": {
     "source": "447f8cc76a1f3d3176825651263ee967ce5e362861a3646ed91a7808b03952d5",
