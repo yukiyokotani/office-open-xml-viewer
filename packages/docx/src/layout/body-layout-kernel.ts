@@ -208,6 +208,9 @@ export interface AcquiredTableBlock {
   /** Clipped at the band end because a row's authored exact or atLeast track
    * exceeds every band (table-pagination.ts TableFragmentResult). */
   readonly clipsAuthoredTrack?: true;
+  /** Holds a row of exact height clipped at the band end
+   * (table-pagination.ts TableFragmentResult.exactRowBandClip). */
+  readonly exactRowBandClip?: true;
   readonly nextCursor?: BodyTableContinuationCursor | null;
   readonly flowRegistryDelta?: BodyFlowRegistryDeltaPt;
   /** Host-flow extent below the cursor occupied by a zero-advance owner,

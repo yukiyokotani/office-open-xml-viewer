@@ -1245,6 +1245,9 @@ describe('headers and footers taller than the body area before compatibility mod
   // Its footnote reference (exact or atLeast) keeps the clip, which the
   // retry moves to the band the note leaves: a note of three 10pt lines
   // leaves 64pt, and it lies whole on the page below the clipped row.
+  // Before mode 15 an exact row is word-over-band-exact-row's: it keeps its
+  // clip at the band end and the note keeps its place at the foot of the
+  // band, painted over the row (it occupies only the 64pt the note leaves).
   it.each(['exact', 'atLeast'])('clips a footnoted %s row taller than the band above its note', (rule) => {
     for (const settings of bothModes) {
       const pages = narrowPages({
@@ -1252,8 +1255,11 @@ describe('headers and footers taller than the body area before compatibility mod
         footnotes: [{ id: 'f1', content: [paragraph('n1'), paragraph('n2'), paragraph('n3')] }],
       }, settings);
       expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
-      const clip = pages[0]!.layers.body[0]!.clipBounds!;
-      expect(clip.yPt + clip.heightPt).toBeCloseTo(84);
+      const placed = pages[0]!.layers.body[0]!;
+      const clip = placed.clipBounds!;
+      const bandEnd = rule === 'exact' && settings === undefined;
+      expect(clip.yPt + clip.heightPt).toBeCloseTo(bandEnd ? 120 : 84);
+      expect(placed.flowBounds.yPt + placed.flowBounds.heightPt).toBeCloseTo(84);
       const notes = pages[0]!.layers.notes;
       expect(notes).toHaveLength(1);
       expect(notes[0]!.flowBounds.yPt).toBeGreaterThanOrEqual(84 - 1e-6);
@@ -1307,17 +1313,22 @@ describe('headers and footers taller than the body area before compatibility mod
   });
 
   // A 190pt exact row of one 110pt line with a footnote reserving 16pt:
-  // clipped, its overflow on no page, the next row on page 2. In mode 15
-  // (a footnoted row, outside word-over-band-exact-row) the over-band line
-  // is a recovered unit clipped at the 100pt band; before mode 15 the row
-  // is selected by word-over-band-exact-row and, beside its note, clipped
-  // at the 84pt band its note leaves (library-over-page-table-cell-unit-clip).
+  // clipped at the 100pt band, its overflow on no page, the next row on
+  // page 2. In mode 15 (a footnoted row, outside word-over-band-exact-row)
+  // the over-band line is a recovered unit; before mode 15 the row is
+  // word-over-band-exact-row's, clipped at the band end with its note at
+  // the foot of the band, painted over the row.
   it('keeps the overflow accounting of a clipped footnoted exact row on an ordinary page', () => {
     for (const settings of bothModes) {
       const pages = ordinaryPages([tall(190, footnoted(110)), row('r2')], settings);
       expect(bodyTops(pages)).toEqual([[['r1', 20]], [['r2', 20], ['p', 30]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(settings ? 100 : 84);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBeCloseTo(100);
       expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
+      const note = pages[0]!.layers.notes[0]!;
+      // Before mode 15 the note lies at the foot of the band (104-120pt).
+      // Mode 15 keeps the earlier path for a footnoted row, which starts the
+      // note below the recovered unit.
+      if (settings === undefined) expect([note.flowBounds.yPt, note.flowBounds.heightPt]).toEqual([104, 16]);
     }
   });
 

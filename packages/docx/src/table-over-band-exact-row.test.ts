@@ -173,14 +173,18 @@ describe('a nested exact row the band does not hold', () => {
   });
 
   it('without compatibilityMode: keeps a footnote of its first line on its page', () => {
-    // The row is clipped once and its note stays on page 1; the clip is at
-    // the band its note leaves (see WORD_OVER_BAND_EXACT_ROW).
+    // The row is clipped once at the band end, and its note stays on page 1
+    // at the foot of the band, painted over the row.
     const body = `${table(nestedRow(row(lines('N', 12, true), exact(120)) + row(para('N2'))) + row(para('R2')))}${para('AFTER')}`;
     const pages = layout(body, { footnote: true });
     expect(textsOf(pages)).toEqual([range('N', 1, 12).replace('N01', 'N01,1'), 'N2,R2,AFTER']);
     expect(pages.map((page) => page.layers.notes.length)).toEqual([1, 0]);
-    const [[topPt, heightPt]] = clipsOf(pages[0]!, 120) as [[number, number]];
-    expect(topPt + heightPt).toBeLessThan(BAND_PT);
+    expect(clipsOf(pages[0]!, 120)).toEqual([[0, BAND_PT]]);
+    const [note] = pages[0]!.layers.notes;
+    expect(note!.flowBounds.yPt + note!.flowBounds.heightPt).toBeCloseTo(120);
+    // The body occupies only the band the note leaves.
+    const placed = tableOf(pages[0]!)!;
+    expect(placed.flowBounds.yPt + placed.flowBounds.heightPt).toBeCloseTo(note!.flowBounds.yPt);
   });
 });
 
