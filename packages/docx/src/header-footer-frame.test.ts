@@ -528,12 +528,18 @@ describe('body tables under headers and footers taller than the body area', () =
     expect(rowTexts(pages)).toEqual([[lines(1, 10)], [lines(11, 16)], ['a'], ['b'], ['p']]);
   });
 
-  // A positive interval keeps the ordinary clipped pagination, however
-  // small: only an exactly empty interval takes the policy above. There the
-  // row is clipped to the 0.00001pt band and its 10pt hidden overflow
-  // (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) is charged page by page, which
-  // exceeds the page budget, exactly as before this policy.
-  it('keeps clipped pagination in a body interval of 0.00001pt', () => {
+  // A positive interval is not the empty one, however small: only an
+  // exactly empty interval takes the policy above. A row no page of the
+  // section can hold follows word-over-band-cell-unit there in every mode,
+  // placed once at the band start and painted unclipped, its overflow
+  // taking no page; a plain producer keeps the clipped pagination, whose
+  // 10pt hidden overflow (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) charged page
+  // by page exceeds the page budget.
+  it.each([
+    ['without compatibilityMode', undefined],
+    ['compatibilityMode 15', { compatibilityMode: 15 }],
+    ['a plain producer', { __plainTableRowPagination: true }],
+  ] as const)('places a row in a body interval of 0.00001pt (%s)', (_name, settings) => {
     const model: DocxDocumentModel = {
       body: [tableOf([row('r1', false, false)])],
       section: { ...section, pageHeight: 40.00001 },
@@ -542,9 +548,16 @@ describe('body tables under headers and footers taller than the body area', () =
       footnotes: [],
       endnotes: [],
       fontFamilyClasses: {},
+      ...(settings ? { settings: settings as DocxDocumentModel['settings'] } : {}),
     };
-    expect(() => layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }))
-      .toThrow('Document page budget exceeded');
+    const run = () => layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
+    if (settings && '__plainTableRowPagination' in settings) {
+      expect(run).toThrow('Document page budget exceeded');
+      return;
+    }
+    const pages = run();
+    expect(rowTexts(pages)[0]).toEqual(['r1']);
+    expect(pages[0]!.layers.body[0]!.clipBounds).toBeUndefined();
   });
 
   // The first page keeps a body band (titlePage, a one-line first header);
@@ -725,16 +738,27 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
-  // The rule is measured before mode 15 only: mode 15 and a producer that
-  // shows stories whole keep the clipped pagination (each 10pt row clipped at
-  // the 4pt band, its hidden overflow taking a page).
-  it.each([
-    ['compatibilityMode 15', { compatibilityMode: 15 }],
-    ['whole stories', { __wholeHeaderFooterStories: true }],
-  ] as const)('keeps clipped rows at a story-narrowed band with %s', (_name, settings) => {
-    const pages = pagesOf({ ...narrow, body: [table(), paragraph('p')], settings: settings as DocxDocumentModel['settings'] });
+  // The rule is measured before mode 15 only: a producer that shows stories
+  // whole and keeps plain table rows (the OpenDocument reader) keeps the
+  // clipped pagination (each 10pt row clipped at the 4pt band, its hidden
+  // overflow taking a page).
+  const plainProducer = { __wholeHeaderFooterStories: true, __plainTableRowPagination: true } as DocxDocumentModel['settings'];
+  it('keeps clipped rows at a story-narrowed band for a plain producer', () => {
+    const pages = pagesOf({ ...narrow, body: [table(), paragraph('p')], settings: plainProducer });
     expect(bodyTops(pages)).toEqual([[['r1', 76]], [], [['r2', 76]], [], [['r3', 76]], [], [['p', 76]]]);
     expect(pages[0]!.layers.body[0]!.clipBounds).toBeDefined();
+  });
+
+  // Mode 15 places the same pages by its own rule (WORD_OVER_BAND_CELL_UNIT,
+  // Windows Word control of three one-line rows in this geometry): the line
+  // of each row, painted unclipped past the band, one row per page.
+  it('places one unclipped row line per page at a story-narrowed band with compatibilityMode 15', () => {
+    const pages = pagesOf({ ...narrow, body: [table(), paragraph('p')], settings: { compatibilityMode: 15 } as DocxDocumentModel['settings'] });
+    expect(bodyTops(pages)).toEqual([[['r1', 76]], [['r2', 76]], [['r3', 76]], [['p', 76]]]);
+    for (const node of bodyTables(pages).flat()) {
+      expect(node.clipBounds).toBeUndefined();
+      expect([node.flowBounds.heightPt, node.inkBounds.heightPt]).toEqual([4, 10]);
+    }
   });
 
   // Word control (a row whose cell holds three paragraphs): the whole row is
@@ -1056,7 +1080,7 @@ describe('headers and footers taller than the body area before compatibility mod
         table(), paragraph('p'),
       ],
       section: { ...geom, marginLeft: 110, sectionStart: 'continuous' },
-    }), [true, false, false], 110, [5, 5]],
+    }), [true, false, false], 110, [5, 5], [true, false, false]],
     // The one-column section that owns page 1 sits at x 110; a continuous
     // start brings two columns at x 20 and x 110, and a nextColumn start a
     // one-column section at x 110 again, the inline origin the page began
@@ -1068,17 +1092,19 @@ describe('headers and footers taller than the body area before compatibility mod
         table(), paragraph('p'),
       ],
       section: { ...geom, marginLeft: 110, sectionStart: 'nextColumn' },
-    }), [true, false, false], 110, [5, 5]],
+    }), [true, false, false], 110, [5, 5], [true, false, false]],
     // The section that owns page 1 has 76pt and 60pt margins and no
     // stories: the 4pt band is its margins', not a story's. The section
-    // that starts on it has the stories, shown from page 2.
+    // that starts on it has the stories, shown from page 2. The row on page
+    // 1 is placed whole by word-over-band-cell-unit instead, as Windows Word
+    // places it in a band its margins narrow.
     ['a band that only the margins of the page narrow', () => ({
       body: [
         { type: 'sectionBreak', kind: 'continuous', geom: { ...section, marginTop: 76, marginBottom: 60 }, ...noStories, titlePage: false },
         table(), paragraph('p'),
       ],
       section: { ...geom, sectionStart: 'continuous' },
-    }), [true, false, false], 20, [0, 0]],
+    }), [false, false, false], 20, [0, 0], [false, false, false]],
     // A continuous section start at the very start of the page leaves the
     // flow at the page start of the same story-narrowed band.
     ['a continuous section start at the page start', () => ({
@@ -1087,15 +1113,17 @@ describe('headers and footers taller than the body area before compatibility mod
         table(), paragraph('p'),
       ],
       section: { ...geom, sectionStart: 'continuous' },
-    }), [false, false, false], 20, [5, 5]],
-  ] as const)('decides the page start and the narrowing from the physical page: %s', (_name, over, clipped, xPt, stories) => {
+    }), [false, false, false], 20, [5, 5], [false, false, false]],
+  ] as const)('decides the page start and the narrowing from the physical page: %s', (_name, over, clipped, xPt, stories, clippedMode15) => {
     const pages = narrowPages(over());
     const tables = bodyTables(pages).flat();
     expect(tables.map((node) => node.clipBounds !== undefined)).toEqual(clipped);
     expect(tables[0]!.flowBounds.xPt).toBeCloseTo(xPt);
     expect([pages[0]!.layers.header.length, pages[0]!.layers.footer.length]).toEqual(stories);
-    // Mode 15 clips every row in each case.
-    expect(bodyTables(narrowPages(over(), { compatibilityMode: 15 })).flat().every((node) => node.clipBounds !== undefined)).toBe(true);
+    // Mode 15 paints each row unclipped (WORD_OVER_BAND_CELL_UNIT), except on
+    // a page that holds a section of two columns (unmeasured), which keeps
+    // the clip.
+    expect(bodyTables(narrowPages(over(), { compatibilityMode: 15 })).flat().map((node) => node.clipBounds !== undefined)).toEqual(clippedMode15);
   });
 
   // The band is the one of the stories each page shows: with stories on odd
@@ -1432,21 +1460,27 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pageTexts(narrowPages({ ...noStories, section, body }, settings))).toEqual(expected);
   });
 
-  // A 100pt exact header row fills the 100pt band that every page offers:
-  // repeated, it would leave the source row recovered below it past the
-  // band end, consumed without being painted. It is left out of those
-  // fragments, as at a story-narrowed page start.
-  it('leaves out a repeated header row that fills a band no fresh page enlarges', () => {
+  // A 100pt exact header row fills the 100pt band that every page offers.
+  // In mode 15 the next unit does not fit below it, so it is left out of
+  // those fragments (word-repeated-header-row-admission). Before mode 15 it
+  // is repeated on every page, and each row is placed whole below it, past
+  // the band (word-over-band-cell-unit; Windows Word control of a 100pt
+  // header row on a 100pt band: one row a page below the header row).
+  it('repeats a header row that fills a band no fresh page enlarges before mode 15 only', () => {
     const header = { ...row('hd', false, true), rowHeight: 100, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...sourceRows(15)]), paragraph('p')] }, settings);
-      expect(pageTexts(pages)).toEqual(['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
+      expect(pageTexts(pages)).toEqual(settings
+        ? ['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]
+        : ['hd', ...Array.from({ length: 15 }, (_, index) => `hd,r${index}`), 'p']);
     }
   });
 
   // The same with a 95pt exact header row and a 6pt top cell margin: the
   // source row starts inside the band (115pt), its content past the band end
-  // (121pt). Its line is painted on page 2, inside the clip.
+  // (121pt). In mode 15 its line is painted on page 2, inside the clip,
+  // without the header row; before mode 15 the header row is repeated and
+  // each row painted whole below it, past the band (word-over-band-cell-unit).
   it('leaves out a repeated header row whose source content would start past the band end', () => {
     const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
@@ -1455,7 +1489,9 @@ describe('headers and footers taller than the body area before compatibility mod
       const texts = paintedTexts(pages);
       expect(texts).toEqual(pageTexts(pages));
       expect(texts[0]).toBe('hd');
-      expect(texts.slice(1).join(',')).toBe(`${rowsFrom(0, 14)},p`);
+      expect(texts.slice(1).join(',')).toBe(settings
+        ? `${rowsFrom(0, 14)},p`
+        : `${Array.from({ length: 15 }, (_, index) => `hd,r${index}`).join(',')},p`);
       for (const page of pages.slice(1)) {
         const placed = page.layers.body[0]!;
         if (placed.kind !== 'table' || placed.clipBounds === undefined) continue;
@@ -1497,8 +1533,12 @@ describe('headers and footers taller than the body area before compatibility mod
       const texts = paintedTexts(pages);
       expect(texts).toEqual(pageTexts(pages));
       expect(texts[0]).toBe('hd');
-      expect(texts[1]!.startsWith(firstShown)).toBe(true);
-      expect(texts.join(',')).not.toMatch(/hd,.*hd/);
+      // Before mode 15 a header row the band holds is repeated above a row
+      // of the outermost table placed whole past the band
+      // (word-over-band-cell-unit); the nested rows keep the earlier path.
+      const repeated = settings === undefined && headerPt === 95;
+      expect(texts[1]!.startsWith(repeated ? `hd,${firstShown}` : firstShown)).toBe(true);
+      if (!repeated) expect(texts.join(',')).not.toMatch(/hd,.*hd/);
     }
   });
 

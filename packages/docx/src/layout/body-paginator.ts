@@ -623,6 +623,14 @@ function activeRegion(state: BodyPaginationState): PageSectionRegionInput {
   return region;
 }
 
+/** Whether the current page holds a section region of more than one column
+ * (BodyTableAcquisitionInput.multiColumnPage). */
+function pageHasSeveralColumns(state: BodyPaginationState): boolean {
+  const page = state.pages.at(-1);
+  return page?.kind === 'content'
+    && page.accumulator.sectionRegions.some((region) => region.section.columns.length > 1);
+}
+
 /** Whether the flow's column is the last one populated in its region. */
 function inLastColumn(state: BodyPaginationState): boolean {
   const region = activeRegion(state);
@@ -4975,6 +4983,7 @@ function* paginateBodyPassSteps(
                 : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
+            ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;

@@ -129,6 +129,9 @@ export interface BodyTableAcquisitionInput {
    * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). `clipped`: the fragment keeps
    * the ordinary page-end clip there (its footnotes lie below the band). */
   readonly storyNarrowedPageStart?: 'whole-row' | 'clipped';
+  /** The page holds a section region of more than one column
+   * (WORD_OVER_BAND_CELL_UNIT is measured on pages of one column only). */
+  readonly multiColumnPage?: true;
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;

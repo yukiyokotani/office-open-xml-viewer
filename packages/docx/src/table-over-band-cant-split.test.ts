@@ -248,13 +248,15 @@ describe('unmeasured or excluded inputs', () => {
 
   it.each([3, 5])('mode 15: a fragmented %i-line cantSplit row in a 4pt band takes one page a line', (count) => {
     // The body is narrowed to 4pt by the header and footer stories: each
-    // 10pt line of the row is clipped on a page of its own, with no page
-    // between them, and the row after it starts on the page after the last.
+    // 10pt line of the row is on a page of its own, painted unclipped past
+    // the band (WORD_OVER_BAND_CELL_UNIT), with no page between them, and
+    // the row after it and the paragraph each start the next page (Windows
+    // Word controls of 3- and 5-line rows, with and without cantSplit).
     const pages = layout(`${table(row(lines('L', count), CANT_SPLIT) + row(para('R2')))}${para('AFTER')}`, 15, true);
-    expect(textsOf(pages).slice(0, count + 1)).toEqual([
-      ...Array.from({ length: count }, (_, index) => `L0${index + 1}`), 'R2',
+    expect(textsOf(pages)).toEqual([
+      ...Array.from({ length: count }, (_, index) => `L0${index + 1}`), 'R2', 'AFTER',
     ]);
-    expect(pages.slice(0, count).map((page) => (tableOf(page) as TableFragmentLayout).unpaintedOverflowPt)).toEqual(Array(count).fill(0));
+    expect(pages.slice(0, count + 1).map((page) => (tableOf(page) as TableFragmentLayout).clipBounds)).toEqual(Array(count + 1).fill(undefined));
   });
 
   it('before mode 15: a header row as tall as the band is laid out as before', () => {

@@ -141,7 +141,7 @@ describe('DocxCompatProfile', () => {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
         latinLineEndMarksInside, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
-        repeatedHeaderRowFields, overBandExactRow,
+        repeatedHeaderRowFields, overBandExactRow, overBandCellUnit,
         ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
@@ -151,6 +151,8 @@ describe('DocxCompatProfile', () => {
         .toBe(mode === undefined || mode < 15 ? 'header-rows' : 'next-unit');
       expect(overBandExactRow, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'band-clip' : 'unclipped');
+      expect(overBandCellUnit, JSON.stringify(settings))
+        .toBe(mode === undefined || mode < 15 ? 'whole-row' : 'unclipped');
       expect(nestedTableHeaderRows, JSON.stringify(settings)).toBe('once');
       expect(repeatedHeaderRowFields, JSON.stringify(settings)).toBe('first-occurrence');
       // The producer setting of a model that is not a Word document keeps
@@ -158,8 +160,8 @@ describe('DocxCompatProfile', () => {
       const plain = buildDocxCompatProfile({ ...settings, __plainTableRowPagination: true });
       expect([
         plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
-        plain.repeatedHeaderRowFields, plain.overBandExactRow,
-      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain']);
+        plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit,
+      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip']);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));

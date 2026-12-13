@@ -1,0 +1,158 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { TableLayout } from './layout/types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
+
+// WORD_OVER_BAND_CELL_UNIT: a row whose next unit no fresh band holds is not
+// clipped at the band end. Each case is the synthetic shape of a Windows
+// Word PDF control of #2505: a 200x140pt page of exact 10pt lines, with a
+// 100pt band (20pt margins) or a 4pt band (76pt top and 60pt bottom
+// margins; Word places a band its margins narrow as one its stories narrow).
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+const NOTE_REF = '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>';
+const para = (text: string, reference = false) =>
+  `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r>${reference ? NOTE_REF : ''}</w:p>`;
+const lines = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => (
+  para(`${prefix}${String(i + 1).padStart(2, '0')}`))).join('');
+const HEADER = '<w:tblHeader/>';
+const cell = (content: string, tcPr = '') =>
+  `<w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/>${tcPr}</w:tcPr>${content}</w:tc>`;
+const row = (content: string, trPr = '', tcPr = '') => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${cell(content, tcPr)}</w:tr>`;
+const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+  <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>${rows}</w:tbl>`;
+const nestedRow = (rows: string) => row(`${table(rows)}<w:p/>`);
+
+const stubMeasure = {
+  font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+  measureText(this: { font: string }, text: string) {
+    const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+    return {
+      width: [...text].length * em / 2,
+      fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+      actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+    };
+  },
+} as unknown as CanvasRenderingContext2D;
+
+type Options = Readonly<{ mode?: 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number }>;
+function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1 }: Options = {}) {
+  const separator = (role: string, id: number) =>
+    `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:footnote>`;
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      ${mode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
+    </Relationships>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
+      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgMar w:top="${narrow ? 1520 : 400}" w:right="400" w:bottom="${narrow ? 1200 : 400}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+      ${columns > 1 ? `<w:cols w:num="${columns}" w:space="0"/>` : ''}
+    </w:sectPr></w:body></w:document>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
+      <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
+      <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
+    </w:docDefaults></w:styles>`],
+    ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}<w:footnote w:id="1">${para('NOTE')}</w:footnote></w:footnotes>`] as [string, string]] : []),
+    ...(mode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+    </w:compat></w:settings>`] as [string, string]] : []),
+  ]);
+  const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+  const document = plain ? { ...parsed, settings: { ...parsed.settings, __plainTableRowPagination: true } } : parsed;
+  const services = createLayoutServices(document, { measureContext: stubMeasure, allowFootnoteContinuation: true });
+  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+}
+
+type Pages = ReturnType<typeof layout>;
+const textsOf = (pages: Pages) => pages.map((page) => {
+  const texts: string[] = [];
+  JSON.stringify(page.layers.body, (_key, value) => {
+    if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
+    return value;
+  });
+  return texts.join(',');
+});
+const tablesOf = (pages: Pages) => pages.flatMap((page) => page.layers.body.filter((node): node is TableLayout => node.kind === 'table'));
+/** [charged extent, painted ink extent, clipped] of every body table fragment. */
+const extentsOf = (pages: Pages) => tablesOf(pages).map((placed) => [
+  placed.flowBounds.heightPt, placed.inkBounds.heightPt, placed.clipBounds !== undefined,
+]);
+
+describe('mode 15: a unit no band holds is retained alone, unclipped', () => {
+  it('places one-line rows one a page in a 4pt band, the paragraph after the last', () => {
+    const pages = layout(`${table(row(para('R1')) + row(para('R2')) + row(para('R3')))}${para('AFTER')}`, { mode: 15, narrow: true });
+    expect(textsOf(pages)).toEqual(['R1', 'R2', 'R3', 'AFTER']);
+    expect(extentsOf(pages)).toEqual(Array(3).fill([4, 10, false]));
+  });
+
+  it('places a row one line a page, its bottom cell margin on every fragment', () => {
+    // A 5pt bottom cell margin: each one-line fragment is 15pt.
+    const margin = '<w:tcMar><w:bottom w:w="100" w:type="dxa"/></w:tcMar>';
+    const pages = layout(`${table(row(lines('L', 3), '', margin) + row(para('R2')))}${para('AFTER')}`, { mode: 15, narrow: true });
+    expect(textsOf(pages)).toEqual(['L01', 'L02', 'L03', 'R2', 'AFTER']);
+    expect(extentsOf(pages)).toEqual([[4, 15, false], [4, 15, false], [4, 15, false], [4, 10, false]]);
+  });
+
+  it('places nested rows one a page, the paragraph that ends the outer cell on a page of its own', () => {
+    const pages = layout(`${table(nestedRow(row(para('N1')) + row(para('N2')) + row(para('N3'))) + row(para('R2')))}${para('AFTER')}`, { mode: 15, narrow: true });
+    expect(textsOf(pages)).toEqual(['N1', 'N2', 'N3', '', 'R2', 'AFTER']);
+    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
+  });
+
+  it('paints a line taller than a 100pt band to its end, the next row on page 2', () => {
+    const tall = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
+    const pages = layout(`${table(row(tall) + row(para('R2')))}${para('AFTER')}`, { mode: 15 });
+    expect(textsOf(pages)).toEqual(['T', 'R2,AFTER']);
+    expect(extentsOf(pages)[0]).toEqual([100, 150, false]);
+  });
+});
+
+describe('before mode 15: a row whose first unit no band holds is placed whole', () => {
+  it('places a row of three lines whole in a 4pt band', () => {
+    const pages = layout(`${table(row(lines('L', 3)) + row(para('R2')))}${para('AFTER')}`, { narrow: true });
+    expect(textsOf(pages)).toEqual(['L01,L02,L03', 'R2', 'AFTER']);
+    expect(extentsOf(pages)).toEqual([[4, 30, false], [4, 10, false]]);
+  });
+
+  it('repeats a header row as tall as the band above one whole row a page', () => {
+    // A 100pt auto header row, then rows of 2, 4 and 1 lines: each row is
+    // placed below the repeated header row, past the band (a row of four
+    // lines runs past the page edge), and the paragraph follows on page 5.
+    // Mode 15 leaves the header row out instead.
+    const body = `${table(row(lines('H', 10), HEADER) + row(lines('A', 2)) + row(lines('B', 4)) + row(para('C')))}${para('AFTER')}`;
+    const header = lines('H', 10).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join(',');
+    const pages = layout(body);
+    expect(textsOf(pages)).toEqual([header, `${header},A01,A02`, `${header},B01,B02,B03,B04`, `${header},C`, 'AFTER']);
+    expect(extentsOf(pages).slice(1)).toEqual([[100, 120, false], [100, 140, false], [100, 110, false]]);
+    expect(textsOf(layout(body, { mode: 15 }))[1]).toBe('A01,A02,B01,B02,B03,B04,C,AFTER');
+  });
+});
+
+describe('inputs that keep the band-end clip', () => {
+  it.each([
+    ['a plain producer', { mode: 15, narrow: true, plain: true }],
+    ['a page of two columns', { mode: 15, narrow: true, columns: 2 }],
+  ] as const)('%s', (_name, options) => {
+    const pages = layout(`${table(row(para('R1')) + row(para('R2')))}${para('AFTER')}`, options);
+    expect(tablesOf(pages)[0]!.clipBounds).toBeDefined();
+  });
+
+  it.each([[undefined], [15 as const]])('a row that refers to a footnote (mode %s)', (mode) => {
+    const pages = layout(`${table(row(para('R1', true)) + row(para('R2')))}${para('AFTER')}`, { mode, narrow: true, footnote: true });
+    expect(tablesOf(pages)[0]!.clipBounds).toBeDefined();
+  });
+});
