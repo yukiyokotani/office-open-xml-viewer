@@ -3441,18 +3441,20 @@ function rowRefersToFootnote(source: RetainedTableAcquisition, row: TableRowLayo
 }
 const rowsReferringToFootnotes = new WeakMap<TableRowLayoutInput, boolean>();
 
-/** The context the tables nested in `row` are taken in, on every page of the
- * row. A row of exact height that refers to a footnote is outside
- * WORD_OVER_BAND_EXACT_ROW (wordOverBandExactRow), and so is all it holds:
- * its nested tables, at any depth, are taken without the rule, as before
- * it. The answer is the row's cached one, and the nested contexts inherit
- * it, so no level asks again. */
+/** The context everything `row` holds is taken in, on every page of the
+ * row. A row of any height whose content, at any depth, refers to a
+ * footnote is outside WORD_OVER_BAND_EXACT_ROW (wordOverBandExactRow), and
+ * so is all it holds: every cell and nested table, at any depth, is taken
+ * without the rule, as before it, so the outermost row that holds a
+ * reference decides for every exact row beside it. The answer is the row's
+ * cached one (nested tables' answers are cached as well), and the nested
+ * contexts inherit it, so no level below asks again. */
 function exactRowSubtreeContext(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
   context: TableFragmentContext,
 ): TableFragmentContext {
-  if (context.overBandExactRow === undefined || row.heightRule !== 'exact') return context;
+  if (context.overBandExactRow === undefined) return context;
   if (!rowRefersToFootnote(source, row)) return context;
   const { overBandExactRow: _ruleOff, ...rest } = context;
   return Object.freeze(rest);

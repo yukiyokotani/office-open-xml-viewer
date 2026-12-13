@@ -298,6 +298,36 @@ describe('a row of exact height that refers to a footnote', () => {
     expect(tables).toEqual([[[20, 100], [0, 100]], [[20, 100], [0, 100]], [[20, 70], [0, 50]]]);
   });
 
+  it.each([
+    [9, undefined], [9, 15], [11, undefined], [11, 15],
+  ] as const)('beside an exact row nested in a sibling cell, the reference on line %i (mode %s)', (at, mode) => {
+    // A 40pt repeated header row and a 60pt row, then an automatic row whose
+    // left cell holds a nested exact 250pt row of 25 lines and whose right
+    // cell a nested exact 120pt row of 12 lines with the reference. The
+    // automatic row refers to a footnote, so the rule is off for both nested
+    // rows: both are cut between their lines, below the header row on every
+    // page, as before.
+    const side = (prefix: string, count: number, heightPt: number, referenceAt = 0) => `${table(
+      `<w:tr><w:trPr>${exact(heightPt)}</w:trPr>${cell(Array.from({ length: count }, (_, i) => (
+        para(`${prefix}${String(i + 1).padStart(2, '0')}`, i === referenceAt - 1))).join(''), '', 1600)}</w:tr>`,
+      [1600],
+    )}<w:p/>`;
+    const rows = `<w:tr><w:trPr>${HEADER}${exact(40)}</w:trPr>${cell(para('H'), '', 1600)}${cell(para('H2'), '', 1600)}</w:tr>`
+      + `<w:tr><w:trPr>${exact(60)}</w:trPr>${cell(para('F'), '', 1600)}${cell(para('F2'), '', 1600)}</w:tr>`
+      + `<w:tr>${cell(side('N', 25, 250), '', 1600)}${cell(side('M', 12, 120, at), '', 1600)}</w:tr>`
+      + `<w:tr>${cell(para('R3'), '', 1600)}${cell(para('R3b'), '', 1600)}</w:tr>`;
+    const pages = layout(`${table(rows, [1600, 1600])}${para('AFTER')}`, { footnote: true, mode });
+    expect(textsOf(pages)).toEqual(at === 9 ? [
+      'H,H2,F,F2', `H,H2,${range('N', 1, 6)},${range('M', 1, 6)}`, `H,H2,${range('N', 7, 10)},M07,M08,M09,1,M10`,
+      `H,H2,${range('N', 11, 16)},M11,M12`, `H,H2,${range('N', 17, 22)}`, `H,H2,${range('N', 23, 25)},R3,R3b,AFTER`,
+    ] : [
+      'H,H2,F,F2', `H,H2,${range('N', 1, 6)},${range('M', 1, 6)}`, `H,H2,${range('N', 7, 10)},${range('M', 7, 10)}`,
+      `H,H2,${range('N', 11, 14)},M11,1,M12`, `H,H2,${range('N', 15, 20)}`, `H,H2,${range('N', 21, 25)},R3,R3b`, 'AFTER',
+    ]);
+    expect(notesOf(pages).findIndex((notes) => notes.length > 0)).toBe(at === 9 ? 2 : 3);
+    expect(notesOf(pages).flat()).toEqual([[100, 20]]);
+  });
+
   it.each(MODES)('in the second of two adjacent tables (%s)', (_name, mode) => {
     // A 130pt page with a 100pt band.
     const body = `${table(row(para('T1')))}${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`;
