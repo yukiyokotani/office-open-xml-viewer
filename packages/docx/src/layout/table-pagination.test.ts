@@ -2479,3 +2479,31 @@ describe('table fragment selection conservation', () => {
     },
   );
 });
+
+it('records the first page of each header row in an empty body band with bounded work per fragment', () => {
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: an empty body band places one row
+  // per page and repeats no header rows. Each fragment appends the first page
+  // of its own header row to a shared history: the continuation cursor holds
+  // one record, whatever the number of pages before it, and nothing reads
+  // the history until a repeated header row is prepared.
+  const cursorSizes = (size: number) => {
+    const source = acquisition(Array.from({ length: size }, (_, index) => row(index, 10, { repeatedHeader: true })));
+    const sizes: number[] = [];
+    let cursor = startTableFragmentCursor();
+    for (let page = 0; page + 1 < size; page += 1) {
+      const result = take(source, 0, cursor, {
+        emptyBodyBand: true,
+        repeatedHeaderRowFields: 'first-occurrence',
+        page: { physicalPageIndex: page, displayPageNumber: page + 1, occurrenceId: String(page) },
+      });
+      expect(result.fragment?.rows.map((laidOut) => laidOut.logicalRowIndex)).toEqual([page]);
+      cursor = result.nextCursor!;
+      // The values the cursor carries, not their digits.
+      sizes.push(JSON.stringify(cursor).match(/-?\d+(?:\.\d+)?/g)?.length ?? 0);
+    }
+    return sizes;
+  };
+  const small = cursorSizes(32);
+  const large = cursorSizes(128);
+  expect(Math.max(...large)).toBe(Math.max(...small));
+});

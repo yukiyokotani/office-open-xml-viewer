@@ -120,14 +120,55 @@ export interface TableFragmentCursor {
   readonly rowFragmentIndex: number;
   readonly cells: readonly TableCellFragmentCursor[];
   /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the physical page on which each
-   * leading header row (§17.4.49) of the table placed its first occurrence,
-   * as [logicalRowIndex, physicalPageIndex] pairs in row order. Its repeated
-   * occurrences on later pages show the fields of that page. Recorded by
-   * takeTableFragment on the continuation cursor (withRepeatedHeaderPages),
-   * and carried across owner segments, only under
-   * TableFragmentContext.repeatedHeaderRowFields; absent on the start
-   * cursor. */
-  readonly headerPages?: readonly (readonly [number, number])[];
+   * leading header row (§17.4.49) of the table placed its first occurrence
+   * ({@link HeaderRowPages}). Its repeated occurrences on later pages show
+   * the fields of that page. Recorded by takeTableFragment on the
+   * continuation cursor (withRepeatedHeaderPages), and carried across owner
+   * segments, only under TableFragmentContext.repeatedHeaderRowFields;
+   * absent on the start cursor. */
+  readonly headerPages?: HeaderRowPages;
+}
+
+/**
+ * WORD_REPEATED_HEADER_ROW_FIELD_COPY: the leading header rows whose first
+ * occurrence starts on one page, from `fromLogicalRowIndex` up to the rows
+ * of the next record. The record of the rows placed before it is held
+ * outside the object (headerRowPagesBefore), so a record is appended in
+ * constant work and shared by every later cursor, and no walk of a cursor
+ * descends the history. Header rows are placed in order, so the records
+ * ascend.
+ */
+export interface HeaderRowPages {
+  readonly fromLogicalRowIndex: number;
+  readonly physicalPageIndex: number;
+}
+
+const headerRowPagesBefore = new WeakMap<HeaderRowPages, HeaderRowPages>();
+
+/** The records of a history in ascending order, built once per history when
+ * a repeated header row first reads it. */
+const headerRowPageIndexes = new WeakMap<HeaderRowPages, readonly HeaderRowPages[]>();
+
+/** The page of the first occurrence of a leading header row. */
+function headerRowFirstPage(pages: HeaderRowPages, logicalRowIndex: number): number | undefined {
+  let ordered = headerRowPageIndexes.get(pages);
+  if (!ordered) {
+    const records: HeaderRowPages[] = [];
+    for (let record: HeaderRowPages | undefined = pages; record; record = headerRowPagesBefore.get(record)) {
+      records.push(record);
+    }
+    ordered = Object.freeze(records.reverse());
+    headerRowPageIndexes.set(pages, ordered);
+  }
+  // The last record that starts at or before the row.
+  let low = 0;
+  let high = ordered.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (ordered[middle]!.fromLogicalRowIndex <= logicalRowIndex) low = middle + 1;
+    else high = middle;
+  }
+  return low === 0 ? undefined : ordered[low - 1]!.physicalPageIndex;
 }
 
 export interface TableFragmentPageContext {
@@ -184,11 +225,11 @@ export interface TableFragmentContext {
    * beyond a fresh band. Following cell content still gets a continuation. */
   readonly oversizedCellPolicy?: 'overflow-first-unit';
   /** Set by takeTableFragment only, from the cursor
-   * (TableFragmentCursor.headerPages): for each leading header row whose
-   * first occurrence is on another page, by logicalRowIndex, the page whose
-   * fields its repeated occurrence on this page shows. Never inherited: a
-   * nested table reads its own cursor. */
-  readonly repeatedHeaderFieldPages?: ReadonlyMap<number, number>;
+   * (TableFragmentCursor.headerPages): the first pages of the leading
+   * header rows, read when a repeated occurrence of one is prepared on
+   * another page (repeatedHeaderFieldPage). Never inherited: a nested table
+   * reads its own cursor. */
+  readonly repeatedHeaderFieldPages?: HeaderRowPages;
   /** Set on a table nested, at any depth, in a repeated header row whose
    * fields show another page (nestedWholeContext): every paragraph of this
    * table shows the fields of that page, whatever row holds it
@@ -793,9 +834,10 @@ function repeatedHeaderFieldPage(
   if (context.copiedHeaderFieldPageIndex !== undefined) {
     return { fieldPageIndex: context.copiedHeaderFieldPageIndex };
   }
-  const fieldPageIndex = ownership === 'repeated-header'
-    ? context.repeatedHeaderFieldPages?.get(row.logicalRowIndex) : undefined;
-  return fieldPageIndex === undefined ? undefined : { fieldPageIndex };
+  const pages = ownership === 'repeated-header' ? context.repeatedHeaderFieldPages : undefined;
+  const fieldPageIndex = pages ? headerRowFirstPage(pages, row.logicalRowIndex) : undefined;
+  return fieldPageIndex === undefined || fieldPageIndex === context.page.physicalPageIndex
+    ? undefined : { fieldPageIndex };
 }
 
 /** Whether a table holds, at any depth, a paragraph re-acquired per page
@@ -2927,12 +2969,8 @@ export function takeTableFragment(
   // continuation of a placed fragment records the header rows first placed
   // here.
   const copies = context.repeatedHeaderRowFields === 'first-occurrence';
-  let fieldPages: Map<number, number> | undefined;
-  if (copies) {
-    for (const [logicalRowIndex, pageIndex] of cursor.headerPages ?? []) {
-      if (pageIndex !== context.page.physicalPageIndex) (fieldPages ??= new Map()).set(logicalRowIndex, pageIndex);
-    }
-  }
+  // Read only where a repeated header row is prepared.
+  const fieldPages = copies ? cursor.headerPages : undefined;
   const result = takeTableFragmentOnPage(
     source,
     cursor,
@@ -2959,17 +2997,19 @@ export function withRepeatedHeaderPages(
   physicalPageIndex: number,
   next: TableFragmentCursor,
 ): TableFragmentCursor {
-  const headerCount = leadingHeaderCountOf(table);
-  const recorded = from.headerPages ?? [];
-  const placedEnd = Math.min(headerCount, next.rowIndex + (next.rowFragmentIndex > 0 ? 1 : 0));
-  let pages: (readonly [number, number])[] | undefined;
-  for (let rowIndex = from.rowIndex; rowIndex < placedEnd; rowIndex += 1) {
-    const logicalRowIndex = table.rows[rowIndex]!.logicalRowIndex;
-    if (recorded.some(([recordedRow]) => recordedRow === logicalRowIndex)
-      || pages?.some(([recordedRow]) => recordedRow === logicalRowIndex)) continue;
-    (pages ??= [...recorded]).push(Object.freeze([logicalRowIndex, physicalPageIndex] as const));
+  // The first header row whose first occurrence starts in this fragment: a
+  // row `from` continues started on an earlier page.
+  const firstRow = from.rowIndex + (from.rowFragmentIndex > 0 ? 1 : 0);
+  const placedEnd = Math.min(leadingHeaderCountOf(table), next.rowIndex + (next.rowFragmentIndex > 0 ? 1 : 0));
+  let headerPages = from.headerPages;
+  if (firstRow < placedEnd) {
+    const record: HeaderRowPages = Object.freeze({
+      fromLogicalRowIndex: table.rows[firstRow]!.logicalRowIndex,
+      physicalPageIndex,
+    });
+    if (headerPages) headerRowPagesBefore.set(record, headerPages);
+    headerPages = record;
   }
-  const headerPages = pages ? Object.freeze(pages) : from.headerPages;
   if (headerPages === undefined || next.headerPages === headerPages) return next;
   return Object.freeze({ ...next, headerPages });
 }
