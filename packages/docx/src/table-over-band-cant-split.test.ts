@@ -177,13 +177,14 @@ describe('before compatibility mode 15', () => {
   });
 });
 
-// Rows of exact height are decided with the exact rows, not by this rule:
-// their treatment here is unchanged.
-it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('leaves an exact cantSplit row as it was, one clipped fragment (%s)', (_name, mode) => {
+// Rows of exact height are decided by word-over-band-exact-row, not by
+// this rule, cantSplit or not: one fragment, clipped at the band end before
+// mode 15 and painted whole to its 120pt in mode 15.
+it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('places an exact cantSplit row as one fragment (%s)', (_name, mode) => {
   const exact = '<w:cantSplit/><w:trHeight w:val="2400" w:hRule="exact"/>';
   const pages = layout(`${table(row(lines('L', 12), exact) + row(para('R2')))}${para('AFTER')}`, mode);
-  expect(tableOf(pages[0]!)!.clipBounds).toBeDefined();
-  expect(textsOf(pages).at(-1)).toBe('R2,AFTER');
+  expect(tableOf(pages[0]!)!.clipBounds?.heightPt).toBe(mode ? undefined : BAND_PT);
+  expect(textsOf(pages)).toEqual([range('L', 1, 12), 'R2,AFTER']);
 });
 
 // word-repeated-header-row-admission. Repeated header rows are all or
@@ -302,15 +303,16 @@ describe('unmeasured or excluded inputs', () => {
     expect(textsOf(pages).filter((text) => /N0[1-9]/.test(text))).toHaveLength(1);
   });
 
-  it('mode 15: keeps the header rows above a nested exact cantSplit row, clipped below them', () => {
-    // Exact rows are outside the rule at every depth: the 90pt exact nested
-    // row is clipped at the 80pt the header row leaves.
+  it('mode 15: leaves the header rows out above a nested exact cantSplit row that does not fit below them', () => {
+    // word-over-band-exact-row: the 90pt exact nested row is one unit, and
+    // the 80pt the header row leaves does not hold it, so the page shows it
+    // whole without the header row.
     const header = row(para('H'), HEADER + exact(20));
     const nested = `${table(row(lines('N', 9), CANT_SPLIT + exact(90)))}<w:p/>`;
     const pages = layout(`${para('BEFORE')}${table(header + row(lines('A', 9)) + row(nested))}${para('AFTER')}`, 15);
     const index = textsOf(pages).findIndex((text) => text.includes('N01'));
-    expect(textsOf(pages)[index]).toMatch(/^H,N01/);
-    expect(JSON.stringify(tableOf(pages[index]!))).toMatch(/"clipBounds":\{[^}]*"heightPt":80[,}]/);
+    expect(textsOf(pages)[index]).toMatch(/^N01,N02,N03,N04,N05,N06,N07,N08,N09/);
+    expect(JSON.stringify(tableOf(pages[index]!))).not.toMatch(/"clipBounds":\{[^}]*"heightPt":80[,}]/);
   });
 
   it('mode 15: leaves the header rows out above a nested row that does not fit below them', () => {
@@ -581,11 +583,14 @@ describe('header rows of nested tables', () => {
     expect(textsOf(pages)).toEqual([`NH,${range('N', 1, 9)}`, `NH,${range('N', 10, 18)}`, `NH,${range('N', 19, 27)}`, 'NH,N28,N29,N30,R2,AFTER']);
   });
 
-  it.each([['exact', undefined], ['exact', 15], ['atLeast', undefined], ['atLeast', 15]] as const)('a group keeps the %s track of a row without cantSplit as before (mode %s)', (rule, mode) => {
+  it.each([['exact', undefined, 0], ['exact', 15, 240], ['atLeast', undefined, 240], ['atLeast', 15, 240]] as const)('a group keeps the %s track of a row without cantSplit (mode %s)', (rule, mode, offsetPt) => {
     // Adjacent tables of one style (§17.4.37): a 100pt row, then a 250pt
-    // row whose one line is bottom-aligned in its track. The row is not one
-    // the row rules decide, so the line stays where its track puts it, past
-    // the band end (the last 10pt of the 250pt below the 20pt margin).
+    // row whose one line is bottom-aligned in its track. An atLeast row is
+    // not one the row rules decide, so the line stays where its track puts
+    // it, past the band end (the last 10pt of the 250pt below the 20pt
+    // margin). An exact row is one unit (word-over-band-exact-row): painted
+    // whole in mode 15, the line where its track puts it; clipped at the
+    // band end before mode 15 and laid out from its top, as one table's is.
     const tall = row(para('B'), `<w:trHeight w:val="5000" w:hRule="${rule}"/>`)
       .replace('</w:tcPr>', '<w:vAlign w:val="bottom"/></w:tcPr>');
     const pages = layout(`${table(row(lines('A', 10)), true)}${table(tall, true)}${para('AFTER')}`, mode);
@@ -596,7 +601,7 @@ describe('header rows of nested tables', () => {
         && JSON.stringify(value.layout ?? null).includes('"text":"B"')) offsets.push(value.offsetPt);
       return value;
     });
-    expect(offsets).toEqual([240]);
+    expect(offsets).toEqual([offsetPt]);
   });
 
   it('selects a cantSplit row nested below header rows in work linear in the depth', () => {

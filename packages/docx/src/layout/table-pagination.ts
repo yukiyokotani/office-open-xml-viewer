@@ -34,9 +34,10 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
-import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
+import { footnoteIdsInRetainedSlice, refersToFootnote } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
+  wordOverBandExactRow,
   wordOverPageCantSplitRow,
   wordDefersCellOwnedAnchorPastPageBand,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
@@ -269,6 +270,13 @@ export interface TableFragmentContext {
    * they repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE), so the
    * one table that repeats any decides. */
   readonly repeatedHeaderRowAdmission?: 'next-unit' | 'header-rows';
+  /** An ordinary in-flow body table, a group of adjacent tables included,
+   * and the tables nested in it (body-table-measurement.ts
+   * wordTableRowPolicies, from DocxCompatProfile.overBandExactRow): a row of
+   * exact height that the band left does not hold is one unit
+   * (WORD_OVER_BAND_EXACT_ROW, wordOverBandExactRow). Absent (every other
+   * table context, unmeasured): the row is selected as before. */
+  readonly overBandExactRow?: 'unclipped' | 'band-clip';
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
   /** Recovery-only debit before immutable source scans, including cache misses.
@@ -399,6 +407,11 @@ export interface TableFragmentResult {
    * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT): it is the last content of its
    * physical page, the remaining columns included. */
   readonly placedWholePastBand?: true;
+  /** The fragment ends the table on a page whose repeated header rows were
+   * left out above a row of exact height (mode 15,
+   * WORD_OVER_BAND_EXACT_ROW with word-repeated-header-row-admission): the
+   * page ends with the table, and what follows starts the next page. */
+  readonly endsPageWithoutHeaderRows?: true;
   /** The fragment is clipped at the band end because a row's authored exact
    * or atLeast track exceeds every band ({@link partialRow}): the band cannot
    * place that row, and its overflow takes no further page. */
@@ -407,6 +420,10 @@ export interface TableFragmentResult {
    * (TableFragmentContext.overBandCantSplitRow `whole`). The row that holds
    * this table is placed the same way: whole, once, with no continuation. */
   readonly wholePastBand?: true;
+  /** The fragment holds, at any depth, a row of exact height placed whole
+   * and unclipped past its band (WORD_OVER_BAND_EXACT_ROW, `unclipped`),
+   * as the first unit below the repeated header rows, if any. */
+  readonly exactRowPastBand?: true;
   readonly nextCursor: TableFragmentCursor | null;
   readonly requiresFreshPage: boolean;
   readonly floatingTablePlacements?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -460,6 +477,9 @@ interface SelectedCell {
   /** A nested table it holds ends with a row placed whole past the band
    * ({@link TableFragmentResult.wholePastBand}). */
   readonly wholePastBand?: true;
+  /** A nested table it holds places an exact row whole and unclipped past
+   * its band ({@link TableFragmentResult.exactRowPastBand}). */
+  readonly exactRowPastBand?: true;
 }
 
 interface SelectedRow {
@@ -483,6 +503,17 @@ interface SelectedRow {
    * (TableFragmentContext.overBandCantSplitRow `whole`): the fragment
    * charges no more than its band. */
   readonly wholePastBand?: true;
+  /** A row of exact height placed whole past the band, or a row holding
+   * one at any depth (WORD_OVER_BAND_EXACT_ROW, `unclipped`): painted
+   * unclipped, the fragment charges no more than its band. Unlike
+   * {@link wholePastBand} it does not make the row that holds a nested one
+   * whole: that row continues with the unit after it. */
+  readonly exactPastBand?: true;
+  /** A row of exact height placed whole past the band below repeated header
+   * rows (WORD_OVER_BAND_EXACT_ROW, `clip-from-row-top`): the fragment is
+   * painted to this extent from its top, the header rows and one fresh band
+   * of the row. */
+  readonly exactClipPt?: number;
   /** The row's own box (cell margins, spacing, rules) exceeds a band no fresh
    * page enlarges ({@link partialRow}). Every fragment of the row repeats
    * that box, so what {@link materializeFragment} clips of it takes no
@@ -2205,6 +2236,7 @@ function selectCell(
   let wholeSource = blockIndex === 0 && paragraphLineStart === 0 && nestedCursor === null;
   let clipsAuthoredTrack = false;
   let wholePastBand = false;
+  let exactRowPastBand = false;
   // Blocks that own no cell flow (a swallowed hidden or structural trailing
   // paragraph) ride along with the selection but are not content: they never
   // make a fragment non-empty for first-unit recovery, relocation or progress.
@@ -2287,6 +2319,7 @@ function selectCell(
       if (nestedResult.wholeSource !== true) wholeSource = false;
       if (nestedResult.clipsAuthoredTrack === true) clipsAuthoredTrack = true;
       if (nestedResult.wholePastBand === true) wholePastBand = true;
+      if (nestedResult.exactRowPastBand === true) exactRowPastBand = true;
       blocks.push({ layout: nestedResult.fragment, sourceBlockIndex: sourceBlock.sourceBlockIndex });
       flowBlockCount += 1;
       range.push({
@@ -2333,6 +2366,7 @@ function selectCell(
     wholeSource: wholeSource && complete,
     ...(clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(wholePastBand ? { wholePastBand: true as const } : {}),
+    ...(exactRowPastBand ? { exactRowPastBand: true as const } : {}),
   };
 }
 
@@ -2552,6 +2586,8 @@ function partialRow(
         ),
         wholeSource,
         ...(boxExceedsBand ? { clipsOverBandBox: true as const } : {}),
+        // WORD_OVER_BAND_EXACT_ROW: a nested exact row painted past its band.
+        ...(selectedCells.some((cell) => cell.exactRowPastBand) ? { exactPastBand: true as const } : {}),
         // A recovered unit taller than the band keeps its hidden overflow
         // (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). A nested table clipped
         // for its authored track makes the row one too, so the body row
@@ -2601,6 +2637,9 @@ function partialRow(
       // A recovered unit can still exceed the band; keep it inside the band.
       ...(recoversBlockedUnits ? { clipAtPageEnd: true } : {}),
       ...(boxExceedsBand ? { clipsOverBandBox: true as const } : {}),
+      // WORD_OVER_BAND_EXACT_ROW: a nested exact row painted past its band;
+      // the row continues on the next page with the unit after it.
+      ...(selectedCells.some((cell) => cell.exactRowPastBand) ? { exactPastBand: true as const } : {}),
       ...(!recoversBlockedUnits && selectedCells.some((cell) => cell.clipsAuthoredTrack)
         ? { clipsAuthoredTrack: true as const } : {}),
     },
@@ -2771,8 +2810,11 @@ function materializeFragment(
   // `word-over-page-cant-split-clip`) is the one over-band fragment a
   // selection keeps in a context that otherwise clips: it states its reason
   // to the same predicate.
+  // So is a row of exact height placed whole past the band, or one holding
+  // such a row (SelectedRow.exactPastBand, `word-over-band-exact-row`).
+  const paintsPastBand = selected.some((row) => row.wholePastBand === true || row.exactPastBand === true);
   const keepsOverBand = context.keepsOverBandFragment
-    ?? (selected.some((row) => row.wholePastBand === true) ? 'cant-split-whole-row' : undefined);
+    ?? (paintsPastBand ? 'cant-split-whole-row' : undefined);
   const pastBandPt = !emptyBand && !requestedClip
     && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
     ? tableFragmentPastBandPt(keepsOverBand, laidOut.advancePt, context.availableHeightPt) : 0;
@@ -2783,8 +2825,15 @@ function materializeFragment(
   // A cantSplit row placed whole past the band: painted whole, and the
   // fragment charges the band it was given, as the whole row of an empty
   // band does below.
-  const pastBandHeightPt = !emptyBand && !clipAtPageEnd && selected.some((row) => row.wholePastBand === true)
+  const pastBandHeightPt = !emptyBand && !clipAtPageEnd && paintsPastBand
     ? Math.min(laidOut.advancePt, Math.max(0, context.availableHeightPt)) : undefined;
+  // A row of exact height below repeated header rows is painted past the
+  // band from its top for one fresh band (SelectedRow.exactClipPt,
+  // WORD_OVER_BAND_EXACT_ROW `clip-from-row-top`).
+  const exactClipPt = pastBandHeightPt === undefined ? undefined
+    : selected.find((row) => row.exactClipPt !== undefined)?.exactClipPt;
+  const exactClipBounds = exactClipPt !== undefined && laidOut.advancePt > exactClipPt + EPSILON_PT
+    ? Object.freeze({ ...laidOut.flowBounds, heightPt: exactClipPt }) : undefined;
   const flowBounds = clipAtPageEnd
     ? { ...laidOut.flowBounds, heightPt: clippedHeightPt }
     : laidOut.flowBounds;
@@ -2839,6 +2888,11 @@ function materializeFragment(
       // rows and paragraphs after the row start on the next page however
       // far the row runs past the band (word-over-page-cant-split-clip).
       unpaintedOverflowPt: Math.max(0, Math.min(laidOut.advancePt - pastBandHeightPt, context.freshPageHeightPt)),
+    } : {}),
+    ...(exactClipBounds ? {
+      inkBounds: exactClipBounds,
+      clipBounds: exactClipBounds,
+      borderClipBounds: pageEndClipBounds(laidOut.inkBounds, exactClipBounds),
     } : {}),
     ...(clipAtPageEnd ? {
       unpaintedOverflowPt: chargesHiddenOverflow ? Math.max(0, laidOut.advancePt - clippedHeightPt) : 0,
@@ -3079,13 +3133,25 @@ function takeTableFragmentOnPage(
     // one fragment with the header rows, and at most one without.
     if (decides && repeatedHeadersLeaveNextUnitOut(source, cursor, result, context)) {
       const retried = withoutHeaders();
-      return retried.fragment === null ? result : retried;
+      if (retried.fragment === null) return result;
+      // WORD_OVER_BAND_EXACT_ROW: in mode 15 a table that ends on a page
+      // whose header rows were left out above an exact row ends that page.
+      // Measured for this admission in general; applied here only where the
+      // exact row left them out, the other admissions keep the boundary
+      // they had.
+      return result.exactRowPastBand === true && retried.nextCursor === null
+        ? Object.freeze({ ...retried, endsPageWithoutHeaderRows: true as const })
+        : retried;
     }
     if (!headersCrowdOutSource(result, context)) return result;
     const retried = withoutHeaders();
     return sourceCrowded(retried, context) ? result : retried;
   }
-  const taken = takeStoryNarrowedPageStartFragment(source, cursor, context);
+  // WORD_OVER_BAND_EXACT_ROW is not applied at such a page start (only
+  // before mode 15, storyNarrowedBandRowFirstUnit): the whole-row rule
+  // there decides exact rows as before. Unmeasured against this rule.
+  const { overBandExactRow: _ordinaryPageStartsOnly, ...pageStartContext } = context;
+  const taken = takeStoryNarrowedPageStartFragment(source, cursor, pageStartContext);
   // At such a page start the overflow of a row past the band takes no
   // further page (Word controls, measured for whole rows). The fragment
   // that keeps the page-end clip for its footnotes charges none either: on
@@ -3260,9 +3326,10 @@ function firstSourceContentPastClip(result: TableFragmentResult): boolean {
  * selected with repeated header rows, on a band the next page does not
  * enlarge, leaves the next unit of the table short below them: the first
  * source row is clipped at the band end or exceeds the band, or it is a
- * cantSplit row whose rest the fragment does not complete. An exact row
- * below the header rows is unmeasured and decided as before
- * (headersCrowdOutSource). */
+ * cantSplit row whose rest the fragment does not complete, or a row of
+ * exact height (at any depth) is placed past the band below them
+ * (WORD_OVER_BAND_EXACT_ROW). An exact row the latter rule does not govern
+ * is decided as before (headersCrowdOutSource). */
 function repeatedHeadersLeaveNextUnitOut(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -3272,9 +3339,16 @@ function repeatedHeadersLeaveNextUnitOut(
   const fragment = result.fragment;
   if (!fragment) return false;
   if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) return false;
-  if (source.input.rows[cursor.rowIndex]?.heightRule === 'exact') return false;
   // Without repeated header rows there is nothing to leave out.
   if ((fragment.rows[0] as Partial<TableRowFragmentLayout> | undefined)?.ownership !== 'repeated-header') return false;
+  // WORD_OVER_BAND_EXACT_ROW: a row of exact height, at any depth, is a
+  // unit of its exact height. One placed past the band is the first unit
+  // below the header rows (takeTableFragmentPass places it only there), and
+  // it does not fit below them. It refers to no footnote (that row keeps
+  // the earlier path in every mode, wordOverBandExactRow).
+  if (result.exactRowPastBand === true) return true;
+  // Any other exact row (one the rule does not govern) is decided as before.
+  if (source.input.rows[cursor.rowIndex]?.heightRule === 'exact') return false;
   // The extent the next unit needs, not the one a clip leaves it.
   if (!nextUnitLeftOut(
     source, cursor, result.nextCursor, fragment,
@@ -3290,8 +3364,9 @@ function repeatedHeadersLeaveNextUnitOut(
  * there, at any depth (measured: nested rows are units). A unit is left out
  * when its cantSplit row is unfinished, or when its nested fragment is
  * clipped in its own band inside a row that reports no clip of its own
- * (`clipped`, for the outermost fragment). An exact row is outside the rule
- * (unmeasured), at every depth. */
+ * (`clipped`, for the outermost fragment). An exact row is outside this
+ * test at every depth: one placed past its band is read from the fragment
+ * result (repeatedHeadersLeaveNextUnitOut), any other is unmeasured. */
 function nextUnitLeftOut(
   source: RetainedTableAcquisition,
   start: TableFragmentCursor,
@@ -3349,6 +3424,66 @@ export function tableRowHasSelectableUnits(
   return result;
 }
 const rowsWithSelectableUnits = new WeakMap<TableRowLayoutInput, boolean>();
+
+/** Whether the content of a row, the tables nested in it at any depth
+ * included, refers to a footnote (WORD_OVER_BAND_EXACT_ROW). Decided once
+ * for each row input. */
+function rowRefersToFootnote(source: RetainedTableAcquisition, row: TableRowLayoutInput): boolean {
+  const known = rowsReferringToFootnotes.get(row);
+  if (known !== undefined) return known;
+  // A cell's content is its blocks and the §17.4.57 positioned tables it
+  // hosts, which acquisition keeps apart from the blocks
+  // (RetainedTableAcquisition.floatingTables, indexed by host cell, read
+  // once per row). TableCellLayoutInput holds no other content: rotated
+  // text (§17.4.72) is laid out from the same blocks, and a recovered
+  // fragment's cells are cut from them. What a block holds outside its
+  // lines (a paragraph's text boxes and drawings, a table's nested and
+  // positioned tables, at any depth) is read by refersToFootnote and
+  // acquisitionRefersToFootnote.
+  const { byHostCell } = floatingTableIndexOf(source);
+  const result = row.cells.some((cell) => cell.blocks.some((block) => {
+    const nested = source.nestedById[block.layout.id];
+    return nested ? acquisitionRefersToFootnote(nested) : refersToFootnote(block.layout);
+  }) || (byHostCell.get(cell.id) ?? []).some((index) => {
+    const hosted = source.nestedById[source.floatingTables[index]!.tableId];
+    return hosted !== undefined && acquisitionRefersToFootnote(hosted);
+  }));
+  rowsReferringToFootnotes.set(row, result);
+  return result;
+}
+const rowsReferringToFootnotes = new WeakMap<TableRowLayoutInput, boolean>();
+
+/** Whether a retained table refers to a footnote at any depth: its layout
+ * and every table it holds, in flow or positioned (nestedById holds both),
+ * with their own. Kept per acquisition. */
+function acquisitionRefersToFootnote(source: RetainedTableAcquisition): boolean {
+  const known = acquisitionsReferringToFootnotes.get(source);
+  if (known !== undefined) return known;
+  const result = refersToFootnote(source.layout)
+    || Object.values(source.nestedById).some(acquisitionRefersToFootnote);
+  acquisitionsReferringToFootnotes.set(source, result);
+  return result;
+}
+const acquisitionsReferringToFootnotes = new WeakMap<RetainedTableAcquisition, boolean>();
+
+/** The context everything `row` holds is taken in, on every page of the
+ * row. A row of any height whose content, at any depth, refers to a
+ * footnote is outside WORD_OVER_BAND_EXACT_ROW (wordOverBandExactRow), and
+ * so is all it holds: every cell and nested table, at any depth, is taken
+ * without the rule, as before it, so the outermost row that holds a
+ * reference decides for every exact row beside it. The answer is the row's
+ * cached one (nested tables' answers are cached as well), and the nested
+ * contexts inherit it, so no level below asks again. */
+function exactRowSubtreeContext(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  context: TableFragmentContext,
+): TableFragmentContext {
+  if (context.overBandExactRow === undefined) return context;
+  if (!rowRefersToFootnote(source, row)) return context;
+  const { overBandExactRow: _ruleOff, ...rest } = context;
+  return Object.freeze(rest);
+}
 
 
 function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
@@ -3686,6 +3821,9 @@ function takeTableFragmentPass(
     // continuation, a zero-height row); the next row starts the next page.
     if (context.emptyBodyBand === true && selected.some((item) => item.ownership === 'source')) break;
     const ownership: TableFragmentOwnership = 'source';
+    // The context this row's nested content is taken in, on every page of
+    // the row (exactRowSubtreeContext).
+    const subtreeContext = exactRowSubtreeContext(source, source.input.rows[rowIndex]!, context);
     const rowCursor = rowIndex === cursor.rowIndex
       ? cursor
       : Object.freeze({ rowIndex, rowFragmentIndex: 0, cells: Object.freeze([]) });
@@ -3698,7 +3836,7 @@ function takeTableFragmentPass(
     const position = selected.length;
     const hint = hints.get(position);
     const acquiredRow = placeRowNestedContent(
-      source, occurrenceRow, () => selected.map((item) => item.input), ownership, context,
+      source, occurrenceRow, () => selected.map((item) => item.input), ownership, subtreeContext,
       pageOriginTracks, rowCursor, undefined, frameAt(position, hint?.placed),
     );
     placedAt.set(position, acquiredRow);
@@ -3708,7 +3846,7 @@ function takeTableFragmentPass(
       acquiredRow,
       ownership,
       trackAt(position, context.availableHeightPt - availablePt, wholeInput),
-      context,
+      subtreeContext,
       floatRegistry,
       floatParagraphId,
       rowCursor,
@@ -3764,6 +3902,74 @@ function takeTableFragmentPass(
           ? Object.freeze({ rowIndex, rowFragmentIndex: 0, cells: Object.freeze([]) })
           : null;
         continue;
+      }
+    }
+
+    // WORD_OVER_BAND_EXACT_ROW: a row of exact height that the band left
+    // does not hold is one unit, never cut between its lines (cantSplit
+    // changes nothing). It moves to a fresh band while one gives more room;
+    // there it is selected whole, once, painted past the band (`unclipped`)
+    // or clipped at the band end (`clip`), and the next row starts the next
+    // page. Kept on the paths below, as before the rule: a row any of whose
+    // cells opens or continues a vertical merge (the merged content the row
+    // does not show continues in the following rows of the merge; where it
+    // continues for a row taller than the page is unmeasured), in every mode
+    // a row that refers to a footnote (its note placement is not modeled by
+    // note admission; asked before anything else is decided, so the row is
+    // laid out exactly as before), every table context that does not pass
+    // the policy, and repeated header rows that leave the row no room at all
+    // (unmeasured, as for cantSplit).
+    if (canTakeWhole && row.heightRule === 'exact' && context.overBandExactRow !== undefined
+      && wholeHeightPt > availablePt + EPSILON_PT) {
+      const belowRepeatedHeaderRows = selected.some((item) => item.ownership === 'repeated-header');
+      const exactRow = belowRepeatedHeaderRows && availablePt <= EPSILON_PT ? null : wordOverBandExactRow({
+        policy: context.overBandExactRow,
+        heightRule: row.heightRule,
+        inVerticalMerge: row.cells.some((cell) => cell.verticalMerge !== 'none'),
+        refersToFootnote: () => rowRefersToFootnote(source, row),
+        belowRepeatedHeaderRows,
+      });
+      if (exactRow !== null) {
+        if (selected.some((item) => item.ownership === 'source')) break;
+        if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) {
+          return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+        }
+        // Painted whole, the row keeps its vAlign (§17.4.83) against its
+        // track. Clipped at the band end, its cells are laid out from their
+        // top, as the earlier path laid out an over-band track it clipped
+        // (partialRow `recovered`), so the band shows their first lines (a
+        // centered or bottom cell there is unmeasured, WORD_OVER_BAND_EXACT_ROW).
+        const topAligned: TableRowLayoutInput = row.cells.every((cell) => cell.verticalText || cell.vAlign === 'top')
+          ? row
+          : { ...row, cells: row.cells.map((cell) => (cell.verticalText ? cell : { ...cell, vAlign: 'top' as const })) };
+        selected.push(exactRow === 'unclipped'
+          ? {
+              ...selectedWholeRow(row, 'source', 0, false, preparedRow.resolved),
+              wholeSource: false,
+              exactPastBand: true as const,
+            }
+          // Below repeated header rows: painted past the band from the row's
+          // top for the height of a fresh band, the header rows above it.
+          : exactRow === 'clip-from-row-top'
+          ? {
+              ...selectedWholeRow(topAligned, 'source', 0, false, preparedRow.resolved),
+              wholeSource: false,
+              exactPastBand: true as const,
+              exactClipPt: context.availableHeightPt - availablePt + context.freshPageHeightPt,
+            }
+          // The clip is of the authored track: the overflow takes no
+          // further page (materializeFragment chargesHiddenOverflow).
+          : {
+              ...selectedWholeRow(topAligned, 'source', 0, true, preparedRow.resolved),
+              wholeSource: false,
+              clipsAuthoredTrack: true as const,
+            });
+        floatRegistry = preparedRow.registry;
+        floatParagraphId = preparedRow.nextParagraphId;
+        nextCursor = rowIndex + 1 < source.input.rows.length
+          ? Object.freeze({ rowIndex: rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) })
+          : null;
+        break;
       }
     }
 
@@ -3869,8 +4075,8 @@ function takeTableFragmentPass(
     // TableFragmentContext.clipsSplitCantSplitRowTrack.
     const rowContext = context.clipsSplitCantSplitRowTrack === true && row.cantSplit
       && context.overBandCantSplitRow === 'continue' && (splitCantSplitRowIndex === rowIndex || !canTakeWhole)
-      ? Object.freeze({ ...context, clipsOverBandTrack: true as const, clipsNestedOverBandTrack: true as const })
-      : context;
+      ? Object.freeze({ ...subtreeContext, clipsOverBandTrack: true as const, clipsNestedOverBandTrack: true as const })
+      : subtreeContext;
     const selectionOf = (candidate: TableRowLayoutInput) => partialRow(
       source, candidate, rowCursor, availablePt, freshSourceHeightPt, canGainPageSpace, rowContext,
       nestedTakes, prefixGeometry,
@@ -3883,7 +4089,7 @@ function takeTableFragmentPass(
     const continuing = rowCursor.rowFragmentIndex > 0;
     const cutRow = rowNeedsPageOrigins(source, occurrenceRow, context.chargeSourceScan)
       ? placeRowNestedContent(
-        source, occurrenceRow, () => selected.map((item) => item.input), ownership, context,
+        source, occurrenceRow, () => selected.map((item) => item.input), ownership, subtreeContext,
         pageOriginTracks, rowCursor, cutOf, frameAt(position, hint?.cut),
       )
       : acquiredRow;
@@ -3910,7 +4116,7 @@ function takeTableFragmentPass(
         cutRow,
         ownership,
         cutTrack,
-        context,
+        subtreeContext,
         floatRegistry,
         floatParagraphId,
         rowCursor,
@@ -4097,6 +4303,7 @@ function takeTableFragmentPass(
       ? { wholeSource: true as const } : {}),
     ...(selected.some((row) => row.clipsAuthoredTrack === true) ? { clipsAuthoredTrack: true as const } : {}),
     ...(selected.some((row) => row.wholePastBand === true) ? { wholePastBand: true as const } : {}),
+    ...(selected.some((row) => row.exactPastBand === true) ? { exactRowPastBand: true as const } : {}),
     nextCursor,
     requiresFreshPage: false,
     floatingTablePlacements: fragment.resolvedFloatingTables,

@@ -1869,18 +1869,19 @@ type InFlowTableFragment =
       fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>;
     }>;
 
-/** WORD_OVER_PAGE_CANT_SPLIT_CLIP and WORD_REPEATED_HEADER_ROW_ADMISSION for
- * an ordinary in-flow body table, a group of adjacent tables (§17.4.37)
- * included, by compatibility mode. The tables nested in it take the first
- * and repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE).
+/** WORD_OVER_PAGE_CANT_SPLIT_CLIP, WORD_REPEATED_HEADER_ROW_ADMISSION and
+ * WORD_OVER_BAND_EXACT_ROW for an ordinary in-flow body table, a group of
+ * adjacent tables (§17.4.37) included, by compatibility mode. The tables
+ * nested in it take the first and the last and repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE).
  * Floating tables and tables in notes are placed by their own rules and
  * are given neither. */
 function wordTableRowPolicies(
-  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission'>,
-): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission'> {
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow'>,
+): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow'> {
   return {
     overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
     repeatedHeaderRowAdmission: compat.repeatedHeaderRowAdmission,
+    overBandExactRow: compat.overBandExactRow === 'plain' ? undefined : compat.overBandExactRow,
   };
 }
 
@@ -2031,7 +2032,7 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
-    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
+    ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
@@ -2310,7 +2311,10 @@ function measureAdjacentGroupAt(
   return Object.freeze({
     layout: result.fragment,
     blockExtentPt: result.fragment.advancePt,
-    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
+    // A table of the group that ends its page without header rows ends it
+    // only where the group ends with it.
+    ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
+      ? { endsPhysicalPage: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),

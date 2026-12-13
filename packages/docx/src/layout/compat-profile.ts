@@ -75,6 +75,16 @@ export interface DocxCompatProfile {
    * `__plainTableRowPagination`.
    * @compatRule word-repeated-header-row-admission */
   readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows';
+  /** A row of exact height (§17.4.80) that the band it is offered does not
+   * hold is one unit, never cut between its lines: compatibility mode 15
+   * (and any later mode) places it whole at a band start and paints it
+   * unclipped past the band (`unclipped`); an earlier or omitted mode clips
+   * it at the band end there, except an outermost-table row below repeated
+   * header rows, which is painted unclipped (`band-clip`). A model under the
+   * producer setting `__plainTableRowPagination` keeps the row pagination it
+   * had before the rule (`plain`).
+   * @compatRule word-over-band-exact-row */
+  readonly overBandExactRow: 'unclipped' | 'band-clip' | 'plain';
   /** The header rows (§17.4.49) of a table nested in a table cell: Word
    * lays them out once, as ordinary rows of the nested table, in every
    * compatibility mode (`once`). A model under the producer setting
@@ -397,6 +407,8 @@ export function buildDocxCompatProfile(
       : preMode15 ? 'whole' : 'continue',
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true || preMode15
       ? 'header-rows' : 'next-unit',
+    overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
+      : preMode15 ? 'band-clip' : 'unclipped',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,

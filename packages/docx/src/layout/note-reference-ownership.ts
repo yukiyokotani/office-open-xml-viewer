@@ -366,6 +366,38 @@ function noteIdsInRetainedSlice(
   return Object.freeze([...new Set(ids)]);
 }
 
+/** Whether `node` refers to a footnote at any depth: in its lines, and in
+ * everything a paragraph or table holds outside them that the layout keeps
+ * (nested tables, positioned tables and their resolved placements, text
+ * boxes and drawings, at any depth: the members footnoteReferencePages
+ * reads, and a table's positioned children). Stops at the first reference.
+ * The answer of each paragraph, table and text box is kept, so asking again
+ * for one, or for anything that holds it, reads none of its lines again. */
+export function refersToFootnote(node: ParagraphLayout | TableLayout): boolean {
+  return nodeRefersToFootnote(node);
+}
+const nodesReferringToFootnotes = new WeakMap<object, boolean>();
+const FOOTNOTE_REFERENCE_MEMBERS = [
+  'lines', 'placements', 'rows', 'cells', 'blocks', 'layout', 'story', 'textBoxes', 'drawings',
+  'floatingTables', 'resolvedFloatingTables', 'child',
+] as const;
+
+function nodeRefersToFootnote(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(nodeRefersToFootnote);
+  const record = node as Readonly<Record<string, unknown>>;
+  const cached = record.kind === 'paragraph' || record.kind === 'table' || record.kind === 'textbox';
+  if (cached) {
+    const known = nodesReferringToFootnotes.get(node);
+    if (known !== undefined) return known;
+  }
+  const reference = record.noteReference as Readonly<{ kind?: unknown }> | undefined;
+  const result = ((record.kind === 'text' || record.kind === 'anchor-host') && reference?.kind === 'footnote')
+    || FOOTNOTE_REFERENCE_MEMBERS.some((key) => key in record && nodeRefersToFootnote(record[key]));
+  if (cached) nodesReferringToFootnotes.set(node, result);
+  return result;
+}
+
 export function footnoteIdsInRetainedLines(lines: readonly LineLayout[]): readonly string[] {
   return noteIdsInRetainedLines(lines, 'footnote');
 }
