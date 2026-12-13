@@ -455,10 +455,21 @@ describe('rows without a selectable unit', () => {
     }
   }, 60_000);
 
-  // Controls r3-CSbrk25-pre and r3-CSbrk25-m15 (staged 025 and 023): the
-  // pages an authored page break skips after a cantSplit row more than one
-  // band past its page are not measured yet.
-  it.todo('counts the pages before an authored break after a cantSplit row more than one band past the page (r3-CSbrk25-pre, r3-CSbrk25-m15)');
+  // Word controls r3-CSbrk11 and r3-CSbrk25, both modes: a cantSplit row
+  // of 11 or 25 lines, a one-line row, the paragraph MID, then a paragraph
+  // that starts with a page break. What a row placed whole hides past its
+  // page takes no page, however many bands it is: the next row starts the
+  // next page, and the authored break adds one page, not more.
+  it.each([
+    [11, 15, ['R01,R02,R03,R04,R05,R06,R07,R08,R09,R10', 'R11,S01,MID', 'AFTER']],
+    [25, 15, ['R01,R02,R03,R04,R05,R06,R07,R08,R09,R10', 'R11,R12,R13,R14,R15,R16,R17,R18,R19,R20', 'R21,R22,R23,R24,R25,S01,MID', 'AFTER']],
+    [11, undefined, [range('R', 1, 11), 'S01,MID', 'AFTER']],
+    [25, undefined, [range('R', 1, 25), 'S01,MID', 'AFTER']],
+  ] as const)('a cantSplit row of %i lines before an authored page break (mode %s)', (count, mode, expected) => {
+    const pages = layout(`${table(row(lines('R', count), CANT_SPLIT) + row(lines('S', 1)))}${para('MID')}
+      <w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>AFTER</w:t></w:r></w:p>`, mode);
+    expect(textsOf(pages)).toEqual(expected);
+  });
 });
 
 // The precheck of word-over-page-cant-split-clip (can the row be fragmented
@@ -564,9 +575,10 @@ describe('header rows of nested tables', () => {
     expect(tableOf(pages[1]!)!.flowBounds.heightPt).toBe(BAND_PT);
   });
 
-  // Control r3-HHside-m15 (staged 033): which header rows Word keeps, and
-  // where the cantSplit row goes, with header rows repeated side by side.
-  it.todo('keeps the header rows Word keeps when tables side by side repeat them (r3-HHside-m15)');
+  // Word control r3-HHside-m15: neither nested table repeats its header
+  // rows on page 2, and the cantSplit row is whole there. Not implemented
+  // here: the header rows of nested tables repeat as before the rules.
+  it.todo('repeats no header rows of tables nested side by side (r3-HHside-m15)');
 
   it.each([['exact', undefined], ['exact', 15], ['atLeast', undefined], ['atLeast', 15]] as const)('a group keeps the %s track of a row without cantSplit as before (mode %s)', (rule, mode) => {
     // Adjacent tables of one style (§17.4.37): a 100pt row, then a 250pt
@@ -683,10 +695,11 @@ describe('header rows of nested tables', () => {
     }
   }, 60_000);
 
-  // Controls r3-HH2-m15 and r3-HH2-pre (staged 031 and 032): which header
-  // rows Word keeps when two nesting levels repeat them and the next unit
-  // fits below one of them only is not measured yet.
-  it.todo('keeps the header rows Word keeps when two nesting levels repeat them (r3-HH2-m15, r3-HH2-pre)');
+  // Word controls r3-HH2-m15 and r3-HH2-pre: in both modes page 2 repeats
+  // the outer table's header rows only, and the nested cantSplit row is
+  // whole below them. Not implemented here: the header rows of nested
+  // tables repeat as before the rules.
+  it.todo('repeats the header rows of the outer table only (r3-HH2-m15, r3-HH2-pre)');
 
   it('selects a cantSplit row nested below header rows in work linear in the depth', () => {
     const passes = (depth: number) => {

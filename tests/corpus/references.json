@@ -839,6 +839,18 @@
     "source": "c0a6cc68d6aaf46595e563d2ba185c82f2c9a219415a3cc1b5a51880ff76f5b9",
     "pdf": "141bcfcb7feb4516eac1fe3b098894073b4d89a3c7defc1af8b2f8b6e80fd4a7"
   },
+  "docx-109-nested-table-over-page-cell-margin.win.pdf": {
+    "source": "c7f237f6cb06918b8fd0a0949a81970e225a0166887eb9e533b5b474951e82c1",
+    "pdf": "e3368ed379d175285aee38267decdd6c69de96bb0671817c244bcc5beb04b207"
+  },
+  "docx-111-cant-split-row-over-page.win.pdf": {
+    "source": "18d089e1d40639c57996b66089950ca18973a987b896dcab40821ac4f482eb0e",
+    "pdf": "5fb1f2cbdec029828ca6faaded7fe71113256ad79a478fdf9225c6bc59523ed0"
+  },
+  "docx-112-repeated-header-above-over-page-row.win.pdf": {
+    "source": "447f8cc76a1f3d3176825651263ee967ce5e362861a3646ed91a7808b03952d5",
+    "pdf": "4bf8a8777ae1924d104f5e7e5efa5735343dec3387a834f0f1053f5c7d3e11ca"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
