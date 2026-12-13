@@ -328,6 +328,31 @@ describe('a row of exact height that refers to a footnote', () => {
     expect(notesOf(pages).flat()).toEqual([[100, 20]]);
   });
 
+  it.each(MODES)('beside a positioned table in a sibling cell that holds the reference (%s)', (_name, mode) => {
+    // The 40pt header row and the 60pt row again; the left cell holds a
+    // nested exact 250pt row of 25 lines, the right cell seven lines, a
+    // text-anchored positioned table (§17.4.57, kept apart from the cell's
+    // blocks) whose only paragraph refers to the footnote, and six more
+    // lines. The row refers to a footnote, so the nested row is cut between
+    // its lines as before, and the positioned table is on page 3.
+    const nested = `${table(`<w:tr><w:trPr>${exact(250)}</w:trPr>${cell(lines('N', 25), '', 1600)}</w:tr>`, [1600])}<w:p/>`;
+    const positioned = `<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" w:horzAnchor="text" w:tblpX="0" w:tblpY="0"/>
+      <w:tblW w:w="1200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+      <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+      </w:tblPr><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid><w:tr>${cell(para('P', true), '', 1200)}</w:tr></w:tbl>`;
+    const right = `${lines('M', 7)}${positioned}${Array.from({ length: 6 }, (_, i) => para(`M${String(i + 8).padStart(2, '0')}`)).join('')}`;
+    const rows = `<w:tr><w:trPr>${HEADER}${exact(40)}</w:trPr>${cell(para('H'), '', 1600)}${cell(para('H2'), '', 1600)}</w:tr>`
+      + `<w:tr><w:trPr>${exact(60)}</w:trPr>${cell(para('F'), '', 1600)}${cell(para('F2'), '', 1600)}</w:tr>`
+      + `<w:tr>${cell(nested, '', 1600)}${cell(right, '', 1600)}</w:tr>`
+      + `<w:tr>${cell(para('R3'), '', 1600)}${cell(para('R3b'), '', 1600)}</w:tr>`;
+    const pages = layout(`${table(rows, [1600, 1600])}${para('AFTER')}`, { footnote: true, mode });
+    expect(textsOf(pages)).toEqual([
+      'H,H2,F,F2', `H,H2,${range('N', 1, 6)},${range('M', 1, 6)}`,
+      `H,H2,${range('N', 7, 12)},${range('M', 7, 12)},P,1,P,1`, `H,H2,${range('N', 13, 18)},M13`,
+      `H,H2,${range('N', 19, 24)}`, 'H,H2,N25,R3,R3b,AFTER',
+    ]);
+  });
+
   it.each(MODES)('in the second of two adjacent tables (%s)', (_name, mode) => {
     // A 130pt page with a 100pt band.
     const body = `${table(row(para('T1')))}${table(row(lines('L', 12, true), exact(120)) + row(para('R2')))}${para('AFTER')}`;

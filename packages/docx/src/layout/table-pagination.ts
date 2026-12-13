@@ -3431,15 +3431,40 @@ const rowsWithSelectableUnits = new WeakMap<TableRowLayoutInput, boolean>();
 function rowRefersToFootnote(source: RetainedTableAcquisition, row: TableRowLayoutInput): boolean {
   const known = rowsReferringToFootnotes.get(row);
   if (known !== undefined) return known;
+  // A cell's content is its blocks and the §17.4.57 positioned tables it
+  // hosts, which acquisition keeps apart from the blocks
+  // (RetainedTableAcquisition.floatingTables, indexed by host cell, read
+  // once per row). TableCellLayoutInput holds no other content: rotated
+  // text (§17.4.72) is laid out from the same blocks, and a recovered
+  // fragment's cells are cut from them. What a block holds outside its
+  // lines (a paragraph's text boxes and drawings, a table's nested and
+  // positioned tables, at any depth) is read by refersToFootnote and
+  // acquisitionRefersToFootnote.
+  const { byHostCell } = floatingTableIndexOf(source);
   const result = row.cells.some((cell) => cell.blocks.some((block) => {
     const nested = source.nestedById[block.layout.id];
-    if (nested) return refersToFootnote(nested.layout);
-    return block.layout.kind === 'paragraph' && refersToFootnote(block.layout);
+    return nested ? acquisitionRefersToFootnote(nested) : refersToFootnote(block.layout);
+  }) || (byHostCell.get(cell.id) ?? []).some((index) => {
+    const hosted = source.nestedById[source.floatingTables[index]!.tableId];
+    return hosted !== undefined && acquisitionRefersToFootnote(hosted);
   }));
   rowsReferringToFootnotes.set(row, result);
   return result;
 }
 const rowsReferringToFootnotes = new WeakMap<TableRowLayoutInput, boolean>();
+
+/** Whether a retained table refers to a footnote at any depth: its layout
+ * and every table it holds, in flow or positioned (nestedById holds both),
+ * with their own. Kept per acquisition. */
+function acquisitionRefersToFootnote(source: RetainedTableAcquisition): boolean {
+  const known = acquisitionsReferringToFootnotes.get(source);
+  if (known !== undefined) return known;
+  const result = refersToFootnote(source.layout)
+    || Object.values(source.nestedById).some(acquisitionRefersToFootnote);
+  acquisitionsReferringToFootnotes.set(source, result);
+  return result;
+}
+const acquisitionsReferringToFootnotes = new WeakMap<RetainedTableAcquisition, boolean>();
 
 /** The context everything `row` holds is taken in, on every page of the
  * row. A row of any height whose content, at any depth, refers to a
