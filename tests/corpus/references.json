@@ -871,6 +871,14 @@
     "source": "447f8cc76a1f3d3176825651263ee967ce5e362861a3646ed91a7808b03952d5",
     "pdf": "4bf8a8777ae1924d104f5e7e5efa5735343dec3387a834f0f1053f5c7d3e11ca"
   },
+  "docx-113-nested-table-header-rows.mac.pdf": {
+    "source": "97edefcfe83d785f4a0582903f58d92f815a71d7a19cec6ff81f5ba503a8945a",
+    "pdf": "547c452c3c3c624c75fcc6887fe88e6d0443fc76ef7d698cca9f30b580de2212"
+  },
+  "docx-113-nested-table-header-rows.win.pdf": {
+    "source": "97edefcfe83d785f4a0582903f58d92f815a71d7a19cec6ff81f5ba503a8945a",
+    "pdf": "c08f7c84f79ce303f46f1acd883cd5b1a35cbedda2223851fe7dde8977e040a8"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
