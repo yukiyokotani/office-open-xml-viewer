@@ -26,6 +26,8 @@ function paint(opts: {
   /** The width of the viewport in CSS px, and its device pixel ratio. */
   canvasWidth?: number;
   dpr?: number;
+  /** B1 is an empty cell of the same style, for center across selection. */
+  across?: boolean;
 }): Painted {
   const out: Painted = { texts: [], scaleX: [], x: [], reported: [] };
   const noop = () => {};
@@ -62,7 +64,10 @@ function paint(opts: {
   const width = opts.px / 7;
   const ws = {
     name: 'Sheet1',
-    rows: [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value: opts.value }] }],
+    rows: [{ index: 1, height: null, cells: [
+      { row: 1, col: 1, styleIndex: 0, value: opts.value },
+      ...(opts.across ? [{ row: 1, col: 2, styleIndex: 0, value: { type: 'empty' } }] : []),
+    ] }],
     colWidths: { 1: width, 2: width }, rowHeights: {},
     defaultColWidth: 8.43, defaultRowHeight: 15,
     defaultFontFamily: 'Synthetic', defaultFontSize: 11,
@@ -280,6 +285,38 @@ describe('the marks of a "#" fill', () => {
       expect(fourth.scaleX).toEqual(whole.scaleX);
       expect(fourth.x).toEqual(whole.x);
     }
+  });
+
+  // A cell outside the width test (here: shrink to fit) has no count. Its
+  // marks are painted as before the test existed: floor((cell width - 6) /
+  // mark) of them, 3 px into the cell's own column, bounded by the backing
+  // store width.
+  describe('without a count', () => {
+    const invalidDate = { value: number(-1), formatCode: 'yyyy-mm-dd', size: 8, shrink: true, px: 31 };
+
+    it('fills the visible width of the cell where a wider backing store holds it', () => {
+      const whole = paint(invalidDate);
+      expect(whole.texts).toEqual(['####']);
+      const cellX = whole.x[0] - 3;
+      // A 70 px viewport at a device pixel ratio of 2: 140 px of backing
+      // store, past the right edge of the cell.
+      const cropped = paint({ ...invalidDate, canvasWidth: 70, dpr: 2 });
+      expect(cellX + 31).toBeGreaterThan(70);
+      expect(cropped.texts).toEqual(['####']);
+      expect(cropped.x).toEqual(whole.x);
+      expect(cropped.scaleX).toEqual([1]);
+    });
+
+    it('stays in its own column under center across selection', () => {
+      const alone = paint(invalidDate);
+      const across = paint({ ...invalidDate, alignH: 'centerContinuous', across: true });
+      expect(across.texts).toEqual(['####']);
+      expect(across.x).toEqual(alone.x);
+      expect(across.scaleX).toEqual([1]);
+      // The selection is two columns: a counted fill takes both.
+      const counted = paint({ ...invalidDate, shrink: false, alignH: 'centerContinuous', across: true });
+      expect(counted.texts[0].length).toBeGreaterThan(4);
+    });
   });
 
   it('paints the one mark a narrow column holds at 50 % zoom', () => {
