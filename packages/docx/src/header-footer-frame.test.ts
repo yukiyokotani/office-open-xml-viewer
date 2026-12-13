@@ -1620,12 +1620,12 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
-  // The header rows of a page are its own occurrence (a PAGE field,
-  // §17.16.5.43, reacquired per page): seven lines and "AA I" (90pt) fit
-  // the 100pt band, "AA II" wraps to 110pt. Page 2 leaves the header row out
-  // rather than leave pages blank until a page number lays it out short
-  // enough again (page 5, "AA V").
-  it('leaves out a page-dependent header row the page does not hold instead of skipping pages', () => {
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a repeated header row shows the
+  // PAGE field result (§17.16.5.44) of the table's first page. Seven lines
+  // and "AA I" (90pt) fit the 100pt band; "AA II" would wrap to 110pt and
+  // fit no page. Page 2 repeats the row as "AA I", at 90pt, above the next
+  // row.
+  it('repeats a header row with a PAGE field at the height of its first occurrence', () => {
     const pageField = {
       type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '1', bold: false, italic: false,
       underline: false, strikethrough: false, fontSize: 20, color: null, fontFamily: 'NotInMetrics', background: null, vertAlign: null,
@@ -1639,7 +1639,7 @@ describe('headers and footers taller than the body area before compatibility mod
         ...noStories, section: { ...section, pageNumType: { start: 1, fmt: 'upperRoman' } },
         body: [tableOf([header, row('r0'), row('r1')]), paragraph('p')],
       }, settings);
-      expect(pageTexts(pages)).toEqual(['h1,h2,h3,h4,h5,h6,h7,AA I,r0', 'r1,p']);
+      expect(pageTexts(pages)).toEqual(['h1,h2,h3,h4,h5,h6,h7,AA I,r0', 'h1,h2,h3,h4,h5,h6,h7,AA I,r1', 'p']);
     }
   });
 

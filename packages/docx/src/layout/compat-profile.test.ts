@@ -141,6 +141,7 @@ describe('DocxCompatProfile', () => {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
         latinLineEndMarksInside, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
+        repeatedHeaderRowFields,
         ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
@@ -149,11 +150,14 @@ describe('DocxCompatProfile', () => {
       expect(repeatedHeaderRowAdmission, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'header-rows' : 'next-unit');
       expect(nestedTableHeaderRows, JSON.stringify(settings)).toBe('once');
+      expect(repeatedHeaderRowFields, JSON.stringify(settings)).toBe('first-occurrence');
       // The producer setting of a model that is not a Word document keeps
       // the table row rules off in every mode.
       const plain = buildDocxCompatProfile({ ...settings, __plainTableRowPagination: true });
-      expect([plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows])
-        .toEqual(['clip', 'header-rows', 'repeat']);
+      expect([
+        plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
+        plain.repeatedHeaderRowFields,
+      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page']);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));

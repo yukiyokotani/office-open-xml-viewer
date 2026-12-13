@@ -51,6 +51,7 @@ import {
   acceptTableAnchorReferenceRefinement,
   startTableFragmentCursor,
   takeTableFragment,
+  withRepeatedHeaderPages,
   type PageDependentTableBlockRequest,
   type TableFragmentContext,
 } from './table-pagination.js';
@@ -1700,6 +1701,7 @@ function takeUprightTableRows(
     },
     services,
     compatibility: 'word',
+    ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
     oversizedRowPolicy: 'atomic',
     keepsOverBandFragment: 'floating-table',
     page: {
@@ -1882,6 +1884,15 @@ function wordTableRowPolicies(
   };
 }
 
+/** WORD_REPEATED_HEADER_ROW_FIELD_COPY for every body table path (in flow,
+ * adjacent group, floating, owner host, upright), by DocxCompatProfile. A
+ * table in a note is laid out without it (footnote-table-fragmentation.ts). */
+function repeatedHeaderRowFieldPolicy(
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'repeatedHeaderRowFields'>,
+): Pick<TableFragmentContext, 'repeatedHeaderRowFields'> {
+  return compat.repeatedHeaderRowFields === 'first-occurrence' ? { repeatedHeaderRowFields: 'first-occurrence' } : {};
+}
+
 /** One ordinary-flow fragment of a retained table at the request cursor,
  * admitted against the committed page registry like any block. */
 function takeInFlowTableFragment(
@@ -1934,6 +1945,7 @@ function takeInFlowTableFragment(
     },
     services,
     compatibility: 'word',
+    ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,
@@ -2259,6 +2271,7 @@ function measureAdjacentGroupAt(
     placement: adjacentGroupPlacement(request),
     services,
     compatibility: 'word',
+    ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
     // §17.4.37: the group is one table and takes the measured row rules of
     // one (takeInFlowTableFragment). Its other rows keep their authored
     // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
@@ -2269,6 +2282,11 @@ function measureAdjacentGroupAt(
       displayPageNumber: request.location.pageIndex + 1,
       occurrenceId: `${combined.input.id}:body:${request.location.pageIndex}`,
     },
+    // Page-dependent cell paragraphs are re-acquired for the page as in an
+    // in-flow table, a repeated header row's with the page of its first
+    // occurrence (WORD_REPEATED_HEADER_ROW_FIELD_COPY).
+    reacquirePageDependentBlock: (blockRequest) =>
+      operations.reacquireBodyTableBlock(context.state, context.dependencies.source, blockRequest),
     // Placed at the cursor like an in-flow table.
     pagePlacement: nestedPagePlacement(context, operations, bodyPageFrames(context.state), {
       xPt: request.location.availableBounds.xPt,
@@ -2638,6 +2656,7 @@ function convergeFloatingParentTransaction(
           },
           services,
           compatibility: 'word',
+          ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
           oversizedRowPolicy: 'atomic',
           keepsOverBandFragment: 'floating-table',
           page: {
@@ -2869,14 +2888,37 @@ function measureOwnerSegmentedTable(
   const shift = segment.rowStart - leadingRows.length;
   const toLocal = (source: TableCursor): TableCursor =>
     Object.freeze({ ...source, rowIndex: source.rowIndex - shift });
-  const toSource = (local: TableCursor): TableCursor =>
-    Object.freeze({ ...local, rowIndex: local.rowIndex + shift });
-  const nextSegment = segment.rowEnd < retained.input.rows.length
-    ? owner.continuation(
-        Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) }),
-        { ownerSegmentEntry: 'same-region' },
-      )
-    : null;
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a continuation, within this segment
+  // or into the next one, carries the first page of each header row of the
+  // source table, which a segment's own acquisition may not know (its header
+  // rows are a prefix only when it continues the source).
+  const carried = (next: TableCursor): TableCursor => (
+    context.state.layoutSettings.compat.repeatedHeaderRowFields === 'first-occurrence'
+      ? withRepeatedHeaderPages(retained.input, cursor, request.location.pageIndex, next)
+      : next
+  );
+  // Called only on the continuation of the fragment actually placed, so a
+  // record covers the rows it placed. The local cursor's own record (its
+  // acquisition's rows, takeTableFragment) is replaced by the source one.
+  const toSource = (local: TableCursor): TableCursor => {
+    const { headerPages: _localRows, ...rest } = local;
+    return carried(Object.freeze({
+      ...rest,
+      rowIndex: local.rowIndex + shift,
+      ...(cursor.headerPages ? { headerPages: cursor.headerPages } : {}),
+    }));
+  };
+  // The next segment's start, once a fragment has placed this segment to its
+  // end: built only then, never ahead of the measurement, where it would
+  // record the segment's remaining rows as placed on this page.
+  const nextSegment = (): BodyTableContinuationCursor | null => (
+    segment.rowEnd < retained.input.rows.length
+      ? owner.continuation(
+          carried(Object.freeze({ rowIndex: segment.rowEnd, rowFragmentIndex: 0, cells: Object.freeze([]) })),
+          { ownerSegmentEntry: 'same-region' },
+        )
+      : null
+  );
   const movedEntry = atSegmentStart && segment.rowStart > 0
     ? { ownerSegmentEntry: 'fresh-region' as const }
     : {};
@@ -2912,7 +2954,7 @@ function measureOwnerSegmentedTable(
     ...inFlowFragmentCharge(result, fragment),
     nextCursor: result.nextCursor
       ? owner.continuation(toSource(result.nextCursor), {})
-      : nextSegment,
+      : nextSegment(),
   });
 }
 
@@ -2979,7 +3021,9 @@ function measureOwnerHost(
     leadingRows: readonly TableRowLayoutInput[];
     toLocal: (cursor: TableCursor) => TableCursor;
     toSource: (cursor: TableCursor) => TableCursor;
-    nextSegment: BodyTableContinuationCursor | null;
+    /** The next segment's start; call only once a fragment placed this
+     * segment to its end. */
+    nextSegment: () => BodyTableContinuationCursor | null;
     movedEntry: Readonly<{ ownerSegmentEntry?: OwnerSegmentEntry }>;
   }>,
 ): TableMeasureResult {
@@ -3059,6 +3103,7 @@ function measureOwnerHost(
       },
       services,
       compatibility: 'word',
+      ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
       oversizedRowPolicy: 'atomic',
       keepsOverBandFragment: 'floating-table',
       page: {
@@ -3160,7 +3205,7 @@ function measureOwnerHost(
     blockExtentPt: 0,
     nextCursor: result.nextCursor
       ? owner.continuation(at.toSource(result.nextCursor), { floatingContinuationFrame: 'fresh-text' })
-      : at.nextSegment,
+      : at.nextSegment(),
     ...(entries.length === 0 ? {} : {
       flowRegistryDelta: Object.freeze({
         floats: floatingTableRegistryDelta(base, entries, paragraphId + hostEntries.length),

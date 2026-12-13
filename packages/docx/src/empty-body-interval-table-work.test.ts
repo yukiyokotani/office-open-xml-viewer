@@ -8,6 +8,8 @@ import type { DocParagraph, DocTable, DocxDocumentModel, DocxTextRun, FramePr, S
 // offers to measure each page and column.
 const work = vi.hoisted(() => ({
   headerRows: 0,
+  emptyBandHeaderRows: 0,
+  headerPageRows: 0,
   footnoteRows: 0,
   ownerPrefixRows: 0,
   measuringEmptyBand: false,
@@ -22,7 +24,25 @@ vi.mock(import('./layout/table.js'), async (importOriginal) => {
     leadingHeaderCount: (input: Parameters<typeof original.leadingHeaderCount>[0]) => {
       const count = original.leadingHeaderCount(input);
       work.headerRows += count + 1;
+      if (work.measuringEmptyBand) work.emptyBandHeaderRows += count + 1;
       return count;
+    },
+  };
+});
+
+// The rows a caller outside the paginator (owner segments) offers
+// withRepeatedHeaderPages as placed: from the row the fragment starts at to
+// the continuation, which bounds the rows it reads.
+vi.mock(import('./layout/table-pagination.js'), async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...original,
+    withRepeatedHeaderPages: (...args: Parameters<typeof original.withRepeatedHeaderPages>) => {
+      const [table, from, , next] = args;
+      const firstRow = from.rowIndex + (from.rowFragmentIndex > 0 ? 1 : 0);
+      const placedEnd = Math.min(table.rows.length, next.rowIndex + (next.rowFragmentIndex > 0 ? 1 : 0));
+      work.headerPageRows += Math.max(0, placedEnd - firstRow);
+      return original.withRepeatedHeaderPages(...args);
     },
   };
 });
@@ -121,6 +141,8 @@ const noBorders = { top: null, bottom: null, left: null, right: null, insideH: n
 // an 8-line footer leave an empty body interval.
 function layOut(rowCount: number, options: {
   allHeaders?: boolean;
+  /** A PAGE field in the first row: the acquisition depends on its page. */
+  pageField?: boolean;
   columns?: number;
   ownerSegments?: boolean;
   adjacentTables?: boolean;
@@ -146,6 +168,11 @@ function layOut(rowCount: number, options: {
         colSpan: 1, vMerge: null, borders: noBorders,
         background: null, vAlign: 'top' as const, widthPt: 60,
       };
+      if (options.pageField && index === 0) {
+        mainCell.content[0]!.runs = [{
+          ...mainCell.content[0]!.runs[0], type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '1',
+        } as DocParagraph['runs'][number]];
+      }
       const mergeCell = {
         ...mainCell, content: [paragraph('')], widthPt: 30,
         vMerge: index === framedRow ? true : index === framedRow + 1 ? false : null,
@@ -183,6 +210,8 @@ function layOut(rowCount: number, options: {
     fontFamilyClasses: {},
   };
   work.headerRows = 0;
+  work.emptyBandHeaderRows = 0;
+  work.headerPageRows = 0;
   work.footnoteRows = 0;
   work.ownerPrefixRows = 0;
   work.groupMemberReads = 0;
@@ -207,6 +236,29 @@ describe('table work in an empty body interval', () => {
     // Linear: twice the rows cost no more than about twice the reads.
     expect(large.headerRows).toBeLessThanOrEqual(2 * small.headerRows + 2 * 200);
     expect(large.headerRows).toBeLessThan(200 * 200 / 4);
+  }, 60_000);
+
+  it('does not walk the header rows for each row when a PAGE field makes the acquisition page-dependent', () => {
+    // A page-dependent acquisition is a new table input on every page, so a
+    // per-input cache of the header rows serves no later page. Recording
+    // the first page of each header row (WORD_REPEATED_HEADER_ROW_FIELD_COPY)
+    // reads only the rows of the fragment.
+    const small = layOut(32, { allHeaders: true, pageField: true });
+    const large = layOut(128, { allHeaders: true, pageField: true });
+    expect([small.pages, large.pages]).toEqual([33, 129]);
+    expect(large.emptyBandHeaderRows).toBeLessThanOrEqual(4 * small.emptyBandHeaderRows + 4 * 128);
+  }, 60_000);
+
+  it('records the header row pages of owner segments from the rows each fragment placed', () => {
+    // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a continuation into the next
+    // owner segment is built only once a fragment ends its segment, never
+    // ahead of the measurement as if the segment's remaining rows were
+    // placed on this page, which in an empty band (one row per page) would
+    // read the rest of the segment for every row.
+    const small = layOut(32, { allHeaders: true, ownerSegments: true });
+    const large = layOut(128, { allHeaders: true, ownerSegments: true });
+    expect(small.headerPageRows).toBeGreaterThan(0);
+    expect(large.headerPageRows).toBeLessThanOrEqual(4 * small.headerPageRows + 4 * 128);
   }, 60_000);
 
   it('bounds the measurement requests and footnote scans on two-column pages', () => {

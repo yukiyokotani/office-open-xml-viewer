@@ -119,6 +119,58 @@ export interface TableFragmentCursor {
   readonly rowIndex: number;
   readonly rowFragmentIndex: number;
   readonly cells: readonly TableCellFragmentCursor[];
+  /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the physical page on which each
+   * leading header row (§17.4.49) of the table placed its first occurrence
+   * ({@link HeaderRowPages}). Its repeated occurrences on later pages show
+   * the fields of that page. Recorded by takeTableFragment on the
+   * continuation cursor (withRepeatedHeaderPages), and carried across owner
+   * segments, only under TableFragmentContext.repeatedHeaderRowFields;
+   * absent on the start cursor. */
+  readonly headerPages?: HeaderRowPages;
+}
+
+/**
+ * WORD_REPEATED_HEADER_ROW_FIELD_COPY: the leading header rows whose first
+ * occurrence starts on one page, from `fromLogicalRowIndex` up to (not
+ * including) `toLogicalRowIndex`. The record of the rows placed before it is held
+ * outside the object (headerRowPagesBefore), so a record is appended in
+ * constant work and shared by every later cursor, and no walk of a cursor
+ * descends the history. Header rows are placed in order, so the records
+ * ascend.
+ */
+export interface HeaderRowPages {
+  readonly fromLogicalRowIndex: number;
+  readonly toLogicalRowIndex: number;
+  readonly physicalPageIndex: number;
+}
+
+const headerRowPagesBefore = new WeakMap<HeaderRowPages, HeaderRowPages>();
+
+/** The records of a history in ascending order, built once per history when
+ * a repeated header row first reads it. */
+const headerRowPageIndexes = new WeakMap<HeaderRowPages, readonly HeaderRowPages[]>();
+
+/** The page of the first occurrence of a leading header row. */
+function headerRowFirstPage(pages: HeaderRowPages, logicalRowIndex: number): number | undefined {
+  let ordered = headerRowPageIndexes.get(pages);
+  if (!ordered) {
+    const records: HeaderRowPages[] = [];
+    for (let record: HeaderRowPages | undefined = pages; record; record = headerRowPagesBefore.get(record)) {
+      records.push(record);
+    }
+    ordered = Object.freeze(records.reverse());
+    headerRowPageIndexes.set(pages, ordered);
+  }
+  // The last record that starts at or before the row.
+  let low = 0;
+  let high = ordered.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (ordered[middle]!.fromLogicalRowIndex <= logicalRowIndex) low = middle + 1;
+    else high = middle;
+  }
+  const record = low === 0 ? undefined : ordered[low - 1]!;
+  return record && logicalRowIndex < record.toLogicalRowIndex ? record.physicalPageIndex : undefined;
 }
 
 export interface TableFragmentPageContext {
@@ -133,6 +185,10 @@ export interface PageDependentTableBlockRequest {
   readonly sourceBlockIndex: number;
   readonly ownership: TableFragmentOwnership;
   readonly page: TableFragmentPageContext;
+  /** Set for a paragraph of a repeated header row whose first occurrence is
+   * on another physical page: its PAGE fields take that page's number
+   * (WORD_REPEATED_HEADER_ROW_FIELD_COPY). */
+  readonly fieldPageIndex?: number;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
   /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
@@ -170,6 +226,26 @@ export interface TableFragmentContext {
   /** Note admission may measure/retain the first indivisible cell unit even
    * beyond a fresh band. Following cell content still gets a continuation. */
   readonly oversizedCellPolicy?: 'overflow-first-unit';
+  /** Set by takeTableFragment only, from the cursor
+   * (TableFragmentCursor.headerPages): the first pages of the leading
+   * header rows, read when a repeated occurrence of one is prepared on
+   * another page (repeatedHeaderFieldPage). Never inherited: a nested table
+   * reads its own cursor. */
+  readonly repeatedHeaderFieldPages?: HeaderRowPages;
+  /** Set on a table nested, at any depth, in a repeated header row whose
+   * fields show another page (nestedWholeContext): every paragraph of this
+   * table shows the fields of that page, whatever row holds it
+   * (WORD_REPEATED_HEADER_ROW_FIELD_COPY). Inherited by the tables nested in
+   * it. */
+  readonly copiedHeaderFieldPageIndex?: number;
+  /** DocxCompatProfile.repeatedHeaderRowFields is `first-occurrence`
+   * (WORD_REPEATED_HEADER_ROW_FIELD_COPY), passed by every body table path
+   * (body-table-measurement.ts repeatedHeaderRowFieldPolicy), and not
+   * inherited by nested fragments (nestedTableFragmentContext), which repeat
+   * no header row. Absent (a note table, an OpenDocument model): a repeated
+   * header row shows the fields of its own page, and no cursor carries the
+   * first page. */
+  readonly repeatedHeaderRowFields?: 'first-occurrence';
   /** An ordinary in-flow body table, a group of adjacent tables (§17.4.37)
    * included, and the tables nested in it (body-table-measurement.ts
    * wordTableRowPolicies, from DocxCompatProfile.overBandCantSplitRow; a
@@ -598,7 +674,14 @@ function nestedTableFragmentContext(
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
     repeatedHeaderRowAdmission: _outermostOnly,
-    pageBandBoundPt: _bodyBandsOnly, ...inherited
+    pageBandBoundPt: _bodyBandsOnly,
+    // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
+    // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
+    // are off only under __plainTableRowPagination, compat-profile.ts), so
+    // its cursors record no first pages, which each of its probe takes would
+    // only copy.
+    repeatedHeaderRowFields: _outermostFieldsOnly, repeatedHeaderFieldPages: _ownCursorOnly,
+    ...inherited
   } = context;
   const origin = nestedBlock ? nestedPageOrigins.get(nestedBlock) : undefined;
   return Object.freeze({
@@ -751,6 +834,39 @@ function rowRanges(row: TableRowLayoutInput): readonly (readonly BlockContinuati
   })));
 }
 
+/** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the request field that makes a
+ * paragraph of a repeated header row, or of a table nested in one, show the
+ * fields of the header row's first occurrence. */
+function repeatedHeaderFieldPage(
+  ownership: TableFragmentOwnership,
+  context: TableFragmentContext,
+  row: Pick<TableRowLayoutInput, 'logicalRowIndex'>,
+): Pick<PageDependentTableBlockRequest, 'fieldPageIndex'> | undefined {
+  if (context.copiedHeaderFieldPageIndex !== undefined) {
+    return { fieldPageIndex: context.copiedHeaderFieldPageIndex };
+  }
+  const pages = ownership === 'repeated-header' ? context.repeatedHeaderFieldPages : undefined;
+  const fieldPageIndex = pages ? headerRowFirstPage(pages, row.logicalRowIndex) : undefined;
+  return fieldPageIndex === undefined || fieldPageIndex === context.page.physicalPageIndex
+    ? undefined : { fieldPageIndex };
+}
+
+/** Whether a table holds, at any depth, a paragraph re-acquired per page
+ * (TableCellBlockInput.pageDependent), read once per acquisition. */
+const pageDependentTables = new WeakMap<RetainedTableAcquisition, boolean>();
+function holdsPageDependentBlock(source: RetainedTableAcquisition): boolean {
+  let known = pageDependentTables.get(source);
+  if (known === undefined) {
+    known = source.input.rows.some((row) => row.cells.some((cell) => cell.blocks.some((block) => {
+      if (block.pageDependent === true) return true;
+      const nested = block.layout.kind === 'table' ? source.nestedById[block.layout.id] : undefined;
+      return nested !== undefined && holdsPageDependentBlock(nested);
+    })));
+    pageDependentTables.set(source, known);
+  }
+  return known;
+}
+
 function rowForOccurrence(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
@@ -758,14 +874,33 @@ function rowForOccurrence(
   context: TableFragmentContext,
 ): TableRowLayoutInput {
   const reacquire = context.reacquirePageDependentBlock;
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a table nested in a row whose
+  // fields show another page is laid out again with that page's fields. Its
+  // acquisition holds the fields of the page being laid out.
+  const copiedFieldPage = repeatedHeaderFieldPage(ownership, context, row)?.fieldPageIndex;
+  const copiedNested = (block: TableCellBlockInput): RetainedTableAcquisition | undefined => {
+    if (copiedFieldPage === undefined || block.layout.kind !== 'table') return undefined;
+    const nested = source.nestedById[block.layout.id];
+    return nested && holdsPageDependentBlock(nested) ? nested : undefined;
+  };
   if (!reacquire || !row.cells.some((cell) => (
-    cell.blocks.some((block) => block.pageDependent === true)
+    cell.blocks.some((block) => block.pageDependent === true || copiedNested(block) !== undefined)
   ))) return row;
   return {
     ...row,
     cells: row.cells.map((cell, logicalCellIndex) => ({
       ...cell,
-      blocks: cell.blocks.map((block) => block.pageDependent === true
+      blocks: cell.blocks.map((block) => {
+        const nested = copiedNested(block);
+        if (nested) {
+          return {
+            ...block,
+            layout: layoutNestedWhole(nested, nestedWholeContext(
+              context, nested, nestedCellContentWidthPt(source, cell, context), undefined, copiedFieldPage,
+            )),
+          };
+        }
+        return block.pageDependent === true
         ? {
             ...block,
             layout: reacquire({
@@ -774,15 +909,32 @@ function rowForOccurrence(
               sourceBlockIndex: block.sourceBlockIndex,
               ownership,
               page: context.page,
+              ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             }),
           }
-        : block),
+        : block;
+      }),
     })),
   };
+}
+
+/** The content width of a retained table cell, which a table nested in it
+ * is laid out in. */
+function nestedCellContentWidthPt(
+  source: RetainedTableAcquisition,
+  cell: TableCellLayoutInput,
+  context: TableFragmentContext,
+): number {
+  const retainedCell = floatingTableIndexOf(source).cellById.get(cell.id);
+  if (!retainedCell) {
+    throw new LayoutInvariantError('INVALID_REFERENCE', `nested table lost parent cell geometry: ${cell.id}`);
+  }
+  context.chargeSourceScan?.(1);
+  return retainedCell.contentBounds.widthPt;
 }
 
 type PagePoint = Readonly<{ xPt: number; yPt: number }>;
@@ -909,11 +1061,18 @@ function nestedWholeContext(
   context: TableFragmentContext,
   nested: RetainedTableAcquisition,
   widthPt: number,
-  origin: PagePoint,
+  /** Absent: laid out without page placement, as acquired. */
+  origin: PagePoint | undefined,
+  /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the table is nested in a row whose
+   * fields show this page (TableFragmentContext.copiedHeaderFieldPageIndex). */
+  copiedHeaderFieldPageIndex?: number,
 ): TableFragmentContext {
   const bounds = Object.freeze({ xPt: 0, yPt: 0, widthPt, heightPt: 1 });
+  const { pagePlacement, ...unplaced } = context;
   return Object.freeze({
-    ...context,
+    ...(origin ? context : unplaced),
+    repeatedHeaderFieldPages: undefined,
+    copiedHeaderFieldPageIndex,
     paragraphAnchorReferenceDeltaPt: undefined,
     emptyBodyBand: undefined,
     narrowedBodyBand: undefined,
@@ -927,7 +1086,7 @@ function nestedWholeContext(
       cursor: Object.freeze({ xPt: 0, yPt: 0 }),
       availableBounds: bounds,
     }),
-    pagePlacement: Object.freeze({ ...context.pagePlacement!, translationPt: origin }),
+    ...(origin ? { pagePlacement: Object.freeze({ ...pagePlacement!, translationPt: origin }) } : {}),
   });
 }
 
@@ -1023,9 +1182,15 @@ function layoutNestedWholeAt(
   nested: RetainedTableAcquisition,
   context: TableFragmentContext,
 ): TableLayout {
-  const sourceRows = nested.input.rows;
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: in a repeated header row, every row
+  // shows the fields of the header row's first occurrence.
+  const sourceRows = context.copiedHeaderFieldPageIndex === undefined
+    ? nested.input.rows
+    : nested.input.rows.map((row) => rowForOccurrence(nested, row, 'source', context));
+  const copiedFieldPage = context.copiedHeaderFieldPageIndex;
   const layoutRows = (rows: readonly TableRowLayoutInput[]) => layoutTableFragment(
     nested, { ...nested.input, rows }, context.placement, context.services,
+    copiedFieldPage === undefined ? undefined : () => copiedFieldPage,
   ).layout;
   const placedWhole: PlacedWholeLayouts = new Map();
   const placements: readonly (RowPagePlacement | null)[] = needsNestedPageOrigins(nested, context.chargeSourceScan)
@@ -1281,7 +1446,9 @@ function rowPagePlacement(
     const nested = source.nestedById[block.layout.id]!;
     const layout = layoutNestedWhole(
       nested,
-      nestedWholeContext(context, nested, at.widthPt, at.origin),
+      nestedWholeContext(
+        context, nested, at.widthPt, at.origin, repeatedHeaderFieldPage(ownership, context, row)?.fieldPageIndex,
+      ),
     );
     placedWholeLayouts.set(key, layout);
     return layout;
@@ -1318,6 +1485,7 @@ function rowPagePlacement(
               sourceBlockIndex: block.sourceBlockIndex,
               ownership,
               page: context.page,
+              ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
@@ -1738,6 +1906,7 @@ function finalFrameRow(
             sourceBlockIndex: block.sourceBlockIndex,
             ownership,
             page: context.page,
+            ...repeatedHeaderFieldPage(ownership, context, row),
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
@@ -2488,7 +2657,15 @@ function materializeFragment(
       return cells ? { ...row.input, cells } : row.input;
     }),
   };
-  const laidOut = layoutTableFragment(source, fragmentInput, context.placement, context.services).layout;
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: a rotated cell acquired again at
+  // the fragment's length keeps the fields its row shows.
+  const laidOut = layoutTableFragment(
+    source, fragmentInput, context.placement, context.services,
+    (rowIndex) => {
+      const row = selected[rowIndex];
+      return row ? repeatedHeaderFieldPage(row.ownership, context, row.input)?.fieldPageIndex : undefined;
+    },
+  ).layout;
   const rows = laidOut.rows.map((row, rowIndex): TableRowFragmentLayout => {
     const selection = selected[rowIndex]!;
     return Object.freeze({
@@ -2794,6 +2971,76 @@ const TABLE_CONVERGENCE_PASS_LIMIT = 16;
  * inside its parent's passes.
  */
 export function takeTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: each header row repeated on this
+  // page shows the fields of the page of its own first occurrence, and the
+  // continuation of a placed fragment records the header rows first placed
+  // here.
+  const copies = context.repeatedHeaderRowFields === 'first-occurrence';
+  // Read only where a repeated header row is prepared.
+  const fieldPages = copies ? cursor.headerPages : undefined;
+  const result = takeTableFragmentOnPage(
+    source,
+    cursor,
+    context.repeatedHeaderFieldPages === fieldPages ? context : Object.freeze({ ...context, repeatedHeaderFieldPages: fieldPages }),
+  );
+  const next = result.nextCursor;
+  if (!copies || result.fragment === null || next === null) return result;
+  const carried = withRepeatedHeaderPages(source.input, cursor, context.page.physicalPageIndex, next);
+  return carried === next ? result : Object.freeze({ ...result, nextCursor: carried });
+}
+
+/** WORD_REPEATED_HEADER_ROW_FIELD_COPY: `next`, the continuation of a
+ * fragment of `table` taken at `from` on `physicalPageIndex`, carrying the
+ * first page of each leading header row (TableFragmentCursor.headerPages):
+ * those `from` records, and one record of this page for the leading header
+ * rows whose first occurrence starts in the fragment (from `from` up to
+ * `next`, the row `next` continues included). A table without header rows
+ * carries none. Also called where a caller moves a cursor between
+ * acquisitions of one table (body-table-measurement.ts owner segments), with
+ * `table`, `from` and `next` in the source table's rows.
+ *
+ * Work: the rows of the fragment only. Whether they are leading header rows
+ * is read from them and from the history (the row before the fragment ends
+ * the last record, or the fragment starts at the table's first row), never
+ * by counting the table's header rows: an acquisition that depends on its
+ * page is a new input on every page, which no per-input cache would serve. */
+export function withRepeatedHeaderPages(
+  table: TableLayoutInput,
+  from: TableFragmentCursor,
+  physicalPageIndex: number,
+  next: TableFragmentCursor,
+): TableFragmentCursor {
+  // The first row whose first occurrence starts in this fragment: a row
+  // `from` continues started on an earlier page.
+  const firstRow = from.rowIndex + (from.rowFragmentIndex > 0 ? 1 : 0);
+  const placedEnd = Math.min(table.rows.length, next.rowIndex + (next.rowFragmentIndex > 0 ? 1 : 0));
+  let headerPages = from.headerPages;
+  const first = table.rows[firstRow];
+  const continuesLeadingRows = firstRow === 0
+    ? first?.logicalRowIndex === 0
+    : headerPages?.toLogicalRowIndex === table.rows[firstRow - 1]!.logicalRowIndex + 1;
+  let endRow = firstRow;
+  if (continuesLeadingRows) {
+    while (endRow < placedEnd && table.rows[endRow]!.repeatedHeader === true) endRow += 1;
+  }
+  if (endRow > firstRow) {
+    const record: HeaderRowPages = Object.freeze({
+      fromLogicalRowIndex: first!.logicalRowIndex,
+      toLogicalRowIndex: table.rows[endRow - 1]!.logicalRowIndex + 1,
+      physicalPageIndex,
+    });
+    if (headerPages) headerRowPagesBefore.set(record, headerPages);
+    headerPages = record;
+  }
+  if (headerPages === undefined || next.headerPages === headerPages) return next;
+  return Object.freeze({ ...next, headerPages });
+}
+
+function takeTableFragmentOnPage(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
   context: TableFragmentContext,

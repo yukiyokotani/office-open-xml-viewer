@@ -855,6 +855,14 @@
     "source": "c7f237f6cb06918b8fd0a0949a81970e225a0166887eb9e533b5b474951e82c1",
     "pdf": "e3368ed379d175285aee38267decdd6c69de96bb0671817c244bcc5beb04b207"
   },
+  "docx-110-repeated-header-page-field.mac.pdf": {
+    "source": "b854cb4d213c62b25ca37be1cc4b3d236ea8e36d2cc26cb291197746ae2e3d05",
+    "pdf": "6df9912be142733e7fc2c3eaaae465ebb025695adecd4e06bf8bb616a95e371b"
+  },
+  "docx-110-repeated-header-page-field.win.pdf": {
+    "source": "b854cb4d213c62b25ca37be1cc4b3d236ea8e36d2cc26cb291197746ae2e3d05",
+    "pdf": "76b3f2805e35c6f12336786d78c4ed6e666a36aacf3eeb8ee90e5dc991807ecb"
+  },
   "docx-111-cant-split-row-over-page.mac.pdf": {
     "source": "18d089e1d40639c57996b66089950ca18973a987b896dcab40821ac4f482eb0e",
     "pdf": "5a78c620d9b7701bcf2aeaf9436cdffb9887e7e05c30f18b1c412bde084108fd"

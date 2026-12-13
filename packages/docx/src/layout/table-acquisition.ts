@@ -55,6 +55,10 @@ export interface RetainedTableAcquisitionDependencies<State> {
   splitsChangedBorderBox(state: State): boolean;
   /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
   nestedTablesRepeatHeaderRows?(state: State): boolean;
+  /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: `state` with the page-number facts
+   * of another physical page, for a rotated cell of a repeated header row
+   * acquired again at a fragment's line length (layoutTableFragment). */
+  withFieldPage?(state: State, fieldPageIndex: number): State;
   tableFormat(table: TableLayoutSource): TableFormatInput;
   resolveColumns(table: TableLayoutSource, contentWidthPt: number, state: State, decision?: LogicalTableDecision): RetainedTableColumns;
   createCellState(state: State, contentWidthPt: number, cell: TableLayoutSource['rows'][number]['cells'][number],
@@ -434,7 +438,9 @@ interface RotatedCellAcquisition {
   readonly rowIndex: number;
   readonly cellIndex: number;
   readonly margins: Readonly<{ top: number; bottom: number }>;
-  reacquire(lineLengthPt: number): TableLayoutInput['rows'][number]['cells'][number]['blocks'];
+  /** `fieldPageIndex`: the page whose fields the cell shows, when not the
+   * page it was acquired for (WORD_REPEATED_HEADER_ROW_FIELD_COPY). */
+  reacquire(lineLengthPt: number, fieldPageIndex?: number): TableLayoutInput['rows'][number]['cells'][number]['blocks'];
 }
 
 type TableCellLayoutInput = TableLayoutInput['rows'][number]['cells'][number];
@@ -480,6 +486,7 @@ function relayoutRotatedCellLines(
   services: Parameters<typeof layoutTable>[2],
   rotatedOf: (cell: TableCellLayoutInput) => RotatedCellAcquisition | undefined,
   label: string,
+  fieldPageOf?: (rowIndex: number) => number | undefined,
 ): { input: TableLayoutInput; laidOut: ReturnType<typeof layoutTable> } {
   const { layout } = laidOut;
   let ruleInsets: ReturnType<typeof tableRowRuleInsetsPt> | null = null;
@@ -505,7 +512,7 @@ function relayoutRotatedCellLines(
       || (exact && finalLengthPt < current.lineLengthPt - ROTATED_LINE_LENGTH_EPSILON_PT)
     ) {
       replacements.set(`${rowIndex}:${cellIndex}`, {
-        blocks: rotated.reacquire(finalLengthPt),
+        blocks: rotated.reacquire(finalLengthPt, fieldPageOf?.(rowIndex)),
         verticalText: { ...current, lineLengthPt: finalLengthPt },
       });
     }
@@ -535,6 +542,9 @@ export function layoutTableFragment(
   input: TableLayoutInput,
   placement: Parameters<typeof layoutTable>[1],
   services: Parameters<typeof layoutTable>[2],
+  /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: by row of `input`, the page whose
+   * fields a rotated cell acquired again shows, when not its own. */
+  fieldPageOf?: (rowIndex: number) => number | undefined,
 ): ReturnType<typeof layoutTable> {
   const laidOut = layoutTable(input, placement, services);
   const rotated = rotatedCellReacquisitions.get(source.input);
@@ -546,6 +556,7 @@ export function layoutTableFragment(
     services,
     (cell) => rotated.get(cell.id),
     'TableFragment.input',
+    fieldPageOf,
   ).laidOut;
 }
 
@@ -797,13 +808,14 @@ export function acquireRetainedTable<State>(
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
       const anchorCellContentHeightPt = layoutInCellAnchorCellHeightPt(
         rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined, hasCellSpacing);
-      const acquireAt = (lineWidthPt: number | undefined) => cell.vMerge === false
+      const acquireAt = (lineWidthPt: number | undefined, fieldPageIndex?: number) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
             cell,
             table,
             cellTotalWidthPt,
-            outerState,
+            outerState: fieldPageIndex === undefined || !dependencies.withFieldPage
+              ? outerState : dependencies.withFieldPage(outerState, fieldPageIndex),
             sourcePath: cellPath,
           }, {
             // Match the grouped insets added to the intrinsic AutoFit minimum
@@ -915,8 +927,8 @@ export function acquireRetainedTable<State>(
           rowIndex,
           cellIndex,
           margins: formatMargins,
-          reacquire: (lengthPt) => cellBlocks(
-            orientRotatedCellBlocks(acquireAt(lengthPt), verticalMode),
+          reacquire: (lengthPt, fieldPageIndex) => cellBlocks(
+            orientRotatedCellBlocks(acquireAt(lengthPt, fieldPageIndex), verticalMode),
           ),
         });
       } else {

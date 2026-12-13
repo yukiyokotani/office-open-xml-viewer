@@ -333,6 +333,7 @@ function buildMeasureState(
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
+      withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -4046,6 +4047,24 @@ function retainedBodyParagraphFloatEntries(
   );
 }
 
+/** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the page-number facts of the page a
+ * repeated header row was first placed on, which its PAGE fields show on
+ * every later page. */
+function repeatedHeaderFieldPage(
+  state: BodyAcquisitionState,
+  fieldPageIndex: number | undefined,
+): Pick<BodyAcquisitionState, 'displayPageNumber' | 'pageNumberFormat'> | undefined {
+  if (fieldPageIndex === undefined) return undefined;
+  const page = state.layoutServices
+    ? fieldAcquisitionContextOf(state.layoutServices).resolveDestinationPage?.(fieldPageIndex) : undefined;
+  return {
+    // Before page numbering is known (the first pagination pass) the
+    // physical index stands in, as it does for every page.
+    displayPageNumber: page?.displayPageNumber ?? fieldPageIndex + 1,
+    pageNumberFormat: page?.pageNumberFormat ?? state.pageNumberFormat,
+  };
+}
+
 function reacquireBodyTableBlock(
   state: BodyAcquisitionState,
   sourceStore: LayoutSourceStore,
@@ -4098,6 +4117,7 @@ function reacquireBodyTableBlock(
     pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
     cellHostFlowPageTranslationPt: request.hostFlowPageTranslationPt,
     cellParagraphAnchorReferenceDeltaPt: referenceDelta,
+    ...repeatedHeaderFieldPage(state, request.fieldPageIndex),
   };
   const inheritedAuthority = inheritedParagraphAuthorityForReacquisition(request.acquired);
   const tableAcquisition = state.retainedTableAcquisition;
