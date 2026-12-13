@@ -5435,7 +5435,9 @@ function* paginateBodyPassSteps(
       if (rowEndsPhysicalPage) {
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT: the last row of the table
         // was placed whole past the band, so the page ends with it, its
-        // remaining columns included. What follows starts the next page, as
+        // remaining columns included. So does a table that ends on a page
+        // whose header rows were left out above an exact row in mode 15
+        // (WORD_OVER_BAND_EXACT_ROW). What follows starts the next page, as
         // after a float kept at a region start (above); nothing follows the
         // last block of the document, so no page is added there.
         let nextIndex = entryIndex + 1;

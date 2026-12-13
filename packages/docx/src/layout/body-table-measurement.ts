@@ -2032,7 +2032,7 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
-    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
+    ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.exactRowBandClip ? { exactRowBandClip: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
@@ -2312,7 +2312,10 @@ function measureAdjacentGroupAt(
   return Object.freeze({
     layout: result.fragment,
     blockExtentPt: result.fragment.advancePt,
-    ...(result.placedWholePastBand ? { endsPhysicalPage: true as const } : {}),
+    // A table of the group that ends its page without header rows ends it
+    // only where the group ends with it.
+    ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
+      ? { endsPhysicalPage: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),

@@ -130,6 +130,21 @@ describe('an exact row the band does not hold', () => {
     expect(tableOf(pages[1]!)!.clipBounds?.heightPt).toBe(mode ? undefined : BAND_PT);
   });
 
+  it('mode 15: a table that ends on a page whose header row it left out ends that page', () => {
+    // A 61pt header row and a row of two lines on page 1; the exact 40pt row
+    // does not fit the 39pt below the header row. Page 2 holds it without
+    // the header row, and the last row; the paragraph after the table starts
+    // page 3. Without compatibilityMode the header row is kept above the
+    // row, painted 1pt past the band, and the last row follows it on page 3.
+    const body = `${table(row(lines('H', 6), HEADER + exact(61)) + row(lines('A', 2)) + row(lines('L', 4), exact(40)) + row(para('R3')))}${para('AFTER')}`;
+    expect(textsOf(layout(body, { mode: 15 }))).toEqual([
+      `${range('H', 1, 6)},${range('A', 1, 2)}`, `${range('L', 1, 4)},R3`, 'AFTER',
+    ]);
+    expect(textsOf(layout(body))).toEqual([
+      `${range('H', 1, 6)},${range('A', 1, 2)}`, `${range('H', 1, 6)},${range('L', 1, 4)}`, `${range('H', 1, 6)},R3,AFTER`,
+    ]);
+  });
+
   it.each([[120, 12], [250, 25]] as const)('below a repeated header row: %ipt (both modes)', (heightPt, count) => {
     // A 20pt header row and a row of two lines on page 1; the exact row does
     // not fit the 80pt below the header row on page 2. Mode 15 leaves the
@@ -189,6 +204,16 @@ describe('a nested exact row the band does not hold', () => {
 });
 
 describe('rows kept on the earlier path', () => {
+  it('without compatibilityMode: a row whose footnote reference lies past the band end is continued as before', () => {
+    // The reference on line 11 of an exact 120pt row would be clipped away
+    // with its note on page 1 (unmeasured): the row is continued, and the
+    // reference and its note are on page 2.
+    const referenced = Array.from({ length: 12 }, (_, i) => para(`L${String(i + 1).padStart(2, '0')}`, i === 10)).join('');
+    const pages = layout(`${table(row(referenced, exact(120)) + row(para('R2')))}${para('AFTER')}`, { footnote: true });
+    expect(textsOf(pages)).toEqual([range('L', 1, 10), `L11,1,L12,R2,AFTER`]);
+    expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1]);
+  });
+
   it.each(MODES)('a row that opens a vertical merge continues in the merge (%s)', (_name, mode) => {
     // An exact 120pt row whose left cell opens a merge of thirteen lines,
     // the right cell RA; the next row continues the merge beside RB.

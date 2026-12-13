@@ -34,7 +34,7 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
-import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
+import { footnoteIdsInRetainedLines, footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
   wordOverBandExactRow,
@@ -407,6 +407,11 @@ export interface TableFragmentResult {
    * (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT): it is the last content of its
    * physical page, the remaining columns included. */
   readonly placedWholePastBand?: true;
+  /** The fragment ends the table on a page whose repeated header rows were
+   * left out above a row of exact height (mode 15,
+   * WORD_OVER_BAND_EXACT_ROW with word-repeated-header-row-admission): the
+   * page ends with the table, and what follows starts the next page. */
+  readonly endsPageWithoutHeaderRows?: true;
   /** The fragment is clipped at the band end because a row's authored exact
    * or atLeast track exceeds every band ({@link partialRow}): the band cannot
    * place that row, and its overflow takes no further page. */
@@ -3095,6 +3100,42 @@ function takeTableFragmentOnPage(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): TableFragmentResult {
+  const result = takeTableFragmentOnPageWith(source, cursor, context);
+  // WORD_OVER_BAND_EXACT_ROW, `clip`: the band-end clip beside the notes of
+  // the row (TableFragmentResult.exactRowBandClip) is measured for a
+  // reference the clip shows. A reference the clip hides would leave its
+  // note on the page without its mark; that case is unmeasured, and the
+  // fragment is taken again without the rule, as before it. Walked only for
+  // such a fragment.
+  return result.exactRowBandClip === true && result.fragment !== null
+    && footnoteReferencePastClip(result.fragment, 0, Number.POSITIVE_INFINITY)
+    ? takeTableFragmentOnPageWith(source, cursor, Object.freeze({ ...context, overBandExactRow: undefined }))
+    : result;
+}
+
+/** Whether a line that holds a footnote reference starts at or past the end
+ * of a clip around it (the table's own or an enclosing one), where it is not
+ * painted. `dyPt` places the table's coordinates in the outermost
+ * fragment's. */
+function footnoteReferencePastClip(table: TableLayout, dyPt: number, clipEndPt: number): boolean {
+  const endPt = table.clipBounds === undefined
+    ? clipEndPt : Math.min(clipEndPt, dyPt + table.clipBounds.yPt + table.clipBounds.heightPt);
+  return table.rows.some((placedRow) => placedRow.cells.some((cell) => cell.blocks.some((block) => {
+    const blockDyPt = dyPt + cell.flowBounds.yPt + block.offsetPt;
+    const layout = block.layout;
+    if (layout.kind === 'table') return footnoteReferencePastClip(layout, blockDyPt, endPt);
+    if (layout.kind !== 'paragraph') return false;
+    const lineDyPt = blockDyPt - layout.flowBounds.yPt;
+    return layout.lines.some((line) => lineDyPt + line.bounds.yPt + EPSILON_PT >= endPt
+      && footnoteIdsInRetainedLines([line]).length > 0);
+  })));
+}
+
+function takeTableFragmentOnPageWith(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
   if (context.emptyBodyBand === true) {
     const { clipsNestedOverBandTrack: _ordinaryPagesOnly, ...rowContext } = context;
     return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, rowContext));
@@ -3129,7 +3170,15 @@ function takeTableFragmentOnPage(
     // one fragment with the header rows, and at most one without.
     if (decides && repeatedHeadersLeaveNextUnitOut(source, cursor, result, context)) {
       const retried = withoutHeaders();
-      return retried.fragment === null ? result : retried;
+      if (retried.fragment === null) return result;
+      // WORD_OVER_BAND_EXACT_ROW: in mode 15 a table that ends on a page
+      // whose header rows were left out above an exact row ends that page.
+      // Measured for this admission in general; applied here only where the
+      // exact row left them out, the other admissions keep the boundary
+      // they had.
+      return result.exactRowPastBand === true && retried.nextCursor === null
+        ? Object.freeze({ ...retried, endsPageWithoutHeaderRows: true as const })
+        : retried;
     }
     if (!headersCrowdOutSource(result, context)) return result;
     const retried = withoutHeaders();
