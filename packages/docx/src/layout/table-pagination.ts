@@ -131,8 +131,8 @@ export interface TableFragmentCursor {
 
 /**
  * WORD_REPEATED_HEADER_ROW_FIELD_COPY: the leading header rows whose first
- * occurrence starts on one page, from `fromLogicalRowIndex` up to the rows
- * of the next record. The record of the rows placed before it is held
+ * occurrence starts on one page, from `fromLogicalRowIndex` up to (not
+ * including) `toLogicalRowIndex`. The record of the rows placed before it is held
  * outside the object (headerRowPagesBefore), so a record is appended in
  * constant work and shared by every later cursor, and no walk of a cursor
  * descends the history. Header rows are placed in order, so the records
@@ -140,6 +140,7 @@ export interface TableFragmentCursor {
  */
 export interface HeaderRowPages {
   readonly fromLogicalRowIndex: number;
+  readonly toLogicalRowIndex: number;
   readonly physicalPageIndex: number;
 }
 
@@ -168,7 +169,8 @@ function headerRowFirstPage(pages: HeaderRowPages, logicalRowIndex: number): num
     if (ordered[middle]!.fromLogicalRowIndex <= logicalRowIndex) low = middle + 1;
     else high = middle;
   }
-  return low === 0 ? undefined : ordered[low - 1]!.physicalPageIndex;
+  const record = low === 0 ? undefined : ordered[low - 1]!;
+  return record && logicalRowIndex < record.toLogicalRowIndex ? record.physicalPageIndex : undefined;
 }
 
 export interface TableFragmentPageContext {
@@ -2985,26 +2987,41 @@ export function takeTableFragment(
 /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: `next`, the continuation of a
  * fragment of `table` taken at `from` on `physicalPageIndex`, carrying the
  * first page of each leading header row (TableFragmentCursor.headerPages):
- * those `from` records, and this page for each header row whose first
- * occurrence starts in the fragment (from `from` up to `next`, the row
- * `next` continues included). A table without header rows carries none.
- * Also called where a caller moves a cursor between acquisitions of one
- * table (body-table-measurement.ts owner segments), with `table`, `from`
- * and `next` in the source table's rows. */
+ * those `from` records, and one record of this page for the leading header
+ * rows whose first occurrence starts in the fragment (from `from` up to
+ * `next`, the row `next` continues included). A table without header rows
+ * carries none. Also called where a caller moves a cursor between
+ * acquisitions of one table (body-table-measurement.ts owner segments), with
+ * `table`, `from` and `next` in the source table's rows.
+ *
+ * Work: the rows of the fragment only. Whether they are leading header rows
+ * is read from them and from the history (the row before the fragment ends
+ * the last record, or the fragment starts at the table's first row), never
+ * by counting the table's header rows: an acquisition that depends on its
+ * page is a new input on every page, which no per-input cache would serve. */
 export function withRepeatedHeaderPages(
   table: TableLayoutInput,
   from: TableFragmentCursor,
   physicalPageIndex: number,
   next: TableFragmentCursor,
 ): TableFragmentCursor {
-  // The first header row whose first occurrence starts in this fragment: a
-  // row `from` continues started on an earlier page.
+  // The first row whose first occurrence starts in this fragment: a row
+  // `from` continues started on an earlier page.
   const firstRow = from.rowIndex + (from.rowFragmentIndex > 0 ? 1 : 0);
-  const placedEnd = Math.min(leadingHeaderCountOf(table), next.rowIndex + (next.rowFragmentIndex > 0 ? 1 : 0));
+  const placedEnd = Math.min(table.rows.length, next.rowIndex + (next.rowFragmentIndex > 0 ? 1 : 0));
   let headerPages = from.headerPages;
-  if (firstRow < placedEnd) {
+  const first = table.rows[firstRow];
+  const continuesLeadingRows = firstRow === 0
+    ? first?.logicalRowIndex === 0
+    : headerPages?.toLogicalRowIndex === table.rows[firstRow - 1]!.logicalRowIndex + 1;
+  let endRow = firstRow;
+  if (continuesLeadingRows) {
+    while (endRow < placedEnd && table.rows[endRow]!.repeatedHeader === true) endRow += 1;
+  }
+  if (endRow > firstRow) {
     const record: HeaderRowPages = Object.freeze({
-      fromLogicalRowIndex: table.rows[firstRow]!.logicalRowIndex,
+      fromLogicalRowIndex: first!.logicalRowIndex,
+      toLogicalRowIndex: table.rows[endRow - 1]!.logicalRowIndex + 1,
       physicalPageIndex,
     });
     if (headerPages) headerRowPagesBefore.set(record, headerPages);
