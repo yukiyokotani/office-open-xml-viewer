@@ -6,8 +6,7 @@ import { p, r } from '../lib/wml.mjs';
 // whose header row repeats, and in its second row a nested table that has a
 // header row of its own and continues over three pages. The specification
 // does not except nested tables; Word does not repeat their header rows.
-// Expected in Word, from controls on a smaller page (not yet verified for
-// this file; its Office reference PDFs are pending): the outer header row is
+// Word (Windows and Mac exports of this file) shows: the outer header row is
 // at the top of pages 2, 3 and 4; the nested header row is on page 2 only,
 // above nested rows 1-58; pages 3 and 4 continue with nested rows 59-117 and
 // 118-130 directly below the outer header row.
