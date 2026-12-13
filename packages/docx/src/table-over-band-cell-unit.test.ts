@@ -48,6 +48,8 @@ const stubMeasure = {
 
 type Options = Readonly<{ mode?: 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number }>;
 function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1 }: Options = {}) {
+  // The two-column page is twice as wide, so each column is as wide as the
+  // one-column page's.
   const separator = (role: string, id: number) =>
     `<w:footnote w:type="${role}" w:id="${id}"><w:p><w:r><w:${role}/></w:r></w:p></w:footnote>`;
   const bytes = storedZip([
@@ -58,7 +60,7 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote = 
       ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
-      <w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgSz w:w="${columns > 1 ? 7200 : 4000}" w:h="2800"/>
       <w:pgMar w:top="${narrow ? 1520 : 400}" w:right="400" w:bottom="${narrow ? 1200 : 400}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
       ${columns > 1 ? `<w:cols w:num="${columns}" w:space="0"/>` : ''}
     </w:sectPr></w:body></w:document>`],
@@ -151,8 +153,47 @@ describe('inputs that keep the band-end clip', () => {
     expect(tablesOf(pages)[0]!.clipBounds).toBeDefined();
   });
 
+  // Rows of several cells and rows with cell spacing are not measured.
+  it.each([
+    ['a row of two cells', ''],
+    ['a row with cell spacing', '<w:tblCellSpacing w:w="40" w:type="dxa"/>'],
+  ] as const)('%s', (name, tblPr) => {
+    const half = (text: string) => `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr>${para(text)}</w:tc>`;
+    const rowXml = name === 'a row of two cells' ? `<w:tr>${half('A1')}${half('B1')}</w:tr>` : row(para('R1'));
+    const grid = name === 'a row of two cells' ? '<w:gridCol w:w="1600"/><w:gridCol w:w="1600"/>' : '<w:gridCol w:w="3200"/>';
+    const body = `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>${tblPr}</w:tblPr>`
+      + `<w:tblGrid>${grid}</w:tblGrid>${rowXml}${row(para('R2'))}</w:tbl>${para('AFTER')}`;
+    const pages = layout(body, { mode: 15, narrow: true });
+    expect(tablesOf(pages)[0]!.clipBounds).toBeDefined();
+  });
+
   it.each([[undefined], [15 as const]])('a row that refers to a footnote (mode %s)', (mode) => {
     const pages = layout(`${table(row(para('R1', true)) + row(para('R2')))}${para('AFTER')}`, { mode, narrow: true, footnote: true });
     expect(tablesOf(pages)[0]!.clipBounds).toBeDefined();
+  });
+});
+
+describe('unmeasured shapes keep the earlier path', () => {
+  const tall = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
+  // The controls measure rows none of whose units the band holds. A 150pt
+  // line followed by 10pt lines the band holds keeps the band-end clip of
+  // the tall line and the continuation of the others, in both modes.
+  it.each([[undefined], [15 as const]])('a row of a line taller than the band and lines it holds (mode %s)', (mode) => {
+    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`, { mode });
+    expect(textsOf(pages)).toEqual(['T', 'L01,L02,L03,L04,L05,R2,AFTER']);
+    expect(extentsOf(pages)).toEqual([[100, 100, true], [60, 60, false]]);
+  });
+
+  // A page of two columns is not measured: a nested exact row painted past
+  // the band does not end its outer cell there, and the next outer row
+  // takes the second column as before.
+  it('a nested exact row on a page of two columns, then an outer row', () => {
+    const top = '<w:tcMar><w:top w:w="200" w:type="dxa"/></w:tcMar>';
+    const exactRow = '<w:trHeight w:val="2400" w:hRule="exact"/>';
+    const outer95 = '<w:trHeight w:val="1900" w:hRule="exact"/>';
+    const body = `${table(row(`${table(row(lines('N', 12), exactRow))}<w:p/>`, '', top) + row(para('R2'), outer95))}${para('AFTER')}`;
+    const pages = layout(body, { mode: 15, columns: 2 });
+    expect(textsOf(pages)).toEqual([`${Array.from({ length: 12 }, (_, i) => `N${String(i + 1).padStart(2, '0')}`).join(',')},R2`, 'AFTER']);
+    expect(tablesOf(pages).map((placed) => [placed.flowBounds.xPt, placed.flowBounds.heightPt])).toEqual([[20, 100], [180, 95]]);
   });
 });

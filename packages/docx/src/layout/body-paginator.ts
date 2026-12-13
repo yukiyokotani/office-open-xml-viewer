@@ -627,8 +627,7 @@ function activeRegion(state: BodyPaginationState): PageSectionRegionInput {
  * (BodyTableAcquisitionInput.multiColumnPage). */
 function pageHasSeveralColumns(state: BodyPaginationState): boolean {
   const page = state.pages.at(-1);
-  return page?.kind === 'content'
-    && page.accumulator.sectionRegions.some((region) => region.section.columns.length > 1);
+  return page?.kind === 'content' && page.accumulator.holdsMultiColumnSection;
 }
 
 /** Whether the flow's column is the last one populated in its region. */

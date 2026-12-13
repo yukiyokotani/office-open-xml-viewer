@@ -2368,8 +2368,11 @@ function selectCell(
       // A nested unit painted past its band (WORD_OVER_BAND_EXACT_ROW,
       // WORD_OVER_BAND_CELL_UNIT) ends the cell on this page: what follows
       // it, the paragraph that ends the cell included although it owns no
-      // flow, starts the next page.
-      if (nestedResult.exactRowPastBand === true || nestedResult.cellUnitPastBand === true) break;
+      // flow, starts the next page. Measured in mode 15 where this cell's
+      // own row takes WORD_OVER_BAND_CELL_UNIT; elsewhere (a page of several
+      // columns, a footnoted row, before mode 15) the cell goes on as before.
+      if (context.overBandCellUnit === 'unclipped'
+        && (nestedResult.exactRowPastBand === true || nestedResult.cellUnitPastBand === true)) break;
       continue;
     }
 
@@ -2410,6 +2413,47 @@ function selectCell(
  * (§17.4.68), before any content. */
 function rowMarginsPt(row: TableRowLayoutInput): number {
   return Math.max(0, ...row.cells.map((cell) => cell.margins.topPt + cell.margins.bottomPt));
+}
+
+/** A lower bound of the block extent of every unit a cell has left from
+ * `cursor`: a paragraph line charges at least its advance, an exact nested
+ * row its authored track, any other nested row at least one of its lines
+ * (WORD_OVER_BAND_CELL_UNIT). Content whose units have no such bound (a
+ * paragraph without lines, rotated text) gives 0. */
+function minimumRemainingUnitPt(
+  source: RetainedTableAcquisition,
+  cell: TableCellLayoutInput,
+  cursor: TableCellFragmentCursor,
+): number {
+  if (cell.verticalText) return 0;
+  let minimumPt = Number.POSITIVE_INFINITY;
+  for (let blockIndex = cursor.blockIndex; blockIndex < cell.blocks.length; blockIndex += 1) {
+    const block = cell.blocks[blockIndex]!;
+    const child = block.layout;
+    if (child.kind === 'paragraph') {
+      if (block.ownsNoCellFlow) continue;
+      if (child.lines.length === 0) return 0;
+      const lineStart = blockIndex === cursor.blockIndex ? cursor.paragraphLineStart : 0;
+      for (let lineIndex = lineStart; lineIndex < child.lines.length; lineIndex += 1) {
+        minimumPt = Math.min(minimumPt, child.lines[lineIndex]!.advancePt);
+      }
+      continue;
+    }
+    const nested = source.nestedById[child.id];
+    if (!nested) return 0;
+    // Every row of the nested table, whatever its cursor: a smaller bound
+    // only keeps the earlier path.
+    for (const row of nested.input.rows) {
+      if (row.heightRule === 'exact') {
+        minimumPt = Math.min(minimumPt, row.heightPt ?? 0);
+        continue;
+      }
+      for (const nestedCell of row.cells) {
+        minimumPt = Math.min(minimumPt, minimumRemainingUnitPt(nested, nestedCell, emptyCellCursor()));
+      }
+    }
+  }
+  return minimumPt;
 }
 
 function partialRow(
@@ -2553,12 +2597,19 @@ function partialRow(
   if (recoversBlockedUnits) selectedCells = selectCells(freshAvailableContentHeightPt);
   if (!admissible(selectedCells)) return { selected: null, next: cursor, complete: false };
   // WORD_OVER_BAND_CELL_UNIT: a row whose next unit no fresh band holds is
-  // not clipped at the band end. Not where the recovery left a layoutInCell
-  // containment interval out (a drawing taller than the band, clipped with
-  // the row in docx-085), nor in a row that opens or continues a vertical
-  // merge (unmeasured): those are clipped as before.
+  // not clipped at the band end. Measured for rows none of whose remaining
+  // units the band holds; a row that also holds units the band does (a tall
+  // line followed by ordinary ones) keeps the clip and its continuation. Not
+  // where the recovery left a layoutInCell containment interval out (a
+  // drawing taller than the band, clipped with the row in docx-085), nor in
+  // a row that opens or continues a vertical merge, has several cells, cell
+  // spacing or a cell aligned other than at the top (unmeasured): those are
+  // clipped as before.
   const unitRule = recoversBlockedUnits && context.overBandCellUnit !== undefined
-    && row.cells.every((cell) => cell.verticalMerge === 'none')
+    && row.cells.length === 1 && row.cellSpacingPt <= 0
+    && row.cells.every((cell) => cell.verticalMerge === 'none' && cell.vAlign === 'top')
+    && row.cells.every((cell, index) => (
+      minimumRemainingUnitPt(source, cell, cellCursors[index]!) > freshAvailableContentHeightPt + EPSILON_PT))
     && selectedCells.every((cell) => (
       measureTableCellBlockFlowHeightPt(cell.input.blocks, freshAvailableContentHeightPt)
         >= measureTableCellBlockFlowHeightPt(cell.input.blocks) - EPSILON_PT

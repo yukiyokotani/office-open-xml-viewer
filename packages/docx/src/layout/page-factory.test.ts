@@ -538,6 +538,33 @@ describe('createLayoutPage', () => {
     }).layers.body).toEqual([node]);
   });
 
+  // body-paginator.ts pageHasSeveralColumns reads this for every table
+  // acquisition: it is kept as regions are added, never by a rescan.
+  it('keeps whether some region holds a section of several columns', () => {
+    const one = section('lrTb', [{ xPt: 72, wPt: 468 }]);
+    const two = section('lrTb', [{ xPt: 72, wPt: 228 }, { xPt: 312, wPt: 228 }]);
+    const region = (id: string, regionSection: SectionLayoutContext, blockStartPt: number) => ({
+      id,
+      sectionOccurrenceId: 'section:body',
+      section: regionSection,
+      writingMode: 'horizontal-tb' as const,
+      blockStartPt,
+      blockEndPt: blockStartPt + 100,
+      columns: regionSection.columns.map((column) => ({ inlineStartPt: column.xPt, inlineExtentPt: column.wPt })),
+    });
+    const initial = createLayoutPageAccumulator({
+      pageIndex: 0,
+      physicalPage: { widthPt: 612, heightPt: 792, contentTopPt: 72, contentBottomPt: 720 },
+      sectionOccurrenceId: 'section:body',
+      section: one,
+    });
+    const first = accumulatePageSectionRegion(initial, region('region:a', one, 72));
+    const second = accumulatePageSectionRegion(first, region('region:b', two, 172));
+    const third = accumulatePageSectionRegion(second, region('region:c', one, 272));
+    expect([initial, first, second, third].map((accumulator) => accumulator.holdsMultiColumnSection))
+      .toEqual([false, false, true, true]);
+  });
+
   it('creates physical geometry and distinct body domains for continuous section regions', () => {
     const first = section('lrTb', [
       { xPt: 72, wPt: 220 },

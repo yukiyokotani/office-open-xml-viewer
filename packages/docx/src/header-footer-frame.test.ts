@@ -1526,7 +1526,7 @@ describe('headers and footers taller than the body area before compatibility mod
     ['a nested exact row taller than the band', 100, () => [{
       ...row(''), cells: [{ ...cell(''), content: [tableOf([{ ...row('x'), rowHeight: 110, rowHeightRule: 'exact' }, row('y')]), paragraph('')] }],
     }, ...sourceRows(3).slice(1)], 'x'],
-  ] as const)('leaves out a repeated header row above %s past the band end', (_name, headerPt, rows, firstShown) => {
+  ] as const)('leaves out a repeated header row above %s past the band end', (name, headerPt, rows, firstShown) => {
     const header = { ...row('hd', false, true), rowHeight: headerPt, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...rows()]), paragraph('p')] }, settings);
@@ -1535,8 +1535,9 @@ describe('headers and footers taller than the body area before compatibility mod
       expect(texts[0]).toBe('hd');
       // Before mode 15 a header row the band holds is repeated above a row
       // of the outermost table placed whole past the band
-      // (word-over-band-cell-unit); the nested rows keep the earlier path.
-      const repeated = settings === undefined && headerPt === 95;
+      // (word-over-band-cell-unit); a row of two cells and the nested rows
+      // keep the earlier path.
+      const repeated = settings === undefined && headerPt === 95 && name !== 'a second cell with a top margin';
       expect(texts[1]!.startsWith(repeated ? `hd,${firstShown}` : firstShown)).toBe(true);
       if (!repeated) expect(texts.join(',')).not.toMatch(/hd,.*hd/);
     }
