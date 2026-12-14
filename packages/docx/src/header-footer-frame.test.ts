@@ -529,12 +529,13 @@ describe('body tables under headers and footers taller than the body area', () =
   });
 
   // A positive interval is not the empty one, however small: only an
-  // exactly empty interval takes the policy above. A row no page of the
-  // section can hold follows word-over-band-cell-unit there in every mode,
-  // placed once at the band start and painted unclipped, its overflow
-  // taking no page; a plain producer keeps the clipped pagination, whose
-  // 10pt hidden overflow (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) charged page
-  // by page exceeds the page budget.
+  // exactly empty interval takes the policy above. In mode 15 a row no page
+  // of the section can hold follows word-over-band-cell-unit there, placed
+  // once at the band start and painted unclipped, its overflow taking no
+  // page. Without compatibilityMode (left to a follow-up) and for a plain
+  // producer the row keeps the clipped pagination, whose 10pt hidden
+  // overflow (WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY) charged page by page
+  // exceeds the page budget.
   it.each([
     ['without compatibilityMode', undefined],
     ['compatibilityMode 15', { compatibilityMode: 15 }],
@@ -551,7 +552,7 @@ describe('body tables under headers and footers taller than the body area', () =
       ...(settings ? { settings: settings as DocxDocumentModel['settings'] } : {}),
     };
     const run = () => layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
-    if (settings && '__plainTableRowPagination' in settings) {
+    if (!settings || '__plainTableRowPagination' in settings) {
       expect(run).toThrow('Document page budget exceeded');
       return;
     }
@@ -1036,9 +1037,10 @@ describe('headers and footers taller than the body area before compatibility mod
   });
 
   // Unmeasured table paths keep the ordinary pagination, here the one mode
-  // 15 has on the same band: a table split into owner segments (a row whose
-  // first cell starts with a page-anchored frame), a floating table and an
-  // upright table of a vertical section.
+  // 15 has on the same band without its own over-band rules (a plain
+  // producer): a table split into owner segments (a row whose first cell
+  // starts with a page-anchored frame), a floating table and an upright
+  // table of a vertical section.
   it.each([
     ['an owner-segmented table', () => {
       const framed = { ...row(''), cells: [{ ...cell(''), content: [paragraph('fr', frame({ vAnchor: 'page', hAnchor: 'page', y: 30 })), paragraph('x')] }] };
@@ -1059,7 +1061,7 @@ describe('headers and footers taller than the body area before compatibility mod
   ] as const)('keeps the ordinary pagination of %s on a story-narrowed band', (_name, over) => {
     const pages = narrowPages(over());
     expect(bodyTables(pages).flat().length).toBeGreaterThan(0);
-    expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15 })));
+    expect(placements(pages)).toEqual(placements(narrowPages(over(), { compatibilityMode: 15, __plainTableRowPagination: true } as DocxDocumentModel['settings'])));
   });
 
   // The first column, the page start and the narrowing are facts of the
@@ -1095,16 +1097,14 @@ describe('headers and footers taller than the body area before compatibility mod
     }), [true, false, false], 110, [5, 5], [true, false, false]],
     // The section that owns page 1 has 76pt and 60pt margins and no
     // stories: the 4pt band is its margins', not a story's. The section
-    // that starts on it has the stories, shown from page 2. The row on page
-    // 1 is placed whole by word-over-band-cell-unit instead, as Windows Word
-    // places it in a band its margins narrow.
+    // that starts on it has the stories, shown from page 2.
     ['a band that only the margins of the page narrow', () => ({
       body: [
         { type: 'sectionBreak', kind: 'continuous', geom: { ...section, marginTop: 76, marginBottom: 60 }, ...noStories, titlePage: false },
         table(), paragraph('p'),
       ],
       section: { ...geom, sectionStart: 'continuous' },
-    }), [false, false, false], 20, [0, 0], [false, false, false]],
+    }), [true, false, false], 20, [0, 0], [false, false, false]],
     // A continuous section start at the very start of the page leaves the
     // flow at the page start of the same story-narrowed band.
     ['a continuous section start at the page start', () => ({
@@ -1460,20 +1460,15 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pageTexts(narrowPages({ ...noStories, section, body }, settings))).toEqual(expected);
   });
 
-  // A 100pt exact header row fills the 100pt band that every page offers.
-  // In mode 15, repeated, it would leave the source row recovered below it
-  // past the band end, consumed without being painted. It is left out of
-  // those fragments, as at a story-narrowed page start. Before mode 15 it is
-  // repeated, and each row below it is placed whole past the band, one a
-  // page (word-over-band-cell-unit `whole-row`: Windows Word places the
-  // whole row below a repeated exact 100pt header row in the r6 controls).
-  const oneRowAPage = ['hd', ...Array.from({ length: 15 }, (_, index) => `hd,r${index}`), 'p'];
+  // A 100pt exact header row fills the 100pt band that every page offers:
+  // repeated, it would leave the source row recovered below it past the
+  // band end, consumed without being painted. It is left out of those
+  // fragments, as at a story-narrowed page start.
   it('leaves out a repeated header row that fills a band no fresh page enlarges', () => {
     const header = { ...row('hd', false, true), rowHeight: 100, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...sourceRows(15)]), paragraph('p')] }, settings);
-      expect(pageTexts(pages)).toEqual(settings === undefined
-        ? oneRowAPage : ['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
+      expect(pageTexts(pages)).toEqual(['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
     }
   });
 

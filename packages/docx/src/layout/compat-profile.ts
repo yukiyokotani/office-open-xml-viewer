@@ -88,13 +88,13 @@ export interface DocxCompatProfile {
   /** A row whose next cell unit (a line, a nested-table unit) no fresh band
    * holds, on a band no fresh page enlarges: compatibility mode 15
    * retains that unit alone, painted unclipped past the band, charging the
-   * band only, and the next unit starts the next page (`unclipped`); an
-   * omitted mode places what is left of the row there whole and unclipped,
-   * once (`whole-row`). Any other authored mode (11, 12, 14, unmeasured) and a
-   * model under the producer setting `__plainTableRowPagination` keep the
-   * band-end clip of library-over-page-table-cell-unit-clip (`clip`).
+   * band only, and the next unit starts the next page (`unclipped`). An
+   * omitted mode (whose placement is left to a follow-up), any other authored
+   * mode (11, 12, 14, unmeasured) and a model under the producer setting
+   * `__plainTableRowPagination` keep the band-end clip of
+   * library-over-page-table-cell-unit-clip (`clip`).
    * @compatRule word-over-band-cell-unit */
-  readonly overBandCellUnit: 'unclipped' | 'whole-row' | 'clip';
+  readonly overBandCellUnit: 'unclipped' | 'clip';
   /** The header rows (§17.4.49) of a table nested in a table cell: Word
    * lays them out once, as ordinary rows of the nested table, in every
    * compatibility mode (`once`). A model under the producer setting
@@ -420,7 +420,7 @@ export function buildDocxCompatProfile(
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
-      : mode15 ? 'unclipped' : omitted ? 'whole-row' : 'clip',
+      : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,

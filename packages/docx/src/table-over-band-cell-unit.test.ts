@@ -129,80 +129,64 @@ describe('mode 15: a unit no band holds is retained alone, unclipped', () => {
   });
 });
 
-describe('before mode 15: a row whose first unit no band holds is placed whole', () => {
-  it('places a one-line row whole in a 4pt band', () => {
+// Without compatibilityMode the placement of such rows is left to a
+// follow-up (the Windows Word controls place them whole, by a rule not yet
+// modelled): every case here keeps the earlier pagination, each unit
+// clipped at the band end and its hidden part counting a page. These guard
+// that output until that rule replaces it.
+describe('before mode 15: the earlier pagination is kept', () => {
+  it('a one-line row in a 4pt band', () => {
     const pages = layout(`${table(row(para('L01')) + row(para('R2')))}${para('AFTER')}`, { narrow: true });
-    expect(textsOf(pages)).toEqual(['L01', 'R2', 'AFTER']);
-    expect(extentsOf(pages)).toEqual([[4, 10, false], [4, 10, false]]);
+    expect(textsOf(pages)).toEqual(['L01', '', 'R2', '', 'AFTER']);
   });
-
-  // Several lines without repeated header rows are not one of the measured
-  // shapes (the three-line r6 controls 008-012 put the row whole on page 1;
-  // two exact 110pt lines on a 100pt band, whose second line would lie past
-  // the page edge, are unmeasured): such a row keeps the band-end clip.
-  // (R2, one line, is the measured shape and is placed whole.)
-  it('keeps the earlier split of a row of three lines in a 4pt band', () => {
+  it('a row of three lines in a 4pt band', () => {
     const pages = layout(`${table(row(lines('L', 3)) + row(para('R2')))}${para('AFTER')}`, { narrow: true });
-    expect(textsOf(pages)).toEqual(['L01', '', 'L02', '', 'L03', '', 'R2', 'AFTER']);
+    expect(textsOf(pages)).toEqual(['L01', '', 'L02', '', 'L03', '', 'R2', '', 'AFTER']);
   });
-  it('keeps the earlier split of a row of two 110pt lines on a 100pt band', () => {
+  it('a row of two 110pt lines on a 100pt band', () => {
     const line110 = (text: string) => para(text).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>');
     const pages = layout(`${table(row(line110('A') + line110('B')))}${para('AFTER')}`);
     expect(textsOf(pages)[0]).toBe('A');
     expect(textsOf(pages)[1]).toMatch(/^B/);
   });
-
-  // A 101pt exact header row no band holds is not repeated: the pages after
-  // the first lay the table out without header rows, so the body row there
-  // is a headerless row of two lines (150pt, 10pt) and keeps the earlier
-  // split, the 10pt line on a page of its own.
-  it('treats a row as headerless where its fragment leaves the header rows out', () => {
+  it('a row of a 150pt and a 10pt line below a 101pt exact header row', () => {
     const tallLine = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
     const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="2020" w:hRule="exact"/>');
     const pages = layout(`${table(header + row(tallLine + para('S')))}${para('AFTER')}`);
     expect(textsOf(pages)).toEqual(['H', 'T', 'S,AFTER']);
   });
-
   // A 95pt exact header row on a band of y39..139 (page 140pt), above a
-  // one-line row whose cell has an 8pt top border: the line would start at
-  // y142, past the page edge. The controls had no rules (rowWithoutRules),
-  // and no row is placed whole where none of its content is on the page:
-  // the row takes the earlier path, which leaves the header row out.
-  it('keeps the earlier path for a row whose content would start past the page edge', () => {
+  // one-line row whose cell has an 8pt top border; and a 100pt exact header
+  // row filling a band that ends at the page edge (y40..140): the header row
+  // is left out and the line painted.
+  it('a row below a header row whose content would start past the page edge', () => {
     const border = '<w:tcBorders><w:top w:val="single" w:sz="64" w:space="0" w:color="000000"/></w:tcBorders>';
     const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="1900" w:hRule="exact"/>');
     const pages = layout(`${table(header + row(para('R1'), '', border))}${para('AFTER')}`, { margins: [780, 20] });
     expect(textsOf(pages)).toEqual(['H', 'R1,AFTER']);
   });
-
-  // Without rules: a 100pt exact header row fills a band that ends at the
-  // page edge (y40..140), so the row below it would start on no page.
-  it('keeps the earlier path for a row that would start at the page edge', () => {
+  it('a row below a header row that fills a band ending at the page edge', () => {
     const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="2000" w:hRule="exact"/>');
     const pages = layout(`${table(header + row(para('R1')))}${para('AFTER')}`, { margins: [800, 0] });
     expect(textsOf(pages)).toEqual(['H', 'R1,AFTER']);
   });
-
   // A 60pt repeated header row above one-line rows whose cells have a 91pt
-  // top margin (9pt of content band on a fresh page): not the measured cell
-  // geometry, so the header row is left out and the line painted, as before.
-  it('keeps the earlier path below a header row for a cell with a 91pt top margin', () => {
+  // top margin (9pt of content band on a fresh page).
+  it('rows below a header row in cells with a 91pt top margin', () => {
     const mar = '<w:tcMar><w:top w:w="1820" w:type="dxa"/></w:tcMar>';
     const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="1200" w:hRule="exact"/>');
     const pages = layout(`${table(header + row(para('R1'), '', mar) + row(para('R2'), '', mar))}${para('AFTER')}`);
     expect(textsOf(pages)).toEqual(['H', 'R1', 'R2', 'AFTER']);
     expect(extentsOf(pages)).toEqual([[60, 60, false], [100, 100, true], [100, 100, true]]);
   });
-
-  // A 100pt auto header row above rows of 2, 4 and 1 lines (control 006):
-  // the band below the repeated header row holds none of their lines, so
-  // each row is placed whole below it, one a page, its lines past the band.
-  it('places each row whole below a header row as tall as the band', () => {
+  // A 100pt auto header row above rows of 2, 4 and 1 lines (r3 control 006,
+  // where Word repeats the header row with one row whole below it a page):
+  // here the header row is left out after page 1.
+  it('rows below a header row as tall as the band', () => {
     const body = `${table(row(lines('H', 10), HEADER) + row(lines('A', 2)) + row(lines('B', 4)) + row(para('C')))}${para('AFTER')}`;
     const pages = layout(body);
     const header = lines('H', 10).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join(',');
-    expect(textsOf(pages)).toEqual([header, `${header},A01,A02`, `${header},B01,B02,B03,B04`, `${header},C`, 'AFTER']);
-    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
+    expect(textsOf(pages)).toEqual([header, 'A01,A02,B01,B02,B03,B04,C,AFTER']);
   });
 });
 
@@ -313,22 +297,16 @@ describe('rows of mixed lines below repeated header rows (r6 controls)', () => {
   const sized = (text: string, linePt: number) => para(text).replace('<w:p>', `<w:p><w:pPr><w:spacing w:line="${linePt * 20}" w:lineRule="exact"/></w:pPr>`);
   const header = (heightPt: number) => row(para('H'), `<w:tblHeader/><w:trHeight w:val="${heightPt * 20}" w:hRule="exact"/>`);
   const mixed = row(sized('A', 10) + sized('B', 150) + sized('C', 10)) + row(para('R2'));
-  // 95pt and 100pt header rows (controls 018 and 022): no line fits below
-  // the repeated header row, so the row is placed there whole, B and C past
-  // the page on no page, and R2 below the header row on the next page.
-  it.each([[95], [100]])('a %ipt header row, no compatibilityMode: the row whole below it', (heightPt) => {
+  // Without compatibilityMode (controls 018, 022 and 024: Word places what
+  // is left of the row whole below the repeated header row) the earlier
+  // pagination is kept until the follow-up models that placement.
+  it.each([
+    [95, ['H', 'H,A', 'H,B', '', 'H,C', 'H,R2', 'AFTER']],
+    [100, ['H', 'A', 'B', 'C,R2,AFTER']],
+    [60, ['H,A', 'H,B', '', 'H,C,R2,AFTER']],
+  ] as const)('a %ipt header row, no compatibilityMode: the earlier pagination', (heightPt, expected) => {
     const pages = layout(`${table(header(heightPt) + mixed)}${para('AFTER')}`);
-    expect(textsOf(pages)).toEqual(['H', 'H,A,B,C', 'H,R2', 'AFTER']);
-    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
-  });
-
-  // A 60pt header row (control 024): A fits below it on page 1; B, which
-  // no band holds, and C are placed together below the repeated header row
-  // on page 2, and R2 follows on page 3.
-  it('a 60pt header row, no compatibilityMode: the rest of the row whole after a line that fits', () => {
-    const pages = layout(`${table(header(60) + mixed)}${para('AFTER')}`);
-    expect(textsOf(pages)).toEqual(['H,A', 'H,B,C', 'H,R2,AFTER']);
-    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
+    expect(textsOf(pages)).toEqual(expected);
   });
 
   // Mode 15 (controls 017 and 023): each line on its own; B painted alone
@@ -369,11 +347,11 @@ describe('authored modes and page breaks', () => {
 
   // The r6 controls 001-016: a one-line row (4pt band), a three-line row
   // (4pt band) or a 150pt line (100pt band), then w:br, pageBreakBefore or
-  // an empty paragraph ending a nextPage section, then TEXT. The page TEXT
-  // starts after the last page of the row:
-  //            w:br  pageBreakBefore  nextPage section
-  //   mode 15   +2         +1               +2
-  //   none      +2         +1               +1
+  // an empty paragraph ending a nextPage section, then TEXT. In mode 15 the
+  // page TEXT starts after the last page of the row: w:br +2,
+  // pageBreakBefore +1, nextPage section +2. Without compatibilityMode
+  // (Word: +2, +1, +1 after a row placed whole) the earlier pagination is
+  // kept until the follow-up.
   const brk = {
     br: '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
     pbb: '',
@@ -385,33 +363,10 @@ describe('authored modes and page breaks', () => {
   const pageOfText = (pages: Pages) => textsOf(pages).findIndex((texts) => texts.includes('TEXT')) + 1;
   it.each([
     ['br', 15, 3], ['pbb', 15, 2], ['sect', 15, 3],
-    ['br', undefined, 3], ['pbb', undefined, 2], ['sect', undefined, 2],
+    ['br', undefined, 4], ['pbb', undefined, 3], ['sect', undefined, 4],
   ] as const)('a one-line row in a 4pt band, then %s (mode %s): TEXT on page %i', (kind, mode, page) => {
     const pages = layout(`${table(row(para('R1')))}${text(kind)}`, { mode, narrow: true });
     expect(pageOfText(pages)).toBe(page);
-  });
-  // Unmeasured: a section paragraph that is not empty. The section rule is
-  // for the measured empty paragraph only; one with text keeps the row's
-  // continuation page, the text at its top.
-  it('a whole row, then a paragraph with text that ends a nextPage section (no compatibilityMode)', () => {
-    const withText = brk.sect.replace('</w:pPr></w:p>', '</w:pPr><w:r><w:t>S</w:t></w:r></w:p>');
-    const pages = layout(`${table(row(para('R1')))}${withText}${para('TEXT')}`, { narrow: true });
-    expect(textsOf(pages)).toEqual(['R1', 'S', 'TEXT']);
-  });
-  // A paragraph holding both a w:br and the section end takes the w:br
-  // result (TEXT on page 3, r6): the section mark after the break adds no
-  // page, on main as here, and the section rule above does not apply.
-  it('a whole row, then a paragraph with both a w:br and the section end (no compatibilityMode)', () => {
-    const both = brk.sect.replace('</w:pPr></w:p>', '</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>');
-    const pages = layout(`${table(row(para('R1')))}${both}${para('TEXT')}`, { narrow: true });
-    expect(pageOfText(pages)).toBe(pageOfText(layout(`${table(row(para('R1')))}${brk.br}${para('TEXT')}`, { narrow: true })));
-  });
-  // Unmeasured (a paragraph between the table and the w:br paragraph): the
-  // nextPage section rule does not apply, and the row's hidden rest keeps
-  // its one continuation page, the empty paragraph at its top.
-  it('an empty paragraph between a whole row and the w:br paragraph (no compatibilityMode)', () => {
-    const pages = layout(`${table(row(para('R1')))}<w:p/>${brk.br}${para('TEXT')}`, { narrow: true });
-    expect(pageOfText(pages)).toBe(3);
   });
   it.each([
     ['br', 15, 5], ['pbb', 15, 4], ['sect', 15, 5],

@@ -5356,18 +5356,6 @@ function* paginateBodyPassSteps(
         // bracketed a 648pt body band; use retained overflow height rather
         // than a fixed extra-page allowance.
         let hiddenOverflowPt = acquired.unpaintedOverflowPt ?? 0;
-        // WORD_OVER_BAND_CELL_UNIT `whole-row` (r6 controls, before mode 15):
-        // where the table ends with the hidden rest of a row placed whole and
-        // the paragraph right after it ends a nextPage section, that rest
-        // counts no page: the section mark stays on this page
-        // (word-section-mark-blank-page-suppression) and the next section
-        // starts the next page. Measured only with the section paragraph
-        // right after the table; anything else keeps the one continuation
-        // page (a w:br paragraph right after it was measured so).
-        if (acquired.overflowYieldsToSectionMark === true && cursor === undefined
-          && sectionEndsRightAfter(input.sequence, entryIndex + 1)) {
-          hiddenOverflowPt = 0;
-        }
         rowEndsPhysicalPage = acquired.endsPhysicalPage === true;
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
@@ -7934,18 +7922,6 @@ function frameCarryPlan(
 
 function frameDeferralKey(runKey: string, pageIndex: number, flowDomainId: string): string {
   return `frame-deferral|${runKey}|${pageIndex}|${flowDomainId}`;
-}
-
-/** Whether the entry at `entryIndex` is an empty paragraph (no run but empty
- * text, no pageBreakBefore) that ends a section, and the next section starts
- * a new page (WORD_OVER_BAND_CELL_UNIT `whole-row`): the measured shape. A
- * section paragraph that also holds a w:br, or anything else, is unmeasured. */
-function sectionEndsRightAfter(sequence: BodyLayoutInput['sequence'], entryIndex: number): boolean {
-  const paragraph = sequence[entryIndex];
-  const boundary = sequence[entryIndex + 1];
-  return paragraph?.kind === 'body-block' && paragraph.block.kind === 'paragraph'
-    && paragraph.block.inkless === true && !paragraph.block.pageBreakBefore
-    && boundary?.kind === 'begin-section' && boundary.section.startType === 'nextPage';
 }
 
 /** Lowest page index holding a frame a carry would move text on. */
