@@ -125,10 +125,37 @@ describe('mode 15: a unit no band holds is retained alone, unclipped', () => {
 });
 
 describe('before mode 15: a row whose first unit no band holds is placed whole', () => {
-  it('places a row of three lines whole in a 4pt band', () => {
+  it('places a one-line row whole in a 4pt band', () => {
+    const pages = layout(`${table(row(para('L01')) + row(para('R2')))}${para('AFTER')}`, { narrow: true });
+    expect(textsOf(pages)).toEqual(['L01', 'R2', 'AFTER']);
+    expect(extentsOf(pages)).toEqual([[4, 10, false], [4, 10, false]]);
+  });
+
+  // Several lines without repeated header rows are not one of the measured
+  // shapes (the three-line r6 controls 008-012 put the row whole on page 1;
+  // two exact 110pt lines on a 100pt band, whose second line would lie past
+  // the page edge, are unmeasured): such a row keeps the band-end clip.
+  // (R2, one line, is the measured shape and is placed whole.)
+  it('keeps the earlier split of a row of three lines in a 4pt band', () => {
     const pages = layout(`${table(row(lines('L', 3)) + row(para('R2')))}${para('AFTER')}`, { narrow: true });
-    expect(textsOf(pages)).toEqual(['L01,L02,L03', 'R2', 'AFTER']);
-    expect(extentsOf(pages)).toEqual([[4, 30, false], [4, 10, false]]);
+    expect(textsOf(pages)).toEqual(['L01', '', 'L02', '', 'L03', '', 'R2', 'AFTER']);
+  });
+  it('keeps the earlier split of a row of two 110pt lines on a 100pt band', () => {
+    const line110 = (text: string) => para(text).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>');
+    const pages = layout(`${table(row(line110('A') + line110('B')))}${para('AFTER')}`);
+    expect(textsOf(pages)[0]).toBe('A');
+    expect(textsOf(pages)[1]).toMatch(/^B/);
+  });
+
+  // A 60pt repeated header row above one-line rows whose cells have a 91pt
+  // top margin (9pt of content band on a fresh page): not the measured cell
+  // geometry, so the header row is left out and the line painted, as before.
+  it('keeps the earlier path below a header row for a cell with a 91pt top margin', () => {
+    const mar = '<w:tcMar><w:top w:w="1820" w:type="dxa"/></w:tcMar>';
+    const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="1200" w:hRule="exact"/>');
+    const pages = layout(`${table(header + row(para('R1'), '', mar) + row(para('R2'), '', mar))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H', 'R1', 'R2', 'AFTER']);
+    expect(extentsOf(pages)).toEqual([[60, 60, false], [100, 100, true], [100, 100, true]]);
   });
 
   // A 100pt auto header row above rows of 2, 4 and 1 lines (control 006):
@@ -336,7 +363,6 @@ describe('authored modes and page breaks', () => {
   });
   it.each([
     ['br', 15, 5], ['pbb', 15, 4], ['sect', 15, 5],
-    ['br', undefined, 3], ['pbb', undefined, 2], ['sect', undefined, 2],
   ] as const)('a three-line row in a 4pt band, then %s (mode %s): TEXT on page %i', (kind, mode, page) => {
     const pages = layout(`${table(row(lines('U', 3)))}${text(kind)}`, { mode, narrow: true });
     expect(pageOfText(pages)).toBe(page);

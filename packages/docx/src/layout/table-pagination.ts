@@ -2487,6 +2487,12 @@ function cellUnitRowContext(
   // is never inherited by a nested one).
   const belowHeaderRows = context.repeatedHeaderRowAdmission !== undefined
     && source.input.rows[0]?.repeatedHeader === true && !row.repeatedHeader;
+  // Before mode 15 the rule only ever places a row whole, and only a row of
+  // the measured shapes (wholeRowMeasured): any other row leaves the rule in
+  // no part of its pagination and takes the earlier split.
+  if (context.overBandCellUnit === 'whole-row' && !wholeRowMeasured(source, row, context, true)) {
+    return withoutCellUnit(context);
+  }
   return cellUnitRowEligible(source, row, context.freshPageHeightPt, belowHeaderRows)
     ? context : withoutCellUnit(context);
 }
@@ -2548,6 +2554,30 @@ function cellOfMeasuredLines(cell: TableCellLayoutInput): boolean {
     && cell.blocks.every((block) => block.layout.kind === 'paragraph' && block.ownsNoCellFlow !== true
       && block.layout.lines.length > 0
       && block.layout.spacing.beforePt === 0 && block.layout.spacing.afterPt === 0);
+}
+
+/** The one test every whole-row placement before mode 15 passes
+ * (WORD_OVER_BAND_CELL_UNIT `whole-row`): the row's cell is laid out as the
+ * controls are (cellOfMeasuredLines), and the row is below repeated header
+ * rows (a row that starts there, or the rest of a continued one: lines of
+ * any number and height, r6 G4 and r3 controls) or, without them, starts
+ * there and holds a single line (one 10pt line in a 4pt band, one 150pt line
+ * in a 100pt band: r6 G1 and G3, r3 OneLine150). Any other row, several
+ * lines without header rows included, leaves the rule (cellUnitRowContext)
+ * and takes the earlier split. */
+function wholeRowMeasured(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  context: TableFragmentContext,
+  rowStartsHere: boolean,
+): boolean {
+  if (!row.cells.every(cellOfMeasuredLines)) return false;
+  const belowHeaderRows = context.repeatedHeaderRowAdmission !== undefined
+    && source.input.rows[0]?.repeatedHeader === true && !row.repeatedHeader;
+  if (belowHeaderRows) return true;
+  return rowStartsHere && row.cells.every((cell) => (
+    cell.blocks.length === 1 && (cell.blocks[0]!.layout as ParagraphLayout).lines.length === 1
+  ));
 }
 
 /** The rest of a cell of paragraphs from `cursor`, whole (the whole-row
@@ -2764,8 +2794,7 @@ function partialRow(
   // clipped.
   const wholeRemainder = unitRule && context.overBandCellUnit === 'whole-row'
     && context.overBandCantSplitRow === 'whole'
-    && (canBeWhole || (context.repeatedHeaderRowAdmission !== undefined
-      && source.input.rows[0]?.repeatedHeader === true && row.cells.every(cellOfMeasuredLines)));
+    && wholeRowMeasured(source, row, context, canBeWhole);
   if (wholeRemainder && canBeWhole) {
     return {
       selected: {
