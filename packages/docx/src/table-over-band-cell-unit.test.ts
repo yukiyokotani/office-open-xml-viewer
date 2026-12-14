@@ -131,15 +131,15 @@ describe('before mode 15: a row whose first unit no band holds is placed whole',
     expect(extentsOf(pages)).toEqual([[4, 30, false], [4, 10, false]]);
   });
 
-  // A 100pt auto header row above rows of 2, 4 and 1 lines: a fresh
-  // page's band holds those lines, so the rows do not take the rule (the
-  // decision is the whole row's, against a full fresh band) and keep the
-  // earlier path, whatever the band below the header row leaves.
-  it('keeps the earlier path below a header row as tall as the band', () => {
+  // A 100pt auto header row above rows of 2, 4 and 1 lines (control 006):
+  // the band below the repeated header row holds none of their lines, so
+  // each row is placed whole below it, one a page, its lines past the band.
+  it('places each row whole below a header row as tall as the band', () => {
     const body = `${table(row(lines('H', 10), HEADER) + row(lines('A', 2)) + row(lines('B', 4)) + row(para('C')))}${para('AFTER')}`;
     const pages = layout(body);
     const header = lines('H', 10).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join(',');
-    expect(textsOf(pages)).toEqual([header, 'A01,A02,B01,B02,B03,B04,C,AFTER']);
+    expect(textsOf(pages)).toEqual([header, `${header},A01,A02`, `${header},B01,B02,B03,B04`, `${header},C`, 'AFTER']);
+    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
   });
 });
 
@@ -172,16 +172,25 @@ describe('inputs that keep the band-end clip', () => {
   });
 });
 
-describe('unmeasured shapes keep the earlier path', () => {
+describe('a line taller than the band among lines the band holds', () => {
   const tall = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
-  // The controls measure rows none of whose units the band holds. A 150pt
-  // line followed by 10pt lines the band holds keeps the band-end clip of
-  // the tall line and the continuation of the others, in both modes.
-  it.each([[undefined], [15 as const]])('a row of a line taller than the band and lines it holds (mode %s)', (mode) => {
-    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`, { mode });
+  // A 150pt line, then 10pt lines (r6 controls 025 and 026, below a header
+  // row). Mode 15: the tall line is painted alone past the band, the lines
+  // follow on the next page. Without compatibilityMode the row is placed
+  // whole, the lines after the tall one past the page on no page.
+  it('mode 15: the tall line alone, unclipped, then the lines', () => {
+    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`, { mode: 15 });
     expect(textsOf(pages)).toEqual(['T', 'L01,L02,L03,L04,L05,R2,AFTER']);
-    expect(extentsOf(pages)).toEqual([[100, 100, true], [60, 60, false]]);
+    expect(extentsOf(pages)).toEqual([[100, 150, false], [60, 60, false]]);
   });
+  it('no compatibilityMode: the row whole, then the next row', () => {
+    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['T,L01,L02,L03,L04,L05', 'R2,AFTER']);
+    expect(extentsOf(pages)[0]).toEqual([100, 200, false]);
+  });
+});
+
+describe('unmeasured shapes keep the earlier path', () => {
 
   // A page of two columns is not measured: a nested exact row painted past
   // the band does not end its outer cell there, and the next outer row
@@ -242,25 +251,42 @@ describe('unit bounds', () => {
   });
 });
 
-describe('the decision is the whole row\'s, against a full fresh band', () => {
+describe('rows of mixed lines below repeated header rows (r6 controls)', () => {
   const sized = (text: string, linePt: number) => para(text).replace('<w:p>', `<w:p><w:pPr><w:spacing w:line="${linePt * 20}" w:lineRule="exact"/></w:pPr>`);
-  // Lines of 10, 150 and 10pt below a 95pt repeated header row: the 10pt
-  // lines fit a fresh page's band, so the row does not take the rule,
-  // although only 5pt is left below the header row; its last line is kept
-  // on a page of its own, as before.
-  it('a row of ordinary lines and a tall one below a 95pt header row (no compatibilityMode)', () => {
-    const header = row(para('H'), `<w:tblHeader/><w:trHeight w:val="1900" w:hRule="exact"/>`);
-    const pages = layout(`${table(header + row(sized('A', 10) + sized('B', 150) + sized('C', 10)))}${para('AFTER')}`);
-    expect(textsOf(pages)).toEqual(['H', 'H,A', 'H,B', '', 'H,C', 'AFTER']);
+  const header = (heightPt: number) => row(para('H'), `<w:tblHeader/><w:trHeight w:val="${heightPt * 20}" w:hRule="exact"/>`);
+  const mixed = row(sized('A', 10) + sized('B', 150) + sized('C', 10)) + row(para('R2'));
+  // 95pt and 100pt header rows (controls 018 and 022): no line fits below
+  // the repeated header row, so the row is placed there whole, B and C past
+  // the page on no page, and R2 below the header row on the next page.
+  it.each([[95], [100]])('a %ipt header row, no compatibilityMode: the row whole below it', (heightPt) => {
+    const pages = layout(`${table(header(heightPt) + mixed)}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H', 'H,A,B,C', 'H,R2', 'AFTER']);
+    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
   });
 
-  // Lines of 10, 150 and 150pt: the first fits the band, so the row does not
-  // take the rule, and the tall lines are clipped at the band end after it.
-  it('a row whose first line fits and whose later lines do not (mode 15)', () => {
-    const pages = layout(`${table(row(sized('A', 10) + sized('B', 150) + sized('C', 150)))}${para('AFTER')}`, { mode: 15 });
-    const tall = tablesOf(pages).filter((placed) => /"text":"[BC]"/.test(JSON.stringify(placed)));
-    expect(tall.length).toBeGreaterThan(0);
-    expect(tall.every((placed) => placed.clipBounds !== undefined)).toBe(true);
+  // A 60pt header row (control 024): A fits below it on page 1; B, which
+  // no band holds, and C are placed together below the repeated header row
+  // on page 2, and R2 follows on page 3.
+  it('a 60pt header row, no compatibilityMode: the rest of the row whole after a line that fits', () => {
+    const pages = layout(`${table(header(60) + mixed)}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H,A', 'H,B,C', 'H,R2,AFTER']);
+    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
+  });
+
+  // Mode 15 (controls 017 and 023): each line on its own; B painted alone
+  // past the band, unclipped, without the header row that it does not fit
+  // below (word-repeated-header-row-admission).
+  it('a 95pt header row, mode 15: B alone and unclipped', () => {
+    const pages = layout(`${table(header(95) + mixed)}${para('AFTER')}`, { mode: 15 });
+    // (Word puts AFTER on a page of its own after C and R2, as main does not.)
+    expect(textsOf(pages).slice(0, 3)).toEqual(['H', 'A', 'B']);
+    expect(textsOf(pages)[3]).toMatch(/^C,R2/);
+    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
+  });
+  it('a 60pt header row, mode 15: B alone and unclipped between pages with the header row', () => {
+    const pages = layout(`${table(header(60) + mixed)}${para('AFTER')}`, { mode: 15 });
+    expect(textsOf(pages)).toEqual(['H,A', 'B', 'H,C,R2,AFTER']);
+    expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
   });
 });
 
@@ -281,5 +307,36 @@ describe('authored modes and page breaks', () => {
   it('counts one continuation page before an authored page break (mode 15)', () => {
     const pages = layout(`${table(row(para('R1')))}<w:p><w:r><w:br w:type="page"/></w:r></w:p>${para('TEXT')}`, { mode: 15, narrow: true });
     expect(textsOf(pages)).toEqual(['R1', '', 'TEXT']);
+  });
+
+  // The r6 controls 001-016: a one-line row (4pt band), a three-line row
+  // (4pt band) or a 150pt line (100pt band), then w:br, pageBreakBefore or
+  // an empty paragraph ending a nextPage section, then TEXT. The page TEXT
+  // starts after the last page of the row:
+  //            w:br  pageBreakBefore  nextPage section
+  //   mode 15   +2         +1               +2
+  //   none      +2         +1               +1
+  const brk = {
+    br: '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+    pbb: '',
+    sect: `<w:p><w:pPr><w:sectPr><w:pgSz w:w="4000" w:h="2800"/>
+      <w:pgMar w:top="1520" w:right="400" w:bottom="1200" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:pPr></w:p>`,
+  } as const;
+  const text = (kind: keyof typeof brk) => (kind === 'pbb'
+    ? '<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>' : `${brk[kind]}${para('TEXT')}`);
+  const pageOfText = (pages: Pages) => textsOf(pages).findIndex((texts) => texts.includes('TEXT')) + 1;
+  it.each([
+    ['br', 15, 3], ['pbb', 15, 2], ['sect', 15, 3],
+    ['br', undefined, 3], ['pbb', undefined, 2], ['sect', undefined, 2],
+  ] as const)('a one-line row in a 4pt band, then %s (mode %s): TEXT on page %i', (kind, mode, page) => {
+    const pages = layout(`${table(row(para('R1')))}${text(kind)}`, { mode, narrow: true });
+    expect(pageOfText(pages)).toBe(page);
+  });
+  it.each([
+    ['br', 15, 5], ['pbb', 15, 4], ['sect', 15, 5],
+    ['br', undefined, 3], ['pbb', undefined, 2], ['sect', undefined, 2],
+  ] as const)('a three-line row in a 4pt band, then %s (mode %s): TEXT on page %i', (kind, mode, page) => {
+    const pages = layout(`${table(row(lines('U', 3)))}${text(kind)}`, { mode, narrow: true });
+    expect(pageOfText(pages)).toBe(page);
   });
 });

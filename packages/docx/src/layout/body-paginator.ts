@@ -5356,6 +5356,17 @@ function* paginateBodyPassSteps(
         // bracketed a 648pt body band; use retained overflow height rather
         // than a fixed extra-page allowance.
         let hiddenOverflowPt = acquired.unpaintedOverflowPt ?? 0;
+        // WORD_OVER_BAND_CELL_UNIT `whole-row` (r6 controls, before mode 15):
+        // where the table ends with the hidden rest of a row placed whole,
+        // that rest counts its page before a following w:br page break only.
+        // A nextPage section mark there stays on this page
+        // (word-section-mark-blank-page-suppression), and any other content
+        // starts the next page as the full band sends it. A table that
+        // continues takes its next page as before.
+        if (acquired.overflowBeforePageBreakOnly === true && cursor === undefined
+          && !nextEntryIsPageBreak(input.sequence, entryIndex + 1)) {
+          hiddenOverflowPt = 0;
+        }
         rowEndsPhysicalPage = acquired.endsPhysicalPage === true;
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
@@ -7922,6 +7933,18 @@ function frameCarryPlan(
 
 function frameDeferralKey(runKey: string, pageIndex: number, flowDomainId: string): string {
   return `frame-deferral|${runKey}|${pageIndex}|${flowDomainId}`;
+}
+
+/** Whether the first entry from `entryIndex` that is not a consumed hidden
+ * source is an authored w:br page break (WORD_OVER_BAND_CELL_UNIT
+ * `whole-row`). */
+function nextEntryIsPageBreak(sequence: BodyLayoutInput['sequence'], entryIndex: number): boolean {
+  for (let index = entryIndex; index < sequence.length; index += 1) {
+    const entry = sequence[index]!;
+    if (entry.kind === 'consume-source') continue;
+    return entry.kind === 'authored-break' && entry.break === 'page';
+  }
+  return false;
 }
 
 /** Lowest page index holding a frame a carry would move text on. */

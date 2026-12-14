@@ -89,8 +89,8 @@ export interface DocxCompatProfile {
    * holds, on a band no fresh page enlarges: compatibility mode 15
    * retains that unit alone, painted unclipped past the band, charging the
    * band only, and the next unit starts the next page (`unclipped`); an
-   * omitted mode places a row that starts there whole and unclipped, once
-   * (`whole-row`). Any other authored mode (11, 12, 14, unmeasured) and a
+   * omitted mode places what is left of the row there whole and unclipped,
+   * once (`whole-row`). Any other authored mode (11, 12, 14, unmeasured) and a
    * model under the producer setting `__plainTableRowPagination` keep the
    * band-end clip of library-over-page-table-cell-unit-clip (`clip`).
    * @compatRule word-over-band-cell-unit */

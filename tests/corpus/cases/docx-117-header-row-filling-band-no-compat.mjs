@@ -11,10 +11,7 @@ import { p, r } from '../lib/wml.mjs';
 // verified for this file (its Office reference PDFs are pending): the
 // header row fills page 2; every later page repeats it and holds one row
 // below it, whole and unclipped, past the bottom margin; the sentence after
-// the table is on a page of its own after row 3. The viewer does not
-// reproduce this yet: word-over-band-cell-unit takes only rows whose units
-// a fresh page cannot hold, so these rows follow without the header row
-// (#2505).
+// the table is on a page of its own after row 3 (word-over-band-cell-unit).
 const { LINES, LIVE_W } = DOCX;
 
 const tr = (trPr, content) => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}`

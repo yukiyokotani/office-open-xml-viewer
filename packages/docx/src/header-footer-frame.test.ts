@@ -1460,22 +1460,27 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pageTexts(narrowPages({ ...noStories, section, body }, settings))).toEqual(expected);
   });
 
-  // A 100pt exact header row fills the 100pt band that every page offers:
-  // repeated, it would leave the source row recovered below it past the
-  // band end, consumed without being painted. It is left out of those
-  // fragments, as at a story-narrowed page start. (word-over-band-cell-unit
-  // does not apply: a fresh page's band holds the rows' lines.)
+  // A 100pt exact header row fills the 100pt band that every page offers.
+  // In mode 15, repeated, it would leave the source row recovered below it
+  // past the band end, consumed without being painted. It is left out of
+  // those fragments, as at a story-narrowed page start. Before mode 15 it is
+  // repeated, and each row below it is placed whole past the band, one a
+  // page (word-over-band-cell-unit `whole-row`: Windows Word places the
+  // whole row below a repeated exact 100pt header row in the r6 controls).
+  const oneRowAPage = ['hd', ...Array.from({ length: 15 }, (_, index) => `hd,r${index}`), 'p'];
   it('leaves out a repeated header row that fills a band no fresh page enlarges', () => {
     const header = { ...row('hd', false, true), rowHeight: 100, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...sourceRows(15)]), paragraph('p')] }, settings);
-      expect(pageTexts(pages)).toEqual(['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
+      expect(pageTexts(pages)).toEqual(settings === undefined
+        ? oneRowAPage : ['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
     }
   });
 
   // The same with a 95pt exact header row and a 6pt top cell margin: the
   // source row starts inside the band (115pt), its content past the band end
-  // (121pt). Its line is painted on page 2, inside the clip.
+  // (121pt). In mode 15 its line is painted on page 2, inside the clip.
+  // Before mode 15 each row is placed whole below the repeated header row.
   it('leaves out a repeated header row whose source content would start past the band end', () => {
     const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
@@ -1483,6 +1488,10 @@ describe('headers and footers taller than the body area before compatibility mod
       const pages = narrowPages({ ...noStories, section, body: [table, paragraph('p')] }, settings);
       const texts = paintedTexts(pages);
       expect(texts).toEqual(pageTexts(pages));
+      if (settings === undefined) {
+        expect(texts).toEqual(oneRowAPage);
+        continue;
+      }
       expect(texts[0]).toBe('hd');
       expect(texts.slice(1).join(',')).toBe(`${rowsFrom(0, 14)},p`);
       for (const page of pages.slice(1)) {
@@ -1519,12 +1528,18 @@ describe('headers and footers taller than the body area before compatibility mod
     ['a nested exact row taller than the band', 100, () => [{
       ...row(''), cells: [{ ...cell(''), content: [tableOf([{ ...row('x'), rowHeight: 110, rowHeightRule: 'exact' }, row('y')]), paragraph('')] }],
     }, ...sourceRows(3).slice(1)], 'x'],
-  ] as const)('leaves out a repeated header row above %s past the band end', (_name, headerPt, rows, firstShown) => {
+  ] as const)('leaves out a repeated header row above %s past the band end', (name, headerPt, rows, firstShown) => {
     const header = { ...row('hd', false, true), rowHeight: headerPt, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...rows()]), paragraph('p')] }, settings);
       const texts = paintedTexts(pages);
       expect(texts).toEqual(pageTexts(pages));
+      // Before mode 15 a one-cell row of lines is placed whole below the
+      // repeated header row (word-over-band-cell-unit `whole-row`).
+      if (settings === undefined && (name === 'paragraph spacing before the line' || name === 'a hidden paragraph and a top margin')) {
+        expect(texts).toEqual(['hd', 'hd,r0', 'hd,r1', 'hd,r2', 'p']);
+        continue;
+      }
       expect(texts[0]).toBe('hd');
       expect(texts[1]!.startsWith(firstShown)).toBe(true);
       expect(texts.join(',')).not.toMatch(/hd,.*hd/);

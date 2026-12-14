@@ -2041,6 +2041,7 @@ function inFlowFragmentCharge(
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
       : {}),
+    ...(fragment.overflowBeforePageBreakOnly ? { overflowBeforePageBreakOnly: true as const } : {}),
     ...(result.floatingTableRegistryDelta
       ? {
           flowRegistryDelta: Object.freeze({
@@ -2322,6 +2323,7 @@ function measureAdjacentGroupAt(
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),
+    ...(result.fragment.overflowBeforePageBreakOnly ? { overflowBeforePageBreakOnly: true as const } : {}),
     nextCursor: nextGroupCursor
       ? Object.freeze({ kind: 'adjacent-table-group' as const, cursor: nextGroupCursor })
       : null,
