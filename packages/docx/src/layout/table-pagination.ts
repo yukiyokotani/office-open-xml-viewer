@@ -2483,8 +2483,10 @@ function cellUnitRowContext(
   context: TableFragmentContext,
 ): TableFragmentContext {
   if (context.overBandCellUnit === undefined) return context;
-  // Only an outermost table repeats header rows (repeatedHeaderRowAdmission
-  // is never inherited by a nested one).
+  // Mode 15 decides by the table's header rows, whether or not this fragment
+  // repeats them (r6: B alone and unclipped on the page that leaves a 95pt
+  // header row out); only an outermost table repeats header rows
+  // (repeatedHeaderRowAdmission is never inherited by a nested one).
   const belowHeaderRows = context.repeatedHeaderRowAdmission !== undefined
     && source.input.rows[0]?.repeatedHeader === true && !row.repeatedHeader;
   // Before mode 15 the rule only ever places a row whole, and only a row of
@@ -2544,16 +2546,40 @@ function cellUnitRowEligible(
   return eligible;
 }
 
+/** Whether `row` lies below repeated header rows in this fragment, as the
+ * whole-row placement before mode 15 asks (wholeRowMeasured): the
+ * table's leading rows are header rows (only an outermost table repeats
+ * them: repeatedHeaderRowAdmission is never inherited by a nested one), and
+ * this fragment does not leave them out (omitsRepeatedHeaders, emptyBodyBand:
+ * a fragment retried without header rows that exceed every band is laid out
+ * as a headerless table, and so are its rows). */
+function belowRepeatedHeaderRows(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  context: TableFragmentContext,
+): boolean {
+  return context.repeatedHeaderRowAdmission !== undefined
+    && context.omitsRepeatedHeaders !== true && context.emptyBodyBand !== true
+    && source.input.rows[0]?.repeatedHeader === true && !row.repeatedHeader;
+}
+
+const measuredLineCells = new WeakMap<TableCellLayoutInput, boolean>();
+
 /** A cell laid out as the r6 controls of WORD_OVER_BAND_CELL_UNIT below
  * repeated header rows are: no top or bottom cell margin, not rotated, and
  * paragraphs only, each with lines and no space before or after, none of
  * them a block that owns no cell flow (a hidden paragraph). */
 function cellOfMeasuredLines(cell: TableCellLayoutInput): boolean {
-  return !cell.verticalText && cell.margins.topPt === 0 && cell.margins.bottomPt === 0
+  // Read once per cell: every fragment of a continued row asks again.
+  const cached = measuredLineCells.get(cell);
+  if (cached !== undefined) return cached;
+  const measured = !cell.verticalText && cell.margins.topPt === 0 && cell.margins.bottomPt === 0
     && cell.blocks.length > 0
     && cell.blocks.every((block) => block.layout.kind === 'paragraph' && block.ownsNoCellFlow !== true
       && block.layout.lines.length > 0
       && block.layout.spacing.beforePt === 0 && block.layout.spacing.afterPt === 0);
+  measuredLineCells.set(cell, measured);
+  return measured;
 }
 
 /** The one test every whole-row placement before mode 15 passes
@@ -2571,13 +2597,12 @@ function wholeRowMeasured(
   context: TableFragmentContext,
   rowStartsHere: boolean,
 ): boolean {
-  if (!row.cells.every(cellOfMeasuredLines)) return false;
-  const belowHeaderRows = context.repeatedHeaderRowAdmission !== undefined
-    && source.input.rows[0]?.repeatedHeader === true && !row.repeatedHeader;
-  if (belowHeaderRows) return true;
-  return rowStartsHere && row.cells.every((cell) => (
-    cell.blocks.length === 1 && (cell.blocks[0]!.layout as ParagraphLayout).lines.length === 1
-  ));
+  // Cheap tests first: without header rows only a single line qualifies.
+  if (!belowRepeatedHeaderRows(source, row, context)) {
+    if (!rowStartsHere || !row.cells.every((cell) => cell.blocks.length === 1
+      && cell.blocks[0]!.layout.kind === 'paragraph' && cell.blocks[0]!.layout.lines.length === 1)) return false;
+  }
+  return row.cells.every(cellOfMeasuredLines);
 }
 
 /** The rest of a cell of paragraphs from `cursor`, whole (the whole-row

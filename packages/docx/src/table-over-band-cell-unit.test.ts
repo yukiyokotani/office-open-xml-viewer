@@ -147,6 +147,17 @@ describe('before mode 15: a row whose first unit no band holds is placed whole',
     expect(textsOf(pages)[1]).toMatch(/^B/);
   });
 
+  // A 101pt exact header row no band holds is not repeated: the pages after
+  // the first lay the table out without header rows, so the body row there
+  // is a headerless row of two lines (150pt, 10pt) and keeps the earlier
+  // split, the 10pt line on a page of its own.
+  it('treats a row as headerless where its fragment leaves the header rows out', () => {
+    const tallLine = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
+    const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="2020" w:hRule="exact"/>');
+    const pages = layout(`${table(header + row(tallLine + para('S')))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H', 'T', 'S,AFTER']);
+  });
+
   // A 60pt repeated header row above one-line rows whose cells have a 91pt
   // top margin (9pt of content band on a fresh page): not the measured cell
   // geometry, so the header row is left out and the line painted, as before.

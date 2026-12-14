@@ -2543,4 +2543,34 @@ describe('word-over-band-cell-unit whole-row remainder', () => {
     const [at128, at512] = [128, 512].map(visitsFor) as [number, number];
     expect(at512).toBeLessThan(5 * at128);
   });
+
+  // A headerless row of many one-line paragraphs is not a measured shape
+  // (wholeRowMeasured): that is decided from its block count before any
+  // paragraph is inspected, and a cell's shape is inspected once. Paragraph
+  // reads across the whole pagination grow linearly with the paragraphs.
+  it('decides a headerless row of many lines in work linear in its lines', () => {
+    const readsFor = (count: number) => {
+      let reads = 0;
+      const counted = (layout: ParagraphLayout): ParagraphLayout => {
+        const { spacing, ...rest } = layout;
+        return Object.defineProperty({ ...rest }, 'spacing', {
+          enumerable: true, get: () => { reads += 1; return spacing; },
+        }) as ParagraphLayout;
+      };
+      const body = cellsRow(0, [Array.from({ length: count }, (_, index) => counted(paragraph(`p${index}`, [10])))]);
+      const source = acquisition([body]);
+      let cursor = startTableFragmentCursor();
+      let pages = 0;
+      for (;;) {
+        const result = take(source, 100, cursor, { overBandCellUnit: 'whole-row', overBandCantSplitRow: 'whole' });
+        pages += 1;
+        if (result.nextCursor === null || pages > count) break;
+        cursor = result.nextCursor;
+      }
+      expect(pages).toBe(count / 10);
+      return reads;
+    };
+    const [at400, at800] = [400, 800].map(readsFor) as [number, number];
+    expect(at800).toBeLessThan(3 * at400);
+  });
 });
