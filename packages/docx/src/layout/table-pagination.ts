@@ -386,6 +386,13 @@ export interface TableFragmentContext {
    * does not enlarge (#2501). Set by body-table-measurement.ts; never
    * inherited by nested tables. */
   readonly pageBandBoundPt?: number;
+  /** An ordinary in-flow body table fragment in a horizontal section: the
+   * block extent from the fragment's top to the bottom edge of the page.
+   * A row is placed whole before mode 15 (WORD_OVER_BAND_CELL_UNIT) only
+   * where its content starts above it, where some of it is visible; where
+   * it is not stated, only where its content starts inside the band. Set by
+   * body-table-measurement.ts; never inherited by nested tables. */
+  readonly pageEdgeExtentPt?: number;
   /** Reacquire only content whose destination page can change its geometry. */
   readonly reacquirePageDependentBlock?: (
     request: PageDependentTableBlockRequest,
@@ -741,6 +748,7 @@ function nestedTableFragmentContext(
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
     repeatedHeaderRowAdmission: _outermostOnly,
     pageBandBoundPt: _bodyBandsOnly,
+    pageEdgeExtentPt: _bodyPagesOnly,
     // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
     // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
     // are off only under __plainTableRowPagination, compat-profile.ts), so
@@ -2434,8 +2442,21 @@ function rowMarginsPt(row: TableRowLayoutInput): number {
  * advance, an exact nested row its authored track, any other nested row at
  * least one of its lines. A unit without such a bound (a paragraph without
  * lines, rotated text) gives 0; a block that owns no cell flow is no unit.
- * Scanned once per cell and cached. */
+ * Scanned once per cell and cached; the lines of a paragraph are read once
+ * per immutable layout, since a cell holding a page-dependent block is a
+ * new object on every page (rowForOccurrence) while its other paragraphs
+ * keep their layouts. */
 const cellUnitMinimumCache = new WeakMap<TableCellLayoutInput, number>();
+const paragraphUnitMinimumCache = new WeakMap<ParagraphLayout, number>();
+
+function paragraphUnitMinimumPt(paragraph: ParagraphLayout): number {
+  const cached = paragraphUnitMinimumCache.get(paragraph);
+  if (cached !== undefined) return cached;
+  let minimumPt = paragraph.lines.length === 0 ? 0 : Number.POSITIVE_INFINITY;
+  for (const line of paragraph.lines) minimumPt = Math.min(minimumPt, line.advancePt);
+  paragraphUnitMinimumCache.set(paragraph, minimumPt);
+  return minimumPt;
+}
 const nestedTableUnitMinimumCache = new WeakMap<RetainedTableAcquisition, number>();
 
 export function cellUnitMinimumPt(source: RetainedTableAcquisition, cell: TableCellLayoutInput): number {
@@ -2447,8 +2468,7 @@ export function cellUnitMinimumPt(source: RetainedTableAcquisition, cell: TableC
     if (cell.verticalText) minimumPt = 0;
     else if (child.kind === 'paragraph') {
       if (block.ownsNoCellFlow) continue;
-      if (child.lines.length === 0) minimumPt = 0;
-      for (const line of child.lines) minimumPt = Math.min(minimumPt, line.advancePt);
+      minimumPt = Math.min(minimumPt, paragraphUnitMinimumPt(child));
     } else {
       const nested = source.nestedById[child.id];
       minimumPt = Math.min(minimumPt, nested ? nestedTableUnitMinimumPt(nested) : 0);
@@ -2584,7 +2604,7 @@ function cellOfMeasuredLines(cell: TableCellLayoutInput): boolean {
 
 /** The one test every whole-row placement before mode 15 passes
  * (WORD_OVER_BAND_CELL_UNIT `whole-row`): the row's cell is laid out as the
- * controls are (cellOfMeasuredLines), and the row is below repeated header
+ * controls are (cellOfMeasuredLines, rowWithoutRules), and the row is below repeated header
  * rows (a row that starts there, or the rest of a continued one: lines of
  * any number and height, r6 G4 and r3 controls) or, without them, starts
  * there and holds a single line (one 10pt line in a 4pt band, one 150pt line
@@ -2602,7 +2622,24 @@ function wholeRowMeasured(
     if (!rowStartsHere || !row.cells.every((cell) => cell.blocks.length === 1
       && cell.blocks[0]!.layout.kind === 'paragraph' && cell.blocks[0]!.layout.lines.length === 1)) return false;
   }
-  return row.cells.every(cellOfMeasuredLines);
+  return row.cells.every(cellOfMeasuredLines) && rowWithoutRules(source, row);
+}
+
+const rowsWithoutRules = new WeakMap<TableRowLayoutInput, boolean>();
+
+/** The rules of the r6 controls: none. No table border, cell border or row
+ * border exception lies above or below the row's content (its fragment's
+ * collapsed top and bottom footprints are 0), so the content starts at the
+ * row's top and nothing below the band end is a rule. */
+function rowWithoutRules(source: RetainedTableAcquisition, row: TableRowLayoutInput): boolean {
+  const cached = rowsWithoutRules.get(row);
+  if (cached !== undefined) return cached;
+  const without = (tableRowBoundaryFootprintsPt({
+    ...source.input,
+    rows: [{ ...row, heightPt: null, heightRule: 'auto' }],
+  })[0] ?? 0) <= EPSILON_PT;
+  rowsWithoutRules.set(row, without);
+  return without;
 }
 
 /** The rest of a cell of paragraphs from `cursor`, whole (the whole-row
@@ -2817,8 +2854,16 @@ function partialRow(
   // header on the first page, the 150pt and 10pt lines together below the
   // repeated header on the next). Any other continued row is unmeasured and
   // clipped.
+  // Never where the row's content would start at or past the page edge (or,
+  // where the page edge is not stated, the band end): a page none of whose
+  // content shows is never made, and the row there takes the earlier path,
+  // which leaves header rows out that crowd it out (takeTableFragment).
+  const contentStartPt = context.availableHeightPt - contentBandPt;
+  const contentVisible = context.pageEdgeExtentPt !== undefined
+    ? contentStartPt < context.pageEdgeExtentPt - EPSILON_PT
+    : contentBandPt > EPSILON_PT;
   const wholeRemainder = unitRule && context.overBandCellUnit === 'whole-row'
-    && context.overBandCantSplitRow === 'whole'
+    && context.overBandCantSplitRow === 'whole' && contentVisible
     && wholeRowMeasured(source, row, context, canBeWhole);
   if (wholeRemainder && canBeWhole) {
     return {

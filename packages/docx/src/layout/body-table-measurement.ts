@@ -1892,6 +1892,19 @@ function wordTableRowPolicies(
 /** WORD_REPEATED_HEADER_ROW_FIELD_COPY for every body table path (in flow,
  * adjacent group, floating, owner host, upright), by DocxCompatProfile. A
  * table in a note is laid out without it (footnote-table-fragmentation.ts). */
+/** TableFragmentContext.pageEdgeExtentPt: in a horizontal section, the
+ * block extent from the fragment's top (the request cursor) to the bottom
+ * edge of the page. Not stated in a vertical section, whose block axis runs
+ * across the page. */
+function pageEdgeExtent(
+  state: BodyTableMeasurementContext['state'],
+  request: BodyTableRequest,
+): Pick<TableFragmentContext, 'pageEdgeExtentPt'> {
+  return state.verticalPhys === undefined
+    ? { pageEdgeExtentPt: Math.max(0, state.pageH - request.location.cursorPt.yPt) }
+    : {};
+}
+
 function repeatedHeaderRowFieldPolicy(
   compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'repeatedHeaderRowFields'>,
 ): Pick<TableFragmentContext, 'repeatedHeaderRowFields'> {
@@ -1921,6 +1934,7 @@ function takeInFlowTableFragment(
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
     ...wordTableRowPolicies(state.layoutSettings.compat, request.multiColumnPage === true),
+    ...pageEdgeExtent(state, request),
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
     // vertical section, along either page axis.
@@ -2283,6 +2297,7 @@ function measureAdjacentGroupAt(
     // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
     clipsSplitCantSplitRowTrack: true,
     ...wordTableRowPolicies(context.state.layoutSettings.compat, request.multiColumnPage === true),
+    ...pageEdgeExtent(context.state, request),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,

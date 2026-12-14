@@ -47,8 +47,13 @@ const stubMeasure = {
   },
 } as unknown as CanvasRenderingContext2D;
 
-type Options = Readonly<{ mode?: 11 | 12 | 14 | 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number }>;
-function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1 }: Options = {}) {
+type Options = Readonly<{
+  mode?: 11 | 12 | 14 | 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number;
+  /** Top and bottom page margins in twips, in place of the 100pt or 4pt band. */
+  margins?: readonly [number, number];
+}>;
+function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1, margins }: Options = {}) {
+  const [top, bottom] = margins ?? (narrow ? [1520, 1200] : [400, 400]);
   // The two-column page is twice as wide, so each column is as wide as the
   // one-column page's.
   const separator = (role: string, id: number) =>
@@ -62,7 +67,7 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote = 
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       <w:pgSz w:w="${columns > 1 ? 7200 : 4000}" w:h="2800"/>
-      <w:pgMar w:top="${narrow ? 1520 : 400}" w:right="400" w:bottom="${narrow ? 1200 : 400}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+      <w:pgMar w:top="${top}" w:right="400" w:bottom="${bottom}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
       ${columns > 1 ? `<w:cols w:num="${columns}" w:space="0"/>` : ''}
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
@@ -156,6 +161,26 @@ describe('before mode 15: a row whose first unit no band holds is placed whole',
     const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="2020" w:hRule="exact"/>');
     const pages = layout(`${table(header + row(tallLine + para('S')))}${para('AFTER')}`);
     expect(textsOf(pages)).toEqual(['H', 'T', 'S,AFTER']);
+  });
+
+  // A 95pt exact header row on a band of y39..139 (page 140pt), above a
+  // one-line row whose cell has an 8pt top border: the line would start at
+  // y142, past the page edge. The controls had no rules (rowWithoutRules),
+  // and no row is placed whole where none of its content is on the page:
+  // the row takes the earlier path, which leaves the header row out.
+  it('keeps the earlier path for a row whose content would start past the page edge', () => {
+    const border = '<w:tcBorders><w:top w:val="single" w:sz="64" w:space="0" w:color="000000"/></w:tcBorders>';
+    const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="1900" w:hRule="exact"/>');
+    const pages = layout(`${table(header + row(para('R1'), '', border))}${para('AFTER')}`, { margins: [780, 20] });
+    expect(textsOf(pages)).toEqual(['H', 'R1,AFTER']);
+  });
+
+  // Without rules: a 100pt exact header row fills a band that ends at the
+  // page edge (y40..140), so the row below it would start on no page.
+  it('keeps the earlier path for a row that would start at the page edge', () => {
+    const header = row(para('H'), '<w:tblHeader/><w:trHeight w:val="2000" w:hRule="exact"/>');
+    const pages = layout(`${table(header + row(para('R1')))}${para('AFTER')}`, { margins: [800, 0] });
+    expect(textsOf(pages)).toEqual(['H', 'R1,AFTER']);
   });
 
   // A 60pt repeated header row above one-line rows whose cells have a 91pt
