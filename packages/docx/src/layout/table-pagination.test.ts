@@ -2507,3 +2507,40 @@ it('records the first page of each header row in an empty body band with bounded
   const large = cursorSizes(128);
   expect(Math.max(...large)).toBe(Math.max(...small));
 });
+
+describe('word-over-band-cell-unit whole-row remainder', () => {
+  // A continued row below a 60pt repeated header row (r6 control 024): its
+  // next line (150pt) no band holds, so the rest of the row is placed whole.
+  // The rest is built from the cursor once, not measured line by line:
+  // measured block visits grow linearly with the lines left.
+  it('places the rest of a continued row whole in work linear in its lines', () => {
+    const visitsFor = (count: number) => {
+      const header = { ...row(0, 60, { repeatedHeader: true, heightRule: 'exact' }) };
+      const body = cellsRow(1, [[
+        paragraph('a', [10]), paragraph('b', [150]),
+        ...Array.from({ length: count }, (_, index) => paragraph(`c${index}`, [10])),
+      ]]);
+      const source = acquisition([header, body]);
+      let visits = 0;
+      const original = tableModule.measureTableCellBlockFlowHeightPt;
+      const spy = vi.spyOn(tableModule, 'measureTableCellBlockFlowHeightPt').mockImplementation((blocks, limit) => {
+        visits += blocks.length;
+        return original(blocks, limit);
+      });
+      const cursor = Object.freeze({
+        rowIndex: 1, rowFragmentIndex: 1,
+        cells: Object.freeze([Object.freeze({ blockIndex: 1, paragraphLineStart: 0, nestedCursor: null, nestedFragmentIndex: 0 })]),
+      });
+      const result = take(source, 100, cursor as never, {
+        overBandCellUnit: 'whole-row', overBandCantSplitRow: 'whole', repeatedHeaderRowAdmission: 'header-rows',
+      });
+      spy.mockRestore();
+      expect(result.nextCursor).toBeNull();
+      expect(result.fragment?.rows.map((placed) => placed.repeatedHeader === true)).toEqual([true, false]);
+      expect(result.fragment?.clipBounds).toBeUndefined();
+      return visits;
+    };
+    const [at128, at512] = [128, 512].map(visitsFor) as [number, number];
+    expect(at512).toBeLessThan(5 * at128);
+  });
+});

@@ -172,25 +172,20 @@ describe('inputs that keep the band-end clip', () => {
   });
 });
 
-describe('a line taller than the band among lines the band holds', () => {
-  const tall = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
-  // A 150pt line, then 10pt lines (r6 controls 025 and 026, below a header
-  // row). Mode 15: the tall line is painted alone past the band, the lines
-  // follow on the next page. Without compatibilityMode the row is placed
-  // whole, the lines after the tall one past the page on no page.
-  it('mode 15: the tall line alone, unclipped, then the lines', () => {
-    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`, { mode: 15 });
-    expect(textsOf(pages)).toEqual(['T', 'L01,L02,L03,L04,L05,R2,AFTER']);
-    expect(extentsOf(pages)).toEqual([[100, 150, false], [60, 60, false]]);
-  });
-  it('no compatibilityMode: the row whole, then the next row', () => {
-    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`);
-    expect(textsOf(pages)).toEqual(['T,L01,L02,L03,L04,L05', 'R2,AFTER']);
-    expect(extentsOf(pages)[0]).toEqual([100, 200, false]);
-  });
-});
-
 describe('unmeasured shapes keep the earlier path', () => {
+  const tall = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
+  // The mixed-height controls all have repeated header rows. Without them a
+  // 150pt line followed by 10pt lines the band holds keeps the band-end clip
+  // of the tall line and the continuation of the others, in both modes.
+  it.each([[undefined], [15 as const]])('a row of a line taller than the band and lines it holds (mode %s)', (mode) => {
+    const pages = layout(`${table(row(tall + lines('L', 5)) + row(para('R2')))}${para('AFTER')}`, { mode });
+    expect(textsOf(pages)).toEqual(['T', 'L01,L02,L03,L04,L05,R2,AFTER']);
+    expect(extentsOf(pages)).toEqual([[100, 100, true], [60, 60, false]]);
+  });
+  it('a row of a 150pt line and two 10pt lines, no compatibilityMode: the short lines on page 2', () => {
+    const pages = layout(`${table(row(tall + lines('L', 2)))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['T', 'L01,L02,AFTER']);
+  });
 
   // A page of two columns is not measured: a nested exact row painted past
   // the band does not end its outer cell there, and the next outer row
@@ -331,6 +326,13 @@ describe('authored modes and page breaks', () => {
   ] as const)('a one-line row in a 4pt band, then %s (mode %s): TEXT on page %i', (kind, mode, page) => {
     const pages = layout(`${table(row(para('R1')))}${text(kind)}`, { mode, narrow: true });
     expect(pageOfText(pages)).toBe(page);
+  });
+  // Unmeasured (a paragraph between the table and the w:br paragraph): the
+  // nextPage section rule does not apply, and the row's hidden rest keeps
+  // its one continuation page, the empty paragraph at its top.
+  it('an empty paragraph between a whole row and the w:br paragraph (no compatibilityMode)', () => {
+    const pages = layout(`${table(row(para('R1')))}<w:p/>${brk.br}${para('TEXT')}`, { narrow: true });
+    expect(pageOfText(pages)).toBe(3);
   });
   it.each([
     ['br', 15, 5], ['pbb', 15, 4], ['sect', 15, 5],

@@ -205,8 +205,8 @@ export interface AcquiredTableBlock {
   readonly blockExtentPt: number;
   /** Retained table height beyond an Office-clipped page band. */
   readonly unpaintedOverflowPt?: number;
-  /** TableFragmentLayout.overflowBeforePageBreakOnly. */
-  readonly overflowBeforePageBreakOnly?: true;
+  /** TableFragmentLayout.overflowYieldsToSectionMark. */
+  readonly overflowYieldsToSectionMark?: true;
   /** The fragment is a whole row placed past a story-narrowed band: the
    * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
   readonly endsPhysicalPage?: true;

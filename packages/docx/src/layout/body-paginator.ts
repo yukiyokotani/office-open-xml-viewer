@@ -5357,14 +5357,15 @@ function* paginateBodyPassSteps(
         // than a fixed extra-page allowance.
         let hiddenOverflowPt = acquired.unpaintedOverflowPt ?? 0;
         // WORD_OVER_BAND_CELL_UNIT `whole-row` (r6 controls, before mode 15):
-        // where the table ends with the hidden rest of a row placed whole,
-        // that rest counts its page before a following w:br page break only.
-        // A nextPage section mark there stays on this page
-        // (word-section-mark-blank-page-suppression), and any other content
-        // starts the next page as the full band sends it. A table that
-        // continues takes its next page as before.
-        if (acquired.overflowBeforePageBreakOnly === true && cursor === undefined
-          && !nextEntryIsPageBreak(input.sequence, entryIndex + 1)) {
+        // where the table ends with the hidden rest of a row placed whole and
+        // the paragraph right after it ends a nextPage section, that rest
+        // counts no page: the section mark stays on this page
+        // (word-section-mark-blank-page-suppression) and the next section
+        // starts the next page. Measured only with the section paragraph
+        // right after the table; anything else keeps the one continuation
+        // page (a w:br paragraph right after it was measured so).
+        if (acquired.overflowYieldsToSectionMark === true && cursor === undefined
+          && sectionEndsRightAfter(input.sequence, entryIndex + 1)) {
           hiddenOverflowPt = 0;
         }
         rowEndsPhysicalPage = acquired.endsPhysicalPage === true;
@@ -7935,16 +7936,14 @@ function frameDeferralKey(runKey: string, pageIndex: number, flowDomainId: strin
   return `frame-deferral|${runKey}|${pageIndex}|${flowDomainId}`;
 }
 
-/** Whether the first entry from `entryIndex` that is not a consumed hidden
- * source is an authored w:br page break (WORD_OVER_BAND_CELL_UNIT
+/** Whether the entry at `entryIndex` is a paragraph that ends a section and
+ * the next section starts a new page (WORD_OVER_BAND_CELL_UNIT
  * `whole-row`). */
-function nextEntryIsPageBreak(sequence: BodyLayoutInput['sequence'], entryIndex: number): boolean {
-  for (let index = entryIndex; index < sequence.length; index += 1) {
-    const entry = sequence[index]!;
-    if (entry.kind === 'consume-source') continue;
-    return entry.kind === 'authored-break' && entry.break === 'page';
-  }
-  return false;
+function sectionEndsRightAfter(sequence: BodyLayoutInput['sequence'], entryIndex: number): boolean {
+  const paragraph = sequence[entryIndex];
+  const boundary = sequence[entryIndex + 1];
+  return paragraph?.kind === 'body-block' && paragraph.block.kind === 'paragraph'
+    && boundary?.kind === 'begin-section' && boundary.section.startType === 'nextPage';
 }
 
 /** Lowest page index holding a frame a carry would move text on. */

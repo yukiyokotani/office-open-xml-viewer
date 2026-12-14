@@ -103,12 +103,11 @@ export interface TableFragmentLayout extends TableLayout {
    * clipped from paint. It still occupies physical pages before a following
    * authored page break; see WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY. */
   readonly unpaintedOverflowPt?: number;
-  /** {@link unpaintedOverflowPt} counts its page only where the table ends
-   * here and an authored page break (w:br type="page") follows it: the rest
-   * of a row placed whole before mode 15 (WORD_OVER_BAND_CELL_UNIT
-   * `whole-row`). Anything else that follows starts the next page, and a
-   * nextPage section mark stays on this one. */
-  readonly overflowBeforePageBreakOnly?: true;
+  /** {@link unpaintedOverflowPt} counts no page where the table ends here
+   * and the paragraph right after it ends a nextPage section: the rest of a
+   * row placed whole before mode 15 (WORD_OVER_BAND_CELL_UNIT `whole-row`),
+   * whose section mark stays on this page. */
+  readonly overflowYieldsToSectionMark?: true;
   readonly rows: readonly TableRowFragmentLayout[];
   readonly floatingTables: readonly FloatingTablePlacementLayout[];
   readonly resolvedFloatingTables: readonly ResolvedFloatingTablePlacementLayout[];
@@ -546,9 +545,9 @@ interface SelectedRow {
   readonly cellUnitPastBand?: true;
   /** What is left of a row placed whole at a band no fresh page enlarges
    * (WORD_OVER_BAND_CELL_UNIT `whole-row`): painted unclipped past the band,
-   * the fragment charges that band, and its hidden part counts a
-   * continuation page before an authored page break only
-   * (TableFragmentLayout.overflowBeforePageBreakOnly). */
+   * the fragment charges that band, and its hidden part counts no
+   * continuation page before a nextPage section mark right after the table
+   * (TableFragmentLayout.overflowYieldsToSectionMark). */
   readonly cellUnitWholeRow?: true;
   /** The row's own box (cell margins, spacing, rules) exceeds a band no fresh
    * page enlarges ({@link partialRow}). Every fragment of the row repeats
@@ -2484,30 +2483,38 @@ function cellUnitRowContext(
   context: TableFragmentContext,
 ): TableFragmentContext {
   if (context.overBandCellUnit === undefined) return context;
-  return cellUnitRowEligible(source, row, context.freshPageHeightPt) ? context : withoutCellUnit(context);
+  // Only an outermost table repeats header rows (repeatedHeaderRowAdmission
+  // is never inherited by a nested one).
+  const belowHeaderRows = context.repeatedHeaderRowAdmission !== undefined
+    && source.input.rows[0]?.repeatedHeader === true && !row.repeatedHeader;
+  return cellUnitRowEligible(source, row, context.freshPageHeightPt, belowHeaderRows)
+    ? context : withoutCellUnit(context);
 }
 
-const cellUnitRowEligibility = new WeakMap<TableRowLayoutInput, Map<number, boolean>>();
+const cellUnitRowEligibility = new WeakMap<TableRowLayoutInput, Map<string, boolean>>();
 
 /** Whether a row takes WORD_OVER_BAND_CELL_UNIT: a property of the whole row,
  * the same for its first fragment and every continuation; the cursor and the
  * current band never enter. Measured for rows of one cell, no cell spacing,
- * no vertical merge and top alignment, whose cell either holds paragraphs
- * only, each unit a line with an advance (any mix of line heights: the r6
- * controls, with and without repeated header rows; a paragraph without
- * lines, a frame or rotated text is not one), or has every unit, from its first, taller than the content
- * band a fresh page gives the row alone (`freshPageHeightPt` less the row's
- * own cell margins and rules, without repeated header rows), which is how a
- * cell holding a nested table was measured. A nested table among units a
- * fresh band holds is unmeasured and keeps the earlier path. Whether the
- * rule acts is decided where a unit is blocked (partialRow). */
+ * no vertical merge and top alignment, whose cell either has every unit,
+ * from its first, taller than the content band a fresh page gives the row
+ * alone (`freshPageHeightPt` less the row's own cell margins and rules,
+ * without repeated header rows), or, below repeated header rows
+ * (`belowHeaderRows`), is laid out as the r6 controls are
+ * (cellOfMeasuredLines: lines of any mix of heights). Anything else (mixed
+ * heights without header rows, cell margins, paragraph spacing, a nested
+ * table among units a fresh band holds) is unmeasured and keeps the earlier
+ * path. Whether the rule acts is decided where a unit is blocked
+ * (partialRow). */
 function cellUnitRowEligible(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
   freshPageHeightPt: number,
+  belowHeaderRows: boolean,
 ): boolean {
+  const key = `${freshPageHeightPt}|${belowHeaderRows}`;
   let byBand = cellUnitRowEligibility.get(row);
-  const cached = byBand?.get(freshPageHeightPt);
+  const cached = byBand?.get(key);
   if (cached !== undefined) return cached;
   let eligible = row.cells.length === 1 && row.cellSpacingPt <= 0
     && row.cells.every((cell) => cell.verticalMerge === 'none' && cell.vAlign === 'top');
@@ -2520,21 +2527,53 @@ function cellUnitRowEligible(
     eligible = row.cells.every((cell) => {
       const minimumPt = cellUnitMinimumPt(source, cell);
       return minimumPt > fullFreshContentBandPt + EPSILON_PT
-        || (cellHoldsParagraphsOnly(cell) && minimumPt > EPSILON_PT);
+        || (belowHeaderRows && cellOfMeasuredLines(cell));
     });
   }
   if (!byBand) {
     byBand = new Map();
     cellUnitRowEligibility.set(row, byBand);
   }
-  byBand.set(freshPageHeightPt, eligible);
+  byBand.set(key, eligible);
   return eligible;
 }
 
-/** A cell whose flow is paragraphs only, none rotated (the r6 controls of
- * WORD_OVER_BAND_CELL_UNIT). */
-function cellHoldsParagraphsOnly(cell: TableCellLayoutInput): boolean {
-  return !cell.verticalText && cell.blocks.every((block) => block.layout.kind === 'paragraph');
+/** A cell laid out as the r6 controls of WORD_OVER_BAND_CELL_UNIT below
+ * repeated header rows are: no top or bottom cell margin, not rotated, and
+ * paragraphs only, each with lines and no space before or after, none of
+ * them a block that owns no cell flow (a hidden paragraph). */
+function cellOfMeasuredLines(cell: TableCellLayoutInput): boolean {
+  return !cell.verticalText && cell.margins.topPt === 0 && cell.margins.bottomPt === 0
+    && cell.blocks.length > 0
+    && cell.blocks.every((block) => block.layout.kind === 'paragraph' && block.ownsNoCellFlow !== true
+      && block.layout.lines.length > 0
+      && block.layout.spacing.beforePt === 0 && block.layout.spacing.afterPt === 0);
+}
+
+/** The rest of a cell of paragraphs from `cursor`, whole (the whole-row
+ * remainder of WORD_OVER_BAND_CELL_UNIT): each paragraph sliced once from
+ * its first unselected line to its end, in time linear in the rest. */
+function paragraphCellRemainder(
+  cell: TableCellLayoutInput,
+  cursor: TableCellFragmentCursor,
+  context: TableFragmentContext,
+): SelectedCell {
+  const blocks: TableCellBlockInput[] = [];
+  const range: BlockContinuationRange[] = [];
+  for (let blockIndex = cursor.blockIndex; blockIndex < cell.blocks.length; blockIndex += 1) {
+    const sourceBlock = cell.blocks[blockIndex]!;
+    const paragraph = sourceBlock.layout as ParagraphLayout;
+    const lineStart = blockIndex === cursor.blockIndex ? cursor.paragraphLineStart : 0;
+    blocks.push({ ...sourceBlock, layout: paragraphSlice(paragraph, lineStart, paragraph.lines.length, context) });
+    range.push({ kind: 'paragraph', blockIndex: sourceBlock.sourceBlockIndex, lineStart, lineEnd: paragraph.lines.length });
+  }
+  return {
+    input: { ...cell, blocks },
+    range,
+    next: Object.freeze({ blockIndex: cell.blocks.length, paragraphLineStart: 0, nestedCursor: null, nestedFragmentIndex: 0 }),
+    complete: true,
+    wholeSource: false,
+  };
 }
 
 const contextsWithoutCellUnit = new WeakMap<TableFragmentContext, TableFragmentContext>();
@@ -2632,11 +2671,10 @@ function partialRow(
   // cell-ending break after a nested unit painted past the band
   // (selectCell), and the policy the tables nested in its cells inherit.
   // The decision is the whole row's (cellUnitRowEligible): one cell, no
-  // cell spacing, no vertical merge, top alignment, and a cell of paragraph
-  // lines or one every unit of which is taller than the content band a
-  // fresh page gives the row alone. Any other row (a nested table among
-  // units a fresh band holds) takes the earlier path, and so does
-  // everything nested in it. Where the rule acts is decided below, where a
+  // cell spacing, no vertical merge, top alignment, and a cell every unit of
+  // which is taller than the content band a fresh page gives the row alone,
+  // or, below repeated header rows, a cell laid out as the controls are. Any
+  // other row takes the earlier path, and so does everything nested in it. Where the rule acts is decided below, where a
   // unit is blocked on a band no fresh page enlarges.
   const rowContext = cellUnitRowContext(source, row, context);
   const cellUnitRow = rowContext.overBandCellUnit !== undefined;
@@ -2715,17 +2753,19 @@ function partialRow(
     ));
   // Before mode 15, what is left of the row is placed here whole, unclipped
   // and once: its lines past the page edge on no page, and whatever follows
-  // (the next row, a paragraph, a section mark) on the next page, with no
-  // continuation page counted for the hidden part (cellUnitWholeRow). A row
-  // that starts here is placed whole, the selection a cantSplit row no band
-  // holds has; a row continued from an earlier page places the rest of its
+  // on the next page, its hidden part counting one continuation page except
+  // before a nextPage section mark right after the table (cellUnitWholeRow).
+  // A row that starts here is placed whole, the selection a cantSplit row no
+  // band holds has; a row continued from an earlier page below repeated
+  // header rows, laid out as the controls are, places the rest of its
   // paragraphs (r6 control with a 60pt header row: the 10pt line below the
   // header on the first page, the 150pt and 10pt lines together below the
-  // repeated header on the next). A continued row with a nested table left
-  // is unmeasured and clipped.
+  // repeated header on the next). Any other continued row is unmeasured and
+  // clipped.
   const wholeRemainder = unitRule && context.overBandCellUnit === 'whole-row'
     && context.overBandCantSplitRow === 'whole'
-    && (canBeWhole || row.cells.every(cellHoldsParagraphsOnly));
+    && (canBeWhole || (context.repeatedHeaderRowAdmission !== undefined
+      && source.input.rows[0]?.repeatedHeader === true && row.cells.every(cellOfMeasuredLines)));
   if (wholeRemainder && canBeWhole) {
     return {
       selected: {
@@ -2737,18 +2777,7 @@ function partialRow(
     };
   }
   if (wholeRemainder) {
-    selectedCells = row.cells.map((cell, index) => selectCell(
-      source,
-      cell,
-      cellCursors[index]!,
-      Number.POSITIVE_INFINITY,
-      Number.POSITIVE_INFINITY,
-      false,
-      rowContext,
-      nestedTakes,
-      undefined,
-      canBeWhole,
-    ));
+    selectedCells = row.cells.map((cell, index) => paragraphCellRemainder(cell, cellCursors[index]!, rowContext));
   }
   // In mode 15 the unit is painted unclipped past the band, which it charges
   // alone, and the row continues on the next page.
@@ -3135,10 +3164,10 @@ function materializeFragment(
       // far the row runs past the band (word-over-page-cant-split-clip).
       unpaintedOverflowPt: Math.max(0, Math.min(laidOut.advancePt - pastBandHeightPt, context.freshPageHeightPt)),
       // What is left of a row placed whole before mode 15
-      // (SelectedRow.cellUnitWholeRow, word-over-band-cell-unit) counts that
-      // page before a page break only.
+      // (SelectedRow.cellUnitWholeRow, word-over-band-cell-unit) counts none
+      // before a nextPage section mark right after the table.
       ...(selected.some((row) => row.cellUnitWholeRow === true)
-        ? { overflowBeforePageBreakOnly: true as const } : {}),
+        ? { overflowYieldsToSectionMark: true as const } : {}),
     } : {}),
     ...(exactClipBounds ? {
       inkBounds: exactClipBounds,
