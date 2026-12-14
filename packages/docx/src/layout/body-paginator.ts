@@ -7936,13 +7936,15 @@ function frameDeferralKey(runKey: string, pageIndex: number, flowDomainId: strin
   return `frame-deferral|${runKey}|${pageIndex}|${flowDomainId}`;
 }
 
-/** Whether the entry at `entryIndex` is a paragraph that ends a section and
- * the next section starts a new page (WORD_OVER_BAND_CELL_UNIT
- * `whole-row`). */
+/** Whether the entry at `entryIndex` is an empty paragraph (no run but empty
+ * text, no pageBreakBefore) that ends a section, and the next section starts
+ * a new page (WORD_OVER_BAND_CELL_UNIT `whole-row`): the measured shape. A
+ * section paragraph that also holds a w:br, or anything else, is unmeasured. */
 function sectionEndsRightAfter(sequence: BodyLayoutInput['sequence'], entryIndex: number): boolean {
   const paragraph = sequence[entryIndex];
   const boundary = sequence[entryIndex + 1];
   return paragraph?.kind === 'body-block' && paragraph.block.kind === 'paragraph'
+    && paragraph.block.inkless === true && !paragraph.block.pageBreakBefore
     && boundary?.kind === 'begin-section' && boundary.section.startType === 'nextPage';
 }
 

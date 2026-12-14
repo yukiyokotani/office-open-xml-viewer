@@ -390,6 +390,22 @@ describe('authored modes and page breaks', () => {
     const pages = layout(`${table(row(para('R1')))}${text(kind)}`, { mode, narrow: true });
     expect(pageOfText(pages)).toBe(page);
   });
+  // Unmeasured: a section paragraph that is not empty. The section rule is
+  // for the measured empty paragraph only; one with text keeps the row's
+  // continuation page, the text at its top.
+  it('a whole row, then a paragraph with text that ends a nextPage section (no compatibilityMode)', () => {
+    const withText = brk.sect.replace('</w:pPr></w:p>', '</w:pPr><w:r><w:t>S</w:t></w:r></w:p>');
+    const pages = layout(`${table(row(para('R1')))}${withText}${para('TEXT')}`, { narrow: true });
+    expect(textsOf(pages)).toEqual(['R1', 'S', 'TEXT']);
+  });
+  // A paragraph holding both a w:br and the section end takes the w:br
+  // result (TEXT on page 3, r6): the section mark after the break adds no
+  // page, on main as here, and the section rule above does not apply.
+  it('a whole row, then a paragraph with both a w:br and the section end (no compatibilityMode)', () => {
+    const both = brk.sect.replace('</w:pPr></w:p>', '</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>');
+    const pages = layout(`${table(row(para('R1')))}${both}${para('TEXT')}`, { narrow: true });
+    expect(pageOfText(pages)).toBe(pageOfText(layout(`${table(row(para('R1')))}${brk.br}${para('TEXT')}`, { narrow: true })));
+  });
   // Unmeasured (a paragraph between the table and the w:br paragraph): the
   // nextPage section rule does not apply, and the row's hidden rest keeps
   // its one continuation page, the empty paragraph at its top.
