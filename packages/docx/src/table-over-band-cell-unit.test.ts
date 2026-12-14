@@ -3,7 +3,7 @@ import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
-import { minimumRemainingUnitPt } from './layout/table-pagination.js';
+import { cellUnitMinimumPt } from './layout/table-pagination.js';
 import type { TableLayout } from './layout/types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
@@ -131,17 +131,15 @@ describe('before mode 15: a row whose first unit no band holds is placed whole',
     expect(extentsOf(pages)).toEqual([[4, 30, false], [4, 10, false]]);
   });
 
-  it('repeats a header row as tall as the band above one whole row a page', () => {
-    // A 100pt auto header row, then rows of 2, 4 and 1 lines: each row is
-    // placed below the repeated header row, past the band (a row of four
-    // lines runs past the page edge), and the paragraph follows on page 5.
-    // Mode 15 leaves the header row out instead.
+  // A 100pt auto header row above rows of 2, 4 and 1 lines: a fresh
+  // page's band holds those lines, so the rows do not take the rule (the
+  // decision is the whole row's, against a full fresh band) and keep the
+  // earlier path, whatever the band below the header row leaves.
+  it('keeps the earlier path below a header row as tall as the band', () => {
     const body = `${table(row(lines('H', 10), HEADER) + row(lines('A', 2)) + row(lines('B', 4)) + row(para('C')))}${para('AFTER')}`;
-    const header = lines('H', 10).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join(',');
     const pages = layout(body);
-    expect(textsOf(pages)).toEqual([header, `${header},A01,A02`, `${header},B01,B02,B03,B04`, `${header},C`, 'AFTER']);
-    expect(extentsOf(pages).slice(1)).toEqual([[100, 120, false], [100, 140, false], [100, 110, false]]);
-    expect(textsOf(layout(body, { mode: 15 }))[1]).toBe('A01,A02,B01,B02,B03,B04,C,AFTER');
+    const header = lines('H', 10).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join(',');
+    expect(textsOf(pages)).toEqual([header, 'A01,A02,B01,B02,B03,B04,C,AFTER']);
   });
 });
 
@@ -227,9 +225,9 @@ describe('the row decision governs everything nested in it', () => {
   });
 });
 
-describe('remaining unit bounds', () => {
-  // Each continuation asks for the bound from its cursor: one scan of the
-  // cell in all, not one per fragment.
+describe('unit bounds', () => {
+  // The row decision reads one bound per cell: the cell is scanned once
+  // however many fragments ask.
   it('reads each line once however many fragments ask', () => {
     let reads = 0;
     const count = 128;
@@ -237,14 +235,32 @@ describe('remaining unit bounds', () => {
     const cell = {
       verticalMerge: 'none', vAlign: 'top',
       blocks: [{ sourceBlockIndex: 0, layout: { kind: 'paragraph', lines: lineList } }],
-    } as unknown as Parameters<typeof minimumRemainingUnitPt>[1];
-    const source = { nestedById: {} } as unknown as Parameters<typeof minimumRemainingUnitPt>[0];
-    for (let line = 0; line < count; line += 1) {
-      expect(minimumRemainingUnitPt(source, cell, {
-        blockIndex: 0, paragraphLineStart: line, nestedCursor: null, nestedFragmentIndex: 0,
-      })).toBe(10);
-    }
+    } as unknown as Parameters<typeof cellUnitMinimumPt>[1];
+    const source = { nestedById: {} } as unknown as Parameters<typeof cellUnitMinimumPt>[0];
+    for (let fragment = 0; fragment < count; fragment += 1) expect(cellUnitMinimumPt(source, cell)).toBe(10);
     expect(reads).toBe(count);
+  });
+});
+
+describe('the decision is the whole row\'s, against a full fresh band', () => {
+  const sized = (text: string, linePt: number) => para(text).replace('<w:p>', `<w:p><w:pPr><w:spacing w:line="${linePt * 20}" w:lineRule="exact"/></w:pPr>`);
+  // Lines of 10, 150 and 10pt below a 95pt repeated header row: the 10pt
+  // lines fit a fresh page's band, so the row does not take the rule,
+  // although only 5pt is left below the header row; its last line is kept
+  // on a page of its own, as before.
+  it('a row of ordinary lines and a tall one below a 95pt header row (no compatibilityMode)', () => {
+    const header = row(para('H'), `<w:tblHeader/><w:trHeight w:val="1900" w:hRule="exact"/>`);
+    const pages = layout(`${table(header + row(sized('A', 10) + sized('B', 150) + sized('C', 10)))}${para('AFTER')}`);
+    expect(textsOf(pages)).toEqual(['H', 'H,A', 'H,B', '', 'H,C', 'AFTER']);
+  });
+
+  // Lines of 10, 150 and 150pt: the first fits the band, so the row does not
+  // take the rule, and the tall lines are clipped at the band end after it.
+  it('a row whose first line fits and whose later lines do not (mode 15)', () => {
+    const pages = layout(`${table(row(sized('A', 10) + sized('B', 150) + sized('C', 150)))}${para('AFTER')}`, { mode: 15 });
+    const tall = tablesOf(pages).filter((placed) => /"text":"[BC]"/.test(JSON.stringify(placed)));
+    expect(tall.length).toBeGreaterThan(0);
+    expect(tall.every((placed) => placed.clipBounds !== undefined)).toBe(true);
   });
 });
 

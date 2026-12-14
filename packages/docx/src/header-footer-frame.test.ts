@@ -1460,27 +1460,22 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pageTexts(narrowPages({ ...noStories, section, body }, settings))).toEqual(expected);
   });
 
-  // A 100pt exact header row fills the 100pt band that every page offers.
-  // In mode 15 the next unit does not fit below it, so it is left out of
-  // those fragments (word-repeated-header-row-admission). Before mode 15 it
-  // is repeated on every page, and each row is placed whole below it, past
-  // the band (word-over-band-cell-unit; Windows Word control of a 100pt
-  // header row on a 100pt band: one row a page below the header row).
-  it('repeats a header row that fills a band no fresh page enlarges before mode 15 only', () => {
+  // A 100pt exact header row fills the 100pt band that every page offers:
+  // repeated, it would leave the source row recovered below it past the
+  // band end, consumed without being painted. It is left out of those
+  // fragments, as at a story-narrowed page start. (word-over-band-cell-unit
+  // does not apply: a fresh page's band holds the rows' lines.)
+  it('leaves out a repeated header row that fills a band no fresh page enlarges', () => {
     const header = { ...row('hd', false, true), rowHeight: 100, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...sourceRows(15)]), paragraph('p')] }, settings);
-      expect(pageTexts(pages)).toEqual(settings
-        ? ['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]
-        : ['hd', ...Array.from({ length: 15 }, (_, index) => `hd,r${index}`), 'p']);
+      expect(pageTexts(pages)).toEqual(['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
     }
   });
 
   // The same with a 95pt exact header row and a 6pt top cell margin: the
   // source row starts inside the band (115pt), its content past the band end
-  // (121pt). In mode 15 its line is painted on page 2, inside the clip,
-  // without the header row; before mode 15 the header row is repeated and
-  // each row painted whole below it, past the band (word-over-band-cell-unit).
+  // (121pt). Its line is painted on page 2, inside the clip.
   it('leaves out a repeated header row whose source content would start past the band end', () => {
     const header = { ...row('hd', false, true), rowHeight: 95, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
@@ -1489,9 +1484,7 @@ describe('headers and footers taller than the body area before compatibility mod
       const texts = paintedTexts(pages);
       expect(texts).toEqual(pageTexts(pages));
       expect(texts[0]).toBe('hd');
-      expect(texts.slice(1).join(',')).toBe(settings
-        ? `${rowsFrom(0, 14)},p`
-        : `${Array.from({ length: 15 }, (_, index) => `hd,r${index}`).join(',')},p`);
+      expect(texts.slice(1).join(',')).toBe(`${rowsFrom(0, 14)},p`);
       for (const page of pages.slice(1)) {
         const placed = page.layers.body[0]!;
         if (placed.kind !== 'table' || placed.clipBounds === undefined) continue;
@@ -1526,20 +1519,15 @@ describe('headers and footers taller than the body area before compatibility mod
     ['a nested exact row taller than the band', 100, () => [{
       ...row(''), cells: [{ ...cell(''), content: [tableOf([{ ...row('x'), rowHeight: 110, rowHeightRule: 'exact' }, row('y')]), paragraph('')] }],
     }, ...sourceRows(3).slice(1)], 'x'],
-  ] as const)('leaves out a repeated header row above %s past the band end', (name, headerPt, rows, firstShown) => {
+  ] as const)('leaves out a repeated header row above %s past the band end', (_name, headerPt, rows, firstShown) => {
     const header = { ...row('hd', false, true), rowHeight: headerPt, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...rows()]), paragraph('p')] }, settings);
       const texts = paintedTexts(pages);
       expect(texts).toEqual(pageTexts(pages));
       expect(texts[0]).toBe('hd');
-      // Before mode 15 a header row the band holds is repeated above a row
-      // of the outermost table placed whole past the band
-      // (word-over-band-cell-unit); a row of two cells and the nested rows
-      // keep the earlier path.
-      const repeated = settings === undefined && headerPt === 95 && name !== 'a second cell with a top margin';
-      expect(texts[1]!.startsWith(repeated ? `hd,${firstShown}` : firstShown)).toBe(true);
-      if (!repeated) expect(texts.join(',')).not.toMatch(/hd,.*hd/);
+      expect(texts[1]!.startsWith(firstShown)).toBe(true);
+      expect(texts.join(',')).not.toMatch(/hd,.*hd/);
     }
   });
 
