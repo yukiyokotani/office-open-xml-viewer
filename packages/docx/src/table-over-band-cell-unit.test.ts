@@ -3,6 +3,7 @@ import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { minimumRemainingUnitPt } from './layout/table-pagination.js';
 import type { TableLayout } from './layout/types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
@@ -195,5 +196,54 @@ describe('unmeasured shapes keep the earlier path', () => {
     const pages = layout(body, { mode: 15, columns: 2 });
     expect(textsOf(pages)).toEqual([`${Array.from({ length: 12 }, (_, i) => `N${String(i + 1).padStart(2, '0')}`).join(',')},R2`, 'AFTER']);
     expect(tablesOf(pages).map((placed) => [placed.flowBounds.xPt, placed.flowBounds.heightPt])).toEqual([[20, 100], [180, 95]]);
+  });
+});
+
+describe('the row decision governs everything nested in it', () => {
+  const tall = '<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
+  // A nested exact row in the first of two outer cells: the outer row does
+  // not take the rule (several cells), so the nested row does not end its
+  // cell, and the 95pt outer row follows on page 2 as before.
+  it('a nested exact row in the first of two cells (mode 15)', () => {
+    const top = '<w:tcMar><w:top w:w="200" w:type="dxa"/></w:tcMar>';
+    const half = (content: string) => `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/>${top}</w:tcPr>${content}</w:tc>`;
+    const nested = `<w:tbl><w:tblPr><w:tblW w:w="1500" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid>`
+      + `<w:tr><w:trPr><w:trHeight w:val="2400" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>${lines('N', 12)}</w:tc></w:tr></w:tbl>`;
+    const body = `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>`
+      + '<w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="1600"/></w:tblGrid>'
+      + `<w:tr>${half(`${nested}<w:p/>`)}${half(para('B1'))}</w:tr>`
+      + `${row(para('R2'), '<w:trHeight w:val="1900" w:hRule="exact"/>')}</w:tbl>${para('AFTER')}`;
+    const texts = textsOf(layout(body, { mode: 15 }));
+    expect(texts[1]).toMatch(/^R2/);
+  });
+
+  // A nested row of one 150pt line, then a 10pt paragraph in the same outer
+  // cell, which a fresh band holds: the outer row does not take the rule, so
+  // neither does the nested table, whose line is clipped at the band end.
+  it('a nested line taller than the band before a paragraph the band holds (mode 15)', () => {
+    const pages = layout(`${table(row(`${table(row(tall))}${para('P')}`) + row(para('R2')))}${para('AFTER')}`, { mode: 15 });
+    const nested = tablesOf(pages)[0]!.rows[0]!.cells[0]!.blocks.find((block) => block.layout.kind === 'table')!.layout as TableLayout;
+    expect(tablesOf(pages)[0]!.clipBounds !== undefined || nested.clipBounds !== undefined).toBe(true);
+  });
+});
+
+describe('remaining unit bounds', () => {
+  // Each continuation asks for the bound from its cursor: one scan of the
+  // cell in all, not one per fragment.
+  it('reads each line once however many fragments ask', () => {
+    let reads = 0;
+    const count = 128;
+    const lineList = Array.from({ length: count }, () => ({ get advancePt() { reads += 1; return 10; } }));
+    const cell = {
+      verticalMerge: 'none', vAlign: 'top',
+      blocks: [{ sourceBlockIndex: 0, layout: { kind: 'paragraph', lines: lineList } }],
+    } as unknown as Parameters<typeof minimumRemainingUnitPt>[1];
+    const source = { nestedById: {} } as unknown as Parameters<typeof minimumRemainingUnitPt>[0];
+    for (let line = 0; line < count; line += 1) {
+      expect(minimumRemainingUnitPt(source, cell, {
+        blockIndex: 0, paragraphLineStart: line, nestedCursor: null, nestedFragmentIndex: 0,
+      })).toBe(10);
+    }
+    expect(reads).toBe(count);
   });
 });

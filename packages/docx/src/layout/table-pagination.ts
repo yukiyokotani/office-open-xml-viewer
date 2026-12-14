@@ -1703,6 +1703,12 @@ function remainingRowAtCursor(
   context: TableFragmentContext,
   requiredAnchorByCell: ReadonlyMap<string, number>,
 ): TableRowLayoutInput {
+  // The nested tables follow the row's WORD_OVER_BAND_CELL_UNIT decision
+  // (partialRow), here for the fresh band the remainder is taken in.
+  const cellCursors = row.cells.map((_, index) => cursor.cells[index] ?? emptyCellCursor());
+  const rowContext = cellUnitRowContext(
+    source, row, cellCursors, context.freshPageHeightPt - rowMarginsPt(row), context,
+  );
   return {
     ...row,
     heightPt: null,
@@ -1721,7 +1727,7 @@ function remainingRowAtCursor(
                 nestedTableFragmentContext(
                   source,
                   cell,
-                  context,
+                  rowContext,
                   context.freshPageHeightPt,
                   context.freshPageHeightPt,
                   block,
@@ -2415,45 +2421,116 @@ function rowMarginsPt(row: TableRowLayoutInput): number {
   return Math.max(0, ...row.cells.map((cell) => cell.margins.topPt + cell.margins.bottomPt));
 }
 
-/** A lower bound of the block extent of every unit a cell has left from
- * `cursor`: a paragraph line charges at least its advance, an exact nested
- * row its authored track, any other nested row at least one of its lines
- * (WORD_OVER_BAND_CELL_UNIT). Content whose units have no such bound (a
- * paragraph without lines, rotated text) gives 0. */
-function minimumRemainingUnitPt(
+/** Lower bounds of the block extent of a cell's units, in source order
+ * (WORD_OVER_BAND_CELL_UNIT): a paragraph line charges at least its
+ * advance, an exact nested row its authored track, any other nested row at
+ * least one of its lines (a nested table is one entry, the least of its
+ * rows). A unit without such a bound (a paragraph without lines, rotated
+ * text) is 0; a block that owns no cell flow is no unit. `suffix[k]` is the
+ * least bound from entry k on, and `offsets[b]` the first entry of block b,
+ * so a lookup from any cursor is O(1); each cell is scanned once. */
+interface CellUnitBounds {
+  readonly offsets: readonly number[];
+  readonly suffix: Float64Array;
+}
+
+const cellUnitBoundsCache = new WeakMap<TableCellLayoutInput, CellUnitBounds>();
+const nestedTableUnitBoundCache = new WeakMap<RetainedTableAcquisition, number>();
+
+function cellUnitBounds(source: RetainedTableAcquisition, cell: TableCellLayoutInput): CellUnitBounds {
+  const cached = cellUnitBoundsCache.get(cell);
+  if (cached) return cached;
+  const offsets: number[] = [];
+  const values: number[] = [];
+  for (const block of cell.blocks) {
+    offsets.push(values.length);
+    const child = block.layout;
+    if (cell.verticalText) values.push(0);
+    else if (child.kind === 'paragraph') {
+      if (block.ownsNoCellFlow) continue;
+      if (child.lines.length === 0) values.push(0);
+      for (const line of child.lines) values.push(line.advancePt);
+    } else {
+      const nested = source.nestedById[child.id];
+      values.push(nested ? nestedTableUnitBoundPt(nested) : 0);
+    }
+  }
+  offsets.push(values.length);
+  const suffix = new Float64Array(values.length + 1);
+  suffix[values.length] = Number.POSITIVE_INFINITY;
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    suffix[index] = Math.min(values[index]!, suffix[index + 1]!);
+  }
+  const bounds = Object.freeze({ offsets, suffix });
+  cellUnitBoundsCache.set(cell, bounds);
+  return bounds;
+}
+
+/** The least unit bound of every row of a nested table, whatever its cursor:
+ * a smaller bound only keeps the earlier path. */
+function nestedTableUnitBoundPt(nested: RetainedTableAcquisition): number {
+  const cached = nestedTableUnitBoundCache.get(nested);
+  if (cached !== undefined) return cached;
+  let minimumPt = Number.POSITIVE_INFINITY;
+  for (const row of nested.input.rows) {
+    if (row.heightRule === 'exact') {
+      minimumPt = Math.min(minimumPt, row.heightPt ?? 0);
+      continue;
+    }
+    for (const nestedCell of row.cells) minimumPt = Math.min(minimumPt, cellUnitBounds(nested, nestedCell).suffix[0]!);
+  }
+  nestedTableUnitBoundCache.set(nested, minimumPt);
+  return minimumPt;
+}
+
+/** The least unit bound a cell has left from `cursor` (CellUnitBounds). */
+export function minimumRemainingUnitPt(
   source: RetainedTableAcquisition,
   cell: TableCellLayoutInput,
   cursor: TableCellFragmentCursor,
 ): number {
-  if (cell.verticalText) return 0;
-  let minimumPt = Number.POSITIVE_INFINITY;
-  for (let blockIndex = cursor.blockIndex; blockIndex < cell.blocks.length; blockIndex += 1) {
-    const block = cell.blocks[blockIndex]!;
-    const child = block.layout;
-    if (child.kind === 'paragraph') {
-      if (block.ownsNoCellFlow) continue;
-      if (child.lines.length === 0) return 0;
-      const lineStart = blockIndex === cursor.blockIndex ? cursor.paragraphLineStart : 0;
-      for (let lineIndex = lineStart; lineIndex < child.lines.length; lineIndex += 1) {
-        minimumPt = Math.min(minimumPt, child.lines[lineIndex]!.advancePt);
-      }
-      continue;
-    }
-    const nested = source.nestedById[child.id];
-    if (!nested) return 0;
-    // Every row of the nested table, whatever its cursor: a smaller bound
-    // only keeps the earlier path.
-    for (const row of nested.input.rows) {
-      if (row.heightRule === 'exact') {
-        minimumPt = Math.min(minimumPt, row.heightPt ?? 0);
-        continue;
-      }
-      for (const nestedCell of row.cells) {
-        minimumPt = Math.min(minimumPt, minimumRemainingUnitPt(nested, nestedCell, emptyCellCursor()));
-      }
-    }
-  }
-  return minimumPt;
+  if (cursor.blockIndex >= cell.blocks.length) return Number.POSITIVE_INFINITY;
+  const { offsets, suffix } = cellUnitBounds(source, cell);
+  const blockStart = offsets[cursor.blockIndex]!;
+  const blockEnd = offsets[cursor.blockIndex + 1]!;
+  const child = cell.blocks[cursor.blockIndex]!.layout;
+  // Within a paragraph the cursor's line; a nested table is one entry.
+  const entry = child.kind === 'paragraph' && !cell.verticalText
+    ? Math.min(blockStart + cursor.paragraphLineStart, blockEnd)
+    : blockStart;
+  return suffix[entry]!;
+}
+
+/** The context of a row's cells under WORD_OVER_BAND_CELL_UNIT: `context`
+ * where the row takes the rule, `context` without it where it does not
+ * (partialRow). */
+function cellUnitRowContext(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  cellCursors: readonly TableCellFragmentCursor[],
+  freshContentBandPt: number,
+  context: TableFragmentContext,
+): TableFragmentContext {
+  if (context.overBandCellUnit === undefined) return context;
+  const eligible = row.cells.length === 1 && row.cellSpacingPt <= 0
+    && row.cells.every((cell, index) => cell.verticalMerge === 'none' && cell.vAlign === 'top'
+      && minimumRemainingUnitPt(source, cell, cellCursors[index] ?? emptyCellCursor())
+        > freshContentBandPt + EPSILON_PT);
+  return eligible ? context : withoutCellUnit(context);
+}
+
+const contextsWithoutCellUnit = new WeakMap<TableFragmentContext, TableFragmentContext>();
+
+/** `context` without WORD_OVER_BAND_CELL_UNIT, for a row that does not take
+ * it: its cells, the cell-ending break after a nested unit and the tables
+ * nested in it then all follow the earlier path. */
+function withoutCellUnit(context: TableFragmentContext): TableFragmentContext {
+  const cached = contextsWithoutCellUnit.get(context);
+  if (cached) return cached;
+  const { overBandCellUnit: _rowNotEligible, ...rest } = context;
+  const stripped = Object.freeze(rest);
+  contextsWithoutCellUnit.set(context, stripped);
+  return stripped;
 }
 
 function partialRow(
@@ -2532,6 +2609,18 @@ function partialRow(
   // row; in any other row the nested row keeps the band-end clip.
   const canBeWhole = cursor.rowFragmentIndex === 0 && cursor.cells.length === 0
     && row.heightRule !== 'exact';
+  // WORD_OVER_BAND_CELL_UNIT is decided once for the row, and every use
+  // follows from it: the row's own unclipped or whole selection below, the
+  // cell-ending break after a nested unit painted past the band
+  // (selectCell), and the policy the tables nested in its cells inherit.
+  // Measured for rows of one cell, no cell spacing and top alignment, none
+  // of whose remaining units a fresh band holds; a row that also holds
+  // units the band does (a tall line followed by ordinary ones), a row that
+  // opens or continues a vertical merge, has several cells, cell spacing or
+  // a cell aligned other than at the top (unmeasured) takes the earlier
+  // path, and so does everything nested in it.
+  const rowContext = cellUnitRowContext(source, row, cellCursors, freshAvailableContentHeightPt, context);
+  const cellUnitRow = rowContext.overBandCellUnit !== undefined;
   const selectCells = (recoveryContainmentLimitPt?: number) => row.cells.map((cell, index) => selectCell(
     source,
     cell,
@@ -2539,7 +2628,7 @@ function partialRow(
     availableContentHeightPt,
     freshAvailableContentHeightPt,
     canGainPageSpace,
-    context,
+    rowContext,
     nestedTakes,
     recoveryContainmentLimitPt,
     canBeWhole,
@@ -2596,20 +2685,11 @@ function partialRow(
     && !admissible(selectedCells);
   if (recoversBlockedUnits) selectedCells = selectCells(freshAvailableContentHeightPt);
   if (!admissible(selectedCells)) return { selected: null, next: cursor, complete: false };
-  // WORD_OVER_BAND_CELL_UNIT: a row whose next unit no fresh band holds is
-  // not clipped at the band end. Measured for rows none of whose remaining
-  // units the band holds; a row that also holds units the band does (a tall
-  // line followed by ordinary ones) keeps the clip and its continuation. Not
-  // where the recovery left a layoutInCell containment interval out (a
-  // drawing taller than the band, clipped with the row in docx-085), nor in
-  // a row that opens or continues a vertical merge, has several cells, cell
-  // spacing or a cell aligned other than at the top (unmeasured): those are
-  // clipped as before.
-  const unitRule = recoversBlockedUnits && context.overBandCellUnit !== undefined
-    && row.cells.length === 1 && row.cellSpacingPt <= 0
-    && row.cells.every((cell) => cell.verticalMerge === 'none' && cell.vAlign === 'top')
-    && row.cells.every((cell, index) => (
-      minimumRemainingUnitPt(source, cell, cellCursors[index]!) > freshAvailableContentHeightPt + EPSILON_PT))
+  // WORD_OVER_BAND_CELL_UNIT (cellUnitRow above): a row whose next unit no
+  // fresh band holds is not clipped at the band end. Not where the recovery
+  // left a layoutInCell containment interval out (a drawing taller than the
+  // band, clipped with the row in docx-085): that row is clipped as before.
+  const unitRule = recoversBlockedUnits && cellUnitRow
     && selectedCells.every((cell) => (
       measureTableCellBlockFlowHeightPt(cell.input.blocks, freshAvailableContentHeightPt)
         >= measureTableCellBlockFlowHeightPt(cell.input.blocks) - EPSILON_PT
