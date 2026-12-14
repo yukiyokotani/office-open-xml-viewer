@@ -86,13 +86,13 @@ export interface DocxCompatProfile {
    * @compatRule word-over-band-exact-row */
   readonly overBandExactRow: 'unclipped' | 'band-clip' | 'plain';
   /** A row whose next cell unit (a line, a nested-table unit) no fresh band
-   * holds, on a band no fresh page enlarges: compatibility mode 15 (and any
-   * later mode) retains that unit alone, painted unclipped past the band,
-   * charging the band only, and the next unit starts the next page
-   * (`unclipped`); an earlier or omitted mode places a row that starts there
-   * whole and unclipped, once (`whole-row`). A model under the producer
-   * setting `__plainTableRowPagination` keeps the band-end clip of
-   * library-over-page-table-cell-unit-clip (`clip`).
+   * holds, on a band no fresh page enlarges: compatibility mode 15
+   * retains that unit alone, painted unclipped past the band, charging the
+   * band only, and the next unit starts the next page (`unclipped`); an
+   * omitted mode places a row that starts there whole and unclipped, once
+   * (`whole-row`). Any other authored mode (11, 12, 14, unmeasured) and a
+   * model under the producer setting `__plainTableRowPagination` keep the
+   * band-end clip of library-over-page-table-cell-unit-clip (`clip`).
    * @compatRule word-over-band-cell-unit */
   readonly overBandCellUnit: 'unclipped' | 'whole-row' | 'clip';
   /** The header rows (§17.4.49) of a table nested in a table cell: Word
@@ -420,7 +420,7 @@ export function buildDocxCompatProfile(
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
-      : preMode15 ? 'whole-row' : 'unclipped',
+      : mode15 ? 'unclipped' : omitted ? 'whole-row' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,

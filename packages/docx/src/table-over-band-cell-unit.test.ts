@@ -47,7 +47,7 @@ const stubMeasure = {
   },
 } as unknown as CanvasRenderingContext2D;
 
-type Options = Readonly<{ mode?: 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number }>;
+type Options = Readonly<{ mode?: 11 | 12 | 14 | 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number }>;
 function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1 }: Options = {}) {
   // The two-column page is twice as wide, so each column is as wide as the
   // one-column page's.
@@ -245,5 +245,25 @@ describe('remaining unit bounds', () => {
       })).toBe(10);
     }
     expect(reads).toBe(count);
+  });
+});
+
+describe('authored modes and page breaks', () => {
+  // Measured only with no compatibilityMode authored and with mode 15: an
+  // authored mode 11, 12 or 14 keeps the band-end clip, each line clipped
+  // at the 4pt band and its hidden overflow charged as before.
+  it.each([[11 as const], [12 as const], [14 as const]])('mode %i keeps the clip', (mode) => {
+    const pages = layout(`${table(row(lines('L', 3)) + row(para('R2')))}${para('AFTER')}`, { mode, narrow: true });
+    expect(tablesOf(pages).every((placed) => placed.clipBounds !== undefined)).toBe(true);
+    expect(pages.length).toBeGreaterThan(5);
+  });
+
+  // The unit's overflow (6pt past a 4pt band) counts one continuation page,
+  // also before an authored page break: the break paragraph is on page 2
+  // and the text after it on page 3 (word-over-band-cell-unit, which cites
+  // the controls that bracket it).
+  it('counts one continuation page before an authored page break (mode 15)', () => {
+    const pages = layout(`${table(row(para('R1')))}<w:p><w:r><w:br w:type="page"/></w:r></w:p>${para('TEXT')}`, { mode: 15, narrow: true });
+    expect(textsOf(pages)).toEqual(['R1', '', 'TEXT']);
   });
 });

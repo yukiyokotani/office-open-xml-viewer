@@ -151,8 +151,9 @@ describe('DocxCompatProfile', () => {
         .toBe(mode === undefined || mode < 15 ? 'header-rows' : 'next-unit');
       expect(overBandExactRow, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'band-clip' : 'unclipped');
+      // Measured with no compatibilityMode authored and with mode 15 only.
       expect(overBandCellUnit, JSON.stringify(settings))
-        .toBe(mode === undefined || mode < 15 ? 'whole-row' : 'unclipped');
+        .toBe(mode === undefined ? 'whole-row' : mode === 15 ? 'unclipped' : 'clip');
       expect(nestedTableHeaderRows, JSON.stringify(settings)).toBe('once');
       expect(repeatedHeaderRowFields, JSON.stringify(settings)).toBe('first-occurrence');
       // The producer setting of a model that is not a Word document keeps
