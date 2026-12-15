@@ -3861,29 +3861,46 @@ function* paginateBodyPassSteps(
       // WORD_PAGE_BREAK_LINE_OCCUPANCY: the last page of a hidden table
       // overflow charged more than one continuation page.
       let severalPageOverflowEndPage = -1;
-      // WORD_PAGE_BREAK_LINE_OCCUPANCY (word-page-break-line-occupancy): whether the line a page break shares
-      // with its own paragraph mark does not fit the space left on a page (or
-      // column) that already has content, so the paragraph moves on and the
-      // break applies from there. A page without content holds the line
-      // whatever its height, as it holds any line. A page that a hidden table
-      // overflow reaches has no content until a block lands on it (#2505 r6
-      // B4-br: a break paragraph right after the table breaks there). On the
-      // last page of an overflow charged more than one continuation page the
-      // line is not checked: that count extrapolates
-      // word-over-page-cell-break-occupancy beyond its measured one page,
-      // and Word charges one page (mode 15) or none there (#2505 r6/r7), so a
-      // break moved on such a page would land a page after Word's. The line is
+      // WORD_PAGE_BREAK_LINE_OCCUPANCY (word-page-break-line-occupancy): place
+      // the line a page break shares with its own paragraph mark before the
+      // break applies. Where the line does not fit the space left on a page
+      // (or column) that already has content, the paragraph moves on and
+      // breaks there. A page without content holds the line whatever its
+      // height, as it holds any line. A page that a hidden table overflow
+      // reaches has no content until a block lands on it (#2505 r6 B4-br: a
+      // break paragraph right after the table breaks there). The line is
       // measured by the line breaker as an empty paragraph of the mark, so
-      // its font, lineRule and document grid decide its height; vertical
-      // sections are unmeasured and keep the break where the flow reaches it.
-      const breakLineLeavesRegion = (line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'], source: SourceRef): boolean => {
-        if (!line || keptHostFloatEndsPage || !state.flow.pageHasContent
+      // its font, lineRule and document grid decide its height.
+      // The earlier path (no line, one transition) is kept, together with
+      // the paragraph's pageBreakBefore, which then folds into the break as
+      // before: in vertical sections (unmeasured); for a kept host float that
+      // ends the page; on the last page of an overflow charged more than one
+      // continuation page, whose count extrapolates
+      // word-over-page-cell-break-occupancy beyond its measured one page, so
+      // that Word charges one page (mode 15) or none there (#2505 r6/r7) and a
+      // break moved on such a page would land a page after Word's; and for a
+      // page break directly followed by a page-advancing section start
+      // (outgoing continuous or nextColumn section), where the incoming start
+      // advances the page again (unmeasured).
+      const placeBreakLine = function* (
+        entryIndex: number,
+        line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'],
+        startsPage: boolean,
+        source: SourceRef,
+      ) {
+        if (!line || keptHostFloatEndsPage
           || state.flow.pageIndex === severalPageOverflowEndPage
           || !session.measureLeadingColumnBreakLine
-          || activeRegion(state).writingMode !== 'horizontal-tb') return false;
+          || activeRegion(state).writingMode !== 'horizontal-tb') return;
+        // §17.3.1.23: the paragraph starts its page, then holds the line
+        // there (#2505 r12).
+        if (startsPage) yield* commitTransition(applyAuthoredBreak(state.flow, 'pageBreakBefore'), entryIndex);
+        if (!state.flow.pageHasContent) return;
         const location = acquisitionLocation(state);
         const extent = session.measureLeadingColumnBreakLine(line, source, location);
-        return !atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt);
+        if (!atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt)) {
+          yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+        }
       };
       if (replayIncomingNotes) {
         replayIncomingNotes = false;
@@ -3922,8 +3939,10 @@ function* paginateBodyPassSteps(
     }
     if (entry.kind === 'authored-break') {
       previousParagraph = null;
-      if (entry.break === 'page' && breakLineLeavesRegion(entry.breakLine, entry.source)) {
-        yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+      const incoming = input.sequence[entryIndex + 1];
+      if (entry.break === 'page'
+        && !(incoming?.kind === 'begin-section' && incoming.section.startType !== 'continuous')) {
+        yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
       }
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
@@ -3972,8 +3991,8 @@ function* paginateBodyPassSteps(
       // page break this page-advancing start stands for (#2505 r12: the line
       // moves on as before a page break, and the section starts on the page
       // after the one that holds it).
-      if (entry.section.startType !== 'continuous' && breakLineLeavesRegion(entry.breakLine, entry.source)) {
-        yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+      if (entry.section.startType !== 'continuous') {
+        yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
       }
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);
       const incomingWritingMode = sectionWritingMode(

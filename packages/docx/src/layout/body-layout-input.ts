@@ -228,6 +228,8 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       /** word-page-break-line-occupancy: measurement input for the line a
        * page break shares with its own paragraph mark. */
       breakLine?: LayoutParagraphBlock;
+      /** The break paragraph has pageBreakBefore, applied with the line. */
+      breakLineStartsPage?: true;
     }>
   | Readonly<{
       kind: 'begin-section';
@@ -237,6 +239,7 @@ export type BodyLayoutSequenceEntryFor<TSection> =
        * holding only a page break whose mark ends the previous section, where
        * this page-advancing start stands for the break. */
       breakLine?: LayoutParagraphBlock;
+      breakLineStartsPage?: true;
     }>
   | Readonly<{
       kind: 'consume-source';

@@ -3,7 +3,7 @@ import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
-import { normalizeInternalDocumentModel } from './parser-model.js';
+import { normalizeInternalDocumentModel, normalizeOwnedInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 // WORD_PAGE_BREAK_LINE_OCCUPANCY: a paragraph holding only a page break
@@ -37,16 +37,22 @@ type Options = Readonly<{
   /** Extra children of the final sectPr (columns, document grid). */
   section?: string;
   styles?: string;
+  /** A header part `header1.xml` (relationship id `hdr`) with this body. */
+  header?: string;
+  /** Normalize through the destructive builder-owned path. */
+  owned?: boolean;
 }>;
 
-function layout(body: string, { mode, splitMark = false, section = '', styles = '' }: Options = {}) {
+function layout(body: string, { mode, splitMark = false, section = '', styles = '', header, owned = false }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${settings ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
     </Relationships>`],
+    ...(header !== undefined ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${header}</w:hdr>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}${sectPr(section)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr>${sz(16)}</w:rPr></w:rPrDefault>
@@ -57,7 +63,8 @@ function layout(body: string, { mode, splitMark = false, section = '', styles = 
       ${mode !== undefined ? `<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>` : ''}
     </w:compat></w:settings>`] as [string, string]] : []),
   ]);
-  const document = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+  const wire = JSON.parse(new TextDecoder().decode(parse_docx(bytes)));
+  const document = (owned ? normalizeOwnedInternalDocumentModel : normalizeInternalDocumentModel)(wire).document;
   const measureContext = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
     measureText(this: { font: string }, text: string) {
@@ -200,5 +207,40 @@ describe('a break without its mark on the line (r9, r10)', () => {
     const row = table('R1', 1900);
     expect(layout(`${row}${BREAK}${para('TEXT')}`, { splitMark: true })).toEqual(['R1', 'TEXT']);
     expect(layout(`${row}${BREAK}${para('TEXT')}`, { mode: 15, splitMark: true })).toEqual(['R1', '', 'TEXT']);
+  });
+});
+
+describe('contexts that keep the earlier path', () => {
+  it('ignores lastRenderedPageBreak in the break paragraph', () => {
+    expect(layout(`${lines('L', 10)}<w:p><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>${para('TEXT')}`, { mode: 15 }))
+      .toEqual([range('L', 10), '', 'TEXT']);
+  });
+
+  it('keeps one transition for a page break before a page-advancing section start', () => {
+    // The break paragraph ends a section that started continuous; the next
+    // (final) section starts on a new page, which advances the page again.
+    const ending = `<w:p><w:pPr>${sectPr('<w:type w:val="continuous"/>')}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+    expect(layout(`${lines('L', 10)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), '', 'TEXT']);
+    expect(layout(`${lines('L', 9)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 9), '', 'TEXT']);
+  });
+
+  it('folds pageBreakBefore into the break in a vertical section, as before', () => {
+    const vertical = '<w:textDirection w:val="tbRl"/>';
+    const body = `${para('A')}${breakPara('<w:pageBreakBefore/>')}${para('B')}`;
+    expect(layout(body, { mode: 15, section: vertical })).toEqual(['A', 'B']);
+    expect(layout(body, { mode: 15 })).toEqual(['A', '', 'B']);
+  });
+});
+
+describe('normalization ownership', () => {
+  it('keeps the line of a section start whose header normalization copies the marker', () => {
+    const ending = `<w:p><w:pPr>${sectPr('<w:headerReference w:type="default" r:id="hdr"/>')}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+    const body = `${lines('L', 10)}${ending}${para('TEXT')}`;
+    // A tracked insertion gives the header paragraph run revisions, which
+    // normalization moves out, so the non-owned path copies the marker.
+    const header = '<w:p><w:ins w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z"><w:r><w:t>H</w:t></w:r></w:ins></w:p>';
+    const expected = [range('L', 10), '', 'TEXT'];
+    expect(layout(body, { mode: 15, header })).toEqual(expected);
+    expect(layout(body, { mode: 15, header, owned: true })).toEqual(expected);
   });
 });

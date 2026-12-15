@@ -6499,7 +6499,8 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// Only the line counts (#2505 r8-r12 Windows Word controls): space before
 /// and after, borders and the number label need no room and are dropped,
 /// and an auto line needs only its single (natural) height, so an auto
-/// multiple becomes single. None where the mark is not shown on that line:
+/// multiple becomes single. Only what measures the line, and the
+/// paragraph's pageBreakBefore, is kept. None where the mark is not shown on that line:
 /// hidden (§17.3.2.41) or deleted (§17.13.5.15), which joins the paragraph
 /// to the next one, and in a frame (§17.3.1.11, unmeasured).
 fn page_break_line(node: roxmltree::Node, paragraph: &DocParagraph) -> Option<DocParagraph> {
@@ -6515,6 +6516,10 @@ fn page_break_line(node: roxmltree::Node, paragraph: &DocParagraph) -> Option<Do
     line.complex_field_boundaries.clear();
     line.bookmarks.clear();
     line.comment_marks.clear();
+    line.paragraph_id = None;
+    line.tab_stops.clear();
+    line.ends_at_hard_break = None;
+    line.continues_paragraph = None;
     line.space_before = 0.0;
     line.space_after = 0.0;
     line.before_autospacing = None;
@@ -6523,7 +6528,9 @@ fn page_break_line(node: roxmltree::Node, paragraph: &DocParagraph) -> Option<Do
     line.borders = None;
     line.shading = None;
     line.numbering = None;
-    line.page_break_before = false;
+    // page_break_before stays: §17.3.1.23 starts a page for the paragraph
+    // before its line is placed (#2505 r12), applied by layout together with
+    // the line.
     line.keep_next = false;
     line.keep_lines = false;
     if let Some(spacing) = line.line_spacing.as_mut() {
@@ -6761,16 +6768,27 @@ impl BodyParseCursor {
                         );
                     }
                 };
-                let lone_break = if result.runs.len() == 1 {
-                    match &result.runs[0] {
+                // §17.3.1.20 lastRenderedPageBreak is Word's layout cache, not
+                // content: it does not stop a paragraph from holding only a
+                // page break.
+                let mut authored_runs = result.runs.iter().filter(|run| {
+                    !matches!(
+                        run,
                         DocRun::Break {
+                            break_type: BreakType::RenderedPage,
+                            ..
+                        }
+                    )
+                });
+                let lone_break = match (authored_runs.next(), authored_runs.next()) {
+                    (
+                        Some(DocRun::Break {
                             break_type: BreakType::Page,
                             ..
-                        } => Some(BreakType::Page),
-                        _ => None,
-                    }
-                } else {
-                    None
+                        }),
+                        None,
+                    ) => Some(BreakType::Page),
+                    _ => None,
                 };
                 let paragraph_sect_pr = body_block_section_properties(child);
                 let mut push_section_break =
@@ -6816,18 +6834,6 @@ impl BodyParseCursor {
                         } else {
                             page_break_line(child, &result).map(Box::new)
                         };
-                        // §17.3.1.23: the paragraph still starts a page before
-                        // its break line (#2505 r12: the break then leaves
-                        // that page too).
-                        if break_line.is_some() && result.page_break_before {
-                            output.push(BodyElement::PageBreak {
-                                origin: Some(PageBreakOrigin::Authored),
-                                parity: None,
-                                same_paragraph_as_previous: None,
-                                page_break_before: Some(true),
-                                break_line: None,
-                            });
-                        }
                         if !section_subsumes_page_break {
                             output.push(BodyElement::PageBreak {
                                 origin: Some(PageBreakOrigin::Authored),
@@ -31280,20 +31286,23 @@ mod column_tests {
         let body = body_from(r#"<w:p><w:r><w:br w:type="page"/><w:t>after</w:t></w:r></w:p>"#);
         assert!(body.iter().all(|element| line_of(element).is_none()));
 
-        // pageBreakBefore starts the page that then holds the line.
+        // pageBreakBefore travels with the line, so layout applies both or
+        // neither; no transition of its own.
         let body = body_from(
             r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#,
         );
-        assert_eq!(body.len(), 2);
-        assert!(matches!(
-            body[0],
-            BodyElement::PageBreak {
-                page_break_before: Some(true),
-                break_line: None,
-                ..
-            }
-        ));
-        assert!(line_of(&body[1]).is_some());
+        assert_eq!(body.len(), 1);
+        assert!(line_of(&body[0]).expect("break line").page_break_before);
+
+        // Word's layout cache does not make the paragraph hold more than the
+        // break.
+        let body = body_from(
+            r#"<w:p w14:paraId="1A2B3C4D" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#,
+        );
+        assert_eq!(body.len(), 1);
+        let line = line_of(&body[0]).expect("break line");
+        // Only what measures the line is kept.
+        assert!(line.paragraph_id.is_none() && line.tab_stops.is_empty());
 
         // A section start that stands for the break carries its line.
         let body =

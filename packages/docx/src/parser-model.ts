@@ -1460,20 +1460,42 @@ function pageBreakLine(element: InternalBreakLineCarrier): DocParagraph | undefi
   return pageBreakLines.get(element) ?? element.__breakLine;
 }
 
-/** Move the private break line of `element` into the side table. */
-function takePageBreakLine<T extends InternalBreakLineCarrier>(element: T, consumeOwned: boolean): T {
+/** Layout input of a break line: the line to measure, and whether the
+ * paragraph's pageBreakBefore (§17.3.1.23) starts a page before it. Layout
+ * applies both together or neither, so a context that keeps the earlier path
+ * also keeps the earlier single transition. */
+function breakLineEntryFields(line: DocParagraph | undefined, source: SourceRef) {
+  if (!line) return {};
+  return {
+    breakLine: {
+      ...paragraphAcquisitionInput({ ...line, pageBreakBefore: false }, source),
+      type: 'paragraph' as const,
+    },
+    ...(line.pageBreakBefore === true ? { breakLineStartsPage: true as const } : {}),
+  };
+}
+
+/** Detach the private break line of `element`, returning the element
+ * without it (the same object when owned) and the line. The caller attaches
+ * the line to the final element object it returns, so a later copy (a section
+ * marker whose headers change) does not lose it. */
+function detachPageBreakLine<T extends InternalBreakLineCarrier>(
+  element: T,
+  consumeOwned: boolean,
+): [T, DocParagraph | undefined] {
   const line = element.__breakLine;
-  if (!line) return element;
-  let next: T;
+  if (!line) return [element, undefined];
   if (consumeOwned) {
     delete element.__breakLine;
-    next = element;
-  } else {
-    const { __breakLine: _privateLine, ...rest } = element;
-    next = rest as T;
+    return [element, line];
   }
-  pageBreakLines.set(next, line);
-  return next;
+  const { __breakLine: _privateLine, ...rest } = element;
+  return [rest as T, line];
+}
+
+function attachPageBreakLine<T extends BodyElement>(element: T, line: DocParagraph | undefined): T {
+  if (line) pageBreakLines.set(element, line);
+  return element;
 }
 
 function bodyLayoutSequenceInput(
@@ -1548,9 +1570,7 @@ function bodyLayoutSequenceInput(
         ...(line
           ? { leadingLine: { ...paragraphAcquisitionInput(line, source), type: 'paragraph' as const } }
           : {}),
-        ...(breakLine
-          ? { breakLine: { ...paragraphAcquisitionInput(breakLine, source), type: 'paragraph' as const } }
-          : {}),
+        ...breakLineEntryFields(breakLine, source),
         ...(element.type === 'pageBreak' && element.origin !== undefined
           ? { origin: element.origin }
           : {}),
@@ -1568,9 +1588,7 @@ function bodyLayoutSequenceInput(
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
-        ...(breakLine
-          ? { breakLine: { ...paragraphAcquisitionInput(breakLine, source), type: 'paragraph' as const } }
-          : {}),
+        ...breakLineEntryFields(breakLine, source),
       });
     }
     throw new Error(`Unsupported body layout source at ${entryBodyIndex}`);
@@ -2919,9 +2937,13 @@ function normalizeInternalDocumentModelWithOwnership(
       leadingColumnBreakLines.set(columnBreak, line);
       return columnBreak;
     }
-    if (element.type === 'pageBreak') return takePageBreakLine(element, consumeOwned);
+    if (element.type === 'pageBreak') {
+      const [pageBreak, line] = detachPageBreakLine(element, consumeOwned);
+      return attachPageBreakLine(pageBreak, line);
+    }
     if (element.type !== 'sectionBreak') return element;
-    element = takePageBreakLine(element, consumeOwned);
+    const [sectionBreak, breakLine] = detachPageBreakLine(element, consumeOwned);
+    element = sectionBreak;
     const elementIndex = path.at(-1) ?? 0;
     let sectionChanged = false;
     const normalizeParts = (
@@ -2946,8 +2968,8 @@ function normalizeInternalDocumentModelWithOwnership(
     };
     const headers = normalizeParts(element.headers, 'header');
     const footers = normalizeParts(element.footers, 'footer');
-    if (!sectionChanged) return element;
-    return { ...element, headers, footers };
+    if (!sectionChanged) return attachPageBreakLine(element, breakLine);
+    return attachPageBreakLine({ ...element, headers, footers }, breakLine);
   };
   const normalizeBody = (
     body: BodyElement[],
