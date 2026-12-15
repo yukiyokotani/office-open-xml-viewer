@@ -125,8 +125,18 @@ pub(crate) fn render_slide_md(slide: &Slide, out: &mut MarkdownWriter) {
 }
 
 pub(crate) fn slide_title_md(slide: &Slide) -> Option<String> {
-    for el in &slide.elements {
-        if let SlideElement::Shape(s) = el {
+    elements_title_md(&slide.elements)
+}
+
+pub(crate) fn elements_title_md(elements: &[SlideElement]) -> Option<String> {
+    for el in elements {
+        // A picture-filled p:sp keeps its text on its text shape.
+        let shape = match el {
+            SlideElement::Shape(s) => Some(s),
+            SlideElement::Picture(p) => p.text_shape.as_deref(),
+            _ => None,
+        };
+        if let Some(s) = shape {
             let ph = s.placeholder_type.as_deref().unwrap_or("");
             if ph == "title" || ph == "ctrTitle" {
                 let txt = shape_text_plain(s);

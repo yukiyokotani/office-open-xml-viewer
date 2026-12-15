@@ -952,7 +952,6 @@ const failedMath = new WeakSet<MathNode[]>();
 /** All currently supported text-bearing slide elements, including table cells. */
 function* elementTextBodies(element: SlideElement): Generator<TextBody> {
   if (element.type === 'shape' && element.textBody) yield element.textBody;
-  else if (element.type === 'picture' && element.textShape?.textBody) yield element.textShape.textBody;
   else if (element.type === 'table') {
     for (const row of element.rows) for (const cell of row.cells) {
       if (cell.textBody) yield cell.textBody;
@@ -9835,10 +9834,8 @@ async function renderSlideLeased(
       return added;
     };
     prepareChartRenderedSizes(false);
-    for (const element of slide.elements) {
-      // A picture-filled p:sp paints its text (and bullets) through its text shape.
-      const el = element.type === 'picture' ? element.textShape : element;
-      if (el?.type !== 'shape' || !el.textBody) continue;
+    for (const el of slide.elements) {
+      if (el.type !== 'shape' || !el.textBody) continue;
       for (const para of el.textBody.paragraphs) {
         const b = asBullet(para.bullet);
         if (b.type === 'blip') {
@@ -10101,7 +10098,9 @@ async function renderSlideLeased(
         if (step.failure) throw step.failure.error;
       }
       // A picture-filled p:sp: the picture painted the image, its outline and
-      // effects; the text goes on top in the p:sp's own text frame.
+      // effects; the text goes on top in the p:sp's own text frame. The parser
+      // admits only text with no equation, picture bullet or 3-D camera
+      // (picture_filled_shape_text), so this is plain 2-D shape text.
       const textShape = el.type === 'picture' ? el.textShape : undefined;
       if (textShape) {
         withPatternCoordinateSpace(ctx, slidePatternFrame, () =>
