@@ -603,10 +603,9 @@ impl FramePrFacts {
     fn restores_word_defaults(&self) -> bool {
         let zero = |value: Option<f64>| value.unwrap_or(0.0) == 0.0;
         let auto_height = zero(self.h) || self.h_rule.as_deref() == Some("auto");
-        let left = match self.x_align.as_deref() {
-            Some(align) => align == "left",
-            None => self.x.is_none(),
-        };
+        // Any authored x, x="0" included, is an offset (sprmPDxaAbs is
+        // plusOne) no control shows xAlign="left" superseding; keep it.
+        let left = self.x.is_none() && matches!(self.x_align.as_deref(), None | Some("left"));
         // §17.3.1.11 ignores yAlign under an explicit vAnchor="text", so the
         // offset decides there. Under an explicit margin anchor no control
         // shows yAlign="inline" superseding an offset, so a nonzero y keeps
@@ -1458,13 +1457,16 @@ impl StyleMap {
 
     /// Whether the paragraph style `style_id` (or the default paragraph
     /// style) or any `basedOn` ancestor is named by a numbering level's
-    /// `w:pStyle` backlink (`backlinked`). A presence check only; frame
+    /// `w:pStyle` backlink in `num_map`. A presence check only; frame
     /// cancellation skips such paragraphs.
     pub(crate) fn paragraph_style_chain_backlinked(
         &self,
         style_id: Option<&str>,
-        backlinked: impl Fn(&str) -> bool,
+        num_map: &crate::numbering::NumberingMap,
     ) -> bool {
+        if !num_map.has_backlinks() {
+            return false;
+        }
         let Some(start) = style_id.or(self.default_para_style_id.as_deref()) else {
             return false;
         };
@@ -1474,7 +1476,7 @@ impl StyleMap {
             if !visited.insert(id) {
                 return false;
             }
-            if backlinked(id) {
+            if num_map.is_backlinked_style(id) {
                 return true;
             }
             current = self.styles.get(id).and_then(|def| def.based_on.as_deref());
@@ -2215,14 +2217,20 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             .map(u32::from)
             .or(Some(0));
         if let Some(nid) = child_w(pnpr, "numId") {
-            let raw = attr_w(nid, "val");
-            fmt.num_pr_authored = raw
-                .as_deref()
-                .map(|v| v.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')))
-                != Some("0");
-            fmt.num_id = raw.and_then(|v| v.parse().ok());
+            fmt.num_id = attr_w(nid, "val").and_then(|v| v.parse().ok());
         }
     }
+    // Every raw numPr/numId, not only the one selected above, counts: any
+    // value other than "0" after XML whitespace trimming (padded, unparseable
+    // or a missing val included) marks the paragraph numbered (#2618).
+    fmt.num_pr_authored = children_w(ppr, "numPr").into_iter().any(|pnpr| {
+        children_w(pnpr, "numId").into_iter().any(|nid| {
+            attr_w(nid, "val")
+                .as_deref()
+                .map(|v| v.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')))
+                != Some("0")
+        })
+    });
 
     // Explicit tab stops (pPr/tabs/tab)
     if let Some(tabs_node) = child_w(ppr, "tabs") {

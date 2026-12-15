@@ -79,6 +79,11 @@ it('drops a frame whose only position is a zero offset or a margin anchor', () =
   // A page anchor or an x offset has no control and keeps the frame.
   expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0" w:vAnchor="page"/>')).toBeDefined();
   expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0" w:x="720"/>')).toBeDefined();
+  // xAlign="left" does not supersede an authored x, x="0" included.
+  for (const x of ['0', '720']) {
+    expect(subtitleFrame(`<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:x="${x}" w:xAlign="left"/>`, true), x)
+      .toBeDefined();
+  }
 });
 
 it('keeps a frame for each variant Word keeps, and sizes a zero width to its content', () => {
@@ -258,6 +263,33 @@ describe('numbered paragraphs keep their authored frame', () => {
     expect(body[1]).toMatchObject(kept);
     expect(body[2]).toMatchObject(kept);
     expect(body[3]).not.toHaveProperty('framePr.wrap');
+  });
+
+  it('reads every numPr/numId, not only the first', () => {
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}</w:abstractNum>`
+      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const paragraph = (pPr: string) => `<w:p><w:pPr>${pPr}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
+    const body = loadDocument(
+      paragraph('<w:numPr><w:numId w:val="0"/><w:numId w:val="1"/></w:numPr>')
+        + paragraph('<w:numPr><w:numId w:val="0"/></w:numPr><w:numPr><w:numId w:val="1"/></w:numPr>')
+        + paragraph('<w:numPr><w:numId w:val="0"/><w:numId w:val="0"/></w:numPr>'),
+      '',
+      numbering,
+    ).body;
+    expect(body[0]).toMatchObject(kept);
+    expect(body[1]).toMatchObject(kept);
+    expect(body[2]).not.toHaveProperty('framePr.wrap');
+  });
+
+  it('collects backlinks from definitions without an ID', () => {
+    const numbering = `<w:abstractNum>${lvl('0', '<w:pStyle w:val="FromAbstract"/>')}</w:abstractNum>`
+      + `<w:num><w:lvlOverride w:ilvl="0">${lvl('0', '<w:pStyle w:val="FromOverride"/>')}</w:lvlOverride></w:num>`;
+    const styles = ['FromAbstract', 'FromOverride']
+      .map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${id}"/></w:style>`).join('');
+    const paragraph = (style: string) => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
+    const body = loadDocument(paragraph('FromAbstract') + paragraph('FromOverride'), styles, numbering).body;
+    expect(body[0]).toMatchObject(kept);
+    expect(body[1]).toMatchObject(kept);
   });
 
   it('keeps a backlink that a later override at the same parsed level replaces', () => {

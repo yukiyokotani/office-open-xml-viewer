@@ -8902,9 +8902,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         && base_para.frame_cancels()
         && (base_para.num_pr_authored()
             || direct_para.num_pr_authored()
-            || style_map.paragraph_style_chain_backlinked(explicit_style_id.as_deref(), |id| {
-                num_map.is_backlinked_style(id)
-            }));
+            || style_map.paragraph_style_chain_backlinked(explicit_style_id.as_deref(), num_map));
 
     // Indent precedence (ECMA-376 §17.7.2 style hierarchy + §§17.7.8.1,
     // 17.9.22) depends on where numPr originated. Style-origin numbering is

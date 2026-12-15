@@ -664,13 +664,16 @@ impl NumberingMap {
 
         // Parse abstractNum definitions
         for abs_node in children_w(root, "abstractNum") {
+            // Backlinks are collected before any ID guard below.
+            for lvl_node in children_w(abs_node, "lvl") {
+                map.collect_backlinks(lvl_node);
+            }
             let Some(abs_id_s) = attr_w(abs_node, "abstractNumId") else {
                 continue;
             };
             let abs_id: u32 = abs_id_s.parse().unwrap_or(0);
             let mut levels = vec![];
             for lvl_node in children_w(abs_node, "lvl") {
-                map.collect_backlink(lvl_node);
                 let depth = levels.len();
                 levels.push(parse_level_def(lvl_node, depth, &pic_bullets));
             }
@@ -679,6 +682,11 @@ impl NumberingMap {
 
         // Parse num → abstractNum
         for num_node in children_w(root, "num") {
+            for lvl_ov in children_w(num_node, "lvlOverride") {
+                for lvl_node in children_w(lvl_ov, "lvl") {
+                    map.collect_backlinks(lvl_node);
+                }
+            }
             let Some(num_id_s) = attr_w(num_node, "numId") else {
                 continue;
             };
@@ -692,9 +700,6 @@ impl NumberingMap {
             let mut overrides = HashMap::new();
             let mut level_overrides = HashMap::new();
             for lvl_ov in children_w(num_node, "lvlOverride") {
-                if let Some(lvl_node) = child_w(lvl_ov, "lvl") {
-                    map.collect_backlink(lvl_node);
-                }
                 let ilvl: u32 = attr_w(lvl_ov, "ilvl")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
@@ -743,10 +748,17 @@ impl NumberingMap {
         levels.get(level as usize)
     }
 
-    fn collect_backlink(&mut self, lvl_node: roxmltree::Node) {
-        if let Some(style) = child_w(lvl_node, "pStyle").and_then(|n| attr_w(n, "val")) {
-            self.backlinked_styles.insert(style);
+    fn collect_backlinks(&mut self, lvl_node: roxmltree::Node) {
+        for p_style in children_w(lvl_node, "pStyle") {
+            if let Some(style) = attr_w(p_style, "val") {
+                self.backlinked_styles.insert(style);
+            }
         }
+    }
+
+    /// Whether numbering.xml names any backlinked style at all.
+    pub fn has_backlinks(&self) -> bool {
+        !self.backlinked_styles.is_empty()
     }
 
     /// Whether any `<w:lvl><w:pStyle>` (§17.9.23), in an abstract definition
