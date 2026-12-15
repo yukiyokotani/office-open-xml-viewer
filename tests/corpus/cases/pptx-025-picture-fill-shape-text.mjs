@@ -3,9 +3,9 @@ import { png } from '../lib/png.mjs';
 import { field, header, line, paragraph, pptxPackage, solid, textBox, xfrm } from '../lib/pptx.mjs';
 
 // A p:sp whose spPr carries a:blipFill is a shape with a picture fill
-// (ECMA-376 §20.1.8.14), not a picture: the text body, outline and
-// placeholder inheritance stay. Every card is outlined, so its text is inset
-// by OUTLINED_INSET.
+// (ECMA-376 §20.1.8.14): its text body, outline and placeholder inheritance
+// stay with the picture. Every card is outlined, so its text is inset by
+// OUTLINED_INSET.
 const PT = 12700;
 const CARD = field(1, 3, 2, 2);
 const W = Math.round(CARD.cx / PT);
