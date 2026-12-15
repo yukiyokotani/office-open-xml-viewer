@@ -15,7 +15,7 @@ describe('WORD_TOP_LINE_PUNCTUATION_COMPRESSION', () => {
   it('keeps to the measured scope', () => {
     const body = {
       story: 'body', nested: false, framed: false, rtl: false, horizontal: true, grid: 'none', tabs: false,
-      fields: false,
+      fields: false, sourceExcluded: false,
     } as const;
     expect(wordTopLinePunctuationInScope(body)).toBe(true);
     expect(wordTopLinePunctuationInScope({ ...body, grid: 'linesAndChars' })).toBe(true);
@@ -28,6 +28,7 @@ describe('WORD_TOP_LINE_PUNCTUATION_COMPRESSION', () => {
     expect(wordTopLinePunctuationInScope({ ...body, horizontal: false })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, tabs: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, fields: true })).toBe(false);
+    expect(wordTopLinePunctuationInScope({ ...body, sourceExcluded: true })).toBe(false);
   });
 
   it('applies to Chinese, Japanese and Korean runs ([MS-OE376] §2.1.68)', () => {

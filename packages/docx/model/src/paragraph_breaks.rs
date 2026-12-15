@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn top_line_punct_source_tab_reaches_every_piece() {
+    fn top_line_punct_source_excluded_reaches_every_piece() {
         let text = |text: &str| {
             DocRun::Text(Box::new(crate::TextRun {
                 text: text.into(),
@@ -573,7 +573,7 @@ mod tests {
         let pieces = |source_tab: bool| {
             let para = DocParagraph {
                 top_line_punct: true,
-                top_line_punct_source_tab: source_tab,
+                top_line_punct_source_excluded: source_tab,
                 runs: vec![
                     text("a"),
                     DocRun::Break {
@@ -587,7 +587,7 @@ mod tests {
             let mut flags = Vec::new();
             visit_para_on_page_breaks::<()>(para, false, |piece| {
                 if let ParaPiece::Para(p) = piece {
-                    flags.push(p.top_line_punct_source_tab);
+                    flags.push(p.top_line_punct_source_excluded);
                 }
                 Ok(())
             })

@@ -1679,10 +1679,15 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
 function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
   const { breakerState } = context;
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a retracted opener that will lead
-  // the next line gives that line its half cell, as it gave this one.
-  const retraction = context.retractLineEndForbidden(s, (retractedPx, head) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth,
-    lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context.wrapCtx, context.strAdvance)));
+  // the next line gives that line its half cell, as it gave this one. And a
+  // forbidden end the half cell of this line let on, which the line without
+  // it could not hold, moves down whatever follows: without the rule the
+  // line breaks before it, so the rule never leaves it at a line end.
+  const admittedByAllowance = breakerState.lineStartCompressionPx > 0
+    && !context.fitsMeasuredWidth(breakerState.currentWidth, context.availW() - breakerState.lineStartCompressionPx);
+  const retraction = context.retractLineEndForbidden(s, (retractedPx, head) => admittedByAllowance
+    || context.fitsMeasuredWidth(retractedPx + unitWidth,
+      lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context.wrapCtx, context.strAdvance)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') return false;
   breakerState.queue.unshift(s);

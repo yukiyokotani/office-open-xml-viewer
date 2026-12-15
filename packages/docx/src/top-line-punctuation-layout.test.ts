@@ -215,4 +215,26 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(complex))).toEqual({ xPt: 0, line: 0 });
     expect(markStart(paragraph(run('（乙乙')))).toEqual({ xPt: -5, line: 0 });
   });
+
+  it('keeps the field result exclusion of the source paragraph', () => {
+    // Across a page break, and in a paragraph lying inside a complex field's
+    // result that started in an earlier paragraph.
+    expect(markStart(paragraph(simpleField(' SEQ Figure ', run('1')) + pageBreak + run('（乙乙')), '（', 1))
+      .toEqual({ xPt: 0, line: 0 });
+    const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> SEQ Figure </w:instrText></w:r>'
+      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>';
+    const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    expect(markStart(paragraph(begin + run('甲')) + paragraph(run('（乙乙')) + paragraph(run('丙') + end)))
+      .toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('never ends a line with an opener only its half cell let on (kinsoku)', () => {
+    // 10pt cells in a 36pt band: the fourth cell, an opener, fits only with
+    // the half cell, and the Latin word after it fits nowhere with it. The
+    // breaks are main's: the opener moves down.
+    const body = (top: boolean) => paragraph(run('（甲甲（') + run('ABCD') + run(' 甲'), { bandPt: 36, top });
+    const off = lineTexts(body(false));
+    expect(off[0]).toBe('（甲甲');
+    expect(lineTexts(body(true))).toEqual(off);
+  });
 });
