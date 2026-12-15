@@ -60,7 +60,7 @@ function paragraph(runs: string, { top = true, bandPt, pPr = '' }: { top?: boole
   return `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}${pPr}${indent}</w:pPr>${runs}</w:p>`;
 }
 
-function layout(body: string, sectPr = '') {
+function layout(body: string, sectPr = '', settings?: string) {
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
     + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
@@ -71,12 +71,16 @@ function layout(body: string, sectPr = '') {
       + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
       + '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
       + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + (settings === undefined ? '' : '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
       + '</Types>')],
     ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + `<Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)],
     ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-      + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/></Relationships>`)],
+      + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/>`
+      + (settings === undefined ? '' : `<Relationship Id="rIdSet" Type="${rel}/settings" Target="settings.xml"/>`)
+      + '</Relationships>')],
     ['word/document.xml', xml(document)],
+    ...(settings === undefined ? [] : [['word/settings.xml', xml(`<w:settings xmlns:w="${W}">${settings}</w:settings>`)] as [string, Uint8Array]]),
     ['word/media/p.png', PNG],
   ])));
   let model: DocxDocumentModel;
@@ -135,8 +139,8 @@ function lineTexts(body: string): string[] {
 
 /** Each line of the first paragraph on the first page: its text, with
  * every other placement shown by its kind. */
-function lineContents(body: string): string[] {
-  const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
+function lineContents(body: string, settings?: string): string[] {
+  const node = layout(body, '', settings)[0]!.layers.body.find((item) => item.kind === 'paragraph');
   if (node?.kind !== 'paragraph') throw new Error('no paragraph');
   return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''));
 }
@@ -300,6 +304,18 @@ describe('topLinePunct through the parser and layout', () => {
     const body = (bandPt: number, top: boolean) => paragraph(bold('​') + run('（甲甲甲'), { bandPt, top });
     expect(lineContents(body(36, true))).toEqual(lineContents(body(41, false)));
     expect(lineContents(body(36, true))).not.toEqual(lineContents(body(36, false)));
+  });
+
+  it('leaves a justified mode-15 line led by a zero-width space at the plain measure (known gap)', () => {
+    // Justified admission takes the ZWSP and the opener as one candidate
+    // before the line-start decision sees the opener, so the line is laid
+    // out in the plain measure, as without the rule: under-compression.
+    const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+    const rPr = (extra = '') => `<w:rPr>${extra}<w:sz w:val="40"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr>`;
+    const body = (top: boolean) => `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}<w:ind w:right="8640"/><w:jc w:val="both"/></w:pPr>`
+      + `<w:r>${rPr('<w:b/>')}<w:t>​</w:t></w:r><w:r>${rPr()}<w:t xml:space="preserve">（甲 </w:t></w:r>`
+      + `<w:r>${rPr()}<w:t>乙</w:t></w:r></w:p>`;
+    expect(lineContents(body(true), mode15)).toEqual(lineContents(body(false), mode15));
   });
 
   it('compresses only a mark that is a grapheme cluster of its own', () => {
