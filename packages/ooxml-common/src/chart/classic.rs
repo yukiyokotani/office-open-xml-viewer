@@ -3617,8 +3617,9 @@ fn effective_ax_pos(node: roxmltree::Node, right_edge: Option<roxmltree::Node>) 
     child(node, "axPos").and_then(|c| attr(&c, "val"))
 }
 
-/// The one of two `axPos="l"` value axes that crosses at max (with no
-/// `crossesAt`), when the other does not and no category axis is reversed.
+/// The one of two `axPos="l"` value axes that crosses a category axis at max
+/// (with no `crossesAt`), when the other does not and no category axis is
+/// reversed.
 fn max_crossing_left_value_axis<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     first: roxmltree::Node<'a, 'input>,
@@ -3639,5 +3640,14 @@ fn max_crossing_left_value_axis<'a, 'input>(
     {
         return None;
     }
-    Some(if at_max(first) { first } else { second })
+    let axis = if at_max(first) { first } else { second };
+    // It must cross a real category axis: a scatter chart's two value axes
+    // (openpyxl writes both at axPos="l") have none and keep main's reading.
+    let crossed = child(axis, "crossAx").and_then(|c| attr(&c, "val"))?;
+    root.descendants()
+        .any(|n| {
+            matches!(n.tag_name().name(), "catAx" | "dateAx")
+                && child(n, "axId").and_then(|c| attr(&c, "val")).as_deref() == Some(&*crossed)
+        })
+        .then_some(axis)
 }

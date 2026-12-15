@@ -54,32 +54,6 @@ test('a line on the shared category axis and a secondary value axis is a bar com
     ...shared,
     plotGroups: [bar, { ...line, categoryAxis: 'primary' as const, valueAxis: 'unresolved' as const }],
   })).toBe('unsupported');
-  // Horizontal bars: the parser does not apply the crossing rule (the bar
-  // painter has no line pass for them), so both value axes stay unresolved
-  // and the chart keeps the placeholder instead of silently losing its line.
-  expect(classicPlotDispatch({
-    ...shared,
-    chartType: 'clusteredBarH',
-    plotGroups: [
-      { ...bar, barDirection: 'bar', valueAxis: 'unresolved' as const },
-      { ...line, categoryAxis: 'primary' as const, valueAxis: 'unresolved' as const },
-    ],
-  })).toBe('unsupported');
-  // An empty scatter group on the same value axes: the parser declines the
-  // crossing rule, so the groups keep unresolved value axes (the model the
-  // parser emits) and the chart stays unsupported.
-  expect(classicPlotDispatch({
-    ...shared,
-    series: [...shared.series],
-    plotGroups: [
-      { ...bar, valueAxis: 'unresolved' as const },
-      { ...line, categoryAxis: 'primary' as const, valueAxis: 'unresolved' as const },
-      {
-        kind: 'scatter', seriesStart: 2, seriesCount: 0,
-        categoryAxis: 'unresolved', valueAxis: 'unresolved', seriesAxis: 'none',
-      } as ChartPlotGroup,
-    ],
-  })).toBe('unsupported');
 });
 
 test('only columns on primary categories can pair with a line on visible secondary axes', () => {

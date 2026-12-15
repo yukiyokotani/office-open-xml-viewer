@@ -3191,5 +3191,27 @@ mod tests {
                 "{primary}{secondary}{cat_extra}"
             );
         }
+        // openpyxl's ScatterChart with y_axis.crosses="max": two value axes,
+        // both axPos="l", and no category axis. Not re-read (the max axis
+        // crosses no catAx): the group keeps the axes it has without the
+        // crossing, and no secondary value axis appears.
+        let scatter = |y_crosses: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val="lineMarker"/><c:ser><c:idx val="0"/><c:xVal><c:numRef><c:f>X</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:f>Y</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:yVal></c:ser><c:axId val="10"/><c:axId val="20"/></c:scatterChart><c:valAx><c:axId val="10"/><c:axPos val="l"/><c:crossAx val="20"/></c:valAx><c:valAx><c:axId val="20"/><c:axPos val="l"/><c:crossAx val="10"/>{y_crosses}</c:valAx></c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("scatter parses")
+        };
+        let at_max = scatter(max);
+        assert_eq!(value_axes(&at_max), value_axes(&scatter("")));
+        assert!(!value_axes(&at_max).contains(&"secondary".to_string()));
+        assert!(at_max.secondary_val_axis.is_none());
     }
 }
