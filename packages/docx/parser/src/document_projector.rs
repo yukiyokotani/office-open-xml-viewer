@@ -1225,7 +1225,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             scan.element(namespace, start, context, empty);
             return;
         }
-        if self.capture.is_none() && self.body_content_depth == Some(self.depth) {
+        if self.break_line_successor
+            && self.capture.is_none()
+            && self.body_content_depth == Some(self.depth)
+        {
             let local = start.local_name();
             if !(is_w_ns(namespace) && matches!(local.as_ref(), b"p" | b"tbl")) {
                 self.break_line_successor = false;

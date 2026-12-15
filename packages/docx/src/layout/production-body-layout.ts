@@ -186,7 +186,7 @@ import {
 } from './upright-block-index.js';
 import { ownedParagraphAnchorCollisions, inheritedParagraphAuthorityForReacquisition, TRANSIENT_TABLE_FINAL_FRAME_EXCLUSION_PREFIX } from './paragraph-wrap-registry.js';
 import { acquireRegisteredParagraph } from './registered-paragraph-acquisition.js';
-import { paragraphAnchorCollisions, paragraphWrapExclusions } from './paragraph-float-authority.js';
+import { floatWrapsText, paragraphAnchorCollisions, paragraphWrapExclusions } from './paragraph-float-authority.js';
 import { applyDrawingMLCollisionRegistryDelta, createDrawingMLCollisionRegistry, drawingMLCollisionRegistryDelta, validateDrawingMLCollisionRegistryDelta } from './drawingml-collision-registry.js';
 import { resolveAnchorFrame } from './anchor-frame.js';
 import { isPageLevelWrapFloat } from './anchor-classification.js';
@@ -4386,10 +4386,11 @@ function openConcreteBodyLayoutSession(
       const demanded = demandedFamilies();
       return families.every((family) => demanded.has(family.trim().toLowerCase()));
     },
-    breakLineProbeObstructed(location) {
-      // Any wrap exclusion on the page, of any wrap type and anywhere
-      // (margins and outdents included): no geometry is computed.
-      return paragraphWrapExclusions(state.floats, location.flowDomainId).length > 0;
+    breakLineProbeObstructed() {
+      // Any float on the page that paragraphWrapExclusions would project, of
+      // any wrap type and anywhere (margins and outdents included): no
+      // geometry is computed.
+      return state.floats.some(floatWrapsText);
     },
     measureLeadingColumnBreakLine(line, sourceRef, location) {
       const candidate = { ...state };

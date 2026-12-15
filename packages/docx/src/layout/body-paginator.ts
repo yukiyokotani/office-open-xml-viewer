@@ -3984,7 +3984,16 @@ function* paginateBodyPassSteps(
           // before any transition, pageBreakBefore included. The page that
           // pageBreakBefore opens is never probed: it has no content, so it
           // holds the line unmeasured (below), and only this page can be.
-          || session.breakLineProbeObstructed?.(acquisitionLocation(state)) !== false) return false;
+          || session.breakLineProbeObstructed?.(acquisitionLocation(state)) !== false
+          // A page (or column) that holds a note reserve, a footnote
+          // reference or a pending note continuation: the probe's room is
+          // reduced by notes no control measured, so the earlier path.
+          // Decided before any transition.
+          || state.footnoteReservePt > 0
+          || pendingFootnotes.size > 0
+          || hasFootnoteReferenceOnPage(state.flow.pageIndex)
+          || columnBandReservesByPage.has(state.flow.pageIndex)
+          || (noteController?.area.heightPt ?? 0) > 0) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
         // there (#2505 r12).
         if (startsPage) {

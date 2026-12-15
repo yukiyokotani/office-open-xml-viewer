@@ -1365,7 +1365,9 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
     // WORD_PAGE_BREAK_LINE_OCCUPANCY facts.
-    ...(isMeasuredTextParagraph(paragraph) ? { measuredText: true as const } : {}),
+    // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured.
+    ...(isMeasuredTextParagraph(paragraph) && paragraph.numbering?.picBulletImagePath === undefined
+      ? { measuredText: true as const } : {}),
     // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
     // after its own content: drawings and anchors, never text.
     ...(carriesAnchorRuns ? { carriedAnchorRuns: true as const } : {}),

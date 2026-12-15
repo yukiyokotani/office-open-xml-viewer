@@ -80,6 +80,8 @@ type Options = Readonly<{
   withoutBreakLines?: boolean;
   /** Children of w:footnotes (separators are added). */
   footnotes?: string;
+  /** Children of w:numbering; relationship `pic` names the test image. */
+  numbering?: string;
   /** Lay out the markup view (tracked changes shown). */
   markup?: boolean;
   /** Extra attributes (namespaces, mc:Ignorable) of w:document. */
@@ -153,7 +155,7 @@ function layoutPages(body: string, options: Options = {}) {
 
 function documentFor(body: string, {
   mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
-  footnotes, rootAttributes = '',
+  footnotes, numbering, rootAttributes = '',
 }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
@@ -165,7 +167,12 @@ function documentFor(body: string, {
       ${settings ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
       ${footnotes !== undefined ? `<Relationship Id="fn" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
+      ${numbering !== undefined ? `<Relationship Id="num" Type="${rel}/numbering" Target="numbering.xml"/>` : ''}
     </Relationships>`],
+    ...(numbering !== undefined ? [
+      ['word/_rels/numbering.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="pic" Type="${rel}/image" Target="media/a.png"/></Relationships>`],
+      ['word/numbering.xml', `<w:numbering xmlns:w="${w}" xmlns:r="${rel}" xmlns:v="${v}" xmlns:o="urn:schemas-microsoft-com:office:office">${numbering}</w:numbering>`],
+    ] as [string, string][] : []),
     ...(footnotes !== undefined ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}" xmlns:v="${v}" xmlns:w10="${w10}">
       <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
       <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
@@ -1054,6 +1061,28 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     const outdented = `${float('<wp:wrapSquare wrapText="bothSides"/>', 50800, 190500)}${lines('L', 7)}`
       + `${breakPara('<w:ind w:left="-400"/>')}${para('TEXT')}`;
     for (const option of options) same(outdented, option);
+  });
+
+  it('keeps the earlier path before a successor with a picture bullet', () => {
+    const numbering = '<w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape id="b" style="width:9pt;height:9pt" o:bullet="t">'
+      + '<v:imagedata r:id="pic"/></v:shape></w:pict></w:numPicBullet>'
+      + '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="\uF0B7"/>'
+      + '<w:lvlPicBulletId w:val="0"/><w:pPr><w:ind w:left="400" w:hanging="400"/></w:pPr></w:lvl></w:abstractNum>'
+      + '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>';
+    const bulleted = para('TEXT', '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
+    for (const k of [9, 10]) {
+      const body = `${lines('L', k)}${BREAK}${bulleted}`;
+      for (const options of [{ mode: 15, numbering }, { numbering }] as const) same(body, options);
+    }
+  });
+
+  it('keeps the earlier path on a page holding a note reserve', () => {
+    const note = '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
+    const noted = `<w:p><w:r><w:t>NOTED</w:t></w:r>${NOTE_REF}</w:p>`;
+    for (const k of [6, 7, 8]) {
+      const body = `${lines('L', k)}${noted}${BREAK}${para('TEXT')}`;
+      for (const options of [{ mode: 15, footnotes: note }, { footnotes: note }] as const) same(body, options);
+    }
   });
 
   it('places the successor of a hinted break as of an unhinted one', () => {
