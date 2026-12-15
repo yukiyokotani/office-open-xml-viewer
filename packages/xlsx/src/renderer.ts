@@ -10,7 +10,7 @@ import type { CjkLang } from '@silurus/ooxml-core';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import {
-  breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
+  breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight, shapeTextRotation,
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
@@ -5472,15 +5472,18 @@ function drawShape(
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
   if (!hitStroke && shape.text) {
-    const stacked = shape.text.vert === 'wordArtVert' || shape.text.vert === 'wordArtVertRtl';
-    if (stacked && (shape.flipH || shape.flipV)) {
-      // Issue #1668 Excel controls: WordArt stays readable under flipH;
-      // flipV turns its unmirrored frame 180 degrees. Cancel the shape mirror
-      // first, keeping the authored rotation and physical text insets.
+    if (shape.flipH || shape.flipV) {
+      // The flips mirror the geometry only; the text stays readable (#2533),
+      // as in the PPTX shape painter. Cancel the mirror about the frame centre,
+      // then turn the body to the shared readable text rotation, so it keeps
+      // its physical insets and anchor. The body fills the whole frame, which
+      // is symmetric about that centre, so the flips do not move it. Excel's
+      // #1668 controls measured the stacked WordArt case (flipV turns it 180°).
+      const delta = shapeTextRotation(shape.text.vert, shape.rot, shape.flipH === true, shape.flipV === true) - shape.rot;
       ctx.save();
       ctx.translate(sw / 2, sh / 2);
       ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
-      if (shape.flipV) ctx.rotate(Math.PI);
+      if (delta % 360 !== 0) ctx.rotate((delta * Math.PI) / 180);
       ctx.translate(-sw / 2, -sh / 2);
       drawShapeText(ctx, shape.text, sw, sh, cs, cjkFallback);
       ctx.restore();

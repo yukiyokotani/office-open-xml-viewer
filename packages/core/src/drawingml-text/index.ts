@@ -28,3 +28,4 @@ export {
   paintStackedRotated,
 } from './stacked-glyphs.js';
 export type { StackedFace, StackedCluster, StackedClusterAdvances } from './stacked-glyphs.js';
+export { reflectedShapeTextRotation, shapeTextRotation } from './shape-text-rotation.js';
