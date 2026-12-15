@@ -1548,6 +1548,28 @@ pub struct DocParagraph {
     /// ECMA-376 §17.3.1.21 `w:overflowPunct` — permit one punctuation
     /// character beyond paragraph extents. Omission defaults to true.
     pub overflow_punct: bool,
+    /// ECMA-376 §17.3.1.43 `w:topLinePunct` resolved through the style
+    /// cascade: present (`true`) only when on; omission means off.
+    #[serde(
+        rename = "topLinePunct",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub top_line_punct: bool,
+    /// topLinePunct is on and the source paragraph holds content the
+    /// topLinePunct layout scope leaves out: a tab the renderer lays out
+    /// (`w:tab`, `w:ptab`, or U+0009 in run or deleted text), or field result
+    /// text (a simple field, any part of a complex field, or a complex field
+    /// carried over from an earlier paragraph), even where the runs do not keep
+    /// it. Normalization splits a paragraph at page and column breaks
+    /// (`split_para_on_page_breaks`) and every piece carries this fact of the
+    /// whole source paragraph.
+    #[serde(
+        rename = "__topLinePunctSourceExcluded",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub top_line_punct_source_excluded: bool,
     /// ECMA-376 §17.3.1.2 `w:autoSpaceDE` resolved through the style cascade:
     /// `Some(false)` when disabled; omitted (`None`) means the spec default, on.
     #[serde(
@@ -1805,6 +1827,11 @@ pub struct FramePr {
     /// w — exact frame width (pt). 0/absent ⇒ auto (max content line width).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub w: Option<f64>,
+    /// The effective `w` is literally `"0"`, the spelling Word controls
+    /// measured as automatic width (#2618). Private wire fact for paragraph
+    /// frame sizing; another spelling that reads as 0 keeps an exact width.
+    #[serde(rename = "__wAutomatic", skip_serializing_if = "std::ops::Not::not")]
+    pub w_automatic: bool,
     /// h — frame height (pt). Meaning gated by h_rule. 0/absent ⇒ auto.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub h: Option<f64>,

@@ -373,6 +373,8 @@ export type ParagraphAcquisitionInput = DeepReadonly<Omit<DocParagraph, 'runs'>>
 export type ParagraphLayoutSource = DeepReadonly<Omit<DocParagraph, 'runs'>> & Readonly<{
   runs: readonly (DeepReadonly<DocRun> | ParagraphAcquisitionRun)[];
   complexFieldBoundaries?: readonly ComplexFieldBoundaryInput[];
+  /** The parser's InternalDocParagraph.__topLinePunctSourceExcluded. */
+  __topLinePunctSourceExcluded?: boolean;
   numberingMarkerShapeInput?: NumberingMarkerShapeInput;
   paragraphMarkShapeInput?: NumberingMarkerShapeInput;
 }>;

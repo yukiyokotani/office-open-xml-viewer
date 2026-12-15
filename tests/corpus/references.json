@@ -903,9 +903,17 @@
     "source": "d86b68daac5c87cfc6a2411ed64ac2cb3cc2807b311958f952b8eaea9b3aea88",
     "pdf": "aa1c14ad8307936303bb02c72d81371072f4a59ec9d9be1279fa47dbe20125f4"
   },
+  "docx-119-style-frame-cancel.win.pdf": {
+    "source": "ea4e246ca4129638f28998f604264775b4907313e0ccbd8f5c080e42b253aa5a",
+    "pdf": "afadf2b26014f2b5bc51f48c0802aa78f54a48a05471105aba8f1afca1d7178a"
+  },
   "docx-120-wmf-default-charset.win.pdf": {
     "source": "b69f75ec28b5c008d72598584e84b920fac0a81c54a227276090417a46c9bddc",
     "pdf": "c61521c1c1d86bc4cd91fae27b2cf5bdc25321e08c71602721e871baaaf4d9af"
+  },
+  "docx-123-top-line-punctuation.win.pdf": {
+    "source": "cb978c05a71241fb2b8a6f2bf360e12145e9f6b604a36bd54e024828f8306950",
+    "pdf": "31a47b7a248d79deed1772ec51fe836562d1cc6aa8491164cd5ed920d43fc73b"
   },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
@@ -1099,6 +1107,10 @@
     "source": "ae4be6961f2b95b67aa1fbbf25d510d0445c034d40e38e6d0785df2006678213",
     "pdf": "ea0155c9058b285dc91bea8eb5ec4e430e9828a593e3faf81bc42ee8d6283f46"
   },
+  "pptx-025-picture-fill-shape-text.win.pdf": {
+    "source": "092f82c68686e7ea7cd8c3b38b3dad3210b01088111fb3aa871ba61698f52f5c",
+    "pdf": "32c7bd61e66941454e267f6f2e2c43f720411bdb238e8876a0975ef6a533b892"
+  },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
     "pdf": "327a2e865ce85ccf2d0fa3b4e5ddf09f7b6505dcf74035fd4abdf13b3c2b599f"
@@ -1138,5 +1150,9 @@
   "xlsx-020-line-secondary-category-axis.win.pdf": {
     "source": "567b584d58fbb0e0e3d70499f52f3cba853d61e1c83324c7146142fb027d201d",
     "pdf": "654aef389b2d3122a33a441f38bde1e849847b4c0423ea5e2002afa356bfdf95"
+  },
+  "xlsx-027-shared-category-secondary-value.win.pdf": {
+    "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
+    "pdf": "0fff61dfd1a1c4dd55f00a84efdca11cf09ac0fe5ac2b20031df94c390eb9ed7"
   }
 }

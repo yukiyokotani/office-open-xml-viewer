@@ -63,7 +63,13 @@ it('retains defaults that size or position a frame, and lets direct frame proper
   expect(firstFrame(neutralFrame.replace('w:w="0"', 'w:w="720"'))?.w).toBe(36);
   expect(firstFrame(neutralFrame.replace('w:h="0"', 'w:h="720"'))?.h).toBe(36);
   expect(firstFrame(neutralFrame.replace('w:xAlign="left"', 'w:xAlign="right"'))?.xAlign).toBe('right');
-  expect(firstFrame('', neutralFrame)?.w).toBe(0);
+  // The same element declared by the paragraph itself positions nothing:
+  // Word for Windows lays it out as an ordinary paragraph (#2618 control C5).
+  expect(firstFrame('', neutralFrame)).toBeUndefined();
+  // A framePr in pPrDefault turns cancellation off for the document: the
+  // measured C9 forms keep their frame over a default frame.
+  expect(firstFrame(neutralFrame, '<w:framePr w:vAnchor="margin" w:wrap="auto"/>')).toBeDefined();
+  expect(firstFrame('<w:framePr w:w="0" w:h="0"/>', neutralFrame)).toBeDefined();
   // Only the bare and the fully spelled-out forms are inert; every mixed
   // form keeps its frame.
   for (const mixed of [

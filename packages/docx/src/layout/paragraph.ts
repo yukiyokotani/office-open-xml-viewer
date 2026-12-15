@@ -176,6 +176,7 @@ import {
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
+  wordFrameAuthoredWidthPt,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -469,6 +470,8 @@ export interface PlanLineInput {
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (LayoutLine.listLabelShiftPx). */
   readonly listLabelShiftPt?: number;
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION (LayoutLine.lineStartCompressionPx). */
+  readonly lineStartCompressionPt?: number;
   readonly isLastLine: boolean;
   readonly stretchLastLine: boolean;
   /** Exact lines paint run shading through the authored line box. */
@@ -1632,7 +1635,10 @@ export function planLine(input: PlanLineInput): LineLayout {
       ? finitePt(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
       : input.firstLineIndentPt ?? 0)
     // An end- or centre-aligned list label starts before its position.
-    - (input.listLabelShiftPt ?? 0);
+    - (input.listLabelShiftPt ?? 0)
+    // A line-start opening mark loses its leading half cell: the line starts
+    // that much earlier, as the end-aligned label above does.
+    - (input.lineStartCompressionPt ?? 0);
   const physicalStartOffsetPt = input.baseRtl ? 0 : logicalStartOffsetPt;
   const effectiveAvailableWidthPt = input.baseRtl
     ? availableWidthPt - logicalStartOffsetPt
@@ -4809,6 +4815,7 @@ function planMeasuredLines(
       // first line (LayoutLine.listLabelFirstIndent).
       isFirstLine: lineIndex === 0 || raw.listLabelFirstIndent === true,
       ...(raw.listLabelShiftPx !== undefined ? { listLabelShiftPt: raw.listLabelShiftPx } : {}),
+      ...(raw.lineStartCompressionPx !== undefined ? { lineStartCompressionPt: raw.lineStartCompressionPx } : {}),
       isLastLine: (raw.physicalLineIndex ?? lineIndex)
         === (measured.lines.at(-1)!.layout.physicalLineIndex ?? measured.lines.length - 1),
       stretchLastLine: context.stretchLastLine,
@@ -8750,8 +8757,10 @@ export function acquireRetainedFrameGroup(
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const fp = group.framePr;
-  const finalWidthPt = fp.w != null
-    ? Math.max(0, fp.w)
+  // WORD_FRAME_ZERO_WIDTH_AUTOMATIC: an authored w="0" is automatic width.
+  const authoredWidthPt = wordFrameAuthoredWidthPt(fp);
+  const finalWidthPt = authoredWidthPt != null
+    ? Math.max(0, authoredWidthPt)
     : Math.max(0, ...group.members.map((paragraph, index) =>
         measureParagraphIntrinsicWidth(
           paragraph,

@@ -785,4 +785,10 @@ export interface PictureElement {
   /** `<a:sp3d>` 3D shape properties (ECMA-376 §20.1.5.12). Parsed but not
    *  rendered in Phase A. */
   sp3d?: Sp3d;
+  /**
+   * Text of a `p:sp` whose fill is `a:blipFill` (ECMA-376 §20.1.8.14). The
+   * picture paints the image; this shape, with no fill, outline or effects,
+   * paints the element's text in the text frame a `p:sp` defines, on top.
+   */
+  textShape?: ShapeElement;
 }
