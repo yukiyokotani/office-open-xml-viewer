@@ -398,30 +398,6 @@ function nodeRefersToFootnote(node: unknown): boolean {
   return result;
 }
 
-/** Whether `node` refers to a note of any kind (footnote or endnote) at any
- * depth, text box and drawing stories included (the members
- * refersToFootnote reads). Stops at the first reference; each paragraph,
- * table and text box answer is kept. */
-export function refersToNote(node: ParagraphLayout | TableLayout): boolean {
-  return nodeRefersToNote(node);
-}
-const nodesReferringToNotes = new WeakMap<object, boolean>();
-
-function nodeRefersToNote(node: unknown): boolean {
-  if (node === null || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(nodeRefersToNote);
-  const record = node as Readonly<Record<string, unknown>>;
-  const cached = record.kind === 'paragraph' || record.kind === 'table' || record.kind === 'textbox';
-  if (cached) {
-    const known = nodesReferringToNotes.get(node);
-    if (known !== undefined) return known;
-  }
-  const result = ((record.kind === 'text' || record.kind === 'anchor-host') && record.noteReference != null)
-    || FOOTNOTE_REFERENCE_MEMBERS.some((key) => key in record && nodeRefersToNote(record[key]));
-  if (cached) nodesReferringToNotes.set(node, result);
-  return result;
-}
-
 export function footnoteIdsInRetainedLines(lines: readonly LineLayout[]): readonly string[] {
   return noteIdsInRetainedLines(lines, 'footnote');
 }

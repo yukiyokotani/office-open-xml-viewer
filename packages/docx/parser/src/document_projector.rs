@@ -176,12 +176,6 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// for the semantic body pass (`with_break_line_classification`), not
     /// for preflight or the REF pass, which read no verdict.
     classify_break_lines: bool,
-    /// word-page-break-line-occupancy: the raw part holds a column break
-    /// (`br` with `type="column"`, hidden or not) or a multi-column section
-    /// (`cols` with `num` above 1, or any `col`), seen before any Markup
-    /// Compatibility processing or filtering. Break lines are then off for
-    /// the whole document (parser.rs).
-    columns_seen: bool,
     finished: bool,
 }
 
@@ -215,7 +209,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             discarded_provisional_choices: 0,
             break_line_successor: false,
             classify_break_lines: false,
-            columns_seen: false,
             finished: false,
         }
     }
@@ -224,16 +217,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
     pub(crate) fn with_break_line_classification(mut self) -> Self {
         self.classify_break_lines = true;
         self
-    }
-
-    /// `with_break_line_classification`, skipped where break lines are
-    /// already off for the whole document.
-    pub(crate) fn with_break_line_classification_unless(self, off: bool) -> Self {
-        if off {
-            self
-        } else {
-            self.with_break_line_classification()
-        }
     }
 
     pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
@@ -428,17 +411,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                             Event::Text(text) => scan.text(text.as_ref()),
                             Event::GeneralRef(_) | Event::CData(_) => scan.cdata(),
                             _ => scan.other(),
-                        }
-                    } else if self.capture.is_none() && self.break_line_successor {
-                        // Between a break paragraph and the next block the
-                        // same events decline as inside one: a comment, a
-                        // processing instruction or non-whitespace character
-                        // data ends the successor mode; whitespace-only text
-                        // is XML formatting.
-                        let formatting = matches!(&event, Event::Text(text)
-                            if text.iter().all(u8::is_ascii_whitespace));
-                        if !formatting {
-                            self.break_line_successor = false;
                         }
                     }
                     let retained_content = self.frames.last().is_some_and(|frame| {
@@ -741,13 +713,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             }
         }
         false
-    }
-
-    /// word-page-break-line-occupancy: whether the raw part held a column
-    /// break or a multi-column section (`columns_seen`); complete once the
-    /// part has been read through.
-    pub(crate) fn columns_seen(&self) -> bool {
-        self.columns_seen
     }
 
     pub(crate) fn plan(&self) -> Result<DocumentBodyPlan, String> {
@@ -1245,9 +1210,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         context: &NamespaceContext,
         empty: bool,
     ) {
-        if !self.columns_seen {
-            self.columns_seen = raw_column_element(start);
-        }
         if let Some(scan) = self.raw_scan() {
             scan.element(namespace, start, context, empty);
             return;
@@ -1680,31 +1642,6 @@ fn attribute_value<R>(
     Ok(None)
 }
 
-/// word-page-break-line-occupancy: a raw `br` whose `type` is `column`, a
-/// `cols` whose `num` is above 1, or any `col`, by local names, whatever the
-/// namespace (blunt: no control has a column break or columns beside an
-/// applied break line).
-fn raw_column_element(start: &BytesStart<'_>) -> bool {
-    let attribute = |name: &[u8]| {
-        start
-            .attributes()
-            .flatten()
-            .find(|attribute| attribute.key.local_name().as_ref() == name)
-            .map(|attribute| attribute.value.into_owned())
-    };
-    match start.local_name().as_ref() {
-        b"br" => attribute(b"type").is_some_and(|value| value == b"column"),
-        b"cols" => attribute(b"num").is_some_and(|value| {
-            std::str::from_utf8(&value)
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok())
-                .is_none_or(|num| num > 1)
-        }),
-        b"col" => true,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{BufReader, Cursor};
@@ -1928,16 +1865,6 @@ mod tests {
         // A hidden paragraph consumes the successor mode.
         let hidden = r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
         assert_eq!(sources(&format!("{BREAK}{hidden}{TEXT}")), [B, S, U]);
-        // Between the two blocks: a comment, a processing instruction or
-        // stray characters end the successor mode; formatting whitespace not.
-        for between in ["<!-- c -->", "<?pi x?>", "x", "&amp;", "<![CDATA[ ]]>"] {
-            assert_eq!(
-                sources(&format!("{BREAK}{between}{TEXT}")),
-                [B, U],
-                "{between}"
-            );
-        }
-        assert_eq!(sources(&format!("{BREAK}\n  \t{TEXT}")), [B, S]);
         // Measured source: formatting, identifiers, hints and preserved text.
         let measured_break = r#"<w:p w:rsidR="00AB1234" w:rsidRDefault="00AB1234" w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:sz w:val="20"/></w:rPr></w:pPr><w:r w:rsidR="00AB1234"><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#;
         let measured_text =

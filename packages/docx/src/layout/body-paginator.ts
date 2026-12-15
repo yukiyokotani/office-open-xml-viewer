@@ -142,7 +142,6 @@ import {
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
-  refersToNote,
 } from './note-reference-ownership.js';
 import { exactRetainedColumnBalanceTarget } from './column-balance-frontier.js';
 import { composeCanonicalSectionFlow } from './section-flow-composition.js';
@@ -3953,13 +3952,6 @@ function* paginateBodyPassSteps(
       // page break directly followed by a page-advancing section start
       // (outgoing continuous or nextColumn section), where the incoming start
       // advances the page again (unmeasured).
-      // WORD_PAGE_BREAK_LINE_OCCUPANCY: whether the current page paints a
-      // footnote or endnote reference (any note kind). Read only at a break
-      // that could place its line.
-      const pageHoldsNoteReference = (target: BodyPaginationState): boolean => (
-        target.pages[target.flow.pageIndex]?.accumulator.paint.some(({ layer, node }) => layer === 'body'
-          && (node.kind === 'paragraph' || node.kind === 'table') && refersToNote(node)) ?? true
-      );
       const placeBreakLine = function* (
         entryIndex: number,
         line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'],
@@ -4005,7 +3997,9 @@ function* paginateBodyPassSteps(
           || state.footnoteReservePt > 0
           || pendingFootnotes.size > 0
           || hasFootnoteReferenceOnPage(state.flow.pageIndex)
-          || pageHoldsNoteReference(state)
+          // Endnotes: any in the document (their references are not
+          // tracked per page here).
+          || (input.endnoteIds?.length ?? 0) > 0
           || columnBandReservesByPage.has(state.flow.pageIndex)
           || (noteController?.area.heightPt ?? 0) > 0) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
