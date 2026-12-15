@@ -341,6 +341,23 @@ describe('rows without a selectable unit', () => {
     expect(tableOf(pages[0]!)!.flowBounds.heightPt).toBe(BAND_PT);
   });
 
+  // #2609: the same rows without cantSplit. Nothing in them can be cut, so
+  // each is one fragment clipped at the band end, as the cantSplit row above,
+  // and the next row starts the next page.
+  it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('places a cell-less or vMerge-only row without cantSplit clipped at the band end (%s)', (_name, mode) => {
+    for (const [rows, expected] of [
+      [cellLess(AT_LEAST), ['', 'R2,AFTER']],
+      [merged(AT_LEAST, 'restart', '<w:p/>') + merged(AT_LEAST, 'continue', '<w:p/>'), ['', '', 'R2,AFTER']],
+    ] as const) {
+      const pages = layout(`${table(rows + row(para('R2')))}${para('AFTER')}`, mode);
+      expect(textsOf(pages)).toEqual(expected);
+      for (const page of pages.slice(0, -1)) {
+        expect(tableOf(page)!.flowBounds.heightPt).toBe(BAND_PT);
+        expect(tableOf(page)!.clipBounds?.heightPt).toBe(BAND_PT);
+      }
+    }
+  });
+
   it('mode 15: a row that keeps the clip charges the pages it hides as before', () => {
     // 220pt of row in a 100pt band: clipped on page 1, one hidden page,
     // and the next row on page 3, at the top level and nested alike.
@@ -379,7 +396,7 @@ describe('rows without a selectable unit', () => {
   // holding a table of such rows or two of them side by side, with and without cantSplit: every one
   // lays out, in both modes, with the paragraph after the table on its
   // last page.
-  it('lays out every generated table of unit-less rows', () => {
+  it.each([false, true])('lays out every generated table of unit-less rows (past the band without cantSplit: %s)', (pastBandEverywhere) => {
     let seed = 0x2608;
     const random = () => {
       seed = (seed + 0x6D2B79F5) | 0;
@@ -387,17 +404,17 @@ describe('rows without a selectable unit', () => {
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    // `inCantSplit`: the rows of a table nested in a cantSplit row. Only
-    // cantSplit rows, and unit-less rows nested in one, get the height past
-    // the band: elsewhere a unit-less row past the band is outside these
-    // rules (it does not lay out in either mode, with or without them).
+    // `inCantSplit`: the rows of a table nested in a cantSplit row. Unless
+    // `pastBandEverywhere`, only cantSplit rows, and unit-less rows nested
+    // in one, get the height past the band; with it, every unit-less row
+    // may (#2609), and the grouped encoding below is not compared.
     const rowsOf = (depth: number, inCantSplit: boolean): string[] => {
       let open = false;
       return Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
         const cantSplit = random() < 0.7;
         const tall = random() < 0.7 ? AT_LEAST : '';
         const trPr = cantSplit ? `${CANT_SPLIT}${tall}` : '';
-        const unitLess = cantSplit || !inCantSplit ? trPr : tall;
+        const unitLess = cantSplit || (!inCantSplit && !pastBandEverywhere) ? trPr : tall;
         const kind = Math.floor(random() * (depth < 2 ? 7 : 5)) + (depth === 0 && random() < 0.12 ? 10 : 0);
         if (kind === 0) { open = false; return cellLess(unitLess); }
         if (kind === 1) { open = false; return emptyCell(unitLess); }
@@ -434,7 +451,7 @@ describe('rows without a selectable unit', () => {
         const pages = layout(`${table(rows.join(''), true)}${para('AFTER')}`, mode);
         expect(pages.length, `case ${index}`).toBeLessThanOrEqual(20);
         expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
-        if (cut < rows.length) {
+        if (!pastBandEverywhere && cut < rows.length) {
           const grouped = layout(`${table(rows.slice(0, cut).join(''), true)}${table(rows.slice(cut).join(''), true)}${para('AFTER')}`, mode);
           expect(textsOf(grouped), `case ${index} grouped`).toEqual(textsOf(pages));
         }

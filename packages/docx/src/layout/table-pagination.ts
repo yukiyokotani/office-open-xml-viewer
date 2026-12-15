@@ -2679,7 +2679,14 @@ function partialRow(
   // §17.4.6 leaves undefined, no unfinished paragraph cell is left without
   // progress. This call site deliberately checks only paragraph children;
   // nested tables retain their own fragmentation path.
-  const admissible = (cells: readonly SelectedCell[]) => cells.some(cellMadeProgress)
+  // A row none of whose cells has anything left to select (no cell at all,
+  // or only cells a vertical merge leaves empty, §17.4.84) is complete
+  // without progress: in a band no fresh page enlarges, its selection is the
+  // row's track alone (§17.4.80), decided below as for a row whose content
+  // the band holds (`overBandTrack`). Elsewhere it waits for a fresh band, as
+  // before (#2609).
+  const admissible = (cells: readonly SelectedCell[]) => (
+    cells.some(cellMadeProgress) || (!canGainPageSpace && cells.every((cell) => cell.complete)))
     && !wordRelocatesParallelParagraphRowCut({
       compatibility: context.compatibility,
       hasUnfinishedParagraphWithoutProgress: cells.some((cell, index) => (
