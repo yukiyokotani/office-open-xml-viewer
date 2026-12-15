@@ -38,6 +38,25 @@ export interface ChartLegendReserve {
   side: ChartLegendSide;
   reserveW: number;
   reserveH: number;
+  /** Top/bottom legends: the number of packed rows the band shows. An
+   * uncapped band was sized for exactly these rows, and paint takes the count
+   * rather than re-deriving it from `reserveH`: 8 pt at 4/3 px/pt gives
+   * (reserveH - padding) / rowHeight = 0.9999999999999999, which floored to
+   * no row although the band was built for one. A capped band counts with
+   * {@link legendRowsFitting}. */
+  rowCount?: number;
+  /** Left/right legends: whether the column holds the widest measured entry
+   * (false when the 30% cap cut it). Paint then knows the widest text fits,
+   * whatever roundoff recovering it from the column width introduces. */
+  sideFitsWidest?: boolean;
+}
+
+/** Whole legend rows of `rowHeight` that fit in `height` after `padding`, by
+ * the strict comparison legends have always used. Bands the library did not
+ * size for a known row count (a manual layout box, a band the 30% cap cut)
+ * keep this exact rule: there is no reservation for roundoff to have lost. */
+export function legendRowsFitting(height: number, rowHeight: number, padding: number): number {
+  return Math.max(0, Math.floor((height - padding) / rowHeight));
 }
 
 /** Canvas-measured legend entry widths used by automatic packing. The renderer
@@ -244,10 +263,12 @@ export function chartLegendReserve(
     // long authored series name to wrap into complete words.
     const maxWidth = w * 0.3;
     const measuredWidth = Math.max(0, ...metrics.itemWidths) + metrics.horizontalPadding;
+    const reserveW = Math.min(maxWidth, Math.max(minWidth, measuredWidth));
     return {
       side,
-      reserveW: Math.min(maxWidth, Math.max(minWidth, measuredWidth)),
+      reserveW,
       reserveH: 0,
+      sideFitsWidest: reserveW >= measuredWidth,
     };
   }
   const availableWidth = Math.max(1, w - metrics.horizontalPadding);
@@ -257,10 +278,14 @@ export function chartLegendReserve(
     metrics.itemGap,
   ).length;
   const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
+  const reserveH = Math.min(h * 0.3, desiredHeight);
   return {
     side,
     reserveW: 0,
-    reserveH: Math.min(h * 0.3, desiredHeight),
+    reserveH,
+    rowCount: reserveH === desiredHeight
+      ? rowCount
+      : Math.min(rowCount, legendRowsFitting(reserveH, metrics.rowHeight, metrics.verticalPadding)),
   };
 }
 
