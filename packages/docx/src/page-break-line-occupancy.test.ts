@@ -5,8 +5,11 @@ import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { normalizeInternalDocumentModel, normalizeOwnedInternalDocumentModel } from './parser-model.js';
 import { docxRenderedFontFamilies } from './document-content.js';
-import { docxFontDemandCandidates } from './font-demand-plan.js';
-import { HARD_MAX_FONT_SOURCE_FAMILIES } from '@silurus/ooxml-core/internal/font-sources';
+import { docxFontFamilyPlan } from './font-demand-plan.js';
+import { loadDocxFontSources } from './font-source-load.js';
+import { fontResolver as publicFontResolver, fontSourceDescriptors, HARD_MAX_FONT_SOURCE_FAMILIES } from '@silurus/ooxml-core/internal/font-sources';
+
+const fontResolver = (...args: Parameters<typeof publicFontResolver>) => fontSourceDescriptors([publicFontResolver(...args)])[0]!;
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 // WORD_PAGE_BREAK_LINE_OCCUPANCY: a paragraph holding only a page break
@@ -1057,23 +1060,70 @@ describe('font demand of the break line', () => {
     ))).not.toContain('MarkFace');
   });
 
-  it('demands break-line mark faces after every painted face, so the family limit never drops a painted one', () => {
-    // Sol round 19: more mark-only faces than the loader admits, each on a
-    // break line the static facts admit, then one painted face.
-    const count = HARD_MAX_FONT_SOURCE_FAMILIES + 4;
-    const blocks = Array.from({ length: count }, (_, i) => {
-      const face = `MarkOnly${i}`;
-      return `${breakPara(`<w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}"/></w:rPr>`)}${para(`T${i}`)}`;
-    }).join('');
-    const visible = '<w:p><w:r><w:rPr><w:rFonts w:ascii="VisibleFace" w:hAnsi="VisibleFace"/></w:rPr><w:t>V</w:t></w:r></w:p>';
-    const doc = documentFor(`${blocks}${visible}`);
-    const authored = docxFontDemandCandidates(doc, []).authored;
-    expect(authored.filter((name) => name.startsWith('MarkOnly'))).toHaveLength(count);
-    const admitted = authored.slice(0, HARD_MAX_FONT_SOURCE_FAMILIES);
-    expect(admitted).toContain('VisibleFace');
-    const firstMark = authored.findIndex((name) => name.startsWith('MarkOnly'));
-    expect(authored.slice(firstMark).every((name) => name.startsWith('MarkOnly'))).toBe(true);
-    expect(docxRenderedFontFamilies(doc).indexOf('VisibleFace'))
-      .toBeLessThan(docxRenderedFontFamilies(doc).indexOf('MarkOnly0'));
+  it('admits break-line mark faces only in the room the painted demand leaves', async () => {
+    // Sol rounds 19-20: faces only break-line marks name must never take a
+    // slot of the painted demand (authored families, script fallbacks,
+    // §17.8.3.1 alternates), which stays exactly as without break lines.
+    const asked = async (doc: ReturnType<typeof documentFor>) => {
+      const requests: { authored: string[]; fallback: string[] }[] = [];
+      const source = fontResolver((request) => {
+        requests.push({ authored: [...request.authoredFamilies], fallback: [...request.fallbackFamilies] });
+        return [];
+      });
+      const plan = docxFontFamilyPlan(doc, [source], undefined, {});
+      const fontSet = { add: () => undefined, delete: () => true } as unknown as FontFaceSet;
+      // The session registers faces only where FontFace exists.
+      const global = globalThis as { FontFace?: unknown };
+      const original = global.FontFace;
+      global.FontFace ??= class { status = 'unloaded'; load() { return Promise.resolve(this); } };
+      try {
+        const loaded = await loadDocxFontSources(doc, plan, [source], { fontSet });
+        loaded.session.release();
+      } finally {
+        global.FontFace = original;
+      }
+      return { plan, requests };
+    };
+    const marks = Array.from({ length: 4 }, (_, i) => `MarkOnly${i}`);
+    const body = (painted: number, text: string, withMarks: boolean) => {
+      const runs = Array.from({ length: painted }, (_, i) =>
+        `<w:r><w:rPr><w:rFonts w:ascii="Painted${i}" w:hAnsi="Painted${i}" w:eastAsia="Painted${i}"/></w:rPr><w:t>${text}</w:t></w:r>`).join('');
+      const visible = `<w:p><w:r><w:rPr><w:rFonts w:ascii="VisibleFace" w:hAnsi="VisibleFace"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`;
+      const breaks = withMarks
+        ? marks.map((face) => `${breakPara(`<w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}"/></w:rPr>`)}${para('T')}`).join('')
+        : '';
+      return `${breaks}<w:p>${runs}</w:p>${visible}`;
+    };
+    const total = (plan: Awaited<ReturnType<typeof asked>>['plan']) =>
+      plan.families.length + plan.fallbackFamilies.length + plan.alternateFamilies.length;
+    const withAlternate = (doc: ReturnType<typeof documentFor>) => {
+      (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = { 'visibleface': ['Visible Alt'] };
+      return doc;
+    };
+    // (A) script fallbacks for Japanese text; (B) the only alternate of a
+    // painted family. The painted demand exactly fills the family limit.
+    for (const [text, prepare] of [['日本', (doc: ReturnType<typeof documentFor>) => doc], ['a', withAlternate]] as const) {
+      const base = total((await asked(prepare(documentFor(body(0, text, false))))).plan);
+      const painted = HARD_MAX_FONT_SOURCE_FAMILIES - base;
+      const without = await asked(prepare(documentFor(body(painted, text, true), { withoutBreakLines: true })));
+      const withLines = await asked(prepare(documentFor(body(painted, text, true))));
+      expect(total(without.plan)).toBe(HARD_MAX_FONT_SOURCE_FAMILIES);
+      if (text === '日本') expect(without.plan.fallbackFamilies.length).toBeGreaterThan(0);
+      else expect(without.plan.alternateFamilies).toEqual(['Visible Alt']);
+      // The painted demand and what the session admits are those of the
+      // document without break lines; no mark-only face fits.
+      for (const key of ['families', 'fallbackFamilies', 'alternateFamilies', 'substituteScripts'] as const) {
+        expect(withLines.plan[key]).toEqual(without.plan[key]);
+      }
+      expect(withLines.plan.markOnlyFamilies).toEqual([]);
+      expect(without.requests.length).toBeGreaterThan(0);
+      expect(withLines.requests).toEqual(without.requests);
+    }
+    // With room left, the mark-only faces are admitted last, by themselves.
+    const roomy = await asked(documentFor(body(2, 'a', true)));
+    expect(roomy.requests.length).toBeGreaterThan(1);
+    expect(roomy.plan.markOnlyFamilies).toEqual(marks);
+    expect(roomy.requests.at(-1)).toEqual({ authored: marks, fallback: [] });
+    expect(roomy.requests.slice(0, -1).flatMap((request) => request.authored)).not.toContain('MarkOnly0');
   }, 120_000);
 });

@@ -313,9 +313,18 @@ export async function loadDocxFontSources(
         families: plan.alternateFamilies, fallbackFamilies: [], scalars, substituteScripts: plan.substituteScripts,
       });
     }
+    // word-page-break-line-occupancy: faces only a break line's mark
+    // measures, in the room the painted demand left (docxFontFamilyPlan).
+    if (plan.markOnlyFamilies.length > 0) {
+      loaded = await session.ensure({
+        families: plan.markOnlyFamilies, fallbackFamilies: [], scalars, substituteScripts: plan.substituteScripts,
+      });
+    }
     return {
       session,
-      names: Object.freeze([...plan.families, ...plan.fallbackFamilies, ...plan.alternateFamilies]),
+      names: Object.freeze([
+        ...plan.families, ...plan.fallbackFamilies, ...plan.alternateFamilies, ...plan.markOnlyFamilies,
+      ]),
       loaded,
       lineMetrics: servedFontLineMetrics,
     };

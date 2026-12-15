@@ -72,6 +72,11 @@ export interface DocxFontDemandCandidates {
   /** Library script fallback families (Noto per script present in the text,
    * CJK ordered by language). */
   readonly fallback: readonly string[];
+  /** word-page-break-line-occupancy: families that only a break line's
+   * paragraph mark names (measured, never painted), first spelling per
+   * family. Outside `authored`, `alternates` and `substituteScripts`, so the
+   * painted demand is the same with or without break lines. */
+  readonly markOnly: readonly string[];
   /** Per authored family (lower-cased), the scripts of its declared
    * script-scoped substitutes that its rendered text proves
    * (`FontSessionDemand.substituteScripts`). */
@@ -154,9 +159,9 @@ export function docxFontDemandCandidates(
     addAuthored(name);
     for (const script of scopedScripts.get(fontFamilyKey(name)) ?? []) prove(fontFamilyKey(name), script);
   }
-  // word-page-break-line-occupancy: families only a break line's mark
-  // measures, demanded after every painted family (chart faces included),
-  // so a demand that reaches its family limit loses only these.
+  // word-page-break-line-occupancy: families a break line's mark measures.
+  // They take no part in the painted demand (authored, script fallback,
+  // §17.8.3.1 alternates); those it names alone are `markOnly`.
   const breakLineMarkFamilies: string[] = [];
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
     if (usage.breakLineMark) {
@@ -214,18 +219,17 @@ export function docxFontDemandCandidates(
   // its alternate names. Chart text resolves its own faces by the authored
   // name alone (core chart-font-sources.ts), so a face only a chart names
   // contributes none.
-  const painted = [...authored.values()];
+  const alternates = docxFontFamilyAlternates(doc, [...authored.values()]);
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
-  const beforeMarks = new Set(authored.keys());
-  for (const name of breakLineMarkFamilies) addAuthored(name);
-  // Break-line mark faces resolve like body text, so their alternates count.
-  const alternates = docxFontFamilyAlternates(doc, [
-    ...painted,
-    ...[...authored].filter(([key]) => !beforeMarks.has(key)).map(([, name]) => name),
-  ]);
+  const markOnly = new Map<string, string>();
+  for (const name of breakLineMarkFamilies) {
+    const key = familyKey(name);
+    if (key && !authored.has(key) && !markOnly.has(key)) markOnly.set(key, name);
+  }
   return {
     alternates,
     authored: [...authored.values()],
+    markOnly: [...markOnly.values()],
     // Routed faces precede the generic script demand.
     fallback: [...new Set([...languageNames, ...scripts.names()])],
     substituteScripts: Object.freeze(Object.fromEntries([...authored.keys()].map((key) =>
@@ -242,6 +246,11 @@ export interface DocxFontFamilyPlan {
   readonly alternateFamilies: readonly string[];
   /** Library script fallback families. */
   readonly fallbackFamilies: readonly string[];
+  /** word-page-break-line-occupancy: mark-only families
+   * ({@link DocxFontDemandCandidates.markOnly}) not proven installed, only as
+   * many as the room the painted demand (families, script fallbacks and
+   * alternates) leaves under HARD_MAX_FONT_SOURCE_FAMILIES; demanded last. */
+  readonly markOnlyFamilies: readonly string[];
   /** See {@link DocxFontDemandCandidates.substituteScripts}. */
   readonly substituteScripts: Readonly<Record<string, readonly FontSubstituteScript[]>>;
   /** Normalised candidate families with a declared substitute whose own face
@@ -299,6 +308,17 @@ export function docxFontFamilyPlan(
       alternateFamilies.push(alternate);
     }
   }
+  // word-page-break-line-occupancy: mark-only faces take only the room the
+  // painted demand leaves, so they never displace a painted family.
+  const markOnlyFamilies: string[] = [];
+  const markRoom = Math.max(0, HARD_MAX_FONT_SOURCE_FAMILIES - demanded.size);
+  for (const family of candidates.markOnly) {
+    if (markOnlyFamilies.length >= markRoom) break;
+    const key = fontFamilyKey(family);
+    if (!key || demanded.has(key) || !demandable(family)) continue;
+    demanded.add(key);
+    markOnlyFamilies.push(family);
+  }
   // A family with an admissible substitute: unscoped, or scoped to a script
   // its text proves. Only such a substitute could have displaced it.
   // Own-property read: keys are document font names (e.g. `constructor`).
@@ -316,6 +336,7 @@ export function docxFontFamilyPlan(
     families: Object.freeze(families),
     alternateFamilies: Object.freeze(alternateFamilies),
     fallbackFamilies: Object.freeze([...candidates.fallback]),
+    markOnlyFamilies: Object.freeze(markOnlyFamilies),
     installedSubstituteFamilies: Object.freeze(installedSubstituteFamilies),
     substituteScripts: candidates.substituteScripts,
   });
@@ -338,7 +359,11 @@ export async function completeDocxFontPresence<T extends DocxFontPresence>(
   const installed = new Set(presence.installed ?? []);
   const checked = new Set(presence.presenceChecked ?? []);
   const candidates = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback);
-  const unproven = [...candidates.authored, ...candidates.alternates.flatMap((entry) => entry.alternates)]
+  const unproven = [
+    ...candidates.authored,
+    ...candidates.alternates.flatMap((entry) => entry.alternates),
+    ...candidates.markOnly,
+  ]
     .filter((family) => {
       const key = family.trim().toLowerCase();
       return !installed.has(key) && !checked.has(key);
