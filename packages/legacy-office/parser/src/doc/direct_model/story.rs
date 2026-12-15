@@ -152,11 +152,23 @@ pub(super) fn project(
                 .and_then(|frame| frame.table_paragraph_facts()),
         ) {
             (Some(context), Some(frame)) => {
-                if direct.frame_gap.is_none() && paragraph.frame_pr.is_none() {
-                    // Frame facts resolved to no frame at all (anchor-less
-                    // offsets with no other geometry project nothing; see
-                    // Frame::direct), so the paragraph is ordinary flow and
-                    // the framed-table placement question does not arise.
+                let nested = matches!(
+                    table_context.tables()[context.table_id].location,
+                    Some(table_context::TableLocation::Cell { .. })
+                );
+                if nested
+                    && direct
+                        .native_frame
+                        .as_ref()
+                        .is_some_and(|facts| facts.is_anchorless_offset_only())
+                {
+                    // Word controls: a nested-table cell paragraph carrying
+                    // only sprmPDxaAbs and/or sprmPDyaAbs (35 or 2880 twips X,
+                    // 1440 twips Y) is laid out exactly as the unframed
+                    // paragraph; the cell and the nested grid do not move.
+                    // Frames with any other frame SPRM keep the gate below.
+                    crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
+                    paragraph.frame_pr = None;
                 } else if table_context
                     .outer_row_position(paragraph_index)?
                     .is_some_and(|position| position.matches_cell_frame(frame))
@@ -165,10 +177,7 @@ pub(super) fn project(
                     paragraph.frame_pr = None;
                 } else if main_story
                     && context.source_cell_index.is_some()
-                    && matches!(
-                        table_context.tables()[context.table_id].location,
-                        Some(table_context::TableLocation::Cell { .. })
-                    )
+                    && nested
                     && direct.frame_gap.is_none()
                     && paragraph.frame_pr.as_ref().is_some_and(|frame| {
                         frame.drop_cap == "none"
