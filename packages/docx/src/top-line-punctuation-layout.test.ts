@@ -88,6 +88,7 @@ function layout(body: string, sectPr = '') {
   return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages;
 }
 
+/** Every character is half an em wide, zero-width controls aside. */
 function measureContext(): CanvasRenderingContext2D {
   let font = '10px serif';
   return {
@@ -98,7 +99,8 @@ function measureContext(): CanvasRenderingContext2D {
     measureText: (text: string) => {
       const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
       return {
-        width: [...text].length * px * 0.5,
+        // Zero-width controls take no room, as in a real face.
+        width: [...text.replace(/[\u200b-\u200d\u2060\ufeff]/g, '')].length * px * 0.5,
         fontBoundingBoxAscent: px * 0.8,
         fontBoundingBoxDescent: px * 0.2,
         actualBoundingBoxAscent: px * 0.8,
@@ -276,6 +278,28 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(run('甲') + br + run('（') + br + run('乙')))).toEqual({ xPt: -5, line: 1 });
     expect(markStart(paragraph(run('甲') + br + run('（') + br + bold('︀乙')))).toEqual({ xPt: -5, line: 1 });
     expect(markStart(paragraph(run('（') + br + bold('\u{1f3fb}')))).toEqual({ xPt: -5, line: 0 });
+  });
+
+  it('compresses nothing on a linesAndChars grid with no positive pitch', () => {
+    // charSpace -40960 takes the whole 10pt Normal size off the pitch (and
+    // -50000 more); a 40pt mark still has an advance left to halve.
+    for (const charSpace of ['-40960', '-50000']) {
+      const grid = `<w:docGrid w:type="linesAndChars" w:linePitch="360" w:charSpace="${charSpace}"/>`;
+      const large = run('（乙乙').replace('<w:sz w:val="40"/>', '<w:sz w:val="80"/>');
+      expect(markStart(paragraph(large), '（', 0, grid)).toEqual({ xPt: 0, line: 0 });
+    }
+  });
+
+  it('decides the half cell at the first inked grapheme past zero-width controls', () => {
+    const bold = (text: string) => run(text, 'ja-JP', '<w:b/>');
+    for (const control of ['​', '‌', '‍', '⁠', '﻿']) {
+      expect(markStart(paragraph(bold(control) + run('（乙乙')))).toEqual({ xPt: -5, line: 0 });
+      expect(markStart(paragraph(run(`${control}（乙乙`)), '（')).toEqual({ xPt: -5, line: 0 });
+    }
+    // The line is laid out as the paragraph without the rule half a cell wider.
+    const body = (bandPt: number, top: boolean) => paragraph(bold('​') + run('（甲甲甲'), { bandPt, top });
+    expect(lineContents(body(36, true))).toEqual(lineContents(body(41, false)));
+    expect(lineContents(body(36, true))).not.toEqual(lineContents(body(36, false)));
   });
 
   it('compresses only a mark that is a grapheme cluster of its own', () => {

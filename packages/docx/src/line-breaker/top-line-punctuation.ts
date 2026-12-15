@@ -34,9 +34,12 @@ const MARK_LOOKAHEAD_ITEMS = 16;
  * that decides that may lie in a later segment or run: `following` gives the
  * items after `seg`. Where it cannot be read, the mark is not compressed. */
 export function topLineMark(seg: LayoutTextSeg, following: Iterable<LayoutSeg>): string | undefined {
+  // The line starts at its first inked grapheme: zero-width controls before
+  // the mark draw nothing (isTopLineInkless).
+  const start = leadingZeroWidthControls(seg.text);
   if (seg.topLinePunct !== true || seg.rtl === true
-    || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(seg.text.charAt(0))) return undefined;
-  const range = seg.languageRanges === undefined ? undefined : segmentPunctuationRange(seg, 0);
+    || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(seg.text.charAt(start))) return undefined;
+  const range = seg.languageRanges === undefined ? undefined : segmentPunctuationRange(seg, start);
   const language = range ? range.langEastAsia : seg.eastAsiaLanguage;
   if (!wordTopLinePunctuationLanguage(language)) return undefined;
   const graphemes = graphemeSegmenter();
@@ -45,7 +48,7 @@ export function topLineMark(seg: LayoutTextSeg, following: Iterable<LayoutSeg>):
   // Extended_Pictographic, so whether a boundary follows it depends on the
   // next character only (UAX #29 GB9, GB9a). Text that ends with the mark,
   // or meets an object or a break after it, leaves the mark its own cluster.
-  let text = seg.text.slice(0, 8);
+  let text = seg.text.slice(start, start + 8);
   if (text.length < 2) {
     let searched = 0;
     for (const item of following) {
@@ -59,6 +62,27 @@ export function topLineMark(seg: LayoutTextSeg, following: Iterable<LayoutSeg>):
   }
   const first = graphemes.segment(text)[Symbol.iterator]().next().value;
   return first?.segment.length === 1 ? text.charAt(0) : undefined;
+}
+
+/** Zero-width controls that draw nothing: ZWSP, ZWNJ, ZWJ, word joiner and
+ * the zero-width no-break space. */
+const ZERO_WIDTH_CONTROL_RE = /[\u200b-\u200d\u2060\ufeff]/y;
+
+/** How many zero-width controls `text` starts with. */
+function leadingZeroWidthControls(text: string): number {
+  let index = 0;
+  for (;;) {
+    ZERO_WIDTH_CONTROL_RE.lastIndex = index;
+    if (!ZERO_WIDTH_CONTROL_RE.test(text)) return index;
+    index += 1;
+  }
+}
+
+/** Whether `item` leaves a line without ink for the line-start decision: an
+ * inkless item (isInklessLineItem), or text of zero-width controls only. */
+export function isTopLineInkless(item: LayoutSeg): boolean {
+  return isInklessLineItem(item)
+    || ('text' in item && item.text.length > 0 && leadingZeroWidthControls(item.text) === item.text.length);
 }
 
 /** Whether a line of this paragraph pass may take the half cell at all.
@@ -88,7 +112,7 @@ export interface TopLineAllowanceContext {
  * On a linesAndChars grid (§17.6.5) the controls measured only marks whose
  * advance is the grid's character pitch; whether a mark of another size loses
  * half its own advance or half a pitch was not measured, so such a mark keeps
- * its whole cell. */
+ * its whole cell, as does every mark on a grid with no positive pitch. */
 export function topLineAllowance(
   head: LayoutSeg,
   following: Iterable<LayoutSeg>,
@@ -99,8 +123,8 @@ export function topLineAllowance(
   if (mark === undefined) return 0;
   const advance = context.strAdvance(head, mark);
   const grid = context.characterGrid;
-  if (grid?.type === 'linesAndChars' && grid.characterPitchPt
-    && Math.abs(advance - grid.characterPitchPt * context.scale) > PITCH_TOLERANCE_PX) return 0;
+  if (grid?.type === 'linesAndChars' && !((grid.characterPitchPt ?? 0) > 0
+    && Math.abs(advance - (grid.characterPitchPt ?? 0) * context.scale) <= PITCH_TOLERANCE_PX)) return 0;
   return advance / 2;
 }
 

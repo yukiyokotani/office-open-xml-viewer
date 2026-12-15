@@ -1,4 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
+import { isTopLineInkless } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -1739,7 +1740,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   commitMixedLineItem(breakerState, s, scale);
-  if (!breakerState.lineHasInk && !isInklessLineItem(s)) breakerState.lineHasInk = true;
+  if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += committedWidth;
   // An end- or centre-aligned list label starts its width (or half of it)
   // before the label position, so the pen advances only by the rest.
