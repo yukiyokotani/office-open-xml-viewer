@@ -87,7 +87,6 @@ import {
   followingColumnIndex,
   placeFlowNode,
   type PageFlowState,
-  UnsupportedPageFlowTransitionError,
 } from './paginator.js';
 
 import {
@@ -1136,7 +1135,6 @@ export type BodyPaginationPassResult = Readonly<{
   footnoteLayoutsByPage: ReadonlyMap<number, readonly NoteLayout[]>;
   /** Non-zero source-cut shifts of continued tails (FootnotePartition.hostShiftPt). */
   footnoteHostShiftsByPage: ReadonlyMap<number, ReadonlyMap<string, number>>;
-  terminalDiagnostic: LayoutDiagnostic | null;
   /** Every read of the anchor-convergence carry, in pass order. */
   anchorInputs: readonly PageAnchorInputEvent[];
   /** `anchorInputs` serialized for exact comparison between passes. */
@@ -1238,7 +1236,6 @@ function paginationPassResult(
   footnoteReserveByPage: ReadonlyMap<number, number>,
   footnoteLayoutsByPage: ReadonlyMap<number, readonly NoteLayout[]>,
   footnoteHostShiftsByPage: ReadonlyMap<number, ReadonlyMap<string, number>>,
-  terminalDiagnostic: LayoutDiagnostic | null,
   anchorInputs: readonly PageAnchorInputEvent[] = [],
   serializedAnchorInputs: readonly string[] = [],
   frameObservations: readonly PlacedFrameObservation[] = [],
@@ -1268,7 +1265,6 @@ function paginationPassResult(
     footnoteHostShiftsByPage: new Map([...footnoteHostShiftsByPage]
       .filter(([pageIndex]) => retainedPageIndexes.has(pageIndex))
       .map(([pageIndex, shifts]) => [pageIndex, new Map(shifts)])),
-    terminalDiagnostic,
     anchorInputs: Object.freeze([...anchorInputs]),
     serializedAnchorInputs: Object.freeze([...serializedAnchorInputs]),
     // An acceptance a later transaction replaced leaves no retained node.
@@ -3625,7 +3621,6 @@ function* paginateBodyPassSteps(
     });
   };
   let previousParagraph: BodyParagraphSourceInput | null = null;
-  let terminalDiagnostic: LayoutDiagnostic | null = null;
   type PageEntryResume = Readonly<{ entryIndex: number }> & (
     | Readonly<{ kind: 'entry' }>
     | Readonly<{ kind: 'paragraph'; cursor: ParagraphFragmentCursor | null; suppressBefore: boolean }>
@@ -3702,7 +3697,6 @@ function* paginateBodyPassSteps(
       continuousSectionNotePage = savedContinuousNotePage;
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
       deferralPage = -1; appliedDeferralKeys.clear();
-      terminalDiagnostic = null;
       state = savedState;
       return resume;
     };
@@ -4028,7 +4022,7 @@ function* paginateBodyPassSteps(
         replayIncomingNotes = false;
         placePendingFootnoteContinuations();
       }
-  bodyEntries: for (let entryIndex = restartEntryIndex; entryIndex < input.sequence.length; entryIndex += 1) {
+  for (let entryIndex = restartEntryIndex; entryIndex < input.sequence.length; entryIndex += 1) {
     const resumed = resumeEntry?.entryIndex === entryIndex ? resumeEntry : undefined;
     resumeEntry = undefined;
     currentEntryResume = () => ({ kind: 'entry', entryIndex });
@@ -4049,7 +4043,6 @@ function* paginateBodyPassSteps(
         footnoteReserveByPage,
         footnoteLayoutsByPage,
         footnoteHostShiftsByPage,
-        terminalDiagnostic,
         [],
         [],
         frameObservations,
@@ -4205,51 +4198,24 @@ function* paginateBodyPassSteps(
       const mayShareFootnotePage = wordContinuousSectionMayShareFootnotePage(
         compat, pageHasColumnFootnoteBands(state.flow.pageIndex));
       const boundaryPage = state.flow.pageIndex;
-      try {
-        yield* commitTransition(
-          beginSection(
-            state.flow,
-            flowSection(entry.section, state.flow.pageIndex),
-            effectiveStartType,
-            {
-              hasFootnoteReferenceOnCurrentPage: notesBeforeBoundary && !mayShareFootnotePage,
-              incomingPageContentStartBlockPt: incomingInterval.blockStartPt,
-              incomingPageContentEndBlockPt: incomingInterval.blockEndPt,
-            },
-          ),
-          entryIndex + 1,
-        );
-        const drained = drainedFootnotesBySection.get(entryIndex);
-        if (drained !== undefined) drained.pageIndex = state.flow.pageIndex;
-        if (notesBeforeBoundary && mayShareFootnotePage && !compat.continuousSectionKeepsFootnotePage
-          && effectiveStartType === 'continuous' && state.flow.pageIndex === boundaryPage) {
-          continuousSectionNotePage = boundaryPage;
-        }
-      } catch (error) {
-        // beginSection rejects this authored transition before mutating the
-        // immutable flow state. Once at least one physical page is complete,
-        // retain only those committed pages and expose the omitted suffix as a
-        // structured diagnostic. First-page failures and all invariant errors
-        // remain fatal because no safe checkpoint exists for them.
-        if (!(error instanceof UnsupportedPageFlowTransitionError)
-          || state.flow.pageIndex === 0) {
-          throw error;
-        }
-        const failedPageIndex = state.flow.pageIndex;
-        state = Object.freeze({
-          ...state,
-          pages: Object.freeze(state.pages.filter((draft) => (
-            draft.accumulator.pageIndex < failedPageIndex
-          ))),
-        });
-        terminalDiagnostic = Object.freeze({
-          code: 'UNSUPPORTED_FEATURE',
-          severity: 'error',
-          source: entry.source,
-          message: 'Document layout stopped after the last complete page because '
-            + `a nextColumn section could not be placed safely (${error.reason})`,
-        });
-        break bodyEntries;
+      yield* commitTransition(
+        beginSection(
+          state.flow,
+          flowSection(entry.section, state.flow.pageIndex),
+          effectiveStartType,
+          {
+            hasFootnoteReferenceOnCurrentPage: notesBeforeBoundary && !mayShareFootnotePage,
+            incomingPageContentStartBlockPt: incomingInterval.blockStartPt,
+            incomingPageContentEndBlockPt: incomingInterval.blockEndPt,
+          },
+        ),
+        entryIndex + 1,
+      );
+      const drained = drainedFootnotesBySection.get(entryIndex);
+      if (drained !== undefined) drained.pageIndex = state.flow.pageIndex;
+      if (notesBeforeBoundary && mayShareFootnotePage && !compat.continuousSectionKeepsFootnotePage
+        && effectiveStartType === 'continuous' && state.flow.pageIndex === boundaryPage) {
+        continuousSectionNotePage = boundaryPage;
       }
       continue;
     }
@@ -5646,7 +5612,7 @@ function* paginateBodyPassSteps(
   }
       // The last page closes here: its pins are settled like any page's.
       settleUprightPinsBeforePageClose();
-      if (terminalDiagnostic === null) beforeNotePageClose();
+      beforeNotePageClose();
       break;
     } catch (error) {
       const capacityRecovery = error instanceof NoteOverflowRecoveryRequired
@@ -5866,7 +5832,7 @@ function* paginateBodyPassSteps(
         processedEntries = input.sequence.length;
         observer.publish(paginationPassResult(state, owners, session, allocations,
           footnoteReserveByPage, footnoteLayoutsByPage, footnoteHostShiftsByPage,
-          terminalDiagnostic, anchorInputs, serializedAnchorInputs, frameObservations,
+          anchorInputs, serializedAnchorInputs, frameObservations,
           frameAnchorObservations, endnoteLayoutsByPage), input.sequence.length, notePublicationPageLimit);
       }
     }
@@ -5911,7 +5877,6 @@ function* paginateBodyPassSteps(
     footnoteReserveByPage,
     footnoteLayoutsByPage,
     footnoteHostShiftsByPage,
-    terminalDiagnostic,
     anchorInputs,
     serializedAnchorInputs,
     frameObservations,
@@ -7983,7 +7948,6 @@ function* paginateBodyWithAnchorConvergenceSteps(
   };
   const settled = yield* carryFree();
   if (pageScopedFloorProof) pageScopedFloorProofPasses.add(settled);
-  if (settled.terminalDiagnostic !== null) return settled;
   const settledPlan = convergedPlan;
   const settledFloors = convergedFloors;
   // WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: carry each qualifying
@@ -8219,7 +8183,6 @@ function* paginateBodyWithColumnBalancingSteps(
     seedPlan,
     pageScoped,
   );
-  if (pass.terminalDiagnostic !== null) return pass;
   for (const boundary of continuousBalanceBoundaries(input)) {
     const target = continuousBalanceTarget(input, pass, boundary);
     if (target === null) continue;
@@ -8242,7 +8205,6 @@ function* paginateBodyWithColumnBalancingSteps(
       anchorPlan,
       scoped,
     );
-    if (pass.terminalDiagnostic !== null) return pass;
   }
   if (compat.pageWideEndnoteArea && pass.endnoteLayoutsByPage.size > 0) {
     const terminal = terminalBodyPage(pass.layout);
@@ -8361,10 +8323,7 @@ function composeBodyPaginationResult(
         'docEnd',
       )
     : composed;
-  const sourceDiagnostics = [
-    ...(input.parserDiagnostics ?? []),
-    ...(pass.terminalDiagnostic === null ? [] : [pass.terminalDiagnostic]),
-  ];
+  const sourceDiagnostics = input.parserDiagnostics ?? [];
   const withParserDiagnostics = sourceDiagnostics.length === 0
     ? withEndnotes
     : Object.freeze({
