@@ -294,7 +294,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the segment that starts the line
   // decides its extra room before it is fitted (topLineAllowance, which
   // kinsoku retraction reads for the line it fills next).
-  if (s.topLinePunct === true && !breakerState.lineHasInk && !breakerState.lineStartCompressionRefused) {
+  // Only a line whose start state is kept (performCaptureLineStart) may take
+  // it: a refused half cell lays the line out again from there.
+  if (s.topLinePunct === true && !breakerState.lineHasInk && !breakerState.lineStartCompressionRefused
+    && breakerState.lineStartState?.linesLength === breakerState.lines.length) {
     const allowance = topLineAllowance(s, context);
     if (allowance > 0) breakerState.lineStartCompressionPx = allowance;
   }

@@ -139,10 +139,12 @@ function lineContents(body: string): string[] {
   return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''));
 }
 
+const NON_BASE = /^[\p{M}\p{Cf}\u200c\u200d\ufe00-\ufe0f]$/u;
+
 /** Each line of the first paragraph on the first page: its content (as
  * lineContents), where it starts and where its last visible cluster ends (pt
- * from the left margin), and whether that cluster is a line-end-forbidden
- * opener. The measurer gives every character one cluster. */
+ * from the left margin), and whether the last base character is a
+ * line-end-forbidden opener. */
 function lineGeometry(body: string): { text: string; startPt: number; visibleEndPt: number; forbiddenEnd: boolean }[] {
   const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
   if (node?.kind !== 'paragraph') throw new Error('no paragraph');
@@ -154,11 +156,15 @@ function lineGeometry(body: string): { text: string; startPt: number; visibleEnd
       if (piece.kind === 'text') {
         const first = piece.clusters[0];
         if (first) startPt = Math.min(startPt, piece.origin.xPt + first.offset.xPt - 72);
-        const visible = [...piece.text.replace(/[\s\u3000]+$/u, '')];
-        const last = piece.clusters[visible.length - 1];
-        if (visible.length > 0 && last) {
+        const text = piece.text.replace(/[\s\u3000]+$/u, '');
+        const trailing = [...piece.text].length - [...text].length;
+        const last = piece.clusters[piece.clusters.length - 1 - trailing];
+        if (text.length > 0 && last) {
           visibleEndPt = piece.origin.xPt + last.offset.xPt + last.advancePt - 72;
-          forbiddenEnd = '（「'.includes(visible.at(-1)!);
+          // The last base character: a mark, selector or joiner in its own
+          // run belongs to the cluster before it.
+          const base = [...text].reverse().find((character) => !NON_BASE.test(character));
+          if (base !== undefined) forbiddenEnd = '（「'.includes(base);
         }
       } else if ('bounds' in piece && piece.bounds) {
         startPt = Math.min(startPt, piece.bounds.xPt - 72);
@@ -300,6 +306,8 @@ describe('topLinePunct through the parser and layout', () => {
   // those without the rule. Tabs and fields keep a paragraph out of scope.
   const sized = (text: string, halfPoints: number) => run(text).replace('<w:sz w:val="40"/>', `<w:sz w:val="${halfPoints}"/>`);
   const opener4 = run('（甲甲（');
+  /** A 2pt run of differently formatted text: one 1pt cell. */
+  const mark = (text: string) => run(text, 'ja-JP', '<w:b/>').replace('<w:sz w:val="40"/>', '<w:sz w:val="4"/>');
   it.each([
     ['text overflow', opener4 + run('ABCD') + run(' 甲'), 36, ''],
     ['an inline equation', opener4 + '<m:oMath><m:r><m:t>xyz</m:t></m:r></m:oMath>' + run('甲'), 36, ''],
@@ -310,6 +318,9 @@ describe('topLinePunct through the parser and layout', () => {
     ['a justified Latin word', opener4 + run('ABCD') + run(' 甲'), 36, '<w:jc w:val="both"/>'],
     ['white space before a manual break', opener4 + run(' ', 'en-US') + '<w:r><w:br/></w:r>' + run('甲'), 35, ''],
     ['a smaller opener after content the half cell let on', run('（甲甲') + sized('乙', 28) + sized('（', 12), 35, ''],
+    ['a variation selector in its own run', opener4 + mark('\ufe00'), 39, ''],
+    ['a combining mark in its own run', opener4 + mark('\u3099'), 39, ''],
+    ['a joiner in its own run', opener4 + mark('\u200d'), 39, ''],
   ])('never ends a line with an opener only its half cell let on: %s', (_path, runs, bandPt, pPr) => {
     const body = (top: boolean) => paragraph(runs, { bandPt, top, pPr });
     const off = lineContents(body(false));
@@ -334,6 +345,10 @@ describe('topLinePunct through the parser and layout', () => {
         const roll = random();
         if (roll < 0.08) xml += '<w:r><w:br/></w:r>';
         else if (roll < 0.14) xml += '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>';
+        else if (roll < 0.22) {
+          const text = pick(['\ufe00', '\u3099', '\u200d']);
+          xml += pick([run(text, 'ja-JP', '<w:b/>'), sized(text, 4).replace('<w:rPr>', '<w:rPr><w:b/>')]);
+        }
         else {
           let text = '';
           for (let length = 1 + Math.floor(random() * 3); length > 0; length -= 1) text += pick(characters);
@@ -350,9 +365,11 @@ describe('topLinePunct through the parser and layout', () => {
         const off = lineGeometry(paragraph(runs, { bandPt, top: false }));
         const label = `${bandPt}pt ${JSON.stringify(off.map((line) => line.text))} / ${JSON.stringify(on.map((line) => line.text))}`;
         // No line ends, at its visible end, with a line-end-forbidden
-        // character the line could not hold without its half cell.
+        // character it could not hold without its half cell, unless the
+        // paragraph without the rule sets that same line (an overlong unit).
         for (const line of on) {
-          if (line.forbiddenEnd && line.visibleEndPt - line.startPt > bandPt + 0.01) failures.push(`forbidden end: ${label}`);
+          if (line.forbiddenEnd && line.visibleEndPt - line.startPt > bandPt + 0.01
+            && !off.some((other) => other.text === line.text)) failures.push(`forbidden end: ${label}`);
         }
         // The breaks are those without the rule up to the first line the half
         // cell legitimately changed: a compressed line holding more, or a line

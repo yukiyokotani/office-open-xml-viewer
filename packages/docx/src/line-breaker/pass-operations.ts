@@ -1,5 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { lineStartsWithTopLineMark } from './top-line-punctuation.js';
+import { lineStartsWithTopLineMark, topLineAllowanceAvailable, topLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -974,6 +974,7 @@ export function performCaptureLineStart(operationState: PassOperationState): voi
   const { breakerState } = operationState;
   if (breakerState.currentLine.length > 0 || breakerState.gapTransaction?.narrowed) return;
   if (breakerState.lineStartState?.linesLength === breakerState.lines.length) return;
+  if (!lineMayTakeHalfCell(operationState)) return;
   breakerState.lineStartState = captureLineStartState(breakerState, false);
 }
 
@@ -993,30 +994,44 @@ export function performRefuseLineStartCompression(
   breakerState.lineStartCompressionRefused = true;
 }
 
-/** Whether the line about to be committed ends, ignoring its trailing white
- * space, with a line-end-forbidden character (§17.3.1.16) that does not fit
- * the room the line has without its half cell: the half cell alone admitted
- * it, and without the rule the line breaks before it. */
-function lineStartCompressionAdmitsForbiddenEnd(operationState: PassOperationState): boolean {
+/** Whether the line about to be committed must be laid out again without
+ * its half cell: it does not fit the room it has without the half cell
+ * (trailing white space aside), and its visible end is not positively a
+ * line-end-allowed base character (§17.3.1.16). Anything that cannot be
+ * shown to be one (a line-end-forbidden character, a combining mark,
+ * variation selector, joiner or other non-base character, which may extend
+ * a cluster begun in an earlier item, an unknown item, an empty line) is
+ * laid out again: the replay is the unchanged path, so doubt costs nothing
+ * but the half cell. */
+function lineStartCompressionRefused(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku } = operationState;
   const allowance = breakerState.lineStartCompressionPx;
-  if (allowance <= 0 || !kinsoku.enabled) return false;
+  if (allowance <= 0) return false;
   const end = visibleLineEnd(operationState);
-  return end !== undefined && kinsoku.lineEndForbidden.has(end.codePoint)
-    && !operationState.fitsMeasuredWidth(breakerState.currentWidth - end.trailingPx, operationState.availW() - allowance);
+  if (operationState.fitsMeasuredWidth(breakerState.currentWidth - end.trailingPx, operationState.availW() - allowance)) return false;
+  if (end.kind === 'object') return false;
+  return end.kind !== 'text' || NON_BASE_RE.test(String.fromCodePoint(end.codePoint))
+    || (kinsoku.enabled && kinsoku.lineEndForbidden.has(end.codePoint));
 }
 
 const TRAILING_WHITE_SPACE_RE = /[\s\u3000]+$/u;
+/** A code point that does not start a grapheme cluster of its own. */
+const NON_BASE_RE = /^[\p{Grapheme_Extend}\p{M}\p{Cf}\u200c\u200d\ufe00-\ufe0f]/u;
 
-/** The last visible character of the current line and the advance of the
- * white space after it; undefined when an object or a tab ends the line. */
-function visibleLineEnd(operationState: PassOperationState): { codePoint: number; trailingPx: number } | undefined {
+/** The visible end of the current line: the first code point of its last
+ * visible cluster when a text item holds it, an inline picture or equation,
+ * or nothing provable; and the advance of the white space after it. */
+function visibleLineEnd(operationState: PassOperationState):
+  { kind: 'text'; codePoint: number; trailingPx: number }
+  | { kind: 'object' | 'unknown'; trailingPx: number } {
   const line = operationState.breakerState.currentLine;
   let trailingPx = 0;
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
     if (isInklessLineItem(item)) continue;
-    if (!('text' in item)) return undefined;
+    if (!('text' in item)) {
+      return 'imagePath' in item || 'math' in item ? { kind: 'object', trailingPx } : { kind: 'unknown', trailingPx };
+    }
     const visible = item.text.replace(TRAILING_WHITE_SPACE_RE, '');
     if (visible.length === 0) {
       trailingPx += item.measuredWidth;
@@ -1026,9 +1041,23 @@ function visibleLineEnd(operationState: PassOperationState): { codePoint: number
       trailingPx += Math.max(0, item.measuredWidth - operationState.strAdvance(item, visible));
     }
     // The boundaries inside `visible`: its last cluster starts at the last.
-    return { codePoint: visible.codePointAt(graphemeClusterOffsets(visible).at(-1) ?? 0)!, trailingPx };
+    // A cluster starting at the item's start may have begun in an earlier
+    // item; then its first code point is not a base and is not proven.
+    return { kind: 'text', codePoint: visible.codePointAt(graphemeClusterOffsets(visible).at(-1) ?? 0)!, trailingPx };
   }
-  return undefined;
+  return { kind: 'unknown', trailingPx };
+}
+
+/** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: whether a line starting now may take
+ * a half cell at all: no float reaches the paragraph, and the first inked
+ * item waiting is a mark the rule compresses. */
+function lineMayTakeHalfCell(operationState: PassOperationState): boolean {
+  if (!topLineAllowanceAvailable(operationState.wrapCtx)) return false;
+  for (const item of operationState.breakerState.queue) {
+    if (isInklessLineItem(item)) continue;
+    return 'text' in item && topLineMark(item) !== undefined;
+  }
+  return false;
 }
 
 /** Called by every placement path that would force its unit into the
@@ -1257,7 +1286,7 @@ export function performFlush(
   brTerminated = false,
   nextStart?: LineBoundary,
 ) {
-  if (lineStartCompressionAdmitsForbiddenEnd(operationState)) throw new LineStartCompressionRefusal();
+  if (lineStartCompressionRefused(operationState)) throw new LineStartCompressionRefusal();
   const {
     breakerState,
     materializeLatinSpaceCompression,
