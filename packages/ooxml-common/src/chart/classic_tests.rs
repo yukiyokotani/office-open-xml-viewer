@@ -4285,6 +4285,53 @@ mod tests {
             )),
             unresolved
         );
+        // Round 14: clustered columns only, and a category axis crossing the
+        // primary at autoZero only.
+        const CLUSTERED: &str = r#"<c:barDir val="col"/><c:grouping val="clustered"/>"#;
+        assert_eq!(
+            parse(&base
+                .replace(CLUSTERED, r#"<c:barDir val="col"/><c:grouping val="percentStacked"/><c:overlap val="100"/>"#)
+                .replace(CAT_CROSS, r#"<c:crossAx val="100"/><c:crossesAt val="0.5"/></c:catAx>"#)),
+            unresolved
+        );
+        for grouping in ["stacked", "percentStacked"] {
+            assert_eq!(
+                parse(&base.replace(
+                    CLUSTERED,
+                    &format!(r#"<c:barDir val="col"/><c:grouping val="{grouping}"/><c:overlap val="100"/>"#)
+                )),
+                unresolved,
+                "{grouping}"
+            );
+        }
+        for clustered in [
+            r#"<c:barDir val="col"/><c:grouping val="standard"/>"#,
+            r#"<c:barDir val="col"/>"#,
+        ] {
+            assert_eq!(
+                parse(&base.replace(CLUSTERED, clustered)),
+                resolved,
+                "{clustered}"
+            );
+        }
+        for crossing in [
+            r#"<c:crossAx val="100"/><c:crossesAt val="0"/></c:catAx>"#,
+            r#"<c:crossAx val="100"/><c:crosses val="min"/></c:catAx>"#,
+            r#"<c:crossAx val="100"/><c:crosses val="max"/></c:catAx>"#,
+        ] {
+            assert_eq!(
+                parse(&base.replace(CAT_CROSS, crossing)),
+                unresolved,
+                "{crossing}"
+            );
+        }
+        assert_eq!(
+            parse(&base.replace(
+                CAT_CROSS,
+                r#"<c:crossAx val="100"/><c:crosses val="autoZero"/></c:catAx>"#
+            )),
+            resolved
+        );
         // An explicitly kept axis still resolves.
         assert_eq!(
             parse(&base.replace(

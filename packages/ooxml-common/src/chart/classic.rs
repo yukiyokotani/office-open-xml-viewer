@@ -778,7 +778,23 @@ pub(super) fn parse_classic_impl(
         if is_scatter_axes || val_ax_nodes.len() != 2 {
             return None;
         }
-        // One lexical scan of the whole part, before any other check: every
+        let (first, second) = (val_ax_nodes[0], val_ax_nodes[1]);
+        if ax_pos(&first).as_deref() != Some("l") || ax_pos(&second).as_deref() != Some("l") {
+            return None;
+        }
+        let crosses_at_max = |axis: &roxmltree::Node| {
+            child(*axis, "crossesAt").is_none()
+                && child(*axis, "crosses")
+                    .and_then(|node| attr(&node, "val"))
+                    .as_deref()
+                    == Some("max")
+        };
+        let (primary, secondary) = match (crosses_at_max(&first), crosses_at_max(&second)) {
+            (false, true) => (first, second),
+            (true, false) => (second, first),
+            _ => return None,
+        };
+        // One lexical scan of the whole part, after the cheap axis checks: every
         // `val` attribute must be unpadded, and the ones this rule (or the
         // parse it relies on) reads as CT_Boolean or as a number must be in
         // that type's plain lexical form. Lenient readers elsewhere treat a
@@ -837,22 +853,6 @@ pub(super) fn parse_classic_impl(
         if axis_ids.len() != axis_count {
             return None;
         }
-        let (first, second) = (val_ax_nodes[0], val_ax_nodes[1]);
-        if ax_pos(&first).as_deref() != Some("l") || ax_pos(&second).as_deref() != Some("l") {
-            return None;
-        }
-        let crosses_at_max = |axis: &roxmltree::Node| {
-            child(*axis, "crossesAt").is_none()
-                && child(*axis, "crosses")
-                    .and_then(|node| attr(&node, "val"))
-                    .as_deref()
-                    == Some("max")
-        };
-        let (primary, secondary) = match (crosses_at_max(&first), crosses_at_max(&second)) {
-            (false, true) => (first, second),
-            (true, false) => (second, first),
-            _ => return None,
-        };
         // The one category axis `axis` crosses, when its orientation is
         // absent or minMax (the painters' left-to-right category order).
         let crosses_forward_category_axis = |axis: &roxmltree::Node| {
@@ -910,6 +910,17 @@ pub(super) fn parse_classic_impl(
             .and_then(|node| attr(&node, "val"))
             .and_then(|value| parse_chart_axis_id_value(&value));
         if category_crosses.as_ref() != Some(&primary_id) {
+            return None;
+        }
+        // The category axis crosses the primary at its zero (autoZero, the
+        // default) only: the shared-category route lays an explicit
+        // crossesAt on the primary's raw scale, which a percent-stacked
+        // column group does not use.
+        if child(*category_axis, "crossesAt").is_some()
+            || child(*category_axis, "crosses")
+                .and_then(|node| attr(&node, "val"))
+                .is_some_and(|value| value != "autoZero")
+        {
             return None;
         }
         // A deleted value axis is not drawn by Office; the shared-category
@@ -971,6 +982,15 @@ pub(super) fn parse_classic_impl(
             .and_then(|node| attr(&node, "val"))
             .as_deref()
             == Some("bar")
+        {
+            return None;
+        }
+        // Clustered columns only (absent and standard read as clustered, as
+        // `canonical_chart_type` does); stacked and percentStacked columns
+        // plot on a scale the raw-value checks here do not bound.
+        if child(*bar_group, "grouping")
+            .and_then(|node| attr(&node, "val"))
+            .is_some_and(|value| !matches!(value.as_str(), "clustered" | "standard"))
         {
             return None;
         }
