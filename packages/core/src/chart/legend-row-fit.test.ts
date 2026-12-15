@@ -111,8 +111,16 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
         it(`${hpt / 100} pt, ${legendPos}, ${rows} row(s): reserve and paint agree`, () => {
           const fontPx = chartTextFontSizePx(hpt, PT_TO_PX)!;
           const rowHeight = fontPx + LEGEND_ROW_EXTRA_PX;
-          const reserveH = rows * rowHeight + LEGEND_VERTICAL_PADDING;
-          expect(legendRowsFitting(reserveH, rowHeight, LEGEND_VERTICAL_PADDING)).toBe(rows);
+          // The automatic reserve counts its own rows rather than
+          // re-flooring the band height.
+          const leg = chartLegendReserve(barModel({ legendPos }, names), 640, 360, {
+            itemWidths: names.map(() => 200), // three per 632 px row
+            rowHeight,
+            itemGap: 12,
+            horizontalPadding: 8,
+            verticalPadding: LEGEND_VERTICAL_PADDING,
+          });
+          expect(leg?.rowCount).toBe(rows);
 
           const rec = textRecorder();
           renderChart(
@@ -259,36 +267,64 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     expect(drawnOf(['Alpha', 'Bravo'], rec.texts)).toEqual(['Alpha', 'Bravo']);
   });
 
-  it('never shows fewer rows than the floor, and more only by roundoff', () => {
-    // The renderer's row metrics: text + LEGEND_ROW_EXTRA_PX rows and
-    // LEGEND_VERTICAL_PADDING. Bands are a 0.1 px grid plus every exact
-    // `n * row + padding` reserve. An extra row over the plain floor is
-    // allowed only when the band misses it by floating-point roundoff.
+  it('counts reserved rows for automatic bands, the strict floor otherwise', () => {
+    // Through the renderer's row metrics (text + LEGEND_ROW_EXTRA_PX rows,
+    // LEGEND_VERTICAL_PADDING): an automatic band sized for n rows always
+    // shows n, and a capped band or manual box counts exactly as before.
     const failures: string[] = [];
     for (const scale of [4 / 3, 1, 2, 2.5]) {
       for (let hpt = 100; hpt <= 2400; hpt += 25) {
         const rowHeight = chartTextFontSizePx(hpt, scale)! + LEGEND_ROW_EXTRA_PX;
-        const bands: number[] = [];
-        for (let band = 0; band <= 120; band += 0.1) bands.push(band);
-        for (let n = 1; n <= 10; n++) bands.push(n * rowHeight + LEGEND_VERTICAL_PADDING);
-        for (const band of bands) {
-          const floor = Math.max(0, Math.floor((band - LEGEND_VERTICAL_PADDING) / rowHeight));
-          const rows = legendRowsFitting(band, rowHeight, LEGEND_VERTICAL_PADDING);
-          if (rows < floor) failures.push(`${scale} ${hpt} band ${band}: ${rows} < ${floor}`);
-          if (rows > floor) {
-            const shortBy = rows * rowHeight + LEGEND_VERTICAL_PADDING - band;
-            if (rows > floor + 1 || shortBy > 1e-9 * Math.max(1, band)) {
-              failures.push(`${scale} ${hpt} band ${band}: ${rows} rows, short by ${shortBy}`);
+        const strict = (band: number): number =>
+          Math.max(0, Math.floor((band - LEGEND_VERTICAL_PADDING) / rowHeight));
+        for (let n = 1; n <= 10; n++) {
+          for (const h of [2000, (n * rowHeight + LEGEND_VERTICAL_PADDING) / 0.3 - 0.5, 60]) {
+            const leg = chartLegendReserve(
+              barModel({ legendPos: 'b' }, Array.from({ length: n }, (_, i) => `S${i}`)),
+              640,
+              h,
+              {
+                itemWidths: Array(n).fill(400),
+                rowHeight,
+                itemGap: 12,
+                horizontalPadding: 8,
+                verticalPadding: LEGEND_VERTICAL_PADDING,
+              },
+            )!;
+            const capped = leg.reserveH < n * rowHeight + LEGEND_VERTICAL_PADDING;
+            const expected = capped ? Math.min(n, strict(leg.reserveH)) : n;
+            if (leg.rowCount !== expected) {
+              failures.push(`${scale} ${hpt} n=${n} h=${h}: ${leg.rowCount} != ${expected}`);
             }
           }
         }
-        for (let n = 1; n <= 10; n++) {
-          const rows = legendRowsFitting(n * rowHeight + LEGEND_VERTICAL_PADDING, rowHeight, LEGEND_VERTICAL_PADDING);
-          if (rows !== n) failures.push(`${scale} ${hpt}: reserve of ${n} rows fits ${rows}`);
+        for (let band = 0; band <= 120; band += 0.1) {
+          if (legendRowsFitting(band, rowHeight, LEGEND_VERTICAL_PADDING) !== strict(band)) {
+            failures.push(`${scale} ${hpt} manual band ${band}`);
+          }
         }
       }
     }
     expect(failures.slice(0, 5)).toEqual([]);
+  });
+
+  it('keeps the strict fit in a manual box just short of two rows', () => {
+    // 12 pt at 1 px/pt: 16 px rows, two need 36 px. A manual box of
+    // 36 - 2^-27 px is short of the second row, so one row shows.
+    const names = ['Series name number 1', 'Series name number 2', 'Series name number 3',
+      'Series name number 4', 'Series name number 5', 'Series name number 6'];
+    const boxH = 36 - 2 ** -27;
+    const rec = textRecorder();
+    renderChart(rec.ctx, barModel({
+      legendPos: 'b',
+      legendFontSizeHpt: 1200,
+      legendManualLayout: {
+        xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+        x: 0.05, y: 0.5, w: 0.9, h: boxH / RECT.h,
+      },
+    }, names), RECT, 1);
+    // Row one holds four 136 px items in the 576 px box; row two does not show.
+    expect(names.filter(name => rec.texts.includes(name))).toEqual(names.slice(0, 4));
   });
 
   it('reports the uncapped row count', () => {
@@ -309,6 +345,24 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
 });
 
 describe('side legend text fit at fractional px/pt', () => {
+  it('keeps the strict text slot in a manual column', () => {
+    // A manual column whose text slot is 59.9921875 px: "North West"
+    // measures 60 px, so it wraps, as before.
+    const slot = 59.9921875;
+    const boxW = 7 + 4 + slot; // filled key at 1 px/pt + gap + slot
+    const rec = textRecorder();
+    renderChart(rec.ctx, barModel({
+      legendPos: 'r',
+      legendManualLayout: {
+        xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+        x: 0.8, y: 0.1, w: boxW / RECT.w, h: 0.5,
+      },
+    }, ['North West', 'East']), RECT, 1);
+    expect(rec.texts).toContain('North');
+    expect(rec.texts).toContain('West');
+    expect(rec.texts).not.toContain('North West');
+  });
+
   it('keeps the keys of a manual side legend too narrow for any text', () => {
     // A 1/48-wide box (13.33 px) holds the 9.33 px filled key but no text
     // after the 4 px gap. The text slot is negative, and the roundoff

@@ -198,7 +198,7 @@ describe('chartLegendReserve + bands', () => {
   });
   it('reserves a right band by default (legendPos null)', () => {
     const leg = chartLegendReserve(model({ showLegend: true }), W, H, LEGEND_METRICS);
-    expect(leg).toEqual({ side: 'r', reserveW: 108, reserveH: 0 });
+    expect(leg).toEqual({ side: 'r', reserveW: 108, reserveH: 0, sideFitsWidest: true });
     expect(chartLegendBands(leg)).toEqual({
       legRightW: 108,
       legLeftW: 0,
@@ -262,7 +262,7 @@ describe('chartLegendReserve + bands', () => {
         verticalPadding: 4,
       },
     );
-    expect(leg).toEqual({ side: 'r', reserveW: W * 0.3, reserveH: 0 });
+    expect(leg).toEqual({ side: 'r', reserveW: W * 0.3, reserveH: 0, sideFitsWidest: false });
   });
   it('keeps a short measured side reserve at the 80px compatibility minimum', () => {
     const leg = chartLegendReserve(
@@ -277,7 +277,7 @@ describe('chartLegendReserve + bands', () => {
         verticalPadding: 4,
       },
     );
-    expect(leg).toEqual({ side: 'r', reserveW: 80, reserveH: 0 });
+    expect(leg).toEqual({ side: 'r', reserveW: 80, reserveH: 0, sideFitsWidest: true });
   });
 });
 
