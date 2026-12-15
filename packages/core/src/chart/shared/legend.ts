@@ -13,7 +13,9 @@ import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
-import { chartLegendReserve, chartTextFontSizePx, packLegendRows, resolveManualLayoutRect } from '../layout.js';
+import {
+  chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+} from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { paintLegendFrame } from '../legend-frame.js';
@@ -857,7 +859,7 @@ export const LEGEND_HORIZONTAL_INSET = 4;
 
 export const LEGEND_HORIZONTAL_PADDING = LEGEND_HORIZONTAL_INSET * 2;
 
-const LEGEND_VERTICAL_PADDING = 4;
+export const LEGEND_VERTICAL_PADDING = 4;
 
 const LEGEND_SIDE_PADDING = 8;
 
@@ -951,6 +953,8 @@ export interface MeasuredLegendLayout extends ChartLegendReserve {
   fontSizes: number[];
   swatches: number[];
   itemWidths: number[];
+  /** Measured label widths (`itemWidths` without key and gap). */
+  textWidths: number[];
 }
 
 
@@ -984,11 +988,13 @@ export function measuredLegendReserve(
     legendSwatchWidths([entry], fontSizes[index], ptToPx)[0]
   );
   ctx.save();
-  const itemWidths = entries.map((entry, index) => {
+  const textWidths = entries.map((entry, index) => {
     setLegendFont(ctx, entryStyles[index], ptToPx);
-    return swatches[index] + LEGEND_SWATCH_TEXT_GAP + measureAuthoredTextWidth(ctx, entry.label);
+    return measureAuthoredTextWidth(ctx, entry.label);
   });
   ctx.restore();
+  const itemWidths = entries.map((_, index) =>
+    swatches[index] + LEGEND_SWATCH_TEXT_GAP + textWidths[index]);
   const pos = chart.legendPos ?? 'r';
   const horizontal = pos === 't' || pos === 'b';
   const reserve = chartLegendReserve(chart, w, h, {
@@ -1007,6 +1013,7 @@ export function measuredLegendReserve(
     fontSizes,
     swatches,
     itemWidths,
+    textWidths,
   } : null;
 }
 
@@ -1027,6 +1034,9 @@ export function drawLegend(
   pieVaryColors = true,
   chartForEntryStyles?: ChartModel,
   measured?: MeasuredLegendLayout | null,
+  /** The box is the automatic band or column `measured` reserved, not a
+   *  manual layout box. */
+  automatic = false,
 ): void {
   const gap = LEGEND_SWATCH_TEXT_GAP;
   const entries = buildLegendEntries(
@@ -1069,9 +1079,13 @@ export function drawLegend(
       });
   if (orient === 'horizontal') {
     const rows = packLegendRows(itemWidths, lw, LEGEND_ITEM_GAP);
+    // The automatic band shows exactly the rows its reserve counted; any
+    // other box (manual layout, re-measured labels) keeps the strict fit.
+    const reservedRows = automatic && canReuseMeasure && measured.rowCount != null
+      && lh === measured.reserveH ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
-      Math.max(0, Math.floor((lh - LEGEND_VERTICAL_PADDING) / rowH)),
+      reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
     );
     const top = ly + LEGEND_VERTICAL_PADDING / 2;
     for (let rowIndex = 0; rowIndex < visibleRows.length; rowIndex++) {
@@ -1119,7 +1133,19 @@ export function drawLegend(
   // edge of the reserved legend column. Long series names wrap to at most two
   // measured lines; use those same lines to plan row heights and to paint, so
   // reserve and draw cannot disagree about which words fit.
-  const maxTextPx = lw - Math.max(...swatches, 0) - gap;
+  // An automatic column that holds the widest entry was reserved as
+  // key + gap + text + padding; recovering the text width by subtraction can
+  // land one ULP short (107.99627685546874 for a 107.99627685546875 label)
+  // and elide or wrap the widest label. There the measured text width of the
+  // widest-key entries is known to fit. Manual boxes and capped columns keep
+  // the strict slot.
+  const widestKey = Math.max(...swatches, 0);
+  let maxTextPx = lw - widestKey - gap;
+  if (automatic && canReuseMeasure && measured.sideFitsWidest) {
+    for (let index = 0; index < entries.length; index++) {
+      if (swatches[index] === widestKey) maxTextPx = Math.max(maxTextPx, measured.textWidths[index]);
+    }
+  }
   // Point/category legends can contain dozens of independent keys; keep their
   // historical one-line/elided rows so wrapping one category cannot starve
   // later entries. Series-driven legends are the bounded multi-line case.
@@ -1259,7 +1285,7 @@ export function drawLegendForLayout(
   paintLegendFrame(ctx, chart, defaultBox, ptToPx, shapeRotationDeg);
   drawLegend(ctx, legendSeries, defaultBox.x, defaultBox.y, defaultBox.w, defaultBox.h,
     defaultOrientation, chart.chartType, legStyle, chart.scatterStyle, varyByPoint,
-    chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg);
+    chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg, true);
 }
 
 /** Resolve the color for legend entry `entryIndex`, matching the marks the

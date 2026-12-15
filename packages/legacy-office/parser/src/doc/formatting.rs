@@ -4616,20 +4616,25 @@ mod tests {
             table: None,
             language_compatibility: StyleLanguageCompatibility::default(),
         };
-        // sprmPDyaAbs without sprmPPc: MS-DOC gives no default anchor.
+        // sprmPDyaAbs without sprmPPc takes the sprmTPc default anchor (top
+        // margin, column), as Word places it.
         let piece = [0x19, 0x84, 2, 0];
         let mut f = empty();
         f.styles = vec![Some(style)];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
-        assert!(paragraph.paragraph.frame_pr.is_none());
-        // The gap is reported to the story, which gates it outside tables
-        // and compares it with the enclosing table's position inside them.
-        assert_eq!(
-            paragraph.frame_gap,
-            Some(paragraph::FrameGap::MissingAnchor)
-        );
+        assert!(paragraph.frame_gap.is_none());
+        let frame = paragraph.paragraph.frame_pr.unwrap();
+        assert_eq!((frame.v_anchor.as_str(), frame.y), ("margin", Some(0.05)));
         assert!(paragraph.native_frame.is_some());
         assert!(!f.unsupported_paragraph_properties);
+        // An inline Y stays a gap the story gates.
+        let piece = [0x18, 0x84, 36, 0];
+        let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
+        assert!(paragraph.paragraph.frame_pr.is_none());
+        assert_eq!(
+            paragraph.frame_gap,
+            Some(paragraph::FrameGap::InlineVerticalPosition)
+        );
         let piece = [0x1b, 0x26, 0x60, 0x19, 0x84, 2, 0];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(paragraph.frame_gap.is_none());

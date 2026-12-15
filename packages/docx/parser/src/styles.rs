@@ -385,6 +385,9 @@ pub struct ParaFmt {
     /// applied when the resolved paragraph is built so style/direct `false`
     /// remains distinguishable from omission during the cascade.
     pub overflow_punct: Option<bool>,
+    /// ECMA-376 §17.3.1.43 w:topLinePunct — compress punctuation that starts
+    /// a line. Omission inherits; never specified means off.
+    pub top_line_punct: Option<bool>,
     /// ECMA-376 §17.3.1.2 w:autoSpaceDE / §17.3.1.3 w:autoSpaceDN — automatic
     /// spacing between East Asian text and Latin text / numbers. Omission
     /// inherits; the final default (`true`) is applied on the resolved paragraph.
@@ -1579,6 +1582,9 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.overflow_punct.is_some() {
         dst.overflow_punct = src.overflow_punct;
     }
+    if src.top_line_punct.is_some() {
+        dst.top_line_punct = src.top_line_punct;
+    }
     if src.auto_space_de.is_some() {
         dst.auto_space_de = src.auto_space_de;
     }
@@ -2129,6 +2135,9 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // ECMA-376 §17.3.1.21 defines omission as true; retain Option here so an
     // explicit style/direct false participates correctly in the cascade.
     fmt.overflow_punct = bool_prop(ppr, "overflowPunct");
+
+    // topLinePunct — ECMA-376 §17.3.1.43; same cascade contract, default off.
+    fmt.top_line_punct = bool_prop(ppr, "topLinePunct");
 
     // autoSpaceDE / autoSpaceDN — ECMA-376 §17.3.1.2-3; same cascade contract.
     fmt.auto_space_de = bool_prop(ppr, "autoSpaceDE");

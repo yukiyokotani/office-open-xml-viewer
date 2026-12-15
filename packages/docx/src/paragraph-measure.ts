@@ -426,6 +426,7 @@ export function measureParagraph(
       wordJustifiedPunctuationOnDemand(compatOf(environment), paragraph.alignment)
       && environment.verticalCJK !== true
       && !(context.characterGrid.active && context.characterGrid.kind === 'snapToChars'),
+    ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,

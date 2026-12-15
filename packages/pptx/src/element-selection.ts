@@ -162,6 +162,10 @@ function* elementTextParts(element: SlideElement): Iterable<ElementTextPiece> {
     yield* textBodyParts(element.textBody);
     return;
   }
+  if (element.type === 'picture') {
+    yield* textBodyParts(element.textShape?.textBody ?? null);
+    return;
+  }
   if (element.type === 'table') {
     for (const row of element.rows) {
       for (const cell of row.cells) yield* textBodyParts(cell.textBody);

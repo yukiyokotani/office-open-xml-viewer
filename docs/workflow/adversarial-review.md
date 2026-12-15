@@ -28,6 +28,14 @@ reproducible command.
 - **Bounded inference:** state the observed Office behavior, the tested range,
   and the limits of the compatibility claim; keep the implementation no
   broader than the evidence.
+- **Reach and cost:** a finding must rest on input that Office or a common
+  producer actually writes, or that a user plausibly opens. Input built only
+  to defeat a check, such as whitespace-padded or entity-escaped values,
+  duplicated singleton containers or compatibility markup wrapped around
+  defaults, is out of scope. Weigh every guard, decline or branch the change
+  adds against the bundle size and layout time it costs users, and prefer
+  removing a guard to adding one. Report the shipped size change for
+  feature work.
 - **Performance and resource safety:** review asymptotic work, allocation
   size, decoded and retained memory, cache ownership/eviction, concurrency,
   worker transfer cost, repeated parsing or decoding, hot paths, and failure
@@ -66,3 +74,5 @@ in response go back through another round until `PASS`.
 A pre-existing difference from Office found during review is not a blocker
 and gets an issue only under the rule in
 [Git, PRs and issues](git-and-prs.md#git-prs-and-issues).
+A finding that needs out-of-scope input under "Reach and cost" is not a
+blocker either: record it as non-blocking and add no code for it.
