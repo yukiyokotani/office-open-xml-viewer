@@ -505,7 +505,8 @@ describe('frame geometry (§17.3.1.11) — generic frame (dropCap="none") sizing
 describe('frame geometry (§17.3.1.11) — authored zero width', () => {
   // #2626 round 2: a table cell-owner host keeps the exact authored w="0";
   // only paragraph frames read it as automatic (wordParagraphFrameGeometry).
-  const zero = frame({ w: 0, hAnchor: 'page', vAnchor: 'page', xAlign: 'right', y: 36, wrap: 'around' });
+  // The parser marks a literal w="0" with the private __wAutomatic fact.
+  const zero = { ...frame({ w: 0, hAnchor: 'page', vAnchor: 'page', xAlign: 'right', y: 36, wrap: 'around' }), __wAutomatic: true } as FramePr;
   const page = makeState({ pageWidth: 300, contentX: 72, contentW: 156, marginLeft: 72, marginRight: 72 });
 
   it('keeps an exact zero width for the shared geometry (table hosts)', () => {
@@ -521,5 +522,11 @@ describe('frame geometry (§17.3.1.11) — authored zero width', () => {
     const b = box(geometry, page, 0, 100, 20, 0);
     expect(b.w).toBe(100);
     expect(b.x).toBe(200);
+  });
+
+  it('keeps the exact width of a zero w that was not written "0"', () => {
+    // An unparseable w (for example "bogus") also reads as 0 without the fact.
+    const unmarked = frame({ w: 0, hAnchor: 'page', vAnchor: 'page', xAlign: 'right', y: 36, wrap: 'around' });
+    expect(wordParagraphFrameGeometry(unmarked).w).toBe(0);
   });
 });

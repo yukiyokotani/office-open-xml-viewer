@@ -316,6 +316,7 @@ impl Frame {
             h_space: f64::from(self.dxa_from_text) / 20.0,
             v_space: f64::from(self.dya_from_text) / 20.0,
             w: (self.width != 0).then(|| f64::from(self.width) / 20.0),
+            w_automatic: false,
             h,
             x,
             y,

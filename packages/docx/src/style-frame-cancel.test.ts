@@ -85,6 +85,17 @@ it('drops a frame whose only position is a zero offset or a margin anchor', () =
     expect(subtitleFrame(`<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" ${extra}/>`, true), extra)
       .toBeDefined();
   }
+  // Only the measured forms cancel, compared literally: a text-anchored
+  // own frame without wrap, padded enum values and an unparseable w keep
+  // the frame (#2626 round 10).
+  expect(subtitleFrame('<w:framePr w:vAnchor="text" w:w="0" w:h="0" w:y="0"/>', true)).toBeDefined();
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto " w:yAlign="inline"/>')).toBeDefined();
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign=" inline"/>', true)).toBeDefined();
+  const bogus = subtitleFrame('<w:framePr w:w="bogus" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>');
+  expect(bogus).toMatchObject({ w: 0 });
+  // An unparseable w is no literal "0": it keeps main's exact zero width.
+  expect(bogus).not.toHaveProperty('__wAutomatic');
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>', true)).toHaveProperty('__wAutomatic', true);
   // xAlign="left" does not supersede an authored x, x="0" included.
   for (const x of ['0', '720']) {
     expect(subtitleFrame(`<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:x="${x}" w:xAlign="left"/>`, true), x)

@@ -8899,6 +8899,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // is kept exactly as on main. Presence checks only, no level lookup, and
     // only for a frame that would otherwise cancel.
     let numbered_paragraph = frame_cancellation
+        && !style_map.doc_default_frame()
         && base_para.frame_cancels()
         && (base_para.num_pr_authored()
             || direct_para.num_pr_authored()
@@ -9189,7 +9190,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // ECMA-376 §17.3.1.11 — text-frame / drop-cap properties, resolved
         // through the style chain. Some ⇒ paragraph is part of a text frame.
         frame_pr: base_para
-            .resolved_frame_pr(!frame_cancellation || numbered_paragraph)
+            .resolved_frame_pr(
+                !frame_cancellation || style_map.doc_default_frame() || numbered_paragraph,
+            )
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
     }
