@@ -544,6 +544,8 @@ export function resolveParagraphLayoutContext(
       tabs: paragraph.topLinePunctSourceTab === true || paragraph.runs.some((run) => run.type === 'ptab'
         || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))
         || (run.type === 'field' && run.fallbackText.includes('\t'))),
+      fields: (paragraph.complexFieldBoundaries?.length ?? 0) > 0
+        || paragraph.runs.some((run) => run.type === 'field'),
     }) ? { topLinePunct: true as const } : {}),
     ...(paragraph.wordWrap === false ? { wordWrap: false as const } : {}),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),

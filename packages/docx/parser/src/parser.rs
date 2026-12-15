@@ -8793,7 +8793,7 @@ fn resolve_numbering_marker(
 }
 
 /// Whether the paragraph's own content holds a tab (`w:tab` or `w:ptab`,
-/// §17.3.3.32 / §17.3.3.23), wherever it sits among the paragraph's runs: in a
+/// §17.3.3.32 / §17.3.3.23, or a U+0009 in `w:t`), wherever it sits among the paragraph's runs: in a
 /// field result, a hyperlink, a content control or a revision. Tab stops
 /// (`w:pPr/w:tabs/w:tab`) and the paragraphs of text boxes, drawings and
 /// embedded objects are not the paragraph's content. Read for the topLinePunct
@@ -8804,6 +8804,12 @@ fn paragraph_source_has_tab(node: roxmltree::Node) -> bool {
     while let Some(item) = stack.pop() {
         match item.tag_name().name() {
             "tab" | "ptab" => return true,
+            // A U+0009 in run text is a tab to the renderer as well.
+            "t" => {
+                if item.text().is_some_and(|text| text.contains('\t')) {
+                    return true;
+                }
+            }
             "pPr" | "rPr" | "drawing" | "pict" | "object" | "AlternateContent" | "txbxContent" => {}
             _ => stack.extend(item.children().filter(|n| n.is_element())),
         }
@@ -25578,9 +25584,10 @@ mod rtl_tests {
                 r#"<w:p><w:pPr><w:topLinePunct/></w:pPr><w:fldSimple w:instr=" SEQ x "><w:r><w:t>1</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2</w:t></w:r></w:fldSimple></w:p>
                 <w:p><w:pPr><w:topLinePunct/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r></w:p>
-                <w:p><w:r><w:tab/></w:r></w:p>"#
+                <w:p><w:r><w:tab/></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t xml:space="preserve">a&#9;b</w:t></w:r></w:p>"#
             ),
-            vec![true, false, true, false]
+            vec![true, false, true, false, true]
         );
     }
 

@@ -200,4 +200,19 @@ describe('topLinePunct through the parser and layout', () => {
     expect(texts).toEqual(lineTexts(paragraph(picture(0, 100) + run('甲甲（') + run('ABC') + run(' 甲'),
       { bandPt: 136, top: false })));
   });
+
+  it('counts a tab character in run text across a page break', () => {
+    expect(markStart(paragraph(run('甲\t甲') + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('leaves a paragraph with field result text alone', () => {
+    // A simple field's result is flattened onto its first run's formatting,
+    // and a complex field's result runs are ordinary runs: neither keeps
+    // what the rule's run scope reads, so such paragraphs keep their starts.
+    expect(markStart(paragraph(simpleField(' SEQ Figure ', run('（乙乙') + run('丙', 'en-US'))))).toEqual({ xPt: 0, line: 0 });
+    const complex = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> SEQ Figure </w:instrText></w:r>'
+      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + run('（乙乙') + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    expect(markStart(paragraph(complex))).toEqual({ xPt: 0, line: 0 });
+    expect(markStart(paragraph(run('（乙乙')))).toEqual({ xPt: -5, line: 0 });
+  });
 });
