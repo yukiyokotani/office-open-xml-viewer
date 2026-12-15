@@ -3128,10 +3128,92 @@ mod tests {
             unresolved(format!("{reversed}{primary}{secondary}")),
             "unresolved"
         );
+        // Only an absent or minMax orientation counts as minMax, and any
+        // crossesAt element (even one whose value does not parse) overrides.
+        let unknown_orientation = cat_b.replace("minMax", "sideways");
+        assert_eq!(
+            unresolved(format!("{unknown_orientation}{primary}{secondary}")),
+            "unresolved"
+        );
+        let no_orientation = cat_b.replace(
+            r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+            "",
+        );
+        assert_eq!(
+            unresolved(format!("{no_orientation}{primary}{secondary}")),
+            "secondary"
+        );
+        let invalid_crosses_at = secondary.replace(
+            r#"<c:crosses val="max"/>"#,
+            r#"<c:crosses val="max"/><c:crossesAt val="invalid"/>"#,
+        );
+        assert_eq!(
+            unresolved(format!("{cat_b}{primary}{invalid_crosses_at}")),
+            "unresolved"
+        );
         let duplicate = cat_b.replace(r#"axId val="10""#, r#"axId val="200""#);
         assert_ne!(
             parse(&format!("{duplicate}{primary}{secondary}"), line_ids).0,
             shared,
+        );
+    }
+
+    #[test]
+    fn crossing_at_max_is_not_inferred_without_vertical_groups_on_both_axes() {
+        // Review of #2616: the crossing rule must leave a chart untouched
+        // (positional choice: first left value axis, no secondary value axis,
+        // ambiguous same-side group axes) unless populated vertical column /
+        // line / area groups use both value axes.
+        let ser = |value: &str| {
+            format!(
+                r#"<c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>{value}</c:v></c:pt></c:numLit></c:val></c:ser>"#
+            )
+        };
+        let parse = |bar_dir: &str, bar_series: &str, line_series: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="{bar_dir}"/><c:grouping val="clustered"/>{bar_series}
+                    <c:axId val="10"/><c:axId val="100"/></c:barChart>
+                  <c:lineChart><c:grouping val="standard"/>{line_series}
+                    <c:axId val="10"/><c:axId val="200"/></c:lineChart>
+                  <c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>
+                  <c:valAx><c:axId val="200"/><c:scaling><c:max val="100"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx>
+                  <c:valAx><c:axId val="100"/><c:scaling><c:max val="1000"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#,
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            (
+                model.val_max,
+                model.secondary_val_axis.is_some(),
+                model
+                    .plot_groups
+                    .expect("plot groups")
+                    .iter()
+                    .map(|group| group.value_axis.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let positional = (Some(100.0), false, vec!["unresolved".to_string(); 2]);
+        // An empty line group: only the bar value axis carries series.
+        assert_eq!(parse("col", &ser("50"), ""), positional);
+        // Horizontal bars: the line pass has no horizontal geometry.
+        assert_eq!(parse("bar", &ser("50"), &ser("5")), positional);
+        // Columns and a line, one on each axis: resolved.
+        assert_eq!(
+            parse("col", &ser("50"), &ser("5")),
+            (
+                Some(1000.0),
+                true,
+                vec!["primary".to_string(), "secondary".to_string()]
+            ),
         );
     }
 

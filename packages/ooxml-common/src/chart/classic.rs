@@ -754,8 +754,13 @@ pub(super) fn parse_classic_impl(
     // secondary value axis. Writers that keep the default `axPos="l"` on the
     // second value axis and set only `crosses="max"` produce this form, often
     // with both chart groups sharing one category axis. Resolved only for the
-    // exact pair (two value axes, both `l`, exactly one at `max`, crossing a
-    // minMax category axis); anything else keeps the same-side ambiguity below.
+    // exact pair: two value axes, both `l`, exactly one with `crosses="max"`
+    // and no `crossesAt`, crossing one category axis whose orientation is
+    // absent or minMax, unique axis IDs, and populated groups that are all
+    // vertical columns, lines or areas (the painters that place a secondary
+    // value axis at the right) with series on both value axes. Anything else
+    // (an empty group on one axis, horizontal bars, other families) keeps the
+    // positional selection and the same-side ambiguity below unchanged.
     let value_axes_split_by_crossing = (|| {
         if is_scatter_axes || val_ax_nodes.len() != 2 {
             return None;
@@ -764,7 +769,13 @@ pub(super) fn parse_classic_impl(
         if ax_pos(&first).as_deref() != Some("l") || ax_pos(&second).as_deref() != Some("l") {
             return None;
         }
-        let crosses_at_max = |axis: &roxmltree::Node| matches!(extract_axis_crosses(*axis), (Some(crosses), None) if crosses == "max");
+        let crosses_at_max = |axis: &roxmltree::Node| {
+            child(*axis, "crossesAt").is_none()
+                && child(*axis, "crosses")
+                    .and_then(|node| attr(&node, "val"))
+                    .as_deref()
+                    == Some("max")
+        };
         let (primary, secondary) = match (crosses_at_max(&first), crosses_at_max(&second)) {
             (false, true) => (first, second),
             (true, false) => (second, first),
@@ -778,7 +789,10 @@ pub(super) fn parse_classic_impl(
             .filter(|axis| ax_id_of(axis).as_ref() == Some(&crossed_id));
         let crossed_axis = crossed.next()?;
         if crossed.next().is_some()
-            || extract_axis_orientation(*crossed_axis).as_deref() == Some("maxMin")
+            || !matches!(
+                extract_axis_orientation(*crossed_axis).as_deref(),
+                None | Some("minMax")
+            )
             || ![primary, secondary].iter().all(|axis| {
                 let id = ax_id_of(axis);
                 id.is_some()
@@ -792,7 +806,45 @@ pub(super) fn parse_classic_impl(
         {
             return None;
         }
-        Some((primary, secondary))
+        let primary_id = ax_id_of(&primary)?;
+        let secondary_id = ax_id_of(&secondary)?;
+        let (mut primary_used, mut secondary_used) = (false, false);
+        for group in root
+            .descendants()
+            .filter(|node| node.is_element() && is_classic_group_name(node.tag_name().name()))
+            .take(MAX_CHART_PLOT_GROUPS + 1)
+        {
+            if !group
+                .children()
+                .any(|node| node.is_element() && node.tag_name().name() == "ser")
+            {
+                continue;
+            }
+            let vertical = match group.tag_name().name() {
+                "barChart" => {
+                    child(group, "barDir")
+                        .and_then(|node| attr(&node, "val"))
+                        .as_deref()
+                        != Some("bar")
+                }
+                "lineChart" | "areaChart" => true,
+                _ => false,
+            };
+            if !vertical {
+                return None;
+            }
+            for id in group
+                .children()
+                .filter(|node| node.is_element() && node.tag_name().name() == "axId")
+                .filter_map(|node| attr(&node, "val"))
+                .filter_map(|value| parse_chart_axis_id_value(&value))
+                .take(MAX_CHART_GROUP_AXIS_IDS + 1)
+            {
+                primary_used |= id == primary_id;
+                secondary_used |= id == secondary_id;
+            }
+        }
+        (primary_used && secondary_used).then_some((primary, secondary))
     })();
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
