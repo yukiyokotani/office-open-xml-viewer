@@ -73,7 +73,12 @@ fn legal_numbering_preserves_counter_progression_and_literal_text() {
     for level in [0, 1, 2, 2, 1, 2, 0, 1, 2] {
         assert_eq!(legal.advance(2, level), regular.advance(2, level));
     }
-    let definition = &mut legal.abstract_nums.get_mut(&1).expect("test fixture")[2];
+    let definition = legal
+        .abstract_nums
+        .get_mut(&1)
+        .expect("test fixture")
+        .get_mut(&2)
+        .expect("test fixture");
     definition.text = "Section %1 / %1 - %3!".into();
     assert_eq!(legal.resolve_text(2, 2, 5), "Section 4 / 4 - 5!");
 }
@@ -84,7 +89,13 @@ fn legal_numbering_uses_normative_decimal_even_for_none_and_zero() {
     // 2.1.280(b) documents Word retaining none instead; no such exception is
     // inferred here. A zero counter remains zero, not the first positive value.
     let mut legal = map(TRANSITIONAL, "<w:isLgl/>", None);
-    legal.abstract_nums.get_mut(&1).expect("test fixture")[0].format = "none".into();
+    legal
+        .abstract_nums
+        .get_mut(&1)
+        .expect("test fixture")
+        .get_mut(&0)
+        .expect("test fixture")
+        .format = "none".into();
     assert_eq!(legal.resolve_text(2, 2, 0), "3.4.0");
     assert_eq!(legal.resolve_text(2, 0, 3), "");
 }

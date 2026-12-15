@@ -408,8 +408,10 @@ impl Default for LevelDef {
 
 #[derive(Default, Clone)]
 pub struct NumberingMap {
-    /// abstractNumId → [level0..level8]
-    abstract_nums: HashMap<u32, Vec<LevelDef>>,
+    /// abstractNumId → declared `w:ilvl` → level. Keyed by the declared ilvl
+    /// (§17.9.6), not by the `<w:lvl>` element's position: an abstractNum may
+    /// list its levels in any order or leave some out.
+    abstract_nums: HashMap<u32, HashMap<u32, LevelDef>>,
     /// numId → abstractNumId
     num_to_abstract: HashMap<u32, u32>,
     /// numId → level override starts
@@ -448,8 +450,8 @@ pub struct NumberingMap {
 /// `<w:abstractNum>` (§17.9.1) and as the FULL replacement inside a
 /// `<w:num><w:lvlOverride>` (§17.9.7 — "the numbering level formatting which
 /// shall be substituted for the given numbering level"). `depth` is the level's
-/// 0-based position, used only for the spec-less fallback indent when the level
-/// carries no `w:ind` at all.
+/// ilvl, used only for the spec-less fallback indent when the level carries no
+/// `w:ind` at all.
 fn parse_level_def(
     lvl_node: roxmltree::Node,
     depth: usize,
@@ -577,7 +579,7 @@ impl NumberingMap {
         let levels = self
             .abstract_nums
             .values_mut()
-            .flat_map(|levels| levels.iter_mut())
+            .flat_map(|levels| levels.values_mut())
             .chain(
                 self.num_level_overrides
                     .values_mut()
@@ -663,10 +665,15 @@ impl NumberingMap {
                 continue;
             };
             let abs_id: u32 = abs_id_s.parse().unwrap_or(0);
-            let mut levels = vec![];
+            // §17.9.6 — each `<w:lvl>` names its level with the required
+            // `w:ilvl`; the element order carries no meaning.
+            let mut levels = HashMap::new();
             for lvl_node in children_w(abs_node, "lvl") {
-                let depth = levels.len();
-                levels.push(parse_level_def(lvl_node, depth, &pic_bullets));
+                let Some(ilvl) = attr_w(lvl_node, "ilvl").and_then(|v| v.parse::<u32>().ok())
+                else {
+                    continue;
+                };
+                levels.insert(ilvl, parse_level_def(lvl_node, ilvl as usize, &pic_bullets));
             }
             map.abstract_nums.insert(abs_id, levels);
         }
@@ -730,8 +737,7 @@ impl NumberingMap {
             return Some(ov);
         }
         let abs_id = self.num_to_abstract.get(&num_id)?;
-        let levels = self.abstract_nums.get(abs_id)?;
-        levels.get(level as usize)
+        self.abstract_nums.get(abs_id)?.get(&level)
     }
 
     /// ECMA-376 §17.9.23 — the numbering level ASSOCIATED with a paragraph
@@ -816,12 +822,11 @@ impl NumberingMap {
     /// Levels with their own definition or `startOverride` for this numId:
     /// the only levels whose start or restart can differ from the defaults.
     fn specific_levels(&self, num_id: u32) -> Vec<u32> {
-        let defined = self
+        let mut levels: Vec<u32> = self
             .num_to_abstract
             .get(&num_id)
             .and_then(|abs| self.abstract_nums.get(abs))
-            .map_or(0, Vec::len);
-        let mut levels: Vec<u32> = (0..defined).map(|l| l as u32).collect();
+            .map_or_else(Vec::new, |defined| defined.keys().copied().collect());
         if let Some(starts) = self.num_overrides.get(&num_id) {
             levels.extend(starts.keys());
         }
@@ -906,7 +911,7 @@ fn counter_identity(aliases: &HashMap<u32, u32>, num_id: u32) -> CounterIdentity
 /// effective level definition's start, else 1.
 fn start_for(
     num_overrides: &HashMap<u32, HashMap<u32, u32>>,
-    abstracts: &HashMap<u32, Vec<LevelDef>>,
+    abstracts: &HashMap<u32, HashMap<u32, LevelDef>>,
     overrides: &HashMap<u32, HashMap<u32, LevelDef>>,
     aliases: &HashMap<u32, u32>,
     num_id: u32,
@@ -921,7 +926,7 @@ fn start_for(
 }
 
 fn level_facts<'a>(
-    abstracts: &'a HashMap<u32, Vec<LevelDef>>,
+    abstracts: &'a HashMap<u32, HashMap<u32, LevelDef>>,
     overrides: &'a HashMap<u32, HashMap<u32, LevelDef>>,
     aliases: &HashMap<u32, u32>,
     num_id: u32,
@@ -934,7 +939,7 @@ fn level_facts<'a>(
             aliases
                 .get(&num_id)
                 .and_then(|id| abstracts.get(id))
-                .and_then(|levels| levels.get(level as usize))
+                .and_then(|levels| levels.get(&level))
         })?;
     Some(LevelFacts {
         start: definition.start,
@@ -1153,6 +1158,36 @@ mod tests {
 
     /// Each level's `%N` is formatted with its OWN numFmt (§17.9.11): an
     /// upper-letter parent with a decimal child renders "A.1".
+    /// §17.9.6: a level is the `<w:lvl>` that declares that `w:ilvl`, not the
+    /// one at that position. Levels here are listed 2, 0 with level 1 absent;
+    /// the num's `<w:lvlOverride w:ilvl="1">` supplies level 1 by its own ilvl.
+    #[test]
+    fn levels_resolve_by_declared_ilvl_not_element_order() {
+        let mut m = map(r#"<w:abstractNum w:abstractNumId="1">
+                 <w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="lowerRoman"/><w:lvlText w:val="%1.%2.%3"/><w:pPr><w:ind w:left="2160" w:hanging="360"/></w:pPr></w:lvl>
+                 <w:lvl w:ilvl="0"><w:start w:val="3"/><w:numFmt w:val="upperLetter"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>
+               </w:abstractNum>
+               <w:num w:numId="1"><w:abstractNumId w:val="1"/>
+                 <w:lvlOverride w:ilvl="1"><w:lvl w:ilvl="1"><w:start w:val="4"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1-%2"/></w:lvl></w:lvlOverride>
+               </w:num>
+               <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#);
+        let level0 = m.get_level(1, 0).expect("declared ilvl 0");
+        assert_eq!(level0.format, "upperLetter");
+        assert_eq!(level0.indent_left, 36.0);
+        let level2 = m.get_level(1, 2).expect("declared ilvl 2");
+        assert_eq!(level2.format, "lowerRoman");
+        assert_eq!(level2.indent_left, 108.0);
+        assert_eq!(m.get_level(1, 1).expect("override").format, "decimal");
+        assert!(m.get_level(2, 1).is_none());
+
+        let a = m.advance(1, 0);
+        assert_eq!(m.resolve_text(1, 0, a), "C.");
+        let b = m.advance(1, 1);
+        assert_eq!(m.resolve_text(1, 1, b), "C-4");
+        let c = m.advance(1, 2);
+        assert_eq!(m.resolve_text(1, 2, c), "C.4.i");
+    }
+
     #[test]
     fn multilevel_per_level_format() {
         let mut m = map(r#"<w:abstractNum w:abstractNumId="2">
