@@ -3476,6 +3476,163 @@ mod tests {
             ),
             2,
         );
+        // Review round 6: what the bar-combo line pass cannot draw on the
+        // shared category axis keeps main's unsupported result.
+        // midCat on either value axis.
+        for axis in ["200", "100"] {
+            declined(
+                format!(
+                    "{}{}{}",
+                    bar("col", &ser("50")),
+                    line(&ser("5")),
+                    AXES.replace(
+                        &format!(r#"<c:valAx><c:axId val="{axis}"/>"#),
+                        &format!(
+                            r#"<c:valAx><c:axId val="{axis}"/><c:crossBetween val="midCat"/>"#
+                        ),
+                    ),
+                ),
+                2,
+            );
+        }
+        // An explicit "between" is the admitted default.
+        assert_eq!(
+            parse_body(&format!(
+                "{}{}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                AXES.replace(
+                    r#"<c:valAx><c:axId val="200"/>"#,
+                    r#"<c:valAx><c:axId val="200"/><c:crossBetween val="between"/>"#,
+                ),
+            ))
+            .1,
+            true,
+        );
+        // A line value beyond the authored secondary maximum or below its
+        // minimum, and a logarithmic secondary axis.
+        declined(
+            format!("{}{}{AXES}", bar("col", &ser("50")), line(&ser("150"))),
+            2,
+        );
+        declined(
+            format!(
+                "{}{}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                AXES.replace(
+                    r#"<c:max val="100"/>"#,
+                    r#"<c:min val="10"/><c:max val="100"/>"#
+                ),
+            ),
+            2,
+        );
+        declined(
+            format!(
+                "{}{}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                AXES.replace(
+                    r#"<c:max val="100"/>"#,
+                    r#"<c:logBase val="10"/><c:max val="100"/>"#
+                ),
+            ),
+            2,
+        );
+        // Line error bars, line data labels (series, point or group level),
+        // and a plot-wide showVal on the column group.
+        let line_extra = |series_extra: &str, group_extra: &str| {
+            format!(
+                r#"<c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="0"/>{series_extra}<c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser>{group_extra}<c:axId val="10"/><c:axId val="200"/></c:lineChart>"#
+            )
+        };
+        for (series_extra, group_extra) in [
+            (
+                r#"<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="1"/></c:errBars>"#,
+                "",
+            ),
+            (r#"<c:dLbls><c:showVal val="1"/></c:dLbls>"#, ""),
+            (
+                r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:showCatName val="1"/></c:dLbl><c:showVal val="0"/></c:dLbls>"#,
+                "",
+            ),
+            ("", r#"<c:dLbls><c:showSerName val="1"/></c:dLbls>"#),
+        ] {
+            declined(
+                format!(
+                    "{}{}{AXES}",
+                    bar("col", &ser("50")),
+                    line_extra(series_extra, group_extra)
+                ),
+                2,
+            );
+        }
+        declined(
+            format!(
+                "{}{}{AXES}",
+                format!(
+                    r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:dLbls><c:showVal val="1"/></c:dLbls><c:axId val="10"/><c:axId val="100"/></c:barChart>"#,
+                    ser("50")
+                ),
+                line(&ser("5")),
+            ),
+            2,
+        );
+        // The existing right-axis combo (axPos="r") is outside the rule: the
+        // shapes the rule declines keep main's resolution there, with the
+        // secondary value axis bound and the groups on primary/secondary.
+        let right_axes = AXES.replace(
+            r#"<c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/>"#,
+            r#"<c:axPos val="r"/><c:crossAx val="10"/><c:crosses val="max"/>"#,
+        );
+        assert_ne!(right_axes, AXES);
+        let main_combo = (
+            Some(1000.0),
+            true,
+            vec!["primary".to_string(), "secondary".to_string()],
+        );
+        for body in [
+            format!(
+                "{}{}{right_axes}",
+                bar("col", &ser("50")),
+                line(&ser("150"))
+            ),
+            format!(
+                "{}{}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                right_axes.replace(
+                    r#"<c:valAx><c:axId val="200"/>"#,
+                    r#"<c:valAx><c:axId val="200"/><c:crossBetween val="midCat"/>"#,
+                ),
+            ),
+            format!(
+                "{}{}{right_axes}",
+                bar("col", &ser("50")),
+                line_extra(
+                    r#"<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="1"/></c:errBars>"#,
+                    "",
+                ),
+            ),
+        ] {
+            assert_eq!(parse_body(&body), main_combo, "{body}");
+        }
+        // Labels that show nothing (Excel writes all-zero dLbls) stay admitted.
+        assert_eq!(
+            parse_body(&format!(
+                "{}{AXES}",
+                format!(
+                    "{}{}",
+                    bar("col", &ser("50")),
+                    line_extra(
+                        "",
+                        r#"<c:dLbls><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="0"/></c:dLbls>"#
+                    )
+                ),
+            ))
+            .1,
+            true,
+        );
         // The admitted shape in either XML order of the two groups.
         assert_eq!(
             parse_body(&format!(
@@ -3567,5 +3724,112 @@ mod tests {
                 .as_deref(),
             Some("midCat")
         );
+    }
+
+    #[test]
+    fn crossing_at_max_declines_hidden_sources_and_keeps_axis_titles_on_their_axes() {
+        // Review round 6 of #2616. Hidden source cells under plotVisOnly
+        // decline the rule (the painter would draw the remaining columns
+        // beside a secondary display-unit label without its axis, or a lone
+        // line), and the primary title is the resolved primary axis' own.
+        struct Hidden(&'static str);
+        impl ChartReferenceResolver for Hidden {
+            fn resolve_strings(&mut self, _formula: &str) -> Option<Vec<String>> {
+                None
+            }
+            fn resolve_numbers(&mut self, _formula: &str) -> Option<Vec<Option<f64>>> {
+                None
+            }
+            fn resolve_hidden(&mut self, formula: &str) -> Option<Vec<bool>> {
+                Some(vec![formula == self.0, false])
+            }
+        }
+        let ser = |formula: &str, a: &str, b: &str| {
+            format!(
+                r#"<c:ser><c:idx val="0"/><c:val><c:numRef><c:f>{formula}</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>{a}</c:v></c:pt><c:pt idx="1"><c:v>{b}</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#
+            )
+        };
+        let title = |text: &str| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let primary = format!(
+            r#"<c:valAx><c:axId val="100"/><c:scaling><c:max val="1000"/></c:scaling><c:axPos val="l"/>{}<c:crossAx val="10"/></c:valAx>"#,
+            title("Bars")
+        );
+        let secondary = format!(
+            r#"<c:valAx><c:axId val="200"/><c:scaling><c:max val="100"/></c:scaling><c:axPos val="l"/>{}<c:crossAx val="10"/><c:crosses val="max"/></c:valAx>"#,
+            title("Line")
+        );
+        let body = |secondary_first: bool| {
+            let (first, second) = if secondary_first {
+                (&secondary, &primary)
+            } else {
+                (&primary, &secondary)
+            };
+            format!(
+                r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:axId val="10"/><c:axId val="100"/></c:barChart><c:lineChart><c:grouping val="standard"/>{}<c:axId val="10"/><c:axId val="200"/></c:lineChart><c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>{first}{second}"#,
+                ser("Bars", "50", "40"),
+                ser("Line", "5", "6"),
+            )
+        };
+        let parse = |plot_vis_only: &str, hidden: &'static str, secondary_first: bool| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{}</c:plotArea>{plot_vis_only}</c:chart></c:chartSpace>"#,
+                body(secondary_first)
+            );
+            let doc = chart_space_of(&xml);
+            let mut references = Hidden(hidden);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    references: std::cell::Cell::new(Some(&mut references)),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            (
+                model
+                    .secondary_val_axis
+                    .as_ref()
+                    .map(|axis| axis.title.clone()),
+                model.val_axis_title.clone(),
+                model
+                    .plot_groups
+                    .expect("plot groups")
+                    .iter()
+                    .map(|group| group.value_axis.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let resolved = vec!["primary".to_string(), "secondary".to_string()];
+        let unresolved = vec!["unresolved".to_string(); 2];
+        let on = r#"<c:plotVisOnly val="1"/>"#;
+        // Nothing hidden, or hidden cells shown (plotVisOnly off): resolved.
+        assert_eq!(parse(on, "None", false).2, resolved);
+        assert_eq!(
+            parse(r#"<c:plotVisOnly val="0"/>"#, "Line", false).2,
+            resolved
+        );
+        // A hidden line or column cell under plotVisOnly: declined.
+        assert_eq!(
+            parse(on, "Line", false),
+            (None, Some("Bars".to_string()), unresolved.clone())
+        );
+        assert_eq!(parse(on, "Bars", false).2, unresolved);
+        // The primary title follows the resolved primary axis in either XML
+        // order; the max-crossing axis' title is the secondary one.
+        for secondary_first in [false, true] {
+            let (secondary_title, title, groups) = parse(on, "None", secondary_first);
+            assert_eq!(secondary_title, Some(Some("Line".to_string())));
+            assert_eq!(
+                title.as_deref(),
+                Some("Bars"),
+                "secondary first: {secondary_first}"
+            );
+            assert_eq!(groups, resolved);
+        }
     }
 }

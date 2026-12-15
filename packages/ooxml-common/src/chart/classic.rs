@@ -928,14 +928,58 @@ pub(super) fn parse_classic_impl(
         if bar_category != line_category || bar_value != primary_id || line_value != secondary_id {
             return None;
         }
-        // The bar-combo painter lays every group over one category count, the
-        // first series' categories. Series of different lengths would leave
-        // points beyond that count unpainted, so the rule needs every series
-        // (and every category list) to carry the same number of points; a
-        // hierarchical category list declines too.
-        let mut point_count = None;
-        let mut agrees = |count: usize| *point_count.get_or_insert(count) == count;
-        let mut series_with_categories = 0;
+        // The route below is the existing bar-combo painter, unchanged. The
+        // rule admits only what that painter draws correctly with the line on
+        // the shared category axis, and every other form keeps main's
+        // unsupported result:
+        // - crossBetween "between" on both value axes (midCat would put the
+        //   points on the tick marks while the labels stay between them);
+        // - a linear secondary axis whose authored min/max hold every line
+        //   value (the line pass does not clip to the plot);
+        // - no error bars on the line and no data labels it would need (that
+        //   route paints neither for a line on the shared category axis); a
+        //   plot-area-wide showVal/showPercent on the column group reaches
+        //   the line too;
+        // - no hidden source cell under plotVisOnly (hiding the line would
+        //   leave its axis' display-unit label without the axis, and hiding
+        //   the columns would leave the line alone);
+        // - every series (and every category list) with the same point
+        //   count: the painter lays every group over the first series'
+        //   categories, so a shorter first series would drop line points.
+        if [primary, secondary].iter().any(|axis| {
+            child(*axis, "crossBetween")
+                .and_then(|node| attr(&node, "val"))
+                .is_some_and(|value| value != "between")
+        }) {
+            return None;
+        }
+        let shows_labels = |node: roxmltree::Node, flags: &[&str]| {
+            flags
+                .iter()
+                .any(|name| bool_child(node, name).unwrap_or(false))
+        };
+        const LABEL_FLAGS: [&str; 5] = [
+            "showVal",
+            "showCatName",
+            "showSerName",
+            "showPercent",
+            "showBubbleSize",
+        ];
+        if line_group.descendants().any(|node| {
+            node.is_element()
+                && (node.tag_name().name() == "errBars"
+                    || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
+                        && shows_labels(node, &LABEL_FLAGS)))
+        }) || child(*bar_group, "dLbls")
+            .is_some_and(|labels| shows_labels(labels, &["showVal", "showPercent"]))
+        {
+            return None;
+        }
+        let secondary_scaling = child(secondary, "scaling");
+        if secondary_scaling.is_some_and(|scaling| child(scaling, "logBase").is_some()) {
+            return None;
+        }
+        let (secondary_min, secondary_max) = extract_axis_min_max(secondary);
         let series: Vec<_> = [bar_group, line_group]
             .into_iter()
             .flat_map(|group| {
@@ -943,18 +987,49 @@ pub(super) fn parse_classic_impl(
                     .children()
                     .filter(|node| node.is_element() && node.tag_name().name() == "ser")
             })
+            .take(MAX_CHART_PLOT_SERIES + 1)
             .collect();
+        if series.len() > MAX_CHART_PLOT_SERIES {
+            return None;
+        }
+        let check_hidden = plot_visible_only == Some(true);
+        let mut point_count = None;
+        let mut series_with_categories = 0;
         for ser in &series {
+            // Each source is decoded once here; its length is all the rule
+            // keeps.
             let values = collect_number_source(*ser, "val", references)?;
-            if values.is_empty() || !agrees(values.len()) {
+            if values.is_empty() || *point_count.get_or_insert(values.len()) != values.len() {
+                return None;
+            }
+            if ser.parent() == Some(*line_group)
+                && values.iter().flatten().any(|value| {
+                    secondary_min.is_some_and(|min| *value < min)
+                        || secondary_max.is_some_and(|max| *value > max)
+                })
+            {
+                return None;
+            }
+            if check_hidden
+                && collect_source_hidden(*ser, "val", references)
+                    .is_some_and(|hidden| hidden.contains(&true))
+            {
                 return None;
             }
             if child(*ser, "cat").is_some() {
                 if source_is_multi_level(*ser, "cat") {
                     return None;
                 }
-                let labels = collect_string_source_with_provenance(*ser, "cat", references)?;
-                if !agrees(labels.labels.len()) {
+                let count = collect_string_source_with_provenance(*ser, "cat", references)?
+                    .labels
+                    .len();
+                if count != values.len() {
+                    return None;
+                }
+                if check_hidden
+                    && collect_source_hidden(*ser, "cat", references)
+                        .is_some_and(|hidden| hidden.contains(&true))
+                {
                     return None;
                 }
                 series_with_categories += 1;
@@ -3056,7 +3131,12 @@ pub(super) fn parse_classic_impl(
                             .then_some(true);
                 }
             }
-        } else if val_axis_title.is_none() {
+        } else if val_axis_title.is_none()
+            // On the crossing-resolved pair the primary title (and its
+            // styling) is the resolved primary axis' own, whatever the XML
+            // order: the max-crossing axis carries the secondary title.
+            && value_axes_split_by_crossing.is_none_or(|(_, secondary)| ax != secondary)
+        {
             let (t, sz, b, col) = extract_axis_title_with_props_resolved(ax, color_resolver);
             if t.is_some() {
                 val_axis_title = t;

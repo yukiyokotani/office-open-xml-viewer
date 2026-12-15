@@ -2471,8 +2471,6 @@ export function renderBarChart(
       );
     };
     drawDecorations('background');
-    // Half a pixel of tolerance keeps a point on the plot edge inside.
-    const yWithinPlot = (y: number): boolean => y >= py0 - 0.5 && y <= py0 + ph + 0.5;
     const deferredLineLabels: (() => void)[] = [];
     const clipLineToDatePlot = dateAxisPlan != null && !lineScale;
     if (clipLineToDatePlot) {
@@ -2500,18 +2498,6 @@ export function renderBarChart(
       const smooth = s.smooth === true;
       const runs: IndexedLinePoint[][] = classicLineRunIndices(s, lineCount, chart.dispBlanksAs)
         .map(run => run.map(ci => ({ x: lineX(ci), y: yOf(plotted(ci)), index: ci })));
-      // An authored axis maximum (or minimum) inside the data puts points
-      // beyond the plot. The plot area bounds the line, so such a series is
-      // clipped to it; a series within the plot keeps its full stroke (a
-      // point at the axis maximum is not cut in half).
-      const clipLineToPlot = !clipLineToDatePlot
-        && runs.some(run => run.some(point => !yWithinPlot(point.y)));
-      if (clipLineToPlot) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(px0, py0, pw, ph);
-        ctx.clip();
-      }
       if (varyingLinePaint) {
         paintClassicVaryingLineSegments(
           ctx, chart, s, runs, smooth, false, color,
@@ -2578,11 +2564,7 @@ export function renderBarChart(
           paintOverlayLine,
         );
       }
-      if (clipLineToPlot) ctx.restore();
-      // Secondary error bars widen the secondary scale (secondaryScaleSeries),
-      // on the shared category axis as on a line's own one, so they paint on
-      // both routes.
-      if (lineScale || (sec && isSecondarySeries(s))) {
+      if (lineScale) {
         for (const errorBars of secondaryOverlayErrors(s) ?? []) {
           drawCategoryErrorBars(
             ctx, s, chartStyleRoleErrorBar(chart, errorBars), Math.min(lineCount, s.values.length), lineX,
@@ -2600,8 +2582,6 @@ export function renderBarChart(
           if (v == null) continue;
           const lx = lineX(ci);
           const ly = yOf(plotted(ci));
-          // A point beyond the plot area has no marker there.
-          if (!yWithinPlot(ly)) continue;
           const point = pointOverrides.get(ci);
           const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
           if (symbol === 'none') continue;
