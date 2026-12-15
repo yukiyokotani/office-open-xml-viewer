@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import type { ChartModel, ChartRect, ChartSeries } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { chartLegendReserve, chartTextFontSizePx, legendRowsFitting } from './layout.js';
+import { FILLED_LEGEND_KEY_PT, legendRowPitch } from './shared/legend.js';
 
 const PT_TO_PX = 4 / 3;
 const LEGEND_VERTICAL_PADDING = 4;
@@ -111,7 +112,8 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
         const rows = names.length === 1 ? 1 : 2;
         it(`${hpt / 100} pt, ${legendPos}, ${rows} row(s): reserve and paint agree`, () => {
           const fontPx = chartTextFontSizePx(hpt, PT_TO_PX)!;
-          const rowHeight = fontPx + LEGEND_ROW_EXTRA_PX;
+          // The renderer's pitch for a bar chart's filled key.
+          const rowHeight = legendRowPitch(fontPx, FILLED_LEGEND_KEY_PT * PT_TO_PX);
           const reserveH = rows * rowHeight + LEGEND_VERTICAL_PADDING;
           expect(legendRowsFitting(reserveH, rowHeight, LEGEND_VERTICAL_PADDING)).toBe(rows);
 
@@ -211,9 +213,48 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
       .filter(rect => Math.abs(rect.h - 17.5) < 1e-9 && Math.abs(rect.w - 17.5) < 1e-9)
       .sort((a, b) => a.y - b.y);
     expect(keys).toHaveLength(2);
-    expect(keys[1].y).toBeGreaterThanOrEqual(keys[0].y + keys[0].h);
-    expect(keys[1].y + keys[1].h).toBeLessThanOrEqual(h);
+    expect(keys[1].y).toBeGreaterThanOrEqual(keys[0].y + keys[0].h - 1e-9);
+    expect(keys[1].y + keys[1].h).toBeLessThanOrEqual(h + 1e-9);
     for (const name of names) expect(rec.texts).toContain(name);
+  });
+
+  // 6 pt at 4/3: text 8 px, so the pitch stays 8 + 4 = 12 px; the 9.33 px
+  // filled key already fits it. 65 px labels: 9.33 + 4 + 65 = 78.3 px items,
+  // one per row in the 142 px band.
+  const SMALL_TEXT_NAMES = ['Alpha', 'Bravo', 'Charlie'];
+  const SMALL_TEXT_WIDTHS = { Alpha: 65, Bravo: 65, Charlie: 65 };
+
+  it('keeps the text pitch when the key already fits (capped band)', () => {
+    // 30% of 95 px = 28.5 px holds two 12 px rows plus padding.
+    const h = 95;
+    const rec = textRecorder(SMALL_TEXT_WIDTHS);
+    renderChart(
+      rec.ctx,
+      barModel({ legendPos: 'b', legendFontSizeHpt: 600 }, SMALL_TEXT_NAMES),
+      { x: 0, y: 0, w: 150, h },
+      PT_TO_PX,
+    );
+    expect(SMALL_TEXT_NAMES.filter(name => rec.texts.includes(name))).toEqual(['Alpha', 'Bravo']);
+  });
+
+  it('keeps the text pitch when the key already fits (manual box)', () => {
+    // A 16.5 px manual box holds one 12 px row plus padding.
+    const h = 95;
+    const rec = textRecorder(SMALL_TEXT_WIDTHS);
+    renderChart(
+      rec.ctx,
+      barModel({
+        legendPos: 'b',
+        legendFontSizeHpt: 600,
+        legendManualLayout: {
+          xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+          x: 0.05, y: 0.5, w: 0.9, h: 16.5 / h,
+        },
+      }, SMALL_TEXT_NAMES),
+      { x: 0, y: 0, w: 150, h },
+      PT_TO_PX,
+    );
+    expect(SMALL_TEXT_NAMES.filter(name => rec.texts.includes(name))).toEqual(['Alpha']);
   });
 
   it('reports the uncapped row count', () => {

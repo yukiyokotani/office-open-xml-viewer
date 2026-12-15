@@ -907,23 +907,30 @@ export function legendSwatchWidths(
 }
 
 
-/** Height of one top/bottom legend row: the tallest entry's authored line
- *  block (lines one font size apart) plus the row extra. Text without breaks
- *  keeps the single-line `max(fontSize) + extra` row. */
-// One top/bottom row pitch for both the reserve and paint: the taller of the
-// entry's text block and its key, plus the row gap. Filled keys are a fixed
-// 7 pt (FILLED_LEGEND_KEY_PT), so below about 7 pt text a text-only pitch
-// stacked the next row's key into the previous one; line and marker keys
-// scale with the font and never exceed the text.
+/** Pitch of one top/bottom legend row for an entry: its text block plus the
+ *  row extra, unless the key alone is taller than that. Filled keys are a
+ *  fixed 7 pt (FILLED_LEGEND_KEY_PT), so under small text a text-only pitch
+ *  stacked the next row's key into the previous one; growing the pitch to
+ *  exactly the key height keeps keys apart while every row whose key already
+ *  fits keeps the text pitch. Line and marker keys scale with the font and
+ *  never exceed it. */
+export function legendRowPitch(textHeight: number, keyHeight: number): number {
+  return Math.max(textHeight + LEGEND_ROW_EXTRA_PX, keyHeight);
+}
+
+/** Height of one top/bottom legend row, shared by the reserve and paint: the
+ *  largest {@link legendRowPitch} over the entries. The text block is the
+ *  authored lines one font size apart, so text without breaks keeps the
+ *  single-line `max(fontSize) + extra` row. */
 function legendRowHeight(
   entries: readonly LegendEntry[],
   fontSizes: readonly number[],
   ptToPx: number,
 ): number {
-  return Math.max(0, ...fontSizes.map((fontSize, index) => Math.max(
+  return Math.max(LEGEND_ROW_EXTRA_PX, ...fontSizes.map((fontSize, index) => legendRowPitch(
     authoredLineCount(entries[index]?.label ?? '') * fontSize,
     entries[index] ? legendSwatchHeight(entries[index], fontSize, ptToPx) : 0,
-  ))) + LEGEND_ROW_EXTRA_PX;
+  )));
 }
 
 
