@@ -214,6 +214,11 @@ impl Frame {
         self.applied && self.written & !offsets == 0
     }
 
+    /// A frame SPRM was applied but sprmPPc was not.
+    pub(in crate::doc) fn lacks_anchor(&self) -> bool {
+        self.applied && self.position_code.is_none()
+    }
+
     pub(in crate::doc) fn table_paragraph_facts(&self) -> Option<TableParagraphFrame> {
         self.applied.then_some(TableParagraphFrame {
             position_code: self.position_code,
@@ -257,17 +262,14 @@ impl Frame {
         if self.no_allow_overlap || self.text_flow.is_some() {
             return Err(FrameGap::UnrepresentableProperty);
         }
-        // MS-DOC 2.6.2 states no default for sprmPPc, while 2.6.3 gives
-        // sprmTPc a top-margin / current-column default (pcVert 0, pcHorz 0;
-        // table/position.rs applies it). Word controls without sprmPPc
-        // (sprmPDxaAbs or sprmPDyaAbs alone, and with sprmPWr or
-        // sprmPDxaWidth, in body text) place the frame exactly as with an
-        // explicit sprmPPc 0x00: X from the column, Y from the top margin,
-        // the following text wrapping beside it.
-        let code = match self.position_code {
-            Some(code) => code,
-            None => rejection::spec_default("Word paragraph frame without sprmPPc", 0),
-        };
+        // MS-DOC 2.6.2 states no default for sprmPPc. Word places a body
+        // frame without it as pcVert 0 (margin) and pcHorz 0 (column), the
+        // values 2.6.3 gives sprmTPc by default: a sprmPDyaAbs-only control
+        // sits 1440 twips below the top margin at the column edge, and
+        // sprmPDxaAbs-only controls match an explicit sprmPPc 0x00 or 0x20
+        // horizontally. That Word observation is an approximation, recorded
+        // below once the remaining gates pass.
+        let code = self.position_code.unwrap_or(0);
         // MS-DOC 2.9.208: bits 4-5 pcVert, bits 6-7 pcHorz.
         let vertical = (code >> 4) & 3;
         let horizontal = (code >> 6) & 3;
@@ -329,7 +331,7 @@ impl Frame {
         } else {
             (Some(f64::from(height) / 20.0), "exact")
         };
-        Ok(Some(docx_model::FramePr {
+        let frame = docx_model::FramePr {
             anchor_lock: self.locked,
             drop_cap: drop_cap.into(),
             lines,
@@ -348,6 +350,10 @@ impl Frame {
             y,
             x_align: x_align.map(str::to_string),
             y_align: y_align.map(str::to_string),
+        };
+        Ok(Some(match self.position_code {
+            Some(_) => frame,
+            None => rejection::approximated("Word paragraph frame without sprmPPc", frame),
         }))
     }
 }
@@ -525,8 +531,8 @@ mod tests {
     #[test]
     fn implicit_or_unrepresentable_frames_stay_fail_closed() {
         assert!(Frame::default().direct().unwrap().is_none());
-        // Without sprmPPc the anchor is the documented sprmTPc default
-        // (top margin, column), recorded as a spec default (Word controls).
+        // Without sprmPPc Word places the frame from the top margin and the
+        // column, recorded as an approximation.
         crate::rejection::take_best_effort();
         let value = frame(&[(0x8419, &1441i16.to_le_bytes())])
             .direct()
@@ -543,16 +549,17 @@ mod tests {
         assert_eq!(
             crate::rejection::take_best_effort(),
             [(
-                crate::rejection::BestEffort::IgnoredValue,
+                crate::rejection::BestEffort::Approximated,
                 "Word paragraph frame without sprmPPc"
             )]
         );
-        // The default anchor does not make an inline Y placeable.
+        // The default anchor does not make an inline Y placeable, and a
+        // refused frame records no approximation.
         assert_eq!(
             frame(&[(0x8418, &36i16.to_le_bytes())]).direct().err(),
             Some(FrameGap::InlineVerticalPosition)
         );
-        crate::rejection::take_best_effort();
+        assert!(crate::rejection::take_best_effort().is_empty());
         for code in [0x30u8, 0xc0] {
             assert_eq!(
                 frame(&[(0x261b, &[code]), (0x8419, &2i16.to_le_bytes())])

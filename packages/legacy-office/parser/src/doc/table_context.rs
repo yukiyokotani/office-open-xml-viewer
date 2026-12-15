@@ -239,6 +239,34 @@ impl Index {
         &self.tables
     }
 
+    /// Whether another table directly precedes or follows table `id` in the
+    /// same cell. Word joins adjacent rows into one table, so such a pair
+    /// was split by [MS-DOC] 2.4.3 row identity (for example first-paragraph
+    /// frame facts).
+    pub(super) fn has_adjacent_sibling_table(&self, id: usize) -> bool {
+        let Some(TableLocation::Cell {
+            table_id,
+            row_index,
+            source_cell_index,
+            source_block_index,
+        }) = self.tables.get(id).and_then(|table| table.location)
+        else {
+            return false;
+        };
+        self.tables.iter().enumerate().any(|(other, table)| {
+            other != id
+                && matches!(table.location, Some(TableLocation::Cell {
+                    table_id: parent,
+                    row_index: row,
+                    source_cell_index: cell,
+                    source_block_index: block,
+                }) if parent == table_id
+                    && row == row_index
+                    && cell == source_cell_index
+                    && block.abs_diff(source_block_index) == 1)
+        })
+    }
+
     /// The indexed [MS-DOC] 2.4.3 frame key for a paragraph that a second
     /// pass of the same grammar identifies as its row's first-cell first
     /// paragraph. Any disagreement with this index is a producer defect and

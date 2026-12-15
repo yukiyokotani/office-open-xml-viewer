@@ -144,6 +144,17 @@ pub(super) fn project(
         let direct =
             formatting.direct_paragraph(style, table_style, mark_fc, mark_prm, &story.prcs)?;
         let mut paragraph = direct.paragraph;
+        let anchorless = direct
+            .native_frame
+            .as_ref()
+            .is_some_and(|facts| facts.lacks_anchor());
+        if anchorless && !main_story {
+            // The Word controls for frames without sprmPPc are main-story
+            // paragraphs. Notes and other stories place no margin or page
+            // frame (the DOCX story layout does so only in headers and
+            // footers), and header placement is unobserved: keep refusing.
+            formatting.unsupported_paragraph_properties = true;
+        }
         match (
             context,
             direct
@@ -156,17 +167,22 @@ pub(super) fn project(
                     table_context.tables()[context.table_id].location,
                     Some(table_context::TableLocation::Cell { .. })
                 );
-                if nested
+                if main_story
+                    && nested
                     && direct
                         .native_frame
                         .as_ref()
                         .is_some_and(|facts| facts.is_anchorless_offset_only())
+                    && !table_context.has_adjacent_sibling_table(context.table_id)
                 {
-                    // Word controls: a nested-table cell paragraph carrying
-                    // only sprmPDxaAbs and/or sprmPDyaAbs (35 or 2880 twips X,
-                    // 1440 twips Y) is laid out exactly as the unframed
-                    // paragraph; the cell and the nested grid do not move.
-                    // Frames with any other frame SPRM keep the gate below.
+                    // Word controls: a one-row nested-table cell paragraph
+                    // carrying only sprmPDxaAbs and/or sprmPDyaAbs (35 or 2880
+                    // twips X, 1440 twips Y) is laid out exactly as the
+                    // unframed paragraph; the cell and the nested grid do not
+                    // move. The frame facts still segment rows ([MS-DOC]
+                    // 2.4.3); rows split by them into adjacent tables are
+                    // unobserved and keep the gate below, as do frames with
+                    // any other frame SPRM.
                     crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
                     paragraph.frame_pr = None;
                 } else if table_context
