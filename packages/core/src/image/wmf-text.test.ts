@@ -697,9 +697,19 @@ describe('WMF text: DEFAULT_CHARSET', () => {
   it('shares symbol-code coverage across the records of one playback', () => {
     const cache: SymbolCoverageCache = new Map();
     const ctx = {} as CanvasRenderingContext2D;
-    const first = playbackSymbolCoverage(cache, ctx, 'Symbol', '');
-    expect(playbackSymbolCoverage(cache, ctx, 'Symbol', '')).toBe(first);
-    expect(playbackSymbolCoverage(cache, ctx, 'Symbol', 'italic ')).not.toBe(first);
+    // A record that never asks about a code adds no entry.
+    playbackSymbolCoverage(cache, ctx, 'Symbol', '');
+    expect(cache.size).toBe(0);
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }),
+      extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62]), extText(0, 110, [0x62, 0x61])));
+    expect(run.painted()).toEqual(['αβ', 'αβ', 'βα']);
+    // Each distinct code is measured once per playback, not once per record.
+    const once = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62])));
+    const repeated = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62])));
+    const notProbed = play(picture(font({ charset: 0 }), extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62])));
+    const oneRecord = play(picture(font({ charset: 0 }), extText(0, 50, [0x61, 0x62])));
+    // The second record costs what an ANSI record costs: no coverage probes.
+    expect(repeated.counts.measureText - once.counts.measureText).toBe(notProbed.counts.measureText - oneRecord.counts.measureText);
   });
 });
 

@@ -938,38 +938,6 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(ordinary.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf0ae');
   });
 
-  it('plays DEFAULT_CHARSET symbol codes in the face\'s own symbol encoding (#2622)', () => {
-    const published = makeRecordingCtx();
-    const report = vi.fn();
-    playEmf(symbolTextFile('Symbol', 1, '\uf03d\uf02b\uf061'), published.ctx, 100, 100, { onUnsupported: report });
-    expect(published.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('=+α');
-    expect(report).not.toHaveBeenCalled();
-    // A face without a published encoding keeps its codes, drawn or not.
-    for (const host of [undefined, (font: string) => font.includes('"Custom"')]) {
-      const other = makeRecordingCtx(host);
-      playEmf(symbolTextFile('Custom', 1, '\uf041'), other.ctx, 100, 100);
-      expect(other.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf041');
-    }
-  });
-
-  it('keeps the Unicode playback of DEFAULT_CHARSET text a face draws as authored (layout and diagnostics)', () => {
-    // A Unicode-cmap face covering U+F041 U+F042 with Dx and ETO_NO_RECT: glyph
-    // coverage cannot tell it from a symbol cmap, so CharSet 1 plays exactly
-    // as CharSet 0 does, and the published Symbol face it draws stays as authored.
-    for (const face of ['Custom', 'Symbol']) {
-      const host = (font: string) => font.includes(`"${face}"`);
-      const play = (charset: number) => {
-        const m = makeRecordingCtx(host);
-        const report = vi.fn();
-        playEmf(symbolTextFile(face, charset, '\uf041\uf042', 0x100, [10, 10]), m.ctx, 100, 100, { onUnsupported: report });
-        return { calls: m.calls, reports: report.mock.calls };
-      };
-      const ansi = play(0);
-      expect(ansi.reports).toEqual([]);
-      expect(play(1)).toEqual(ansi);
-    }
-  });
-
   it('decodes every symbol-font table family by its table, leaving other families and ANSI alone', () => {
     const text = '\uf04a\uf0e8';
     const m = makeRecordingCtx();

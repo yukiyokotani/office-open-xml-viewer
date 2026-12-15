@@ -213,8 +213,8 @@ export interface TextUnit {
 export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: string };
 
 /** Whether a DEFAULT_CHARSET font realizes as a symbol-encoded font, whose
- *  text codes are its symbol cmap codes (U+F000 + code). Shared by the WMF
- *  and EMF players.
+ *  text codes are its symbol cmap codes (U+F000 + code). WMF only: EMF text
+ *  is UTF-16 and keeps its own playback under every CharSet but SYMBOL.
  *
  *  MS-WMF 2.1.1.5 and LOGFONT define DEFAULT_CHARSET as no character set of
  *  its own ("based on the current system locale"): the GDI font mapper
@@ -253,9 +253,14 @@ export function playbackSymbolCoverage(
   families?: ReadonlyMap<string, string>,
 ): (code: number) => boolean {
   const key = `${styleWeight}\u0000${face}`;
-  let coverage = cache.get(key);
-  if (!coverage) cache.set(key, coverage = symbolCodeCoverage(ctx, face, styleWeight, families));
-  return coverage;
+  // The entry is made on the first code asked about, so a record that never
+  // consults coverage (any CharSet but SYMBOL and a symbol-resolved DEFAULT)
+  // adds nothing to the cache.
+  return (code) => {
+    let coverage = cache.get(key);
+    if (!coverage) cache.set(key, coverage = symbolCodeCoverage(ctx, face, styleWeight, families));
+    return coverage(code);
+  };
 }
 
 /** Decode a byte string under a CharacterSet, or report why it is undefined.
