@@ -54,6 +54,14 @@ describe('metafile text demand covers what the players measure and paint', () =>
     const demanded = scalarsOf(wmf) as Set<number>;
     for (const ch of '=+α\uf03d\uf061Z') expect(demanded.has(ch.codePointAt(0)!), ch).toBe(true);
     for (const ch of 'é\uf0e9') expect(demanded.has(ch.codePointAt(0)!), ch).toBe(false);
+    // A META_TEXTOUT with a negative (signed) StringLength resolves no
+    // DEFAULT_CHARSET text, in demand as in playback.
+    const negative = wmfFixture([
+      r.setWindowExt(1000, 1000), r.createFont('Arial', { charset: 1 }), r.selectObject(0),
+      r.textOut(new Uint8Array(0x8000).fill(0x5a)),
+    ]);
+    expect(missing(negative)).toEqual([]);
+    expect((scalarsOf(negative) as Set<number>).has(0x5a)).toBe(false);
   });
 
   it('follows the selected font through the object table and saved DC levels', () => {

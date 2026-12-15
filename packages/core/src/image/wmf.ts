@@ -1147,7 +1147,9 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         if (len % 2 !== 0) c.skip(1);
         const y = c.i16();
         const x = c.i16();
-        drawText(s, 'META_TEXTOUT', { x, y, bytes, options: 0, rect: null, dx: null });
+        // MS-WMF 2.3.3.20 StringLength is signed. A negative one is read
+        // unsigned, as it always was, but resolves no DEFAULT_CHARSET text.
+        drawText(s, 'META_TEXTOUT', { x, y, bytes, options: 0, rect: null, dx: null, ...(len > 0x7fff ? { negativeLength: true } : {}) });
         break;
       }
       case META.EXTTEXTOUT: {

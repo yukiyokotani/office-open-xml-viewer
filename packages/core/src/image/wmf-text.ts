@@ -238,13 +238,22 @@ export function defaultCharsetIsSymbol(face: string): boolean {
   return hasMetafileSymbolEncoding(face);
 }
 
-/** Symbol-code coverage functions of one playback, by face and style. */
+/** Symbol-code coverage functions of one playback, by face and style, most
+ *  recently used last (bounded by {@link SYMBOL_COVERAGE_FACES}). */
 export type SymbolCoverageCache = Map<string, (code: number) => boolean>;
 
-/** {@link symbolCodeCoverage} shared by every text record of one playback
- *  that paints `face` at `styleWeight`: each code is measured once per
- *  playback, not once per record. The cache lives only as long as the
- *  playback, so a face that loads later is measured again. */
+/** At most this many faces keep their measured coverage in one playback.
+ *  A picture alternates among a few faces; a stream that creates thousands
+ *  of distinct faces (each object deleted after use) must not retain them
+ *  all, so the least recently used face is measured again if it returns. */
+export const SYMBOL_COVERAGE_FACES = 16;
+
+/** {@link symbolCodeCoverage} shared by the text records of one playback
+ *  that paint `face` at `styleWeight`: each code is measured once while the
+ *  face stays among the {@link SYMBOL_COVERAGE_FACES} most recently used.
+ *  The cache lives only as long as the playback, so a face that loads later
+ *  is measured again. The entry is made on the first code asked about, so a
+ *  record that never consults coverage adds nothing. */
 export function playbackSymbolCoverage(
   cache: SymbolCoverageCache,
   ctx: AnyCtx,
@@ -253,12 +262,17 @@ export function playbackSymbolCoverage(
   families?: ReadonlyMap<string, string>,
 ): (code: number) => boolean {
   const key = `${styleWeight}\u0000${face}`;
-  // The entry is made on the first code asked about, so a record that never
-  // consults coverage (any CharSet but SYMBOL and a symbol-resolved DEFAULT)
-  // adds nothing to the cache.
+  let coverage: ((code: number) => boolean) | undefined;
   return (code) => {
-    let coverage = cache.get(key);
-    if (!coverage) cache.set(key, coverage = symbolCodeCoverage(ctx, face, styleWeight, families));
+    if (!coverage) {
+      coverage = cache.get(key);
+      if (coverage) cache.delete(key);
+      else {
+        coverage = symbolCodeCoverage(ctx, face, styleWeight, families);
+        if (cache.size >= SYMBOL_COVERAGE_FACES) cache.delete(cache.keys().next().value!);
+      }
+      cache.set(key, coverage);
+    }
     return coverage(code);
   };
 }
@@ -273,8 +287,13 @@ export function decodeWmfTextBytes(
   charset: number,
   face: string,
   faceDrawsCode: (code: number) => boolean,
+  /** False for a record whose signed StringLength is negative (malformed,
+   *  played with its unsigned reading for compatibility): DEFAULT_CHARSET
+   *  then stays undefined, as it always was. */
+  resolveDefault = true,
 ): Decoded {
   const units: TextUnit[] = [];
+  if (charset === DEFAULT_CHARSET && !resolveDefault) return { problem: 'undefined character set' };
   if (charset === DEFAULT_CHARSET) {
     // A symbol-encoded face plays as SYMBOL_CHARSET (defaultCharsetIsSymbol).
     // Any other face plays in the playback system's ANSI code page, which a
@@ -574,6 +593,9 @@ export interface WmfTextOutput {
   rect: readonly [number, number, number, number] | null;
   /** Dx (and with ETO_PDY interleaved Dy) values, one entry per String byte. */
   dx: Int16Array | null;
+  /** The record's signed StringLength (MS-WMF 2.3.3.20) is negative and was
+   *  read unsigned; see decodeWmfTextBytes `resolveDefault`. */
+  negativeLength?: boolean;
 }
 
 /** Draw one text output. Returns whether anything was painted, or the reason
@@ -613,7 +635,7 @@ export function drawWmfText(
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
   const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face,
-    playbackSymbolCoverage(s.symbolCoverage, ctx, font.face, `${style}${weight} `, s.fontFamilies));
+    playbackSymbolCoverage(s.symbolCoverage, ctx, font.face, `${style}${weight} `, s.fontFamilies), !out.negativeLength);
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
   const metrics = faceMetrics(ctx, css(authored));

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { playWmf } from './wmf.js';
-import { cursiveCells, decodeWmfTextBytes, defaultCharsetIsSymbol, playbackSymbolCoverage, type SymbolCoverageCache } from './wmf-text.js';
+import { cursiveCells, decodeWmfTextBytes, defaultCharsetIsSymbol, playbackSymbolCoverage, SYMBOL_COVERAGE_FACES, type SymbolCoverageCache } from './wmf-text.js';
 import { decodeRasterOrMetafile, getIncompleteMetafileReport } from './raster-or-metafile.js';
 
 // Synthetic MS-WMF byte fixtures for META_TEXTOUT / META_EXTTEXTOUT and the
@@ -688,6 +688,22 @@ describe('WMF text: DEFAULT_CHARSET', () => {
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (undefined character set)']);
   });
 
+  it.each([[1, 'Test Face'], [1, 'Symbol'], [0, 'Test Face']] as const)(
+    'keeps the previous result of a META_TEXTOUT with a negative StringLength (CharSet %i, %s)',
+    (charset, face) => {
+      // StringLength 0x8000 is -32768 (MS-WMF 2.3.3.20, signed); it was always
+      // read unsigned, and DEFAULT_CHARSET then stays undefined.
+      const bytes = new Array(0x8000).fill(0x5a);
+      const run = play(picture(font({ charset, face }), record(0x0521, [...u16(0x8000), ...bytes, ...u16(50), ...u16(0)])));
+      if (charset === 1) {
+        expect(run.texts()).toEqual([]);
+        expect(run.unsupported).toEqual(['META_TEXTOUT (undefined character set)']);
+      } else {
+        expect(run.texts()).toHaveLength(1);
+      }
+    },
+  );
+
   it('resolves only a face with a published symbol encoding to the symbol encoding', () => {
     expect(defaultCharsetIsSymbol('Test Face')).toBe(false);
     expect(defaultCharsetIsSymbol('Wingdings')).toBe(true);
@@ -700,6 +716,19 @@ describe('WMF text: DEFAULT_CHARSET', () => {
     // A record that never asks about a code adds no entry.
     playbackSymbolCoverage(cache, ctx, 'Symbol', '');
     expect(cache.size).toBe(0);
+    // A long stream of distinct faces (each created, used once and deleted)
+    // keeps at most SYMBOL_COVERAGE_FACES of them.
+    const live = context().ctx;
+    for (let i = 0; i < 5000; i++) {
+      playbackSymbolCoverage(cache, live, `Face ${i}`, '')(0x41);
+      expect(cache.size).toBeLessThanOrEqual(SYMBOL_COVERAGE_FACES);
+    }
+    expect(cache.size).toBe(SYMBOL_COVERAGE_FACES);
+    // The most recently used faces stay; a face used again moves to the end.
+    expect([...cache.keys()].at(-1)).toBe('\u0000Face 4999');
+    playbackSymbolCoverage(cache, live, 'Face 4990', '')(0x41);
+    expect([...cache.keys()].at(-1)).toBe('\u0000Face 4990');
+    expect(cache.size).toBe(SYMBOL_COVERAGE_FACES);
     const run = play(picture(font({ charset: 2, face: 'Symbol' }),
       extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62]), extText(0, 110, [0x62, 0x61])));
     expect(run.painted()).toEqual(['αβ', 'αβ', 'βα']);
