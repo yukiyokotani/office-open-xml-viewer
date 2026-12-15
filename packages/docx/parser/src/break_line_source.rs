@@ -298,7 +298,10 @@ fn child(parent: Ctx, local: &[u8]) -> Option<(Ctx, Attributes)> {
         },
         // §17.3.2.28 / §17.3.2.27 run properties: formatting leaves only (no
         // ins, del, moveFrom, moveTo or rPrChange).
-        Ctx::MarkRPr | Ctx::RPr => match local {
+        // A paragraph mark takes no rStyle: the mark's character-style chain
+        // is not resolved for its visibility (vanish, specVanish), so a mark
+        // naming a character style is unmeasured.
+        Ctx::MarkRPr | Ctx::RPr if !(parent == Ctx::MarkRPr && local == b"rStyle") => match local {
             b"rFonts" => (Leaf, R_FONTS),
             b"color" => (Leaf, COLOR),
             b"u" => (Leaf, UNDERLINE),
@@ -363,13 +366,19 @@ fn child(parent: Ctx, local: &[u8]) -> Option<(Ctx, Attributes)> {
             b"lastRenderedPageBreak" => (Leaf, NONE),
             _ => return None,
         },
-        Ctx::Text | Ctx::Leaf => return None,
+        Ctx::MarkRPr | Ctx::RPr | Ctx::Text | Ctx::Leaf => return None,
     })
 }
 
+/// The deepest open context the list admits: paragraph, pPr, sectPr,
+/// pgBorders / cols / footnotePr, and a leaf written with an end tag.
+const MAX_DEPTH: usize = 5;
+
 /// Raw scan of one body paragraph.
 pub(crate) struct BreakLineSourceScan {
-    stack: Vec<Ctx>,
+    /// Open contexts, `stack[..depth]`, inline: no allocation per paragraph.
+    stack: [Ctx; MAX_DEPTH],
+    depth: usize,
     break_ok: bool,
     text_ok: bool,
     page_breaks: usize,
@@ -388,7 +397,8 @@ impl BreakLineSourceScan {
     ) -> Self {
         let paragraph = is_w_ns(namespace) && root.local_name().as_ref() == b"p";
         let mut scan = Self {
-            stack: vec![Ctx::Paragraph],
+            stack: [Ctx::Paragraph; MAX_DEPTH],
+            depth: 1,
             break_ok: direct_body_child && paragraph,
             text_ok: direct_body_child && paragraph && successor,
             page_breaks: 0,
@@ -421,7 +431,7 @@ impl BreakLineSourceScan {
         }
         let local = start.local_name();
         let local = local.as_ref();
-        let Some(parent) = self.stack.last().copied() else {
+        let Some(parent) = self.top() else {
             self.decline();
             return;
         };
@@ -455,13 +465,22 @@ impl BreakLineSourceScan {
             }
         }
         if !empty {
-            self.stack.push(ctx);
+            if self.depth == MAX_DEPTH {
+                self.decline();
+                return;
+            }
+            self.stack[self.depth] = ctx;
+            self.depth += 1;
         }
+    }
+
+    fn top(&self) -> Option<Ctx> {
+        self.depth.checked_sub(1).map(|index| self.stack[index])
     }
 
     pub(crate) fn end(&mut self) {
         if !self.dead() {
-            self.stack.pop();
+            self.depth = self.depth.saturating_sub(1);
         }
     }
 
@@ -470,14 +489,14 @@ impl BreakLineSourceScan {
         if self.dead() {
             return;
         }
-        if self.stack.last() != Some(&Ctx::Text) && !bytes.iter().all(u8::is_ascii_whitespace) {
+        if self.top() != Some(Ctx::Text) && !bytes.iter().all(u8::is_ascii_whitespace) {
             self.decline();
         }
     }
 
     /// CDATA or an entity reference: text only inside `w:t`.
     pub(crate) fn cdata(&mut self) {
-        if self.stack.last() != Some(&Ctx::Text) {
+        if self.top() != Some(Ctx::Text) {
             self.decline();
         }
     }

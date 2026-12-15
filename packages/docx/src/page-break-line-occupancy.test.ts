@@ -965,6 +965,17 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       for (const broken of breaks) same(`${lines('L', k)}${broken}${para('TEXT')}`, { mode: 15, styles });
       for (const text of hiddenMarkText) same(`${lines('L', k)}${BREAK}${text}${para('AFTER')}`, { mode: 15, styles });
     }
+    // Sol round 17: either mark naming a character style based on one with
+    // vanish and specVanish (the mark's character-style chain).
+    const charStyles = `${styles}<w:style w:type="character" w:styleId="HiddenBase"><w:rPr><w:vanish/><w:specVanish/></w:rPr></w:style>`
+      + '<w:style w:type="character" w:styleId="HiddenChar"><w:basedOn w:val="HiddenBase"/></w:style>';
+    const markStyle = '<w:pPr><w:rPr><w:rStyle w:val="HiddenChar"/></w:rPr></w:pPr>';
+    for (const k of [9, 10]) {
+      same(`${lines('L', k)}<w:p>${markStyle}<w:r><w:br w:type="page"/></w:r></w:p>${para('TEXT')}`, { mode: 15, styles: charStyles });
+      same(`${lines('L', k)}${BREAK}<w:p>${markStyle}<w:r><w:t>TEXT</w:t></w:r></w:p>${para('AFTER')}`, { mode: 15, styles: charStyles });
+    }
+    expect(layout(`${lines('L', 10)}<w:p>${markStyle}<w:r><w:br w:type="page"/></w:r></w:p>${para('TEXT')}`, { mode: 15, styles: charStyles }))
+      .toEqual([range('L', 10), 'TEXT']);
     // Main: TEXT on page 2; with the hidden-mark successor, TEXT and AFTER on page 2.
     expect(layout(`${lines('L', 10)}${breaks[0]}${para('TEXT')}`, { mode: 15, styles })).toEqual([range('L', 10), 'TEXT']);
     expect(layout(`${lines('L', 10)}${BREAK}${hiddenMarkText[0]}${para('AFTER')}`, { mode: 15, styles })[1]).toMatch(/^TEXT/);

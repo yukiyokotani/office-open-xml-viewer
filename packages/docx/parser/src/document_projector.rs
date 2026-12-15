@@ -1886,6 +1886,27 @@ mod tests {
         ] {
             assert_eq!(sources(&format!("{paragraph}{TEXT}")), [U, U], "{name}");
         }
+        // A character style on a paragraph mark is unmeasured, on either
+        // paragraph; on a run it is measured.
+        let mark_style = r#"<w:pPr><w:rPr><w:rStyle w:val="C"/></w:rPr></w:pPr>"#;
+        assert_eq!(
+            sources(&format!(
+                r#"<w:p>{mark_style}<w:r><w:br w:type="page"/></w:r></w:p>{TEXT}"#
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"{BREAK}<w:p>{mark_style}<w:r><w:t>a</w:t></w:r></w:p>"#
+            )),
+            [B, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"{BREAK}<w:p><w:r><w:rPr><w:rStyle w:val="C"/></w:rPr><w:t>a</w:t></w:r></w:p>"#
+            )),
+            [B, S]
+        );
 
         // Exactly one authored page break, and no other break.
         for (name, runs) in [
