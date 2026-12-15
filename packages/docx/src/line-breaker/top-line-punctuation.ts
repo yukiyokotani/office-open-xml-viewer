@@ -11,7 +11,7 @@ import {
 } from '../layout/line-compatibility.js';
 import { isInklessLineItem } from './break-queue.js';
 import { segmentPunctuationRange } from './language-parts.js';
-import type { LayoutSeg, LayoutTextSeg, WrapLayoutCtx } from './model.js';
+import type { DocGridCtx, LayoutSeg, LayoutTextSeg, WrapLayoutCtx } from './model.js';
 
 /** The opening mark `seg` starts with, when the mark is in the scope of
  * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a left-to-right run whose East Asian
@@ -47,14 +47,31 @@ export function topLineAllowanceAvailable(wrapCtx: WrapLayoutCtx | undefined): b
     : !wrapCtx.hasExclusions;
 }
 
-/** The half cell a line led by `head` gains: half the advance of its mark,
- * or 0 where {@link topLineAllowanceAvailable} refuses it. */
-export function topLineAllowance(
-  head: LayoutSeg,
-  wrapCtx: WrapLayoutCtx | undefined,
-  strAdvance: (segment: LayoutTextSeg, text: string) => number,
-): number {
-  if (!('text' in head) || !topLineAllowanceAvailable(wrapCtx)) return 0;
-  const mark = topLineMark(head);
-  return mark === undefined ? 0 : strAdvance(head, mark) / 2;
+/** What {@link topLineAllowance} reads of its paragraph pass. */
+export interface TopLineAllowanceContext {
+  readonly wrapCtx?: WrapLayoutCtx;
+  readonly strAdvance: (segment: LayoutTextSeg, text: string) => number;
+  readonly characterGrid?: DocGridCtx;
+  readonly scale: number;
 }
+
+/** The half cell a line led by `head` gains: half the advance of its mark,
+ * or 0 where {@link topLineAllowanceAvailable} refuses it.
+ *
+ * On a linesAndChars grid (§17.6.5) the controls measured only marks whose
+ * advance is the grid's character pitch; whether a mark of another size loses
+ * half its own advance or half a pitch was not measured, so such a mark keeps
+ * its whole cell. */
+export function topLineAllowance(head: LayoutSeg, context: TopLineAllowanceContext): number {
+  if (!('text' in head) || !topLineAllowanceAvailable(context.wrapCtx)) return 0;
+  const mark = topLineMark(head);
+  if (mark === undefined) return 0;
+  const advance = context.strAdvance(head, mark);
+  const grid = context.characterGrid;
+  if (grid?.type === 'linesAndChars' && grid.characterPitchPt
+    && Math.abs(advance - grid.characterPitchPt * context.scale) > PITCH_TOLERANCE_PX) return 0;
+  return advance / 2;
+}
+
+/** Sub-pixel measurement noise between a mark's advance and the grid pitch. */
+const PITCH_TOLERANCE_PX = 0.01;

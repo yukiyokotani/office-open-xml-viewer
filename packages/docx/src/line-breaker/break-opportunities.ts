@@ -229,8 +229,9 @@ function processQueuedSegment(
     // justified paragraph left-aligns it like its final line (§17.18.44).
     // Its `w:clear` decides where the next line restarts (performFlush).
     breakerState.breakClear = seg.clear;
-    flush(seg.fontSize, true);
+    const endMoved = flush(seg.fontSize, true, undefined, seg);
     breakerState.breakClear = undefined;
+    if (endMoved) return;
     breakerState.trailingBreakFontSize = seg.fontSize;
     return;
   }
@@ -287,7 +288,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // decides its extra room before it is fitted (topLineAllowance, which
   // kinsoku retraction reads for the line it fills next).
   if (s.topLinePunct === true && !breakerState.lineHasInk) {
-    const allowance = topLineAllowance(s, context.wrapCtx, strAdvance);
+    const allowance = topLineAllowance(s, context);
     if (allowance > 0) breakerState.lineStartCompressionPx = allowance;
   }
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
@@ -333,7 +334,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       // It is judged by the advance placement commits, character-grid cells
       // included (prospectiveSnapAdvance).
       if (!fitsLineWidth(breakerState.currentWidth + prospectiveSnapAdvance(headSegment, headWidth), availW())) {
-        const retraction = context.retractLineEndForbidden(s, () => true);
+        const retraction = context.retractLineEndForbidden(s.text, () => true);
         if (retraction.kind === 'retracted') {
           flush(undefined, false, retraction.tail.src);
           breakerState.queue.unshift(s);
@@ -682,9 +683,8 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
     seg.measuredWidth = w;
     seg.mathAscent = asc;
     seg.mathDescent = desc;
-    if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())) {
-      flush(undefined, false, seg.src);
-    }
+    if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+      && flush(undefined, false, seg.src, seg)) return;
     if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
     addToLine(seg, w, seg.fontSize, Math.max(asc, emPx * SYNTHETIC_ASCENT_EM), Math.max(desc, emPx * SYNTHETIC_DESCENT_EM));
     return;
@@ -706,9 +706,8 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // does (tall math — fractions, big operators — keeps its larger ink box).
   const lineAsc = Math.max(asc, emPx * SYNTHETIC_ASCENT_EM);
   const lineDesc = Math.max(desc, emPx * SYNTHETIC_DESCENT_EM);
-  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())) {
-    flush(undefined, false, seg.src);
-  }
+  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+    && flush(undefined, false, seg.src, seg)) return;
   if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
   addToLine(seg, w, seg.fontSize, lineAsc, lineDesc);
   return;
@@ -743,9 +742,8 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
     seg.heightPt * scale, (seg.positionPt ?? 0) * scale,
   );
   seg.measuredWidth = w;
-  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())) {
-    flush(undefined, false, seg.src);
-  }
+  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+    && flush(undefined, false, seg.src, seg)) return;
   if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
   addToLine(seg, w, h, asc, desc);
   return;
@@ -956,8 +954,7 @@ function processTabSegment(
     && paragraphRestFitsLine();
   const paragraphRestFitsLine = (): boolean => paragraphRestWidth(context) <= maxWidth;
   const breakBeforeTab = (): void => {
-    flush(undefined, false, seg.src);
-    breakerState.queue.unshift(seg);
+    if (!flush(undefined, false, seg.src, seg)) breakerState.queue.unshift(seg);
   };
   const tabAscent = seg.fontSize * scale
     * (seg.textOwnedLineBox ? seg.lineBoxAscentRatio ?? 0 : SYNTHETIC_ASCENT_EM);
@@ -1679,17 +1676,15 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
 function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
   const { breakerState } = context;
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a retracted opener that will lead
-  // the next line gives that line its half cell, as it gave this one. And a
-  // forbidden end the half cell of this line let on, which the line without
-  // it could not hold, moves down whatever follows: without the rule the
-  // line breaks before it, so the rule never leaves it at a line end.
-  const admittedByAllowance = breakerState.lineStartCompressionPx > 0
-    && !context.fitsMeasuredWidth(breakerState.currentWidth, context.availW() - breakerState.lineStartCompressionPx);
-  const retraction = context.retractLineEndForbidden(s, (retractedPx, head) => admittedByAllowance
-    || context.fitsMeasuredWidth(retractedPx + unitWidth,
-      lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context.wrapCtx, context.strAdvance)));
-  context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
-  if (retraction.kind !== 'retracted') return false;
+  // the next line gives that line its half cell, as it gave this one. A
+  // forbidden end only this line's half cell let on moves down whatever
+  // follows (performFlush).
+  const retraction = context.retractLineEndForbidden(s.text, (retractedPx, head) => context.fitsMeasuredWidth(
+    retractedPx + unitWidth,
+    lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context),
+  ));
+  if (retraction.kind !== 'retracted') return context.flush(undefined, false, s.src, s);
+  context.flush(undefined, false, retraction.tail.src);
   breakerState.queue.unshift(s);
   queueRetraction(breakerState.queue, retraction);
   return true;

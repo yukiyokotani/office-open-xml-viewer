@@ -20,6 +20,7 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
   0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -59,11 +60,11 @@ function paragraph(runs: string, { top = true, bandPt, pPr = '' }: { top?: boole
   return `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}${pPr}${indent}</w:pPr>${runs}</w:p>`;
 }
 
-function layout(body: string) {
-  const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
+function layout(body: string, sectPr = '') {
+  const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
     + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
-    + '</w:sectPr></w:body></w:document>';
+    + `${sectPr}</w:sectPr></w:body></w:document>`;
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const archive = new DocxArchive(storeZip(new Map([
     ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -109,8 +110,8 @@ function measureContext(): CanvasRenderingContext2D {
 
 /** Start (pt from the left margin) of the first text piece on page
  * `pageIndex` that starts with `mark`, and its line in its paragraph. */
-function markStart(body: string, mark = '（', pageIndex = 0): { xPt: number; line: number } {
-  const page = layout(body)[pageIndex]!;
+function markStart(body: string, mark = '（', pageIndex = 0, sectPr = ''): { xPt: number; line: number } {
+  const page = layout(body, sectPr)[pageIndex]!;
   for (const node of page.layers.body) {
     if (node.kind !== 'paragraph') continue;
     for (const [line, placed] of node.lines.entries()) {
@@ -128,6 +129,26 @@ function lineTexts(body: string): string[] {
   const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
   if (node?.kind !== 'paragraph') throw new Error('no paragraph');
   return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+}
+
+/** Each line of the first paragraph on the first page: its text, with
+ * every other placement shown by its kind. */
+function lineContents(body: string): string[] {
+  const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
+  if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+  return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''));
+}
+
+/** An inline picture `widthPt` square. */
+function inlinePicture(widthPt: number): string {
+  const size = widthPt * EMU;
+  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${size}" cy="${size}"/>`
+    + '<wp:docPr id="2" name="Picture 2"/>'
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${size}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:inline></w:drawing></w:r>';
 }
 
 /** A simple field whose cached result is `runs`. */
@@ -228,13 +249,30 @@ describe('topLinePunct through the parser and layout', () => {
       .toEqual({ xPt: 0, line: 0 });
   });
 
-  it('never ends a line with an opener only its half cell let on (kinsoku)', () => {
-    // 10pt cells in a 36pt band: the fourth cell, an opener, fits only with
-    // the half cell, and the Latin word after it fits nowhere with it. The
-    // breaks are main's: the opener moves down.
-    const body = (top: boolean) => paragraph(run('（甲甲（') + run('ABCD') + run(' 甲'), { bandPt: 36, top });
-    const off = lineTexts(body(false));
+  it('compresses on a linesAndChars grid only a mark one character pitch wide', () => {
+    // The pitch is the 10pt Normal size: a 20pt mark has 10pt cells here.
+    const grid = '<w:docGrid w:type="linesAndChars" w:linePitch="360" w:charSpace="0"/>';
+    expect(markStart(paragraph(run('（乙乙')), '（', 0, grid)).toEqual({ xPt: -5, line: 0 });
+    const smaller = run('（乙乙').replace('<w:sz w:val="40"/>', '<w:sz w:val="30"/>');
+    expect(markStart(paragraph(smaller), '（', 0, grid)).toEqual({ xPt: 0, line: 0 });
+    expect(markStart(paragraph(smaller), '（')).toEqual({ xPt: -3.75, line: 0 });
+  });
+
+  // Every way a line can end: wherever the fourth cell, an opener, fits the
+  // 36pt band only with the half cell, the breaks are those without the rule
+  // (performFlush). Tabs and fields keep a paragraph out of the rule's scope.
+  it.each([
+    ['text overflow', run('ABCD') + run(' 甲')],
+    ['an inline equation', '<m:oMath><m:r><m:t>xyz</m:t></m:r></m:oMath>' + run('甲')],
+    ['an inline picture', inlinePicture(15) + run('甲')],
+    ['a manual line break', '<w:r><w:br/></w:r>' + run('甲')],
+    ['the paragraph end', ''],
+    ['an optional hyphen', run('a').replace('</w:t></w:r>', '</w:t><w:softHyphen/><w:t>b</w:t></w:r>') + run(' 甲')],
+    ['a justified Latin word', run('ABCD') + run(' 甲'), '<w:jc w:val="both"/>'],
+  ])('never ends a line with an opener only its half cell let on: %s', (_path, after, pPr = '') => {
+    const body = (top: boolean) => paragraph(run('（甲甲（') + after, { bandPt: 36, top, pPr });
+    const off = lineContents(body(false));
     expect(off[0]).toBe('（甲甲');
-    expect(lineTexts(body(true))).toEqual(off);
+    expect(lineContents(body(true))).toEqual(off);
   });
 });
