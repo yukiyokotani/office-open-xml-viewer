@@ -65,7 +65,7 @@ const TABLE = '<w:tbl><w:tblPr>'
   + '</w:tbl>';
 
 export default {
-  id: 'docx-116',
+  id: 'docx-120',
   slug: 'wmf-default-charset',
   format: 'docx',
   title: 'WMF text under DEFAULT_CHARSET',
@@ -75,7 +75,7 @@ export default {
   ],
   parts: () => docxPackage([
     ...header({
-      id: 'docx-116',
+      id: 'docx-120',
       title: 'WMF text under DEFAULT_CHARSET',
       verify: [
         'Verify: each WMF plays "a+b=g" in the font below it.',

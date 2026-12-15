@@ -230,7 +230,10 @@ export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: st
  *  range (`faceDrawsCode`, see {@link symbolCodeCoverage}), or the face has
  *  the published symbol encoding SYMBOL_CHARSET playback already converts it
  *  with (metafile-symbol-encoding.ts), which stands for the recording host's
- *  font when this host lacks it or carries a Unicode-encoded build of it. */
+ *  font when this host lacks it or carries a Unicode-encoded build of it.
+ *  That lookup adds no face name, no table entry and no per-face branch: it
+ *  reuses exactly the knowledge SYMBOL_CHARSET playback already depends on,
+ *  so every face it knows is treated alike under CharSet 1 and 2. */
 export function defaultCharsetIsSymbol(
   face: string,
   codes: Iterable<number>,
