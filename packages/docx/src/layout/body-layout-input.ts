@@ -169,6 +169,13 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph holds any part of a field
+   * (§17.16), simple or complex, code or result. */
+  readonly authoredField?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph is only its mark, with no
+   * content, no anchors (bookmarks, comment ranges) and no numbering,
+   * borders or shading. */
+  readonly markOnly?: true;
   /** Mutually exclusive Word/LibreOffice section-mark spacing interop role
    * (WORD_CONTINUOUS_SECTION_MARK_SPACING). */
   readonly continuousSectionRole?:

@@ -74,7 +74,7 @@ const withoutBreakLineFacts = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutBreakLineFacts);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark')
+      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__touchesField')
       .map(([key, entry]) => [key, withoutBreakLineFacts(entry)]));
   }
   return value;
@@ -86,7 +86,18 @@ function layout(body: string, options: Options = {}) {
 
 /** Each page's body blocks as `texts@top` (pt), for geometry comparisons. */
 function geometry(body: string, options: Options = {}) {
-  return layoutPages(body, options).map((page) => page.layers.body.map((block) => {
+  return geometryOf(layoutPages(body, options));
+}
+
+/** Each page's geometry followed by the bookmarks that resolve to it. */
+function geometryAndBookmarks(body: string, options: Options = {}) {
+  const pages = layoutPages(body, options);
+  const blocks = geometryOf(pages);
+  return pages.map((page, index) => `${blocks[index]} #${page.bookmarkStarts.map((start) => start.name).join(',')}`);
+}
+
+function geometryOf(pages: ReturnType<typeof layoutPages>) {
+  return pages.map((page) => page.layers.body.map((block) => {
     const texts: string[] = [];
     JSON.stringify(block, (_key, value) => {
       if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
@@ -335,7 +346,7 @@ describe('parser facts that layout may decline', () => {
   });
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
-    'objectNext', 'floatingTableNext', 'sectionCarried'] as const)(
+    'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -345,7 +356,7 @@ describe('parser facts that layout may decline', () => {
         const options = { mode, splitMark: split, ownSection: true, footnotes } as const;
         // A generated document the paginator rejects must be rejected alike.
         const outcome = (variant: Options) => {
-          try { return geometry(body, variant); } catch (error) { return `throws ${(error as Error).message}`; }
+          try { return geometryAndBookmarks(body, variant); } catch (error) { return `throws ${(error as Error).message}`; }
         };
         expect(outcome(options), `seed ${seed}`).toEqual(outcome({ ...options, withoutBreakLines: true }));
       }
@@ -361,9 +372,19 @@ describe('parser facts that layout may decline', () => {
  * two-column sections, a page-anchored frame, a collapsed section mark, a
  * paragraph with objects or a floating table right after the break, and
  * a break whose nextPage section start carries the line before an
- * unmeasured successor. Sections may have two columns in every context. */
+ * unmeasured successor, a successor holding a field (also after a section
+ * start carrying the line), and a split mark (always on, mode 15) that
+ * carries a bookmark. Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
-  | 'objectNext' | 'floatingTableNext' | 'sectionCarried';
+  | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark';
+
+/** Paragraphs that hold a field in each form the parser reads (§17.16). */
+const FIELD_PARAGRAPHS = [
+  (text: string) => `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> QUOTE "${text}" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${text}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`,
+  (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`,
+  (text: string) => `<w:p><w:fldSimple w:instr=" QUOTE &quot;${text}&quot; "><w:r><w:t>${text}</w:t></w:r></w:fldSimple></w:p>`,
+  (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>`,
+] as const;
 
 function randomBreakDocument(seed: number, context: ExcludedContext) {
   const vertical = context === 'vertical';
@@ -394,6 +415,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
     } else if (kind < 0.8) {
       const pPr = [
         rnd() < 0.2 ? '<w:keepNext/>' : '',
+        context === 'bookmarkedSplitMark' && rnd() < 0.3 ? '<w:shd w:val="clear" w:color="auto" w:fill="FFEE00"/>' : '',
         rnd() < 0.25 ? '<w:pageBreakBefore/>' : '',
         rnd() < 0.15 ? '<w:framePr w:w="1000" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>' : '',
         pick(['', '<w:spacing w:line="1800" w:lineRule="exact"/>', '<w:spacing w:line="3000" w:lineRule="exact"/>',
@@ -411,7 +433,8 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         `<w:r><w:t>Y${i}</w:t><w:br w:type="page"/></w:r>`,
         `<w:r><w:br w:type="column"/></w:r>`,
       ]);
-      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${field(runs)}</w:p>`);
+      const anchor = context === 'bookmarkedSplitMark' ? `<w:bookmarkStart w:id="${i}" w:name="B${i}"/>` : '';
+      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${field(runs)}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
       if (context === 'frameNext') blocks.push(FRAME(`F${i}`));
       if (context === 'collapsedMarkNext') blocks.push(`<w:p><w:pPr>${sect('continuous')}</w:pPr></w:p>`);
@@ -419,16 +442,17 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       if (context === 'floatingTableNext') blocks.push(FLOATING_TABLE(`F${i}`));
       if (context === 'sectionCarried') {
         blocks.push(pick([FRAME(`F${i}`), `<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`,
-          IMAGE_ONLY, FLOATING_TABLE(`T${i}`)]));
+          IMAGE_ONLY, FLOATING_TABLE(`T${i}`), pick(FIELD_PARAGRAPHS)(`Q${i}`)]));
       }
+      if (context === 'fieldNext') blocks.push(pick(FIELD_PARAGRAPHS)(`Q${i}`));
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
     } else {
       blocks.push(`<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="${pick([400, 1500, 1900])}" w:hRule="exact"/></w:trPr><w:tc><w:p><w:r><w:t>R${i}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`);
     }
   }
-  const mode = pick([undefined, 12, 14, 15] as const);
-  const split = rnd() < 0.4;
+  const mode = context === 'bookmarkedSplitMark' ? 15 : pick([undefined, 12, 14, 15] as const);
+  const split = context === 'bookmarkedSplitMark' || rnd() < 0.4;
   const finalSection = sect(pick(types));
   const footnotes = vertical
     ? `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(30)}</w:t></w:r></w:p></w:footnote>`
@@ -517,6 +541,29 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
     // A measured successor: the line moves on (r12 sectLast).
     expect(layout(`${lines('L', 10)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), '', 'TEXT']);
+  });
+
+  it('keeps the earlier path before a paragraph holding a field', () => {
+    // A cached QUOTE result, a field without a result, simple fields.
+    for (const next of FIELD_PARAGRAPHS) {
+      for (const k of [9, 10]) {
+        same(`${lines('L', k)}${BREAK}${next('TEXT')}`, { mode: 15 });
+        const ending = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+        same(`${lines('L', k)}${ending}${next('TEXT')}`, { mode: 15 });
+      }
+    }
+    expect(layout(`${lines('L', 10)}${BREAK}${FIELD_PARAGRAPHS[0]('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), 'TEXT']);
+  });
+
+  it('keeps a split mark that carries a bookmark, which resolves where the mark is laid out', () => {
+    for (const k of [9, 10]) {
+      const body = `${lines('L', k)}<w:p><w:bookmarkStart w:id="0" w:name="bm"/><w:r><w:br w:type="page"/></w:r><w:bookmarkEnd w:id="0"/></w:p>${para('TEXT')}`;
+      const options = { mode: 15, splitMark: true } as const;
+      expect(geometryAndBookmarks(body, options)).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
+      expect(layoutPages(body, options)[1]!.bookmarkStarts.map((start) => start.name)).toEqual(['bm']);
+    }
+    // A bare split mark is still replaced by the line (r9).
+    expect(layout(`${lines('L', 10)}${BREAK}${para('TEXT')}`, { mode: 15, splitMark: true })).toEqual([range('L', 10), '', 'TEXT']);
   });
 
   it('keeps the earlier path before a page-anchored frame', () => {

@@ -6763,6 +6763,18 @@ impl BodyParseCursor {
                     }
                 }
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
+                // word-page-break-line-occupancy: whether the paragraph holds
+                // any part of a field (§17.16), which a break line before it
+                // leaves unmeasured.
+                result.touches_field = starts_in_field
+                    || self.field.top().is_some()
+                    || child.descendants().any(|node| {
+                        is_w_ns(node.tag_name().namespace())
+                            && matches!(
+                                node.tag_name().name(),
+                                "fldSimple" | "fldChar" | "instrText" | "delInstrText"
+                            )
+                    });
                 let (split_pg_break_and_para_mark, lone_break_split_mark) = match self.flow {
                     StoryFlow::MainBody {
                         split_pg_break_and_para_mark,
@@ -9266,6 +9278,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         runs,
         run_revisions,
         complex_field_boundaries,
+        touches_field: false,
         bookmarks,
         comment_marks,
         shading: base_para.shading.clone(),
@@ -31407,6 +31420,41 @@ mod column_tests {
         assert_eq!(body.len(), 1);
         assert!(matches!(body[0], BodyElement::SectionBreak { .. }));
         assert!(line_of(&body[0]).is_some());
+    }
+
+    #[test]
+    fn body_paragraphs_record_whether_they_hold_any_part_of_a_field() {
+        let touches = |xml: &str| -> Vec<bool> {
+            body_from(xml)
+                .iter()
+                .filter_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => Some(paragraph.touches_field),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            touches(r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#),
+            [false]
+        );
+        // A cached complex result, a field without a result, simple fields.
+        for xml in [
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>q</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            r#"<w:p><w:fldSimple w:instr=" QUOTE &quot;q&quot; "><w:r><w:t>q</w:t></w:r></w:fldSimple></w:p>"#,
+        ] {
+            assert_eq!(touches(xml), [true], "{xml}");
+        }
+        // A result that spans paragraphs: every paragraph from begin to end.
+        assert_eq!(
+            touches(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>a</w:t></w:r></w:p>
+                   <w:p><w:r><w:t>middle</w:t></w:r></w:p>
+                   <w:p><w:r><w:t>b</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+                   <w:p><w:r><w:t>after</w:t></w:r></w:p>"#
+            ),
+            [true, true, true, false]
+        );
     }
 
     #[test]

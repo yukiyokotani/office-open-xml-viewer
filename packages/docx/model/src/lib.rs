@@ -1316,7 +1316,10 @@ pub enum BodyElement {
         /// ignores (compatibility mode 15) where the break line applies.
         /// Layout decides: it drops that mark where it places the line and
         /// lays it out as before elsewhere.
-        #[serde(rename = "__breakLineSplitMark", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "__breakLineSplitMark",
+            skip_serializing_if = "Option::is_none"
+        )]
         break_line_split_mark: Option<bool>,
     },
     /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
@@ -1526,6 +1529,17 @@ pub struct DocParagraph {
         default
     )]
     pub complex_field_boundaries: Vec<ComplexFieldBoundaryWire>,
+    /// Parser-private: the body paragraph holds any part of a field (§17.16:
+    /// a `fldSimple`, `fldChar` or `instrText`, or content between a complex
+    /// field's begin and end that started or ends in another paragraph).
+    /// word-page-break-line-occupancy reads it at the TypeScript
+    /// normalization boundary; it is not part of the acquisition input.
+    #[serde(
+        rename = "__touchesField",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub touches_field: bool,
     /// ECMA-376 §17.13.6.2 `<w:bookmarkStart w:name>` — the names of every
     /// bookmark that STARTS within (or at the head of) this paragraph, in
     /// document order. A `<w:hyperlink w:anchor="X">` (§17.16.23) jumps to the

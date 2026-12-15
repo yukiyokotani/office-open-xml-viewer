@@ -225,6 +225,8 @@ export interface InternalDocParagraph extends DocParagraph {
   paragraphMarkFontFacts?: InternalRunFontFacts;
   readonly __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
   __runRevisions?: readonly (DocRun['revision'] | null)[];
+  /** Parser-private: the paragraph holds any part of a field (§17.16). */
+  readonly __touchesField?: true;
 }
 
 type UnavailableDrawingRunWire = Omit<
@@ -1346,6 +1348,26 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
+    // WORD_PAGE_BREAK_LINE_OCCUPANCY facts. Any part of a field (§17.16): a
+    // simple or locally computed field run, a complex field's cached result,
+    // or field code and result the parser saw around or in the paragraph.
+    ...((paragraph as InternalDocParagraph).__touchesField === true
+      || paragraph.runs.some((run) => run.type === 'field')
+      || ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) > 0
+      ? { authoredField: true as const }
+      : {}),
+    // A paragraph that is only its mark: no content, nothing that anchors
+    // (bookmarks §17.13.6.2, comment ranges §17.13.4) and nothing a mark
+    // paints by itself (numbering, borders, shading).
+    ...(paragraph.runs.length === 0
+      && !paragraphHasUnavailableDrawing(paragraph)
+      && (paragraph.bookmarks?.length ?? 0) === 0
+      && (paragraph.commentMarks?.length ?? 0) === 0
+      && paragraph.numbering == null
+      && !paragraph.borders
+      && !paragraph.shading
+      ? { markOnly: true as const }
+      : {}),
     ...(pageOwnedAnchorOccurrenceIds.length === 0 ? {} : { pageOwnedAnchorOccurrenceIds }),
   });
 }
@@ -2196,12 +2218,14 @@ export function paragraphAcquisitionInput(
     __paragraphTypographyAcquisition: _privateParagraphTypography,
     __complexFieldBoundaries: _privateComplexFieldBoundaries,
     __runRevisions: _privateRunRevisions,
+    __touchesField: _privateTouchesField,
     __carriedAnchorRuns: carriedRuns,
     ...semanticParagraph
   } = paragraph as DocParagraph & Record<string, unknown> & {
     __paragraphTypographyAcquisition?: InternalParagraphTypographyWire;
     __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
     __runRevisions?: readonly (DocRun['revision'] | null)[];
+    __touchesField?: true;
     __carriedAnchorRuns?: readonly DocRun[];
   };
   const typographyInput = paragraphTypographyAcquisitionInput(parserParagraph);
