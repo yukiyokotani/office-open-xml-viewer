@@ -45,7 +45,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -271,7 +271,7 @@ export function renderAreaChart(
   );
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelBandW = 0;
+  let secLabelTextW = 0;
   if (sec && secScale && !sec.hidden) {
     const prevFont = ctx.font;
     ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
@@ -279,12 +279,22 @@ export function renderAreaChart(
     for (const value of secScale.majorLines) {
       wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)));
     }
-    secLabelBandW = wmax + 18;
+    secLabelTextW = wmax;
     ctx.font = prevFont;
   }
   const secTitleBandW = sec && sec.title
     ? secondaryAxisTitleBandW(sec, ptToPx)
     : 0;
+  // Keep the plot when long secondary tick labels (literal text in a number
+  // format) would take the whole width; see `fitValueLabelWidths`.
+  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
+  const [fittedSecLabelW] = fitValueLabelWidths(
+    [secLabelTextW],
+    w - legLeftW - Math.max(w * 0.12 + valTitleW, dataTableHeaderW)
+      - legRightW - w * 0.05 - secLabelGapW - secTitleBandW,
+  );
+  const secLabelMaxW = fittedSecLabelW < secLabelTextW ? fittedSecLabelW : undefined;
+  const secLabelBandW = secLabelGapW > 0 ? fittedSecLabelW + secLabelGapW : 0;
 
   // Resolve the primary extent before frame placement so an authored
   // `layoutTarget="outer"` can be converted to the inner data rectangle using
@@ -1054,6 +1064,7 @@ export function renderAreaChart(
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
       secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      undefined, undefined, secLabelMaxW,
     );
   }
 

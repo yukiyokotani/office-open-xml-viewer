@@ -31,7 +31,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -175,7 +175,7 @@ export function renderStockChart(
   );
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelBandW = 0;
+  let secLabelTextW = 0;
   if (sec && secScale && !sec.hidden) {
     const previousFont = ctx.font;
     ctx.font = chartFontCss(
@@ -191,12 +191,22 @@ export function renderStockChart(
         chart.regionalFormat,
       )));
     }
-    secLabelBandW = maxLabelWidth + 18;
+    secLabelTextW = maxLabelWidth;
     ctx.font = previousFont;
   }
   const secTitleBandW = sec?.title
     ? secondaryAxisTitleBandW(sec, ptToPx)
     : 0;
+  // Keep the plot when long secondary tick labels (literal text in a number
+  // format) would take the whole width; see `fitValueLabelWidths`.
+  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
+  const [fittedSecLabelW] = fitValueLabelWidths(
+    [secLabelTextW],
+    w - legLeftW - Math.max(valAxFontPx * 2.2 + 10 + valTitleW, dataTableHeaderW)
+      - legRightW - w * 0.05 - secLabelGapW - secTitleBandW,
+  );
+  const secLabelMaxW = fittedSecLabelW < secLabelTextW ? fittedSecLabelW : undefined;
+  const secLabelBandW = secLabelGapW > 0 ? fittedSecLabelW + secLabelGapW : 0;
 
   // ── Value-axis extent: across every series' plotted values (the hi-lo line
   // needs both the low and high extremes). Authored bounds are retained and
@@ -786,6 +796,7 @@ export function renderStockChart(
       ctx, chart, sec, secScale, toYSecondary, r,
       px0, py0, pw, ph, ptToPx,
       secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      undefined, undefined, secLabelMaxW,
     );
   }
 

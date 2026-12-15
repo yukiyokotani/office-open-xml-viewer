@@ -39,7 +39,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -294,7 +294,7 @@ export function renderLineChart(
   // axis, so `pad.r` is unchanged on the common single-axis path.
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelBandW = 0;
+  let secLabelTextW = 0;
   if (sec && secScale && !sec.hidden) {
     const prevFont = ctx.font;
     ctx.font = chartFontCss(
@@ -307,7 +307,7 @@ export function renderLineChart(
     for (const value of secScale.majorLines) {
       wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)));
     }
-    secLabelBandW = wmax + 18;
+    secLabelTextW = wmax;
     ctx.font = prevFont;
   }
   const secTitleBandW = sec && sec.title
@@ -320,7 +320,6 @@ export function renderLineChart(
     valAxFontPx * 2.2 + 10 + valTitleW,
     dataTableHeaderW,
   );
-  const titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
 
   const provisionalPlan = planValueAxis(
     chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentCurve,
@@ -354,6 +353,16 @@ export function renderLineChart(
     titleLeftBandW = Math.max(titleLeftBandW,
       legLeftW + primaryLabelWidth + 10 + valTitleW);
   }
+  // Keep the plot when long secondary tick labels (literal text in a number
+  // format) would take the whole width; see `fitValueLabelWidths`.
+  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
+  const [fittedSecLabelW] = fitValueLabelWidths(
+    [secLabelTextW],
+    w - titleLeftBandW - legRightW - w * 0.05 - secLabelGapW - secTitleBandW,
+  );
+  const secLabelMaxW = fittedSecLabelW < secLabelTextW ? fittedSecLabelW : undefined;
+  const secLabelBandW = secLabelGapW > 0 ? fittedSecLabelW + secLabelGapW : 0;
+  const titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
   // Value tick labels with authored breaks (a number format containing a line
   // feed) are centred on their ticks, so the top label rises half its extra
   // lines above the single-line half-label reserve. Exactly 0 without breaks.
@@ -918,6 +927,7 @@ export function renderLineChart(
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
       secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      undefined, undefined, secLabelMaxW,
     );
   }
 

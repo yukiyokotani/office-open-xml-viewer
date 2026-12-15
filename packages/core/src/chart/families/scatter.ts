@@ -19,7 +19,7 @@ import { indexChartPlotGroups } from '../plot-groups.js';
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
 
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, axisTickOutwardExtentPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
 import { forEachErrorBarEndpoint, drawSecondaryValueAxis } from '../shared/secondary-axis.js';
@@ -194,6 +194,7 @@ export function renderScatterChart(
       })
     : null;
   let secondaryYLabelWidth = 0;
+  let secondaryYLabelMaxW: number | undefined;
   if (secondaryY && provisionalSecondaryY && !secondaryY.hidden && secondaryY.tickLabelPos !== 'none') {
     const previousFont = ctx.font;
     ctx.font = chartFontCss(
@@ -208,7 +209,15 @@ export function renderScatterChart(
         measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY), chart.regionalFormat)),
       );
     }
-    secondaryYLabelWidth += valueTickLabelGapPx(yAxLabelFontPx) + 4;
+    // Keep the plot when long tick labels (literal text in a number format)
+    // would take the whole width; see `fitValueLabelWidths`.
+    const gapW = valueTickLabelGapPx(yAxLabelFontPx) + 4;
+    const [fittedW] = fitValueLabelWidths(
+      [secondaryYLabelWidth],
+      w - (chart.valAxisHidden ? w * 0.04 : w * 0.12) - valTitleW - legLeftW - legRightW - w * 0.05 - gapW,
+    );
+    if (fittedW < secondaryYLabelWidth) secondaryYLabelMaxW = fittedW;
+    secondaryYLabelWidth = fittedW + gapW;
     ctx.font = previousFont;
   }
   const secondaryXLabelHeight = secondaryX && !secondaryX.hidden && secondaryX.tickLabelPos !== 'none'
@@ -706,6 +715,7 @@ export function renderScatterChart(
       secondaryYLabelWidth,
       chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555',
       chart.date1904,
+      undefined, undefined, secondaryYLabelMaxW,
     );
   }
 
