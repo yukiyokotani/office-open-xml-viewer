@@ -1110,6 +1110,38 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
+  it('keeps the earlier path in a document with any column break or multi-column section', () => {
+    const hundred = '<w:spacing w:line="1900" w:lineRule="exact"/>';
+    // A column break on an earlier page of a one-column document.
+    const early = `<w:p><w:r><w:t>A</w:t><w:br w:type="column"/></w:r></w:p>${lines('L', 19)}${BREAK}${para('TEXT')}`;
+    // Two columns (left to right or right to left) holding a column break,
+    // then one column continuing on the same page (the column index changes
+    // with the section).
+    const switched = (bidi: string) => `<w:p><w:pPr><w:sectPr><w:pgSz w:w="4000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>`
+      + `<w:cols w:num="2" w:space="0"/>${bidi}</w:sectPr></w:pPr><w:r><w:t>A</w:t><w:br w:type="column"/></w:r></w:p>`
+      + `${para('C')}${breakPara(hundred)}${para('TEXT')}`;
+    const continuous = '<w:type w:val="continuous"/>';
+    for (const options of [{ mode: 15 }, {}] as const) {
+      same(early, options);
+      for (const bidi of ['', '<w:bidi/>']) same(switched(bidi), { ...options, section: continuous });
+    }
+  });
+
+  it('keeps the earlier path on a page holding a note reference in a text box', () => {
+    const footnotes = '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
+    const endnotes = '<w:endnote w:id="1"><w:p><w:r><w:t>EN</w:t></w:r></w:p></w:endnote>';
+    const boxed = (reference: string) => '<w:p><w:r><w:t>B</w:t></w:r><w:r><w:pict><v:shape style="width:60pt;height:8pt"><v:textbox inset="0,0,0,0"><w:txbxContent>'
+      + `<w:p><w:r><w:t>X</w:t></w:r>${reference}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>`;
+    for (const k of [8, 9]) {
+      for (const [reference, notes] of [
+        [NOTE_REF, { footnotes }], ['<w:r><w:endnoteReference w:id="1"/></w:r>', { endnotes }],
+      ] as const) {
+        const body = `${lines('L', k)}${boxed(reference)}${BREAK}${para('TEXT')}`;
+        for (const mode of [{ mode: 15 }, {}] as const) same(body, { ...mode, ...notes, rootAttributes: `xmlns:v="${v}"` });
+      }
+    }
+  });
+
   it('keeps the earlier path on a page holding an endnote reference', () => {
     const endnoted = '<w:p><w:r><w:t>E</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>';
     const endnotes = '<w:endnote w:id="1"><w:p><w:r><w:t>EN</w:t></w:r></w:p></w:endnote>';

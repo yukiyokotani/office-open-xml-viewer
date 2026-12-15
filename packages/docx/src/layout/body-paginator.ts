@@ -142,6 +142,7 @@ import {
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
+  refersToNote,
 } from './note-reference-ownership.js';
 import { exactRetainedColumnBalanceTarget } from './column-balance-frontier.js';
 import { composeCanonicalSectionFlow } from './section-flow-composition.js';
@@ -3618,12 +3619,14 @@ function* paginateBodyPassSteps(
   // line commits its transition at the mark, so the destination page's
   // checkpoint holds this decision for a replay that starts there.
   let skippedSplitMarkEntryIndex = -1;
-  // WORD_PAGE_BREAK_LINE_OCCUPANCY: the page and column an authored column
-  // break opened (its retained mark lies there), or null. What occupies such
-  // a column is unmeasured, so no break line is placed in it. Set before the
-  // column break's transition commits, so the checkpoint of a page it opens
-  // holds it for a replay.
-  let columnBreakEntry: Readonly<{ pageIndex: number; columnIndex: number }> | null = null;
+  // WORD_PAGE_BREAK_LINE_OCCUPANCY: what occupies a column the flow entered
+  // at a column break (whose paragraph mark opens it) is unmeasured, and a
+  // continuous section can change the column set on the same page; so a
+  // document with any multi-column section or any body column break places
+  // no break line at all (no control has either beside an applied line).
+  const breakLinesBesideColumns = input.initialSection.context.columns.length > 1
+    || input.sequence.some((entry) => (entry.kind === 'authored-break' && entry.break === 'column')
+      || (entry.kind === 'begin-section' && entry.section.context.columns.length > 1));
   let pageAcceptances: string[] = [];
   let restorePageCheckpoint: () => PageEntryResume = () => { throw new Error('Missing page note checkpoint'); };
   let installModernNoteArea = () => {};
@@ -3645,7 +3648,6 @@ function* paginateBodyPassSteps(
     const savedAutomatic = automaticPageStartEntryIndex;
     const savedHard = standaloneHardPageStartEntryIndex;
     const savedSkippedSplitMark = skippedSplitMarkEntryIndex;
-    const savedColumnBreakEntry = columnBreakEntry;
     const savedAutomaticColumn = automaticColumnStart;
     const savedContinuousNotePage = continuousSectionNotePage;
     const allocationCount = allocations.length;
@@ -3684,7 +3686,6 @@ function* paginateBodyPassSteps(
       automaticPageStartEntryIndex = savedAutomatic;
       standaloneHardPageStartEntryIndex = savedHard;
       skippedSplitMarkEntryIndex = savedSkippedSplitMark;
-      columnBreakEntry = savedColumnBreakEntry;
       automaticColumnStart = savedAutomaticColumn;
       continuousSectionNotePage = savedContinuousNotePage;
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
@@ -3951,8 +3952,7 @@ function* paginateBodyPassSteps(
       // that could place its line.
       const pageHoldsNoteReference = (target: BodyPaginationState): boolean => (
         target.pages[target.flow.pageIndex]?.accumulator.paint.some(({ layer, node }) => layer === 'body'
-          && (node.kind === 'paragraph' || node.kind === 'table')
-          && (footnoteIdsInRetainedSlice(node).length > 0 || endnoteIdsInRetainedSlice(node).length > 0)) ?? true
+          && (node.kind === 'paragraph' || node.kind === 'table') && refersToNote(node)) ?? true
       );
       const placeBreakLine = function* (
         entryIndex: number,
@@ -3969,16 +3969,12 @@ function* paginateBodyPassSteps(
           || state.flow.pageIndex === severalPageOverflowEndPage
           || !session.measureLeadingColumnBreakLine
           || activeRegion(state).writingMode !== 'horizontal-tb'
-          // Multi-column regions keep the earlier path. #2505 r12 shows the
-          // line moving from a full column to the next, but what occupies a
-          // column the flow entered at a column break (whose paragraph mark
-          // opens it) is unmeasured, and a page-level check would misread an
-          // empty column; so none is applied there.
+          // Multi-column sections and column breaks keep the earlier path,
+          // for the whole document. #2505 r12 shows the line moving from a
+          // full column to the next, but what occupies a column the flow
+          // entered at a column break is unmeasured.
+          || breakLinesBesideColumns
           || activeRegion(state).section.columns.length > 1
-          // The same holds for a page or column an authored column break
-          // opened in a one-column section (the break advances the page).
-          || (columnBreakEntry?.pageIndex === state.flow.pageIndex
-            && columnBreakEntry.columnIndex === state.flow.columnIndex)
           // A region a continuous section opened below earlier content, with
           // the break at its start: no control measured it, so the earlier
           // path is kept, decided before any transition (pageBreakBefore
@@ -4113,11 +4109,6 @@ function* paginateBodyPassSteps(
       // for a replay of that page. Elsewhere the earlier order stays,
       // checkpoint included.
       if (lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
-      if (entry.break === 'column') {
-        columnBreakEntry = Object.freeze({
-          pageIndex: breakTransition.state.pageIndex, columnIndex: breakTransition.state.columnIndex,
-        });
-      }
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
       if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
