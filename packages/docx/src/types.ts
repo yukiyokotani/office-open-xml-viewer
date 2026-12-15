@@ -590,10 +590,6 @@ export interface DocParagraph {
   /** ECMA-376 §17.3.1.43 `<w:topLinePunct>` after the style cascade;
    *  present only when on. */
   topLinePunct?: boolean;
-  /** topLinePunct is on and the source paragraph of this piece (which may
-   *  be split at a page or column break) holds a tab or field result text,
-   *  which the topLinePunct layout scope leaves out. */
-  topLinePunctSourceExcluded?: boolean;
   /** ECMA-376 §17.3.1.45 `<w:wordWrap>` after the style cascade; present only
    *  when disabled (`false`). Omission means the default, on. */
   wordWrap?: boolean;

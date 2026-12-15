@@ -968,7 +968,7 @@ export function wordTopLinePunctuationInScope(input: Readonly<{
    * field's result (or part of one). */
   fields: boolean;
   /** The parser found either in the whole source paragraph, of which this
-   * may be a piece split at a page or column break (topLinePunctSourceExcluded). */
+   * may be a piece split at a page or column break (__topLinePunctSourceExcluded). */
   sourceExcluded: boolean;
   /** The paragraph is justified by kashida (jc lowKashida, mediumKashida or
    * highKashida), whose line fit reserves room for kashida. */

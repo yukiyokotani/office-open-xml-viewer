@@ -1228,6 +1228,7 @@ export interface DocParagraph {
     markVanish?: boolean;
     widowControl?: boolean;
     overflowPunct?: boolean;
+    topLinePunct?: boolean;
     wordWrap?: boolean;
     kinsoku?: boolean;
     endsAtHardBreak?: boolean;

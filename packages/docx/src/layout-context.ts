@@ -546,7 +546,7 @@ export function resolveParagraphLayoutContext(
         || (run.type === 'field' && run.fallbackText.includes('\t'))),
       fields: (paragraph.complexFieldBoundaries?.length ?? 0) > 0
         || paragraph.runs.some((run) => run.type === 'field'),
-      sourceExcluded: paragraph.topLinePunctSourceExcluded === true,
+      sourceExcluded: paragraph.__topLinePunctSourceExcluded === true,
       kashida: paragraph.alignment === 'lowKashida' || paragraph.alignment === 'mediumKashida'
         || paragraph.alignment === 'highKashida',
     }) ? { topLinePunct: true as const } : {}),

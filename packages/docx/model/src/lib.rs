@@ -1565,7 +1565,7 @@ pub struct DocParagraph {
     /// (`split_para_on_page_breaks`) and every piece carries this fact of the
     /// whole source paragraph.
     #[serde(
-        rename = "topLinePunctSourceExcluded",
+        rename = "__topLinePunctSourceExcluded",
         skip_serializing_if = "std::ops::Not::not",
         default
     )]
