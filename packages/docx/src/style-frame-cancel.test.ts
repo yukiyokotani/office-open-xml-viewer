@@ -238,86 +238,21 @@ describe('numbered paragraphs keep their authored frame', () => {
     expect(first(`<w:p><w:pPr>${numPr(1)}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`, '', numbering)).toMatchObject(kept);
   });
 
-  it('keeps a paragraph numbered through its style chain or a backlink', () => {
-    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}${lvl('1', '<w:pStyle w:val="Linked"/>')}</w:abstractNum>`
-      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
-    const styles = `<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:pPr>${numPr(1)}</w:pPr></w:style>`
-      + '<w:style w:type="paragraph" w:styleId="Derived"><w:name w:val="Derived"/><w:basedOn w:val="Base"/></w:style>'
-      + '<w:style w:type="paragraph" w:styleId="Linked"><w:name w:val="Linked"/></w:style>';
-    const paragraph = (pPr: string) => `<w:p><w:pPr>${pPr}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
-    const body = loadDocument(
-      paragraph('<w:pStyle w:val="Derived"/>')
-        + paragraph(`<w:pStyle w:val="Derived"/>${numPr(0)}`)
-        + paragraph('<w:pStyle w:val="Linked"/>')
-        + paragraph(''),
-      styles,
-      numbering,
-    ).body;
-    expect(body[0]).toMatchObject(kept);
-    expect(body[1]).toMatchObject(kept);
-    expect(body[2]).toMatchObject(kept);
-    // A paragraph with no numbering from any source is cancelled.
-    expect(body[3]).not.toHaveProperty('framePr.wrap');
-  });
-
-  it('counts a padded or unparseable numId as numbered, and only "0" as none', () => {
-    // Recorded from the raw attribute, not the parsed numId, so a value the
-    // numbering resolver cannot read still keeps the frame.
-    const rawNumPr = (numId: string) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`;
-    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0', levelFrame)}</w:abstractNum>`
-      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
-    const styles = `<w:style w:type="paragraph" w:styleId="Padded"><w:name w:val="Padded"/><w:pPr>${rawNumPr(' 1 ')}</w:pPr></w:style>`;
-    const paragraph = (pPr: string) => `<w:p><w:pPr>${pPr}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
-    const body = loadDocument(
-      paragraph(rawNumPr(' 1 '))
-        + paragraph('<w:pStyle w:val="Padded"/>')
-        + paragraph(rawNumPr('x'))
-        + paragraph(rawNumPr(' 0 ')),
-      styles,
-      numbering,
-    ).body;
-    expect(body[0]).toMatchObject(kept);
-    expect(body[1]).toMatchObject(kept);
-    expect(body[2]).toMatchObject(kept);
-    expect(body[3]).not.toHaveProperty('framePr.wrap');
-  });
-
-  it('reads every numPr/numId, not only the first', () => {
+  it('keeps a paragraph numbered through its style chain, and cancels numId 0', () => {
     const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}</w:abstractNum>`
       + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const styles = `<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:pPr>${numPr(1)}</w:pPr></w:style>`
+      + '<w:style w:type="paragraph" w:styleId="Derived"><w:name w:val="Derived"/><w:basedOn w:val="Base"/></w:style>';
     const paragraph = (pPr: string) => `<w:p><w:pPr>${pPr}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
     const body = loadDocument(
-      paragraph('<w:numPr><w:numId w:val="0"/><w:numId w:val="1"/></w:numPr>')
-        + paragraph('<w:numPr><w:numId w:val="0"/></w:numPr><w:numPr><w:numId w:val="1"/></w:numPr>')
-        + paragraph('<w:numPr><w:numId w:val="0"/><w:numId w:val="0"/></w:numPr>'),
-      '',
+      paragraph('<w:pStyle w:val="Derived"/>') + paragraph(numPr(0)) + paragraph(''),
+      styles,
       numbering,
     ).body;
     expect(body[0]).toMatchObject(kept);
-    expect(body[1]).toMatchObject(kept);
+    // numId 0 removes numbering (§17.9.18), and no numbering is cancelled.
+    expect(body[1]).not.toHaveProperty('framePr.wrap');
     expect(body[2]).not.toHaveProperty('framePr.wrap');
   });
 
-  it('collects backlinks from definitions without an ID', () => {
-    const numbering = `<w:abstractNum>${lvl('0', '<w:pStyle w:val="FromAbstract"/>')}</w:abstractNum>`
-      + `<w:num><w:lvlOverride w:ilvl="0">${lvl('0', '<w:pStyle w:val="FromOverride"/>')}</w:lvlOverride></w:num>`;
-    const styles = ['FromAbstract', 'FromOverride']
-      .map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${id}"/></w:style>`).join('');
-    const paragraph = (style: string) => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
-    const body = loadDocument(paragraph('FromAbstract') + paragraph('FromOverride'), styles, numbering).body;
-    expect(body[0]).toMatchObject(kept);
-    expect(body[1]).toMatchObject(kept);
-  });
-
-  it('keeps a backlink that a later override at the same parsed level replaces', () => {
-    // ilvl=" 1 " does not parse and lands on level 0, where the next
-    // override replaces it; the backlink set is collected before that.
-    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}</w:abstractNum>`
-      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/>'
-      + `<w:lvlOverride w:ilvl=" 1 ">${lvl('1', '<w:pStyle w:val="Linked"/>')}</w:lvlOverride>`
-      + `<w:lvlOverride w:ilvl="0">${lvl('0')}</w:lvlOverride></w:num>`;
-    const styles = '<w:style w:type="paragraph" w:styleId="Linked"><w:name w:val="Linked"/></w:style>';
-    expect(first(`<w:p><w:pPr><w:pStyle w:val="Linked"/>${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`, styles, numbering))
-      .toMatchObject(kept);
-  });
 });

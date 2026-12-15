@@ -423,11 +423,6 @@ pub struct NumberingMap {
     /// before the abstract's levels in `get_level`,
     /// so lvlText/numFmt/indents/rPr/pStyle all substitute per-numId.
     num_level_overrides: HashMap<u32, HashMap<u32, LevelDef>>,
-    /// Every `<w:lvl><w:pStyle w:val>` (§17.9.23) in an abstract definition or
-    /// a `<w:lvlOverride>`, collected as parsed and before any map keyed by
-    /// level, so duplicate or unparseable `ilvl` values cannot hide one.
-    /// Frame cancellation skips paragraphs of these styles (#2618).
-    backlinked_styles: HashSet<String>,
     /// Per-**abstractNumId** per-level counter. ECMA-376 §17.9.1 and §17.9.15
     /// define abstract numbering definitions and concrete numbering instances;
     /// they do not by themselves establish this runtime counter-store policy.
@@ -664,10 +659,6 @@ impl NumberingMap {
 
         // Parse abstractNum definitions
         for abs_node in children_w(root, "abstractNum") {
-            // Backlinks are collected before any ID guard below.
-            for lvl_node in children_w(abs_node, "lvl") {
-                map.collect_backlinks(lvl_node);
-            }
             let Some(abs_id_s) = attr_w(abs_node, "abstractNumId") else {
                 continue;
             };
@@ -682,11 +673,6 @@ impl NumberingMap {
 
         // Parse num → abstractNum
         for num_node in children_w(root, "num") {
-            for lvl_ov in children_w(num_node, "lvlOverride") {
-                for lvl_node in children_w(lvl_ov, "lvl") {
-                    map.collect_backlinks(lvl_node);
-                }
-            }
             let Some(num_id_s) = attr_w(num_node, "numId") else {
                 continue;
             };
@@ -746,27 +732,6 @@ impl NumberingMap {
         let abs_id = self.num_to_abstract.get(&num_id)?;
         let levels = self.abstract_nums.get(abs_id)?;
         levels.get(level as usize)
-    }
-
-    fn collect_backlinks(&mut self, lvl_node: roxmltree::Node) {
-        for p_style in children_w(lvl_node, "pStyle") {
-            if let Some(style) = attr_w(p_style, "val") {
-                self.backlinked_styles.insert(style);
-            }
-        }
-    }
-
-    /// Whether numbering.xml names any backlinked style at all.
-    pub fn has_backlinks(&self) -> bool {
-        !self.backlinked_styles.is_empty()
-    }
-
-    /// Whether any `<w:lvl><w:pStyle>` (§17.9.23), in an abstract definition
-    /// or a `<w:lvlOverride>`, names `style_id`. A presence check only, with
-    /// no level resolution: such a style's paragraphs may be numbered through
-    /// the backlink, so frame cancellation leaves them alone (#2618).
-    pub fn is_backlinked_style(&self, style_id: &str) -> bool {
-        self.backlinked_styles.contains(style_id)
     }
 
     /// ECMA-376 §17.9.23 — the numbering level ASSOCIATED with a paragraph

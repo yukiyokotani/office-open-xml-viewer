@@ -8892,18 +8892,13 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
 
-    // Frame cancellation skips every numbered paragraph: a raw numId other
-    // than "0" on the paragraph or any layer of its cascade (parsed or not),
-    // or a paragraph style named by any numbering level's pStyle backlink. A
-    // numbering level's framePr does not reach this cascade, so such a frame
-    // is kept exactly as on main. Presence checks only, no level lookup, and
-    // only for a frame that would otherwise cancel.
+    // Frame cancellation skips every numbered paragraph (a non-zero numId
+    // from any layer, or a resolved marker): a numbering level's framePr
+    // does not reach this cascade, so such a frame is kept as on main.
     let numbered_paragraph = frame_cancellation
         && !style_map.doc_default_frame()
         && base_para.frame_cancels()
-        && (base_para.num_pr_authored()
-            || direct_para.num_pr_authored()
-            || style_map.paragraph_style_chain_backlinked(explicit_style_id.as_deref(), num_map));
+        && (numbering.is_some() || base_para.num_id.is_some_and(|num_id| num_id != 0));
 
     // Indent precedence (ECMA-376 §17.7.2 style hierarchy + §§17.7.8.1,
     // 17.9.22) depends on where numPr originated. Style-origin numbering is

@@ -434,11 +434,6 @@ pub struct ParaFmt {
     /// A paragraph or table style or the direct pPr (not the document default)
     /// authored a framePr in this cascade; see [`ParaFmt::resolved_frame_pr`].
     frame_above_defaults: bool,
-    /// This pPr or a merged layer below it carries a `numPr/numId` whose raw
-    /// value, after XML whitespace trimming, is anything but the literal "0".
-    /// Recorded apart from the typed `num_id`, so an unparseable or padded
-    /// value still counts; frame cancellation skips such paragraphs (#2618).
-    num_pr_authored: bool,
 }
 
 impl ParaFmt {
@@ -474,11 +469,6 @@ impl ParaFmt {
                 .as_deref()
                 .is_some_and(FramePrFacts::matches_measured_cancellation)
     }
-
-    /// See the `num_pr_authored` field.
-    pub fn num_pr_authored(&self) -> bool {
-        self.num_pr_authored
-    }
 }
 
 /// The authored attributes of one `<w:framePr>` level, every one optional so
@@ -513,77 +503,84 @@ pub struct FramePrFacts {
     pub y: Option<f64>,
     pub x_align: Option<String>,
     pub y_align: Option<String>,
-    /// Every authored attribute as written, `(name, raw value)`, layered by
-    /// name like the typed facts; only `w:` attributes, keyed by local name.
-    /// No trimming or parsing: the cancellation table and the zero-width
-    /// rule compare these literally.
-    pub raw: Vec<(String, String)>,
+    /// The authored `w:` attributes as literal codes ([`frame_literal`]),
+    /// one slot per attribute the measured cancelling forms name, layered by
+    /// slot like the typed facts. No trimming or typed parsing.
+    pub literals: [u8; FRAME_SLOTS],
+    /// A `w:` attribute outside those slots was authored in the cascade.
+    pub other_attribute: bool,
 }
 
-/// One effective framePr form that Word lays out as an ordinary paragraph,
-/// as `(attribute, value)` pairs. The effective raw attributes must name
-/// exactly these attributes, each with exactly this value spelling.
-/// `ANY_TWIPS` matches a bare run of ASCII digits (an unpadded, unsigned
-/// ST_TwipsMeasure).
-type CancelForm = &'static [(&'static str, &'static str)];
-const ANY_TWIPS: &str = "<digits>";
+/// Slots of [`FramePrFacts::literals`], in the order of [`FRAME_SLOT_NAMES`].
+const FRAME_SLOTS: usize = 12;
+const FRAME_SLOT_NAMES: [&str; FRAME_SLOTS] = [
+    "w",
+    "h",
+    "hRule",
+    "wrap",
+    "hAnchor",
+    "vAnchor",
+    "xAlign",
+    "yAlign",
+    "y",
+    "hSpace",
+    "vSpace",
+    "anchorLock",
+];
+const W: usize = 0;
+// Literal codes: 0 absent; the exact spellings below; DIGITS another
+// unpadded digit run; OTHER anything else.
+const ZERO: u8 = 1;
+const ONE: u8 = 2;
+const DIGITS: u8 = 3;
+const AUTO: u8 = 4;
+const EXACT: u8 = 5;
+const TEXT: u8 = 6;
+const MARGIN: u8 = 7;
+const LEFT: u8 = 8;
+const INLINE: u8 = 9;
+const OTHER: u8 = 10;
 
-/// The measured cancelling forms (#2618 / #2626); anything else keeps its
-/// frame. Rows A and E are a style based on a framed style (inherited `w`,
-/// `h`, `wrap="notBeside"`, `hAnchor="text"`, `y`, `anchorLock="1"`) that
-/// writes its own framePr; the inherited `h` is document-specific and was
-/// measured with two values under `hRule="auto"`, so it matches any digit
-/// run. The other rows are a paragraph's own framePr with no inheritance.
-const MEASURED_CANCEL_FORMS: &[CancelForm] = &[
+/// The literal code of a raw attribute value, compared as written.
+fn frame_literal(value: &str) -> u8 {
+    match value {
+        "0" => ZERO,
+        "1" => ONE,
+        "auto" => AUTO,
+        "exact" => EXACT,
+        "text" => TEXT,
+        "margin" => MARGIN,
+        "left" => LEFT,
+        "inline" => INLINE,
+        _ if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => DIGITS,
+        _ => OTHER,
+    }
+}
+
+/// The measured cancelling forms (#2618 / #2626), one code per slot (0 =
+/// the attribute is absent); anything else keeps its frame. Rows A and E
+/// are a style based on a framed style (inherited `w`, `h`,
+/// `wrap="notBeside"`, `hAnchor="text"`, `y`, `anchorLock="1"`) that writes
+/// its own framePr; the inherited `h` is document-specific and was measured
+/// with two values under `hRule="auto"`, so `DIGITS` there accepts any
+/// unpadded digit run. The other rows are a paragraph's own framePr.
+#[rustfmt::skip]
+const MEASURED_CANCEL_FORMS: [[u8; FRAME_SLOTS]; 6] = [
+    //  w     h       hRule  wrap  hAnchor vAnchor xAlign yAlign  y     hSpace vSpace anchorLock
     // Row A: `w="0" hRule="auto" wrap="auto" yAlign="inline"` over the framed
-    // style. docx-119 A (Word for Windows 16.0, inherited y="0") and the
+    // style: docx-119 A (Word for Windows 16.0, inherited y="0") and the
     // #2618 Word for Mac 16.115.3 PDFs (inherited y="1").
-    &[
-        ("w", "0"),
-        ("h", ANY_TWIPS),
-        ("hRule", "auto"),
-        ("wrap", "auto"),
-        ("hAnchor", "text"),
-        ("y", "0"),
-        ("anchorLock", "1"),
-        ("yAlign", "inline"),
-    ],
-    &[
-        ("w", "0"),
-        ("h", ANY_TWIPS),
-        ("hRule", "auto"),
-        ("wrap", "auto"),
-        ("hAnchor", "text"),
-        ("y", "1"),
-        ("anchorLock", "1"),
-        ("yAlign", "inline"),
-    ],
-    // Row E: the same without `yAlign`, inherited y="0" (docx-119 E, Word
-    // for Windows 16.0). With y="1" Word keeps the frame (#2618 Mac).
-    &[
-        ("w", "0"),
-        ("h", ANY_TWIPS),
-        ("hRule", "auto"),
-        ("wrap", "auto"),
-        ("hAnchor", "text"),
-        ("y", "0"),
-        ("anchorLock", "1"),
-    ],
+    [ZERO, DIGITS, AUTO,  AUTO, TEXT,   0,      0,     INLINE, ZERO, 0,     0,     ONE],
+    [ZERO, DIGITS, AUTO,  AUTO, TEXT,   0,      0,     INLINE, ONE,  0,     0,     ONE],
+    // Row E: the same without yAlign, inherited y="0" (docx-119 E, Word for
+    // Windows 16.0). With y="1" Word keeps the frame (#2618 Mac).
+    [ZERO, DIGITS, AUTO,  AUTO, TEXT,   0,      0,     0,      ZERO, 0,     0,     ONE],
     // Control C5 = C9c (Word for Windows 16.0): the #2344 spelled-out element.
-    &[
-        ("w", "0"),
-        ("h", "0"),
-        ("hRule", "exact"),
-        ("hSpace", "0"),
-        ("vSpace", "0"),
-        ("vAnchor", "margin"),
-        ("xAlign", "left"),
-        ("y", "0"),
-    ],
+    [ZERO, ZERO,   EXACT, 0,    0,      MARGIN, LEFT,  0,      ZERO, ZERO,  ZERO,  0],
     // Control C9a (Word for Windows 16.0.20625).
-    &[("vAnchor", "margin"), ("wrap", "auto")],
+    [0,    0,      0,     AUTO, 0,      MARGIN, 0,     0,      0,    0,     0,     0],
     // Control C9b (Word for Windows 16.0.20625).
-    &[("vAnchor", "margin"), ("w", "0"), ("h", "0"), ("y", "0")],
+    [ZERO, ZERO,   0,     0,    0,      MARGIN, 0,     0,      ZERO, 0,     0,     0],
 ];
 
 impl FramePrFacts {
@@ -611,38 +608,24 @@ impl FramePrFacts {
             x_align,
             y_align
         );
-        for (name, value) in &src.raw {
-            match self.raw.iter_mut().find(|(own, _)| own == name) {
-                Some(slot) => slot.1.clone_from(value),
-                None => self.raw.push((name.clone(), value.clone())),
+        for (own, &code) in self.literals.iter_mut().zip(&src.literals) {
+            if code != 0 {
+                *own = code;
             }
         }
+        self.other_attribute |= src.other_attribute;
     }
 
-    /// The raw value of an effective attribute, as written.
-    fn raw_value(&self, name: &str) -> Option<&str> {
-        self.raw
-            .iter()
-            .find(|(own, _)| own == name)
-            .map(|(_, value)| value.as_str())
-    }
-
-    /// Whether the effective raw attributes are exactly one row of
-    /// [`MEASURED_CANCEL_FORMS`]: the same attribute names and each value
-    /// spelled the same, compared literally.
+    /// Whether the effective attributes are exactly one row of
+    /// [`MEASURED_CANCEL_FORMS`]: no other attribute, and every slot spelled
+    /// as the row says (absent where the row has 0).
     fn matches_measured_cancellation(&self) -> bool {
-        MEASURED_CANCEL_FORMS.iter().any(|form| {
-            form.len() == self.raw.len()
-                && form.iter().all(|(name, expected)| {
-                    self.raw_value(name).is_some_and(|value| {
-                        if *expected == ANY_TWIPS {
-                            !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
-                        } else {
-                            value == *expected
-                        }
-                    })
+        !self.other_attribute
+            && MEASURED_CANCEL_FORMS.iter().any(|form| {
+                form.iter().zip(&self.literals).all(|(&want, &have)| {
+                    want == have || (want == DIGITS && matches!(have, ZERO | ONE))
                 })
-        })
+            })
     }
 
     /// Word for Mac 16.115.2 paginated body text normally with the left-aligned,
@@ -703,7 +686,7 @@ impl FramePrFacts {
             // (WORD_FRAME_ZERO_WIDTH_AUTOMATIC, #2618) only when the effective
             // raw w is literally "0", the spelling the controls measured.
             w: self.w,
-            w_automatic: self.w.is_some() && self.raw_value("w") == Some("0"),
+            w_automatic: self.w.is_some() && self.literals[W] == ZERO,
             h,
             x: self.x,
             y: self.y,
@@ -1510,35 +1493,6 @@ impl StyleMap {
         self.doc_default_frame
     }
 
-    /// Whether the paragraph style `style_id` (or the default paragraph
-    /// style) or any `basedOn` ancestor is named by a numbering level's
-    /// `w:pStyle` backlink in `num_map`. A presence check only; frame
-    /// cancellation skips such paragraphs.
-    pub(crate) fn paragraph_style_chain_backlinked(
-        &self,
-        style_id: Option<&str>,
-        num_map: &crate::numbering::NumberingMap,
-    ) -> bool {
-        if !num_map.has_backlinks() {
-            return false;
-        }
-        let Some(start) = style_id.or(self.default_para_style_id.as_deref()) else {
-            return false;
-        };
-        let mut visited = HashSet::new();
-        let mut current = Some(start);
-        while let Some(id) = current {
-            if !visited.insert(id) {
-                return false;
-            }
-            if num_map.is_backlinked_style(id) {
-                return true;
-            }
-            current = self.styles.get(id).and_then(|def| def.based_on.as_deref());
-        }
-        false
-    }
-
     /// Lays a character style's run effects (`style`, resolved along its own
     /// chain) over the paragraph's (`fmt`) as the next §17.7.3 level.
     pub(crate) fn apply_character_style_effects(
@@ -1738,7 +1692,6 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.num_id.is_some() {
         dst.num_id = src.num_id;
     }
-    dst.num_pr_authored |= src.num_pr_authored;
     if src.num_level.is_some() {
         dst.num_level = src.num_level;
     }
@@ -1876,16 +1829,6 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
             })
             .layer(src_frame);
     }
-}
-
-/// The `w:`-namespace children named `name`, scanned without collecting.
-fn w_children<'a, 'input: 'a>(
-    node: roxmltree::Node<'a, 'input>,
-    name: &'static str,
-) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
-    node.children().filter(move |child| {
-        child.tag_name().name() == name && ooxml_common::ns::is_w_ns(child.tag_name().namespace())
-    })
 }
 
 /// The bare `<w:framePr w:w="0" w:h="0"/>` document default, judged on the
@@ -2285,17 +2228,6 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             fmt.num_id = attr_w(nid, "val").and_then(|v| v.parse().ok());
         }
     }
-    // Every raw numPr/numId, not only the one selected above, counts: any
-    // value other than "0" after XML whitespace trimming (padded, unparseable
-    // or a missing val included) marks the paragraph numbered (#2618).
-    fmt.num_pr_authored = w_children(ppr, "numPr").any(|pnpr| {
-        w_children(pnpr, "numId").any(|nid| {
-            attr_w(nid, "val")
-                .as_deref()
-                .map(|v| v.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')))
-                != Some("0")
-        })
-    });
 
     // Explicit tab stops (pPr/tabs/tab)
     if let Some(tabs_node) = child_w(ppr, "tabs") {
@@ -2508,12 +2440,22 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             y: twips("y"),
             x_align: attr_w(fp, "xAlign"),
             y_align: attr_w(fp, "yAlign"),
-            raw: fp
-                .attributes()
-                .filter(|attr| ooxml_common::ns::is_w_ns(attr.namespace()))
-                .map(|attr| (attr.name().to_string(), attr.value().to_string()))
-                .collect(),
+            ..FramePrFacts::default()
         }));
+        if let Some(facts) = fmt.frame_pr.as_deref_mut() {
+            for attr in fp.attributes() {
+                if !ooxml_common::ns::is_w_ns(attr.namespace()) {
+                    continue;
+                }
+                match FRAME_SLOT_NAMES
+                    .iter()
+                    .position(|name| *name == attr.name())
+                {
+                    Some(slot) => facts.literals[slot] = frame_literal(attr.value()),
+                    None => facts.other_attribute = true,
+                }
+            }
+        }
     }
 
     fmt
