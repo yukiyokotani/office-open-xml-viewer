@@ -62,21 +62,24 @@ const sideBySide = (left: string, right: string, trPr = '') => `<w:tbl><w:tblPr>
  * had before the mode rules. */
 function layout(
   body: string, compatibilityMode?: 15, narrowed = false,
-  { plain = false }: { plain?: boolean } = {},
+  { plain = false, evenHeader }: { plain?: boolean; evenHeader?: string } = {},
 ) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
-      ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${compatibilityMode || evenHeader ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${evenHeader ? `<Relationship Id="even" Type="${rel}/header" Target="header2.xml"/>` : ''}
       ${narrowed ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/><Relationship Id="footer" Type="${rel}/footer" Target="footer1.xml"/>` : ''}
     </Relationships>`],
     ...(narrowed ? [
       ['word/header1.xml', `<w:hdr xmlns:w="${w}">${lines('HD', 5)}</w:hdr>`] as [string, string],
       ['word/footer1.xml', `<w:ftr xmlns:w="${w}">${lines('FT', 5)}</w:ftr>`] as [string, string],
     ] : []),
+    ...(evenHeader ? [['word/header2.xml', `<w:hdr xmlns:w="${w}">${evenHeader}</w:hdr>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       ${narrowed ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>' : ''}
+      ${evenHeader ? '<w:headerReference w:type="even" r:id="even"/>' : ''}
       <w:pgSz w:w="4000" w:h="2800"/>
       <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="${narrowed ? 520 : 0}" w:footer="${narrowed ? 200 : 0}" w:gutter="0"/>
     </w:sectPr></w:body></w:document>`],
@@ -84,9 +87,9 @@ function layout(
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
     </w:docDefaults><w:style w:type="table" w:styleId="Grouped"><w:name w:val="Grouped"/></w:style></w:styles>`],
-    ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+    ...(compatibilityMode || evenHeader ? [['word/settings.xml', `<w:settings xmlns:w="${w}">${evenHeader ? '<w:evenAndOddHeaders/>' : ''}${compatibilityMode ? `<w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
-    </w:compat></w:settings>`] as [string, string]] : []),
+    </w:compat>` : ''}</w:settings>`] as [string, string]] : []),
   ]);
   const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
   const document = plain
@@ -356,6 +359,19 @@ describe('rows without a selectable unit', () => {
         expect(tableOf(page)!.clipBounds?.heightPt).toBe(BAND_PT);
       }
     }
+  });
+
+  // A nested unit-less row in a row that can still move: the outer row
+  // waits for a page whose band holds the nested row, as before #2609.
+  // Odd pages have a 100pt band, even pages 40pt (an eight-line even header).
+  it('mode 15: a nested cell-less row waits with the row that holds it for a taller band', () => {
+    const nested = `${table(cellLess('<w:trHeight w:val="1000" w:hRule="atLeast"/>') + row(para('NEND')))}<w:p/>`;
+    const twoCells = `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+      <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+      </w:tblPr><w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="1600"/></w:tblGrid><w:tr>${[nested, para('RIGHT')].map((content) => (
+      `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr>${content}</w:tc>`)).join('')}</w:tr></w:tbl>`;
+    const pages = layout(`${lines('P', 6)}${twoCells}${para('AFTER')}`, 15, false, { evenHeader: lines('EH', 8) });
+    expect(textsOf(pages)).toEqual([`${range('P', 1, 6)},RIGHT`, '', 'NEND,AFTER']);
   });
 
   it('mode 15: a row that keeps the clip charges the pages it hides as before', () => {

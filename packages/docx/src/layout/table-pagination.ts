@@ -262,6 +262,12 @@ export interface TableFragmentContext {
    * 'continue'`: a selection that cannot advance from a fresh band returns
    * no fragment instead of failing, so the parent row decides. */
   readonly reportsNoProgress?: true;
+  /** Set by takeTableFragmentPass for a second pass where the first could
+   * not advance from a fresh band, and inherited by the tables nested in
+   * it: a row none of whose cells has anything left to select is then
+   * selected (partialRow, #2609). Absent on every other pass, so a row that
+   * can wait for the row holding it to move keeps waiting. */
+  readonly selectsRowsWithoutUnits?: true;
   /** An ordinary in-flow body table (body-table-measurement.ts, from
    * DocxCompatProfile.repeatedHeaderRowAdmission): `next-unit` repeats the
    * header rows only above a next unit that fits below them
@@ -2682,11 +2688,15 @@ function partialRow(
   // A row none of whose cells has anything left to select (no cell at all,
   // or only cells a vertical merge leaves empty, §17.4.84) is complete
   // without progress: in a band no fresh page enlarges, its selection is the
-  // row's track alone (§17.4.80), decided below as for a row whose content
-  // the band holds (`overBandTrack`). Elsewhere it waits for a fresh band, as
-  // before (#2609).
+  // row's track alone (§17.4.80), placed by the over-band track rule below
+  // (`overBandTrack`) as a row whose content the band holds (#2609). Only on
+  // the pass that follows one that could not advance at all
+  // (selectsRowsWithoutUnits): elsewhere the row reports no progress, and
+  // the row that holds it may still move on (another cell progresses, a
+  // later page gives a taller band).
   const admissible = (cells: readonly SelectedCell[]) => (
-    cells.some(cellMadeProgress) || (!canGainPageSpace && cells.every((cell) => cell.complete)))
+    cells.some(cellMadeProgress)
+    || (!canGainPageSpace && context.selectsRowsWithoutUnits === true && cells.every((cell) => cell.complete)))
     && !wordRelocatesParallelParagraphRowCut({
       compatibility: context.compatibility,
       hasUnfinishedParagraphWithoutProgress: cells.some((cell, index) => (
@@ -4441,6 +4451,11 @@ function takeTableFragmentPass(
     }
     if (!canProgressOnFreshPage && context.reportsNoProgress) {
       return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+    }
+    // Nothing advances and no band is taller: select the rows that have
+    // nothing left to select (TableFragmentContext.selectsRowsWithoutUnits).
+    if (!canProgressOnFreshPage && context.selectsRowsWithoutUnits !== true) {
+      return takeTableFragmentPass(source, cursor, { ...context, selectsRowsWithoutUnits: true }, hints);
     }
     if (!canProgressOnFreshPage) {
       throw new LayoutInvariantError(
