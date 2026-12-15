@@ -756,11 +756,21 @@ pub(super) fn parse_classic_impl(
     // with both chart groups sharing one category axis. Resolved only for the
     // exact pair: two value axes, both `l`, exactly one with `crosses="max"`
     // and no `crossesAt`, crossing one category axis whose orientation is
-    // absent or minMax, unique axis IDs, and populated groups that are all
-    // vertical columns, lines or areas (the painters that place a secondary
-    // value axis at the right) with series on both value axes. Anything else
-    // (an empty group on one axis, horizontal bars, other families) keeps the
-    // positional selection and the same-side ambiguity below unchanged.
+    // absent or minMax, unique axis IDs, every chart group (populated or
+    // empty) a direct plotArea child that is a vertical column, line or area
+    // group binding exactly one category axis and one of the two value axes
+    // (the painters that place a secondary value axis at the right), and
+    // series on both value axes. Anything else (an empty group on one axis,
+    // horizontal bars, scatter/bubble/3-D/stock/radar groups, a group outside
+    // the plot area's own children) keeps the positional selection and the
+    // same-side ambiguity below unchanged.
+    // Office's implementation note on axPos (MS-OE376, Part 4 §5.7.2.10,
+    // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/cb45ef55-15f4-42c6-84bc-b15cdfc8c604)
+    // says Office ignores axPos and places an axis from `crosses` (valAx),
+    // `crossesAt` (catAx/dateAx) and the perpendicular axis's
+    // scaling/orientation. "Primary" and "secondary" are this viewer's model
+    // slots, not OOXML terms: the value axis standing at the right is mapped
+    // to the secondary slot so the existing painters draw it there.
     let value_axes_split_by_crossing = (|| {
         if is_scatter_axes || val_ax_nodes.len() != 2 {
             return None;
@@ -808,17 +818,28 @@ pub(super) fn parse_classic_impl(
         }
         let primary_id = ax_id_of(&primary)?;
         let secondary_id = ax_id_of(&secondary)?;
-        let (mut primary_used, mut secondary_used) = (false, false);
-        for group in root
+        // Eligibility is read from the same chart groups the plot model
+        // keeps (direct children of the first plotArea). A group anywhere
+        // else (an extension, a second plot area) or of another kind, populated
+        // or empty, may bind these axes in a way this rule does not model
+        // (a scatter/bubble group takes the axes by its own axId order), so
+        // it declines the rule and leaves main's resolution in place.
+        let plot_area = root
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "plotArea")?;
+        let groups: Vec<_> = root
             .descendants()
             .filter(|node| node.is_element() && is_classic_group_name(node.tag_name().name()))
             .take(MAX_CHART_PLOT_GROUPS + 1)
-        {
-            if !group
-                .children()
-                .any(|node| node.is_element() && node.tag_name().name() == "ser")
-            {
-                continue;
+            .collect();
+        if groups.len() > MAX_CHART_PLOT_GROUPS {
+            return None;
+        }
+        let category_ids: Vec<String> = real_cat_ax_nodes.iter().filter_map(ax_id_of).collect();
+        let (mut primary_used, mut secondary_used) = (false, false);
+        for group in groups {
+            if group.parent() != Some(plot_area) {
+                return None;
             }
             let vertical = match group.tag_name().name() {
                 "barChart" => {
@@ -833,15 +854,26 @@ pub(super) fn parse_classic_impl(
             if !vertical {
                 return None;
             }
-            for id in group
+            // Exactly one category axis and one of the two value axes.
+            let ids = group
                 .children()
                 .filter(|node| node.is_element() && node.tag_name().name() == "axId")
-                .filter_map(|node| attr(&node, "val"))
-                .filter_map(|value| parse_chart_axis_id_value(&value))
                 .take(MAX_CHART_GROUP_AXIS_IDS + 1)
+                .map(|node| attr(&node, "val").and_then(|value| parse_chart_axis_id_value(&value)))
+                .collect::<Option<Vec<_>>>()?;
+            let [category, value] = ids.as_slice() else {
+                return None;
+            };
+            if !category_ids.contains(category) || (value != &primary_id && value != &secondary_id)
             {
-                primary_used |= id == primary_id;
-                secondary_used |= id == secondary_id;
+                return None;
+            }
+            if group
+                .children()
+                .any(|node| node.is_element() && node.tag_name().name() == "ser")
+            {
+                primary_used |= value == &primary_id;
+                secondary_used |= value == &secondary_id;
             }
         }
         (primary_used && secondary_used).then_some((primary, secondary))

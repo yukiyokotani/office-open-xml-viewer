@@ -3169,17 +3169,12 @@ mod tests {
                 r#"<c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>{value}</c:v></c:pt></c:numLit></c:val></c:ser>"#
             )
         };
-        let parse = |bar_dir: &str, bar_series: &str, line_series: &str| {
-            let xml = format!(
-                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
-                  <c:barChart><c:barDir val="{bar_dir}"/><c:grouping val="clustered"/>{bar_series}
-                    <c:axId val="10"/><c:axId val="100"/></c:barChart>
-                  <c:lineChart><c:grouping val="standard"/>{line_series}
-                    <c:axId val="10"/><c:axId val="200"/></c:lineChart>
-                  <c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>
+        const AXES: &str = r#"<c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>
                   <c:valAx><c:axId val="200"/><c:scaling><c:max val="100"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx>
-                  <c:valAx><c:axId val="100"/><c:scaling><c:max val="1000"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
-                </c:plotArea></c:chart></c:chartSpace>"#,
+                  <c:valAx><c:axId val="100"/><c:scaling><c:max val="1000"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>"#;
+        let parse_body = |body: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{body}</c:plotArea></c:chart></c:chartSpace>"#,
             );
             let doc = chart_space_of(&xml);
             let model = parse_chart_part(
@@ -3201,6 +3196,23 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
+        let bar = |bar_dir: &str, series: &str| {
+            format!(
+                r#"<c:barChart><c:barDir val="{bar_dir}"/><c:grouping val="clustered"/>{series}<c:axId val="10"/><c:axId val="100"/></c:barChart>"#
+            )
+        };
+        let line = |series: &str| {
+            format!(
+                r#"<c:lineChart><c:grouping val="standard"/>{series}<c:axId val="10"/><c:axId val="200"/></c:lineChart>"#
+            )
+        };
+        let parse = |bar_dir: &str, bar_series: &str, line_series: &str| {
+            parse_body(&format!(
+                "{}{}{AXES}",
+                bar(bar_dir, bar_series),
+                line(line_series)
+            ))
+        };
         let positional = (Some(100.0), false, vec!["unresolved".to_string(); 2]);
         // An empty line group: only the bar value axis carries series.
         assert_eq!(parse("col", &ser("50"), ""), positional);
@@ -3214,6 +3226,39 @@ mod tests {
                 true,
                 vec!["primary".to_string(), "secondary".to_string()]
             ),
+        );
+        // A line group outside the plot area's own children (here in an
+        // extension) is not a plot group: only the bar group remains, on one
+        // value axis, so the rule declines and the positional choice stays.
+        assert_eq!(
+            parse_body(&format!(
+                r#"{}<c:extLst><c:ext uri="{{00000000-0000-0000-0000-000000000000}}">{}</c:ext></c:extLst>{AXES}"#,
+                bar("col", &ser("50")),
+                line(&ser("5")),
+            )),
+            (Some(100.0), false, vec!["unresolved".to_string()]),
+        );
+        // An empty scatter group binds the two value axes by its own axId
+        // order; the rule declines (main's scatter-axis lookup stays in
+        // charge), and the dispatcher keeps the chart unsupported.
+        let with_scatter = parse_body(&format!(
+            r#"{}{}<c:scatterChart><c:scatterStyle val="line"/><c:axId val="200"/><c:axId val="100"/></c:scatterChart>{AXES}"#,
+            bar("col", &ser("50")),
+            line(&ser("5")),
+        ));
+        assert_eq!(
+            with_scatter,
+            (Some(100.0), true, vec!["unresolved".to_string(); 3]),
+        );
+        // A line group naming a third axis ID, or more than two IDs, declines.
+        assert_eq!(
+            parse_body(&format!(
+                r#"{}<c:lineChart><c:grouping val="standard"/>{}<c:axId val="10"/><c:axId val="200"/><c:axId val="300"/></c:lineChart>{AXES}"#,
+                bar("col", &ser("50")),
+                ser("5"),
+            ))
+            .1,
+            false,
         );
     }
 
