@@ -260,6 +260,41 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     expect(r).toBeLessThan(200);
   });
 
+  // A picture fill is painted clipped to the geometry, so the effects a
+  // picture paints outside its silhouette must reach past that clip too.
+  function pictureFilledRect(): ShapeElement {
+    return {
+      ...orthographicBeveledShape(), geometry: 'rect', scene3d: undefined, sp3d: undefined,
+      fill: { fillType: 'image', imagePath: 'ppt/media/blue.png', mimeType: 'image/png', stretch: true },
+    };
+  }
+  function asPicture(shape: ShapeElement): PictureElement {
+    return {
+      type: 'picture', x: shape.x, y: shape.y, width: shape.width, height: shape.height,
+      rotation: 0, flipH: false, flipV: false, imagePath: 'ppt/media/blue.png', mimeType: 'image/png',
+      stroke: null, scene3d: shape.scene3d, sp3d: shape.sp3d, glow: shape.glow,
+    } as PictureElement;
+  }
+
+  it('paints the sp3d contour rim of a picture-filled shape as a picture does', async () => {
+    const shape: ShapeElement = { ...pictureFilledRect(),
+      sp3d: { prstMaterial: 'matte', contourW: 20 * 9525, contourClr: 'FF0000' } };
+    // The 96 px body spans x 96..192; the 20 px rim lies just outside it.
+    expect(pixel(await render(shape), 86, 144)).toEqual([255, 0, 0]);
+    expect(pixel(await render(asPicture(shape)), 86, 144)).toEqual([255, 0, 0]);
+    expect(pixel(await render(shape), 144, 144)).toEqual([68, 114, 196]);
+  });
+
+  it('casts the glow of a picture-filled shape outside its clip as a picture does', async () => {
+    const shape: ShapeElement = { ...pictureFilledRect(),
+      glow: { color: 'FF0000', alpha: 1, radius: 20 * 9525 } };
+    const filled = pixel(await render(shape), 90, 144);
+    const picture = pixel(await render(asPicture(shape)), 90, 144);
+    expect(filled[1]).toBeLessThan(250);
+    filled.forEach((channel, i) => expect(Math.abs(channel - picture[i])).toBeLessThanOrEqual(3));
+    expect(pixel(await render(shape), 144, 144)).toEqual([68, 114, 196]);
+  });
+
   it('projects a 100 by 1000 shape under a one-degree perspective tilt', async () => {
     const shape = orthographicBeveledShape();
     Object.assign(shape, { x: 50 * 9525, y: 80 * 9525, width: 100 * 9525,

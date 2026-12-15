@@ -852,6 +852,13 @@ pub(crate) fn parse_shape(
     // node was found.
     let placeholder_type_out: Option<String> = ph_node.as_ref().map(|_| ph_type.clone());
     let cnv = read_cnv_pr(sp_node, rels);
+    // MS-OI29500 §19.3.1.36(b): a slide placeholder inherits from the layout
+    // slot with the same idx, and an omitted idx is 0. Resolve that slot once;
+    // when it exists every shape property below (transform, geometry, fill and
+    // its mode, outline, effects, 3-D) comes from it alone. Otherwise the
+    // established idx/type lookups apply. Text inheritance keeps those lookups.
+    let zero_slot = ph_node.and_then(|_| lph.zero_idx_slot_for(&ph_type, ph_slot_idx));
+    let unbound = ph_slot_idx == Some(UNBOUND_PLACEHOLDER_IDX);
 
     // --- Transform: slide xfrm OR layout fallback ---
     let sp_pr = child(sp_node, "spPr");
@@ -860,7 +867,14 @@ pub(crate) fn parse_shape(
     let t: Transform = if let Some(xfrm) = slide_xfrm {
         parse_xfrm(xfrm)
     } else if ph_node.is_some() {
-        match lph.lookup(&ph_type, ph_idx) {
+        let inherited = match zero_slot {
+            Some(slot) => slot
+                .transform
+                .as_ref()
+                .or_else(|| lph.lookup_master_transform(&ph_type)),
+            None => lph.lookup(&ph_type, ph_idx),
+        };
+        match inherited {
             Some(lt) => lt.clone(),
             None => default_placeholder_transform(&ph_type),
         }
@@ -894,12 +908,10 @@ pub(crate) fn parse_shape(
         .and_then(|properties| {
             InheritedShapeGeometry::from_sp_pr(properties, t.cx as f64, t.cy as f64)
         })
-        .or_else(|| {
-            if ph_node.is_some() {
-                lph.lookup_geometry(&ph_type, ph_idx)
-            } else {
-                None
-            }
+        .or_else(|| match zero_slot {
+            Some(slot) => slot.geometry.clone(),
+            None if ph_node.is_some() => lph.lookup_geometry(&ph_type, ph_idx),
+            None => None,
         })
         .unwrap_or_else(|| InheritedShapeGeometry {
             geometry: "rect".to_owned(),
@@ -1008,13 +1020,18 @@ pub(crate) fn parse_shape(
         } else {
             sp_pr.and_then(|p| parse_fill(p, theme))
         };
-        let inherited = if own.is_none() && style_fill.is_none() && ph_node.is_some() {
-            lph.lookup_fill(&ph_type, ph_slot_idx)
-        } else {
-            None
+        let layout_fill = || match zero_slot {
+            Some(slot) => slot.fill.clone(),
+            None if ph_node.is_some() => lph.lookup_fill(&ph_type, ph_idx),
+            None => None,
         };
-        let own_is_effective = own.is_some();
-        let mut fill = own.or_else(|| style_fill.clone()).or(inherited);
+        // Only an own fill keeps the style fill as a mode source; otherwise the
+        // style fill (or the layout fill) is the fill itself.
+        let (mut fill, style_source) = match own {
+            Some(own) => (Some(own), style_fill),
+            None if style_fill.is_some() => (style_fill, None),
+            None => (layout_fill(), None),
+        };
         if let Some(
             fill @ Fill::Image {
                 stretch: false,
@@ -1024,14 +1041,24 @@ pub(crate) fn parse_shape(
         ) = fill.as_mut()
         {
             // An omitted picture fill mode merges from the style link, then the
-            // layout placeholder, then the base default tile.
-            let layout_fill = ph_node.and_then(|_| lph.lookup_fill(&ph_type, ph_slot_idx));
-            let style_source = if own_is_effective {
-                style_fill.as_ref()
-            } else {
-                None
+            // layout slot (its own fill, then its style), then the base
+            // default tile.
+            let (slot_fill, slot_style_fill) = match zero_slot {
+                Some(slot) => (slot.fill.clone(), slot.style_fill.clone()),
+                None if ph_node.is_some() => (
+                    lph.lookup_fill(&ph_type, ph_idx),
+                    lph.lookup_style_fill(&ph_type, ph_idx),
+                ),
+                None => (None, None),
             };
-            complete_blip_fill_mode(fill, &[style_source, layout_fill.as_ref()]);
+            complete_blip_fill_mode(
+                fill,
+                &[
+                    style_source.as_ref(),
+                    slot_fill.as_ref(),
+                    slot_style_fill.as_ref(),
+                ],
+            );
         }
         fill
     };
@@ -1043,10 +1070,12 @@ pub(crate) fn parse_shape(
         // Presence is authoritative even when idx=0 or the selected theme
         // recipe is noFill. Do not resurrect a layout/master outline.
         style_stroke
-    } else if ph_node.is_some() {
-        lph.lookup_stroke(&ph_type, ph_idx)
     } else {
-        None
+        match zero_slot {
+            Some(slot) => slot.stroke.clone(),
+            None if ph_node.is_some() => lph.lookup_stroke(&ph_type, ph_idx),
+            None => None,
+        }
     };
     let stroke = merge_local_stroke(sp_pr.and_then(|p| child(p, "ln")), inherited_stroke, theme);
 
@@ -1269,9 +1298,15 @@ pub(crate) fn parse_shape(
     } = resolve_effect_components(
         sp_pr,
         style_node,
-        ph_node
-            .and_then(|_| lph.lookup_picture_properties(&ph_type, ph_slot_idx))
-            .unwrap_or_default(),
+        // An unbound placeholder (the sentinel idx) binds no slot and inherits
+        // no layout effects or 3-D.
+        match zero_slot {
+            Some(slot) => slot.picture_properties.clone(),
+            None if ph_node.is_some() && !unbound => lph
+                .lookup_picture_properties(&ph_type, ph_idx)
+                .unwrap_or_default(),
+            None => PictureShapeProperties::default(),
+        },
         theme_source,
     );
 
@@ -5196,6 +5231,117 @@ mod picture_property_resolution_tests {
         );
         let mut zip = image_zip();
         let shape = run_tree_shape(&xml, &placeholders, &PptxTheme::default(), &mut zip);
+        assert!(matches!(
+            shape.fill,
+            Some(Fill::Image {
+                stretch: true,
+                tile: None,
+                ..
+            })
+        ));
+    }
+
+    /// Parse one layout part with `layout_shapes` in its tree.
+    fn layout_slots(
+        layout_shapes: &str,
+        theme: &PptxTheme,
+        layout_rels: &HashMap<String, String>,
+        zip: &mut PptxZip,
+    ) -> LayoutPlaceholders {
+        use crate::master::{
+            parse_layout_placeholders, DefaultTextLevels, MasterLevelRunProperties, MasterStyleTier,
+        };
+        let xml = format!(
+            r#"<p:sldLayout {PICTURE_FILLED_NS}><p:cSld><p:spTree>{layout_shapes}</p:spTree></p:cSld></p:sldLayout>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        parse_layout_placeholders(
+            doc.root_element(),
+            &HashMap::new(),
+            &DefaultTextLevels::default(),
+            &MasterStyleTier::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &MasterLevelRunProperties::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            layout_rels,
+            zip,
+        )
+    }
+
+    /// MS-OI29500 §19.3.1.36(b): a placeholder with an omitted idx binds the
+    /// idx-0 layout slot and takes its transform and geometry with its fill,
+    /// never those of an earlier slot of the same type with another idx.
+    #[test]
+    fn placeholder_without_idx_takes_every_shape_property_from_the_idx_zero_slot() {
+        let mut zip = image_zip();
+        let layout_rels =
+            HashMap::from([("rIdLayout".to_owned(), "../media/image1.png".to_owned())]);
+        let placeholders = layout_slots(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Body 2"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="3000000" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></p:spPr></p:sp>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="914400" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                  <a:blipFill><a:blip r:embed="rIdLayout"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>"#,
+            &PptxTheme::default(),
+            &layout_rels,
+            &mut zip,
+        );
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}><p:nvSpPr><p:cNvPr id="4" name="Slide body"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>"#
+        );
+        let shape = run_tree_shape(&xml, &placeholders, &PptxTheme::default(), &mut zip);
+        assert_eq!(shape.x, 914400);
+        assert_eq!(shape.geometry, "rect");
+        assert!(matches!(
+            shape.fill,
+            Some(Fill::Image { stretch: true, .. })
+        ));
+    }
+
+    /// MS-OI29500 §20.1.8(a): a slide picture fill without a mode merges the
+    /// layout slot's effective fill, including the theme fill its `p:style`
+    /// fillRef selects, before the base default tile.
+    #[test]
+    fn picture_fill_without_a_mode_takes_the_layout_slot_style_fill_mode() {
+        let mut zip = image_zip();
+        let mut theme = PptxTheme::from_xml(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <a:themeElements>
+                <a:clrScheme name="Test"><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1></a:clrScheme>
+                <a:fmtScheme name="Test">
+                  <a:fillStyleLst><a:blipFill><a:blip r:embed="rIdTheme"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:fillStyleLst>
+                  <a:lnStyleLst/><a:effectStyleLst/><a:bgFillStyleLst/>
+                </a:fmtScheme>
+              </a:themeElements>
+            </a:theme>"#,
+        );
+        theme.insert(
+            "+themeRel-rIdTheme".to_owned(),
+            "ppt/media/image1.png".to_owned(),
+        );
+        let placeholders = layout_slots(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+                <p:spPr/><p:style><a:lnRef idx="0"><a:srgbClr val="000000"/></a:lnRef><a:fillRef idx="1"><a:srgbClr val="000000"/></a:fillRef><a:effectRef idx="0"><a:srgbClr val="000000"/></a:effectRef><a:fontRef idx="minor"/></p:style></p:sp>"#,
+            &theme,
+            &HashMap::new(),
+            &mut zip,
+        );
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}><p:nvSpPr><p:cNvPr id="4" name="Slide body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:blipFill><a:blip r:embed="rIdImg"/></a:blipFill></p:spPr></p:sp>"#
+        );
+        let shape = run_tree_shape(&xml, &placeholders, &theme, &mut zip);
         assert!(matches!(
             shape.fill,
             Some(Fill::Image {

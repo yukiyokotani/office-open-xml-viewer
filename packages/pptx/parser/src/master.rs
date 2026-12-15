@@ -7,7 +7,7 @@
 
 use crate::fill::{
     parse_background, parse_cust_geom_with_paint, parse_fill, parse_part_blip_fill,
-    parse_reflection, parse_xfrm,
+    parse_reflection, parse_style_matrix_fill_from_source, parse_xfrm,
 };
 use crate::shape::{
     extract_decorative_shapes, resolve_picture_shape_properties, PictureShapeProperties,
@@ -46,12 +46,20 @@ type MasterTextBodyPropertyMaps = HashMap<String, InheritedBodyPr>;
 /// names no layout slot.
 pub(crate) const UNBOUND_PLACEHOLDER_IDX: u32 = u32::MAX;
 
-/// The layout slot whose effective idx is 0, as stored on `LayoutPlaceholders`.
+/// The shape properties of the layout slot whose effective idx is 0, as
+/// stored on `LayoutPlaceholders`. A slide placeholder bound to this slot
+/// takes every shape property from it alone (`None` means the slot authors
+/// none), never from another slot of the same type.
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct ZeroIdxSlot {
     pub(crate) ph_type: String,
-    /// The slot's own fill, `None` when it authors none.
+    pub(crate) transform: Option<Transform>,
+    pub(crate) geometry: Option<InheritedShapeGeometry>,
     pub(crate) fill: Option<Fill>,
+    /// The fill of the slot's `p:style` `fillRef`, kept only as a source for
+    /// an omitted picture fill mode (MS-OI29500 §20.1.8(a)).
+    pub(crate) style_fill: Option<Fill>,
+    pub(crate) stroke: Option<Stroke>,
     pub(crate) picture_properties: PictureShapeProperties,
 }
 
@@ -188,6 +196,10 @@ pub(crate) struct LayoutPlaceholders {
     /// with the same idx (MS-OI29500 §19.3.1.36(b)), so a slide placeholder
     /// without an idx takes this slot, not the first slot of its type.
     pub(crate) zero_idx_slot: Option<ZeroIdxSlot>,
+    /// Picture fills of layout slots' `p:style` fillRef, by idx and by type;
+    /// a source for an omitted picture fill mode only.
+    pub(crate) by_idx_style_fill: HashMap<u32, Fill>,
+    pub(crate) by_type_style_fill: HashMap<String, Fill>,
     /// Paragraph alignment per placeholder type from master lstStyle > lvl1pPr algn (fallback)
     pub(crate) by_type_master_alignment: HashMap<String, String>,
     /// East Asian line-break per placeholder type from master lstStyle > lvl1pPr
@@ -898,9 +910,14 @@ impl LayoutPlaceholders {
         })
     }
 
-    /// The idx-0 layout slot a slide placeholder binds to: its effective idx
-    /// (an omitted idx is 0) is 0 and the slot has its type.
-    fn zero_idx_slot_for(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<&ZeroIdxSlot> {
+    /// The idx-0 layout slot a slide placeholder binds to: its authored idx is
+    /// omitted or 0 (MS-OI29500 §19.3.1.36(b); an omitted idx is 0) and the
+    /// slot has its type. `None` keeps the established lookups below.
+    pub(crate) fn zero_idx_slot_for(
+        &self,
+        ph_type: &str,
+        ph_idx: Option<u32>,
+    ) -> Option<&ZeroIdxSlot> {
         if ph_idx.unwrap_or(0) != 0 {
             return None;
         }
@@ -910,25 +927,14 @@ impl LayoutPlaceholders {
     }
 
     /// Look up all picture-affecting shape properties from the matching layout
-    /// placeholder slot. Matching is by effective idx (MS-OI29500
-    /// §19.3.1.36(b)); an omitted idx is 0, so a slide placeholder without
-    /// one takes the layout slot whose idx is 0 or omitted. MS-OI29500 also
-    /// requires that slot to have the slide placeholder's type; a deck that
-    /// breaks that rule keeps the first-slot-of-type fallback. `ph_idx` is the
-    /// authored idx: the unbound sentinel `UNBOUND_PLACEHOLDER_IDX` matches no
-    /// slot, so an unbound placeholder inherits no layout effects or 3-D.
+    /// placeholder slot. Explicit idx matching remains strict per §19.3.1.36,
+    /// exactly like fill, geometry and stroke. A slide shape bound to the
+    /// idx-0 slot reads it from `zero_idx_slot_for` instead.
     pub(crate) fn lookup_picture_properties(
         &self,
         ph_type: &str,
         ph_idx: Option<u32>,
     ) -> Option<PictureShapeProperties> {
-        if ph_idx == Some(UNBOUND_PLACEHOLDER_IDX) {
-            return None;
-        }
-        if let Some(slot) = self.zero_idx_slot_for(ph_type, ph_idx) {
-            let properties = &slot.picture_properties;
-            return (!properties.is_empty()).then(|| properties.clone());
-        }
         if let Some(i) = ph_idx {
             return self.by_idx_picture_properties.get(&i).cloned().or_else(|| {
                 self.by_idx_stroke
@@ -1030,16 +1036,34 @@ impl LayoutPlaceholders {
     /// The type-only fallback only applies when the slide-level shape itself
     /// has no idx, in which case "first body placeholder we found" is the
     /// best we can do.
-    ///
-    /// `ph_idx` is the authored idx. A slide placeholder whose effective idx is
-    /// 0 takes the idx-0 slot of its type even when that slot has no fill
-    /// (MS-OI29500 §19.3.1.36(b)). The unbound sentinel keeps the type
-    /// fallback.
-    pub(crate) fn lookup_fill(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Fill> {
-        if let Some(slot) = self.zero_idx_slot_for(ph_type, ph_idx) {
-            return slot.fill.clone();
+    /// The picture fill of the matching layout slot's `p:style` fillRef, a
+    /// source for an omitted fill mode only. Matched like `lookup_fill`.
+    pub(crate) fn lookup_style_fill(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Fill> {
+        if let Some(i) = ph_idx {
+            return self.by_idx_style_fill.get(&i).cloned();
         }
-        let ph_idx = ph_idx.filter(|idx| *idx != UNBOUND_PLACEHOLDER_IDX);
+        self.by_type_style_fill.get(ph_type).cloned().or_else(|| {
+            if ph_type == "body" {
+                self.by_type_style_fill.get("").cloned()
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The master transform a placeholder of this type falls back to when its
+    /// layout slot authors none (the tail of `lookup`).
+    pub(crate) fn lookup_master_transform(&self, ph_type: &str) -> Option<&Transform> {
+        self.master_by_type.get(ph_type).or_else(|| {
+            if ph_type == "obj" {
+                self.master_by_type.get("body")
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(crate) fn lookup_fill(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Fill> {
         if let Some(i) = ph_idx {
             return self.by_idx_fill.get(&i).cloned();
         }
@@ -2365,6 +2389,12 @@ pub(crate) fn parse_layout_placeholders(
             }
             None => parse_fill(sp_pr, theme),
         };
+        // A picture fill from the slot's style (`p:style` fillRef into the
+        // theme fill styles) completes an omitted mode on the slide shape.
+        let layout_style_fill: Option<Fill> = child(sp, "style")
+            .and_then(|style| child(style, "fillRef"))
+            .and_then(|fill_ref| parse_style_matrix_fill_from_source(fill_ref, theme_source))
+            .filter(|fill| matches!(fill, Fill::Image { .. }));
         let layout_xfrm = child(sp_pr, "xfrm").map(parse_xfrm).unwrap_or_default();
         let layout_geometry =
             InheritedShapeGeometry::from_sp_pr(sp_pr, layout_xfrm.cx as f64, layout_xfrm.cy as f64);
@@ -2397,7 +2427,11 @@ pub(crate) fn parse_layout_placeholders(
             if ph_idx.unwrap_or(0) == 0 && lph.zero_idx_slot.is_none() {
                 lph.zero_idx_slot = Some(ZeroIdxSlot {
                     ph_type: ph_type.clone(),
+                    transform: t_opt.clone(),
+                    geometry: layout_geometry.clone(),
                     fill: layout_fill.clone(),
+                    style_fill: layout_style_fill.clone(),
+                    stroke: layout_stroke.clone(),
                     picture_properties: layout_picture_properties.clone(),
                 });
             }
@@ -2494,6 +2528,9 @@ pub(crate) fn parse_layout_placeholders(
                 }
                 if let Some(ref f) = layout_fill {
                     lph.by_idx_fill.entry(idx).or_insert(f.clone());
+                }
+                if let Some(ref f) = layout_style_fill {
+                    lph.by_idx_style_fill.entry(idx).or_insert(f.clone());
                 }
                 if let Some(ref geometry) = layout_geometry {
                     lph.by_idx_geometry
@@ -2645,6 +2682,9 @@ pub(crate) fn parse_layout_placeholders(
             }
             if let Some(f) = layout_fill {
                 lph.by_type_fill.entry(ph_type.clone()).or_insert(f);
+            }
+            if let Some(f) = layout_style_fill {
+                lph.by_type_style_fill.entry(ph_type.clone()).or_insert(f);
             }
             if let Some(geometry) = layout_geometry {
                 lph.by_type_geometry
@@ -4289,8 +4329,8 @@ mod placeholder_geometry_tests {
             </p:sp>"#,
         );
         assert!(placeholders
-            .lookup_picture_properties("body", None)
-            .is_none());
+            .zero_idx_slot_for("body", None)
+            .is_some_and(|slot| slot.picture_properties.is_empty()));
         assert!(placeholders
             .lookup_picture_properties("body", Some(2))
             .is_some_and(|properties| properties.glow.is_some()));

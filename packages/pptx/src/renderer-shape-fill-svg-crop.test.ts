@@ -53,4 +53,21 @@ describe('PPTX shape picture fill with an SVG original', () => {
     expect(coreMocks.svg.mock.calls.map(([path]) => path)).toContain('ppt/media/image2.svg');
     expect(coreMocks.raster.mock.calls.map(([path]) => path)).toContain('ppt/media/image1.png');
   });
+
+  it('rasterizes a cropped stretched metafile at its full source frame, as a cropped picture does', async () => {
+    coreMocks.raster.mockClear();
+    const slide = { index: 0, slideNumber: 1, background: null, elements: [{
+      type: 'shape', x: 0, y: 0, width: 914_400, height: 914_400, rotation: 0, flipH: false, flipV: false,
+      geometry: 'rect', stroke: null, textBody: null, defaultTextColor: null, custGeom: null,
+      adj: null, adj2: null, adj3: null, adj4: null, adj5: null, adj6: null, adj7: null, adj8: null, shadow: null,
+      fill: { fillType: 'image', imagePath: 'ppt/media/image3.wmf', mimeType: 'image/wmf',
+        stretch: true, srcRect: { l: 0.5, t: 0, r: 0, b: 0 } },
+    }] } as unknown as Slide;
+    await renderSlide(canvas(), slide, 9_144_000, 6_858_000, {
+      width: 960, dpr: 1, fetchImage: vi.fn(async () => new Blob(['x'], { type: 'image/wmf' })),
+    });
+    const call = coreMocks.raster.mock.calls.find(([path]) => path === 'ppt/media/image3.wmf');
+    // The 72 pt destination shows half the source, so the source spans 144 pt.
+    expect(call?.[4]).toMatchObject({ widthPt: 144, heightPt: 72 });
+  });
 });

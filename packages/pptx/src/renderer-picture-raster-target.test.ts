@@ -232,6 +232,27 @@ describe('PPTX display-sized picture decode', () => {
     expect(fillText).toHaveBeenCalledWith('TIFF image unavailable', 240, 180, 480);
   });
 
+  it('paints the unavailable-image marker inside a PICT picture fill without decoding it', async () => {
+    coreMocks.decode.mockClear();
+    const fillText = vi.fn();
+    const slide = { index: 0, slideNumber: 1, background: null, elements: [{
+      type: 'shape', x: 0, y: 0, width: 4_572_000, height: 3_429_000,
+      rotation: 0, flipH: false, flipV: false, geometry: 'rect',
+      fill: { fillType: 'image', imagePath: 'ppt/media/image1.pict', mimeType: 'image/x-pict', stretch: true },
+      stroke: null, textBody: null, defaultTextColor: null, custGeom: null,
+      adj: null, adj2: null, adj3: null, adj4: null, adj5: null, adj6: null, adj7: null, adj8: null, shadow: null,
+    }] } as unknown as Slide;
+
+    await expect(renderSlide(canvas(undefined, fillText), slide, 9_144_000, 6_858_000, {
+      width: 960,
+      dpr: 1,
+      fetchImage: vi.fn(async () => new Blob(['pict'], { type: 'image/x-pict' })),
+    })).resolves.toBeDefined();
+
+    expect(fillText).toHaveBeenCalledWith('PICT image unsupported', 240, 180, 480);
+    expect(coreMocks.decode.mock.calls.map(([path]) => path)).not.toContain('ppt/media/image1.pict');
+  });
+
   it('contains a missing optional TIFF codec in a slide background', async () => {
     coreMocks.decode.mockRejectedValue(new OptionalImageCodecUnavailableError('tiff'));
     const fillText = vi.fn();
