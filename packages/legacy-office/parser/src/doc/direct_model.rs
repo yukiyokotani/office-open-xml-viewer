@@ -219,6 +219,7 @@ pub(super) fn build(
                     page_num_type: ending.page_num_type,
                     text_direction: ending.text_direction,
                     section_placement: ending.placement,
+                    break_line: None,
                 },
             )?;
         } else {

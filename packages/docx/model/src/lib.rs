@@ -1303,6 +1303,24 @@ pub enum BodyElement {
         /// paragraph property (an empty page start satisfies it).
         #[serde(rename = "__pageBreakBefore", skip_serializing_if = "Option::is_none")]
         page_break_before: Option<bool>,
+        /// Parser-private (word-page-break-line-occupancy): the line a page
+        /// break shares with its own displayed paragraph mark, as an empty
+        /// paragraph that holds only that mark. Layout measures it with the
+        /// line breaker and gives it room before the break applies. Absent
+        /// where the mark does not follow the break on its line.
+        #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
+        break_line: Option<Box<DocParagraph>>,
+        /// Parser-private (word-page-break-line-occupancy): the next body
+        /// element is the paragraph mark that §14.8.3.38
+        /// splitPgBreakAndParaMark retains after this break, which Word
+        /// ignores (compatibility mode 15) where the break line applies.
+        /// Layout decides: it drops that mark where it places the line and
+        /// lays it out as before elsewhere.
+        #[serde(
+            rename = "__breakLineSplitMark",
+            skip_serializing_if = "Option::is_none"
+        )]
+        break_line_split_mark: Option<bool>,
     },
     /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
     /// content into the next newspaper column of the current section (or the
@@ -1393,6 +1411,12 @@ pub enum BodyElement {
         /// allocation size of every body element; Serde keeps the wire unchanged.
         #[serde(rename = "__sectionPlacement")]
         section_placement: Box<SectionPlacementWire>,
+        /// Parser-private (word-page-break-line-occupancy): the break line of
+        /// a paragraph holding only a page break whose mark ends this section
+        /// with a page-advancing start, where the section start stands for
+        /// the page break (see `PageBreak::break_line`).
+        #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
+        break_line: Option<Box<DocParagraph>>,
     },
 }
 
@@ -1505,6 +1529,24 @@ pub struct DocParagraph {
         default
     )]
     pub complex_field_boundaries: Vec<ComplexFieldBoundaryWire>,
+    /// Parser-private (word-page-break-line-occupancy): the body paragraph is
+    /// the block right after a paragraph holding only a page break, its raw
+    /// source holds only measured text runs, with no break and no section
+    /// properties (parser `break_line_source`), its mark is shown (no
+    /// resolved vanish or specVanish), it is not right-to-left (resolved bidi), and no field §17.16 is open around it. Set for no other paragraph. Read at the
+    /// TypeScript normalization boundary, which moves it to a side table.
+    #[serde(
+        rename = "__measuredText",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub measured_text: bool,
+    /// Parser-private (word-page-break-line-occupancy): the paragraph mark's
+    /// resolved §17.3.2.36 `w:specVanish` (direct and style chain). Such a
+    /// mark is always hidden, so the paragraph gets no break line and is no
+    /// measured successor. Never serialized.
+    #[serde(skip)]
+    pub mark_spec_vanish: bool,
     /// ECMA-376 §17.13.6.2 `<w:bookmarkStart w:name>` — the names of every
     /// bookmark that STARTS within (or at the head of) this paragraph, in
     /// document order. A `<w:hyperlink w:anchor="X">` (§17.16.23) jumps to the

@@ -177,6 +177,9 @@ pub struct RunFmt {
     /// (print/page) view this renderer produces, so the parser skips the run.
     /// This is NOT `webHidden`: vanish hides in all non-web views.
     pub vanish: Option<bool>,
+    /// ECMA-376 §17.3.2.36 w:specVanish: the run (a paragraph mark) is
+    /// always hidden. Read for word-page-break-line-occupancy only.
+    pub spec_vanish: Option<bool>,
     /// ECMA-376 §17.3.2.44 w:webHidden — text hidden ONLY when the document is
     /// shown in *web page view* (§17.18.102). In the normal/print layout we
     /// render, webHidden text is visible, so it must NOT set `vanish` (doing so
@@ -1994,6 +1997,9 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.dstrike = src.dstrike;
     }
     dst.effects.apply(&src.effects);
+    if src.spec_vanish.is_some() {
+        dst.spec_vanish = src.spec_vanish;
+    }
     if src.vanish.is_some() {
         dst.vanish = src.vanish;
     }
@@ -3009,6 +3015,7 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     // dot-leader tabs and PAGEREF page numbers (marked `<w:webHidden/>` by Word)
     // would be dropped from the rendered page.
     fmt.vanish = bool_prop(rpr, "vanish");
+    fmt.spec_vanish = bool_prop(rpr, "specVanish");
     fmt.web_hidden = bool_prop(rpr, "webHidden");
 
     // Highlight

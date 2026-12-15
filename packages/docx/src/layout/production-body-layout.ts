@@ -187,7 +187,7 @@ import {
 } from './upright-block-index.js';
 import { ownedParagraphAnchorCollisions, inheritedParagraphAuthorityForReacquisition, TRANSIENT_TABLE_FINAL_FRAME_EXCLUSION_PREFIX } from './paragraph-wrap-registry.js';
 import { acquireRegisteredParagraph } from './registered-paragraph-acquisition.js';
-import { paragraphAnchorCollisions, paragraphWrapExclusions } from './paragraph-float-authority.js';
+import { floatWrapsText, paragraphAnchorCollisions, paragraphWrapExclusions } from './paragraph-float-authority.js';
 import { applyDrawingMLCollisionRegistryDelta, createDrawingMLCollisionRegistry, drawingMLCollisionRegistryDelta, validateDrawingMLCollisionRegistryDelta } from './drawingml-collision-registry.js';
 import { resolveAnchorFrame } from './anchor-frame.js';
 import { isPageLevelWrapFloat } from './anchor-classification.js';
@@ -4226,6 +4226,14 @@ function openConcreteBodyLayoutSession(
     effectiveTablePositioning,
   } = dependencies;
   if (!measureContext) throw new Error('Body layout acquisition requires a measurement context');
+  // WORD_PAGE_BREAK_LINE_OCCUPANCY: the families visible content demands
+  // (rendered families, the theme faces), built on the first break line.
+  let demandedFamilyKeys: ReadonlySet<string> | undefined;
+  const demandedFamilies = () => demandedFamilyKeys ??= new Set(
+    [...source.fonts.renderedFamilies, source.fonts.majorFamily, source.fonts.minorFamily]
+      .map((family) => family?.trim().toLowerCase())
+      .filter((family): family is string => !!family),
+  );
   const physicalSection: SectionProps = {
     ...source.section,
     ...input.section.geometry,
@@ -4374,6 +4382,16 @@ function openConcreteBodyLayoutSession(
       request: Parameters<NonNullable<BodyLayoutSession['measureParagraph']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['measureParagraph']>> {
       return measureBodyParagraphEntry(sessionDependencies, request);
+    },
+    breakLineFamiliesDemanded(families) {
+      const demanded = demandedFamilies();
+      return families.every((family) => demanded.has(family.trim().toLowerCase()));
+    },
+    breakLineProbeObstructed() {
+      // Any float on the page that paragraphWrapExclusions would project, of
+      // any wrap type and anywhere (margins and outdents included): no
+      // geometry is computed.
+      return state.floats.some(floatWrapsText);
     },
     measureLeadingColumnBreakLine(line, sourceRef, location) {
       const candidate = { ...state };
