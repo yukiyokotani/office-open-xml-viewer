@@ -34,13 +34,16 @@
 // zero font height (font-mapper default), an undefined TA_UPDATECP current
 // position, glyph-index strings (ETO_GLYPH_INDEX names glyphs of a font
 // program we do not have), '@' vertical faces (font-mapper behaviour),
-// undefined alignment codes, DEFAULT/OEM charsets with non-ASCII bytes (the
-// code page is the playback system's locale), JOHAB (no decoder available),
-// bytes undefined in the selected code page, and malformed records.
+// undefined alignment codes, character sets MS-WMF names no code page for
+// (MAC_CHARSET, unassigned values), bytes undefined in the selected code
+// page, and malformed records. DEFAULT_CHARSET text always draws (see
+// `resolveDefaultCharset`); only its non-ASCII bytes in a face that is not
+// symbol-encoded are reported, since their code page is the playback
+// system's locale.
 
 import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
-import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
+import { hasMetafileSymbolEncoding, metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
@@ -92,8 +95,10 @@ const TA_RTLREADING = 0x0100;
 const OPAQUE = 0x0002;
 
 // MS-WMF 2.3.3.5 String decoding table: CharSet → code page. Charsets
-// absent from it (DEFAULT_CHARSET, MAC_CHARSET, …) decode undefined.
+// absent from it (MAC_CHARSET, …) decode undefined; DEFAULT_CHARSET is
+// resolved against the face first (`resolveDefaultCharset`).
 const ANSI_CHARSET = 0; // 1252
+const DEFAULT_CHARSET = 1; // resolved per face, see resolveDefaultCharset
 const SYMBOL_CHARSET = 2; // 42 (CP_SYMBOL: byte b → U+F000 + b)
 const JOHAB_CHARSET = 130; // 1361
 const OEM_CHARSET = 255; // 437
@@ -208,9 +213,41 @@ export interface TextUnit {
  *  (reported to strict callers, drawn for compatibility). */
 export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: string };
 
+/** Whether a DEFAULT_CHARSET font realizes as a symbol-encoded font, whose
+ *  text codes are its symbol cmap codes (U+F000 + code). Shared by the WMF
+ *  and EMF players.
+ *
+ *  MS-WMF 2.1.1.5 and LOGFONT define DEFAULT_CHARSET as no character set of
+ *  its own ("based on the current system locale"): the GDI font mapper
+ *  matches the face name, and the font it realizes keeps its own character
+ *  set (LOGFONT asks callers to make lfCharSet match the typeface's, and
+ *  DEFAULT_CHARSET is how they decline to state it). A symbol-encoded font
+ *  (OpenType cmap platform 3 encoding 0) therefore plays its text as symbol
+ *  codes whatever the record's CharSet says, exactly as SYMBOL_CHARSET does.
+ *
+ *  The face's encoding is read from facts about the font itself, never from
+ *  its name: the host face draws every code through its symbol (F000) cmap
+ *  range (`faceDrawsCode`, see {@link symbolCodeCoverage}), or the face has
+ *  the published symbol encoding SYMBOL_CHARSET playback already converts it
+ *  with (metafile-symbol-encoding.ts), which stands for the recording host's
+ *  font when this host lacks it or carries a Unicode-encoded build of it. */
+export function defaultCharsetIsSymbol(
+  face: string,
+  codes: Iterable<number>,
+  faceDrawsCode: (code: number) => boolean,
+): boolean {
+  if (hasMetafileSymbolEncoding(face)) return true;
+  let any = false;
+  for (const code of codes) {
+    if (!faceDrawsCode(code)) return false;
+    any = true;
+  }
+  return any;
+}
+
 /** Decode a byte string under a CharacterSet, or report why it is undefined.
  *  `faceDrawsCode` tells whether the authored face on this host draws a
- *  symbol code (only consulted for symbol faces; see
+ *  symbol code (consulted for SYMBOL_CHARSET and DEFAULT_CHARSET faces; see
  *  {@link symbolCodeCoverage}). Font demand (`metafile-paint-texts.ts`)
  *  decodes text records with it too. */
 export function decodeWmfTextBytes(
@@ -220,6 +257,20 @@ export function decodeWmfTextBytes(
   faceDrawsCode: (code: number) => boolean,
 ): Decoded {
   const units: TextUnit[] = [];
+  if (charset === DEFAULT_CHARSET) {
+    // A symbol-encoded face plays as SYMBOL_CHARSET (defaultCharsetIsSymbol).
+    // Any other face realizes in the playback system's ANSI code page, which
+    // a metafile does not record: the text draws in code page 1252 (the
+    // ANSI_CHARSET decoding below). ASCII is the same in every Windows ANSI
+    // code page, so only non-ASCII bytes are reported, never dropped.
+    if (defaultCharsetIsSymbol(face, bytes, faceDrawsCode)) charset = SYMBOL_CHARSET;
+    else {
+      const decoded = decodeWmfTextBytes(bytes, ANSI_CHARSET, face, faceDrawsCode);
+      return 'units' in decoded && bytes.some((byte) => byte >= 0x80)
+        ? { units: decoded.units, incomplete: 'default character set code page' }
+        : decoded;
+    }
+  }
   if (charset === SYMBOL_CHARSET) {
     // Symbol fonts are addressed through the F000 private range of their
     // symbol cmap. The record takes one disposition and paints in one face,

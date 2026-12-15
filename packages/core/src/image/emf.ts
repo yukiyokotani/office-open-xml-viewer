@@ -72,7 +72,7 @@ import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pi
 // true EMF here.
 
 import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
-import { symbolCodeCoverage } from './wmf-text.js';
+import { defaultCharsetIsSymbol, symbolCodeCoverage } from './wmf-text.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { decodeDib, blitDibToCtx, type DecodedDib } from './dib.js';
 import { colorRefToCss, isEmf } from './wmf.js';
@@ -1919,7 +1919,16 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // What each authored character (code point) draws as: itself, or its
   // conversion below (which may add a variation selector).
   let pieces = Array.from(str);
-  if (font?.charset === 2 && /[\uf000-\uf0ff]/.test(str)) {
+  // DEFAULT_CHARSET (1) realizes in the face's own character set: a
+  // symbol-encoded face plays its F000 codes as SYMBOL_CHARSET does
+  // (wmf-text.ts defaultCharsetIsSymbol, shared with the WMF player).
+  const symbolStyleWeight = `${font?.italic ? 'italic ' : ''}${font && font.weight >= 700 ? 'bold ' : ''}`;
+  let symbolDrawn: ((code: number) => boolean) | undefined;
+  const drawnBySymbolFace = (code: number) =>
+    (symbolDrawn ??= symbolCodeCoverage(s.ctx, font!.face, symbolStyleWeight, s.fontFamilies))(code);
+  const privateCodes = () => Array.from(str.matchAll(/[\uf000-\uf0ff]/g), (match) => match[0].charCodeAt(0) - 0xf000);
+  if (font && /[\uf000-\uf0ff]/.test(str)
+    && (font.charset === 2 || (font.charset === 1 && defaultCharsetIsSymbol(font.face, privateCodes(), drawnBySymbolFace)))) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
     // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
     // entries are symbol codes, never ordinary Unicode text under an ANSI
@@ -1939,8 +1948,7 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       // cannot place each symbol at its advance. The report stands unless
       // the fit below honours the record's extent.
       symbolAdvances = nChars > 1 && offDx !== 0;
-      const styleWeight = `${font.italic ? 'italic ' : ''}${font.weight >= 700 ? 'bold ' : ''}`;
-      const drawn = symbolCodeCoverage(s.ctx, font.face, styleWeight, s.fontFamilies);
+      const drawn = drawnBySymbolFace;
       const symbolCode = (char: string): number | null => {
         const code = char.charCodeAt(0) - 0xf000;
         return code >= 0 && code <= 0xff ? code : null;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { playWmf } from './wmf.js';
-import { cursiveCells, decodeWmfTextBytes } from './wmf-text.js';
+import { cursiveCells, decodeWmfTextBytes, defaultCharsetIsSymbol } from './wmf-text.js';
 import { decodeRasterOrMetafile, getIncompleteMetafileReport } from './raster-or-metafile.js';
 
 // Synthetic MS-WMF byte fixtures for META_TEXTOUT / META_EXTTEXTOUT and the
@@ -557,7 +557,6 @@ describe('WMF text: CharacterSet decoding', () => {
   });
 
   it.each([
-    [1, [0x41], 'undefined character set'], // DEFAULT_CHARSET is not in the MS-WMF table
     [77, [0x41], 'undefined character set'], // nor is MAC_CHARSET
     [130, [0xd4, 0x41], 'byte undefined in code page'],
     [161, [0xd2], 'byte undefined in code page'],
@@ -644,6 +643,51 @@ describe('WMF text: SYMBOL_CHARSET', () => {
   it('draws a table face the host has through its own symbol cmap', () => {
     const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62])), ['Symbol']);
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf061\uf062', '400 20px "Symbol", sans-serif']]);
+  });
+});
+
+describe('WMF text: DEFAULT_CHARSET', () => {
+  // The two records of issue #2622: the same face and bytes ("=+a"), only
+  // lfCharSet differs. DEFAULT_CHARSET realizes in the face's own charset.
+  it.each([1, 2])('plays a published symbol face under CharSet %i as symbol codes', (charset) => {
+    const run = play(picture(font({ charset, face: 'Symbol', pitchAndFamily: 0x12 }), extText(0, 50, [0x3d, 0x2b, 0x61])));
+    expect(run.painted()).toEqual(['=+α']);
+    expect(run.texts()[0].font).toBe('400 20px serif');
+    expect(run.unsupported).toEqual([]);
+  });
+
+  it('keeps a symbol face the host draws in its own symbol cmap, whatever its name', () => {
+    const run = play(picture(font({ charset: 1, face: 'Private Symbols' }), extText(0, 50, [0x3d, 0x2b, 0x61])), ['Private Symbols']);
+    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf03d\uf02b\uf061', '400 20px "Private Symbols", sans-serif']]);
+    expect(run.unsupported).toEqual([]);
+  });
+
+  it('takes the symbol disposition of SYMBOL_CHARSET for a published face with an unmapped code', () => {
+    const run = play(picture(font({ charset: 1, face: 'MT Extra' }), extText(0, 50, [0x4b, 0x50])));
+    expect(run.texts().map((op) => op.args[0])).toEqual(['\uf04b\uf050']);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
+  });
+
+  it('draws a face that is not symbol-encoded as ANSI text, and reports only non-ASCII bytes', () => {
+    const ascii1 = play(picture(font({ charset: 1 }), extText(0, 50, [0x3d, 0x2b, 0x61])));
+    expect(ascii1.painted()).toEqual(['=+a']);
+    expect(ascii1.unsupported).toEqual([]);
+    const high = play(picture(font({ charset: 1 }), extText(0, 50, [0x80, 0xe9])));
+    expect(high.painted()).toEqual(['€é']);
+    expect(high.unsupported).toEqual(['META_EXTTEXTOUT (default character set code page)']);
+  });
+
+  it('asks the host face about each code at most once and stops at the first it does not draw', () => {
+    const asked: number[] = [];
+    const decoded = decodeWmfTextBytes(new Uint8Array([0x41, 0x42, 0x41]), 1, 'Test Face', (code) => { asked.push(code); return false; });
+    expect(asked).toEqual([0x41]);
+    expect('units' in decoded && decoded.units.map((unit) => unit.text).join('')).toBe('ABA');
+  });
+
+  it('never resolves an empty record to the symbol encoding by host coverage alone', () => {
+    expect(defaultCharsetIsSymbol('Test Face', [], () => true)).toBe(false);
+    expect(defaultCharsetIsSymbol('Test Face', [0x41], () => true)).toBe(true);
+    expect(defaultCharsetIsSymbol('Wingdings', [0x41], () => false)).toBe(true);
   });
 });
 

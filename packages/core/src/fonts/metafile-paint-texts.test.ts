@@ -42,6 +42,19 @@ describe('metafile text demand covers what the players measure and paint', () =>
     expect(demanded.has(0xf04a)).toBe(true);
   });
 
+  it('WMF DEFAULT_CHARSET text: the symbol and the ANSI outcome (#2622)', () => {
+    const wmf = wmfFixture([
+      r.setWindowExt(1000, 1000),
+      r.createFont('Symbol', { charset: 1 }), // 0: published symbol encoding
+      r.createFont('Arial', { charset: 1 }), // 1: the host decides
+      r.selectObject(0), r.extTextOut(bytes(0x3d, 0x2b, 0x61)),
+      r.selectObject(1), r.textOut(bytes(0x41, 0xe9)),
+    ]);
+    expect(missing(wmf)).toEqual([]);
+    const demanded = scalarsOf(wmf) as Set<number>;
+    for (const ch of '=+αAé\uf041\uf0e9') expect(demanded.has(ch.codePointAt(0)!), ch).toBe(true);
+  });
+
   it('follows the selected font through the object table and saved DC levels', () => {
     const wmf = wmfFixture([
       r.setWindowExt(1000, 1000),
