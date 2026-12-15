@@ -211,6 +211,7 @@ pub(crate) struct InheritedShapeGeometry {
     pub(crate) geometry: String,
     pub(crate) cust_geom: Option<Vec<Vec<PathCmd>>>,
     pub(crate) cust_geom_paint: Option<Vec<PathPaint>>,
+    pub(crate) cust_geom_text_rect: Option<[f64; 4]>,
     pub(crate) adjustments: [Option<f64>; 8],
 }
 
@@ -226,11 +227,12 @@ impl InheritedShapeGeometry {
         let cust_geom_node = child(sp_pr, "custGeom");
         let prst_geom_node = child(sp_pr, "prstGeom");
         if let Some(cust_geom_node) = cust_geom_node {
-            let (paths, paint) = parse_cust_geom_with_paint(cust_geom_node, shape_w, shape_h);
+            let parsed = parse_cust_geom_with_paint(cust_geom_node, shape_w, shape_h);
             return Some(Self {
                 geometry: "custGeom".to_owned(),
-                cust_geom: Some(paths),
-                cust_geom_paint: paint,
+                cust_geom: Some(parsed.paths),
+                cust_geom_paint: parsed.paint,
+                cust_geom_text_rect: parsed.text_rect,
                 adjustments: [None; 8],
             });
         }
@@ -248,6 +250,7 @@ impl InheritedShapeGeometry {
             geometry,
             cust_geom: None,
             cust_geom_paint: None,
+            cust_geom_text_rect: None,
             adjustments: std::array::from_fn(|index| preset_adjustment(&gd_nodes, index)),
         })
     }

@@ -3903,8 +3903,10 @@ function renderWarpedText(
 }
 
 /**
- * Preset-geometry text rectangle (ECMA-376 §20.1.9.21 `<a:rect>` /
- * presetTextRectangle), as an absolute sub-rect of the shape bbox. PowerPoint
+ * Geometry text rectangle (ECMA-376 §20.1.9.22 `<a:rect>`; the presets'
+ * presetTextRectangle, §20.1.9.21), as an absolute sub-rect of the shape bbox.
+ * A custom geometry carries its own rect, resolved by the parser against the
+ * shape's guides into frame fractions (`custGeomTextRect`). PowerPoint
  * lays text out inside this rect (then applies the `lIns/tIns/rIns/bIns`
  * insets), NOT in the full bounding box. For arrows the text rect is the shaft
  * (left of the arrowhead), so centered text sits in the body — without this a
@@ -3917,9 +3919,15 @@ function presetTextRect(
   geom: string,
   x: number, y: number, w: number, h: number,
   adj1?: number | null, adj2?: number | null,
+  custTextRect?: readonly [number, number, number, number],
 ): { tx: number; ty: number; tw: number; th: number } | null {
   const ss = Math.min(w, h);
   switch (geom) {
+    case 'custgeom': {
+      if (!custTextRect) return null;
+      const [l, t, r, b] = custTextRect;
+      return { tx: x + w * l, ty: y + h * t, tw: w * (r - l), th: h * (b - t) };
+    }
     case 'rightarrow':
     case 'leftarrow': {
       const a1 = Math.min(Math.max(adj1 ?? 50000, 0), 100000); // shaft height fraction
@@ -4971,7 +4979,7 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
     } else {
       // Preset text rectangle (ECMA-376 §20.1.9.21): e.g. an arrow's label sits
       // in the shaft, not the full bbox. Insets (lIns/…) apply within this rect.
-      const tr = presetTextRect(geom, x, y, w, h, el.adj, el.adj2);
+      const tr = presetTextRect(geom, x, y, w, h, el.adj, el.adj2, el.custGeomTextRect);
       if (tr) { tx = tr.tx; ty = tr.ty; tw = tr.tw; th = tr.th; }
     }
     // Carry the same readable rotation into the selectable text overlay.

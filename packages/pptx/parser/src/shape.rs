@@ -886,11 +886,13 @@ pub(crate) fn parse_shape(
             geometry: "rect".to_owned(),
             cust_geom: None,
             cust_geom_paint: None,
+            cust_geom_text_rect: None,
             adjustments: [None; 8],
         });
     let geometry = shape_geometry.geometry;
     let cust_geom = shape_geometry.cust_geom;
     let cust_geom_paint = shape_geometry.cust_geom_paint;
+    let cust_geom_text_rect = shape_geometry.cust_geom_text_rect;
     let [adj, adj2, adj3, adj4, adj5, adj6, adj7, adj8] = shape_geometry.adjustments;
 
     // cy=0 means "auto-height" for body-text shapes, but connector-type
@@ -1253,6 +1255,7 @@ pub(crate) fn parse_shape(
         default_text_color,
         cust_geom,
         cust_geom_paint,
+        cust_geom_text_rect,
         adj,
         adj2,
         adj3,
@@ -4109,6 +4112,7 @@ pub(crate) fn parse_connector(
         default_text_color: None,
         cust_geom: None,
         cust_geom_paint: None,
+        cust_geom_text_rect: None,
         adj,
         adj2,
         adj3,
@@ -5201,12 +5205,16 @@ mod picture_property_resolution_tests {
                     "adj": shape.adj,
                     "adj2": shape.adj2,
                     "custGeom": shape.cust_geom,
+                    "custGeomTextRect": shape.cust_geom_text_rect,
                     "textRect": shape.text_rect,
                     "box": [shape.x, shape.y, shape.width, shape.height],
                     "textBody": shape.text_body,
                 })
             };
             assert_eq!(frame(&text), frame(&ordinary));
+            if geometry == cust {
+                assert_eq!(text.cust_geom_text_rect, Some([0.5, 0.5, 1.0, 1.0]));
+            }
         }
     }
 

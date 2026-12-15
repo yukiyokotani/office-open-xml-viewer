@@ -676,16 +676,28 @@ pub(crate) fn parse_cust_geom(
     shape_w: f64,
     shape_h: f64,
 ) -> Vec<Vec<PathCmd>> {
-    parse_cust_geom_with_paint(cust_geom, shape_w, shape_h).0
+    parse_cust_geom_with_paint(cust_geom, shape_w, shape_h).paths
+}
+
+/// A custom geometry adapted to the PPTX wire model.
+pub(crate) struct ParsedCustGeom {
+    /// One normalized sub-path per `<a:path>`.
+    pub(crate) paths: Vec<Vec<PathCmd>>,
+    /// Per-path paint, only when some path departs from the defaults.
+    pub(crate) paint: Option<Vec<PathPaint>>,
+    /// `a:rect` as `[l, t, r, b]` frame fractions, when not the whole frame.
+    pub(crate) text_rect: Option<[f64; 4]>,
 }
 
 /// Like [`parse_cust_geom`], also returning the per-path paint flags
-/// (ECMA-376 20.1.9.15) when any path departs from `norm` fill and stroke.
+/// (ECMA-376 20.1.9.15) when any path departs from `norm` fill and stroke,
+/// and the shape's text rectangle (`a:rect`, §20.1.9.22) as fractions of the
+/// shape extent when it is not the whole frame.
 pub(crate) fn parse_cust_geom_with_paint(
     cust_geom: roxmltree::Node<'_, '_>,
     shape_w: f64,
     shape_h: f64,
-) -> (Vec<Vec<PathCmd>>, Option<Vec<PathPaint>>) {
+) -> ParsedCustGeom {
     use ooxml_common::custom_geometry::{parse_custom_geometry, PathCommand};
 
     let geometry = parse_custom_geometry(cust_geom, shape_w, shape_h);
@@ -754,7 +766,11 @@ pub(crate) fn parse_cust_geom_with_paint(
                 .collect()
         })
         .collect();
-    (paths, paint)
+    ParsedCustGeom {
+        paths,
+        paint,
+        text_rect: geometry.text_rect,
+    }
 }
 
 // ===========================

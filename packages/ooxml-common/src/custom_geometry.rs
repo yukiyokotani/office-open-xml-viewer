@@ -14,6 +14,14 @@ const ANGLE_TO_RAD: f64 = std::f64::consts::TAU / FULL_CIRCLE;
 #[derive(Debug, Clone, PartialEq)]
 pub struct CustomGeometry {
     pub paths: Vec<CustomPath>,
+    /// `a:rect` (ECMA-376 §20.1.9.22), the shape's text rectangle, as
+    /// `[left, top, right, bottom]` fractions of the shape extent. Its
+    /// coordinates are guide references or literals in the shape coordinate
+    /// space (the same guide environment as the paths). `None` when `a:rect`
+    /// is absent or covers the whole shape frame (`l="l" t="t" r="r" b="b"`,
+    /// which PowerPoint writes on almost every custom geometry), so the host
+    /// keeps its ordinary whole-frame text layout.
+    pub text_rect: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -255,9 +263,14 @@ pub fn parse_custom_geometry(
     shape_height: f64,
 ) -> CustomGeometry {
     let Some(path_list) = child(cust_geom, "pathLst") else {
-        return CustomGeometry { paths: Vec::new() };
+        return CustomGeometry {
+            paths: Vec::new(),
+            text_rect: None,
+        };
     };
     let env = guide_environment(cust_geom, shape_width, shape_height);
+    let text_rect = child(cust_geom, "rect")
+        .and_then(|rect| text_rectangle(rect, &env, shape_width, shape_height));
     let paths = path_list
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "path")
@@ -293,7 +306,30 @@ pub fn parse_custom_geometry(
             }
         })
         .collect();
-    CustomGeometry { paths }
+    CustomGeometry { paths, text_rect }
+}
+
+/// Resolve `a:rect` (§20.1.9.22) to fractions of the shape extent. All four
+/// attributes are required by `CT_GeomRect`, so an unresolvable one leaves
+/// the whole frame. A zero shape axis has no extent to divide; that axis
+/// keeps the whole frame (the edges coincide anyway).
+fn text_rectangle(
+    rect: roxmltree::Node<'_, '_>,
+    env: &HashMap<String, f64>,
+    shape_width: f64,
+    shape_height: f64,
+) -> Option<[f64; 4]> {
+    let edge = |name: &str, extent: f64, whole: f64| -> Option<f64> {
+        let value = geometry_attr(rect, name, env)?;
+        Some(if extent > 0.0 { value / extent } else { whole })
+    };
+    let rect = [
+        edge("l", shape_width, 0.0)?,
+        edge("t", shape_height, 0.0)?,
+        edge("r", shape_width, 1.0)?,
+        edge("b", shape_height, 1.0)?,
+    ];
+    (rect != [0.0, 0.0, 1.0, 1.0]).then_some(rect)
 }
 
 #[cfg(test)]
@@ -369,5 +405,30 @@ mod tests {
             geometry.paths[0].commands[1],
             PathCommand::LineTo { x: 300.0, y: 150.0 }
         );
+    }
+
+    #[test]
+    fn text_rect_resolves_guides_against_the_shape_extent() {
+        let geometry = |rect: &str| {
+            let xml = format!(
+                r#"<a:custGeom xmlns:a="urn:a">
+              <a:gdLst><a:gd name="x1" fmla="*/ w 3 4"/></a:gdLst>
+              {rect}
+              <a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo></a:path></a:pathLst>
+            </a:custGeom>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            parse_custom_geometry(doc.root_element(), 400.0, 200.0).text_rect
+        };
+        assert_eq!(
+            geometry(r#"<a:rect l="hc" t="vc" r="r" b="b"/>"#),
+            Some([0.5, 0.5, 1.0, 1.0])
+        );
+        assert_eq!(
+            geometry(r#"<a:rect l="x1" t="50" r="r" b="hd2"/>"#),
+            Some([0.75, 0.25, 1.0, 0.5])
+        );
+        assert_eq!(geometry(r#"<a:rect l="l" t="t" r="r" b="b"/>"#), None);
+        assert_eq!(geometry(""), None);
     }
 }

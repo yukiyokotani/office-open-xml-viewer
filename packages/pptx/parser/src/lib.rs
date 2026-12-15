@@ -13067,7 +13067,7 @@ mod tests {
         let parse = |paths: &str| {
             let xml = format!("<custGeom><pathLst>{paths}</pathLst></custGeom>");
             let doc = roxmltree::Document::parse(&xml).unwrap();
-            parse_cust_geom_with_paint(doc.root_element(), 100.0, 100.0).1
+            parse_cust_geom_with_paint(doc.root_element(), 100.0, 100.0).paint
         };
         let segment = r#"<moveTo><pt x="0" y="0"/></moveTo><lnTo><pt x="1" y="1"/></lnTo>"#;
         assert_eq!(
