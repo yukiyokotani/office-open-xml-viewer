@@ -171,3 +171,26 @@ it('drops a margin-anchored frame without an offset', () => {
   // An offset keeps it a frame.
   expect(own('<w:framePr w:vAnchor="margin" w:y="720"/>')).toMatchObject({ vAnchor: 'margin', y: 36 });
 });
+
+it('keeps the authored frame of a table cell paragraph', () => {
+  // A leading cell paragraph's framePr carries its row's frame (no tblpPr);
+  // no Word control measured cancellation inside a table, so the frame is
+  // kept as on main.
+  const model = loadDocument(
+    '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
+      + '<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'
+      + '<w:p><w:pPr><w:framePr w:vAnchor="margin" w:wrap="auto"/></w:pPr><w:r><w:t>Cell</w:t></w:r></w:p>'
+      + '</w:tc></w:tr></w:tbl><w:p/>',
+  );
+  const table = model.body[0];
+  if (table?.type !== 'table') throw new Error('Expected a table');
+  expect(table.rows[0]!.cells[0]!.content[0]).toMatchObject({ framePr: { vAnchor: 'margin', wrap: 'auto' } });
+  // The same frame on a body paragraph positions nothing (#2626 C9).
+  const body = loadDocument('<w:p><w:pPr><w:framePr w:vAnchor="margin" w:wrap="auto"/></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>').body[0];
+  expect(body).not.toHaveProperty('framePr.vAnchor');
+});
+
+it('keeps a margin-anchored frame with an offset whatever yAlign says', () => {
+  const frame = loadDocument('<w:p><w:pPr><w:framePr w:vAnchor="margin" w:y="720" w:yAlign="inline"/></w:pPr><w:r><w:t>Offset</w:t></w:r></w:p>').body[0];
+  expect(frame).toMatchObject({ framePr: { vAnchor: 'margin', y: 36, yAlign: 'inline' } });
+});

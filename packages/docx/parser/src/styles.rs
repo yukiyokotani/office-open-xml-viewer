@@ -445,12 +445,13 @@ impl ParaFmt {
     /// ([`FramePrFacts::restores_word_defaults`]). Frames that come only from
     /// the document default keep their own rules (#2344, #2459).
     ///
-    /// `numbering_frame` is set when the paragraph's numbering level authors
-    /// a framePr. Those attributes do not reach this cascade, so the frame is
-    /// never judged as restoring Word's defaults then.
-    pub fn resolved_frame_pr(&self, numbering_frame: bool) -> Option<crate::types::FramePr> {
+    /// `keep_authored` skips that judgement: the paragraph's numbering level
+    /// authors a framePr, whose attributes do not reach this cascade, or the
+    /// paragraph is not a main-body paragraph outside tables, the only
+    /// context Word controls measured (the parser decides).
+    pub fn resolved_frame_pr(&self, keep_authored: bool) -> Option<crate::types::FramePr> {
         let facts = self.frame_pr.as_deref()?;
-        if !numbering_frame && self.frame_above_defaults && facts.restores_word_defaults() {
+        if !keep_authored && self.frame_above_defaults && facts.restores_word_defaults() {
             return None;
         }
         Some(facts.resolve())
@@ -576,7 +577,8 @@ impl FramePrFacts {
     /// No control covers a page anchor, a non-text `hAnchor`, an `x`
     /// offset, distances or a drop cap next to these defaults; any of these
     /// keeps the frame. Under an explicit `vAnchor="text"`, §17.3.1.11
-    /// ignores `yAlign`, so only a zero `y` counts as inline there.
+    /// ignores `yAlign`, so only a zero `y` counts as inline there; under an
+    /// explicit margin anchor a nonzero `y` keeps the frame too.
     fn restores_word_defaults(&self) -> bool {
         let zero = |value: Option<f64>| value.unwrap_or(0.0) == 0.0;
         let auto_height = zero(self.h) || self.h_rule.as_deref() == Some("auto");
@@ -585,10 +587,14 @@ impl FramePrFacts {
             None => self.x.is_none(),
         };
         // §17.3.1.11 ignores yAlign under an explicit vAnchor="text", so the
-        // offset decides there; elsewhere yAlign supersedes y.
+        // offset decides there. Under an explicit margin anchor no control
+        // shows yAlign="inline" superseding an offset, so a nonzero y keeps
+        // the frame whatever yAlign says. Without a vAnchor, yAlign="inline"
+        // supersedes the inherited offset (#2618 Mac PDFs).
         let inline = match (self.v_anchor.as_deref(), self.y_align.as_deref()) {
             (Some("text"), _) | (_, None) => zero(self.y),
-            (_, Some(align)) => align == "inline",
+            (Some(_), Some(align)) => align == "inline" && zero(self.y),
+            (None, Some(align)) => align == "inline",
         };
         zero(self.w)
             && auto_height
@@ -3958,6 +3964,24 @@ mod tests {
         assert!(para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#)
             .resolved_frame_pr(true)
             .is_some());
+        // A margin anchor with an offset keeps the frame, whatever yAlign
+        // says; no control shows yAlign="inline" superseding it there.
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:y="720" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_none()
+        );
+        // Outside the measured context the authored frame is kept.
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:wrap="auto"/>"#)
+                .resolved_frame_pr(true)
+                .is_some()
+        );
         // Windows Word lays a margin anchor without an offset out as an
         // ordinary paragraph, in each form of control C9.
         for cancelled in [

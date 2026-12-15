@@ -2551,6 +2551,7 @@ fn finish_document_in_final_section(
                 &mut FieldState::default(),
                 &mut Vec::new(),
                 false,
+                false,
             );
             host.runs = Vec::new();
             // The moved anchor characters take the host paragraph's mark
@@ -6654,6 +6655,9 @@ impl BodyParseCursor {
                             ..
                         }
                     ),
+                    // Frame cancellation was measured on main-body
+                    // paragraphs only (#2618 / #2626 C5, C9).
+                    matches!(self.flow, StoryFlow::MainBody { .. }),
                 );
                 // Only breaks authored in this paragraph end lines, before
                 // REF synthesis copies a bookmarked break into a field result.
@@ -8367,6 +8371,7 @@ fn parse_paragraph(
         field,
         &mut ignored_diagnostics,
         true,
+        true,
     )
 }
 
@@ -8384,6 +8389,8 @@ fn parse_paragraph_with_diagnostics(
     diagnostics: &mut Vec<PendingParseDiagnostic>,
     // The main-body story only; see `parse_paragraph_cond_at_depth_with_diagnostics`.
     auto_fill_shading_surface: bool,
+    // See `parse_paragraph_cond_at_depth_with_diagnostics`.
+    frame_cancellation: bool,
 ) -> DocParagraph {
     parse_paragraph_cond_at_depth_with_diagnostics(
         node,
@@ -8399,6 +8406,7 @@ fn parse_paragraph_with_diagnostics(
         DepthGuard::root(),
         diagnostics,
         auto_fill_shading_surface,
+        frame_cancellation,
     )
 }
 
@@ -8433,6 +8441,7 @@ fn parse_paragraph_cond_at_depth(
         field,
         depth,
         &mut ignored_diagnostics,
+        false,
         false,
     )
 }
@@ -8783,6 +8792,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // table cell or text box):
     // the one context where `shading_over_auto_fill` is measured.
     auto_fill_shading_surface: bool,
+    // True only for a main-body paragraph outside tables and text boxes, the
+    // one context Word controls measured a frame that restores every default
+    // (#2618 / #2626 C5, C9). Elsewhere, e.g. a table cell paragraph carrying
+    // a row frame, the authored frame is kept as on main.
+    frame_cancellation: bool,
 ) -> DocParagraph {
     // Get style ID from pPr/pStyle. When absent, resolve_para falls back to the
     // paragraph style marked w:default="1" via StyleMap::default_para_style_id.
@@ -9168,7 +9182,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // ECMA-376 §17.3.1.11 — text-frame / drop-cap properties, resolved
         // through the style chain. Some ⇒ paragraph is part of a text frame.
         frame_pr: base_para
-            .resolved_frame_pr(numbering_level_frame)
+            .resolved_frame_pr(!frame_cancellation || numbering_level_frame)
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
     }
@@ -19643,6 +19657,9 @@ fn parse_table_cell(
                     &mut field,
                     depth,
                     diagnostics,
+                    false,
+                    // A cell paragraph may carry its row's frame; no Word
+                    // control measured cancellation there.
                     false,
                 ),
             ))),

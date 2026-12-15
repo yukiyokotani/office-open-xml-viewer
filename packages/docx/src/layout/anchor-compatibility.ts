@@ -1,5 +1,6 @@
 import { defineCompatibilityRule } from './compatibility.js';
 import type { ParagraphLayout, StoryLayout } from './types.js';
+import type { FramePr } from '../types.js';
 
 /** Evidence: Word for Mac PDF exports of synthetic controls (issue #1615):
  * margin-, page- and paragraph-relative pictures; square, full-width square
@@ -365,10 +366,10 @@ export function wordFrameAuthoredWidthPt(frame: Readonly<{ w?: number }>): numbe
  * an omitted w. Only paragraph-frame placement uses this; a table cell-owner
  * host keeps its exact authored width, and frame identity keeps the 0.
  */
-export function wordParagraphFrameGeometry<T extends Readonly<{ w?: number }>>(frame: T): T {
+export function wordParagraphFrameGeometry(frame: FramePr): Omit<FramePr, 'w'> & { readonly w?: number } {
   if (frame.w !== 0) return frame;
   const { w: _zero, ...automatic } = frame;
-  return automatic as T;
+  return automatic;
 }
 
 export function wordZeroRelativeSizeUsesExtent(fraction: number): boolean {
