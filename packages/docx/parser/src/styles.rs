@@ -752,11 +752,17 @@ pub struct StyleMap {
     /// `default_para_style_id` since the paragraph default and table default
     /// are independent.
     default_table_style_id: Option<String>,
-    /// word-page-break-line-occupancy: docDefaults run properties (rPrDefault,
-    /// or pPrDefault's mark rPr) carry a w:vanish, w:specVanish or
-    /// w:webHidden element, whatever its value. A style's value can override
-    /// it in the merge, so whether a mark is shown is not decided reliably
-    /// there; break lines are then off for the whole document.
+    /// word-page-break-line-occupancy: rPrDefault or pPrDefault hold a
+    /// w:vanish, w:specVanish or w:webHidden element at any depth (inside
+    /// mc:AlternateContent branches and elements unwrapped by ProcessContent
+    /// included), whatever its value, or any element of the Markup
+    /// Compatibility namespace (mc:AlternateContent and its branches). A
+    /// style's value can override a hiding property in the merge, and an
+    /// AlternateContent branch can supply one, so whether a mark is shown is
+    /// not decided reliably there; break lines are then off for the whole
+    /// document. Other properties of any namespace, such as the
+    /// w14:ligatures Word writes into docDefaults by default, are allowed:
+    /// they hide nothing.
     defaults_hide_marks: bool,
 }
 
@@ -887,19 +893,20 @@ impl StyleMap {
 
         // Parse docDefaults
         if let Some(dd) = child_w(root, "docDefaults") {
-            let hides = |rpr: Option<roxmltree::Node>| {
-                rpr.is_some_and(|rpr| {
-                    ["vanish", "specVanish", "webHidden"]
-                        .iter()
-                        .any(|name| child_w(rpr, name).is_some())
+            // Any hiding property at any depth in rPrDefault or pPrDefault,
+            // or any Markup Compatibility element there, read from the raw
+            // part (see `defaults_hide_marks`).
+            let hides = |default: Option<roxmltree::Node>| {
+                default.is_some_and(|default| {
+                    default.descendants().filter(|n| n.is_element()).any(|n| {
+                        n.tag_name().namespace()
+                            == Some("http://schemas.openxmlformats.org/markup-compatibility/2006")
+                            || matches!(n.tag_name().name(), "vanish" | "specVanish" | "webHidden")
+                    })
                 })
             };
-            defaults_hide_marks = hides(child_w(dd, "rPrDefault").and_then(|n| child_w(n, "rPr")))
-                || hides(
-                    child_w(dd, "pPrDefault")
-                        .and_then(|n| child_w(n, "pPr"))
-                        .and_then(|n| child_w(n, "rPr")),
-                );
+            defaults_hide_marks =
+                hides(child_w(dd, "rPrDefault")) || hides(child_w(dd, "pPrDefault"));
             if let Some(rpr_def) = child_w(dd, "rPrDefault").and_then(|n| child_w(n, "rPr")) {
                 defaults_run = parse_run_fmt(rpr_def);
             }

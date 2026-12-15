@@ -1125,9 +1125,12 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     const switched = (bidi: string) => `<w:p><w:pPr><w:sectPr><w:pgSz w:w="4000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>`
       + `<w:cols w:num="2" w:space="0"/>${bidi}</w:sectPr></w:pPr><w:r><w:t>A</w:t><w:br w:type="column"/></w:r></w:p>`
       + `${para('C')}${breakPara(hundred)}${para('TEXT')}`;
+    // A column break in a hidden run, which layout never sees.
+    const hidden = `<w:p><w:r><w:t>A</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="column"/></w:r></w:p>${lines('L', 9)}${BREAK}${para('TEXT')}`;
     const continuous = '<w:type w:val="continuous"/>';
     for (const options of [{ mode: 15 }, {}] as const) {
       same(early, options);
+      same(hidden, options);
       for (const bidi of ['', '<w:bidi/>']) same(switched(bidi), { ...options, section: continuous });
     }
   });
@@ -1151,12 +1154,20 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     // docDefaults hide every run; the default paragraph style shows them
     // again (vanish val=0), so marks look shown after the merge.
     const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="N"><w:name w:val="Normal"/><w:rPr><w:vanish w:val="0"/><w:specVanish w:val="0"/><w:webHidden w:val="0"/></w:rPr></w:style>';
-    for (const hiding of ['<w:vanish/>', '<w:specVanish/>', '<w:webHidden/>']) {
+    const alternate = '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+      + '<mc:Choice Requires="w"><w:vanish/></mc:Choice><mc:Fallback/></mc:AlternateContent>';
+    for (const hiding of ['<w:vanish/>', '<w:specVanish/>', '<w:webHidden/>', alternate]) {
       for (const k of [9, 10]) {
         const body = `${lines('L', k)}${BREAK}${para('TEXT')}`;
         for (const mode of [{ mode: 15 }, {}] as const) same(body, { ...mode, styles, defaultRunProperties: hiding });
       }
     }
+  });
+
+  it('applies the line where docDefaults hold a property of another namespace that hides nothing', () => {
+    const ligatures = '<w14:ligatures xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:val="standardContextual"/>';
+    expect(layout(`${lines('L', 10)}${BREAK}${para('TEXT')}`, { mode: 15, defaultRunProperties: ligatures }))
+      .toEqual([range('L', 10), '', 'TEXT']);
   });
 
   it('keeps the earlier path on a page holding an endnote reference', () => {

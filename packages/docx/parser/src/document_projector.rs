@@ -176,6 +176,12 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// for the semantic body pass (`with_break_line_classification`), not
     /// for preflight or the REF pass, which read no verdict.
     classify_break_lines: bool,
+    /// word-page-break-line-occupancy: the raw part holds a column break
+    /// (`br` with `type="column"`, hidden or not) or a multi-column section
+    /// (`cols` with `num` above 1, or any `col`), seen before any Markup
+    /// Compatibility processing or filtering. Break lines are then off for
+    /// the whole document (parser.rs).
+    columns_seen: bool,
     finished: bool,
 }
 
@@ -209,6 +215,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             discarded_provisional_choices: 0,
             break_line_successor: false,
             classify_break_lines: false,
+            columns_seen: false,
             finished: false,
         }
     }
@@ -726,6 +733,13 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         false
     }
 
+    /// word-page-break-line-occupancy: whether the raw part held a column
+    /// break or a multi-column section (`columns_seen`); complete once the
+    /// part has been read through.
+    pub(crate) fn columns_seen(&self) -> bool {
+        self.columns_seen
+    }
+
     pub(crate) fn plan(&self) -> Result<DocumentBodyPlan, String> {
         if !self.finished {
             return Err("document body projection plan is not complete".to_string());
@@ -1221,6 +1235,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         context: &NamespaceContext,
         empty: bool,
     ) {
+        if !self.columns_seen {
+            self.columns_seen = raw_column_element(start);
+        }
         if let Some(scan) = self.raw_scan() {
             scan.element(namespace, start, context, empty);
             return;
@@ -1651,6 +1668,31 @@ fn attribute_value<R>(
         return Ok(Some(value.into_owned()));
     }
     Ok(None)
+}
+
+/// word-page-break-line-occupancy: a raw `br` whose `type` is `column`, a
+/// `cols` whose `num` is above 1, or any `col`, by local names, whatever the
+/// namespace (blunt: no control has a column break or columns beside an
+/// applied break line).
+fn raw_column_element(start: &BytesStart<'_>) -> bool {
+    let attribute = |name: &[u8]| {
+        start
+            .attributes()
+            .flatten()
+            .find(|attribute| attribute.key.local_name().as_ref() == name)
+            .map(|attribute| attribute.value.into_owned())
+    };
+    match start.local_name().as_ref() {
+        b"br" => attribute(b"type").is_some_and(|value| value == b"column"),
+        b"cols" => attribute(b"num").is_some_and(|value| {
+            std::str::from_utf8(&value)
+                .ok()
+                .and_then(|value| value.trim().parse::<i64>().ok())
+                .is_none_or(|num| num > 1)
+        }),
+        b"col" => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

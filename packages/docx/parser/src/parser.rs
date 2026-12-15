@@ -1589,6 +1589,9 @@ struct DocumentBodyPreflight {
     ref_budget_exceeded: bool,
     /// Projected §17.2.1 `w:background` element, when authored.
     background_xml: Option<Vec<u8>>,
+    /// word-page-break-line-occupancy: the raw body part held a column break
+    /// or a multi-column section (DocumentBodyProjector::columns_seen).
+    columns_seen: bool,
 }
 
 /// First pass over `word/document.xml`. Only cross-block facts survive this
@@ -1668,6 +1671,7 @@ fn preflight_document_body(
 
     let plan = projector.plan()?;
     let background_xml = projector.background_xml().map(<[u8]>::to_vec);
+    let columns_seen = projector.columns_seen();
     if sequence_facts.len() != plan.cover_break_after.len() {
         return Err("document body projection produced inconsistent block facts".to_string());
     }
@@ -1725,6 +1729,7 @@ fn preflight_document_body(
         ref_leading_breaks,
         ref_budget_exceeded,
         background_xml,
+        columns_seen,
     })
 }
 
@@ -2125,6 +2130,7 @@ impl DocxBodyCursor {
             .and_then(|settings| settings.split_pg_break_and_para_mark)
             == Some(true);
         let lone_break_split_mark = lone_break_split_mark(environment.document_settings.as_ref());
+        let break_lines_off = preflight.columns_seen || environment.style_map.defaults_hide_marks();
         Ok(Self {
             environment: Some(environment),
             plan: preflight.plan,
@@ -2143,6 +2149,7 @@ impl DocxBodyCursor {
                 },
                 ref_leading_breaks: preflight.ref_leading_breaks,
                 section_character_deltas: preflight.section_character_deltas,
+                break_lines_off,
                 ..BodyParseCursor::default()
             },
             diagnostics: {
@@ -6666,6 +6673,12 @@ struct BodyParseCursor {
     /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
     /// break line and no successor fact is given.
     break_line_source: BreakLineSource,
+    /// word-page-break-line-occupancy: no break line and no successor fact
+    /// in the whole document: the raw body holds a column break or a
+    /// multi-column section, or docDefaults hold a hiding property at any
+    /// depth or a Markup Compatibility element
+    /// (StyleMap::defaults_hide_marks).
+    break_lines_off: bool,
 }
 
 impl BodyParseCursor {
@@ -6809,8 +6822,9 @@ impl BodyParseCursor {
                 // holding only measured source, and no field (§17.16) is open
                 // around it.
                 // Break lines are off for the whole document where docDefaults
-                // name any hiding property (StyleMap::defaults_hide_marks).
-                let break_lines_on = !style_map.defaults_hide_marks();
+                // hold a hiding property or Markup Compatibility, or the raw body
+                // holds columns (`break_lines_off`).
+                let break_lines_on = !self.break_lines_off;
                 result.measured_text = break_lines_on
                     && self.break_line_source == BreakLineSource::Successor
                     && !result.mark_vanish
