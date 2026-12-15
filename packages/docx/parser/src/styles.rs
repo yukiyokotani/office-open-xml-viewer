@@ -434,6 +434,44 @@ pub struct ParaFmt {
     neutral_frame_defaults: Option<Arc<FramePrFacts>>,
     /// The neutral default is the bare `w="0" h="0"` element (docx-083).
     neutral_frame_bare: bool,
+    /// A paragraph or table style or the direct pPr (not the document default)
+    /// authored a framePr in this cascade; see [`ParaFmt::resolved_frame_pr`].
+    frame_above_defaults: bool,
+}
+
+impl ParaFmt {
+    /// The effective text frame after the whole cascade, or `None` when the
+    /// paragraph is not framed.
+    ///
+    /// A framePr that a style or the paragraph itself authors drops the
+    /// frame when its effective raw attributes are exactly a form Word
+    /// controls measured as an ordinary paragraph
+    /// ([`FramePrFacts::matches_measured_cancellation`]). Frames that come
+    /// only from the document default keep their own rules (#2344, #2459).
+    ///
+    /// `keep_authored` skips that judgement: the paragraph is numbered from
+    /// any source (a numbering level's framePr does not reach this cascade),
+    /// or it is not a main-body paragraph outside tables, the only context
+    /// Word controls measured (the parser decides).
+    pub fn resolved_frame_pr(&self, keep_authored: bool) -> Option<crate::types::FramePr> {
+        let facts = self.frame_pr.as_deref()?;
+        if !keep_authored && self.frame_cancels() {
+            return None;
+        }
+        Some(facts.resolve())
+    }
+
+    /// Whether [`Self::resolved_frame_pr`] would drop the frame unless the
+    /// caller keeps it: a framePr authored above docDefaults whose effective
+    /// raw attributes are a measured cancelling form. The parser checks this
+    /// before any numbering test.
+    pub fn frame_cancels(&self) -> bool {
+        self.frame_above_defaults
+            && self
+                .frame_pr
+                .as_deref()
+                .is_some_and(FramePrFacts::matches_measured_cancellation)
+    }
 }
 
 /// The authored attributes of one `<w:framePr>` level, every one optional so
@@ -468,7 +506,85 @@ pub struct FramePrFacts {
     pub y: Option<f64>,
     pub x_align: Option<String>,
     pub y_align: Option<String>,
+    /// The authored `w:` attributes as literal codes ([`frame_literal`]),
+    /// one slot per attribute the measured cancelling forms name, layered by
+    /// slot like the typed facts. No trimming or typed parsing.
+    pub literals: [u8; FRAME_SLOTS],
+    /// A `w:` attribute outside those slots was authored in the cascade.
+    pub other_attribute: bool,
 }
+
+/// Slots of [`FramePrFacts::literals`], in the order of [`FRAME_SLOT_NAMES`].
+const FRAME_SLOTS: usize = 12;
+const FRAME_SLOT_NAMES: [&str; FRAME_SLOTS] = [
+    "w",
+    "h",
+    "hRule",
+    "wrap",
+    "hAnchor",
+    "vAnchor",
+    "xAlign",
+    "yAlign",
+    "y",
+    "hSpace",
+    "vSpace",
+    "anchorLock",
+];
+const W: usize = 0;
+// Literal codes: 0 absent; the exact spellings below; DIGITS another
+// unpadded digit run; OTHER anything else.
+const ZERO: u8 = 1;
+const ONE: u8 = 2;
+const DIGITS: u8 = 3;
+const AUTO: u8 = 4;
+const EXACT: u8 = 5;
+const TEXT: u8 = 6;
+const MARGIN: u8 = 7;
+const LEFT: u8 = 8;
+const INLINE: u8 = 9;
+const OTHER: u8 = 10;
+
+/// The literal code of a raw attribute value, compared as written.
+fn frame_literal(value: &str) -> u8 {
+    match value {
+        "0" => ZERO,
+        "1" => ONE,
+        "auto" => AUTO,
+        "exact" => EXACT,
+        "text" => TEXT,
+        "margin" => MARGIN,
+        "left" => LEFT,
+        "inline" => INLINE,
+        _ if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => DIGITS,
+        _ => OTHER,
+    }
+}
+
+/// The measured cancelling forms (#2618 / #2626), one code per slot (0 =
+/// the attribute is absent); anything else keeps its frame. Rows A and E
+/// are a style based on a framed style (inherited `w`, `h`,
+/// `wrap="notBeside"`, `hAnchor="text"`, `y`, `anchorLock="1"`) that writes
+/// its own framePr; the inherited `h` is document-specific and was measured
+/// with two values under `hRule="auto"`, so `DIGITS` there accepts any
+/// unpadded digit run. The other rows are a paragraph's own framePr.
+#[rustfmt::skip]
+const MEASURED_CANCEL_FORMS: [[u8; FRAME_SLOTS]; 6] = [
+    //  w     h       hRule  wrap  hAnchor vAnchor xAlign yAlign  y     hSpace vSpace anchorLock
+    // Row A: `w="0" hRule="auto" wrap="auto" yAlign="inline"` over the framed
+    // style: docx-119 A (Word for Windows 16.0, inherited y="0") and the
+    // #2618 Word for Mac 16.115.3 PDFs (inherited y="1").
+    [ZERO, DIGITS, AUTO,  AUTO, TEXT,   0,      0,     INLINE, ZERO, 0,     0,     ONE],
+    [ZERO, DIGITS, AUTO,  AUTO, TEXT,   0,      0,     INLINE, ONE,  0,     0,     ONE],
+    // Row E: the same without yAlign, inherited y="0" (docx-119 E, Word for
+    // Windows 16.0). With y="1" Word keeps the frame (#2618 Mac).
+    [ZERO, DIGITS, AUTO,  AUTO, TEXT,   0,      0,     0,      ZERO, 0,     0,     ONE],
+    // Control C5 = C9c (Word for Windows 16.0): the #2344 spelled-out element.
+    [ZERO, ZERO,   EXACT, 0,    0,      MARGIN, LEFT,  0,      ZERO, ZERO,  ZERO,  0],
+    // Control C9a (Word for Windows 16.0.20625).
+    [0,    0,      0,     AUTO, 0,      MARGIN, 0,     0,      0,    0,     0,     0],
+    // Control C9b (Word for Windows 16.0.20625).
+    [ZERO, ZERO,   0,     0,    0,      MARGIN, 0,     0,      ZERO, 0,     0,     0],
+];
 
 impl FramePrFacts {
     /// Layer `src` (a later style-hierarchy level) over `self`.
@@ -495,6 +611,24 @@ impl FramePrFacts {
             x_align,
             y_align
         );
+        for (own, &code) in self.literals.iter_mut().zip(&src.literals) {
+            if code != 0 {
+                *own = code;
+            }
+        }
+        self.other_attribute |= src.other_attribute;
+    }
+
+    /// Whether the effective attributes are exactly one row of
+    /// [`MEASURED_CANCEL_FORMS`]: no other attribute, and every slot spelled
+    /// as the row says (absent where the row has 0).
+    fn matches_measured_cancellation(&self) -> bool {
+        !self.other_attribute
+            && MEASURED_CANCEL_FORMS.iter().any(|form| {
+                form.iter().zip(&self.literals).all(|(&want, &have)| {
+                    want == have || (want == DIGITS && matches!(have, ZERO | ONE))
+                })
+            })
     }
 
     /// Word for Mac 16.115.2 paginated body text normally with the left-aligned,
@@ -549,8 +683,13 @@ impl FramePrFacts {
             h_space: self.h_space.unwrap_or(0.0),
             v_space: self.v_space.unwrap_or(0.0),
             // w/h/x/y are kept Option so the renderer can tell "auto" (absent)
-            // from an explicit 0; §17.3.1.11 assumes 0 when consumed.
+            // from an explicit 0; §17.3.1.11 assumes 0 when consumed. An
+            // authored w="0" stays on the wire for frame identity and table
+            // hosts; paragraph-frame sizing reads it as automatic width
+            // (WORD_FRAME_ZERO_WIDTH_AUTOMATIC, #2618) only when the effective
+            // raw w is literally "0", the spelling the controls measured.
             w: self.w,
+            w_automatic: self.w.is_some() && self.literals[W] == ZERO,
             h,
             x: self.x,
             y: self.y,
@@ -752,6 +891,9 @@ pub struct StyleMap {
     /// `default_para_style_id` since the paragraph default and table default
     /// are independent.
     default_table_style_id: Option<String>,
+    /// `pPrDefault` carries a framePr; frame cancellation is then off for
+    /// the whole document (no control measured it over a default frame).
+    doc_default_frame: bool,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -877,6 +1019,7 @@ impl StyleMap {
         let mut styles: HashMap<String, StyleDef> = HashMap::new();
         let mut defaults_para = ParaFmt::default();
         let mut defaults_run = RunFmt::default();
+        let mut doc_default_frame = false;
 
         // Parse docDefaults
         if let Some(dd) = child_w(root, "docDefaults") {
@@ -885,6 +1028,9 @@ impl StyleMap {
             }
             if let Some(ppr_def) = child_w(dd, "pPrDefault").and_then(|n| child_w(n, "pPr")) {
                 defaults_para = parse_para_fmt(ppr_def);
+                // A document-default frame keeps its own rules; see
+                // ParaFmt::resolved_frame_pr.
+                defaults_para.frame_above_defaults = false;
                 // docDefaults is the implicit fallback; ECMA-376 §17.6.5 +
                 // §17.3.1.33 imply that a paragraph whose line spacing is
                 // only satisfied by docDefault (not declared on pPr or a
@@ -893,6 +1039,7 @@ impl StyleMap {
                 // line rather than pitch × M.
                 defaults_para.line_spacing_explicit = None;
                 let default_frame = child_w(ppr_def, "framePr");
+                doc_default_frame = default_frame.is_some();
                 let bare = default_frame.is_some_and(is_bare_zero_size_frame);
                 if bare
                     || defaults_para
@@ -1049,6 +1196,7 @@ impl StyleMap {
             // neither -> document defaults alone.
             default_para_style_id: default_para_style_id.or(normal_named_default_para_style_id),
             default_table_style_id,
+            doc_default_frame,
         }
     }
 
@@ -1061,6 +1209,7 @@ impl StyleMap {
             defaults_run: RunFmt::default(),
             default_para_style_id: None,
             default_table_style_id: None,
+            doc_default_frame: false,
         }
     }
 
@@ -1339,6 +1488,12 @@ impl StyleMap {
             current = def.based_on.as_deref();
         }
         chain
+    }
+
+    /// Whether `pPrDefault` carries a framePr, which turns frame
+    /// cancellation off for the whole document (#2618).
+    pub fn doc_default_frame(&self) -> bool {
+        self.doc_default_frame
     }
 
     /// Lays a character style's run effects (`style`, resolved along its own
@@ -1668,6 +1823,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
         dst.neutral_frame_bare = src.neutral_frame_bare;
     }
     if let Some(src_frame) = &src.frame_pr {
+        dst.frame_above_defaults |= src.frame_above_defaults;
         dst.frame_pr
             .get_or_insert_with(|| {
                 Box::new(
@@ -2276,6 +2432,7 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // FramePrFacts::resolve applies the defaults after the style cascade.
     if let Some(fp) = child_w(ppr, "framePr") {
         let twips = |name: &str| attr_w(fp, name).map(|s| twips_to_pt(&s));
+        fmt.frame_above_defaults = true;
         fmt.frame_pr = Some(Box::new(FramePrFacts {
             anchor_lock: on_off_attr(fp, "anchorLock"),
             drop_cap: attr_w(fp, "dropCap"),
@@ -2292,7 +2449,22 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             y: twips("y"),
             x_align: attr_w(fp, "xAlign"),
             y_align: attr_w(fp, "yAlign"),
+            ..FramePrFacts::default()
         }));
+        if let Some(facts) = fmt.frame_pr.as_deref_mut() {
+            for attr in fp.attributes() {
+                if !ooxml_common::ns::is_w_ns(attr.namespace()) {
+                    continue;
+                }
+                match FRAME_SLOT_NAMES
+                    .iter()
+                    .position(|name| *name == attr.name())
+                {
+                    Some(slot) => facts.literals[slot] = frame_literal(attr.value()),
+                    None => facts.other_attribute = true,
+                }
+            }
+        }
     }
 
     fmt
@@ -3764,6 +3936,189 @@ mod tests {
             .unwrap()
             .resolve();
         assert_eq!((sized.h, sized.h_rule.as_str()), (Some(36.0), "atLeast"));
+    }
+
+    #[test]
+    fn frame_pr_matching_a_measured_form_cancels_an_inherited_frame() {
+        // Issue #2618: Title is a frame, Subtitle (based on Title) writes the
+        // four defaults. Word for Mac PDFs keep a frame for each variant that
+        // leaves one attribute out.
+        const TITLE: &str = r#"<w:framePr w:w="9356" w:h="2926" w:wrap="notBeside" w:hAnchor="text" w:y="1" w:anchorLock="1"/>"#;
+        let frame = |subtitle: &str| {
+            let mut cascade = ParaFmt::default();
+            apply_para(&mut cascade, &para_fmt_from(TITLE));
+            apply_para(&mut cascade, &para_fmt_from(subtitle));
+            cascade.resolved_frame_pr(false)
+        };
+        assert!(
+            frame(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
+                .is_none()
+        );
+        // The same cancellation written on the paragraph itself.
+        let mut direct = para_fmt_from(TITLE);
+        apply_para(
+            &mut direct,
+            &para_fmt_from(
+                r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
+            ),
+        );
+        assert!(direct.resolved_frame_pr(false).is_none());
+
+        let without_w = frame(r#"<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
+            .expect("the inherited width keeps the frame");
+        assert_eq!(without_w.w, Some(467.8));
+        for kept in [
+            r#"<w:framePr w:w="0" w:wrap="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#,
+            r#"<w:framePr w:w="0"/>"#,
+        ] {
+            let resolved = frame(kept).unwrap_or_else(|| panic!("{kept} keeps the frame"));
+            // The authored 0 stays for frame identity; layout sizes it
+            // automatically, as Word does.
+            assert_eq!(resolved.w, Some(0.0), "{kept}");
+        }
+        assert_eq!(
+            frame(r#"<w:framePr w:yAlign="inline"/>"#).unwrap().w,
+            Some(467.8)
+        );
+
+        // Untested positions, anchors, distances and drop caps keep the frame.
+        for kept in [
+            r#"w:x="0""#,
+            r#"w:x="720""#,
+            r#"w:xAlign="right""#,
+            r#"w:hAnchor="page""#,
+            r#"w:hAnchor="margin""#,
+            r#"w:vAnchor="page""#,
+            r#"w:hSpace="180""#,
+            r#"w:vSpace="180""#,
+            r#"w:dropCap="drop""#,
+            r#"w:lines="2""#,
+            // Raw presence decides: padded or unparseable values and
+            // attributes outside the measured shape keep the frame.
+            r#"w:lines=" 2 ""#,
+            r#"w:hSpace=" 180 ""#,
+            r#"w:y="x""#,
+            r#"w:unknown="1""#,
+        ] {
+            let xml = format!(
+                r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" {kept}/>"#
+            );
+            assert!(frame(&xml).is_some(), "{kept}");
+        }
+        // Windows Word: an inherited zero offset positions nothing
+        // (docx-119 E), nor does a margin anchor without an offset (C5).
+        let mut zero_y = ParaFmt::default();
+        apply_para(
+            &mut zero_y,
+            &para_fmt_from(&TITLE.replace(r#"w:y="1""#, r#"w:y="0""#)),
+        );
+        apply_para(
+            &mut zero_y,
+            &para_fmt_from(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#),
+        );
+        assert!(zero_y.resolved_frame_pr(false).is_none());
+        assert!(para_fmt_from(
+            r#"<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>"#
+        )
+        .resolved_frame_pr(false)
+        .is_none());
+        // The inherited height matches any unpadded digit run under
+        // hRule="auto"; every other value is compared literally, so padding,
+        // another spelling of zero, or an extra spelled-out default keeps
+        // the frame.
+        assert!(frame(
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:h="300"/>"#
+        )
+        .is_none());
+        for kept in [
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:h=" 300 "/>"#,
+            r#"<w:framePr w:w=" 0 " w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0pt" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0" w:hRule=" auto" w:wrap="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:xAlign="left"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:dropCap="none"/>"#,
+        ] {
+            assert!(frame(kept).is_some(), "{kept}");
+        }
+        // §17.3.1.11 ignores yAlign under an explicit vAnchor="text": the
+        // inherited 1-twip offset, or an own one, keeps the frame.
+        for kept in [
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:vAnchor="text"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:vAnchor="text" w:y="720"/>"#,
+        ] {
+            assert!(frame(kept).is_some(), "{kept}");
+        }
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="720" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        // Unmeasured forms keep the frame however default-like they read.
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="0" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        // A numbered paragraph is never judged cancelled (the parser decides).
+        assert!(para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#)
+            .resolved_frame_pr(true)
+            .is_some());
+        // A margin anchor with an offset keeps the frame, whatever yAlign
+        // says; no control shows yAlign="inline" superseding it there.
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:y="720" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        // A text-anchored frame without wrap is no measured form.
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="text" w:w="0" w:h="0" w:y="0"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        // Outside the measured context the authored frame is kept.
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:wrap="auto"/>"#)
+                .resolved_frame_pr(true)
+                .is_some()
+        );
+        // Windows Word lays a margin anchor without an offset out as an
+        // ordinary paragraph, in each form of control C9.
+        for cancelled in [
+            r#"<w:framePr w:vAnchor="margin" w:wrap="auto"/>"#,
+            r#"<w:framePr w:vAnchor="margin" w:w="0" w:h="0" w:y="0"/>"#,
+        ] {
+            assert!(
+                para_fmt_from(cancelled).resolved_frame_pr(false).is_none(),
+                "{cancelled}"
+            );
+        }
+
+        // Only a literal w="0" sizes automatically; an unparseable w keeps
+        // main's exact zero.
+        let literal = para_fmt_from(r#"<w:framePr w:w="0" w:wrap="around"/>"#)
+            .resolved_frame_pr(true)
+            .unwrap();
+        assert!(literal.w_automatic);
+        let bogus = para_fmt_from(r#"<w:framePr w:w="bogus" w:wrap="around"/>"#)
+            .resolved_frame_pr(true)
+            .unwrap();
+        assert_eq!((bogus.w, bogus.w_automatic), (Some(0.0), false));
+
+        // A document-default frame keeps its own rules (#2344, #2459): the
+        // cancellation applies only to frames a style or paragraph authors.
+        let mut defaults = para_fmt_from(r#"<w:framePr w:w="0"/>"#);
+        defaults.frame_above_defaults = false;
+        let mut paragraph = ParaFmt::default();
+        apply_para(&mut paragraph, &defaults);
+        assert!(paragraph.resolved_frame_pr(false).is_some());
     }
 
     // Extreme XML depth is rejected before retaining a DOM or entering the

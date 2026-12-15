@@ -2578,6 +2578,7 @@ fn finish_document_in_final_section(
                 &mut FieldState::default(),
                 &mut Vec::new(),
                 false,
+                false,
             );
             host.runs = Vec::new();
             // The moved anchor characters take the host paragraph's mark
@@ -6681,6 +6682,9 @@ impl BodyParseCursor {
                             ..
                         }
                     ),
+                    // Frame cancellation was measured on main-body
+                    // paragraphs only (#2618 / #2626 C5, C9).
+                    matches!(self.flow, StoryFlow::MainBody { .. }),
                 );
                 // Only breaks authored in this paragraph end lines, before
                 // REF synthesis copies a bookmarked break into a field result.
@@ -8394,6 +8398,7 @@ fn parse_paragraph(
         field,
         &mut ignored_diagnostics,
         true,
+        true,
     )
 }
 
@@ -8411,6 +8416,8 @@ fn parse_paragraph_with_diagnostics(
     diagnostics: &mut Vec<PendingParseDiagnostic>,
     // The main-body story only; see `parse_paragraph_cond_at_depth_with_diagnostics`.
     auto_fill_shading_surface: bool,
+    // See `parse_paragraph_cond_at_depth_with_diagnostics`.
+    frame_cancellation: bool,
 ) -> DocParagraph {
     parse_paragraph_cond_at_depth_with_diagnostics(
         node,
@@ -8426,6 +8433,7 @@ fn parse_paragraph_with_diagnostics(
         DepthGuard::root(),
         diagnostics,
         auto_fill_shading_surface,
+        frame_cancellation,
     )
 }
 
@@ -8460,6 +8468,7 @@ fn parse_paragraph_cond_at_depth(
         field,
         depth,
         &mut ignored_diagnostics,
+        false,
         false,
     )
 }
@@ -8840,6 +8849,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // table cell or text box):
     // the one context where `shading_over_auto_fill` is measured.
     auto_fill_shading_surface: bool,
+    // True only for a main-body paragraph outside tables and text boxes, the
+    // one context Word controls measured a frame that restores every default
+    // (#2618 / #2626 C5, C9). Elsewhere, e.g. a table cell paragraph carrying
+    // a row frame, the authored frame is kept as on main.
+    frame_cancellation: bool,
 ) -> DocParagraph {
     let field_open_at_start = !field.stack.is_empty();
     // Get style ID from pPr/pStyle. When absent, resolve_para falls back to the
@@ -8935,6 +8949,14 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let level = numbering
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
+
+    // Frame cancellation skips every numbered paragraph (a non-zero numId
+    // from any layer, or a resolved marker): a numbering level's framePr
+    // does not reach this cascade, so such a frame is kept as on main.
+    let numbered_paragraph = frame_cancellation
+        && !style_map.doc_default_frame()
+        && base_para.frame_cancels()
+        && (numbering.is_some() || base_para.num_id.is_some_and(|num_id| num_id != 0));
 
     // Indent precedence (ECMA-376 §17.7.2 style hierarchy + §§17.7.8.1,
     // 17.9.22) depends on where numPr originated. Style-origin numbering is
@@ -9227,9 +9249,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // ECMA-376 §17.3.1.11 — text-frame / drop-cap properties, resolved
         // through the style chain. Some ⇒ paragraph is part of a text frame.
         frame_pr: base_para
-            .frame_pr
-            .as_deref()
-            .map(|facts| Box::new(facts.resolve())),
+            .resolved_frame_pr(
+                !frame_cancellation || style_map.doc_default_frame() || numbered_paragraph,
+            )
+            .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
     }
 }
@@ -19703,6 +19726,9 @@ fn parse_table_cell(
                     &mut field,
                     depth,
                     diagnostics,
+                    false,
+                    // A cell paragraph may carry its row's frame; no Word
+                    // control measured cancellation there.
                     false,
                 ),
             ))),

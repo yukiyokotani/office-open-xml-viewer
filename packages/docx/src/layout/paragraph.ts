@@ -176,6 +176,7 @@ import {
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
+  wordFrameAuthoredWidthPt,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -8756,8 +8757,10 @@ export function acquireRetainedFrameGroup(
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const fp = group.framePr;
-  const finalWidthPt = fp.w != null
-    ? Math.max(0, fp.w)
+  // WORD_FRAME_ZERO_WIDTH_AUTOMATIC: an authored w="0" is automatic width.
+  const authoredWidthPt = wordFrameAuthoredWidthPt(fp);
+  const finalWidthPt = authoredWidthPt != null
+    ? Math.max(0, authoredWidthPt)
     : Math.max(0, ...group.members.map((paragraph, index) =>
         measureParagraphIntrinsicWidth(
           paragraph,

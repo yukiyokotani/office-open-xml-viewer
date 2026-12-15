@@ -16,7 +16,7 @@ import { isSwallowedHiddenParagraph } from './paragraph-visibility.js';
 import type { ParagraphLayoutSource } from './text.js';
 
 /** Parser-private effective CT_FramePr state required for grouping, not API. */
-type EffectiveFramePr = FramePr & Readonly<{ __anchorLock?: boolean }>;
+type EffectiveFramePr = FramePr & Readonly<{ __anchorLock?: boolean; __wAutomatic?: boolean }>;
 
 export interface BodyFrameGroup<Paragraph extends ParagraphLayoutSource = ParagraphLayoutSource> {
   readonly id: string;
@@ -71,7 +71,7 @@ export function effectiveFrameIdentity(framePr: FramePr): string {
     frame.hRule, frame.hSpace, frame.vSpace,
     frame.w ?? null, frame.h ?? null, frame.x ?? null, frame.y ?? null,
     frame.xAlign ?? null, frame.yAlign ?? null,
-    frame.__anchorLock === true,
+    frame.__anchorLock === true, frame.__wAutomatic === true,
   ]);
 }
 

@@ -1827,6 +1827,11 @@ pub struct FramePr {
     /// w — exact frame width (pt). 0/absent ⇒ auto (max content line width).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub w: Option<f64>,
+    /// The effective `w` is literally `"0"`, the spelling Word controls
+    /// measured as automatic width (#2618). Private wire fact for paragraph
+    /// frame sizing; another spelling that reads as 0 keeps an exact width.
+    #[serde(rename = "__wAutomatic", skip_serializing_if = "std::ops::Not::not")]
+    pub w_automatic: bool,
     /// h — frame height (pt). Meaning gated by h_rule. 0/absent ⇒ auto.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub h: Option<f64>,

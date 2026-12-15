@@ -1,3 +1,4 @@
+import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -5049,8 +5050,10 @@ function resolveFrameBox(
       state.marginBottom,
     ].join('|'),
     place: (contentWidthPt, contentHeightPt) => {
+      // WORD_FRAME_ZERO_WIDTH_AUTOMATIC: a paragraph frame's authored w="0"
+      // sizes it to its content (table hosts keep the exact width).
       const resolved = computeFrameBox(
-        group.framePr,
+        wordParagraphFrameGeometry(group.framePr),
         state,
         pointPlacement.yPt,
         contentWidthPt,
