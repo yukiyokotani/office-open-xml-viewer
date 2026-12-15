@@ -36,7 +36,7 @@
 
 import { decodePackedDib, blitDibToCtx } from './dib.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
-import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type WmfFont } from './wmf-text.js';
+import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type SymbolCoverageCache, type WmfFont } from './wmf-text.js';
 
 // WMF record function codes (the subset we act on; others are skipped by size).
 const META = {
@@ -314,6 +314,8 @@ interface PlayState {
   curPen: Pen | null;
   curBrush: Brush | null;
   curFont: Font | null;
+  /** Symbol-code coverage of this playback (wmf-text.ts playbackSymbolCoverage). */
+  symbolCoverage: SymbolCoverageCache;
   textColor: string;
   bkColor: string;
   textAlign: number;
@@ -783,6 +785,7 @@ export function playWmf(
     curBrush: null,
     curFont: null,
     ...(fontFamilies ? { fontFamilies } : {}),
+    symbolCoverage: new Map(),
     textColor: '#000000',
     // Win32 DC defaults: white background, OPAQUE mode (SetBkColor/SetBkMode).
     bkColor: '#ffffff',
@@ -1144,7 +1147,9 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         if (len % 2 !== 0) c.skip(1);
         const y = c.i16();
         const x = c.i16();
-        drawText(s, 'META_TEXTOUT', { x, y, bytes, options: 0, rect: null, dx: null });
+        // MS-WMF 2.3.3.20 StringLength is signed. A negative one is read
+        // unsigned, as it always was, but resolves no DEFAULT_CHARSET text.
+        drawText(s, 'META_TEXTOUT', { x, y, bytes, options: 0, rect: null, dx: null, ...(len > 0x7fff ? { negativeLength: true } : {}) });
         break;
       }
       case META.EXTTEXTOUT: {
