@@ -1,0 +1,99 @@
+import { readFile } from 'node:fs/promises';
+import { beforeAll, expect, it } from 'vitest';
+import { storeZip } from './conformance/generate.js';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { measureContext } from './test-support/tab-fitting.test-support.js';
+import { textRunsForPage } from './text-run-projection.js';
+import init, { DocxArchive } from './wasm/docx_parser.js';
+
+// Issue #2618: a style based on a framed style writes
+// `<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>`.
+// Word for Mac lays that paragraph out as an ordinary one; leaving out any one
+// of the four attributes keeps a frame, whose w="0" sizes it to its content.
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const P = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const TITLE_FRAME = '<w:framePr w:w="9356" w:h="2926" w:wrap="notBeside" w:hAnchor="text" w:y="1" w:anchorLock="1"/>';
+const CANCEL = '<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>';
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+function loadModel(subtitleFrame: string, direct = false) {
+  const styles = `<w:styles xmlns:w="${W}">`
+    + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr>${TITLE_FRAME}<w:spacing w:before="1920"/></w:pPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Title"/><w:pPr>${direct ? '' : subtitleFrame}<w:spacing w:before="240" w:after="0"/></w:pPr></w:style>`
+    + '</w:styles>';
+  const body = '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Framed title</w:t></w:r></w:p>'
+    + `<w:p><w:pPr><w:pStyle w:val="Subtitle"/>${direct ? subtitleFrame : ''}</w:pPr><w:r><w:t>Subtitle text that stays on one line</w:t></w:r></w:p>`
+    + '<w:p><w:r><w:t>Body text in the normal flow.</w:t></w:r></w:p>';
+  const parts = [
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>'],
+    ['_rels/.rels', `<Relationships xmlns="${P}"><Relationship Id="doc" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="${P}"><Relationship Id="styles" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
+    ['word/styles.xml', styles],
+    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1418" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`],
+  ] as const;
+  const encoder = new TextEncoder();
+  const archive = new DocxArchive(storeZip(new Map(parts.map(([name, value]) => [name, encoder.encode(value)]))));
+  try {
+    return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
+  } finally {
+    archive.free();
+  }
+}
+
+function subtitleFrame(frame: string, direct = false) {
+  const subtitle = loadModel(frame, direct).body[1];
+  if (subtitle?.type !== 'paragraph') throw new Error('Expected a paragraph');
+  return subtitle.framePr;
+}
+
+it('drops the inherited frame when a style or the paragraph restores every Word default', () => {
+  expect(subtitleFrame(CANCEL)).toBeUndefined();
+  expect(subtitleFrame(CANCEL, true)).toBeUndefined();
+});
+
+it('keeps a frame for each variant Word keeps, and sizes a zero width to its content', () => {
+  // Word for Mac 16.115.3 PDFs of the seven variants in #2618.
+  expect(subtitleFrame('<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>')?.w).toBeCloseTo(467.8);
+  for (const variant of [
+    '<w:framePr w:w="0" w:wrap="auto" w:yAlign="inline"/>',
+    '<w:framePr w:w="0" w:hRule="auto" w:yAlign="inline"/>',
+    '<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>',
+    '<w:framePr w:w="0"/>',
+  ]) {
+    const frame = subtitleFrame(variant);
+    expect(frame, variant).toBeDefined();
+    expect(frame?.w, variant).toBeUndefined();
+  }
+  expect(subtitleFrame('<w:framePr w:yAlign="inline"/>')?.w).toBeCloseTo(467.8);
+});
+
+it('lays the cancelled subtitle out at full width below the framed title', () => {
+  const model = loadModel(CANCEL);
+  const services = createLayoutServices(model, { measureContext: measureContext() });
+  const result = layoutDocument(model, services, { currentDateMs: 0 });
+  const runs = textRunsForPage(result, 0, { scale: 1 });
+  const line = (text: string) => runs.filter((run) => run.text.includes(text));
+  const title = line('Framed');
+  const subtitle = line('Subtitle');
+  // One line, not one character per line.
+  expect(new Set(subtitle.map((run) => run.y)).size).toBe(1);
+  expect(subtitle[0]!.y).toBeGreaterThan(title[0]!.y);
+  expect(line('Body')[0]!.y).toBeGreaterThan(subtitle[0]!.y);
+});
+
+it('keeps the text of a w="0" frame on one line', () => {
+  const model = loadModel('<w:framePr w:w="0"/>');
+  const services = createLayoutServices(model, { measureContext: measureContext() });
+  const result = layoutDocument(model, services, { currentDateMs: 0 });
+  const subtitle = textRunsForPage(result, 0, { scale: 1 }).filter((run) => run.text.includes('Subtitle'));
+  expect(subtitle.length).toBeGreaterThan(0);
+  expect(new Set(subtitle.map((run) => run.y)).size).toBe(1);
+});

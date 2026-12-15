@@ -429,8 +429,26 @@ pub struct ParaFmt {
     /// A neutral document default supplies attributes to higher framePr layers.
     /// Share it across resolutions until a paragraph actually declares a frame.
     neutral_frame_defaults: Option<Arc<FramePrFacts>>,
-    /// The neutral default is the bare `w="0" h="0"` element (docx-083).
-    neutral_frame_bare: bool,
+    /// A style, numbering level or direct pPr (not the document default)
+    /// authored a framePr in this cascade; see [`ParaFmt::resolved_frame_pr`].
+    frame_above_defaults: bool,
+}
+
+impl ParaFmt {
+    /// The effective text frame after the whole cascade, or `None` when the
+    /// paragraph is not framed.
+    ///
+    /// A framePr that a style, numbering level or the paragraph authors drops
+    /// the frame when every resolved frame property is Word's default
+    /// ([`FramePrFacts::restores_word_defaults`]). Frames that come only from
+    /// the document default keep their own rules (#2344, #2459).
+    pub fn resolved_frame_pr(&self) -> Option<crate::types::FramePr> {
+        let facts = self.frame_pr.as_deref()?;
+        if self.frame_above_defaults && facts.restores_word_defaults() {
+            return None;
+        }
+        Some(facts.resolve())
+    }
 }
 
 /// The authored attributes of one `<w:framePr>` level, every one optional so
@@ -518,6 +536,54 @@ impl FramePrFacts {
             && !self.anchor_lock.unwrap_or(false)
     }
 
+    /// Every resolved frame property holds Word's default, so the paragraph
+    /// is positioned nowhere and is not a frame (#2618).
+    ///
+    /// ECMA-376 §17.3.1.11 makes the presence of framePr the frame criterion
+    /// and is silent on cancelling an inherited frame. Word keeps each frame
+    /// attribute as an independent paragraph property; [MS-DOC] 2.6.2 lists
+    /// them as sprms with these defaults: sprmPDxaWidth 0 (automatic width),
+    /// sprmPWHeightAbs automatic height, sprmPDxaAbs left, sprmPDyaAbs inline,
+    /// sprmPWr auto, sprmPDxaFromText / sprmPDyaFromText 0 and no drop cap
+    /// (sprmPDcs). The `plusOne` position operands keep an explicit `x="0"` or
+    /// `y="0"` apart from left and inline.
+    ///
+    /// Word for Mac 16.115.3 PDFs of a style based on a framed style (issue
+    /// #2618) lay `<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"
+    /// w:yAlign="inline"/>` out as an ordinary paragraph although `h`,
+    /// `hAnchor="text"`, `y` and `anchorLock` are inherited: `hRule="auto"`
+    /// ignores `h`, `yAlign` supersedes `y`, `text` is Word's anchor default
+    /// ([MS-OI29500] 2.1.43 e, g), and the anchor lock positions nothing.
+    /// Leaving out any one of the four attributes leaves an inherited width,
+    /// height, wrap or position in place, and Word keeps the frame.
+    ///
+    /// The measurements do not cover a margin or page anchor, an `x` or
+    /// `xAlign`, distances or a drop cap together with the four defaults;
+    /// any of these keeps the frame, as before.
+    fn restores_word_defaults(&self) -> bool {
+        let zero = |value: Option<f64>| value.unwrap_or(0.0) == 0.0;
+        let auto_height = zero(self.h) || self.h_rule.as_deref() == Some("auto");
+        let left = match self.x_align.as_deref() {
+            Some(align) => align == "left",
+            None => self.x.is_none(),
+        };
+        let inline = match self.y_align.as_deref() {
+            Some(align) => align == "inline",
+            None => self.y.is_none(),
+        };
+        zero(self.w)
+            && auto_height
+            && left
+            && inline
+            && matches!(self.wrap.as_deref(), None | Some("auto"))
+            && matches!(self.h_anchor.as_deref(), None | Some("text"))
+            && matches!(self.v_anchor.as_deref(), None | Some("text"))
+            && zero(self.h_space)
+            && zero(self.v_space)
+            && matches!(self.drop_cap.as_deref(), None | Some("none"))
+            && self.lines.is_none()
+    }
+
     /// The effective frame after the cascade, with defaults applied.
     pub fn resolve(&self) -> crate::types::FramePr {
         // [MS-OI29500] 2.1.43 d: Word treats h="0" as automatic height.
@@ -545,9 +611,13 @@ impl FramePrFacts {
             // hSpace / vSpace default 0 (§17.3.1.11).
             h_space: self.h_space.unwrap_or(0.0),
             v_space: self.v_space.unwrap_or(0.0),
-            // w/h/x/y are kept Option so the renderer can tell "auto" (absent)
+            // ECMA-376 §17.3.1.11 makes a present w exact, but Word sizes a
+            // frame with w="0" to its content ([MS-DOC] 2.6.2 sprmPDxaWidth:
+            // 0 is automatic width; Word PDFs in #2618 keep the text of a
+            // w="0" frame on one line), so 0 resolves to automatic like h.
+            w: self.w.filter(|value| *value != 0.0),
+            // x/y are kept Option so the renderer can tell an absent position
             // from an explicit 0; §17.3.1.11 assumes 0 when consumed.
-            w: self.w,
             h,
             x: self.x,
             y: self.y,
@@ -882,6 +952,9 @@ impl StyleMap {
             }
             if let Some(ppr_def) = child_w(dd, "pPrDefault").and_then(|n| child_w(n, "pPr")) {
                 defaults_para = parse_para_fmt(ppr_def);
+                // A document-default frame keeps its own rules; see
+                // ParaFmt::resolved_frame_pr.
+                defaults_para.frame_above_defaults = false;
                 // docDefaults is the implicit fallback; ECMA-376 §17.6.5 +
                 // §17.3.1.33 imply that a paragraph whose line spacing is
                 // only satisfied by docDefault (not declared on pPr or a
@@ -901,7 +974,6 @@ impl StyleMap {
                             .and_then(|value| parse_measure_to_pt(&value, 20.0))
                             == Some(0.0)
                 {
-                    defaults_para.neutral_frame_bare = bare;
                     defaults_para.neutral_frame_defaults =
                         defaults_para.frame_pr.take().map(Arc::from);
                 }
@@ -1659,9 +1731,9 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     // width and alignment.
     if let Some(defaults) = &src.neutral_frame_defaults {
         dst.neutral_frame_defaults = Some(Arc::clone(defaults));
-        dst.neutral_frame_bare = src.neutral_frame_bare;
     }
     if let Some(src_frame) = &src.frame_pr {
+        dst.frame_above_defaults |= src.frame_above_defaults;
         dst.frame_pr
             .get_or_insert_with(|| {
                 Box::new(
@@ -1695,24 +1767,6 @@ fn is_bare_zero_size_frame(node: roxmltree::Node) -> bool {
     }
     names.sort_unstable();
     names == ["h", "w"]
-}
-
-/// Layer a paragraph's DIRECT pPr over its resolved style chain.
-///
-/// Word's PDFs of public corpus docx-083 size a frame that the paragraph
-/// itself declares without a width (B2, B3) to its content when the only
-/// inherited frame attributes are the bare `<w:framePr w:w="0" w:h="0"/>`
-/// document default, as for an omitted width (§17.3.1.11). The explicit
-/// #2344 default and frames that a style declares keep the inherited width.
-pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
-    let inherited_frame = dst.frame_pr.is_some();
-    apply_para(dst, src);
-    let direct_without_width = src.frame_pr.as_ref().is_some_and(|frame| frame.w.is_none());
-    if !inherited_frame && direct_without_width && dst.neutral_frame_bare {
-        if let Some(frame) = dst.frame_pr.as_mut() {
-            frame.w = None;
-        }
-    }
 }
 
 /// Layer the run format `src` OVER `dst`: every property `src` explicitly sets
@@ -2267,6 +2321,7 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // FramePrFacts::resolve applies the defaults after the style cascade.
     if let Some(fp) = child_w(ppr, "framePr") {
         let twips = |name: &str| attr_w(fp, name).map(|s| twips_to_pt(&s));
+        fmt.frame_above_defaults = true;
         fmt.frame_pr = Some(Box::new(FramePrFacts {
             anchor_lock: on_off_attr(fp, "anchorLock"),
             drop_cap: attr_w(fp, "dropCap"),
@@ -3755,6 +3810,82 @@ mod tests {
             .unwrap()
             .resolve();
         assert_eq!((sized.h, sized.h_rule.as_str()), (Some(36.0), "atLeast"));
+    }
+
+    #[test]
+    fn frame_pr_restoring_every_word_default_cancels_an_inherited_frame() {
+        // Issue #2618: Title is a frame, Subtitle (based on Title) writes the
+        // four defaults. Word for Mac PDFs keep a frame for each variant that
+        // leaves one attribute out.
+        const TITLE: &str = r#"<w:framePr w:w="9356" w:h="2926" w:wrap="notBeside" w:hAnchor="text" w:y="1" w:anchorLock="1"/>"#;
+        let frame = |subtitle: &str| {
+            let mut cascade = ParaFmt::default();
+            apply_para(&mut cascade, &para_fmt_from(TITLE));
+            apply_para(&mut cascade, &para_fmt_from(subtitle));
+            cascade.resolved_frame_pr()
+        };
+        assert!(
+            frame(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
+                .is_none()
+        );
+        // The same cancellation written on the paragraph itself.
+        let mut direct = para_fmt_from(TITLE);
+        apply_para(
+            &mut direct,
+            &para_fmt_from(
+                r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
+            ),
+        );
+        assert!(direct.resolved_frame_pr().is_none());
+
+        let without_w = frame(r#"<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
+            .expect("the inherited width keeps the frame");
+        assert_eq!(without_w.w, Some(467.8));
+        for kept in [
+            r#"<w:framePr w:w="0" w:wrap="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:yAlign="inline"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#,
+            r#"<w:framePr w:w="0"/>"#,
+        ] {
+            let resolved = frame(kept).unwrap_or_else(|| panic!("{kept} keeps the frame"));
+            // [MS-DOC] sprmPDxaWidth: 0 is automatic width, not 0 pt.
+            assert_eq!(resolved.w, None, "{kept}");
+        }
+        assert_eq!(
+            frame(r#"<w:framePr w:yAlign="inline"/>"#).unwrap().w,
+            Some(467.8)
+        );
+
+        // Untested positions, anchors, distances and drop caps keep the frame.
+        for kept in [
+            r#"w:x="0""#,
+            r#"w:x="720""#,
+            r#"w:xAlign="right""#,
+            r#"w:hAnchor="page""#,
+            r#"w:vAnchor="margin""#,
+            r#"w:hSpace="180""#,
+            r#"w:vSpace="180""#,
+            r#"w:dropCap="drop""#,
+            r#"w:lines="2""#,
+        ] {
+            let xml = format!(
+                r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" {kept}/>"#
+            );
+            assert!(frame(&xml).is_some(), "{kept}");
+        }
+        // Spelled-out defaults that position nothing still cancel.
+        assert!(frame(
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:xAlign="left" w:hAnchor="text" w:vAnchor="text" w:hSpace="0" w:vSpace="0" w:dropCap="none"/>"#
+        )
+        .is_none());
+
+        // A document-default frame keeps its own rules (#2344, #2459): the
+        // cancellation applies only to frames a style or paragraph authors.
+        let mut defaults = para_fmt_from(r#"<w:framePr w:w="0"/>"#);
+        defaults.frame_above_defaults = false;
+        let mut paragraph = ParaFmt::default();
+        apply_para(&mut paragraph, &defaults);
+        assert!(paragraph.resolved_frame_pr().is_some());
     }
 
     // Extreme XML depth is rejected before retaining a DOM or entering the
