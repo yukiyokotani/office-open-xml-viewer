@@ -19,7 +19,7 @@ import { indexChartPlotGroups } from '../plot-groups.js';
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
 
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, axisTickOutwardExtentPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
 import { forEachErrorBarEndpoint, drawSecondaryValueAxis } from '../shared/secondary-axis.js';
@@ -194,6 +194,9 @@ export function renderScatterChart(
       })
     : null;
   let secondaryYLabelWidth = 0;
+  let secondaryYLabelTextW = 0;
+  // Set only by the overflow fallback below; labels are then elided to it.
+  let secondaryYLabelMaxW: number | undefined;
   if (secondaryY && provisionalSecondaryY && !secondaryY.hidden && secondaryY.tickLabelPos !== 'none') {
     const previousFont = ctx.font;
     ctx.font = chartFontCss(
@@ -208,6 +211,7 @@ export function renderScatterChart(
         measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY), chart.regionalFormat)),
       );
     }
+    secondaryYLabelTextW = secondaryYLabelWidth;
     secondaryYLabelWidth += valueTickLabelGapPx(yAxLabelFontPx) + 4;
     ctx.font = previousFont;
   }
@@ -295,12 +299,22 @@ export function renderScatterChart(
     b: (chart.catAxisHidden ? h * 0.04 : catAxisLabelBandH(xAxLabelFontPx) + primaryXLabelBottomExtraH) + catTitleH + legBottomH,
     l: (chart.valAxisHidden ? w * 0.04 : w * 0.12) + valTitleW + legLeftW,
   };
-  const { plotRect: { px0, py0, pw, ph } } = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleBand,
-    legendReserve: leg,
-    pad,
-    honorPlotAreaManualLayout: true,
-  });
+  const frameParams = { titleBand, legendReserve: leg, pad, honorPlotAreaManualLayout: true };
+  let scatterFrame = computeChartFrame(chart, x, y, w, h, ptToPx, frameParams);
+  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
+  // secondary tick labels leave no plot. The band enters the right pad
+  // linearly, so without label text the plot would be
+  // `pw + secondaryYLabelTextW` wide.
+  if (scatterFrame.plotRect.pw <= 0 && secondaryYLabelTextW > 0) {
+    const [fittedW] = fitValueLabelWidths(
+      [secondaryYLabelTextW], scatterFrame.plotRect.pw + secondaryYLabelTextW,
+    );
+    secondaryYLabelMaxW = fittedW;
+    secondaryYLabelWidth -= secondaryYLabelTextW - fittedW;
+    pad.r -= secondaryYLabelTextW - fittedW;
+    scatterFrame = computeChartFrame(chart, x, y, w, h, ptToPx, frameParams);
+  }
+  const { px0, py0, pw, ph } = scatterFrame.plotRect;
   if (pw <= 0 || ph <= 0) return;
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
@@ -706,6 +720,7 @@ export function renderScatterChart(
       secondaryYLabelWidth,
       chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555',
       chart.date1904,
+      undefined, undefined, secondaryYLabelMaxW,
     );
   }
 

@@ -45,7 +45,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -271,7 +271,7 @@ export function renderAreaChart(
   );
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelBandW = 0;
+  let secLabelTextW = 0;
   if (sec && secScale && !sec.hidden) {
     const prevFont = ctx.font;
     ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
@@ -279,12 +279,16 @@ export function renderAreaChart(
     for (const value of secScale.majorLines) {
       wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)));
     }
-    secLabelBandW = wmax + 18;
+    secLabelTextW = wmax;
     ctx.font = prevFont;
   }
   const secTitleBandW = sec && sec.title
     ? secondaryAxisTitleBandW(sec, ptToPx)
     : 0;
+  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
+  let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
+  // Set only by the overflow fallback below; labels are then elided to it.
+  let secLabelMaxW: number | undefined;
 
   // Resolve the primary extent before frame placement so an authored
   // `layoutTarget="outer"` can be converted to the inner data rectangle using
@@ -437,13 +441,32 @@ export function renderAreaChart(
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
 
-  const areaFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+  let areaFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
     legendReserve: leg,
     pad,
     honorPlotAreaManualLayout: true,
     manualOuterInsets,
   });
+  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
+  // secondary tick labels leave no plot. The band enters the right pad and an
+  // outer-layout inset linearly, so without label text the plot would be
+  // `pw + secLabelTextW` wide.
+  if (areaFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
+    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], areaFrame.plotRect.pw + secLabelTextW);
+    const narrowedW = secLabelTextW - fittedSecLabelW;
+    secLabelMaxW = fittedSecLabelW;
+    secLabelBandW -= narrowedW;
+    pad.r -= narrowedW;
+    if (manualOuterInsets.r > 0) manualOuterInsets.r -= narrowedW;
+    areaFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+      titleBand,
+      legendReserve: leg,
+      pad,
+      honorPlotAreaManualLayout: true,
+      manualOuterInsets,
+    });
+  }
   const { px0, py0, pw } = areaFrame.plotRect;
   let { ph } = areaFrame.plotRect;
   if (pw <= 0 || ph <= 0) return;
@@ -1054,6 +1077,7 @@ export function renderAreaChart(
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
       secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      undefined, undefined, secLabelMaxW,
     );
   }
 
