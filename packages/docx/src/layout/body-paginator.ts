@@ -3858,6 +3858,33 @@ function* paginateBodyPassSteps(
     try {
       wholeRowEndsLastBodyPage = false;
       let keptHostFloatEndsPage = false;
+      // WORD_PAGE_BREAK_LINE_OCCUPANCY: the last page of a hidden table
+      // overflow charged more than one continuation page.
+      let severalPageOverflowEndPage = -1;
+      // WORD_PAGE_BREAK_LINE_OCCUPANCY (word-page-break-line-occupancy): whether the line a page break shares
+      // with its own paragraph mark does not fit the space left on a page (or
+      // column) that already has content, so the paragraph moves on and the
+      // break applies from there. A page without content holds the line
+      // whatever its height, as it holds any line. A page that a hidden table
+      // overflow reaches has no content until a block lands on it (#2505 r6
+      // B4-br: a break paragraph right after the table breaks there). On the
+      // last page of an overflow charged more than one continuation page the
+      // line is not checked: that count extrapolates
+      // word-over-page-cell-break-occupancy beyond its measured one page,
+      // and Word charges one page (mode 15) or none there (#2505 r6/r7), so a
+      // break moved on such a page would land a page after Word's. The line is
+      // measured by the line breaker as an empty paragraph of the mark, so
+      // its font, lineRule and document grid decide its height; vertical
+      // sections are unmeasured and keep the break where the flow reaches it.
+      const breakLineLeavesRegion = (line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'], source: SourceRef): boolean => {
+        if (!line || keptHostFloatEndsPage || !state.flow.pageHasContent
+          || state.flow.pageIndex === severalPageOverflowEndPage
+          || !session.measureLeadingColumnBreakLine
+          || activeRegion(state).writingMode !== 'horizontal-tb') return false;
+        const location = acquisitionLocation(state);
+        const extent = session.measureLeadingColumnBreakLine(line, source, location);
+        return !atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt);
+      };
       if (replayIncomingNotes) {
         replayIncomingNotes = false;
         placePendingFootnoteContinuations();
@@ -3895,6 +3922,9 @@ function* paginateBodyPassSteps(
     }
     if (entry.kind === 'authored-break') {
       previousParagraph = null;
+      if (entry.break === 'page' && breakLineLeavesRegion(entry.breakLine, entry.source)) {
+        yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+      }
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
@@ -3938,6 +3968,13 @@ function* paginateBodyPassSteps(
     }
     if (entry.kind === 'begin-section') {
       previousParagraph = null;
+      // WORD_PAGE_BREAK_LINE_OCCUPANCY: the break line of a paragraph whose
+      // page break this page-advancing start stands for (#2505 r12: the line
+      // moves on as before a page break, and the section starts on the page
+      // after the one that holds it).
+      if (entry.section.startType !== 'continuous' && breakLineLeavesRegion(entry.breakLine, entry.source)) {
+        yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+      }
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);
       const incomingWritingMode = sectionWritingMode(
         sectionContextForPage(entry.section, state.flow.pageIndex),
@@ -5370,6 +5407,7 @@ function* paginateBodyPassSteps(
           // reference and replay. Its source resumes after this accepted table,
           // or at the table's retained source cursor if it still continues.
           currentEntryResume = () => cursor ? tableResume() : { kind: 'entry', entryIndex: entryIndex + 1 };
+          let overflowPages = 0;
           while (hiddenOverflowPt > 0) {
             const pageExtentPt = freshPageExtent(state);
             if (!Number.isFinite(pageExtentPt) || pageExtentPt < 0) {
@@ -5389,7 +5427,9 @@ function* paginateBodyPassSteps(
               hasMoreHiddenPages,
             );
             hiddenOverflowPt -= pageExtentPt;
+            overflowPages += 1;
           }
+          if (overflowPages > 1) severalPageOverflowEndPage = state.flow.pageIndex;
           cursor = enteringFreshRegion(cursor);
           currentEntryResume = tableResume;
         } else if (cursor && cursor.ownerSegmentEntry !== 'same-region') {

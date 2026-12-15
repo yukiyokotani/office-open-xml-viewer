@@ -225,8 +225,19 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       sameSourceParagraphAsPrevious?: boolean;
       /** Measurement input for the inkless line preceding a leading column break. */
       leadingLine?: LayoutParagraphBlock;
+      /** word-page-break-line-occupancy: measurement input for the line a
+       * page break shares with its own paragraph mark. */
+      breakLine?: LayoutParagraphBlock;
     }>
-  | Readonly<{ kind: 'begin-section'; source: SourceRef; section: TSection }>
+  | Readonly<{
+      kind: 'begin-section';
+      source: SourceRef;
+      section: TSection;
+      /** word-page-break-line-occupancy: the break line of a paragraph
+       * holding only a page break whose mark ends the previous section, where
+       * this page-advancing start stands for the break. */
+      breakLine?: LayoutParagraphBlock;
+    }>
   | Readonly<{
       kind: 'consume-source';
       source: SourceRef;

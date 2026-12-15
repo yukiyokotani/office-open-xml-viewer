@@ -1303,6 +1303,13 @@ pub enum BodyElement {
         /// paragraph property (an empty page start satisfies it).
         #[serde(rename = "__pageBreakBefore", skip_serializing_if = "Option::is_none")]
         page_break_before: Option<bool>,
+        /// Parser-private (word-page-break-line-occupancy): the line a page
+        /// break shares with its own displayed paragraph mark, as an empty
+        /// paragraph that holds only that mark. Layout measures it with the
+        /// line breaker and gives it room before the break applies. Absent
+        /// where the mark does not follow the break on its line.
+        #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
+        break_line: Option<Box<DocParagraph>>,
     },
     /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
     /// content into the next newspaper column of the current section (or the
@@ -1393,6 +1400,12 @@ pub enum BodyElement {
         /// allocation size of every body element; Serde keeps the wire unchanged.
         #[serde(rename = "__sectionPlacement")]
         section_placement: Box<SectionPlacementWire>,
+        /// Parser-private (word-page-break-line-occupancy): the break line of
+        /// a paragraph holding only a page break whose mark ends this section
+        /// with a page-advancing start, where the section start stands for
+        /// the page break (see `PageBreak::break_line`).
+        #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
+        break_line: Option<Box<DocParagraph>>,
     },
 }
 

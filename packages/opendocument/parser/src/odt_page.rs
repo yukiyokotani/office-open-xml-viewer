@@ -1333,6 +1333,7 @@ impl<'a> Reader<'a> {
                     page_num_type: section.page_num_type.clone(),
                     text_direction: section.text_direction.clone(),
                     section_placement: Box::new(placement),
+                    break_line: None,
                 });
                 ordinal += 1;
             } else {

@@ -1447,6 +1447,35 @@ export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagra
   return leadingColumnBreakLines.get(element) ?? element.__leadingLine;
 }
 
+/** Parser-private wire of word-page-break-line-occupancy: the line a page
+ * break shares with its own paragraph mark (on the page break, or on the
+ * section start that stands for it). Normalization moves it into a side table
+ * so the public BodyElement carries no private field. */
+type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sectionBreak' }> & {
+  __breakLine?: DocParagraph;
+};
+const pageBreakLines = new WeakMap<BodyElement, DocParagraph>();
+
+function pageBreakLine(element: InternalBreakLineCarrier): DocParagraph | undefined {
+  return pageBreakLines.get(element) ?? element.__breakLine;
+}
+
+/** Move the private break line of `element` into the side table. */
+function takePageBreakLine<T extends InternalBreakLineCarrier>(element: T, consumeOwned: boolean): T {
+  const line = element.__breakLine;
+  if (!line) return element;
+  let next: T;
+  if (consumeOwned) {
+    delete element.__breakLine;
+    next = element;
+  } else {
+    const { __breakLine: _privateLine, ...rest } = element;
+    next = rest as T;
+  }
+  pageBreakLines.set(next, line);
+  return next;
+}
+
 function bodyLayoutSequenceInput(
   body: readonly BodyElement[],
   sectionAtMarker: (bodyIndex: number) => AcquiredBodySectionReference,
@@ -1511,12 +1540,16 @@ function bodyLayoutSequenceInput(
     }
     if (element.type === 'pageBreak' || element.type === 'columnBreak') {
       const line = element.type === 'columnBreak' ? leadingColumnBreakLine(element) : undefined;
+      const breakLine = element.type === 'pageBreak' ? pageBreakLine(element) : undefined;
       return Object.freeze({
         kind: 'authored-break' as const,
         source,
         break: element.type === 'pageBreak' ? 'page' as const : 'column' as const,
         ...(line
           ? { leadingLine: { ...paragraphAcquisitionInput(line, source), type: 'paragraph' as const } }
+          : {}),
+        ...(breakLine
+          ? { breakLine: { ...paragraphAcquisitionInput(breakLine, source), type: 'paragraph' as const } }
           : {}),
         ...(element.type === 'pageBreak' && element.origin !== undefined
           ? { origin: element.origin }
@@ -1530,10 +1563,14 @@ function bodyLayoutSequenceInput(
       });
     }
     if (element.type === 'sectionBreak') {
+      const breakLine = pageBreakLine(element);
       return Object.freeze({
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
+        ...(breakLine
+          ? { breakLine: { ...paragraphAcquisitionInput(breakLine, source), type: 'paragraph' as const } }
+          : {}),
       });
     }
     throw new Error(`Unsupported body layout source at ${entryBodyIndex}`);
@@ -2882,7 +2919,9 @@ function normalizeInternalDocumentModelWithOwnership(
       leadingColumnBreakLines.set(columnBreak, line);
       return columnBreak;
     }
+    if (element.type === 'pageBreak') return takePageBreakLine(element, consumeOwned);
     if (element.type !== 'sectionBreak') return element;
+    element = takePageBreakLine(element, consumeOwned);
     const elementIndex = path.at(-1) ?? 0;
     let sectionChanged = false;
     const normalizeParts = (
