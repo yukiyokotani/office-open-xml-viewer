@@ -1886,6 +1886,28 @@ mod tests {
         ] {
             assert_eq!(sources(&format!("{paragraph}{TEXT}")), [U, U], "{name}");
         }
+        // Whitespace-only character data between elements is XML formatting
+        // (pretty-printed source); any other character data outside w:t
+        // declines.
+        let pretty_break = "<w:p>\n  <w:pPr>\n    <w:jc w:val=\"left\"/>\n  </w:pPr>\n  <w:r>\n    <w:br w:type=\"page\"/>\n  </w:r>\n</w:p>";
+        let pretty_text = "<w:p>\n  <w:r>\n    <w:t>a</w:t>\n  </w:r>\n</w:p>";
+        assert_eq!(sources(&format!("{pretty_break}\n{pretty_text}")), [B, S]);
+        assert_eq!(
+            sources(&format!(
+                r#"<w:p><w:r>x<w:br w:type="page"/></w:r></w:p>{TEXT}"#
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"<w:p>x<w:r><w:br w:type="page"/></w:r></w:p>{TEXT}"#
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(r#"{BREAK}<w:p><w:r>x<w:t>a</w:t></w:r></w:p>"#)),
+            [B, U]
+        );
         // A character style on a paragraph mark is unmeasured, on either
         // paragraph; on a run it is measured.
         let mark_style = r#"<w:pPr><w:rPr><w:rStyle w:val="C"/></w:rPr></w:pPr>"#;

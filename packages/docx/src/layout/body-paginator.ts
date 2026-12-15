@@ -3953,18 +3953,21 @@ function* paginateBodyPassSteps(
           // column the flow entered at a column break (whose paragraph mark
           // opens it) is unmeasured, and a page-level check would misread an
           // empty column; so none is applied there.
-          || activeRegion(state).section.columns.length > 1) return false;
+          || activeRegion(state).section.columns.length > 1
+          // A region a continuous section opened below earlier content, with
+          // the break at its start: no control measured it, so the earlier
+          // path is kept, decided before any transition (pageBreakBefore
+          // included) is committed.
+          || (state.flow.pageHasContent
+            && atMostWithinLayoutPrecision(state.flow.cursorBlockPt, state.flow.regionStartBlockPt))) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
         // there (#2505 r12).
         if (startsPage) {
           const pageStart = applyAuthoredBreak(state.flow, 'pageBreakBefore');
           if (pageStart.events.length > 0) yield* commitTransition(pageStart, entryIndex);
         }
-        // Occupancy is that of the active region: one that a continuous
-        // section opened below earlier content holds the line at its start,
-        // as an empty page does (unmeasured; the earlier path).
-        if (!state.flow.pageHasContent
-          || atMostWithinLayoutPrecision(state.flow.cursorBlockPt, state.flow.regionStartBlockPt)) return true;
+        // A page without content holds the line whatever its height.
+        if (!state.flow.pageHasContent) return true;
         const location = acquisitionLocation(state);
         const extent = session.measureLeadingColumnBreakLine(line, source, location);
         if (!atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt)) {

@@ -6827,7 +6827,8 @@ impl BodyParseCursor {
                 // so a paragraph holding a page break and such hints only
                 // holds only the break for its line. Its elements stay those
                 // of the general path below; only the line is added.
-                let hinted_lone_break = lone_break.is_none() && {
+                // Searched only for a break paragraph of the raw scan.
+                let hinted_lone_break = break_source && lone_break.is_none() && {
                     let mut authored_runs = result.runs.iter().filter(|run| {
                         !matches!(
                             run,

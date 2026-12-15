@@ -981,6 +981,18 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     expect(layout(`${lines('L', 10)}${BREAK}${hiddenMarkText[0]}${para('AFTER')}`, { mode: 15, styles })[1]).toMatch(/^TEXT/);
   }, 60_000);
 
+  it('keeps the earlier path for a break at the start of a mid-page continuous section', () => {
+    // Sol round 18: a region a continuous section opened below earlier
+    // content, with the break at its start (no Word control). Mode 15 with
+    // splitPgBreakAndParaMark keeps its split mark; pageBreakBefore with
+    // split marks off adds no page.
+    const opened = `${lines('L', 3)}<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:t>A</w:t></w:r></w:p>`;
+    const section = '<w:type w:val="continuous"/>';
+    same(`${opened}${BREAK}${para('B')}`, { mode: 15, splitMark: true, section });
+    same(`${opened}${breakPara('<w:pageBreakBefore/>')}${para('B')}`, { mode: 15, splitMark: false, section });
+    same(`${opened}${breakPara('<w:pageBreakBefore/>')}${para('B')}`, { splitMark: false, section });
+  });
+
   it('keeps the earlier path for a break paragraph with a second break or a successor with a break', () => {
     const second = [
       '<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="column"/></w:r></w:p>',

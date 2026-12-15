@@ -485,6 +485,13 @@ impl BreakLineSourceScan {
     }
 
     /// Character data inside the paragraph: text of `w:t`, or whitespace.
+    /// Whitespace-only character data between elements (inside `w:r`,
+    /// `w:pPr` or anywhere else in the paragraph) is XML formatting, not run
+    /// content: WordprocessingML text lives only in `w:t` (and `w:delText`
+    /// or `w:instrText`, which are outside the list). Pretty-printed
+    /// documents carry it everywhere, so admitting it keeps the verdict
+    /// independent of serialization style. Any non-whitespace character
+    /// data outside `w:t` declines.
     pub(crate) fn text(&mut self, bytes: &[u8]) {
         if self.dead() {
             return;
