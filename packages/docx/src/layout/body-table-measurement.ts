@@ -2116,12 +2116,12 @@ function acquireAdjacentTableGroup(
   // During ordinary body pagination the immutable group owns these member
   // records. Keep-next probes acquire in a copy of the retained table map.
   // Like those records, the combined acquisition is local to the table.
-  // Only its width and fresh band affect its frame. Page-dependent members
-  // still go through acquisition on each request.
+  // Only its width and frame (adjacentGroupFrameHeightPt) affect it.
+  // Page-dependent members still go through acquisition on each request.
   if (request.cursor && !state.verticalPhys
     && cached?.reusableAcrossPages
     && cached.widthPt === request.availableInlineExtentPt
-    && cached.heightPt === request.freshPageBlockExtentPt) {
+    && cached.heightPt === adjacentGroupFrameHeightPt(state)) {
     return cached.combined;
   }
   const records = operations.computeAdjacentTablePtLayouts(state, request.input.tables.map((tableInput) => {
@@ -2148,7 +2148,19 @@ function adjacentGroupRowOffsets(tables: AdjacentBodyTableRequest['input']['tabl
   return offsets;
 }
 
-function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
+/** The block extent of the frame the group's combined acquisition is laid
+ * out in: the section's margin band, which no story or note reserve
+ * narrows. The fresh band of a request is not used: the paginator retries a
+ * fragment clipped for an authored track at the band its notes leave
+ * (body-paginator.ts authoredTrackRetry), and keying the acquisition on that
+ * band would rebuild the whole group on every such page. A single table's
+ * acquisition depends on no band either (table-acquisition.ts
+ * acquireRetainedTable); the fragment is selected in the request's band. */
+function adjacentGroupFrameHeightPt(state: BodyTableMeasurementContext['state']): number {
+  return Math.max(0, state.pageH - state.marginTop - state.marginBottom);
+}
+
+function adjacentGroupPlacement(request: AdjacentBodyTableRequest, heightPt = request.freshPageBlockExtentPt) {
   return {
     container: {
       id: request.location.flowDomainId,
@@ -2157,7 +2169,7 @@ function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
         xPt: 0,
         yPt: 0,
         widthPt: request.availableInlineExtentPt,
-        heightPt: request.freshPageBlockExtentPt,
+        heightPt,
       },
     },
     cursor: { xPt: 0, yPt: 0 },
@@ -2165,7 +2177,7 @@ function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
       xPt: 0,
       yPt: 0,
       widthPt: request.availableInlineExtentPt,
-      heightPt: request.freshPageBlockExtentPt,
+      heightPt,
     },
   };
 }
@@ -2199,9 +2211,10 @@ function combinedAdjacentGroupAcquisition(
     adjacentGroupAcquisitions.set(state, cache);
   }
   const cached = cache.get(request.input);
+  const frameHeightPt = adjacentGroupFrameHeightPt(state);
   if (cached
     && cached.widthPt === request.availableInlineExtentPt
-    && cached.heightPt === request.freshPageBlockExtentPt
+    && cached.heightPt === frameHeightPt
     && cached.records.length === records.length
     && cached.records.every((record, index) => record === records[index])) {
     return cached.combined;
@@ -2214,7 +2227,7 @@ function combinedAdjacentGroupAcquisition(
   );
   shareRotatedCellReacquisition(records.map((record) => record.input), combinedInput);
   const combinedLayout = layoutRetainedTableInput(
-    combinedInput, adjacentGroupPlacement(request), services,
+    combinedInput, adjacentGroupPlacement(request, frameHeightPt), services,
   ).layout;
   // ast-grep-ignore: no-plain-object-string-map -- keys are library-generated table flow ids.
   const nestedById: Record<string, RetainedTableAcquisition> = {};
@@ -2237,7 +2250,7 @@ function combinedAdjacentGroupAcquisition(
     reusableAcrossPages: request.input.tables.every(({ source }) =>
       retainedTableRecord(state, source.path[0]!).reusableAcrossPages),
     widthPt: request.availableInlineExtentPt,
-    heightPt: request.freshPageBlockExtentPt,
+    heightPt: frameHeightPt,
     combined,
   }));
   return combined;

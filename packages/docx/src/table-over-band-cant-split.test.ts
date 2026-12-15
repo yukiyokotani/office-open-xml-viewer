@@ -28,6 +28,18 @@ vi.mock('./layout/table-compatibility.js', async (importOriginal) => {
   };
 });
 
+const groupBuilds = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./layout/adjacent-table-layout-input.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/adjacent-table-layout-input.js')>();
+  return {
+    ...actual,
+    combineAdjacentTableLayoutInputs: (...args: Parameters<typeof actual.combineAdjacentTableLayoutInputs>) => {
+      groupBuilds.count += 1;
+      return actual.combineAdjacentTableLayoutInputs(...args);
+    },
+  };
+});
+
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
@@ -593,6 +605,36 @@ describe('adjacent same-style tables', () => {
     const two = layout(`${table(row(lines('A', 10)), true)}${table(tall, true)}${table(row(para('Z')), true)}${para('AFTER')}`, mode, false, notes);
     expect(clipsOf(one)[1]!.clips[0]).toBeLessThan(BAND_PT);
     expect(clipsOf(two)).toEqual(clipsOf(one));
+  });
+
+  it.each([undefined, 15 as const])('builds the group once while its rows are retried at the band their notes leave (mode %s)', (mode) => {
+    // A 60pt repeated header row above rows of at least 45pt, each with a
+    // note of three lines: every row is clipped for its track and retried
+    // at the band its note leaves. The group's combined acquisition is not
+    // keyed on that band (adjacentGroupFrameHeightPt), so it is built once.
+    const head = row(para('H'), `<w:tblHeader/>${exact(60)}`);
+    const body = Array.from({ length: 16 }, (_, i) => row(
+      `${para(`R${i}a`)}<w:p><w:r><w:t>R${i}b</w:t></w:r><w:r><w:footnoteReference w:id="${i + 1}"/></w:r></w:p>`,
+      '<w:trHeight w:val="900" w:hRule="atLeast"/>',
+    ));
+    const footnotes = Array.from({ length: 16 }, (_, i) => `<w:footnote w:id="${i + 1}">${lines(`N${i}-`, 3)}</w:footnote>`).join('');
+    const one = layout(`${table(head + body.join(''), true)}${para('AFTER')}`, mode, false, { footnotes });
+    groupBuilds.count = 0;
+    const two = layout(`${table(head + body.slice(0, 8).join(''), true)}${table(body.slice(8).join(''), true)}${para('AFTER')}`, mode, false, { footnotes });
+    expect(groupBuilds.count).toBe(1);
+    expect(textsOf(two)).toEqual(textsOf(one));
+  });
+
+  it.each([undefined, 15 as const])('places a row of at least 95pt below a repeated header row as one table does (mode %s)', (mode) => {
+    // Below the 20pt header row, 80pt of the 100pt band are left. Before
+    // mode 15 the header row repeats above the row, which is clipped at the
+    // band end; mode 15 leaves the header row out and places the row whole.
+    const head = row(para('H'), `<w:tblHeader/>${exact(20)}`);
+    const tallRow = row(para('T'), '<w:trHeight w:val="1900" w:hRule="atLeast"/>');
+    const one = layout(`${table(head + row(lines('A', 8)) + tallRow + row(para('Z')), true)}${para('AFTER')}`, mode);
+    const two = layout(`${table(head + row(lines('A', 8)), true)}${table(tallRow + row(para('Z')), true)}${para('AFTER')}`, mode);
+    expect(textsOf(one)[1]).toBe(mode === 15 ? 'T' : 'H,T');
+    expect(shown(two)).toEqual(shown(one));
   });
 });
 
