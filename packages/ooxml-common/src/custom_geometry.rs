@@ -14,14 +14,6 @@ const ANGLE_TO_RAD: f64 = std::f64::consts::TAU / FULL_CIRCLE;
 #[derive(Debug, Clone, PartialEq)]
 pub struct CustomGeometry {
     pub paths: Vec<CustomPath>,
-    /// `a:rect` (ECMA-376 §20.1.9.22), the shape's text rectangle, as
-    /// `[left, top, right, bottom]` fractions of the shape extent. Its
-    /// coordinates are guide references or literals in the shape coordinate
-    /// space (the same guide environment as the paths). `None` when `a:rect`
-    /// is absent or covers the whole shape frame (`l="l" t="t" r="r" b="b"`,
-    /// which PowerPoint writes on almost every custom geometry), so the host
-    /// keeps its ordinary whole-frame text layout.
-    pub text_rect: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,6 +148,29 @@ fn guide_environment(
             .unwrap_or(1.0)
             .max(1.0)
     };
+    let mut env = extent_environment(width, height);
+    for list_name in ["avLst", "gdLst"] {
+        let Some(list) = child(cust_geom, list_name) else {
+            continue;
+        };
+        for guide in list
+            .children()
+            .filter(|node| node.is_element() && node.tag_name().name() == "gd")
+        {
+            let (Some(name), Some(formula)) = (guide.attribute("name"), guide.attribute("fmla"))
+            else {
+                continue;
+            };
+            if let Some(value) = evaluate_formula(formula, &env) {
+                env.insert(name.to_owned(), value);
+            }
+        }
+    }
+    env
+}
+
+/// The built-in guides of a shape extent (§20.1.9.11, §20.1.10.56).
+fn extent_environment(width: f64, height: f64) -> HashMap<String, f64> {
     let short_side = width.min(height);
     let long_side = width.max(height);
     let mut env = HashMap::new();
@@ -187,24 +202,79 @@ fn guide_environment(
         "5cd8" => 5.0 * FULL_CIRCLE / 8.0, "7cd8" => 7.0 * FULL_CIRCLE / 8.0,
     }
 
-    for list_name in ["avLst", "gdLst"] {
-        let Some(list) = child(cust_geom, list_name) else {
-            continue;
-        };
-        for guide in list
-            .children()
-            .filter(|node| node.is_element() && node.tag_name().name() == "gd")
-        {
-            let (Some(name), Some(formula)) = (guide.attribute("name"), guide.attribute("fmla"))
-            else {
+    env
+}
+
+/// `a:custGeom/a:rect` (ECMA-376 §20.1.9.22), the text rectangle of a custom
+/// geometry, kept in guide form. Its `l`/`t`/`r`/`b` are guide names or
+/// literals in the shape coordinate space, so they can only be resolved
+/// against the extent the shape is finally drawn at: a slide placeholder that
+/// inherits a layout's geometry but has its own `a:xfrm` resolves the layout's
+/// rect against its own extent. Parsed separately from
+/// [`parse_custom_geometry`] so hosts that do not lay text out in it (DOCX and
+/// XLSX at present) do not carry it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomTextRectangle {
+    guides: Vec<(String, String)>,
+    edges: [String; 4],
+}
+
+impl CustomTextRectangle {
+    /// Read `a:rect`. `None` when it is absent, lacks one of its four required
+    /// attributes (`CT_GeomRect`), or is the whole frame written with the
+    /// built-in edge guides (`l="l" t="t" r="r" b="b"`, PowerPoint's default
+    /// on nearly every custom geometry), so the common case keeps no guide
+    /// program.
+    pub fn parse(cust_geom: roxmltree::Node<'_, '_>) -> Option<Self> {
+        let rect = child(cust_geom, "rect")?;
+        let edge = |name: &str| rect.attribute(name).map(str::to_owned);
+        let edges = [edge("l")?, edge("t")?, edge("r")?, edge("b")?];
+        if edges == ["l", "t", "r", "b"] {
+            return None;
+        }
+        // The same avLst-then-gdLst program as `guide_environment`, kept as text.
+        let mut guides = Vec::new();
+        for list_name in ["avLst", "gdLst"] {
+            let Some(list) = child(cust_geom, list_name) else {
                 continue;
             };
-            if let Some(value) = evaluate_formula(formula, &env) {
-                env.insert(name.to_owned(), value);
+            for guide in list
+                .children()
+                .filter(|node| node.is_element() && node.tag_name().name() == "gd")
+            {
+                if let (Some(name), Some(formula)) =
+                    (guide.attribute("name"), guide.attribute("fmla"))
+                {
+                    guides.push((name.to_owned(), formula.to_owned()));
+                }
             }
         }
+        Some(Self { guides, edges })
     }
-    env
+
+    /// `[left, top, right, bottom]` as fractions of a `width` x `height`
+    /// shape extent; `None` when an edge does not resolve or the rect is the
+    /// whole frame. A zero axis has no extent to divide and keeps the whole
+    /// frame on that axis (its edges coincide anyway).
+    pub fn resolve(&self, width: f64, height: f64) -> Option<[f64; 4]> {
+        let mut env = extent_environment(width, height);
+        for (name, formula) in &self.guides {
+            if let Some(value) = evaluate_formula(formula, &env) {
+                env.insert(name.clone(), value);
+            }
+        }
+        let edge = |index: usize, extent: f64, whole: f64| -> Option<f64> {
+            let value = resolve(&self.edges[index], &env)?;
+            Some(if extent > 0.0 { value / extent } else { whole })
+        };
+        let rect = [
+            edge(0, width, 0.0)?,
+            edge(1, height, 0.0)?,
+            edge(2, width, 1.0)?,
+            edge(3, height, 1.0)?,
+        ];
+        (rect != [0.0, 0.0, 1.0, 1.0]).then_some(rect)
+    }
 }
 
 fn geometry_attr(
@@ -263,14 +333,9 @@ pub fn parse_custom_geometry(
     shape_height: f64,
 ) -> CustomGeometry {
     let Some(path_list) = child(cust_geom, "pathLst") else {
-        return CustomGeometry {
-            paths: Vec::new(),
-            text_rect: None,
-        };
+        return CustomGeometry { paths: Vec::new() };
     };
     let env = guide_environment(cust_geom, shape_width, shape_height);
-    let text_rect = child(cust_geom, "rect")
-        .and_then(|rect| text_rectangle(rect, &env, shape_width, shape_height));
     let paths = path_list
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "path")
@@ -306,30 +371,7 @@ pub fn parse_custom_geometry(
             }
         })
         .collect();
-    CustomGeometry { paths, text_rect }
-}
-
-/// Resolve `a:rect` (§20.1.9.22) to fractions of the shape extent. All four
-/// attributes are required by `CT_GeomRect`, so an unresolvable one leaves
-/// the whole frame. A zero shape axis has no extent to divide; that axis
-/// keeps the whole frame (the edges coincide anyway).
-fn text_rectangle(
-    rect: roxmltree::Node<'_, '_>,
-    env: &HashMap<String, f64>,
-    shape_width: f64,
-    shape_height: f64,
-) -> Option<[f64; 4]> {
-    let edge = |name: &str, extent: f64, whole: f64| -> Option<f64> {
-        let value = geometry_attr(rect, name, env)?;
-        Some(if extent > 0.0 { value / extent } else { whole })
-    };
-    let rect = [
-        edge("l", shape_width, 0.0)?,
-        edge("t", shape_height, 0.0)?,
-        edge("r", shape_width, 1.0)?,
-        edge("b", shape_height, 1.0)?,
-    ];
-    (rect != [0.0, 0.0, 1.0, 1.0]).then_some(rect)
+    CustomGeometry { paths }
 }
 
 #[cfg(test)]
@@ -408,27 +450,29 @@ mod tests {
     }
 
     #[test]
-    fn text_rect_resolves_guides_against_the_shape_extent() {
-        let geometry = |rect: &str| {
+    fn text_rect_resolves_guides_against_the_drawn_extent() {
+        let rect = |rect: &str| {
             let xml = format!(
                 r#"<a:custGeom xmlns:a="urn:a">
-              <a:gdLst><a:gd name="x1" fmla="*/ w 3 4"/></a:gdLst>
+              <a:avLst><a:gd name="adj" fmla="val 50000"/></a:avLst>
+              <a:gdLst><a:gd name="x1" fmla="*/ w 3 4"/><a:gd name="y1" fmla="*/ h adj 100000"/></a:gdLst>
               {rect}
               <a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo></a:path></a:pathLst>
             </a:custGeom>"#
             );
             let doc = roxmltree::Document::parse(&xml).unwrap();
-            parse_custom_geometry(doc.root_element(), 400.0, 200.0).text_rect
+            super::CustomTextRectangle::parse(doc.root_element())
         };
-        assert_eq!(
-            geometry(r#"<a:rect l="hc" t="vc" r="r" b="b"/>"#),
-            Some([0.5, 0.5, 1.0, 1.0])
-        );
-        assert_eq!(
-            geometry(r#"<a:rect l="x1" t="50" r="r" b="hd2"/>"#),
-            Some([0.75, 0.25, 1.0, 0.5])
-        );
-        assert_eq!(geometry(r#"<a:rect l="l" t="t" r="r" b="b"/>"#), None);
-        assert_eq!(geometry(""), None);
+        let quarter = rect(r#"<a:rect l="hc" t="vc" r="r" b="b"/>"#).unwrap();
+        assert_eq!(quarter.resolve(400.0, 200.0), Some([0.5, 0.5, 1.0, 1.0]));
+        let guided = rect(r#"<a:rect l="x1" t="50" r="r" b="y1"/>"#).unwrap();
+        assert_eq!(guided.resolve(400.0, 200.0), Some([0.75, 0.25, 1.0, 0.5]));
+        // Literals are EMU in the shape coordinate space: the same rect is
+        // half of a 400-wide shape and the whole of a 200-wide one.
+        let literal = rect(r#"<a:rect l="0" t="t" r="200" b="b"/>"#).unwrap();
+        assert_eq!(literal.resolve(400.0, 100.0), Some([0.0, 0.0, 0.5, 1.0]));
+        assert_eq!(literal.resolve(200.0, 100.0), None);
+        assert_eq!(rect(r#"<a:rect l="l" t="t" r="r" b="b"/>"#), None);
+        assert_eq!(rect(""), None);
     }
 }

@@ -685,14 +685,10 @@ pub(crate) struct ParsedCustGeom {
     pub(crate) paths: Vec<Vec<PathCmd>>,
     /// Per-path paint, only when some path departs from the defaults.
     pub(crate) paint: Option<Vec<PathPaint>>,
-    /// `a:rect` as `[l, t, r, b]` frame fractions, when not the whole frame.
-    pub(crate) text_rect: Option<[f64; 4]>,
 }
 
 /// Like [`parse_cust_geom`], also returning the per-path paint flags
-/// (ECMA-376 20.1.9.15) when any path departs from `norm` fill and stroke,
-/// and the shape's text rectangle (`a:rect`, §20.1.9.22) as fractions of the
-/// shape extent when it is not the whole frame.
+/// (ECMA-376 20.1.9.15) when any path departs from `norm` fill and stroke.
 pub(crate) fn parse_cust_geom_with_paint(
     cust_geom: roxmltree::Node<'_, '_>,
     shape_w: f64,
@@ -766,11 +762,7 @@ pub(crate) fn parse_cust_geom_with_paint(
                 .collect()
         })
         .collect();
-    ParsedCustGeom {
-        paths,
-        paint,
-        text_rect: geometry.text_rect,
-    }
+    ParsedCustGeom { paths, paint }
 }
 
 // ===========================

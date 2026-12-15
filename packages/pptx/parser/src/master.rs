@@ -38,6 +38,7 @@ use crate::{
 use ooxml_common::blip::{
     mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect, Duotone, SrcRect,
 };
+use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::rels::relationship_part_path;
 use std::collections::HashMap;
 
@@ -211,7 +212,11 @@ pub(crate) struct InheritedShapeGeometry {
     pub(crate) geometry: String,
     pub(crate) cust_geom: Option<Vec<Vec<PathCmd>>>,
     pub(crate) cust_geom_paint: Option<Vec<PathPaint>>,
-    pub(crate) cust_geom_text_rect: Option<[f64; 4]>,
+    /// `a:rect` (ECMA-376 §20.1.9.22) in guide form. It is resolved against
+    /// the extent the shape is drawn at, which for an inherited placeholder
+    /// geometry is the slide's own transform, not the layout's.
+    #[serde(skip)]
+    pub(crate) cust_geom_text_rect: Option<CustomTextRectangle>,
     pub(crate) adjustments: [Option<f64>; 8],
 }
 
@@ -232,7 +237,7 @@ impl InheritedShapeGeometry {
                 geometry: "custGeom".to_owned(),
                 cust_geom: Some(parsed.paths),
                 cust_geom_paint: parsed.paint,
-                cust_geom_text_rect: parsed.text_rect,
+                cust_geom_text_rect: CustomTextRectangle::parse(cust_geom_node),
                 adjustments: [None; 8],
             });
         }

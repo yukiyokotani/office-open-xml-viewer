@@ -892,7 +892,13 @@ pub(crate) fn parse_shape(
     let geometry = shape_geometry.geometry;
     let cust_geom = shape_geometry.cust_geom;
     let cust_geom_paint = shape_geometry.cust_geom_paint;
-    let cust_geom_text_rect = shape_geometry.cust_geom_text_rect;
+    // §20.1.9.22: the text rectangle is in the coordinate space of the shape
+    // as drawn, so resolve it against this shape's effective extent (an
+    // inherited layout geometry keeps its guides, not the layout's extent).
+    let cust_geom_text_rect = shape_geometry
+        .cust_geom_text_rect
+        .as_ref()
+        .and_then(|rect| rect.resolve(t.cx as f64, t.cy as f64));
     let [adj, adj2, adj3, adj4, adj5, adj6, adj7, adj8] = shape_geometry.adjustments;
 
     // cy=0 means "auto-height" for body-text shapes, but connector-type
@@ -5162,6 +5168,48 @@ mod picture_property_resolution_tests {
         let mut out = crate::markdown::MarkdownWriter::new(u64::MAX);
         crate::markdown::render_element_md(&SlideElement::Picture(picture), &mut out);
         assert!(out.into_string().contains("Caption"));
+    }
+
+    /// ECMA-376 §20.1.9.22: a custGeom `a:rect` is in the coordinate space of
+    /// the shape as drawn. A slide placeholder that inherits a 4-inch layout
+    /// geometry but sets its own 2-inch `a:xfrm` resolves the layout's literal
+    /// `r="1828800"` (2 in) against 2 in: the whole frame, not half of it.
+    #[test]
+    fn inherited_custom_text_rect_resolves_against_the_slide_extent() {
+        let layout = r#"<p:spPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="t" r="1828800" b="b"/><a:pathLst><a:path w="1" h="1"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="1" y="1"/></a:lnTo></a:path></a:pathLst></a:custGeom></p:spPr>"#;
+        let layout_doc = roxmltree::Document::parse(layout).unwrap();
+        let mut lph = LayoutPlaceholders::default();
+        lph.by_idx_geometry.insert(
+            1,
+            InheritedShapeGeometry::from_sp_pr(layout_doc.root_element(), 3657600.0, 914400.0)
+                .unwrap(),
+        );
+        let slide_shape = |cx: i64| {
+            let xml = format!(
+                r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="914400"/></a:xfrm></p:spPr>
+              <p:txBody><a:bodyPr/><a:p><a:r><a:t>Body</a:t></a:r></a:p></p:txBody></p:sp>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            parse_shape(
+                doc.root_element(),
+                &lph,
+                &PptxTheme::default(),
+                &HashMap::new(),
+                "ppt/slides/slide1.xml",
+                None,
+                &mut image_zip(),
+            )
+            .unwrap()
+        };
+        let resized = slide_shape(1828800);
+        assert_eq!(resized.geometry, "custGeom");
+        assert_eq!(resized.cust_geom_text_rect, None);
+        assert_eq!(
+            slide_shape(3657600).cust_geom_text_rect,
+            Some([0.0, 0.0, 0.5, 1.0])
+        );
     }
 
     /// The text frame inputs of the caption (geometry, adjustments, custom
