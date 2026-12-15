@@ -4477,6 +4477,16 @@ pub struct DocTable {
     /// `parser-model.ts` snapshots this serde-only wire before layout.
     #[serde(rename = "__tableLayout")]
     pub table_layout: TableLayoutAcquisitionWire,
+    /// Parser-private: Markup Compatibility (Part 3) processing removed or
+    /// rewrote authored markup of this body table block, its nested content
+    /// included, before it was parsed (`ProjectedBodyBlock::
+    /// compatibility_markup`). word-page-break-line-occupancy reads it.
+    #[serde(
+        rename = "__compatibilityMarkup",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub compatibility_markup: bool,
 }
 
 /// ECMA-376 CT_TblWidth as authored. `None` on either attribute is distinct

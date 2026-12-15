@@ -372,7 +372,8 @@ describe('parser facts that layout may decline', () => {
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
     'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
-    'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext', 'compatibilityMarkup'] as const)(
+    'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext', 'compatibilityMarkup',
+    'compatibilityTableNext'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -406,11 +407,13 @@ describe('parser facts that layout may decline', () => {
  * range or an element outside the measured content (also in the break
  * run properties), a successor holding a note reference or another
  * special run, and a break paragraph whose authored markup Markup
- * Compatibility processing removed (an Ignorable element, AlternateContent).
+ * Compatibility processing removed (an Ignorable element, AlternateContent),
+ * in a break paragraph or a successor table.
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
   | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
-  | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext' | 'compatibilityMarkup';
+  | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext' | 'compatibilityMarkup'
+  | 'compatibilityTableNext';
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -499,6 +502,14 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
           IMAGE_ONLY, FLOATING_TABLE(`T${i}`), pick(FIELD_PARAGRAPHS)(`Q${i}`)]));
       }
       if (context === 'fieldNext') blocks.push(pick(FIELD_PARAGRAPHS)(`Q${i}`));
+      if (context === 'compatibilityTableNext') {
+        const table = `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>C${i}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`;
+        blocks.push(pick([
+          `<mc:AlternateContent><mc:Choice Requires="wps">${table}</mc:Choice><mc:Fallback>${table}</mc:Fallback></mc:AlternateContent>`,
+          table.replace('<w:tblPr>', '<w:tblPr><x:extra/>'),
+          table.replace('<w:r><w:t>', '<w:r><w:rPr><x:extra/></w:rPr><w:t>'),
+        ]));
+      }
       if (context === 'specialRunNext') {
         blocks.push(pick([`<w:p><w:r><w:t>S${i}</w:t></w:r>${NOTE_REF}</w:p>`,
           `<w:p><w:r><w:t>S${i}</w:t><w:sym w:font="Symbol" w:char="F041"/></w:r></w:p>`,
@@ -528,7 +539,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       + `<w:footnote w:id="2"><w:p><w:r><w:t>${'M '.repeat(300)}</w:t></w:r></w:p></w:footnote>`
     : undefined;
   const markup = context === 'carriedAnchors' || (context === 'revisedBreak' && rnd() < 0.5);
-  const rootAttributes = context === 'compatibilityMarkup'
+  const rootAttributes = context === 'compatibilityMarkup' || context === 'compatibilityTableNext'
     ? 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:x" '
       + 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="x"'
     : '';
@@ -620,7 +631,41 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
     // Main: NEXT on page 2.
     expect(layout(`${lines('L', 10)}${extraBreak}${para('NEXT')}`, { mode: 15, rootAttributes: root })).toEqual([range('L', 10), 'NEXT']);
-  });
+    // A successor table, or a hidden paragraph the break passes over, that
+    // lost markup: an AlternateContent table, an Ignorable element in the
+    // table properties or in a nested cell paragraph, a hidden paragraph
+    // with an Ignorable element.
+    const grid = '<w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>';
+    const tableWith = (tblPr: string, cell: string) => `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/>${tblPr}</w:tblPr>${grid}<w:tr><w:tc>${cell}</w:tc></w:tr></w:tbl>`;
+    const plainTable = tableWith('', para('T'));
+    const hidden = '<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/><x:extra/></w:rPr><w:t>H</w:t></w:r></w:p>';
+    const successors = [
+      `<mc:AlternateContent xmlns:wps="${wps}"><mc:Choice Requires="wps">${plainTable}</mc:Choice><mc:Fallback>${plainTable}</mc:Fallback></mc:AlternateContent>${para('NEXT')}`,
+      `${tableWith('<x:extra/>', para('T'))}${para('NEXT')}`,
+      `${tableWith('', extraNext)}`,
+      `${hidden}${para('NEXT')}`,
+    ];
+    for (const view of [false, true]) {
+      for (const k of [9, 10]) {
+        for (const tail of successors) same(`${lines('L', k)}${BREAK}${tail}`, { mode: 15, markup: view, rootAttributes: root });
+      }
+    }
+    // Main: the table on page 2.
+    expect(layout(`${lines('L', 10)}${BREAK}${successors[0]}`, { mode: 15, rootAttributes: root })[1]).toMatch(/^T/);
+    // The same table without lost markup is a measured successor.
+    expect(layout(`${lines('L', 10)}${BREAK}${plainTable}${para('NEXT')}`, { mode: 15, rootAttributes: root })[1]).toBe('');
+    // A §17.4.37 logical table (adjacent tables under one default table
+    // style) of which a later member lost markup.
+    const styles = '<w:style w:type="table" w:default="1" w:styleId="Grid"/>';
+    const group = (second: string) => `${plainTable}${tableWith(second, para('U'))}${para('NEXT')}`;
+    for (const view of [false, true]) {
+      for (const k of [9, 10]) {
+        same(`${lines('L', k)}${BREAK}${group('<x:extra/>')}`, { mode: 15, markup: view, rootAttributes: root, styles });
+      }
+    }
+    expect(layout(`${lines('L', 10)}${BREAK}${group('<x:extra/>')}`, { mode: 15, rootAttributes: root, styles })[1]).toMatch(/^T/);
+    expect(layout(`${lines('L', 10)}${BREAK}${group('')}`, { mode: 15, rootAttributes: root, styles })[1]).toBe('');
+  }, 30_000);
 
   it('keeps the earlier path before a collapsed section mark', () => {
     // The empty mark of a section followed by a wider continuous section is

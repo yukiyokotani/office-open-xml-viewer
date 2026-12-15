@@ -198,6 +198,10 @@ export interface BodyTableSourceInput {
   readonly pageOwnedFloatingTable?: boolean;
   /** §17.4.57 tblpPr is authored, whatever its anchor. */
   readonly authoredFloatingTable?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: Markup Compatibility processing removed
+   * or rewrote authored markup of the table (its nested content included)
+   * before parsing. */
+  readonly compatibilityMarkup?: true;
 }
 
 export interface BodyAdjacentTableGroupInput {
@@ -263,6 +267,9 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       kind: 'consume-source';
       source: SourceRef;
       reason: 'hidden-paragraph';
+      /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the hidden paragraph is measured
+       * text (parser-model isMeasuredTextParagraph). */
+      measuredText?: true;
       /** Parse facts of the hidden paragraph (§17.3.1.23, §17.3.1.11). */
       pageBreakBefore?: true;
       framed?: 'frame' | 'drop-cap';

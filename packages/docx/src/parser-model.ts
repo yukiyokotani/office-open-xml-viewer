@@ -258,6 +258,20 @@ const joinsNextParagraphs = new WeakSet<object>();
 /** Body paragraphs of measured text content, from the parser's private
  * `__measuredText` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
 const measuredTextParagraphs = new WeakSet<object>();
+
+/** WORD_PAGE_BREAK_LINE_OCCUPANCY: a text paragraph of the content measured
+ * after a break line. The parser's positive list of its source (text, line
+ * breaks and hints; no field in or around it, no tab, symbol, note reference,
+ * ruby, container, revision, unknown element or markup that Markup
+ * Compatibility processing removed or rewrote), and runs that agree: no field
+ * run, complex field result, note reference or tab character. */
+function isMeasuredTextParagraph(paragraph: DocParagraph): boolean {
+  return (measuredTextParagraphs.has(paragraph)
+    || (paragraph as InternalDocParagraph).__measuredText === true)
+    && !paragraph.runs.some((run) => run.type === 'field'
+      || (run.type === 'text' && (run.noteRef !== undefined || run.text.includes('\t'))))
+    && ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) === 0;
+}
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
   readonly UnavailableDrawingSidecarEntry[]
@@ -849,6 +863,9 @@ const sectionPlacementInputsByBody = new WeakMap<
 
 interface InternalTable extends DocTable {
   readonly __tableLayout?: TableLayoutAcquisitionWire;
+  /** Parser-private (WORD_PAGE_BREAK_LINE_OCCUPANCY): Markup Compatibility
+   * processing removed or rewrote authored markup of this body table. */
+  readonly __compatibilityMarkup?: true;
 }
 
 type InternalTableRow = DocTable['rows'][number] & {
@@ -1353,19 +1370,8 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
-    // WORD_PAGE_BREAK_LINE_OCCUPANCY facts. A text paragraph of the content
-    // measured after a break line: the parser's positive list of its source
-    // (text, line breaks and hints; no field in or around it, no tab, symbol,
-    // note reference, ruby, container, revision or unknown element), and
-    // runs that agree: no field run, complex field result, note reference or
-    // tab character.
-    ...((measuredTextParagraphs.has(paragraph)
-      || (paragraph as InternalDocParagraph).__measuredText === true)
-      && !paragraph.runs.some((run) => run.type === 'field'
-        || (run.type === 'text' && (run.noteRef !== undefined || run.text.includes('\t'))))
-      && ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) === 0
-      ? { measuredText: true as const }
-      : {}),
+    // WORD_PAGE_BREAK_LINE_OCCUPANCY facts.
+    ...(isMeasuredTextParagraph(paragraph) ? { measuredText: true as const } : {}),
     // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
     // after its own content: drawings and anchors, never text.
     ...(carriesAnchorRuns ? { carriedAnchorRuns: true as const } : {}),
@@ -1397,6 +1403,11 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
       : {}),
     // §17.4.57 tblpPr authored at all, whatever its anchor.
     ...(table.tblpPr ? { authoredFloatingTable: true as const } : {}),
+    // Authored markup that Markup Compatibility processing removed or
+    // rewrote before parsing (the parser's projected-block fact).
+    ...((table as Readonly<InternalTable>).__compatibilityMarkup === true
+      ? { compatibilityMarkup: true as const }
+      : {}),
   });
 }
 
@@ -1600,6 +1611,9 @@ function bodyLayoutSequenceInput(
         kind: 'consume-source' as const,
         source,
         reason: 'hidden-paragraph' as const,
+        // WORD_PAGE_BREAK_LINE_OCCUPANCY: a break line passes over a hidden
+        // paragraph of measured text only.
+        ...(isMeasuredTextParagraph(element) ? { measuredText: true as const } : {}),
         ...(element.pageBreakBefore === true ? { pageBreakBefore: true as const } : {}),
         ...paragraphFrameFact(element),
       });

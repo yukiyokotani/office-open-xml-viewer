@@ -7183,6 +7183,10 @@ impl BodyParseCursor {
                         .unwrap_or_else(|| LogicalTableSequenceContext::standalone(child)),
                     &mut child_diagnostics,
                 );
+                let mut table = table;
+                // word-page-break-line-occupancy: the projected block lost
+                // authored markup, the table's nested content included.
+                table.compatibility_markup = self.compatibility_markup;
                 output.push(BodyElement::Table(Box::new(table)));
             }
             "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
@@ -19758,6 +19762,7 @@ fn parse_table_with_diagnostics(
         tblp_pr,
         overlap,
         table_layout,
+        compatibility_markup: false,
     }
 }
 

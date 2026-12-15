@@ -964,7 +964,8 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
  * symbol, note reference, ruby, object, container, revision or unknown
  * element) whose runs are text and line breaks only, carrying no note
  * shapes, without a frame, pageBreakBefore or a section-mark collapse; and a table,
- * or a group of adjacent tables, without tblpPr. A retained split mark is
+ * or a group of adjacent tables, without tblpPr and without authored markup
+ * that Markup Compatibility processing removed or rewrote. A retained split mark is
  * passed over only when it is nothing but its mark (#2505 r9): one that
  * carries an anchor (a bookmark or comment range, which resolve where the
  * mark is laid out) or paints by itself keeps the earlier path, where it is
@@ -981,14 +982,20 @@ function effectiveBreakLineSuccessor(
     }
   }
   let index = breakIndex + (splitMark ? 2 : 1);
-  while (sequence[index]?.kind === 'consume-source') index += 1;
+  for (let consumed = sequence[index]; consumed?.kind === 'consume-source'; consumed = sequence[index]) {
+    if (consumed.measuredText !== true) return 'decline';
+    index += 1;
+  }
   const entry = sequence[index];
   if (entry?.kind === 'adjacent-table-group') {
-    return entry.tables.every((table) => table.authoredFloatingTable !== true) ? index : 'decline';
+    return entry.tables.every((table) => table.authoredFloatingTable !== true && table.compatibilityMarkup !== true)
+      ? index : 'decline';
   }
   if (entry?.kind !== 'body-block') return 'decline';
   const block = entry.block;
-  if (block.kind === 'table') return block.authoredFloatingTable !== true ? index : 'decline';
+  if (block.kind === 'table') {
+    return block.authoredFloatingTable !== true && block.compatibilityMarkup !== true ? index : 'decline';
+  }
   return block.onlyTextualContent === true
     && block.measuredText === true
     && block.carriedAnchorRuns !== true
