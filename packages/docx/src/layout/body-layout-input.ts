@@ -172,6 +172,9 @@ export interface BodyParagraphSourceInput {
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph holds any part of a field
    * (§17.16), simple or complex, code or result. */
   readonly authoredField?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: a text run of the paragraph holds a
+   * tab (§17.3.3.32). */
+  readonly tabbedText?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph carries note shapes
    * after its own content (parser-model withNoteShapeHostParagraph). */
   readonly carriedAnchorRuns?: true;

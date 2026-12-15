@@ -255,6 +255,9 @@ const inlineObjectPositions = new WeakMap<object, number>();
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
 
+/** Body paragraphs holding any part of a field (§17.16), from the parser's
+ * private `__touchesField` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
+const fieldParagraphs = new WeakSet<object>();
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
   readonly UnavailableDrawingSidecarEntry[]
@@ -1353,10 +1356,16 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     // WORD_PAGE_BREAK_LINE_OCCUPANCY facts. Any part of a field (§17.16): a
     // simple or locally computed field run, a complex field's cached result,
     // or field code and result the parser saw around or in the paragraph.
-    ...((paragraph as InternalDocParagraph).__touchesField === true
+    ...(fieldParagraphs.has(paragraph)
+      || (paragraph as InternalDocParagraph).__touchesField === true
       || paragraph.runs.some((run) => run.type === 'field')
       || ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) > 0
       ? { authoredField: true as const }
+      : {}),
+    // A tab (§17.3.3.32, read as a tab character in a text run): unmeasured
+    // after a break line.
+    ...(paragraph.runs.some((run) => run.type === 'text' && run.text.includes('\t'))
+      ? { tabbedText: true as const }
       : {}),
     // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
     // after its own content: drawings and anchors, never text.
@@ -2930,18 +2939,26 @@ function normalizeInternalDocumentModelWithOwnership(
       );
       const spacingChanged = spacing.spaceBefore !== element.spaceBefore
         || spacing.spaceAfter !== element.spaceAfter;
+      const touchesField = internalParagraph.__touchesField === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {
         if (runsChanged) Object.assign(element, { runs });
         if (spacingChanged) Object.assign(element, spacing);
         delete (element as InternalDocParagraph).__runRevisions;
+        delete (element as { __touchesField?: true }).__touchesField;
         paragraph = element;
-      } else if (runsChanged || spacingChanged) {
-        const { __runRevisions: _privateRunRevisions, ...publicParagraph } = internalParagraph;
+      } else if (runsChanged || spacingChanged || touchesField) {
+        const {
+          __runRevisions: _privateRunRevisions,
+          __touchesField: _privateTouchesField,
+          ...publicParagraph
+        } = internalParagraph;
         paragraph = { ...publicParagraph, ...spacing, runs } as Extract<BodyElement, { type: 'paragraph' }>;
       } else {
         paragraph = element;
       }
+      // The parser's field fact leaves the public paragraph for a side table.
+      if (touchesField) fieldParagraphs.add(paragraph);
       if (unavailableDrawings.length > 0) {
         unavailableDrawingSidecars.set(
           paragraph,

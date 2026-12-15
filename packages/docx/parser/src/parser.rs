@@ -6505,23 +6505,30 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// paragraph's pageBreakBefore, is kept. None where the mark is not shown on that line:
 /// hidden (§17.3.2.41) or deleted (§17.13.5.15), which joins the paragraph
 /// to the next one, and in a frame (§17.3.1.11, unmeasured). None too where
-/// the break or its mark is under revision (§17.13.5): a deleted or moved
-/// break is gone from the final view, an inserted one or a mark revision is
+/// the paragraph holds any revision marker (§17.13.5): on the break run (in
+/// a run revision container, or an rPrChange in its own rPr), on the mark
+/// (pPr/rPr) or on the paragraph properties (pPrChange, sectPrChange). A
+/// deleted or moved break is gone from the final view, and the others are
 /// unmeasured, so every revision keeps the earlier path.
 fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Option<DocParagraph> {
-    let mark_revised = child_w(node, "pPr")
-        .and_then(|ppr| child_w(ppr, "rPr"))
-        .is_some_and(|rpr| {
-            rpr.children().any(|child| {
-                is_w_ns(child.tag_name().namespace())
-                    && matches!(
-                        child.tag_name().name(),
-                        "ins" | "del" | "moveFrom" | "moveTo" | "rPrChange"
-                    )
-            })
-        });
+    let revised = node.descendants().any(|child| {
+        is_w_ns(child.tag_name().namespace())
+            && matches!(
+                child.tag_name().name(),
+                "ins"
+                    | "del"
+                    | "moveFrom"
+                    | "moveTo"
+                    | "moveFromRangeStart"
+                    | "moveToRangeStart"
+                    | "rPrChange"
+                    | "pPrChange"
+                    | "sectPrChange"
+                    | "numberingChange"
+            )
+    });
     if paragraph.mark_vanish
-        || mark_revised
+        || revised
         || paragraph.run_revisions.iter().any(Option::is_some)
         || paragraph.frame_pr.is_some()
     {
@@ -31422,10 +31429,23 @@ mod column_tests {
                 "{mark}"
             );
         }
-        let body = body_from(&format!(
-            r#"<w:p><w:pPr><w:rPr><w:rPrChange {revision}><w:rPr/></w:rPrChange></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
-        ));
-        assert!(body.iter().all(|element| line_of(element).is_none()));
+        for xml in [
+            format!(
+                r#"<w:p><w:pPr><w:rPr><w:rPrChange {revision}><w:rPr/></w:rPrChange></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
+            ),
+            format!(
+                r#"<w:p><w:r><w:rPr><w:rPrChange {revision}><w:rPr/></w:rPrChange></w:rPr><w:br w:type="page"/></w:r></w:p>"#
+            ),
+            format!(
+                r#"<w:p><w:pPr><w:pPrChange {revision}><w:pPr/></w:pPrChange></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
+            ),
+        ] {
+            let body = body_from(&xml);
+            assert!(
+                body.iter().all(|element| line_of(element).is_none()),
+                "{xml}"
+            );
+        }
 
         // A break that is a field result keeps the earlier path, whatever
         // the field state at the paragraph start.

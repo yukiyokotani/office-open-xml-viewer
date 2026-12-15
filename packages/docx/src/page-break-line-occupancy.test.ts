@@ -370,7 +370,7 @@ describe('parser facts that layout may decline', () => {
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
     'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
-    'carriedAnchors'] as const)(
+    'carriedAnchors', 'tabNext'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -399,11 +399,12 @@ describe('parser facts that layout may decline', () => {
  * unmeasured successor, a successor holding a field (also after a section
  * start carrying the line), and a split mark (always on, mode 15) that
  * carries a bookmark, a break or mark under revision (both views), and
- * note shapes carried by the last paragraph after a break (markup view).
+ * note shapes carried by the last paragraph after a break (markup view),
+ * and a successor holding a tab.
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
   | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
-  | 'carriedAnchors';
+  | 'carriedAnchors' | 'tabNext';
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -443,7 +444,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
     } else if (kind < 0.8 && context !== 'carriedAnchors') {
       // revisedBreak: the break runs sit in a revision, or else the mark has one.
       const wrapRevision = context === 'revisedBreak' && rnd() < 0.7
-        ? pick(['w:del', 'w:ins', 'w:moveFrom', 'w:moveTo']) : null;
+        ? pick(['w:del', 'w:ins', 'w:moveFrom', 'w:moveTo', 'w:rPrChange']) : null;
       const pPr = [
         rnd() < 0.2 ? '<w:keepNext/>' : '',
         context === 'bookmarkedSplitMark' && rnd() < 0.3 ? '<w:shd w:val="clear" w:color="auto" w:fill="FFEE00"/>' : '',
@@ -467,7 +468,9 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         `<w:r><w:t>Y${i}</w:t><w:br w:type="page"/></w:r>`,
         `<w:r><w:br w:type="column"/></w:r>`,
       ]);
-      const revised = (runs: string) => wrapRevision === null ? runs : `<${wrapRevision} ${REVISION}>${runs}</${wrapRevision}>`;
+      const revised = (runs: string) => wrapRevision === null ? runs
+        : wrapRevision === 'w:rPrChange' ? runs.replace(/<w:r>/g, `<w:r><w:rPr><w:rPrChange ${REVISION}><w:rPr/></w:rPrChange></w:rPr>`)
+        : `<${wrapRevision} ${REVISION}>${runs}</${wrapRevision}>`;
       const anchor = context === 'bookmarkedSplitMark' ? `<w:bookmarkStart w:id="${i}" w:name="B${i}"/>` : '';
       blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${revised(field(runs))}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
@@ -480,6 +483,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
           IMAGE_ONLY, FLOATING_TABLE(`T${i}`), pick(FIELD_PARAGRAPHS)(`Q${i}`)]));
       }
       if (context === 'fieldNext') blocks.push(pick(FIELD_PARAGRAPHS)(`Q${i}`));
+      if (context === 'tabNext') blocks.push(`<w:p><w:r><w:t>A${i}</w:t>${pick(['<w:tab/>', '<w:tab/><w:t>B</w:t>'])}</w:r></w:p>`);
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
     } else {
@@ -621,6 +625,39 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
         }
       }
     }
+  });
+
+  it('keeps the earlier path for a formatting revision on the break run or paragraph', () => {
+    for (const view of [false, true]) {
+      for (const k of [9, 10]) {
+        const runChange = `<w:p><w:r><w:rPr><w:rPrChange ${REVISION}><w:rPr/></w:rPrChange></w:rPr><w:br w:type="page"/></w:r></w:p>`;
+        same(`${lines('L', k)}${runChange}${para('TEXT')}`, { mode: 15, markup: view });
+        same(`${lines('L', k)}${breakPara(`<w:pPrChange ${REVISION}><w:pPr/></w:pPrChange>`)}${para('TEXT')}`, { mode: 15, markup: view });
+      }
+    }
+  });
+
+  it('keeps the parser field fact out of the public paragraphs', () => {
+    for (const owned of [false, true]) {
+      const document = documentFor(`${BREAK}${FIELD_PARAGRAPHS[0]('TEXT')}`, { mode: 15, owned });
+      expect(JSON.stringify(document.body)).not.toContain('__touchesField');
+    }
+  });
+
+  it('keeps the earlier path before a successor holding a tab', () => {
+    for (const k of [9, 10]) {
+      same(`${lines('L', k)}${BREAK}<w:p><w:r><w:t>A</w:t><w:tab/><w:t>B</w:t></w:r></w:p>`, { mode: 15 });
+      same(`${lines('L', k)}${BREAK}<w:p><w:r><w:tab/></w:r></w:p>${para('TEXT')}`, { mode: 15 });
+    }
+  });
+
+  it('moves the line before a successor that ends a nextPage section (measured)', () => {
+    // #2505 r10 026 (succ-section): L01..L10 fill the band, a lone break
+    // paragraph, END closing a nextPage section, TEXT in the next section.
+    // Word: p2 empty, END p3, TEXT p4 (main: END p2, TEXT p3).
+    const end = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:t>END</w:t></w:r></w:p>`;
+    expect(layout(`${lines('L', 10)}${BREAK}${end}${para('TEXT')}`, { mode: 15 }))
+      .toEqual([range('L', 10), '', 'END', 'TEXT']);
   });
 
   it('keeps the earlier path where note shapes ride the split mark or the successor', () => {

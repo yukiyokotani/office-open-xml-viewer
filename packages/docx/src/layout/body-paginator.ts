@@ -960,7 +960,7 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
  * the successors #2505 r10/r12 measured; otherwise 'decline', which keeps
  * the earlier path. Admitted, and nothing else: a body paragraph whose runs
  * are text and line breaks only (an empty paragraph included; no inline or
- * anchored object, tab or other run, nor carried note shapes) and that
+ * anchored object, tab character or other run, nor carried note shapes) and that
  * holds no part of a field,
  * without a frame, pageBreakBefore or a section-mark collapse; and a table,
  * or a group of adjacent tables, without tblpPr. A retained split mark is
@@ -991,6 +991,7 @@ function effectiveBreakLineSuccessor(
   return block.onlyTextualContent === true
     && block.authoredField !== true
     && block.carriedAnchorRuns !== true
+    && block.tabbedText !== true
     && block.framed === undefined
     && block.textFrameMember !== true
     && !block.pageBreakBefore
