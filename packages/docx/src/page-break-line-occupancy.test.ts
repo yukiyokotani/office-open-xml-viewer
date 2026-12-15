@@ -25,6 +25,9 @@ const para = (text: string, pPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` :
 const lines = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => para(`${prefix}${String(i + 1).padStart(2, '0')}`)).join('');
 const breakPara = (pPr = '', rPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:br w:type="page"/></w:r></w:p>`;
 const BREAK = breakPara();
+/** A page-anchored framed paragraph (§17.3.1.11). */
+const FRAME = (text: string) => '<w:p><w:pPr><w:framePr w:w="1000" w:h="200" w:hRule="exact" w:hAnchor="page" w:vAnchor="page" w:x="2400" w:y="400"/></w:pPr>'
+  + `<w:r><w:t>${text}</w:t></w:r></w:p>`;
 /** Eight lines and an exact 8 pt paragraph: 12 pt of the band left. */
 const room12 = `${lines('L', 8)}${para('P8', '<w:spacing w:line="160" w:lineRule="exact"/>')}`;
 const AUTO = (line: number) => `<w:spacing w:line="${line}" w:lineRule="auto"/>`;
@@ -313,7 +316,7 @@ describe('parser facts that layout may decline', () => {
     expect(layout(body, { mode: 15, splitMark: true })).toEqual(['A', '', 'B,C']);
   });
 
-  it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns'] as const)(
+  it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -332,8 +335,9 @@ describe('parser facts that layout may decline', () => {
 /** Contexts the rule excludes: vertical sections (with footnotes), a break
  * inside a field result, a break whose next transition is a section start
  * other than nextPage, a break whose successor has pageBreakBefore, and
- * two-column sections. Sections may have two columns in every context. */
-type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns';
+ * two-column sections, a page-anchored frame or a collapsed section mark
+ * right after the break. Sections may have two columns in every context. */
+type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext';
 
 function randomBreakDocument(seed: number, context: ExcludedContext) {
   const vertical = context === 'vertical';
@@ -343,7 +347,8 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
   const textDirection = vertical ? '<w:textDirection w:val="tbRl"/>' : '';
   const sect = (type: string) => `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ''}${context === 'columns' || rnd() < 0.3 ? '<w:cols w:num="2" w:space="0"/>' : ''}<w:pgSz w:w="4000" w:h="2800"/>
     <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${textDirection}</w:sectPr>`;
-  const types = context === 'section'
+  const types = context === 'collapsedMarkNext' ? ['continuous'] as const
+    : context === 'section'
     ? ['continuous', 'nextColumn', 'evenPage', 'oddPage'] as const
     : ['', 'nextPage', 'continuous', 'nextColumn', 'evenPage', 'oddPage'] as const;
   const field = (runs: string) => context === 'field'
@@ -381,6 +386,8 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       ]);
       blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${field(runs)}</w:p>`);
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
+      if (context === 'frameNext') blocks.push(FRAME(`F${i}`));
+      if (context === 'collapsedMarkNext') blocks.push(`<w:p><w:pPr>${sect('continuous')}</w:pPr></w:p>`);
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
     } else {
@@ -442,6 +449,32 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       // The earlier result: the replay restores the decision from before
       // the break, so the space before stays (30pt below the band top).
       expect(geometry(body, options)[1]).toMatch(/^TEXT1@50( |$)/);
+    }
+  });
+
+  it('keeps the earlier path before a collapsed section mark', () => {
+    // The empty mark of a section followed by a wider continuous section is
+    // discarded by pagination, so the section boundary follows the break.
+    const body = `${lines('L', 10)}${BREAK}<w:p><w:pPr>${sectPr()}</w:pPr></w:p>${para('TEXT')}`;
+    const options = { mode: 15, section: '<w:type w:val="continuous"/>' } as const;
+    // The ending section is narrower than the continuous one after it.
+    same(body.replace('<w:pgSz w:w="4000"', '<w:pgSz w:w="3600"'), options);
+    same(body, options);
+  });
+
+  it('keeps the earlier path before a page-anchored frame', () => {
+    same(`${lines('L', 10)}${BREAK}${FRAME('F')}${para('TEXT')}`, { mode: 15 });
+  });
+
+  it('opens the destination page at the successor the paginator lays out', () => {
+    // A hidden paragraph between the break and the text is consumed; the
+    // text is the standalone start and its space before is dropped.
+    const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>';
+    const hidden = '<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>H</w:t></w:r></w:p>';
+    for (const k of [9, 10]) {
+      const withHidden = geometry(`${lines('L', k)}${BREAK}${hidden}${text}`, { mode: 15 });
+      expect(withHidden).toEqual(geometry(`${lines('L', k)}${BREAK}${text}`, { mode: 15 }));
+      expect(withHidden.at(-1)).toMatch(/^TEXT@20$/);
     }
   });
 

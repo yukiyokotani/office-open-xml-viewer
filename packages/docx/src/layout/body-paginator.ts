@@ -954,6 +954,38 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
   return false;
 }
 
+/** WORD_PAGE_BREAK_LINE_OCCUPANCY: the entry the paginator lays out next
+ * after a page break (past its retained split mark and the hidden
+ * paragraphs it consumes), when that is a measured successor: an in-flow,
+ * unframed body paragraph or table without pageBreakBefore and without
+ * page-positioned objects. Anything else declines the break line and keeps
+ * the earlier path (unmeasured): a section boundary, a collapsed section
+ * mark (pagination discards it, so the boundary is next), a frame, a
+ * paragraph that holds only objects, another break, the document end. */
+function effectiveBreakLineSuccessor(
+  sequence: BodyLayoutInput['sequence'],
+  breakIndex: number,
+  splitMark: boolean,
+): number | 'decline' {
+  let index = breakIndex + (splitMark ? 2 : 1);
+  while (sequence[index]?.kind === 'consume-source') index += 1;
+  const entry = sequence[index];
+  if (entry?.kind === 'adjacent-table-group') {
+    return entry.tables.some((table) => table.pageOwnedFloatingTable === true) ? 'decline' : index;
+  }
+  if (entry?.kind !== 'body-block') return 'decline';
+  const block = entry.block;
+  if (block.kind === 'table') return block.pageOwnedFloatingTable === true ? 'decline' : index;
+  if (block.kind !== 'paragraph') return 'decline';
+  if (block.continuousSectionRole === 'collapse-mark'
+    || block.pageBreakBefore
+    || block.framed !== undefined
+    || block.textFrameMember === true
+    || (block.pageOwnedAnchorOccurrenceIds?.length ?? 0) > 0
+    || (block.inkless === true && block.onlyTextualContent !== true)) return 'decline';
+  return index;
+}
+
 function isUndecoratedInklessMark(layout: ParagraphLayout): boolean {
   return layout.paragraphMark !== undefined
     && layout.lines.length === 0
@@ -3965,17 +3997,12 @@ function* paginateBodyPassSteps(
       // A split mark retained in the model (§14.8.3.38) follows the break;
       // the transition after them both decides whether the line applies.
       const splitMark = entry.breakLineSplitMark === true;
-      // The line applies only before ordinary body content: a section
-      // boundary (or another break) next resolves its own transition, which
-      // keeps the earlier path (unmeasured).
-      let incomingIndex = entryIndex + (splitMark ? 2 : 1);
-      while (input.sequence[incomingIndex]?.kind === 'consume-source') incomingIndex += 1;
-      const incoming = input.sequence[incomingIndex];
-      // A successor with pageBreakBefore starts its own page (unmeasured).
-      const lineApplies = entry.break === 'page'
-        && ((incoming?.kind === 'body-block'
-          && !(incoming.block.kind === 'paragraph' && incoming.block.pageBreakBefore))
-          || incoming?.kind === 'adjacent-table-group')
+      // The line applies only before a measured successor; the same resolved
+      // entry is the destination page's standalone start below.
+      const successor = entry.break === 'page' && entry.breakLine
+        ? effectiveBreakLineSuccessor(input.sequence, entryIndex, splitMark)
+        : 'decline';
+      const lineApplies = successor !== 'decline'
         && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source));
       // Compatibility mode 15 ignores the split mark where the line applies
       // (#2505 r9); elsewhere the mark is laid out as before. The decision is
@@ -4014,7 +4041,7 @@ function* paginateBodyPassSteps(
         && entry.parity === undefined
         && (lineApplies || entry.sameSourceParagraphAsPrevious !== true)
         && breakTransition.state.pageIndex !== pageIndexBeforeBreak
-        ? entryIndex + (splitMark && lineApplies ? 2 : 1)
+        ? (lineApplies && typeof successor === 'number' ? successor : entryIndex + 1)
         : null;
       // Where the break line applies, the paragraph held only the break
       // (Word's layout-cache hints aside), so the break is standalone, and
