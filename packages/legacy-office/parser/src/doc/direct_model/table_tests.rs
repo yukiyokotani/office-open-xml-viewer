@@ -2679,3 +2679,219 @@ fn cell_border_ff_owner_moves_and_deletes_with_its_cell() {
         serde_json::to_value(control).unwrap()
     );
 }
+
+fn offset(code: u16, twips: i16) -> Vec<u8> {
+    // XAS_plusOne / YAS_plusOne (MS-DOC 2.9.351/357).
+    sprm(code, &(twips + 1).to_le_bytes(), false)
+}
+
+fn nested_target_frame(bytes: &[u8]) -> Option<Box<docx_model::FramePr>> {
+    let result = super::super::direct_model(&CompoundFile::open(bytes).unwrap(), 1_000_000)
+        .expect("nested cell paragraph is admitted");
+    let BodyElement::Table(outer) = &result.document.body[0] else {
+        panic!("outer")
+    };
+    let CellElement::Table(nested) = &outer.rows[0].cells[0].content[0] else {
+        panic!("nested")
+    };
+    let CellElement::Paragraph(paragraph) = &nested.rows[0].cells[0].content[0] else {
+        panic!("nested paragraph")
+    };
+    paragraph.frame_pr.clone()
+}
+
+#[test]
+fn nested_cell_offsets_without_other_frame_sprms_are_ordinary_flow() {
+    // Word controls: sprmPDxaAbs 35 or 2880 twips, sprmPDyaAbs 1440 twips,
+    // without sprmPPc, leave a nested cell paragraph where it would be
+    // unframed.
+    for frame in [
+        offset(0x8418, 35),
+        offset(0x8418, 2880),
+        offset(0x8419, 1440),
+        [offset(0x8418, 2880), offset(0x8419, 1440)].concat(),
+    ] {
+        let bytes = nested_frame_source(frame.clone(), frame);
+        crate::rejection::take_best_effort();
+        assert!(nested_target_frame(&bytes).is_none());
+        let notes = crate::rejection::take_best_effort();
+        assert!(notes.contains(&(
+            crate::rejection::BestEffort::Skipped,
+            "Word nested cell frame offsets without sprmPPc"
+        )));
+        assert!(!notes
+            .iter()
+            .any(|(kind, _)| *kind == crate::rejection::BestEffort::Approximated));
+    }
+    // Any other frame SPRM, even a wrap or an explicit anchor, keeps the
+    // framed-table gate.
+    for frame in [
+        [offset(0x8418, 2880), sprm(0x2423, &[2], false)].concat(),
+        [sprm(0x261b, &[0x20], false), offset(0x8418, 2880)].concat(),
+        // Special alignment codes are not measured offsets.
+        sprm(0x8418, &(-8i16).to_le_bytes(), false),
+        sprm(0x8419, &(-4i16).to_le_bytes(), false),
+    ] {
+        let bytes = nested_frame_source(frame.clone(), frame);
+        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
+            .expect_err("authored nested frame stays refused");
+        assert!(error.contains("unsupported formatting"), "{error}");
+    }
+}
+
+#[test]
+fn nested_row_terminator_offsets_stay_refused() {
+    // The Word controls cover nested cell paragraphs only. A depth-2 row
+    // terminator (sprmPFInnerTtp) with the same offsets keeps the gate.
+    let row = |frame: Vec<u8>| {
+        let mut properties = [nested_row(500), frame].concat();
+        if properties.len() % 2 == 0 {
+            properties.extend(sprm(0x2416, &[1], false));
+        }
+        properties
+    };
+    for frame in [offset(0x8418, 2880), offset(0x8419, 1440)] {
+        let bytes =
+            nested_frame_source_with_rows(Vec::new(), Vec::new(), row(frame.clone()), row(frame));
+        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
+            .expect_err("framed nested row terminator stays refused");
+        assert!(error.contains("unsupported formatting"), "{error}");
+    }
+}
+
+#[test]
+fn body_offsets_without_sprmppc_use_the_default_anchor() {
+    let text = "a\rb\r";
+    let units = text.encode_utf16().count();
+    let source = source_with_typography(
+        text,
+        &[(units, 2, 12240, 15840, 1, 720)],
+        None,
+        None,
+        None,
+        None,
+    );
+    let body = |frame: Vec<u8>| {
+        // sprmPFKeep 0 keeps the PAPX grpprl length odd.
+        let frame = [frame, sprm(0x2405, &[0], false)].concat();
+        with_papx(&source, &[(0, 2, frame), (2, units, Vec::new())])
+    };
+    // Word control: sprmPDyaAbs 1440 twips alone puts the frame 1440 twips
+    // below the top margin at the column's left edge.
+    let bytes = body(offset(0x8419, 1440));
+    crate::rejection::take_best_effort();
+    let result =
+        super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).unwrap();
+    let approximated: Vec<_> = crate::rejection::take_best_effort()
+        .into_iter()
+        .filter(|(kind, _)| *kind == crate::rejection::BestEffort::Approximated)
+        .collect();
+    assert_eq!(
+        approximated,
+        [(
+            crate::rejection::BestEffort::Approximated,
+            "Word paragraph frame without sprmPPc"
+        )]
+    );
+    let BodyElement::Paragraph(paragraph) = &result.document.body[0] else {
+        panic!("paragraph")
+    };
+    let frame = paragraph.frame_pr.as_ref().expect("frame");
+    assert_eq!(
+        (frame.h_anchor.as_str(), frame.v_anchor.as_str()),
+        ("text", "margin")
+    );
+    assert_eq!(
+        (frame.x_align.as_deref(), frame.y),
+        (Some("left"), Some(72.0))
+    );
+    // sprmPDxaAbs alone has an inline Y, and an unmeasured wrap (through)
+    // has no measured placement: both stay refused.
+    for frame in [
+        offset(0x8418, 2880),
+        // sprmPFKeepFollow 0 keeps the PAPX grpprl length odd.
+        [
+            offset(0x8419, 1440),
+            sprm(0x2423, &[5], false),
+            sprm(0x2406, &[0], false),
+        ]
+        .concat(),
+    ] {
+        let bytes = body(frame);
+        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
+            .expect_err("unmeasured frame without sprmPPc stays refused");
+        assert!(error.contains("unsupported formatting"), "{error}");
+    }
+}
+
+/// The CP after the last paragraph the fixture's PAPX FKP covers.
+pub(super) fn papx_end_cp(bytes: &[u8]) -> usize {
+    let cfb = CompoundFile::open(bytes).unwrap();
+    let word = cfb.stream("WordDocument").unwrap();
+    let table = cfb.stream("0Table").unwrap();
+    let bte = u32::from_le_bytes(word[0x102..0x106].try_into().unwrap()) as usize;
+    let pn = u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
+    let page = &word[pn * 512..(pn + 1) * 512];
+    let n = page[511] as usize;
+    let end = u32::from_le_bytes(page[n * 4..n * 4 + 4].try_into().unwrap()) as usize;
+    (end - 0x400) / 2
+}
+
+/// sprmPDyaAbs 1440 twips without sprmPPc; sprmPFKeep 0 keeps the PAPX
+/// grpprl length odd.
+fn anchorless_y() -> Vec<u8> {
+    [offset(0x8419, 1440), sprm(0x2405, &[0], false)].concat()
+}
+
+#[test]
+fn frames_without_sprmppc_stay_refused_outside_the_main_story() {
+    // A header paragraph: main 0..2, separator 2..3, header 3..5.
+    let slots = [None, Some("h\r"), None, None, None, None];
+    let source = source_with_typography(
+        "b\r",
+        &[(2, 2, 12240, 15840, 1, 720)],
+        None,
+        None,
+        None,
+        Some(&slots),
+    );
+    let end = papx_end_cp(&source);
+    let bytes = with_papx(
+        &source,
+        &[
+            (0, 3, Vec::new()),
+            (3, 5, anchorless_y()),
+            (5, end, Vec::new()),
+        ],
+    );
+    let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
+        .expect_err("header frame without sprmPPc stays refused");
+    assert!(error.contains("unsupported formatting"), "{error}");
+    // The same PAPX on the main-story paragraph is admitted.
+    let bytes = with_papx(&source, &[(0, 2, anchorless_y()), (2, end, Vec::new())]);
+    super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).unwrap();
+}
+
+#[test]
+fn nested_offsets_that_split_rows_stay_refused() {
+    let unframed = nested_frame_source(Vec::new(), Vec::new());
+    let unframed = super::super::direct_model(&CompoundFile::open(&unframed).unwrap(), 1_000_000)
+        .unwrap()
+        .document;
+    // Two nested rows with the same offsets stay one table, projected as
+    // the unframed rows are.
+    let same = nested_frame_source(offset(0x8418, 35), offset(0x8418, 35));
+    let same = super::super::direct_model(&CompoundFile::open(&same).unwrap(), 1_000_000)
+        .unwrap()
+        .document;
+    assert_eq!(
+        serde_json::to_value(&same.body).unwrap(),
+        serde_json::to_value(&unframed.body).unwrap()
+    );
+    // Different offsets split the rows into adjacent tables ([MS-DOC]
+    // 2.4.3), which no control covers.
+    let split = nested_frame_source(offset(0x8418, 35), offset(0x8418, 2880));
+    let error = super::super::direct_model(&CompoundFile::open(&split).unwrap(), 1_000_000)
+        .expect_err("split nested rows stay refused");
+    assert!(error.contains("unsupported formatting"), "{error}");
+}

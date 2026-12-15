@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { playWmf } from './wmf.js';
-import { cursiveCells, decodeWmfTextBytes } from './wmf-text.js';
+import { cursiveCells, decodeWmfTextBytes, defaultCharsetIsSymbol, playbackSymbolCoverage, SYMBOL_COVERAGE_FACES, type SymbolCoverageCache } from './wmf-text.js';
 import { decodeRasterOrMetafile, getIncompleteMetafileReport } from './raster-or-metafile.js';
 
 // Synthetic MS-WMF byte fixtures for META_TEXTOUT / META_EXTTEXTOUT and the
@@ -557,7 +557,6 @@ describe('WMF text: CharacterSet decoding', () => {
   });
 
   it.each([
-    [1, [0x41], 'undefined character set'], // DEFAULT_CHARSET is not in the MS-WMF table
     [77, [0x41], 'undefined character set'], // nor is MAC_CHARSET
     [130, [0xd4, 0x41], 'byte undefined in code page'],
     [161, [0xd2], 'byte undefined in code page'],
@@ -644,6 +643,119 @@ describe('WMF text: SYMBOL_CHARSET', () => {
   it('draws a table face the host has through its own symbol cmap', () => {
     const run = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62])), ['Symbol']);
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf061\uf062', '400 20px "Symbol", sans-serif']]);
+  });
+});
+
+describe('WMF text: DEFAULT_CHARSET', () => {
+  // The two records of issue #2622: the same face and bytes ("=+a"), only
+  // lfCharSet differs. DEFAULT_CHARSET realizes in the face's own charset.
+  it.each([1, 2])('plays a published symbol face under CharSet %i as symbol codes', (charset) => {
+    const run = play(picture(font({ charset, face: 'Symbol', pitchAndFamily: 0x12 }), extText(0, 50, [0x3d, 0x2b, 0x61])));
+    expect(run.painted()).toEqual(['=+α']);
+    expect(run.texts()[0].font).toBe('400 20px serif');
+    expect(run.unsupported).toEqual([]);
+  });
+
+  it('keeps a published symbol face the host draws in its own symbol cmap', () => {
+    const run = play(picture(font({ charset: 1, face: 'Symbol' }), extText(0, 50, [0x3d, 0x2b, 0x61])), ['Symbol']);
+    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf03d\uf02b\uf061', '400 20px "Symbol", sans-serif']]);
+    expect(run.unsupported).toEqual([]);
+  });
+
+  it('takes the symbol disposition of SYMBOL_CHARSET for a published face with an unmapped code', () => {
+    const run = play(picture(font({ charset: 1, face: 'MT Extra' }), extText(0, 50, [0x4b, 0x50])));
+    expect(run.texts().map((op) => op.args[0])).toEqual(['\uf04b\uf050']);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
+  });
+
+  it('draws printable ASCII in a face without a symbol encoding, as Word does (docx-120 D)', () => {
+    const run = play(picture(font({ charset: 1, face: 'Noto Sans', pitchAndFamily: 0x22 }), extText(0, 50, ascii('a+b=g'))));
+    expect(run.painted()).toEqual(['a+b=g']);
+    expect(run.texts()[0].font).toBe('400 20px "Noto Sans", sans-serif');
+    expect(run.unsupported).toEqual([]);
+    const plain = play(picture(font({ charset: 1 }), textOut(0, 50, ascii(' ~'))));
+    expect(plain.painted()).toEqual([' ~']);
+  });
+
+  it.each([
+    ['MS Gothic', [0x82, 0xa0], []], // Shift_JIS あ: never decoded in a guessed code page
+    ['Test Face', [0x61, 0x2b, 0xe9], []], // ASCII mixed with a byte >= 0x80
+    ['Test Face', [0x61, 0x09, 0x62], []], // ASCII mixed with a control byte
+    ['Private Symbols', [0x41, 0x80], ['Private Symbols']], // host coverage is not evidence
+  ] as const)('leaves %s text with a non-printable-ASCII byte under CharSet 1 undefined, as before', (face, bytes, installed) => {
+    const run = play(picture(font({ charset: 1, face }), extText(0, 50, [...bytes])), installed);
+    expect(run.texts()).toEqual([]);
+    expect(run.unsupported).toEqual(['META_EXTTEXTOUT (undefined character set)']);
+  });
+
+  it.each([[1, 'Test Face'], [1, 'Symbol'], [0, 'Test Face']] as const)(
+    'keeps the previous result of a META_TEXTOUT with a negative StringLength (CharSet %i, %s)',
+    (charset, face) => {
+      // StringLength 0x8000 is -32768 (MS-WMF 2.3.3.20, signed); it was always
+      // read unsigned, and DEFAULT_CHARSET then stays undefined.
+      const bytes = new Array(0x8000).fill(0x5a);
+      const run = play(picture(font({ charset, face }), record(0x0521, [...u16(0x8000), ...bytes, ...u16(50), ...u16(0)])));
+      if (charset === 1) {
+        expect(run.texts()).toEqual([]);
+        expect(run.unsupported).toEqual(['META_TEXTOUT (undefined character set)']);
+      } else {
+        expect(run.texts()).toHaveLength(1);
+      }
+    },
+  );
+
+  // Accepted differences from main (#2627): a CharSet 1 record main dropped
+  // now draws, so it takes part in the DC text state as any drawn record does.
+  it('lets a drawn CharSet 1 record consume the shared justification remainder, as GDI does', () => {
+    // BreakExtra 1 over BreakCount 2: the first break character drawn, in
+    // whichever output, takes the extra unit (same as CharSet 0).
+    const run = play(picture(font({ charset: 1 }), record(0x020a, [...u16(2), ...u16(1)]),
+      extText(0, 50, ascii(' A')), extText(0, 60, ascii(' A'))));
+    expect(run.texts().map((op) => op.args)).toEqual([[' ', 0, 50], ['A', 11, 50], [' A', 0, 60]]);
+  });
+
+  it('lets a drawn CharSet 1 record advance TA_UPDATECP, so a later undefined record reports only its CharSet', () => {
+    const run = play(picture(font({ charset: 1 }), moveTo(10, 50), textAlign(0x19),
+      textOut(0, 0, ascii('A')), textOut(0, 0, [0x82, 0xa0])));
+    expect(run.texts().map((op) => op.args)).toEqual([['A', 10, 50]]);
+    expect(run.unsupported).toEqual(['META_TEXTOUT (undefined character set)']);
+  });
+
+  it('resolves only a face with a published symbol encoding to the symbol encoding', () => {
+    expect(defaultCharsetIsSymbol('Test Face')).toBe(false);
+    expect(defaultCharsetIsSymbol('Wingdings')).toBe(true);
+    expect(defaultCharsetIsSymbol('MT Extra')).toBe(true);
+  });
+
+  it('shares symbol-code coverage across the records of one playback', () => {
+    const cache: SymbolCoverageCache = new Map();
+    const ctx = {} as CanvasRenderingContext2D;
+    // A record that never asks about a code adds no entry.
+    playbackSymbolCoverage(cache, ctx, 'Symbol', '');
+    expect(cache.size).toBe(0);
+    // A long stream of distinct faces (each created, used once and deleted)
+    // keeps at most SYMBOL_COVERAGE_FACES of them.
+    const live = context().ctx;
+    for (let i = 0; i < 5000; i++) {
+      playbackSymbolCoverage(cache, live, `Face ${i}`, '')(0x41);
+      expect(cache.size).toBeLessThanOrEqual(SYMBOL_COVERAGE_FACES);
+    }
+    expect(cache.size).toBe(SYMBOL_COVERAGE_FACES);
+    // The most recently used faces stay; a face used again moves to the end.
+    expect([...cache.keys()].at(-1)).toBe('\u0000Face 4999');
+    playbackSymbolCoverage(cache, live, 'Face 4990', '')(0x41);
+    expect([...cache.keys()].at(-1)).toBe('\u0000Face 4990');
+    expect(cache.size).toBe(SYMBOL_COVERAGE_FACES);
+    const run = play(picture(font({ charset: 2, face: 'Symbol' }),
+      extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62]), extText(0, 110, [0x62, 0x61])));
+    expect(run.painted()).toEqual(['αβ', 'αβ', 'βα']);
+    // Each distinct code is measured once per playback, not once per record.
+    const once = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62])));
+    const repeated = play(picture(font({ charset: 2, face: 'Symbol' }), extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62])));
+    const notProbed = play(picture(font({ charset: 0 }), extText(0, 50, [0x61, 0x62]), extText(0, 80, [0x61, 0x62])));
+    const oneRecord = play(picture(font({ charset: 0 }), extText(0, 50, [0x61, 0x62])));
+    // The second record costs what an ANSI record costs: no coverage probes.
+    expect(repeated.counts.measureText - once.counts.measureText).toBe(notProbed.counts.measureText - oneRecord.counts.measureText);
   });
 });
 

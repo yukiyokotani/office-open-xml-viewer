@@ -19,7 +19,8 @@
  *   (`Hg`, the weighted average-width letters). A SYMBOL_CHARSET string
  *   paints differently depending on whether the host face draws its codes
  *   (its repertoire's Unicode otherwise). For shared symbol tables both
- *   outcomes are returned. Records the player never draws (no font, malformed font,
+ *   outcomes are returned. A DEFAULT_CHARSET string in a face with a
+ *   published symbol encoding is a SYMBOL_CHARSET string. Records the player never draws (no font, malformed font,
  *   zero height, `@` vertical face, ETO_GLYPH_INDEX) paint nothing;
  * - EMF EMR_EXTTEXTOUTW (MS-EMF 2.3.5.8): the UTF-16 string, and for a string
  *   with Windows symbol cmap codes (U+F000–F0FF) every shared conversion
@@ -33,7 +34,7 @@
  */
 import { isSymbolFontFamily } from './symbol-font.js';
 import { isEmf, isWmf } from '../image/wmf.js';
-import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
+import { decodeWmfTextBytes, defaultCharsetIsSymbol, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
 import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
 
 /** The players' fixed probe and joiner texts: GDI text-metric probes
@@ -65,6 +66,7 @@ const ETO_OPAQUE = 0x0002;
 const ETO_CLIPPED = 0x0004;
 const ETO_GLYPH_INDEX = 0x0010;
 
+const DEFAULT_CHARSET = 1;
 const SYMBOL_CHARSET = 2;
 const PLACEABLE_MAGIC = 0x9ac6cdd7;
 
@@ -109,7 +111,7 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
     else objects[free] = object;
   };
   /** Visit one text record's texts; false once `visit` stops the walk. */
-  const text = (string: Uint8Array, options: number): boolean => {
+  const text = (string: Uint8Array, options: number, resolveDefault = true): boolean => {
     if (!font || !font.valid || font.height === 0 || font.face.startsWith('@') || (options & ETO_GLYPH_INDEX)) return true;
     if (string.length === 0) return true;
     if (!probed) {
@@ -118,11 +120,16 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
     }
     // Only the shared symbol tables contribute converted text to demand.
     // Playback-only conversions (MT Extra) use a generic family.
-    const symbol = font.charset === SYMBOL_CHARSET;
+    // A DEFAULT_CHARSET string in a face with a published symbol encoding
+    // plays as SYMBOL_CHARSET (wmf-text.ts defaultCharsetIsSymbol); in any
+    // other face only printable ASCII plays (decodeWmfTextBytes), and with a
+    // negative META_TEXTOUT StringLength nothing does.
+    const symbol = font.charset === SYMBOL_CHARSET
+      || (font.charset === DEFAULT_CHARSET && resolveDefault && defaultCharsetIsSymbol(font.face));
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
     const shared = symbol && isSymbolFontFamily(font.face);
     for (const covers of shared ? [false, true] : [symbol]) {
-      const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers);
+      const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers, resolveDefault);
       if ('problem' in decoded) continue;
       for (const unit of decoded.units) if (!visit(unit.text)) return false;
       if (!visit(decoded.units.map((unit) => unit.text).join(''))) return false;
@@ -174,7 +181,8 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
         if (remaining < 2) break;
         const length = u16(at);
         if (remaining - 2 < length + (length & 1) + 4) break;
-        if (!text(bytes.subarray(at + 2, at + 2 + length), 0)) return;
+        // StringLength is signed (MS-WMF 2.3.3.20); read unsigned as playback does.
+        if (!text(bytes.subarray(at + 2, at + 2 + length), 0, length <= 0x7fff)) return;
         break;
       }
       case META_EXTTEXTOUT: {

@@ -34,6 +34,9 @@ pub(super) struct LogicalColumn {
 pub(super) struct TableContext {
     pub(super) rows: Vec<RowContext>,
     pub(super) location: Option<TableLocation>,
+    /// Another table directly precedes or follows this one in the same
+    /// cell's source blocks. Marked once while that cell is indexed.
+    pub(super) adjacent_sibling: bool,
 }
 
 /// Native grammar ancestry, scoped to one `Index` and its owning story. These
@@ -239,10 +242,16 @@ impl Index {
         &self.tables
     }
 
-    /// The indexed [MS-DOC] 2.4.3 frame key for a paragraph that a second
-    /// pass of the same grammar identifies as its row's first-cell first
-    /// paragraph. Any disagreement with this index is a producer defect and
-    /// fails closed instead of emitting a different segmentation.
+    /// Whether another table directly precedes or follows table `id` in the
+    /// same cell. Word joins adjacent rows into one table, so such a pair
+    /// was split by [MS-DOC] 2.4.3 row identity (for example first-paragraph
+    /// frame facts). Constant time: the indexer marks the pairs once.
+    pub(super) fn has_adjacent_sibling_table(&self, id: usize) -> bool {
+        self.tables
+            .get(id)
+            .is_some_and(|table| table.adjacent_sibling)
+    }
+
     pub(super) fn first_paragraph_frame(&self, id: usize) -> Result<FrameKey, String> {
         let context = self
             .paragraph(id)?
@@ -406,6 +415,7 @@ fn index_event<
                 return Err(unsupported("Word table context cell count mismatch"));
             }
             for (source_cell_index, payload) in raw_row.cells.into_iter().enumerate() {
+                let mut previous_table = None;
                 for (source_block_index, block) in payload.blocks.into_iter().enumerate() {
                     if let SourceBlock::Table(child) = block {
                         set_location(
@@ -418,8 +428,19 @@ fn index_event<
                                 source_block_index,
                             },
                         )?;
+                        if let Some(previous) = previous_table.replace(child) {
+                            for id in [previous, child] {
+                                tables
+                                    .get_mut(id)
+                                    .ok_or_else(|| {
+                                        unsupported("Word source ancestry table outside index")
+                                    })?
+                                    .adjacent_sibling = true;
+                            }
+                        }
                         continue;
                     }
+                    previous_table = None;
                     let SourceBlock::Paragraph(id) = block else {
                         unreachable!()
                     };
@@ -459,6 +480,7 @@ fn index_event<
         tables.push(TableContext {
             rows,
             location: None,
+            adjacent_sibling: false,
         });
         reserve_additional(&mut output.blocks, 1, admit)?;
         output.blocks.push(SourceBlock::Table(table_id));
@@ -652,6 +674,77 @@ mod tests {
             index.paragraph(4_097).unwrap().unwrap().source_cell_index,
             None
         );
+    }
+
+    /// Every row gets its own frame key, so adjacent rows never join.
+    struct DistinctFrames;
+
+    impl Resolver for DistinctFrames {
+        fn table_style(&mut self, selected: Option<usize>) -> Result<Option<usize>, String> {
+            Ok(selected)
+        }
+        fn first_paragraph_frame(&mut self, paragraph: usize) -> Result<FrameKey, String> {
+            Ok(FrameKey {
+                x: (paragraph % 30_000) as i16 + 1,
+                ..FrameKey::default()
+            })
+        }
+    }
+
+    #[test]
+    fn adjacent_sibling_tables_are_marked_once_while_indexing() {
+        let nested_cell = || {
+            let mut p = properties(2, false, vec![]);
+            p.inner_cell = true;
+            (p, '\r')
+        };
+        let nested_row = || {
+            let mut p = properties(2, false, vec![cell(10, 0)]);
+            p.inner_row = true;
+            (p, '\r')
+        };
+        let outer_end = || {
+            [
+                (properties(1, false, vec![]), '\u{7}'),
+                (properties(1, true, vec![cell(10, 0)]), '\u{7}'),
+            ]
+        };
+        // 10,000 outer cells with one nested table each, then one cell whose
+        // two nested rows are split into adjacent tables by their keys, then
+        // one whose nested tables are separated by a paragraph.
+        let mut paragraphs = Vec::new();
+        for _ in 0..10_000 {
+            paragraphs.extend([nested_cell(), nested_row()]);
+            paragraphs.extend(outer_end());
+        }
+        paragraphs.extend([nested_cell(), nested_row(), nested_cell(), nested_row()]);
+        paragraphs.extend(outer_end());
+        paragraphs.extend([nested_cell(), nested_row()]);
+        paragraphs.push((properties(1, false, vec![]), '\r'));
+        paragraphs.extend([nested_cell(), nested_row()]);
+        paragraphs.extend(outer_end());
+        let index = Index::build_with_styles(
+            paragraphs.len(),
+            paragraphs,
+            &mut DistinctFrames,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let nested: Vec<_> = (0..index.tables().len())
+            .filter(|&id| {
+                matches!(
+                    index.tables()[id].location,
+                    Some(TableLocation::Cell { .. })
+                )
+            })
+            .collect();
+        assert_eq!(nested.len(), 10_004);
+        let marked: Vec<_> = nested
+            .iter()
+            .map(|&id| index.has_adjacent_sibling_table(id))
+            .collect();
+        assert!(marked[..10_000].iter().all(|value| !value));
+        assert_eq!(marked[10_000..], [true, true, false, false]);
     }
 
     #[test]
@@ -1349,6 +1442,7 @@ mod tests {
             tables.push(TableContext {
                 rows: Vec::new(),
                 location: None,
+                adjacent_sibling: false,
             });
         }
 
