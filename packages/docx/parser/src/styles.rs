@@ -514,9 +514,9 @@ pub struct FramePrFacts {
     pub x_align: Option<String>,
     pub y_align: Option<String>,
     /// Every authored attribute as written, `(name, raw value)`, layered by
-    /// name like the typed facts. A `w:` attribute is keyed by its local
-    /// name, any other by `{namespace}name`. No trimming or parsing: the
-    /// cancellation table and the zero-width rule compare these literally.
+    /// name like the typed facts; only `w:` attributes, keyed by local name.
+    /// No trimming or parsing: the cancellation table and the zero-width
+    /// rule compare these literally.
     pub raw: Vec<(String, String)>,
 }
 
@@ -2510,14 +2510,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             y_align: attr_w(fp, "yAlign"),
             raw: fp
                 .attributes()
-                .map(|attr| {
-                    let name = if ooxml_common::ns::is_w_ns(attr.namespace()) {
-                        attr.name().to_string()
-                    } else {
-                        format!("{{{}}}{}", attr.namespace().unwrap_or(""), attr.name())
-                    };
-                    (name, attr.value().to_string())
-                })
+                .filter(|attr| ooxml_common::ns::is_w_ns(attr.namespace()))
+                .map(|attr| (attr.name().to_string(), attr.value().to_string()))
                 .collect(),
         }));
     }
