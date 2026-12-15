@@ -414,12 +414,6 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      *  opening mark that starts this line (px); the line has that much more
      *  room and starts that much earlier. */
     lineStartCompressionPx: 0,
-    /** The current line was refused its half cell and is laid out again
-     *  without it (performRefuseLineStartCompression). */
-    lineStartCompressionRefused: false,
-    /** The state the current line started from, kept while topLinePunct may
-     *  give it a half cell (performCaptureLineStart). */
-    lineStartState: null as GapTransaction['snapshot'],
     /** The current line holds an item that is not inkless
      *  (isInklessLineItem); restored with the line's admissions. */
     lineHasInk: false,

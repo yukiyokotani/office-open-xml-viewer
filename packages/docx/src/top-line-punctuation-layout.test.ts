@@ -139,45 +139,6 @@ function lineContents(body: string): string[] {
   return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''));
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-/** Each line of the first paragraph on the first page: its content (as
- * lineContents), where it starts and where its last visible cluster ends (pt
- * from the left margin), and whether its last grapheme cluster, read across
- * its text pieces, starts with a line-end-forbidden opener. */
-function lineGeometry(body: string): { text: string; startPt: number; visibleEndPt: number; forbiddenEnd: boolean }[] {
-  const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
-  if (node?.kind !== 'paragraph') throw new Error('no paragraph');
-  return node.lines.map((line) => {
-    let startPt = Number.POSITIVE_INFINITY;
-    let visibleEndPt = 0;
-    let text = '';
-    for (const piece of line.placements) {
-      if (piece.kind === 'text') {
-        const first = piece.clusters[0];
-        if (first) startPt = Math.min(startPt, piece.origin.xPt + first.offset.xPt - 72);
-        text += piece.text;
-        const visible = piece.text.replace(/[\s\u3000]+$/u, '');
-        const trailing = [...piece.text].length - [...visible].length;
-        const last = piece.clusters[piece.clusters.length - 1 - trailing];
-        if (visible.length > 0 && last) visibleEndPt = piece.origin.xPt + last.offset.xPt + last.advancePt - 72;
-      } else if ('bounds' in piece && piece.bounds) {
-        startPt = Math.min(startPt, piece.bounds.xPt - 72);
-        visibleEndPt = piece.bounds.xPt + piece.bounds.widthPt - 72;
-        text = '';
-      }
-    }
-    const clusters = [...graphemes.segment(text.replace(/[\s\u3000]+$/u, ''))];
-    const forbiddenEnd = '（「'.includes(clusters.at(-1)?.segment.charAt(0) || 'x');
-    return {
-      text: line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''),
-      startPt: Number.isFinite(startPt) ? startPt : 0,
-      visibleEndPt,
-      forbiddenEnd,
-    };
-  });
-}
-
 /** An inline picture `widthPt` square. */
 function inlinePicture(widthPt: number): string {
   const size = widthPt * EMU;
@@ -226,14 +187,6 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(picture(100, 100) + run('甲'.repeat(10) + '（乙乙')))).toEqual({ xPt: 200, line: 0 });
     // A picture at the margin moves the paragraph's first line start.
     expect(markStart(paragraph(picture(0, 100) + run('（乙乙')))).toEqual({ xPt: 100, line: 0 });
-  });
-
-  it('keeps an opener its allowance admitted off the line end (kinsoku)', () => {
-    // Four cells fit the 36pt band only with the half cell; the Latin word
-    // after the last opener does not fit, and the opener moves down with it.
-    const texts = lineTexts(paragraph(run('（甲甲（') + run('ABC') + run(' 甲'), { bandPt: 36 }));
-    expect(texts[0]).toBe('（甲甲');
-    expect(texts[1]?.startsWith('（ABC')).toBe(true);
   });
 
   it('counts a tab in a field result', () => {
@@ -308,40 +261,43 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(run('（')))).toEqual({ xPt: -5, line: 0 });
   });
 
-  // Every way a line can end: wherever the half cell is all that lets a
-  // line-end-forbidden character onto a line, that line is laid out as
-  // without the rule (performFlush refuses the half cell), so the breaks are
-  // those without the rule. Tabs and fields keep a paragraph out of scope.
-  const sized = (text: string, halfPoints: number) => run(text).replace('<w:sz w:val="40"/>', `<w:sz w:val="${halfPoints}"/>`);
-  const opener4 = run('（甲甲（');
+  // Every way a line can end. Compression gives a line led by a compressed
+  // mark a measure wider by its half cell, and nothing else: each line is the
+  // first line the paragraph without the rule sets from the same start with
+  // that measure (expectedLines). Where that differs from the paragraph
+  // without the rule, the case name says so.
+  const opener4 = text('（甲甲（');
   /** A 2pt run of differently formatted text: one 1pt cell. */
-  const mark = (text: string) => run(text, 'ja-JP', '<w:b/>').replace('<w:sz w:val="40"/>', '<w:sz w:val="4"/>');
-  it.each([
-    ['text overflow', opener4 + run('ABCD') + run(' 甲'), 36, ''],
-    ['an inline equation', opener4 + '<m:oMath><m:r><m:t>xyz</m:t></m:r></m:oMath>' + run('甲'), 36, ''],
-    ['an inline picture', opener4 + inlinePicture(15) + run('甲'), 36, ''],
-    ['a manual line break', opener4 + '<w:r><w:br/></w:r>' + run('甲'), 36, ''],
-    ['the paragraph end', opener4, 36, ''],
-    ['an optional hyphen', opener4 + run('a').replace('</w:t></w:r>', '</w:t><w:softHyphen/><w:t>b</w:t></w:r>') + run(' 甲'), 36, ''],
-    ['a justified Latin word', opener4 + run('ABCD') + run(' 甲'), 36, '<w:jc w:val="both"/>'],
-    ['white space before a manual break', opener4 + run(' ', 'en-US') + '<w:r><w:br/></w:r>' + run('甲'), 35, ''],
-    ['a smaller opener after content the half cell let on', run('（甲甲') + sized('乙', 28) + sized('（', 12), 35, ''],
-    ['a variation selector in its own run', opener4 + mark('\ufe00'), 39, ''],
-    ['a combining mark in its own run', opener4 + mark('\u3099'), 39, ''],
-    ['a joiner in its own run', opener4 + mark('\u200d'), 39, ''],
-    ['an emoji modifier in its own run', opener4 + mark('\u{1f3fb}'), 39, ''],
-    ['an emoji modifier in the same run', run('（甲甲（\u{1f3fb}'), 39, ''],
-    ['a joiner sequence in its own run', opener4 + mark('\u{1f466}\u200d\u{1f466}'), 39, ''],
-    ['a keycap sequence', run('（甲甲甲') + mark('#\ufe0f\u20e3'), 39, ''],
-    ['a regional-indicator pair', run('（甲甲甲') + mark('\u{1f1ef}\u{1f1f5}'), 39, ''],
-  ])('never ends a line with an opener only its half cell let on: %s', (_path, runs, bandPt, pPr) => {
-    const body = (top: boolean) => paragraph(runs, { bandPt, top, pPr });
-    const off = lineContents(body(false));
-    expect(off[0]?.startsWith('（甲甲')).toBe(true);
-    expect(lineContents(body(true))).toEqual(off);
+  const mark = (value: string) => text(value, 4, '<w:b/>');
+  const math = (value: string): Token => ({ kind: 'object', xml: `<m:oMath><m:r><m:t>${value}</m:t></m:r></m:oMath>` });
+  it.each<[string, Token[], number, string?]>([
+    ['text overflow (wider than without the rule)', [opener4, text('ABCD'), text(' 甲')], 36],
+    ['an inline equation (wider than without the rule)', [opener4, math('xyz'), text('甲')], 36],
+    ['an inline picture (wider than without the rule)', [opener4, { kind: 'object', xml: inlinePicture(15) }, text('甲')], 36],
+    ['a manual line break (wider than without the rule)', [opener4, BREAK, text('甲')], 36],
+    ['the paragraph end (wider than without the rule)', [opener4], 36],
+    ['an optional hyphen (wider than without the rule)', [opener4, { kind: 'whole', text: 'ab', xml: run('a').replace('</w:t></w:r>', '</w:t><w:softHyphen/><w:t>b</w:t></w:r>') }, text(' 甲')], 36],
+    ['a justified Latin word (wider than without the rule)', [opener4, text('ABCD'), text(' 甲')], 36, '<w:jc w:val="both"/>'],
+    ['white space before a manual break (wider than without the rule)', [opener4, text(' ', 40, '', 'en-US'), BREAK, text('甲')], 35],
+    ['a smaller opener after content (wider than without the rule)', [text('（甲甲'), text('乙', 28), text('（', 12)], 35],
+    ['a variation selector in its own run (wider than without the rule)', [opener4, mark('︀')], 39],
+    ['a combining mark in its own run (wider than without the rule)', [opener4, mark('゙')], 39],
+    ['a joiner in its own run (wider than without the rule)', [opener4, mark('‍')], 39],
+    ['an emoji modifier in its own run (wider than without the rule)', [opener4, mark('\u{1f3fb}')], 39],
+    ['an emoji modifier in the same run', [text('（甲甲（\u{1f3fb}')], 39],
+    ['a joiner sequence in its own run (wider than without the rule)', [opener4, mark('\u{1f466}‍\u{1f466}')], 39],
+    ['a keycap sequence (wider than without the rule)', [text('（甲甲甲'), mark('#️⃣')], 39],
+    ['a regional-indicator pair (wider than without the rule)', [text('（甲甲甲'), mark('\u{1f1ef}\u{1f1f5}')], 39],
+    ['a zero-width space after an opener (wider than without the rule)', [opener4, mark('​'), text('甲')], 39],
+    ['seventeen regional indicators in their own run', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
+  ])('breaks a line led by a compressed mark as the paragraph without the rule breaks it a half cell wider: %s', (_path, tokens, bandPt, pPr = '') => {
+    const on = lineContents(paragraph(tokensXml(tokens), { bandPt, pPr }));
+    expect(on).toEqual(expectedLines(tokens, bandPt, pPr));
+    const off = lineContents(paragraph(tokensXml(tokens), { bandPt, pPr, top: false }));
+    expect(_path.includes('wider than without the rule')).toBe(JSON.stringify(on) !== JSON.stringify(off));
   });
 
-  it('breaks as without the rule wherever the half cell does not lead a line (randomized)', () => {
+  it('breaks every line as the paragraph without the rule breaks it from the same start (randomized)', () => {
     let seed = 0x2630;
     const random = () => {
       seed = (seed + 0x6d2b79f5) | 0;
@@ -350,52 +306,148 @@ describe('topLinePunct through the parser and layout', () => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
-    const characters = ['（', '（', '「', '甲', '乙', 'あ', '）', '、', ' ', '\ufe00', '\u{1f3fb}'];
-    const tokens = () => {
-      const count = 3 + Math.floor(random() * 6);
-      let xml = '';
-      for (let index = 0; index < count; index += 1) {
+    const characters = ['（', '（', '「', '甲', '乙', 'あ', '）', '、', ' ', '︀', '\u{1f3fb}'];
+    const separate = ['︀', '゙', '‍', '​', '\u{1f3fb}', '‍\u{1f466}', '#️⃣',
+      '\u{1f1ef}\u{1f1f5}', '\u{1f1ef}'.repeat(5)];
+    const sample = (): Token[] => {
+      const tokens: Token[] = [text(pick(['（', '「', '（甲']))];
+      for (let count = 3 + Math.floor(random() * 6); count > 0; count -= 1) {
         const roll = random();
-        if (roll < 0.08) xml += '<w:r><w:br/></w:r>';
-        else if (roll < 0.14) xml += '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>';
-        else if (roll < 0.22) {
-          const text = pick(['\ufe00', '\u3099', '\u200d', '\u{1f3fb}', '\u200d\u{1f466}', '#\ufe0f\u20e3', '\u{1f1ef}\u{1f1f5}']);
-          xml += pick([run(text, 'ja-JP', '<w:b/>'), sized(text, 4).replace('<w:rPr>', '<w:rPr><w:b/>')]);
-        }
+        if (roll < 0.08) tokens.push(BREAK);
+        else if (roll < 0.14) tokens.push(math('x'));
+        else if (roll < 0.22) tokens.push(text(pick(separate), pick([40, 4]), '<w:b/>'));
         else {
-          let text = '';
-          for (let length = 1 + Math.floor(random() * 3); length > 0; length -= 1) text += pick(characters);
-          xml += text.trim() === '' ? run(text, 'en-US') : sized(text, pick([40, 40, 28, 12]));
+          let value = '';
+          for (let length = 1 + Math.floor(random() * 3); length > 0; length -= 1) value += pick(characters);
+          tokens.push(value.trim() === '' ? text(value, 40, '', 'en-US') : text(value, pick([40, 40, 28, 12])));
         }
       }
-      return xml;
+      return tokens;
     };
     const failures: string[] = [];
-    for (let sample = 0; sample < 60; sample += 1) {
-      const runs = run(pick(['（', '「', '（甲'])) + tokens();
+    let compressedLines = 0;
+    for (let index = 0; index < 40; index += 1) {
+      const tokens = sample();
       for (const bandPt of [22, 31, 36, 47]) {
-        const on = lineGeometry(paragraph(runs, { bandPt }));
-        const off = lineGeometry(paragraph(runs, { bandPt, top: false }));
-        const label = `${bandPt}pt ${JSON.stringify(off.map((line) => line.text))} / ${JSON.stringify(on.map((line) => line.text))}`;
-        // No line ends, at its visible end, with a line-end-forbidden
-        // character it could not hold without its half cell, unless the
-        // paragraph without the rule sets that same line (an overlong unit).
-        for (const line of on) {
-          if (line.forbiddenEnd && line.visibleEndPt - line.startPt > bandPt + 0.01
-            && !off.some((other) => other.text === line.text)) failures.push(`forbidden end: ${label}`);
+        const on = lineContents(paragraph(tokensXml(tokens), { bandPt }));
+        const expected = expectedLines(tokens, bandPt, '', () => { compressedLines += 1; });
+        if (JSON.stringify(on) !== JSON.stringify(expected)) {
+          failures.push(`${bandPt}pt ${JSON.stringify(tokens.map((t) => t.kind === 'text' ? [t.text, /w:val="(\d+)"/.exec(t.xml('x'))?.[1]] : t.kind))} ${JSON.stringify(expected)} / ${JSON.stringify(on)}`);
         }
-        // The breaks are those without the rule up to the first line the half
-        // cell legitimately changed: a line that kept its half cell, which is
-        // broken by the same paths in its wider room (where a cluster that
-        // overflows it may move more of it down than the narrower room did).
-        const first = on.findIndex((line, index) => line.text !== off[index]?.text);
-        if (first < 0) {
-          if (on.length !== off.length) failures.push(`line count: ${label}`);
-          continue;
-        }
-        if (!(on[first]!.startPt < 0)) failures.push(`breaks: ${label}`);
       }
     }
     expect(failures).toEqual([]);
-  }, 60_000);
+    expect(compressedLines).toBeGreaterThan(50);
+  }, 120_000);
+
+  it('reproduces the paragraph without the rule through its own oracle', () => {
+    // The oracle's line-by-line restart is faithful: without compression it
+    // sets exactly the lines the whole paragraph sets.
+    const tokens = [text('（甲'), text('乙（', 28), BREAK, text('（あ︀', 12), math('x'), text(' 「甲'), mark('\u{1f3fb}'), text('甲乙あ')];
+    for (const bandPt of [22, 31, 47]) {
+      expect(expectedLines(tokens, bandPt, '', undefined, false))
+        .toEqual(lineContents(paragraph(tokensXml(tokens), { bandPt, top: false })));
+    }
+  });
 });
+
+/** A piece of a test paragraph: a run of text (splittable at any character,
+ * keeping its formatting), an unsplittable run shown as `text`, an object
+ * shown as one non-text placement, or a manual line break. */
+type Token =
+  | { kind: 'text'; text: string; xml: (value: string) => string }
+  | { kind: 'whole'; text: string; xml: string }
+  | { kind: 'object'; xml: string }
+  | { kind: 'break' };
+
+const BREAK: Token = { kind: 'break' };
+
+/** A text run of `value` at `halfPoints` (40: 10pt cells). */
+function text(value: string, halfPoints = 40, extra = '', lang = 'ja-JP'): Token {
+  return {
+    kind: 'text',
+    text: value,
+    xml: (part) => run(part, lang, extra).replace('<w:sz w:val="40"/>', `<w:sz w:val="${halfPoints}"/>`),
+  };
+}
+
+function tokensXml(tokens: readonly Token[]): string {
+  return tokens.map((token) => token.kind === 'text' ? token.xml(token.text)
+    : token.kind === 'break' ? '<w:r><w:br/></w:r>' : token.xml).join('');
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** The half cell (pt) of a line starting at `tokens`: half the cell of a
+ * leading full-width opener of a Japanese run that is a grapheme cluster of
+ * its own, read across the runs after it (the measurer gives every
+ * character half an em). */
+function halfCellAt(tokens: readonly Token[]): number {
+  const head = tokens[0];
+  if (head?.kind !== 'text' || !'（「'.includes(head.text.charAt(0))) return 0;
+  if (!head.xml('x').includes('w:eastAsia="ja-JP"')) return 0;
+  let following = head.text;
+  for (const token of tokens.slice(1)) {
+    if (following.length > 1 || token.kind !== 'text') break;
+    following += token.text;
+  }
+  if ([...graphemes.segment(following)][0]!.segment.length !== 1) return 0;
+  const halfPoints = Number(/<w:sz w:val="(\d+)"\/>/.exec(head.xml('x'))![1]);
+  return halfPoints / 2 / 2 / 2;
+}
+
+/** The lines the paragraph of `tokens` should set under topLinePunct: from
+ * each line's start, the first line the paragraph without the rule sets from
+ * there in a band wider by that line's half cell. */
+function expectedLines(
+  tokens: readonly Token[],
+  bandPt: number,
+  pPr: string,
+  onCompressed?: () => void,
+  compress = true,
+): string[] {
+  const lines: string[] = [];
+  let rest = [...tokens];
+  while (rest.length > 0) {
+    const half = compress ? halfCellAt(rest) : 0;
+    if (half > 0) onCompressed?.();
+    const line = lineContents(paragraph(tokensXml(rest), { bandPt: bandPt + half, pPr, top: false }))[0] ?? '';
+    lines.push(line);
+    rest = consumeLine(rest, line);
+    if (rest[0]?.kind === 'break') {
+      rest = rest.slice(1);
+      if (rest.length === 0) lines.push('');
+    }
+  }
+  return lines;
+}
+
+/** The tokens after a line of content `line` (lineContents) taken from the
+ * start of `tokens`; a text run the line ends inside is split there. */
+function consumeLine(tokens: readonly Token[], line: string): Token[] {
+  let remaining = line;
+  const rest = [...tokens];
+  while (remaining.length > 0) {
+    const token = rest[0];
+    if (token === undefined) throw new Error(`line ${line} runs past the paragraph`);
+    if (token.kind === 'object') {
+      const marker = /^\[[a-z-]+\]/.exec(remaining);
+      if (!marker) throw new Error(`line ${line} has no object at ${remaining}`);
+      remaining = remaining.slice(marker[0].length);
+      rest.shift();
+    } else if (token.kind === 'whole') {
+      if (!remaining.startsWith(token.text)) throw new Error(`line ${line} ends inside ${token.text}`);
+      remaining = remaining.slice(token.text.length);
+      rest.shift();
+    } else if (token.kind === 'text') {
+      const shared = Math.min(remaining.length, token.text.length);
+      if (remaining.slice(0, shared) !== token.text.slice(0, shared)) throw new Error(`line ${line} differs at ${token.text}`);
+      remaining = remaining.slice(shared);
+      if (shared === token.text.length) rest.shift();
+      else rest[0] = { ...token, text: token.text.slice(shared) };
+    } else {
+      throw new Error(`line ${line} runs into a break`);
+    }
+  }
+  return rest;
+}

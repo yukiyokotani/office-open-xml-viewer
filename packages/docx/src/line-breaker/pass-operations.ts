@@ -1,5 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { lastGraphemeStart, lineStartsWithTopLineMark, topLineAllowanceAvailable, topLineMark } from './top-line-punctuation.js';
+import { lineStartsWithTopLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -465,7 +465,6 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.lineXOffset = 0;
   breakerState.lineMaxWidth = maxWidth;
   breakerState.lineStartCompressionPx = 0;
-  breakerState.lineStartCompressionRefused = false;
   breakerState.lineWindowLeftPt = undefined;
   breakerState.lineWindowRightPt = undefined;
   breakerState.lineMarginExtension = marginExtensionWidth(operationState);
@@ -920,161 +919,16 @@ export function performCaptureGapSnapshot(
   const { breakerState } = operationState;
   const transaction = breakerState.gapTransaction;
   if (!transaction?.narrowed) return;
-  transaction.snapshot = captureLineStartState(breakerState, includeInHand);
-}
-
-/** The breaker state at the start of a line, from which the line is laid out
- * again (a rejected float-gap fragment, a refused line-start half cell). */
-export type LineStartState = NonNullable<GapTransaction['snapshot']>;
-
-function captureLineStartState(breakerState: PassOperationState['breakerState'], includeInHand: boolean): LineStartState {
   const {
     lines, queue, currentLine: _line, admissions: _admissions, latinLineGaps: _gaps,
-    gapTransaction: _transaction, lineStartState: _lineStart, inHand, snapBlock, ...scalars
+    gapTransaction: _transaction, inHand, snapBlock, ...scalars
   } = breakerState;
-  return {
+  transaction.snapshot = {
     scalars: { ...scalars },
     snapBlock: snapBlock ? { ...snapBlock } : null,
     linesLength: lines.length,
     queue: queue.snapshot(includeInHand ? inHand : undefined),
   };
-}
-
-function restoreLineStartState(breakerState: PassOperationState['breakerState'], snapshot: LineStartState): void {
-  Object.assign(breakerState, snapshot.scalars);
-  breakerState.snapBlock = snapshot.snapBlock
-    ? { ...(snapshot.snapBlock as NonNullable<typeof breakerState.snapBlock>) }
-    : null;
-  breakerState.lines.length = snapshot.linesLength;
-  breakerState.queue.restore(snapshot.queue);
-  breakerState.currentLine = [];
-  breakerState.admissions = [];
-  breakerState.lineHasInk = false;
-  breakerState.kinsokuBlockedLength = 0;
-  breakerState.latinLineGaps = [];
-  breakerState.mixedSpace = createMixedSpaceState();
-  breakerState.inHand = undefined;
-}
-
-/** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: thrown by performFlush, the one
- * place a line is committed, when the line ends at its visible end with a
- * line-end-forbidden character that only its half cell let on. The line is
- * then laid out again from its start without the half cell
- * (performRefuseLineStartCompression). */
-export class LineStartCompressionRefusal extends Error {
-  constructor() {
-    super('The line-start half cell admitted a line-end-forbidden end');
-    this.name = 'LineStartCompressionRefusal';
-  }
-}
-
-/** Keep the state the current line starts from, once per line, while it
- * holds nothing yet: a refused half cell lays the line out again from it. */
-export function performCaptureLineStart(operationState: PassOperationState): void {
-  const { breakerState } = operationState;
-  if (breakerState.currentLine.length > 0 || breakerState.gapTransaction?.narrowed) return;
-  if (breakerState.lineStartState?.linesLength === breakerState.lines.length) return;
-  if (!lineMayTakeHalfCell(operationState)) return;
-  breakerState.lineStartState = captureLineStartState(breakerState, false);
-}
-
-/** Lay the current line out again from its start as the paragraph without
- * topLinePunct lays it out: with no half cell, every path places and commits
- * exactly what it places and commits without the rule. */
-export function performRefuseLineStartCompression(
-  operationState: PassOperationState,
-  refusal: LineStartCompressionRefusal,
-): void {
-  const { breakerState } = operationState;
-  const snapshot = breakerState.lineStartState;
-  if (!snapshot || snapshot.linesLength !== breakerState.lines.length) throw refusal;
-  restoreLineStartState(breakerState, snapshot);
-  breakerState.lineStartState = snapshot;
-  breakerState.lineStartCompressionPx = 0;
-  breakerState.lineStartCompressionRefused = true;
-}
-
-/** Whether the line about to be committed must be laid out again without
- * its half cell: it does not fit the room it has without the half cell
- * (trailing white space aside), and its visible end is not proven to be a
- * line-end-allowed base character (§17.3.1.16) or an inline picture or
- * equation. Proven means the last grapheme cluster (UAX #29) of the line's
- * text, segmented across its items, is one code point outside the
- * line-end-forbidden set; any longer cluster, an unknown item, an empty
- * line, a cluster that may have begun before the text read, or a runtime
- * without a segmenter is not. The replay is the unchanged path, so doubt
- * costs nothing but the half cell. */
-function lineStartCompressionRefused(operationState: PassOperationState): boolean {
-  const { breakerState, kinsoku } = operationState;
-  const allowance = breakerState.lineStartCompressionPx;
-  if (allowance <= 0) return false;
-  const end = visibleLineEnd(operationState);
-  if (operationState.fitsMeasuredWidth(breakerState.currentWidth - end.trailingPx, operationState.availW() - allowance)) return false;
-  if (end.kind === 'object') return false;
-  return end.kind !== 'text' || (kinsoku.enabled && kinsoku.lineEndForbidden.has(end.codePoint));
-}
-
-const TRAILING_WHITE_SPACE_RE = /[\s\u3000]+$/u;
-/** Text read back from the line's end before its last cluster is trusted. */
-const LINE_END_CONTEXT_UNITS = 32;
-
-/** The visible end of the current line and the advance of the white space
- * after it: the code point of its last grapheme cluster when that cluster is
- * one code point read with text before it, an inline picture or equation,
- * or nothing provable. */
-function visibleLineEnd(operationState: PassOperationState):
-  { kind: 'text'; codePoint: number; trailingPx: number }
-  | { kind: 'object' | 'unknown'; trailingPx: number } {
-  const line = operationState.breakerState.currentLine;
-  let trailingPx = 0;
-  let index = line.length - 1;
-  let text = '';
-  for (; index >= 0; index -= 1) {
-    const item = line[index]!;
-    if (isInklessLineItem(item)) continue;
-    if (!('text' in item)) {
-      return 'imagePath' in item || 'math' in item ? { kind: 'object', trailingPx } : { kind: 'unknown', trailingPx };
-    }
-    text = item.text.replace(TRAILING_WHITE_SPACE_RE, '');
-    if (text.length === 0) {
-      trailingPx += item.measuredWidth;
-      continue;
-    }
-    if (text.length < item.text.length) {
-      trailingPx += Math.max(0, item.measuredWidth - operationState.strAdvance(item, text));
-    }
-    break;
-  }
-  if (text.length === 0) return { kind: 'unknown', trailingPx };
-  // A cluster may run across items (a mark or selector in its own run):
-  // read the text before the last visible item too, up to an object.
-  for (index -= 1; index >= 0 && text.length < LINE_END_CONTEXT_UNITS; index -= 1) {
-    const item = line[index]!;
-    if (isInklessLineItem(item)) continue;
-    if (!('text' in item)) break;
-    text = item.text + text;
-  }
-  const start = lastGraphemeStart(text);
-  // A cluster at the start of the text read may have begun before it.
-  if (start === undefined || start === 0) return { kind: 'unknown', trailingPx };
-  const codePoint = text.codePointAt(start)!;
-  return String.fromCodePoint(codePoint).length === text.length - start
-    ? { kind: 'text', codePoint, trailingPx }
-    : { kind: 'unknown', trailingPx };
-}
-
-/** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: whether a line starting now may take
- * a half cell at all: no float reaches the paragraph, and the first inked
- * item waiting is a mark the rule compresses. */
-function lineMayTakeHalfCell(operationState: PassOperationState): boolean {
-  if (!topLineAllowanceAvailable(operationState.wrapCtx)) return false;
-  const queue = operationState.breakerState.queue[Symbol.iterator]();
-  for (let next = queue.next(); !next.done; next = queue.next()) {
-    const item = next.value;
-    if (isInklessLineItem(item)) continue;
-    return 'text' in item && topLineMark(item, { [Symbol.iterator]: () => queue }) !== undefined;
-  }
-  return false;
 }
 
 /** Called by every placement path that would force its unit into the
@@ -1119,7 +973,19 @@ export function performRejectGap(
   const transaction = breakerState.gapTransaction;
   const snapshot = transaction?.snapshot;
   if (!transaction || !snapshot || !transaction.window) throw rejection;
-  restoreLineStartState(breakerState, snapshot);
+  Object.assign(breakerState, snapshot.scalars);
+  breakerState.snapBlock = snapshot.snapBlock
+    ? { ...(snapshot.snapBlock as NonNullable<typeof breakerState.snapBlock>) }
+    : null;
+  breakerState.lines.length = snapshot.linesLength;
+  breakerState.queue.restore(snapshot.queue);
+  breakerState.currentLine = [];
+  breakerState.admissions = [];
+  breakerState.lineHasInk = false;
+  breakerState.kinsokuBlockedLength = 0;
+  breakerState.latinLineGaps = [];
+  breakerState.mixedSpace = createMixedSpaceState();
+  breakerState.inHand = undefined;
   // A replay ends the fragment before the forced unit. If the replay cannot
   // reach that source boundary, the whole fragment is rejected instead.
   if (rejection.stopBefore && !transaction.stopBefore) {
@@ -1303,7 +1169,6 @@ export function performFlush(
   brTerminated = false,
   nextStart?: LineBoundary,
 ) {
-  if (lineStartCompressionRefused(operationState)) throw new LineStartCompressionRefusal();
   const {
     breakerState,
     materializeLatinSpaceCompression,
@@ -1612,7 +1477,6 @@ export function performFlush(
   breakerState.latinLineGaps = [];
   breakerState.latinUniformGapCapacity = undefined;
   breakerState.lineLabelShiftPx = 0;
-  breakerState.lineHasInk = false;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
   startLine(lineHeadRequirement(nextStart));
 }

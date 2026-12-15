@@ -59,7 +59,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { LineGapRejection, LineStartCompressionRefusal, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -132,12 +132,6 @@ export type BreakOpportunityIteratorContext = Pick<
 export interface GapTransactionHooks {
   readonly captureGapSnapshot: () => void;
   readonly rejectGap: (rejection: LineGapRejection) => void;
-  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: given only to a pass whose lines
-   * may take a half cell. */
-  readonly lineStart?: {
-    readonly capture: () => void;
-    readonly refuse: (refusal: LineStartCompressionRefusal) => void;
-  };
 }
 
 function sameBoundary(left: LineBoundary | undefined, right: LineBoundary): boolean {
@@ -211,15 +205,13 @@ export function iterateBreakOpportunities(
       }
       if (breakerState.currentLine.length === 0) hooks?.captureGapSnapshot();
     }
-    if (breakerState.currentLine.length === 0) hooks?.lineStart?.capture();
     const seg = breakerState.queue.shift()!;
     breakerState.inHand = seg;
     try {
       processQueuedSegment(context, seg, resolveCompletedTabCells);
     } catch (error) {
-      if (error instanceof LineStartCompressionRefusal && hooks?.lineStart) hooks.lineStart.refuse(error);
-      else if (!(error instanceof LineGapRejection) || !hooks) throw error;
-      else hooks.rejectGap(error);
+      if (!(error instanceof LineGapRejection) || !hooks) throw error;
+      hooks.rejectGap(error);
     }
     breakerState.inHand = undefined;
   }
@@ -292,14 +284,11 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   } = context;
   const s = seg as LayoutTextSeg;
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the segment that starts the line
-  // decides its extra room before it is fitted (topLineAllowance, which
-  // kinsoku retraction reads for the line it fills next).
-  // Only a line whose start state is kept (performCaptureLineStart) may take
-  // it: a refused half cell lays the line out again from there.
-  if (s.topLinePunct === true && !breakerState.lineHasInk && !breakerState.lineStartCompressionRefused
-    && breakerState.lineStartState?.linesLength === breakerState.lines.length) {
-    const allowance = topLineAllowance(s, breakerState.queue, context);
-    if (allowance > 0) breakerState.lineStartCompressionPx = allowance;
+  // decides, before it is fitted, how much wider the measure of the line is
+  // (topLineAllowance; performAvailW, wholeLineMeasure).
+  if (!breakerState.lineHasInk) {
+    breakerState.lineStartCompressionPx = s.topLinePunct === true
+      ? topLineAllowance(s, breakerState.queue, context) : 0;
   }
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
   // its gap; one that starts the line does not.
@@ -1682,6 +1671,15 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   }
 }
 
+/** The measure of a whole line, as the current line's decisions see it.
+ * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line led by a compressed mark is
+ * laid out as in a measure wider by its half cell, and nothing else changes,
+ * so its decisions about what a whole line holds see that measure too. */
+function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
+  const { breakerState } = context;
+  return lineFitWidth(context, breakerState.lineMaxWidth) + breakerState.lineStartCompressionPx;
+}
+
 /** End the current line before the text segment `s`, which moves to the
  * next line leading a unit `unitWidth` wide. §17.3.1.16: the line's
  * line-end-forbidden end (its trailing openers, whichever runs they are of)
@@ -1689,11 +1687,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
  * retracted: `s` is then queued again behind it, and the caller is done. */
 function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
   const { breakerState } = context;
-  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: whether the next line can hold the
-  // moved end is judged without a half cell, as without the rule: whether
-  // that line takes one is known only once it is laid out (performFlush).
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, lineFitWidth(context, breakerState.lineMaxWidth)));
+    retractedPx + unitWidth, wholeLineMeasure(context)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') return false;
   breakerState.queue.unshift(s);
@@ -1893,7 +1888,7 @@ function prepareAtomicTextFit(
     const chunkWForFit = fitWidthFor(chunkW, chunkTrail, next, chunkTail);
     if (
       !fitsLineWidth(breakerState.currentWidth + chunkWForFit, availW()) &&
-      fitsLineWidth(chunkWForFit, lineFitWidth(context, breakerState.lineMaxWidth))
+      fitsLineWidth(chunkWForFit, wholeLineMeasure(context))
     ) {
       if (endLineBefore(context, s, chunkWForFit)) return true;
     }

@@ -11,7 +11,7 @@ import type {
   MeasurementTextContext,
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
-import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION, wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -36,9 +36,6 @@ import {
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import {
-  LineStartCompressionRefusal,
-  performCaptureLineStart,
-  performRefuseLineStartCompression,
   performLineHeadRequirement,
   performForcedPlacement,
   performMinimalLegalTextWidth,
@@ -491,33 +488,14 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   startLine(lineHeadRequirement());
 
-  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line whose half cell is refused
-  // is laid out again from its start (performRefuseLineStartCompression); the
-  // paragraph's last line is committed here, so it may be refused here too.
-  const lineStart = segs.some((segment) => 'text' in segment && segment.topLinePunct === true
-    && [...segment.text].some((character) => WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(character)))
-    ? {
-      capture: () => performCaptureLineStart(operationState),
-      refuse: (refusal: LineStartCompressionRefusal) => performRefuseLineStartCompression(operationState, refusal),
-    }
-    : undefined;
-  for (let ended = false; !ended;) {
-    iterateBreakOpportunities(operationState, {
-      captureGapSnapshot: () => performCaptureGapSnapshot(operationState, false),
-      rejectGap: (rejection) => performRejectGap(operationState, rejection),
-      ...(lineStart ? { lineStart } : {}),
-    });
-    ended = true;
-    try {
-      if (breakerState.currentLine.length > 0) flush();
-      // Trailing <w:br/>: emit the empty line it opened (§17.3.3.1).
-      else if (breakerState.trailingBreakFontSize !== null) flush(breakerState.trailingBreakFontSize);
-    } catch (error) {
-      if (!(error instanceof LineStartCompressionRefusal) || !lineStart) throw error;
-      lineStart.refuse(error);
-      ended = false;
-    }
-  }
+  iterateBreakOpportunities(operationState, {
+    captureGapSnapshot: () => performCaptureGapSnapshot(operationState, false),
+    rejectGap: (rejection) => performRejectGap(operationState, rejection),
+  });
+
+  if (breakerState.currentLine.length > 0) flush();
+  // Trailing <w:br/>: emit the empty line it opened (§17.3.3.1).
+  else if (breakerState.trailingBreakFontSize !== null) flush(breakerState.trailingBreakFontSize);
 
   // Gap fragments on a physical baseline share the tallest line metrics. The
   // next convergence pass probes every fragment with that same band, so a

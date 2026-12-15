@@ -15,24 +15,13 @@ import type { DocGridCtx, LayoutSeg, LayoutTextSeg, WrapLayoutCtx } from './mode
 let segmenter: Intl.Segmenter | null | undefined;
 
 /** The realm's extended-grapheme segmenter (UAX #29), or null where the
- * runtime has none: then no mark is compressed and every line whose half
- * cell matters is laid out again without it (graphemeBoundaryBefore). */
+ * runtime has none: then no mark is compressed. */
 function graphemeSegmenter(): Intl.Segmenter | null {
   if (segmenter === undefined) {
     segmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
       ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
   }
   return segmenter;
-}
-
-/** The start of the last grapheme cluster of `text` (UAX #29), or undefined
- * without a segmenter. */
-export function lastGraphemeStart(text: string): number | undefined {
-  const graphemes = graphemeSegmenter();
-  if (graphemes === null) return undefined;
-  let start = 0;
-  for (const grapheme of graphemes.segment(text)) start = grapheme.index;
-  return start;
 }
 
 /** How many items past a mark are searched for the character after it. */
