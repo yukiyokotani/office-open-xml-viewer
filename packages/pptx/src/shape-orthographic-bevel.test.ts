@@ -245,6 +245,21 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     });
   }
 
+  it('projects a rotated picture fill with a blip effect from its authored preparation', async () => {
+    // Preparation keys a grayscl chain by the authored 30 degree rotation; the
+    // flat face the camera warps is drawn unrotated and must still find it.
+    const shape: ShapeElement = {
+      ...orthographicBeveledShape(), geometry: 'rect', rotation: 30, sp3d: undefined,
+      fill: { fillType: 'image', imagePath: 'ppt/media/blue.png', mimeType: 'image/png',
+        stretch: true, blipEffects: [{ type: 'grayscale' }] },
+      scene3d: { camera: { prst: 'perspectiveLeft' }, lightRig: { rig: 'threePt', dir: 't' } },
+    };
+    const [r, g, b] = pixel(await render(shape), 152, 152);
+    // grayscl turns the blue source into one neutral grey; white means no fill.
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(2);
+    expect(r).toBeLessThan(200);
+  });
+
   it('projects a 100 by 1000 shape under a one-degree perspective tilt', async () => {
     const shape = orthographicBeveledShape();
     Object.assign(shape, { x: 50 * 9525, y: 80 * 9525, width: 100 * 9525,

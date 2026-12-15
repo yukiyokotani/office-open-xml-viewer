@@ -6,9 +6,10 @@
 
 use crate::chart::{parse_chartex_with_images, parse_legacy_chart_with_style_parts_and_images};
 use crate::fill::{
-    line_properties_to_stroke, parse_color_node, parse_cust_geom, parse_effect_lst, parse_fill,
-    parse_part_blip_fill, parse_scene3d, parse_sp3d, parse_stroke, parse_style_matrix_effects,
-    parse_style_matrix_fill_from_source, parse_table_style_fill, parse_xfrm, EffectLst,
+    complete_blip_fill_mode, line_properties_to_stroke, parse_color_node, parse_cust_geom,
+    parse_effect_lst, parse_fill, parse_part_blip_fill, parse_scene3d, parse_sp3d, parse_stroke,
+    parse_style_matrix_effects, parse_style_matrix_fill_from_source, parse_table_style_fill,
+    parse_xfrm, EffectLst,
 };
 use crate::master::{
     DefaultTextLevels, InheritedShapeGeometry, LayoutPlaceholders, TableTextLevels,
@@ -729,14 +730,14 @@ pub(crate) fn resolve_picture_shape_properties(
     theme_source: &(impl PptxThemeSource + ?Sized),
 ) -> PictureShapeProperties {
     let theme = theme_source.colors();
-    let inherited = inherited.unwrap_or_default();
+    let mut inherited = inherited.unwrap_or_default();
 
     // An explicit lnRef (including idx=0) replaces the placeholder tier.
     // Without an lnRef, the layout placeholder remains the inherited base.
     let style_stroke = if style_node.and_then(|style| child(style, "lnRef")).is_some() {
         parse_style_stroke(style_node, theme_source)
     } else {
-        inherited.stroke
+        inherited.stroke.take()
     };
     let stroke = merge_local_stroke(
         sp_pr.and_then(|node| child(node, "ln")),
@@ -744,6 +745,21 @@ pub(crate) fn resolve_picture_shape_properties(
         theme,
     );
 
+    PictureShapeProperties {
+        stroke,
+        ..resolve_effect_components(sp_pr, style_node, inherited, theme_source)
+    }
+}
+
+/// The effect and 3-D tiers of `resolve_picture_shape_properties`, without the
+/// stroke, for an ordinary `p:sp` that resolves its outline itself.
+pub(crate) fn resolve_effect_components(
+    sp_pr: Option<roxmltree::Node<'_, '_>>,
+    style_node: Option<roxmltree::Node<'_, '_>>,
+    inherited: PictureShapeProperties,
+    theme_source: &(impl PptxThemeSource + ?Sized),
+) -> PictureShapeProperties {
+    let theme = theme_source.colors();
     let effect_ref = style_node.and_then(|style| child(style, "effectRef"));
     let style_effects = effect_ref
         .map(|node| parse_style_matrix_effects(node, theme))
@@ -781,7 +797,7 @@ pub(crate) fn resolve_picture_shape_properties(
     };
 
     PictureShapeProperties {
-        stroke,
+        stroke: None,
         shadow: effects.shadow,
         inner_shadow: effects.inner_shadow,
         glow: effects.glow,
@@ -994,7 +1010,27 @@ pub(crate) fn parse_shape(
         } else {
             None
         };
-        own.or(style_fill).or(inherited)
+        let own_is_effective = own.is_some();
+        let mut fill = own.or_else(|| style_fill.clone()).or(inherited);
+        if let Some(
+            fill @ Fill::Image {
+                stretch: false,
+                tile: None,
+                ..
+            },
+        ) = fill.as_mut()
+        {
+            // An omitted picture fill mode merges from the style link, then the
+            // layout placeholder, then the base default tile.
+            let layout_fill = ph_node.and_then(|_| lph.lookup_fill(&ph_type, ph_idx));
+            let style_source = if own_is_effective {
+                style_fill.as_ref()
+            } else {
+                None
+            };
+            complete_blip_fill_mode(fill, &[style_source, layout_fill.as_ref()]);
+        }
+        fill
     };
 
     // A local line is a field-wise override over layout/style inheritance;
@@ -1227,10 +1263,12 @@ pub(crate) fn parse_shape(
         scene3d,
         sp3d,
         ..
-    } = resolve_picture_shape_properties(
+    } = resolve_effect_components(
         sp_pr,
         style_node,
-        ph_node.and_then(|_| lph.lookup_picture_properties(&ph_type, ph_idx)),
+        ph_node
+            .and_then(|_| lph.lookup_picture_properties(&ph_type, ph_idx))
+            .unwrap_or_default(),
         theme_source,
     );
 
@@ -5002,6 +5040,167 @@ mod picture_property_resolution_tests {
         assert_eq!(mime_type, "image/svg+xml");
         assert_eq!(svg_image_path.as_deref(), Some("ppt/media/image2.svg"));
         assert!(shape.stroke.is_none());
+    }
+
+    fn parts_zip(parts: &[&str]) -> PptxZip {
+        let mut bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            for part in parts {
+                writer
+                    .start_file(*part, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(&tiny_png()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        PptxZip::new(Cursor::new(bytes)).unwrap()
+    }
+
+    fn parse_one_shape(
+        xml: &str,
+        rels: &HashMap<String, String>,
+        zip: &mut PptxZip,
+    ) -> ShapeElement {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let mut out = Vec::new();
+        parse_sp_tree_node(
+            doc.root_element(),
+            &LayoutPlaceholders::default(),
+            "ppt/slides/slide1.xml",
+            rels,
+            &HashMap::new(),
+            zip,
+            &PptxTheme::default(),
+            &mut out,
+            false,
+            None,
+            DepthGuard::root(),
+        );
+        let SlideElement::Shape(shape) = out.pop().expect("shape output") else {
+            panic!("a picture-filled p:sp is an ordinary ShapeElement")
+        };
+        shape
+    }
+
+    /// [MS-ODRAWXML] §2.26.1.1: only the registered svgBlip extension names
+    /// the vector original; an unrelated extension reusing the local name in
+    /// another namespace does not replace it.
+    #[test]
+    fn picture_fill_takes_the_svg_only_from_the_registered_extension() {
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:nvSpPr><p:cNvPr id="9" name="SVG pair"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:blipFill><a:blip r:embed="rId2"><a:extLst>
+                  <a:ext uri="{11111111-1111-1111-1111-111111111111}">
+                    <x:svgBlip xmlns:x="urn:other" r:embed="rId3"/>
+                  </a:ext>
+                  <a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">
+                    <asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rId4"/>
+                  </a:ext>
+                </a:extLst></a:blip><a:stretch/></a:blipFill></p:spPr>
+            </p:sp>"#;
+        let rels = HashMap::from([
+            ("rId2".to_owned(), "../media/image1.png".to_owned()),
+            ("rId3".to_owned(), "../media/other.svg".to_owned()),
+            ("rId4".to_owned(), "../media/image2.svg".to_owned()),
+        ]);
+        let mut zip = parts_zip(&[
+            "ppt/media/image1.png",
+            "ppt/media/other.svg",
+            "ppt/media/image2.svg",
+        ]);
+        let shape = parse_one_shape(xml, &rels, &mut zip);
+        let Some(Fill::Image { svg_image_path, .. }) = shape.fill else {
+            panic!("picture fill expected")
+        };
+        assert_eq!(svg_image_path.as_deref(), Some("ppt/media/image2.svg"));
+    }
+
+    /// MS-OI29500 §20.1.8(a): an omitted fill mode comes from the inheritance
+    /// chain, else the base default `tile (algn=tl, sx=sy=100%, tx=ty=0)`.
+    /// The picture is never dropped for lack of a mode.
+    #[test]
+    fn picture_fill_without_a_mode_takes_the_base_default_tile() {
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}>
+              <p:nvSpPr><p:cNvPr id="12" name="No mode"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                <a:blipFill><a:blip r:embed="rIdImg"/></a:blipFill></p:spPr>
+            </p:sp>"#
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(
+            &xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        let Some(Fill::Image {
+            stretch: false,
+            tile: Some(tile),
+            ..
+        }) = shape.fill
+        else {
+            panic!("an omitted mode resolves to the base default tile")
+        };
+        assert_eq!(
+            (tile.tx, tile.ty, tile.sx, tile.sy),
+            (Some(0), Some(0), Some(1.0), Some(1.0))
+        );
+        assert_eq!(
+            (tile.flip.as_deref(), tile.algn.as_deref()),
+            (Some("none"), Some("tl"))
+        );
+    }
+
+    #[test]
+    fn picture_fill_without_a_mode_takes_the_layout_slot_mode() {
+        let mut placeholders = LayoutPlaceholders::default();
+        placeholders.by_idx.insert(
+            4,
+            Transform {
+                cx: 1000,
+                cy: 1000,
+                ..Default::default()
+            },
+        );
+        placeholders.by_idx_fill.insert(
+            4,
+            Fill::Image {
+                image_path: "ppt/media/image1.png".to_owned(),
+                mime_type: "image/png".to_owned(),
+                svg_image_path: None,
+                dpi: None,
+                rot_with_shape: None,
+                src_rect: None,
+                fill_rect: None,
+                stretch: true,
+                tile: None,
+                alpha: None,
+                duotone: None,
+                blip_effects: Vec::new(),
+            },
+        );
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}>
+              <p:nvSpPr><p:cNvPr id="13" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="4"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:blipFill><a:blip r:embed="rIdImg"/></a:blipFill></p:spPr>
+            </p:sp>"#
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(&xml, &placeholders, &PptxTheme::default(), &mut zip);
+        assert!(matches!(
+            shape.fill,
+            Some(Fill::Image {
+                stretch: true,
+                tile: None,
+                ..
+            })
+        ));
     }
 
     #[test]

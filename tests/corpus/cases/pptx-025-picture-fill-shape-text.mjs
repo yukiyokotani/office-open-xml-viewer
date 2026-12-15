@@ -89,7 +89,7 @@ export default {
       title: 'Picture-filled shapes with text',
       verify: [
         'Verify: every card shows its text over its fill, inset 12 pt from the outline. A, C and E stretch a framed picture',
-        'with a cyan band on the left to their outline; D repeats a cyan rule across the shape; B is the solid control.',
+        'with a cyan band on the left to their outline; D and F repeat a cyan rule across the shape; B is the solid control.',
       ],
     }),
     card(3, 'Picture-filled text box', CARD, ROUND_RECT, blipFill('rId2', STRETCH), 'A  Picture fill', [
@@ -115,10 +115,17 @@ export default {
         'the top-left corner.',
       ], false),
     slidePlaceholder,
-    textBox(9, 'Caption', field(7, 12, 3, 3), [
+    // MS-OI29500 §20.1.8(a): with no fill mode anywhere in its chain, a picture
+    // fill takes the base default tile (algn=tl, 100 %, no offset), as in D.
+    card(10, 'Picture fill without a mode', field(7, 9, 3, 3), RECT, blipFill('rId3', ''),
+      'F  No fill mode', [
+        'a:blipFill with neither',
+        'a:stretch nor a:tile;',
+        'drawn like D.',
+      ], false),
+    textBox(9, 'Caption', field(10, 12, 3, 3), [
       { style: 'caption', text: `Stretched picture: ${W} × ${H} px, ${BAND} px cyan band, 2 px ink frame.` },
-      { style: 'caption', text: `Tiled picture: ${TILE_PX} × ${TILE_PX} px with a 2 px cyan rule on its left edge.` },
-      { style: 'caption', text: 'ECMA-376 §20.1.8.14: a:blipFill is one choice of a shape fill; the shape keeps its text body.' },
+      { style: 'caption', text: `Tiled picture: ${TILE_PX} × ${TILE_PX} px, 2 px cyan rule on its left edge.` },
     ]),
   ], {
     parts: { 'ppt/media/image1.png': STRETCHED, 'ppt/media/image2.png': TILE },

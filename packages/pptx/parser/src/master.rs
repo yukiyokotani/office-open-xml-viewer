@@ -170,6 +170,12 @@ pub(crate) struct LayoutPlaceholders {
     /// components as an ordinary `p:pic`.
     pub(crate) by_type_picture_properties: HashMap<String, PictureShapeProperties>,
     pub(crate) by_idx_picture_properties: HashMap<u32, PictureShapeProperties>,
+    /// The layout slot whose effective idx is 0 (an omitted idx defaults to 0,
+    /// CT_Placeholder): its type and its picture-like properties, which may be
+    /// empty. PowerPoint binds a slide placeholder to the layout slot with the
+    /// same idx (MS-OI29500 §19.3.1.36(b)), so a slide placeholder without an
+    /// idx takes this slot, not the first slot of its type.
+    pub(crate) zero_idx_picture_properties: Option<(String, PictureShapeProperties)>,
     /// Paragraph alignment per placeholder type from master lstStyle > lvl1pPr algn (fallback)
     pub(crate) by_type_master_alignment: HashMap<String, String>,
     /// East Asian line-break per placeholder type from master lstStyle > lvl1pPr
@@ -880,14 +886,26 @@ impl LayoutPlaceholders {
         })
     }
 
-    /// Look up all picture-affecting shape properties from the same placeholder
-    /// slot as an inherited blipFill. Explicit idx matching remains strict per
-    /// §19.3.1.36, exactly like fill, geometry, stroke and blipFill.
+    /// Look up all picture-affecting shape properties from the matching layout
+    /// placeholder slot. Matching is by effective idx (MS-OI29500
+    /// §19.3.1.36(b)); an omitted idx is 0, so a slide placeholder without
+    /// one takes the layout slot whose idx is 0 or omitted. MS-OI29500 also
+    /// requires that slot to have the slide placeholder's type; a deck that
+    /// breaks that rule keeps the first-slot-of-type fallback.
     pub(crate) fn lookup_picture_properties(
         &self,
         ph_type: &str,
         ph_idx: Option<u32>,
     ) -> Option<PictureShapeProperties> {
+        if ph_idx.unwrap_or(0) == 0 {
+            if let Some((_, slot)) = self
+                .zero_idx_picture_properties
+                .as_ref()
+                .filter(|(slot_type, _)| slot_type == ph_type)
+            {
+                return (!slot.is_empty()).then(|| slot.clone());
+            }
+        }
         if let Some(i) = ph_idx {
             return self.by_idx_picture_properties.get(&i).cloned().or_else(|| {
                 self.by_idx_stroke
@@ -2343,6 +2361,10 @@ pub(crate) fn parse_layout_placeholders(
             let has_tabs = has_any_level_tab(&tabs);
             if first_of_type && has_tabs {
                 lph.by_type_level_tabs.insert(ph_type.clone(), tabs.clone());
+            }
+            if ph_idx.unwrap_or(0) == 0 && lph.zero_idx_picture_properties.is_none() {
+                lph.zero_idx_picture_properties =
+                    Some((ph_type.clone(), layout_picture_properties.clone()));
             }
             if let Some(idx) = ph_idx {
                 let new_slot = !lph.by_idx_placeholder_type.contains_key(&idx);
@@ -4208,6 +4230,45 @@ mod placeholder_geometry_tests {
                 .map(|surface| surface.prst_material.as_str()),
             Some("plastic")
         );
+    }
+
+    /// MS-OI29500 §19.3.1.36(b): a slide placeholder inherits from the layout
+    /// slot with the same idx, and an omitted idx is 0. A slide `type="body"`
+    /// without an idx must not take effects from an earlier `idx="2"` body slot.
+    #[test]
+    fn placeholder_without_idx_takes_effects_from_the_idx_zero_slot_only() {
+        let placeholders = parse_layout_geometry(
+            r#"<p:sp>
+              <p:nvSpPr><p:cNvPr id="2" name="Body 2"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr>
+              <p:spPr>
+                <a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:effectLst><a:glow rad="127000"><a:srgbClr val="00FF00"/></a:glow></a:effectLst>
+                <a:scene3d><a:camera prst="perspectiveLeft"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>
+              </p:spPr>
+            </p:sp>
+            <p:sp>
+              <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+              <p:spPr/>
+            </p:sp>"#,
+        );
+        assert!(placeholders
+            .lookup_picture_properties("body", None)
+            .is_none());
+        assert!(placeholders
+            .lookup_picture_properties("body", Some(2))
+            .is_some_and(|properties| properties.glow.is_some()));
+
+        let shape = parse_slide_shape(
+            r#"<p:nvSpPr><p:cNvPr id="4" name="Slide body"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>"#,
+            &placeholders,
+        );
+        assert!(shape.glow.is_none());
+        assert!(shape.scene3d.is_none());
     }
 
     #[test]

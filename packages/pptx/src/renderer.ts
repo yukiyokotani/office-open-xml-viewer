@@ -315,6 +315,18 @@ export interface RenderContext {
   pictureBulletImages?: ReadonlyMap<string, SvgImageSource | null>;
   /** Shape blip-fill sources settled before synchronous shape/text painting. */
   shapeFillImages?: ReadonlyMap<string, PreparedShapeFill | null>;
+  /**
+   * The flat copies a scene3d projection renders (rotation 0, see
+   * renderShape) with the picture fill prepared for the authored shape and
+   * that shape's orientation. Preparation keys an effect chain by the
+   * authored rotation, so the flat copy paints this bitmap instead of looking
+   * up its own unrotated key.
+   */
+  projectedShapeFill?: {
+    readonly elements: readonly ShapeElement[];
+    readonly prepared: PreparedShapeFill | null | undefined;
+    readonly orientation: Readonly<{ rotation: number; flipH: boolean; flipV: boolean }>;
+  };
 }
 
 /** Information about a rendered text segment for building a transparent selection overlay. */
@@ -2927,6 +2939,10 @@ interface PreparedShapeFill {
 function shapeFillKey(fill: ImageFill, widthEmu: number, heightEmu: number, host: BlipHostOrientation = {}): string {
   return JSON.stringify([
     fill.svgImagePath ?? null,
+    // A source crop sends an SVG/PNG pair to the raster copy at preparation;
+    // keep cropped and uncropped uses of one pair apart so an uncropped use
+    // still gets the vector original.
+    fill.svgImagePath ? fill.srcRect != null : null,
     imagePlanKey(fill.imagePath, pixelTransform(fill, host)),
     // §20.1.8.15 rad uses physical coordinates. Prepared identity and paint
     // lookup must retain the same authored frame as the effect decoder: the
@@ -2940,12 +2956,11 @@ function shapeFillKey(fill: ImageFill, widthEmu: number, heightEmu: number, host
 }
 
 /** EG_FillModeProperties (§20.1.8.14) is an optional choice of `tile` or
- * `stretch` with no schema default, and the two are mutually exclusive. An
- * ordinary shape paints a blip only when exactly one mode is authored: an
- * omitted mode has no specified placement and no Office evidence here, and a
- * tile+stretch pair is schema-invalid, so both fail closed (nothing is
- * painted, as before shape image fills were supported). This is the same rule
- * as the core chart picture-fill path. */
+ * `stretch`, and the two are mutually exclusive. The parser completes an
+ * omitted mode through the MS-OI29500 §20.1.8(a) inheritance chain (base
+ * default `tile`), so a parsed shape fill always carries one. A schema-invalid
+ * tile+stretch pair still fails closed here, the same rule as the core chart
+ * picture-fill path. */
 function shapeImageFillModeIsPaintable(fill: ImageFill): boolean {
   return (fill.tile != null) !== (fill.stretch === true);
 }
@@ -4399,6 +4414,16 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
       fill: null,
       stroke: null,
     };
+    const projectedRc: RenderContext = el.fill?.fillType === 'image'
+      ? {
+          ...rc,
+          projectedShapeFill: {
+            elements: [localEl, localBodyEl],
+            prepared: rc.shapeFillImages?.get(shapeFillKey(el.fill, el.width, el.height, el)),
+            orientation: { rotation: el.rotation, flipH: el.flipH, flipV: el.flipV },
+          },
+        }
+      : rc;
     const edgePadCss =
       (el.stroke ? (el.stroke.width * scale) / 2 : 0) +
       (el.sp3d?.contourW ? el.sp3d.contourW * scale : 0) +
@@ -4430,7 +4455,7 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
         // localEl is at the origin (x=y=0) with the element's own EMU size, so
         // the recursive render fills the (0,0,w,h) offscreen at the same scale.
         // No onTextRun → the projected text is not selectable (see the note).
-          renderShape(octx, projectedElement, scale, themeDefaultColor, slideNumber, rc, undefined);
+          renderShape(octx, projectedElement, scale, themeDefaultColor, slideNumber, projectedRc, undefined);
         },
         padded
           ? { bevels, backDepthCss, extrusion: extrusion ?? undefined, edgePadCss, preservePatternFrame }
@@ -4547,9 +4572,13 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
   const imageFill = el.fill?.fillType === 'image' && shapeImageFillModeIsPaintable(el.fill)
     ? el.fill
     : null;
+  const projectedFill = rc.projectedShapeFill?.elements.includes(el) ? rc.projectedShapeFill : undefined;
   const preparedImageFill = imageFill
-    ? rc.shapeFillImages?.get(shapeFillKey(imageFill, el.width, el.height, el))
+    ? projectedFill
+      ? projectedFill.prepared
+      : rc.shapeFillImages?.get(shapeFillKey(imageFill, el.width, el.height, el))
     : undefined;
+  const imageFillOrientation = projectedFill?.orientation ?? el;
   const hasPreparedImageFill = Boolean(imageFill && preparedImageFill);
 
   // The Canvas API exposes a single shadow slot, so when both an outer shadow
@@ -4626,7 +4655,7 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
           { x: bx, y: by, w: bw, h: bh },
           scale,
           evenOdd,
-          el,
+          imageFillOrientation,
         )
       : undefined;
 

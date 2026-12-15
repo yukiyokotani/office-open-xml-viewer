@@ -10,7 +10,9 @@ use crate::theme::{
 };
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, parse_preflighted_pptx_xml};
-use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect};
+use ooxml_common::blip::{
+    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect, svg_blip_rid,
+};
 use ooxml_common::color::ThemeResolver;
 use std::collections::HashMap;
 
@@ -232,10 +234,11 @@ pub(crate) fn parse_style_matrix_fill(
 /// - `tile` (§20.1.8.58): the tile offset/scale/flip/align descriptor is
 ///   captured so the renderer can repeat the blip at its native (scaled) size.
 ///
-/// The parser does not invent a mode when neither child is present, and does
-/// not resolve a schema-invalid tile+stretch pair; each renderer surface
-/// decides. The slide-background painter keeps its established tile-first,
-/// otherwise full-box placement; ordinary shape fills fail closed.
+/// This reads one element only, so an omitted mode stays omitted here; a shape
+/// fill completes it through its inheritance chain with
+/// `complete_blip_fill_mode`. A schema-invalid tile+stretch pair is kept as
+/// authored and each renderer surface decides: the slide-background painter
+/// keeps its tile-first placement, ordinary shape fills fail closed.
 ///
 /// `theme` resolves the `<a:duotone>` (§20.1.8.23) endpoint colours through the
 /// slide palette (PowerPoint linear tint), so a picture FILL recolours exactly
@@ -246,6 +249,53 @@ pub(crate) fn parse_blip_fill<F: FnMut(&str) -> Option<String>>(
     resolve_blip: &mut F,
 ) -> Option<Fill> {
     parse_blip_fill_with_color_resolver(blip_fill, &PptxSchemeResolver { theme }, resolve_blip)
+}
+
+/// Complete an image fill whose `EG_FillModeProperties` is omitted.
+/// MS-OI29500 §20.1.8(a): an unspecified child of a fill comes from the first
+/// inheritance source that specifies it (style link, then master shape), and
+/// otherwise from the base default `fillMode (tile)` with
+/// `tile (algn=tl, flip=none, sx=100%, sy=100%, tx=0, ty=0)`. `sources` lists
+/// the inheritance chain in that order; a source that is not an image fill or
+/// has no mode of its own is skipped. A fill with any authored mode, including
+/// the schema-invalid tile+stretch pair, is left as authored.
+pub(crate) fn complete_blip_fill_mode(fill: &mut Fill, sources: &[Option<&Fill>]) {
+    let Fill::Image {
+        stretch,
+        tile,
+        fill_rect,
+        ..
+    } = fill
+    else {
+        return;
+    };
+    if *stretch || tile.is_some() {
+        return;
+    }
+    for source in sources.iter().flatten() {
+        if let Fill::Image {
+            stretch: source_stretch,
+            tile: source_tile,
+            fill_rect: source_fill_rect,
+            ..
+        } = source
+        {
+            if *source_stretch || source_tile.is_some() {
+                *stretch = *source_stretch;
+                *tile = source_tile.clone();
+                *fill_rect = source_fill_rect.clone();
+                return;
+            }
+        }
+    }
+    *tile = Some(TileInfo {
+        tx: Some(0),
+        ty: Some(0),
+        sx: Some(1.0),
+        sy: Some(1.0),
+        flip: Some("none".to_owned()),
+        algn: Some("tl".to_owned()),
+    });
 }
 
 /// `a:blipFill` owned by a slide, layout or master shape's `spPr`
@@ -273,11 +323,10 @@ fn parse_blip_fill_with_color_resolver<F: FnMut(&str) -> Option<String>>(
 ) -> Option<Fill> {
     let blip = child(blip_fill, "blip")?;
     let raster_path = attr_r(&blip, "embed").and_then(|r_id| resolve_blip(&r_id));
-    let svg_image_path = blip
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "svgBlip")
-        .and_then(|node| attr_r(&node, "embed"))
-        .and_then(|rid| resolve_blip(&rid));
+    // Only the registered svgBlip extension (URI and Microsoft SVG namespace)
+    // names the vector original; an unrelated extension may reuse the local
+    // name, so this shares `svg_blip_rid` with the `p:pic` path.
+    let svg_image_path = svg_blip_rid(blip).and_then(|rid| resolve_blip(&rid));
     // [MS-ODRAWXML] §2.26.1.1 / §1.3.3: svgBlip names the SVG resource and the
     // main blip is its raster compatibility copy. When that copy is absent or
     // its relationship is unresolvable, the surviving SVG is still the
@@ -312,8 +361,8 @@ fn parse_blip_fill_with_color_resolver<F: FnMut(&str) -> Option<String>>(
     // (§20.1.8.58) or `stretch` (§20.1.8.56) with no schema default. Record
     // both authored facts as-is: `stretch` is the presence of `<a:stretch>`
     // even beside `<a:tile>`, so a schema-invalid pair stays visible to the
-    // renderer, which owns the per-surface decision (ordinary shapes fail
-    // closed on a missing or conflicting mode; see `shapeImageFillModeIsPaintable`).
+    // renderer, which owns the per-surface decision for a conflicting pair
+    // (see `shapeImageFillModeIsPaintable`).
     let stretch = child(blip_fill, "stretch").is_some();
     if let Some(tile_node) = child(blip_fill, "tile") {
         return Some(Fill::Image {
