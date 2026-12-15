@@ -136,10 +136,11 @@ it('keeps a zero-width frame apart from an adjacent automatic-width frame', () =
   expect(effectiveFrameIdentity(zero.framePr!)).not.toBe(effectiveFrameIdentity(automatic.framePr!));
 });
 
-it('layers a numbering level framePr into the frame cascade', () => {
-  // Windows Word 16.0 (#2626 control C8): with level 0 framing at
-  // hAnchor="page" x="720", a directly or style-selected numPr with
-  // wrap="auto", and a numPr alone, are all frames 36 pt from the page edge.
+it('keeps a frame whose numbering level authors a framePr', () => {
+  // The level's frame attributes do not join the paragraph cascade (as on
+  // main), so the paragraph's own wrap="auto" is never judged as restoring
+  // every default. Windows Word applies the level's framePr as a layer
+  // (#2626 control C8); that cascade is a separate follow-up.
   const numbering = '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
     + '<w:lvlText w:val="%1."/><w:pPr><w:framePr w:hAnchor="page" w:x="720"/></w:pPr></w:lvl></w:abstractNum>'
     + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
@@ -147,26 +148,26 @@ it('layers a numbering level framePr into the frame cascade', () => {
   const styles = `<w:style w:type="paragraph" w:styleId="Listed"><w:name w:val="Listed"/><w:pPr>${numPr}<w:framePr w:wrap="auto"/></w:pPr></w:style>`;
   const model = loadDocument(
     `<w:p><w:pPr>${numPr}<w:framePr w:wrap="auto"/></w:pPr><w:r><w:t>Direct</w:t></w:r></w:p>`
-      + '<w:p><w:pPr><w:pStyle w:val="Listed"/></w:pPr><w:r><w:t>Style</w:t></w:r></w:p>'
-      + `<w:p><w:pPr>${numPr}</w:pPr><w:r><w:t>Level only</w:t></w:r></w:p>`
-      + '<w:p><w:r><w:t>Not numbered</w:t></w:r></w:p>',
+      + '<w:p><w:pPr><w:pStyle w:val="Listed"/></w:pPr><w:r><w:t>Style</w:t></w:r></w:p>',
     styles,
     numbering,
   );
-  const [direct, style, levelOnly, plain] = model.body;
-  expect(direct).toMatchObject({ framePr: { wrap: 'auto', hAnchor: 'page', x: 36 } });
-  expect(style).toMatchObject({ framePr: { wrap: 'auto', hAnchor: 'page', x: 36 } });
-  expect(levelOnly).toMatchObject({ framePr: { wrap: 'around', hAnchor: 'page', x: 36 } });
-  expect(plain).not.toHaveProperty('framePr.hAnchor');
+  for (const paragraph of model.body) expect(paragraph, JSON.stringify(paragraph)).toMatchObject({ framePr: { wrap: 'auto' } });
 });
 
-it('keeps a margin-anchored frame other than the measured zero-size form', () => {
+it('drops a margin-anchored frame without an offset', () => {
+  // Windows Word 16.0 (#2626 control C9) lays each of these out as an
+  // ordinary paragraph in the flow.
   const own = (frame: string) => {
     const paragraph = loadDocument(`<w:p><w:pPr>${frame}</w:pPr><w:r><w:t>Margin frame</w:t></w:r></w:p>`).body[0];
     if (paragraph?.type !== 'paragraph') throw new Error('Expected a paragraph');
     return paragraph.framePr;
   };
-  expect(own('<w:framePr w:vAnchor="margin" w:wrap="auto"/>')).toMatchObject({ vAnchor: 'margin', wrap: 'auto' });
-  expect(own('<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>'))
-    .toBeUndefined();
+  for (const frame of [
+    '<w:framePr w:vAnchor="margin" w:wrap="auto"/>',
+    '<w:framePr w:vAnchor="margin" w:w="0" w:h="0" w:y="0"/>',
+    '<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>',
+  ]) expect(own(frame), frame).toBeUndefined();
+  // An offset keeps it a frame.
+  expect(own('<w:framePr w:vAnchor="margin" w:y="720"/>')).toMatchObject({ vAnchor: 'margin', y: 36 });
 });

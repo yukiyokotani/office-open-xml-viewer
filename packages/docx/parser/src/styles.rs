@@ -431,8 +431,7 @@ pub struct ParaFmt {
     neutral_frame_defaults: Option<Arc<FramePrFacts>>,
     /// The neutral default is the bare `w="0" h="0"` element (docx-083).
     neutral_frame_bare: bool,
-    /// A paragraph or table style, numbering level or the direct pPr (not the
-    /// document default)
+    /// A paragraph or table style or the direct pPr (not the document default)
     /// authored a framePr in this cascade; see [`ParaFmt::resolved_frame_pr`].
     frame_above_defaults: bool,
 }
@@ -441,27 +440,20 @@ impl ParaFmt {
     /// The effective text frame after the whole cascade, or `None` when the
     /// paragraph is not framed.
     ///
-    /// A framePr that a style, numbering level or the paragraph authors drops
+    /// A framePr that a style or the paragraph itself authors drops
     /// the frame when every resolved frame property is Word's default
     /// ([`FramePrFacts::restores_word_defaults`]). Frames that come only from
     /// the document default keep their own rules (#2344, #2459).
-    pub fn resolved_frame_pr(&self) -> Option<crate::types::FramePr> {
+    ///
+    /// `numbering_frame` is set when the paragraph's numbering level authors
+    /// a framePr. Those attributes do not reach this cascade, so the frame is
+    /// never judged as restoring Word's defaults then.
+    pub fn resolved_frame_pr(&self, numbering_frame: bool) -> Option<crate::types::FramePr> {
         let facts = self.frame_pr.as_deref()?;
-        if self.frame_above_defaults && facts.restores_word_defaults() {
+        if !numbering_frame && self.frame_above_defaults && facts.restores_word_defaults() {
             return None;
         }
         Some(facts.resolve())
-    }
-
-    /// Only this level's `framePr`, as a cascade layer for [`apply_para`]
-    /// (a numbering level's pPr, §17.9.6); `None` without one.
-    pub(crate) fn frame_layer(&self) -> Option<ParaFmt> {
-        let frame = self.frame_pr.clone()?;
-        Some(ParaFmt {
-            frame_pr: Some(frame),
-            frame_above_defaults: self.frame_above_defaults,
-            ..ParaFmt::default()
-        })
     }
 }
 
@@ -576,10 +568,10 @@ impl FramePrFacts {
     /// - Word for Windows 16.0 lays a paragraph whose own framePr is
     ///   `w="0" h="0" hRule="exact" hSpace="0" vSpace="0" vAnchor="margin"
     ///   xAlign="left" y="0"` out as an ordinary paragraph (#2618 control C5;
-    ///   #2344 measured the same element as a document default on Mac). Only
-    ///   that spelled-out zero-size form cancels under a margin anchor; any
-    ///   other margin-anchored frame (e.g. `vAnchor="margin" wrap="auto"`
-    ///   alone, placed at the top margin) keeps its frame.
+    ///   #2344 measured the same element as a document default on Mac), and
+    ///   so are a paragraph's own `vAnchor="margin" wrap="auto"` and
+    ///   `vAnchor="margin" w="0" h="0" y="0"` (#2626 control C9): a margin
+    ///   anchor without an offset positions nothing either.
     ///
     /// No control covers a page anchor, a non-text `hAnchor`, an `x`
     /// offset, distances or a drop cap next to these defaults; any of these
@@ -604,20 +596,7 @@ impl FramePrFacts {
             && inline
             && matches!(self.wrap.as_deref(), None | Some("auto"))
             && matches!(self.h_anchor.as_deref(), None | Some("text"))
-            && match self.v_anchor.as_deref() {
-                None | Some("text") => true,
-                // Only the measured C5 element, every attribute spelled out.
-                Some("margin") => {
-                    self.w == Some(0.0)
-                        && self.h == Some(0.0)
-                        && self.h_rule.as_deref() == Some("exact")
-                        && self.h_space == Some(0.0)
-                        && self.v_space == Some(0.0)
-                        && self.x_align.as_deref() == Some("left")
-                        && self.y == Some(0.0)
-                }
-                Some(_) => false,
-            }
+            && matches!(self.v_anchor.as_deref(), None | Some("text" | "margin"))
             && zero(self.h_space)
             && zero(self.v_space)
             && matches!(self.drop_cap.as_deref(), None | Some("none"))
@@ -3881,7 +3860,7 @@ mod tests {
             let mut cascade = ParaFmt::default();
             apply_para(&mut cascade, &para_fmt_from(TITLE));
             apply_para(&mut cascade, &para_fmt_from(subtitle));
-            cascade.resolved_frame_pr()
+            cascade.resolved_frame_pr(false)
         };
         assert!(
             frame(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
@@ -3895,7 +3874,7 @@ mod tests {
                 r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
             ),
         );
-        assert!(direct.resolved_frame_pr().is_none());
+        assert!(direct.resolved_frame_pr(false).is_none());
 
         let without_w = frame(r#"<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
             .expect("the inherited width keeps the frame");
@@ -3945,11 +3924,11 @@ mod tests {
             &mut zero_y,
             &para_fmt_from(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#),
         );
-        assert!(zero_y.resolved_frame_pr().is_none());
+        assert!(zero_y.resolved_frame_pr(false).is_none());
         assert!(para_fmt_from(
             r#"<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>"#
         )
-        .resolved_frame_pr()
+        .resolved_frame_pr(false)
         .is_none());
         // Spelled-out defaults that position nothing still cancel.
         assert!(frame(
@@ -3966,34 +3945,29 @@ mod tests {
         }
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="720" w:yAlign="inline"/>"#)
-                .resolved_frame_pr()
+                .resolved_frame_pr(false)
                 .is_some()
         );
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="0" w:yAlign="inline"/>"#)
-                .resolved_frame_pr()
+                .resolved_frame_pr(false)
                 .is_none()
         );
-        // A numbering level's framePr is a cascade layer: its page anchor
-        // and offset keep the paragraph's wrap="auto" frame (#2626 C8).
-        let level = para_fmt_from(r#"<w:framePr w:hAnchor="page" w:x="720"/>"#)
-            .frame_layer()
-            .expect("level frame layer");
-        let mut numbered = ParaFmt::default();
-        apply_para(&mut numbered, &level);
-        apply_para(
-            &mut numbered,
-            &para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#),
-        );
-        assert!(numbered.resolved_frame_pr().is_some());
-        // Only the spelled-out zero-size C5 element cancels under a margin
-        // anchor; a margin anchor alone keeps its frame at the top margin.
-        for kept in [
+        // A numbering level's framePr does not reach this cascade, so a
+        // paragraph whose level authors one is never judged cancelled.
+        assert!(para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#)
+            .resolved_frame_pr(true)
+            .is_some());
+        // Windows Word lays a margin anchor without an offset out as an
+        // ordinary paragraph, in each form of control C9.
+        for cancelled in [
             r#"<w:framePr w:vAnchor="margin" w:wrap="auto"/>"#,
             r#"<w:framePr w:vAnchor="margin" w:w="0" w:h="0" w:y="0"/>"#,
-            r#"<w:framePr w:vAnchor="margin" w:w="0" w:h="0" w:hRule="exact" w:xAlign="left" w:y="0"/>"#,
         ] {
-            assert!(para_fmt_from(kept).resolved_frame_pr().is_some(), "{kept}");
+            assert!(
+                para_fmt_from(cancelled).resolved_frame_pr(false).is_none(),
+                "{cancelled}"
+            );
         }
 
         // A document-default frame keeps its own rules (#2344, #2459): the
@@ -4002,7 +3976,7 @@ mod tests {
         defaults.frame_above_defaults = false;
         let mut paragraph = ParaFmt::default();
         apply_para(&mut paragraph, &defaults);
-        assert!(paragraph.resolved_frame_pr().is_some());
+        assert!(paragraph.resolved_frame_pr(false).is_some());
     }
 
     // Extreme XML depth is rejected before retaining a DOM or entering the
