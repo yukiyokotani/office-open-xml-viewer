@@ -3946,6 +3946,14 @@ function* paginateBodyPassSteps(
       // page break directly followed by a page-advancing section start
       // (outgoing continuous or nextColumn section), where the incoming start
       // advances the page again (unmeasured).
+      // WORD_PAGE_BREAK_LINE_OCCUPANCY: whether the current page paints a
+      // footnote or endnote reference (any note kind). Read only at a break
+      // that could place its line.
+      const pageHoldsNoteReference = (target: BodyPaginationState): boolean => (
+        target.pages[target.flow.pageIndex]?.accumulator.paint.some(({ layer, node }) => layer === 'body'
+          && (node.kind === 'paragraph' || node.kind === 'table')
+          && (footnoteIdsInRetainedSlice(node).length > 0 || endnoteIdsInRetainedSlice(node).length > 0)) ?? true
+      );
       const placeBreakLine = function* (
         entryIndex: number,
         line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'],
@@ -3992,6 +4000,7 @@ function* paginateBodyPassSteps(
           || state.footnoteReservePt > 0
           || pendingFootnotes.size > 0
           || hasFootnoteReferenceOnPage(state.flow.pageIndex)
+          || pageHoldsNoteReference(state)
           || columnBandReservesByPage.has(state.flow.pageIndex)
           || (noteController?.area.heightPt ?? 0) > 0) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
@@ -4092,15 +4101,17 @@ function* paginateBodyPassSteps(
       const standaloneStart = entry.break === 'page'
         && entry.origin === 'authored'
         && entry.parity === undefined
-        && (lineApplies || entry.sameSourceParagraphAsPrevious !== true)
+        && entry.sameSourceParagraphAsPrevious !== true
         && breakTransition.state.pageIndex !== pageIndexBeforeBreak
         ? (lineApplies && typeof successor === 'number' ? successor : entryIndex + 1)
         : null;
-      // Where the break line applies, the paragraph held only the break
-      // (Word's layout-cache hints aside), so the break is standalone, and
-      // that is decided before the transition commits so the destination
-      // page's checkpoint holds it for a replay of that page. Elsewhere the
-      // earlier order stays, checkpoint included.
+      // Whether the break is standalone is main's decision: a break the
+      // paragraph's layout-cache hint split from it (sameSourceParagraphAsPrevious)
+      // is not, whether or not its line applies; the hint never changes the
+      // successor's spacing. Where the line applies, that is decided before
+      // the transition commits so the destination page's checkpoint holds it
+      // for a replay of that page. Elsewhere the earlier order stays,
+      // checkpoint included.
       if (lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
       if (entry.break === 'column') {
         columnBreakEntry = Object.freeze({

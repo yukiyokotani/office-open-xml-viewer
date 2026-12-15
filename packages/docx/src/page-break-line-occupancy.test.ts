@@ -80,6 +80,8 @@ type Options = Readonly<{
   withoutBreakLines?: boolean;
   /** Children of w:footnotes (separators are added). */
   footnotes?: string;
+  /** Children of w:endnotes (separators are added). */
+  endnotes?: string;
   /** Children of w:numbering; relationship `pic` names the test image. */
   numbering?: string;
   /** Lay out the markup view (tracked changes shown). */
@@ -155,7 +157,7 @@ function layoutPages(body: string, options: Options = {}) {
 
 function documentFor(body: string, {
   mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
-  footnotes, numbering, rootAttributes = '',
+  footnotes, endnotes, numbering, rootAttributes = '',
 }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
@@ -167,8 +169,13 @@ function documentFor(body: string, {
       ${settings ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
       ${footnotes !== undefined ? `<Relationship Id="fn" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
+      ${endnotes !== undefined ? `<Relationship Id="en" Type="${rel}/endnotes" Target="endnotes.xml"/>` : ''}
       ${numbering !== undefined ? `<Relationship Id="num" Type="${rel}/numbering" Target="numbering.xml"/>` : ''}
     </Relationships>`],
+    ...(endnotes !== undefined ? [['word/endnotes.xml', `<w:endnotes xmlns:w="${w}">
+      <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
+      <w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>
+      ${endnotes}</w:endnotes>`] as [string, string]] : []),
     ...(numbering !== undefined ? [
       ['word/_rels/numbering.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="pic" Type="${rel}/image" Target="media/a.png"/></Relationships>`],
       ['word/numbering.xml', `<w:numbering xmlns:w="${w}" xmlns:r="${rel}" xmlns:v="${v}" xmlns:o="urn:schemas-microsoft-com:office:office">${numbering}</w:numbering>`],
@@ -1085,12 +1092,31 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
-  it('places the successor of a hinted break as of an unhinted one', () => {
-    const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>';
+  it('keeps the successor spacing of a hinted break as without break lines', () => {
+    // The layout-cache hint may decide nothing about the successor: a break
+    // it splits from its paragraph is not standalone, as on the earlier path,
+    // so the successor keeps its 30pt (or 70pt) space before.
     const hinted = '<w:p><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
-    for (const before of [lines('L', 9), lines('L', 10)]) {
-      for (const options of [{ mode: 15, splitMark: true }, { mode: 15 }, { splitMark: true }, {}] as const) {
-        expect(geometry(`${before}${hinted}${text}`, options)).toEqual(geometry(`${before}${BREAK}${text}`, options));
+    for (const before of [600, 1400]) {
+      const text = `<w:p><w:pPr><w:spacing w:before="${before}"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>`;
+      for (const options of [{ mode: 15 }, { splitMark: true }, {}] as const) {
+        // The line fits: the same pages as without break lines.
+        same(`${lines('L', 9)}${hinted}${text}`, options);
+        // The line moves on: the successor's page is laid out as before.
+        expect(geometry(`${lines('L', 10)}${hinted}${text}`, options).at(-1))
+          .toBe(geometry(`${lines('L', 10)}${hinted}${text}`, { ...options, withoutBreakLines: true }).at(-1));
+      }
+      expect(geometry(`${lines('L', 9)}${hinted}${text}`, { mode: 15 })[1]).toMatch(new RegExp(`^TEXT@${20 + before / 20}( |$)`));
+    }
+  });
+
+  it('keeps the earlier path on a page holding an endnote reference', () => {
+    const endnoted = '<w:p><w:r><w:t>E</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>';
+    const endnotes = '<w:endnote w:id="1"><w:p><w:r><w:t>EN</w:t></w:r></w:p></w:endnote>';
+    for (const breaker of [BREAK, breakPara('<w:pageBreakBefore/>')]) {
+      for (const k of [8, 9]) {
+        const body = `${lines('L', k)}${endnoted}${breaker}${para('TEXT')}`;
+        for (const options of [{ mode: 15, endnotes }, { endnotes }] as const) same(body, options);
       }
     }
   });
