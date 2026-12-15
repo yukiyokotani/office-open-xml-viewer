@@ -1,6 +1,6 @@
 use crate::xml_util::*;
 use ooxml_common::depth::parse_guarded;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// ECMA-376 §17.3.2.14 `<w:fitText>` as one cascaded run property.
@@ -513,11 +513,17 @@ pub struct FramePrFacts {
     pub y: Option<f64>,
     pub x_align: Option<String>,
     pub y_align: Option<String>,
-    /// Every authored attribute as written, `(name, raw value)`, layered by
-    /// name like the typed facts. A `w:` attribute is keyed by its local
-    /// name, any other by `{namespace}name`. No trimming or parsing: the
-    /// cancellation table and the zero-width rule compare these literally.
-    pub raw: Vec<(String, String)>,
+    /// Every authored attribute as written, name to raw value, layered by
+    /// name like the typed facts. A Transitional `w:` attribute (the
+    /// namespace the controls used) is keyed by its local name, any other by
+    /// `{namespace}name`. No trimming or parsing: the cancellation table
+    /// compares these literally.
+    pub raw: BTreeMap<String, String>,
+    /// The occurrence that supplied the typed `w` is the Transitional
+    /// `w:w="0"`, the spelling the controls measured as automatic width.
+    /// Layered together with `w`, so an unqualified or unparseable width
+    /// that wins the cascade clears it.
+    pub w_literal_zero: Option<bool>,
 }
 
 /// One effective framePr form that Word lays out as an ordinary paragraph,
@@ -611,20 +617,17 @@ impl FramePrFacts {
             x_align,
             y_align
         );
+        if src.w.is_some() {
+            self.w_literal_zero = src.w_literal_zero;
+        }
         for (name, value) in &src.raw {
-            match self.raw.iter_mut().find(|(own, _)| own == name) {
-                Some(slot) => slot.1.clone_from(value),
-                None => self.raw.push((name.clone(), value.clone())),
-            }
+            self.raw.insert(name.clone(), value.clone());
         }
     }
 
     /// The raw value of an effective attribute, as written.
     fn raw_value(&self, name: &str) -> Option<&str> {
-        self.raw
-            .iter()
-            .find(|(own, _)| own == name)
-            .map(|(_, value)| value.as_str())
+        self.raw.get(name).map(String::as_str)
     }
 
     /// Whether the effective raw attributes are exactly one row of
@@ -703,7 +706,7 @@ impl FramePrFacts {
             // (WORD_FRAME_ZERO_WIDTH_AUTOMATIC, #2618) only when the effective
             // raw w is literally "0", the spelling the controls measured.
             w: self.w,
-            w_automatic: self.w.is_some() && self.raw_value("w") == Some("0"),
+            w_automatic: self.w.is_some() && self.w_literal_zero == Some(true),
             h,
             x: self.x,
             y: self.y,
@@ -1033,9 +1036,16 @@ impl StyleMap {
         let mut styles: HashMap<String, StyleDef> = HashMap::new();
         let mut defaults_para = ParaFmt::default();
         let mut defaults_run = RunFmt::default();
-        let mut doc_default_frame = false;
 
         // Parse docDefaults
+        // Any framePr anywhere under any docDefaults turns frame cancellation
+        // off for the document (#2618); formatting precedence is unchanged.
+        let doc_default_frame = children_w(root, "docDefaults").into_iter().any(|dd| {
+            dd.descendants().any(|node| {
+                node.tag_name().name() == "framePr"
+                    && ooxml_common::ns::is_w_ns(node.tag_name().namespace())
+            })
+        });
         if let Some(dd) = child_w(root, "docDefaults") {
             if let Some(rpr_def) = child_w(dd, "rPrDefault").and_then(|n| child_w(n, "rPr")) {
                 defaults_run = parse_run_fmt(rpr_def);
@@ -1053,7 +1063,6 @@ impl StyleMap {
                 // line rather than pitch × M.
                 defaults_para.line_spacing_explicit = None;
                 let default_frame = child_w(ppr_def, "framePr");
-                doc_default_frame = default_frame.is_some();
                 let bare = default_frame.is_some_and(is_bare_zero_size_frame);
                 if bare
                     || defaults_para
@@ -2286,15 +2295,10 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
         }
     }
     // Every raw numPr/numId, not only the one selected above, counts: any
-    // value other than "0" after XML whitespace trimming (padded, unparseable
-    // or a missing val included) marks the paragraph numbered (#2618).
+    // value other than the literal "0" (padded, unparseable or a missing val
+    // included) marks the paragraph numbered (#2618).
     fmt.num_pr_authored = w_children(ppr, "numPr").any(|pnpr| {
-        w_children(pnpr, "numId").any(|nid| {
-            attr_w(nid, "val")
-                .as_deref()
-                .map(|v| v.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')))
-                != Some("0")
-        })
+        w_children(pnpr, "numId").any(|nid| attr_w(nid, "val").as_deref() != Some("0"))
     });
 
     // Explicit tab stops (pPr/tabs/tab)
@@ -2508,10 +2512,15 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             y: twips("y"),
             x_align: attr_w(fp, "xAlign"),
             y_align: attr_w(fp, "yAlign"),
+            w_literal_zero: attr_w(fp, "w").map(|_| {
+                fp.attribute((ooxml_common::ns::wordprocessingml::TRANSITIONAL, "w")) == Some("0")
+            }),
             raw: fp
                 .attributes()
                 .map(|attr| {
-                    let name = if ooxml_common::ns::is_w_ns(attr.namespace()) {
+                    let name = if attr.namespace()
+                        == Some(ooxml_common::ns::wordprocessingml::TRANSITIONAL)
+                    {
                         attr.name().to_string()
                     } else {
                         format!("{{{}}}{}", attr.namespace().unwrap_or(""), attr.name())
@@ -4166,6 +4175,17 @@ mod tests {
             .resolved_frame_pr(true)
             .unwrap();
         assert_eq!((bogus.w, bogus.w_automatic), (Some(0.0), false));
+        // The flag follows the occurrence that supplied the winning width: an
+        // unqualified or unparseable width over an inherited w:w="0" clears it.
+        for direct in [r#"<w:framePr w="1440"/>"#, r#"<w:framePr w:w="bogus"/>"#] {
+            let mut layered = para_fmt_from(r#"<w:framePr w:w="0" w:wrap="around"/>"#);
+            apply_para(&mut layered, &para_fmt_from(direct));
+            let frame = layered.resolved_frame_pr(true).unwrap();
+            assert!(!frame.w_automatic, "{direct}");
+        }
+        let mut relit = para_fmt_from(r#"<w:framePr w="1440" w:wrap="around"/>"#);
+        apply_para(&mut relit, &para_fmt_from(r#"<w:framePr w:w="0"/>"#));
+        assert!(relit.resolved_frame_pr(true).unwrap().w_automatic);
 
         // A document-default frame keeps its own rules (#2344, #2459): the
         // cancellation applies only to frames a style or paragraph authors.
