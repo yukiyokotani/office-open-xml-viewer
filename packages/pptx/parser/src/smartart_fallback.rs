@@ -426,6 +426,7 @@ fn text_list_shape(gf_xfrm: &Transform, body: TextBody) -> ShapeElement {
         default_text_color: None,
         cust_geom: None,
         cust_geom_paint: None,
+        cust_geom_text_rect: None,
         adj: None,
         adj2: None,
         adj3: None,

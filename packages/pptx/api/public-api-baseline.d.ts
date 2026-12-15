@@ -2252,6 +2252,7 @@ export interface ShapeElement {
         stroke: boolean;
         fillRule?: 'nonzero' | 'evenodd';
     }[];
+    custGeomTextRect?: [number, number, number, number];
     adj: number | null;
     adj2: number | null;
     adj3: number | null;
