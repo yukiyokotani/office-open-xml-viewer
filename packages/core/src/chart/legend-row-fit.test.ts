@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import type { ChartModel, ChartRect, ChartSeries } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { chartLegendReserve, chartTextFontSizePx, legendRowsFitting } from './layout.js';
-import { FILLED_LEGEND_KEY_PT, legendRowPitch } from './shared/legend.js';
+import { FILLED_LEGEND_KEY_PT, legendRowMetrics } from './shared/legend.js';
 
 const PT_TO_PX = 4 / 3;
 const LEGEND_VERTICAL_PADDING = 4;
@@ -112,10 +112,10 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
         const rows = names.length === 1 ? 1 : 2;
         it(`${hpt / 100} pt, ${legendPos}, ${rows} row(s): reserve and paint agree`, () => {
           const fontPx = chartTextFontSizePx(hpt, PT_TO_PX)!;
-          // The renderer's pitch for a bar chart's filled key.
-          const rowHeight = legendRowPitch(fontPx, FILLED_LEGEND_KEY_PT * PT_TO_PX);
-          const reserveH = rows * rowHeight + LEGEND_VERTICAL_PADDING;
-          expect(legendRowsFitting(reserveH, rowHeight, LEGEND_VERTICAL_PADDING)).toBe(rows);
+          // The renderer's row metrics for a bar chart's filled key.
+          const { pitch, padding } = legendRowMetrics(fontPx, FILLED_LEGEND_KEY_PT * PT_TO_PX);
+          const reserveH = rows * pitch + padding;
+          expect(legendRowsFitting(reserveH, pitch, padding)).toBe(rows);
 
           const rec = textRecorder();
           renderChart(
@@ -255,6 +255,86 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
       PT_TO_PX,
     );
     expect(SMALL_TEXT_NAMES.filter(name => rec.texts.includes(name))).toEqual(['Alpha']);
+  });
+
+  it('keeps a 3 pt row whose key fits the capped band', () => {
+    // 3 pt at 4/3: 4 px text, 8 px text row, 9.33 px filled key. 30% of 42 px
+    // = 12.6 px; the text layout put the key at 1.33-10.67 px, inside it.
+    const h = 42;
+    const rec = textRecorder();
+    renderChart(
+      rec.ctx,
+      barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
+      { x: 0, y: 0, w: 150, h },
+      PT_TO_PX,
+    );
+    expect(rec.texts).toContain('Alpha');
+    const key = FILLED_LEGEND_KEY_PT * PT_TO_PX;
+    const keys = rec.rects.filter(rect => Math.abs(rect.h - key) < 1e-9);
+    expect(keys).toHaveLength(1);
+    expect(keys[0].y).toBeGreaterThanOrEqual(h - h * 0.3 - 1e-9);
+    expect(keys[0].y + keys[0].h).toBeLessThanOrEqual(h + 1e-9);
+  });
+
+  it('keeps a 3 pt row whose key fits a 13 px manual box', () => {
+    const h = 95;
+    const rec = textRecorder();
+    renderChart(
+      rec.ctx,
+      barModel({
+        legendPos: 'b',
+        legendFontSizeHpt: 300,
+        legendManualLayout: {
+          xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+          x: 0.05, y: 0.5, w: 0.9, h: 13 / h,
+        },
+      }, ['Alpha']),
+      { x: 0, y: 0, w: 150, h },
+      PT_TO_PX,
+    );
+    expect(rec.texts).toContain('Alpha');
+  });
+
+  it('shows at least the rows the text layout showed whole, without overlap', () => {
+    // The text layout (main before this change): rows of text + 4 from
+    // 2 px below the band top, floor((band - 4) / (text + 4)) of them. Count
+    // the leading rows whose key and text it kept inside the band without
+    // overlapping the row above (a key taller than a text row overlapped its
+    // neighbour, which is what the key pitch fixes); the row metrics must
+    // show at least that many, each inside the band, with keys that do not
+    // overlap.
+    const failures: string[] = [];
+    for (const scale of [4 / 3, 1, 2, 2.5]) {
+      for (let pt = 0.5; pt <= 24; pt += 0.25) {
+        const text = pt * scale;
+        for (const key of [FILLED_LEGEND_KEY_PT * scale, text]) {
+          const content = Math.max(text, key);
+          const { pitch, padding } = legendRowMetrics(text, key);
+          if (pitch < key) failures.push(`${scale} ${pt} pt: pitch ${pitch} < key ${key}`);
+          for (let band = 0; band <= 120; band += 0.1) {
+            const mainPitch = text + LEGEND_ROW_EXTRA_PX;
+            const mainRows = Math.max(0, Math.floor((band - LEGEND_VERTICAL_PADDING) / mainPitch));
+            let whole = 0;
+            while (whole < mainRows) {
+              const centre = LEGEND_VERTICAL_PADDING / 2 + (whole + 0.5) * mainPitch;
+              if (centre - content / 2 < 0 || centre + content / 2 > band) break;
+              if (whole > 0 && content > mainPitch) break;
+              whole++;
+            }
+            const rows = legendRowsFitting(band, pitch, padding);
+            if (rows < whole) failures.push(`${scale} ${pt} pt key ${key} band ${band}: ${rows} < ${whole}`);
+            if (rows > 0) {
+              const first = padding / 2 + pitch / 2;
+              const last = padding / 2 + (rows - 0.5) * pitch;
+              if (first - content / 2 < -1e-9 || last + content / 2 > band + 1e-6) {
+                failures.push(`${scale} ${pt} pt key ${key} band ${band}: ${rows} rows leave the band`);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
   });
 
   it('reports the uncapped row count', () => {

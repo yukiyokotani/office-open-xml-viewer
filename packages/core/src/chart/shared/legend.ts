@@ -907,30 +907,45 @@ export function legendSwatchWidths(
 }
 
 
-/** Pitch of one top/bottom legend row for an entry: its text block plus the
- *  row extra, unless the key alone is taller than that. Filled keys are a
- *  fixed 7 pt (FILLED_LEGEND_KEY_PT), so under small text a text-only pitch
- *  stacked the next row's key into the previous one; growing the pitch to
- *  exactly the key height keeps keys apart while every row whose key already
- *  fits keeps the text pitch. Line and marker keys scale with the font and
- *  never exceed it. */
-export function legendRowPitch(textHeight: number, keyHeight: number): number {
-  return Math.max(textHeight + LEGEND_ROW_EXTRA_PX, keyHeight);
+/** Vertical metrics of a top/bottom legend: the row `pitch` and the band
+ *  `padding` outside the rows, so `n` rows need `n * pitch + padding`.
+ *
+ *  With keys no taller than a text row this is the established text layout:
+ *  rows of text + extra, plus the fixed padding (half above, half below).
+ *  Filled keys are a fixed 7 pt (FILLED_LEGEND_KEY_PT), so under small text
+ *  a key can be taller than a text row. Then the pitch grows to exactly the
+ *  key height, so neighbouring keys never overlap, and the padding shrinks by
+ *  as much as the key outgrew the text row: the last (or only) row needs only
+ *  max(text row + padding, key), the space a text-only layout already gave
+ *  it, and a band that held one row before still holds it. Line and marker
+ *  keys scale with the font and never exceed the text. */
+export function legendRowMetrics(
+  textHeight: number,
+  keyHeight: number,
+): { pitch: number; padding: number } {
+  const textPitch = textHeight + LEGEND_ROW_EXTRA_PX;
+  if (!(keyHeight > textPitch)) return { pitch: textPitch, padding: LEGEND_VERTICAL_PADDING };
+  return {
+    pitch: keyHeight,
+    padding: Math.max(0, textPitch + LEGEND_VERTICAL_PADDING - keyHeight),
+  };
 }
 
-/** Height of one top/bottom legend row, shared by the reserve and paint: the
- *  largest {@link legendRowPitch} over the entries. The text block is the
- *  authored lines one font size apart, so text without breaks keeps the
- *  single-line `max(fontSize) + extra` row. */
-function legendRowHeight(
+/** {@link legendRowMetrics} of a legend, shared by the reserve and paint. The
+ *  text block is the tallest entry's authored lines one font size apart, so
+ *  text without breaks keeps the single-line `max(fontSize) + extra` row; the
+ *  key is the tallest entry key. */
+function legendRowLayout(
   entries: readonly LegendEntry[],
   fontSizes: readonly number[],
   ptToPx: number,
-): number {
-  return Math.max(LEGEND_ROW_EXTRA_PX, ...fontSizes.map((fontSize, index) => legendRowPitch(
-    authoredLineCount(entries[index]?.label ?? '') * fontSize,
-    entries[index] ? legendSwatchHeight(entries[index], fontSize, ptToPx) : 0,
-  )));
+): { pitch: number; padding: number } {
+  return legendRowMetrics(
+    Math.max(0, ...fontSizes.map((fontSize, index) =>
+      authoredLineCount(entries[index]?.label ?? '') * fontSize)),
+    Math.max(0, ...fontSizes.map((fontSize, index) =>
+      entries[index] ? legendSwatchHeight(entries[index], fontSize, ptToPx) : 0)),
+  );
 }
 
 
@@ -1011,14 +1026,15 @@ export function measuredLegendReserve(
   ctx.restore();
   const pos = chart.legendPos ?? 'r';
   const horizontal = pos === 't' || pos === 'b';
+  // A top/bottom row is as tall as its tallest entry; an entry with authored
+  // breaks stacks its lines at one font-size interval.
+  const rowLayout = legendRowLayout(entries, fontSizes, ptToPx);
   const reserve = chartLegendReserve(chart, w, h, {
     itemWidths,
-    // A top/bottom row is as tall as its tallest entry; an entry with authored
-    // breaks stacks its lines at one font-size interval.
-    rowHeight: legendRowHeight(entries, fontSizes, ptToPx),
+    rowHeight: rowLayout.pitch,
     itemGap: LEGEND_ITEM_GAP,
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
-    verticalPadding: LEGEND_VERTICAL_PADDING,
+    verticalPadding: rowLayout.padding,
   });
   return reserve ? {
     ...reserve,
@@ -1075,7 +1091,7 @@ export function drawLegend(
     : entryStyles.map(entryStyle => legendFontSizePx(entryStyle, ptToPx));
   if (entryStyles[0]) setLegendFont(ctx, entryStyles[0], ptToPx);
   ctx.textBaseline = 'middle';
-  const rowH = legendRowHeight(entries, fontSizes, ptToPx);
+  const { pitch: rowH, padding: rowPadding } = legendRowLayout(entries, fontSizes, ptToPx);
   const swatches = canReuseMeasure
     ? measured.swatches
     : entries.map((entry, index) =>
@@ -1096,9 +1112,9 @@ export function drawLegend(
       && lh === measured.reserveH ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
-      reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
+      reservedRows ?? legendRowsFitting(lh, rowH, rowPadding),
     );
-    const top = ly + LEGEND_VERTICAL_PADDING / 2;
+    const top = ly + rowPadding / 2;
     for (let rowIndex = 0; rowIndex < visibleRows.length; rowIndex++) {
       const row = visibleRows[rowIndex];
       const widths = row.map(index => Math.min(lw, itemWidths[index]));
