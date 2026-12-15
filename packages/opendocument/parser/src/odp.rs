@@ -1503,6 +1503,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             reflection: None,
             scene3d: None,
             sp3d: None,
+            text_shape: None,
         };
         out.push(SlideElement::Picture(picture));
         Ok(())

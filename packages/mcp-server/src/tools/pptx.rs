@@ -118,10 +118,21 @@ fn shape(element: &SlideElement) -> Option<&ShapeElement> {
     }
 }
 fn text_body(element: &SlideElement) -> Option<&TextBody> {
-    shape(element).and_then(|shape| shape.text_body.as_ref())
+    match element {
+        // A picture-filled p:sp keeps its text on its text shape.
+        SlideElement::Picture(picture) => picture.text_shape.as_deref(),
+        _ => shape(element),
+    }
+    .and_then(|shape| shape.text_body.as_ref())
 }
+/// The placeholder type of the shape that carries the element's text: a
+/// picture-filled p:sp keeps it on its text shape.
 fn placeholder_type(element: &SlideElement) -> Option<&str> {
-    shape(element).and_then(|shape| shape.placeholder_type.as_deref())
+    match element {
+        SlideElement::Picture(picture) => picture.text_shape.as_deref(),
+        _ => shape(element),
+    }
+    .and_then(|shape| shape.placeholder_type.as_deref())
 }
 fn append_runs(paragraph: &Paragraph, out: &mut String) {
     for run in &paragraph.runs {
@@ -961,6 +972,55 @@ fn push_alignment_groups(
 #[cfg(test)]
 mod sample_tests {
     use super::*;
+
+    /// A picture-filled title placeholder names the slide, as in the
+    /// Markdown projection, and slide structure and search report its
+    /// placeholder type.
+    #[test]
+    fn slide_title_reads_a_picture_filled_title() {
+        let path = format!(
+            "{}/../pptx/public/corpus/pptx-025-picture-fill-shape-text.pptx",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let pres = pptx_parser::parse_pptx_model_native(&std::fs::read(path).unwrap()).unwrap();
+        let slide = &pres.slides[0];
+        let mut picture = slide
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                SlideElement::Picture(picture) if picture.text_shape.is_some() => {
+                    Some(picture.clone())
+                }
+                _ => None,
+            })
+            .expect("a picture-filled shape with text");
+        let text = element_text(&SlideElement::Picture(picture.clone()), ' ')
+            .trim()
+            .to_string();
+        assert!(!text.is_empty());
+        // Untitled, the first plain shape's text names the slide.
+        assert_ne!(slide_title(slide).as_deref(), Some(text.as_str()));
+        for ph in ["title", "ctrTitle"] {
+            picture.text_shape.as_mut().unwrap().placeholder_type = Some(ph.to_owned());
+            let mut titled = slide.clone();
+            // A titled picture after a plain shape: the placeholder wins.
+            titled.elements = slide
+                .elements
+                .iter()
+                .filter(|element| matches!(element, SlideElement::Shape(_)))
+                .cloned()
+                .chain([SlideElement::Picture(picture.clone())])
+                .collect();
+            assert_eq!(slide_title(&titled).as_deref(), Some(text.as_str()), "{ph}");
+            // Slide structure and search report the same placeholder type.
+            let picture_element = titled.elements.last().unwrap();
+            assert_eq!(placeholder_type(picture_element), Some(ph));
+            let structure = slide_structure(&titled);
+            let entry = structure["elements"].as_array().unwrap().last().unwrap();
+            assert_eq!(entry["type"], element_type(picture_element));
+            assert_eq!(entry["placeholderType"], ph, "{ph}");
+        }
+    }
 
     fn sample_path() -> String {
         format!(

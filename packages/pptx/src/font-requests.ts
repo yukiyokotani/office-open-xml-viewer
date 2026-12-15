@@ -53,6 +53,8 @@ function* fontElements(elements: readonly SlideElement[]): Generator<SlideElemen
     if (next.done) { pending.pop(); continue; }
     const element = next.value;
     yield element;
+    // A picture-filled p:sp paints its text through this shape.
+    if (element.type === 'picture' && element.textShape) yield element.textShape;
     if ((element.type === 'shape' || element.type === 'table') && element.mathFallback) {
       pending.push(element.mathFallback.elements[Symbol.iterator]());
     }
