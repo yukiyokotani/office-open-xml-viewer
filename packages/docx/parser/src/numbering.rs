@@ -423,6 +423,11 @@ pub struct NumberingMap {
     /// before the abstract's levels in `get_level`,
     /// so lvlText/numFmt/indents/rPr/pStyle all substitute per-numId.
     num_level_overrides: HashMap<u32, HashMap<u32, LevelDef>>,
+    /// Every `<w:lvl><w:pStyle w:val>` (§17.9.23) in an abstract definition or
+    /// a `<w:lvlOverride>`, collected as parsed and before any map keyed by
+    /// level, so duplicate or unparseable `ilvl` values cannot hide one.
+    /// Frame cancellation skips paragraphs of these styles (#2618).
+    backlinked_styles: HashSet<String>,
     /// Per-**abstractNumId** per-level counter. ECMA-376 §17.9.1 and §17.9.15
     /// define abstract numbering definitions and concrete numbering instances;
     /// they do not by themselves establish this runtime counter-store policy.
@@ -665,6 +670,7 @@ impl NumberingMap {
             let abs_id: u32 = abs_id_s.parse().unwrap_or(0);
             let mut levels = vec![];
             for lvl_node in children_w(abs_node, "lvl") {
+                map.collect_backlink(lvl_node);
                 let depth = levels.len();
                 levels.push(parse_level_def(lvl_node, depth, &pic_bullets));
             }
@@ -686,6 +692,9 @@ impl NumberingMap {
             let mut overrides = HashMap::new();
             let mut level_overrides = HashMap::new();
             for lvl_ov in children_w(num_node, "lvlOverride") {
+                if let Some(lvl_node) = child_w(lvl_ov, "lvl") {
+                    map.collect_backlink(lvl_node);
+                }
                 let ilvl: u32 = attr_w(lvl_ov, "ilvl")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
@@ -734,20 +743,18 @@ impl NumberingMap {
         levels.get(level as usize)
     }
 
+    fn collect_backlink(&mut self, lvl_node: roxmltree::Node) {
+        if let Some(style) = child_w(lvl_node, "pStyle").and_then(|n| attr_w(n, "val")) {
+            self.backlinked_styles.insert(style);
+        }
+    }
+
     /// Whether any `<w:lvl><w:pStyle>` (§17.9.23), in an abstract definition
-    /// or a `<w:lvlOverride>` level, names `style_id`. A presence check only,
-    /// with no level resolution: such a style's paragraphs may be numbered
-    /// through the backlink, so frame cancellation leaves them alone (#2618).
+    /// or a `<w:lvlOverride>`, names `style_id`. A presence check only, with
+    /// no level resolution: such a style's paragraphs may be numbered through
+    /// the backlink, so frame cancellation leaves them alone (#2618).
     pub fn is_backlinked_style(&self, style_id: &str) -> bool {
-        self.abstract_nums
-            .values()
-            .flatten()
-            .chain(
-                self.num_level_overrides
-                    .values()
-                    .flat_map(|levels| levels.values()),
-            )
-            .any(|def| def.p_style.as_deref() == Some(style_id))
+        self.backlinked_styles.contains(style_id)
     }
 
     /// ECMA-376 §17.9.23 — the numbering level ASSOCIATED with a paragraph

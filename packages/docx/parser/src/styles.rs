@@ -434,6 +434,11 @@ pub struct ParaFmt {
     /// A paragraph or table style or the direct pPr (not the document default)
     /// authored a framePr in this cascade; see [`ParaFmt::resolved_frame_pr`].
     frame_above_defaults: bool,
+    /// This pPr or a merged layer below it carries a `numPr/numId` whose raw
+    /// value, after XML whitespace trimming, is anything but the literal "0".
+    /// Recorded apart from the typed `num_id`, so an unparseable or padded
+    /// value still counts; frame cancellation skips such paragraphs (#2618).
+    num_pr_authored: bool,
 }
 
 impl ParaFmt {
@@ -451,10 +456,26 @@ impl ParaFmt {
     /// Word controls measured (the parser decides).
     pub fn resolved_frame_pr(&self, keep_authored: bool) -> Option<crate::types::FramePr> {
         let facts = self.frame_pr.as_deref()?;
-        if !keep_authored && self.frame_above_defaults && facts.restores_word_defaults() {
+        if !keep_authored && self.frame_cancels() {
             return None;
         }
         Some(facts.resolve())
+    }
+
+    /// Whether [`Self::resolved_frame_pr`] would drop the frame unless the
+    /// caller keeps it: a framePr authored above docDefaults that restores
+    /// every Word default. The parser checks this before any numbering test.
+    pub fn frame_cancels(&self) -> bool {
+        self.frame_above_defaults
+            && self
+                .frame_pr
+                .as_deref()
+                .is_some_and(FramePrFacts::restores_word_defaults)
+    }
+
+    /// See the `num_pr_authored` field.
+    pub fn num_pr_authored(&self) -> bool {
+        self.num_pr_authored
     }
 }
 
@@ -1436,10 +1457,10 @@ impl StyleMap {
     }
 
     /// Whether the paragraph style `style_id` (or the default paragraph
-    /// style) or any `basedOn` ancestor sets a non-zero `numPr/numId`, or is
-    /// named by a numbering level's `w:pStyle` backlink (`backlinked`).
-    /// Presence checks only; frame cancellation skips such paragraphs.
-    pub(crate) fn paragraph_style_chain_numbered(
+    /// style) or any `basedOn` ancestor is named by a numbering level's
+    /// `w:pStyle` backlink (`backlinked`). A presence check only; frame
+    /// cancellation skips such paragraphs.
+    pub(crate) fn paragraph_style_chain_backlinked(
         &self,
         style_id: Option<&str>,
         backlinked: impl Fn(&str) -> bool,
@@ -1456,13 +1477,7 @@ impl StyleMap {
             if backlinked(id) {
                 return true;
             }
-            let Some(def) = self.styles.get(id) else {
-                return false;
-            };
-            if def.para.num_id.is_some_and(|num_id| num_id != 0) {
-                return true;
-            }
-            current = def.based_on.as_deref();
+            current = self.styles.get(id).and_then(|def| def.based_on.as_deref());
         }
         false
     }
@@ -1666,6 +1681,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.num_id.is_some() {
         dst.num_id = src.num_id;
     }
+    dst.num_pr_authored |= src.num_pr_authored;
     if src.num_level.is_some() {
         dst.num_level = src.num_level;
     }
@@ -2199,7 +2215,12 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             .map(u32::from)
             .or(Some(0));
         if let Some(nid) = child_w(pnpr, "numId") {
-            fmt.num_id = attr_w(nid, "val").and_then(|v| v.parse().ok());
+            let raw = attr_w(nid, "val");
+            fmt.num_pr_authored = raw
+                .as_deref()
+                .map(|v| v.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')))
+                != Some("0");
+            fmt.num_id = raw.and_then(|v| v.parse().ok());
         }
     }
 

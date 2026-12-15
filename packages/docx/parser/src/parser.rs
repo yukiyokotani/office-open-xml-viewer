@@ -8892,19 +8892,17 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
 
-    // Frame cancellation skips every numbered paragraph: a non-zero numId on
-    // the paragraph, its table or paragraph style chain, a resolved marker,
-    // or a paragraph style named by a numbering level's pStyle backlink. A
+    // Frame cancellation skips every numbered paragraph: a raw numId other
+    // than "0" on the paragraph or any layer of its cascade (parsed or not),
+    // or a paragraph style named by any numbering level's pStyle backlink. A
     // numbering level's framePr does not reach this cascade, so such a frame
-    // is kept exactly as on main. Presence checks only, no level lookup.
+    // is kept exactly as on main. Presence checks only, no level lookup, and
+    // only for a frame that would otherwise cancel.
     let numbered_paragraph = frame_cancellation
-        && base_para.frame_pr.is_some()
-        && (numbering.is_some()
-            || [base_para.num_id, direct_para.num_id]
-                .into_iter()
-                .flatten()
-                .any(|num_id| num_id != 0)
-            || style_map.paragraph_style_chain_numbered(explicit_style_id.as_deref(), |id| {
+        && base_para.frame_cancels()
+        && (base_para.num_pr_authored()
+            || direct_para.num_pr_authored()
+            || style_map.paragraph_style_chain_backlinked(explicit_style_id.as_deref(), |id| {
                 num_map.is_backlinked_style(id)
             }));
 

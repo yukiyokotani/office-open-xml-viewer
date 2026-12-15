@@ -237,4 +237,38 @@ describe('numbered paragraphs keep their authored frame', () => {
     // A paragraph with no numbering from any source is cancelled.
     expect(body[3]).not.toHaveProperty('framePr.wrap');
   });
+
+  it('counts a padded or unparseable numId as numbered, and only "0" as none', () => {
+    // Recorded from the raw attribute, not the parsed numId, so a value the
+    // numbering resolver cannot read still keeps the frame.
+    const rawNumPr = (numId: string) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`;
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0', levelFrame)}</w:abstractNum>`
+      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const styles = `<w:style w:type="paragraph" w:styleId="Padded"><w:name w:val="Padded"/><w:pPr>${rawNumPr(' 1 ')}</w:pPr></w:style>`;
+    const paragraph = (pPr: string) => `<w:p><w:pPr>${pPr}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
+    const body = loadDocument(
+      paragraph(rawNumPr(' 1 '))
+        + paragraph('<w:pStyle w:val="Padded"/>')
+        + paragraph(rawNumPr('x'))
+        + paragraph(rawNumPr(' 0 ')),
+      styles,
+      numbering,
+    ).body;
+    expect(body[0]).toMatchObject(kept);
+    expect(body[1]).toMatchObject(kept);
+    expect(body[2]).toMatchObject(kept);
+    expect(body[3]).not.toHaveProperty('framePr.wrap');
+  });
+
+  it('keeps a backlink that a later override at the same parsed level replaces', () => {
+    // ilvl=" 1 " does not parse and lands on level 0, where the next
+    // override replaces it; the backlink set is collected before that.
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}</w:abstractNum>`
+      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/>'
+      + `<w:lvlOverride w:ilvl=" 1 ">${lvl('1', '<w:pStyle w:val="Linked"/>')}</w:lvlOverride>`
+      + `<w:lvlOverride w:ilvl="0">${lvl('0')}</w:lvlOverride></w:num>`;
+    const styles = '<w:style w:type="paragraph" w:styleId="Linked"><w:name w:val="Linked"/></w:style>';
+    expect(first(`<w:p><w:pPr><w:pStyle w:val="Linked"/>${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`, styles, numbering))
+      .toMatchObject(kept);
+  });
 });
