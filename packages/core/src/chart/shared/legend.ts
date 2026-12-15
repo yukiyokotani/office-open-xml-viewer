@@ -7,6 +7,7 @@ import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerF
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
 import { axisLineWidthPx } from '../axis-style.js';
+import { EMU_PER_PT } from '../../units.js';
 import { localizedCategoryText } from '../chart-number-format.js';
 import { sharedCategoriesNumeric } from '../category-spacing.js';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
@@ -931,7 +932,11 @@ const SHRUNK_LEGEND_KEY_GAP_PX = 1;
  *  painted row may use) less a 1 px gap, centred in the same slot so the text
  *  does not move. Line and marker keys, and a filled key that fits, keep
  *  their size. Paint only: the reservation, row count and row positions are
- *  never changed for a key. */
+ *  never changed for a key. `room` comes from absolute coordinates, so a key
+ *  that fits exactly may compare a few ulps over it; the measurement epsilon
+ *  keeps such a key at full size. A shrunk key's outline is capped at half
+ *  the side, so its inset stroke path never collapses to nothing (an
+ *  outline-only key would otherwise vanish). */
 function legendKeyBox(
   entry: LegendEntry,
   fontSize: number,
@@ -940,10 +945,15 @@ function legendKeyBox(
   cy: number,
   sw: number,
   room: number,
-): { x: number; y: number; w: number; h: number } | null {
-  if (entry.swatchStyle !== 'fill' || legendSwatchHeight(entry, fontSize, ptToPx) <= room) return null;
+): { x: number; y: number; w: number; h: number; outlineWidthEmu: number | null | undefined } | null {
+  if (entry.swatchStyle !== 'fill'
+    || legendSwatchHeight(entry, fontSize, ptToPx) <= room + LEGEND_MEASUREMENT_EPSILON_PX) return null;
   const side = Math.max(0, Math.min(sw, room - SHRUNK_LEGEND_KEY_GAP_PX));
-  return { x: x + (sw - side) / 2, y: cy - side / 2, w: side, h: side };
+  const maxOutlinePx = side / 2;
+  const outlineWidthEmu = axisLineWidthPx(entry.outlineWidthEmu, ptToPx) > maxOutlinePx
+    ? maxOutlinePx / ptToPx * EMU_PER_PT
+    : entry.outlineWidthEmu;
+  return { x: x + (sw - side) / 2, y: cy - side / 2, w: side, h: side, outlineWidthEmu };
 }
 
 
@@ -1141,13 +1151,13 @@ export function drawLegend(
         setLegendFont(ctx, entryStyles[index], ptToPx);
         const swatchH = legendSwatchHeight(entries[index], fontSizes[index], ptToPx);
         const key = legendKeyBox(entries[index], fontSizes[index], ptToPx, rx, ry, sw, keyRoom)
-          ?? { x: rx, y: ry - swatchH / 2, w: sw, h: swatchH };
+          ?? { x: rx, y: ry - swatchH / 2, w: sw, h: swatchH, outlineWidthEmu: entries[index].outlineWidthEmu };
         drawLegendSwatch(
           ctx, entries[index].swatchStyle, entries[index].color,
           key.x, key.y, key.w, key.h,
           entries[index].marker, entries[index].fillPaint,
           entries[index].outlinePaint,
-          entries[index].outlineColor, entries[index].outlineWidthEmu,
+          entries[index].outlineColor, key.outlineWidthEmu,
           entries[index].outlineDash, entries[index].outlineCustomDash,
           entries[index].outlineCap, entries[index].outlineJoin,
           ptToPx, shapeRotationDeg,
@@ -1216,13 +1226,13 @@ export function drawLegend(
       : 2 * Math.min(ry + entryH / 2 - ly, ly + lh - (ry + entryH / 2));
     const swatchH = legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
     const key = legendKeyBox(entries[i], fontSizes[i], ptToPx, lx, ry + entryH / 2, sw, keyRoom)
-      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH };
+      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH, outlineWidthEmu: entries[i].outlineWidthEmu };
     drawLegendSwatch(
       ctx, entries[i].swatchStyle, entries[i].color,
       key.x, key.y, key.w, key.h,
       entries[i].marker, entries[i].fillPaint,
       entries[i].outlinePaint,
-      entries[i].outlineColor, entries[i].outlineWidthEmu,
+      entries[i].outlineColor, key.outlineWidthEmu,
       entries[i].outlineDash, entries[i].outlineCustomDash,
       entries[i].outlineCap, entries[i].outlineJoin,
       ptToPx, shapeRotationDeg,

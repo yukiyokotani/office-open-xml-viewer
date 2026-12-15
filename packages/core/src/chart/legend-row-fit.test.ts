@@ -466,6 +466,45 @@ describe('filled legend keys under small legend text (#2632)', () => {
     }
   });
 
+  it('a 1 pt single-row key that fits its band exactly keeps its full size (r3)', () => {
+    // 1 pt at 4/3: rows of 5.33 px, a band of 9.333333333333332 px and a
+    // 9.33 px key. The band room comes out a few ulps short in absolute
+    // coordinates; the key must still be main's.
+    for (const y of [0, 0.1, 17.3, 123.45]) {
+      const rec = textRecorder();
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 100 }, ['Alpha']),
+        { x: 0, y, w: 300, h: 200 }, PT_TO_PX);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(1);
+      expect(keys[0].w).toBe(KEY);
+    }
+  });
+
+  it('a shrunk outline-only key keeps a drawable outline (r3)', () => {
+    // 3 pt right legend, no fill and a 6 pt (8 px) outline: the shrunk key
+    // caps the outline so its inset stroke path keeps a positive size.
+    const strokes: Array<{ w: number; h: number }> = [];
+    const rec = textRecorder();
+    const ctx = new Proxy(rec.ctx as unknown as Record<string, unknown>, {
+      get(target, prop: string) {
+        if (prop === 'strokeRect') {
+          return (_x: number, _y: number, w: number, h: number) => { strokes.push({ w, h }); };
+        }
+        return target[prop];
+      },
+      set(target, prop: string, value) { target[prop] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const model = barModel({ legendPos: 'r', legendFontSizeHpt: 300 }, names);
+    model.series = model.series.map(s => ({ ...s, color: '00000000', lineColor: '000000', lineWidthEmu: 76200 }));
+    renderChart(ctx, model, { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    const keyStrokes = strokes.filter(stroke => stroke.w <= KEY && stroke.h <= KEY);
+    expect(keyStrokes).toHaveLength(3);
+    for (const stroke of keyStrokes) {
+      expect(stroke.w).toBeGreaterThan(0);
+      expect(stroke.h).toBeGreaterThan(0);
+    }
+  });
+
   it('keeps main\'s full-size keys and text rows whenever the keys fit', () => {
     // 4 pt and larger: the 7 pt key fits the text pitch, so nothing changes.
     for (const hpt of [400, 800, 1200]) {
