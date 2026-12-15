@@ -955,6 +955,20 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
   return false;
 }
 
+const documentColumns = new WeakMap<BodyLayoutInput, boolean>();
+/** WORD_PAGE_BREAK_LINE_OCCUPANCY: whether the document has a multi-column
+ * section or a body column break; computed once per layout input. */
+function documentHasColumns(input: BodyLayoutInput): boolean {
+  let known = documentColumns.get(input);
+  if (known === undefined) {
+    known = input.initialSection.context.columns.length > 1
+      || input.sequence.some((entry) => (entry.kind === 'authored-break' && entry.break === 'column')
+        || (entry.kind === 'begin-section' && entry.section.context.columns.length > 1));
+    documentColumns.set(input, known);
+  }
+  return known;
+}
+
 /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the entry the paginator lays out next
  * after a page break (past its retained split mark), when it is the one
  * successor #2505 r10/r12 measured with more than one control; otherwise
@@ -3624,9 +3638,7 @@ function* paginateBodyPassSteps(
   // continuous section can change the column set on the same page; so a
   // document with any multi-column section or any body column break places
   // no break line at all (no control has either beside an applied line).
-  const breakLinesBesideColumns = input.initialSection.context.columns.length > 1
-    || input.sequence.some((entry) => (entry.kind === 'authored-break' && entry.break === 'column')
-      || (entry.kind === 'begin-section' && entry.section.context.columns.length > 1));
+  const breakLinesBesideColumns = documentHasColumns(input);
   let pageAcceptances: string[] = [];
   let restorePageCheckpoint: () => PageEntryResume = () => { throw new Error('Missing page note checkpoint'); };
   let installModernNoteArea = () => {};

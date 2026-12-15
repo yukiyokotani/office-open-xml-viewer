@@ -1070,16 +1070,19 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     for (const option of options) same(outdented, option);
   });
 
-  it('keeps the earlier path before a successor with a picture bullet', () => {
+  it('keeps the earlier path for a break paragraph or successor with a picture bullet', () => {
     const numbering = '<w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape id="b" style="width:9pt;height:9pt" o:bullet="t">'
       + '<v:imagedata r:id="pic"/></v:shape></w:pict></w:numPicBullet>'
       + '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="\uF0B7"/>'
       + '<w:lvlPicBulletId w:val="0"/><w:pPr><w:ind w:left="400" w:hanging="400"/></w:pPr></w:lvl></w:abstractNum>'
       + '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>';
     const bulleted = para('TEXT', '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
+    // The break paragraph itself with the picture bullet.
+    const bulletedBreak = breakPara('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
     for (const k of [9, 10]) {
-      const body = `${lines('L', k)}${BREAK}${bulleted}`;
-      for (const options of [{ mode: 15, numbering }, { numbering }] as const) same(body, options);
+      for (const body of [`${lines('L', k)}${BREAK}${bulleted}`, `${lines('L', k)}${bulletedBreak}${para('TEXT')}`]) {
+        for (const options of [{ mode: 15, numbering }, { numbering }] as const) same(body, options);
+      }
     }
   });
 

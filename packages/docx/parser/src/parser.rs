@@ -6507,7 +6507,8 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// multiple becomes single. Only what measures the line, and the
 /// paragraph's pageBreakBefore, is kept. None where the mark is not shown on
 /// that line: hidden (§17.3.2.41), which joins the paragraph to the next one,
-/// and in a frame (§17.3.1.11, unmeasured, possibly from the style). The
+/// in a frame (§17.3.1.11, unmeasured, possibly from the style), and with a
+/// picture-bullet marker (any marker that is not text; unmeasured). The
 /// caller gives a line only to a paragraph the raw source scan found to hold
 /// only measured source (`break_line_source`), so a deleted mark
 /// (§17.13.5.15), any other revision, container or unknown markup never
@@ -6516,6 +6517,15 @@ fn page_break_line(paragraph: &mut DocParagraph) -> Option<DocParagraph> {
     // A frame may come from the paragraph style, which the source scan does
     // not see.
     if paragraph.mark_vanish || paragraph.mark_spec_vanish || paragraph.frame_pr.is_some() {
+        return None;
+    }
+    // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured,
+    // as for the successor (parser-model.ts measuredText).
+    if paragraph
+        .numbering
+        .as_ref()
+        .is_some_and(|numbering| numbering.pic_bullet_image_path.is_some())
+    {
         return None;
     }
     // Copy the paragraph without the content and identity the line does not
