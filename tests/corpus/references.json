@@ -1146,5 +1146,9 @@
   "xlsx-020-line-secondary-category-axis.win.pdf": {
     "source": "567b584d58fbb0e0e3d70499f52f3cba853d61e1c83324c7146142fb027d201d",
     "pdf": "654aef389b2d3122a33a441f38bde1e849847b4c0423ea5e2002afa356bfdf95"
+  },
+  "xlsx-027-shared-category-secondary-value.win.pdf": {
+    "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
+    "pdf": "0fff61dfd1a1c4dd55f00a84efdca11cf09ac0fe5ac2b20031df94c390eb9ed7"
   }
 }
