@@ -100,6 +100,9 @@ pub fn parse_standalone_shape_part(
             || theme_style_has_relationship(root, &theme);
         let placeholder = is_placeholder(root);
         let element = match (root.tag_name().name(), is_p_ns(root.tag_name().namespace())) {
+            // parse_shape resolves a spPr blipFill against this part's
+            // relationships (OPC Part 2 §6.4.1) into Fill::Image, exactly as
+            // the slide-tree path does.
             ("sp", true) => parse_shape(
                 root,
                 &LayoutPlaceholders::default(),
@@ -108,26 +111,7 @@ pub fn parse_standalone_shape_part(
                 part,
                 None,
                 zip,
-            )
-            .map(|mut shape| {
-                // The slide-tree path promotes image-filled p:sp nodes to
-                // PictureElement. This standalone API must retain ShapeElement,
-                // so resolve the same blip relationship into its fill instead.
-                // Relationship targets are relative to the source shape part,
-                // not to its containing directory (ECMA-376 Part 2 §6.4.1).
-                if let Some(blip_fill) =
-                    child(root, "spPr").and_then(|node| child(node, "blipFill"))
-                {
-                    let mut resolve_blip = |relationship_id: &str| {
-                        let target = rels.get(relationship_id)?;
-                        let image_path = resolve_path(part, target);
-                        zip.index_for_name(&image_path)?;
-                        Some(image_path)
-                    };
-                    shape.fill = parse_blip_fill(blip_fill, theme.colors(), &mut resolve_blip);
-                }
-                shape
-            }),
+            ),
             ("cxnSp", true) => parse_connector(root, &theme, &rels),
             _ => None,
         };
