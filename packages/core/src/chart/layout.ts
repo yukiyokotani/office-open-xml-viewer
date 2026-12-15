@@ -59,6 +59,20 @@ export function legendRowsFitting(height: number, rowHeight: number, padding: nu
   return Math.max(0, Math.floor((height - padding) / rowHeight));
 }
 
+/** Row pitch at which `rows` top/bottom legend rows hold keys `keyHeight`
+ *  tall: the text pitch whenever the keys already fit it (several rows: no
+ *  key taller than the pitch, so stacked keys cannot overlap; one row: the
+ *  key fits the band of pitch + padding). Only a 7 pt filled key under text
+ *  smaller than about 4 pt (at 4/3 px/pt) needs more. */
+export function legendKeyRowPitch(
+  rows: number,
+  rowHeight: number,
+  keyHeight: number,
+  padding: number,
+): number {
+  return Math.max(rowHeight, rows > 1 ? keyHeight : keyHeight - padding);
+}
+
 /** Canvas-measured legend entry widths used by automatic packing. The renderer
  * resolves the authored/theme font and swatch geometry, while this module owns
  * the pure reserve calculation shared by every chart family. */
@@ -283,19 +297,26 @@ export function chartLegendReserve(
     availableWidth,
     metrics.itemGap,
   ).length;
-  // A key taller than the text pitch sets the row pitch. The 30% cap still
-  // counts rows by the text pitch, so no row shown before is lost; paint then
-  // spaces those rows as far as the band allows (`drawLegend`).
-  const desiredHeight = rowCount * Math.max(metrics.rowHeight, metrics.keyHeight ?? 0)
-    + metrics.verticalPadding;
-  const reserveH = Math.min(h * 0.3, desiredHeight);
+  const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
+  const textReserveH = Math.min(h * 0.3, desiredHeight);
+  const shownRows = textReserveH === desiredHeight
+    ? rowCount
+    : Math.min(rowCount, legendRowsFitting(textReserveH, metrics.rowHeight, metrics.verticalPadding));
+  // The rows are counted from the text reservation exactly as before. Keys
+  // taller than the text pitch only enlarge the band (within the same 30%
+  // cap) so paint can space those rows apart (`drawLegend`); keys that fit
+  // keep the text reservation unchanged.
+  const pitch = legendKeyRowPitch(
+    shownRows, metrics.rowHeight, metrics.keyHeight ?? 0, metrics.verticalPadding,
+  );
+  const reserveH = pitch === metrics.rowHeight
+    ? textReserveH
+    : Math.max(textReserveH, Math.min(h * 0.3, shownRows * pitch + metrics.verticalPadding));
   return {
     side,
     reserveW: 0,
     reserveH,
-    rowCount: reserveH === desiredHeight
-      ? rowCount
-      : Math.min(rowCount, legendRowsFitting(reserveH, metrics.rowHeight, metrics.verticalPadding)),
+    rowCount: shownRows,
   };
 }
 

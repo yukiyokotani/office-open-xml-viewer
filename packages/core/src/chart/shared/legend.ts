@@ -14,7 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, legendKeyRowPitch, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -1100,15 +1100,19 @@ export function drawLegend(
       0,
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
     );
-    // Rows are counted by the text pitch, as always. A key taller than that
-    // pitch (a 7 pt filled key under text smaller than about 4 pt) spreads
-    // the same rows as far as the band allows, up to the key height, and is
-    // drawn no taller than the resulting pitch, so stacked keys never overlap
-    // or leave the band.
-    const keyH = legendKeyHeight(entries, fontSizes, ptToPx);
-    const pitch = keyH > rowH && visibleRows.length > 0
-      ? Math.min(keyH, (lh - LEGEND_VERTICAL_PADDING) / visibleRows.length)
-      : rowH;
+    // Rows are counted by the text pitch, as always. Keys that fit it keep
+    // main's geometry exactly. A taller key (a 7 pt filled key under text
+    // smaller than about 4 pt) spreads the same rows as far as the band
+    // allows, up to the key pitch, and is drawn no taller than the resulting
+    // pitch (one row: its band), so stacked keys never overlap or leave it.
+    const rowCount = visibleRows.length;
+    const keyPitch = legendKeyRowPitch(
+      rowCount, rowH, legendKeyHeight(entries, fontSizes, ptToPx), LEGEND_VERTICAL_PADDING,
+    );
+    const pitch = keyPitch === rowH
+      ? rowH
+      : Math.max(rowH, Math.min(keyPitch, (lh - LEGEND_VERTICAL_PADDING) / rowCount));
+    const keyCap = rowCount > 1 ? pitch : pitch + LEGEND_VERTICAL_PADDING;
     const top = ly + LEGEND_VERTICAL_PADDING / 2;
     for (let rowIndex = 0; rowIndex < visibleRows.length; rowIndex++) {
       const row = visibleRows[rowIndex];
@@ -1130,7 +1134,7 @@ export function drawLegend(
           effectiveWidth - sw - gap + LEGEND_MEASUREMENT_EPSILON_PX,
         );
         setLegendFont(ctx, entryStyles[index], ptToPx);
-        const swatchH = Math.min(pitch, legendSwatchHeight(entries[index], fontSizes[index], ptToPx));
+        const swatchH = Math.min(keyCap, legendSwatchHeight(entries[index], fontSizes[index], ptToPx));
         drawLegendSwatch(
           ctx, entries[index].swatchStyle, entries[index].color,
           rx, ry - swatchH / 2, sw, swatchH,
@@ -1192,12 +1196,13 @@ export function drawLegend(
   // Entries are counted by their text height, as always. A filled key taller
   // than its entry (text under about 4 pt) makes that entry as tall as the key
   // when the column has room for every visible entry so pitched; otherwise
-  // the key is drawn no taller than its entry. Either way stacked keys never
-  // overlap.
-  const keyHeights = entries.map((entry, index) =>
-    legendSwatchHeight(entry, fontSizes[index], ptToPx));
-  const pitchedHeights = textHeights.map((height, index) => Math.max(height, keyHeights[index]));
-  const pitchedHeight = pitchedHeights.slice(0, visibleCount).reduce((sum, height) => sum + height, 0);
+  // the key is drawn no taller than its entry. Either way stacked filled keys
+  // never overlap. Line and marker keys keep main's geometry.
+  const filledKeyH = FILLED_LEGEND_KEY_PT * ptToPx;
+  const pitchedHeights = textHeights.map((height, index) =>
+    entries[index].swatchStyle === 'fill' ? Math.max(height, filledKeyH) : height);
+  let pitchedHeight = 0;
+  for (let index = 0; index < visibleCount; index++) pitchedHeight += pitchedHeights[index];
   const entryHeights = pitchedHeight <= lh ? pitchedHeights : textHeights;
   if (pitchedHeight <= lh) visibleHeight = pitchedHeight;
   let ry = visibleCount === entries.length
@@ -1210,7 +1215,9 @@ export function drawLegend(
       ry += entryH;
       continue;
     }
-    const swatchH = Math.min(entryH, keyHeights[i]);
+    const swatchH = entries[i].swatchStyle === 'fill'
+      ? Math.min(entryH, filledKeyH)
+      : legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
     drawLegendSwatch(
       ctx, entries[i].swatchStyle, entries[i].color,
       lx, ry + (entryH - swatchH) / 2, sw, swatchH,

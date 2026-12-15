@@ -462,3 +462,86 @@ describe('filled legend keys under small legend text (#2632)', () => {
     for (const key of keys) expect(key.y + key.h).toBeLessThanOrEqual(68 + 1e-9);
   });
 });
+
+describe('legend key geometry review cases (#2632 round 1)', () => {
+  const PAD = LEGEND_VERTICAL_PADDING;
+  const reserveOf = (n: number, h: number, rowHeight: number, keyHeight?: number) =>
+    chartLegendReserve(
+      barModel({ legendPos: 'b' }, Array.from({ length: n }, (_, i) => `S${i}`)),
+      640, h,
+      { itemWidths: Array(n).fill(400), rowHeight, keyHeight, itemGap: 12, horizontalPadding: 8, verticalPadding: PAD },
+    )!;
+
+  it('counts rows from the text reservation and keeps it when the keys fit', () => {
+    // Main's reserve is the one without `keyHeight`. With the 7 pt filled key
+    // the row count must be identical at every cap (no floor quotient such
+    // as 2.9999999999999996 may drop a row), the band never smaller, and a
+    // band whose keys already fit (every row count at 4 pt and larger, one
+    // row whenever key <= text pitch + padding) exactly main's.
+    const failures: string[] = [];
+    for (const scale of [4 / 3, 1, 2, 2.5]) {
+      const key = FILLED_LEGEND_KEY_PT * scale;
+      for (let hpt = 50; hpt <= 1200; hpt += 5) {
+        const rowHeight = chartTextFontSizePx(hpt, scale)! + LEGEND_ROW_EXTRA_PX;
+        for (let n = 1; n <= 8; n++) {
+          const textH = n * rowHeight + PAD;
+          const hs = [2000, 60, textH / 0.3, textH / 0.3 + 1e-9, textH / 0.3 - 1e-9,
+            (n * Math.max(rowHeight, key) + PAD) / 0.3 - 0.5];
+          for (const h of hs) {
+            const main = reserveOf(n, h, rowHeight);
+            const next = reserveOf(n, h, rowHeight, key);
+            const fits = n > 1 ? key <= rowHeight : key <= rowHeight + PAD;
+            if (next.rowCount !== main.rowCount) failures.push(`${scale} ${hpt} n=${n} h=${h}: rows ${next.rowCount} != ${main.rowCount}`);
+            if (next.reserveH < main.reserveH) failures.push(`${scale} ${hpt} n=${n} h=${h}: band shrank`);
+            if (fits && next.reserveH !== main.reserveH) failures.push(`${scale} ${hpt} n=${n} h=${h}: band ${next.reserveH} != ${main.reserveH}`);
+          }
+        }
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
+  });
+
+  it('keeps marker-only keys of a side legend too narrow for text at full size', () => {
+    // 8 pt at 4/3: the marker key is 10.67 * 1.6 = 17.07 px wide; a 19 px
+    // column holds it but no text, so each entry has no text line and is
+    // 4 px tall. Five entries fit a 30 px column that way, not pitched to
+    // the 10.67 px key; marker keys keep main's size regardless.
+    const radii = (boxW: number, boxH = 0.5 * RECT.h): number[] => {
+      const arcs: number[] = [];
+      const state: Record<string, unknown> = {
+        font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
+        textAlign: 'start', textBaseline: 'alphabetic', globalAlpha: 1,
+      };
+      const ctx = new Proxy(state, {
+        get(_t, prop: string) {
+          if (prop in state && typeof state[prop] !== 'function') return state[prop];
+          if (prop === 'measureText') return (t: string) => ({ width: String(t).length * 6 });
+          if (prop === 'arc') return (_x: number, _y: number, r: number) => { arcs.push(r); };
+          if (prop === 'getLineDash') return () => [];
+          if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} });
+          return () => undefined;
+        },
+        set(_t, prop: string, value) { state[prop] = value; return true; },
+      }) as unknown as CanvasRenderingContext2D;
+      renderChart(ctx, barModel({
+        chartType: 'scatter',
+        scatterStyle: 'marker',
+        legendPos: 'r',
+        legendFontSizeHpt: 800,
+        series: ['Revenue', 'Costs', 'Margin', 'Volume', 'Price'].map(name => ({
+          name, color: '4f81bd', values: [], categories: [],
+          markerSymbol: 'circle', showMarker: true,
+        })),
+        legendManualLayout: {
+          xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+          x: 0.8, y: 0.1, w: boxW / RECT.w, h: boxH / RECT.h,
+        },
+      }, []), RECT, PT_TO_PX);
+      return arcs;
+    };
+    const narrow = radii(19, 21.5);
+    const wide = radii(120);
+    expect(narrow.length).toBeGreaterThan(0);
+    expect(narrow[narrow.length - 1]).toBeCloseTo(wide[wide.length - 1], 9);
+  });
+});
