@@ -248,21 +248,48 @@ pub(crate) fn parse_blip_fill<F: FnMut(&str) -> Option<String>>(
     parse_blip_fill_with_color_resolver(blip_fill, &PptxSchemeResolver { theme }, resolve_blip)
 }
 
+/// `a:blipFill` owned by a slide, layout or master shape's `spPr`
+/// (ECMA-376 §20.1.8.14 / §19.3.1.44). Relationship ids resolve against the
+/// owning part (OPC Part 2 §6.4.1), and a target missing from the package
+/// resolves to nothing, so a dangling picture leaves no fill.
+pub(crate) fn parse_part_blip_fill(
+    blip_fill: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    part: &str,
+    rels: &HashMap<String, String>,
+    zip: &mut crate::PptxZip,
+) -> Option<Fill> {
+    parse_blip_fill(blip_fill, theme, &mut |relationship_id| {
+        let image_path = crate::resolve_path(part, rels.get(relationship_id)?);
+        zip.index_for_name(&image_path)?;
+        Some(image_path)
+    })
+}
+
 fn parse_blip_fill_with_color_resolver<F: FnMut(&str) -> Option<String>>(
     blip_fill: roxmltree::Node<'_, '_>,
     color_resolver: &dyn ThemeResolver,
     resolve_blip: &mut F,
 ) -> Option<Fill> {
-    let r_id = child(blip_fill, "blip").and_then(|b| attr_r(&b, "embed"))?;
-    let image_path = resolve_blip(&r_id)?;
-    let mime_type = mime_from_ext(&image_path).to_owned();
-    let svg_image_path = child(blip_fill, "blip")
-        .and_then(|blip| {
-            blip.descendants()
-                .find(|node| node.is_element() && node.tag_name().name() == "svgBlip")
-        })
+    let blip = child(blip_fill, "blip")?;
+    let raster_path = attr_r(&blip, "embed").and_then(|r_id| resolve_blip(&r_id));
+    let svg_image_path = blip
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "svgBlip")
         .and_then(|node| attr_r(&node, "embed"))
         .and_then(|rid| resolve_blip(&rid));
+    // [MS-ODRAWXML] §2.26.1.1 / §1.3.3: svgBlip names the SVG resource and the
+    // main blip is its raster compatibility copy. When that copy is absent or
+    // its relationship is unresolvable, the surviving SVG is still the
+    // authored picture.
+    let (image_path, mime_type) = match (raster_path, svg_image_path.as_ref()) {
+        (Some(path), _) => {
+            let mime = mime_from_ext(&path).to_owned();
+            (path, mime)
+        }
+        (None, Some(svg)) => (svg.clone(), "image/svg+xml".to_owned()),
+        (None, None) => return None,
+    };
     let dpi = attr(&blip_fill, "dpi").and_then(|value| value.parse().ok());
     let rot_with_shape = attr(&blip_fill, "rotWithShape")
         .map(|value| value == "1" || value.eq_ignore_ascii_case("true"));

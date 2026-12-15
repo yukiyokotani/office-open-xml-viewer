@@ -7,7 +7,7 @@
 use crate::chart::{parse_chartex_with_images, parse_legacy_chart_with_style_parts_and_images};
 use crate::fill::{
     line_properties_to_stroke, parse_color_node, parse_cust_geom, parse_effect_lst, parse_fill,
-    parse_scene3d, parse_sp3d, parse_stroke, parse_style_matrix_effects,
+    parse_part_blip_fill, parse_scene3d, parse_sp3d, parse_stroke, parse_style_matrix_effects,
     parse_style_matrix_fill_from_source, parse_table_style_fill, parse_xfrm, EffectLst,
 };
 use crate::master::{
@@ -977,14 +977,15 @@ pub(crate) fn parse_shape(
     let fill = if sp_pr_has_grp_fill {
         group_fill.cloned()
     } else {
-        // A resolvable p:sp blipFill is emitted as PictureElement by the tree
-        // walker before parse_shape. Reaching this branch with an authored
-        // blipFill means that its image relationship is unavailable. The direct
-        // fill component is still authoritative: leave the interior unpainted
+        // An authored blipFill is the direct fill component even when its
+        // image relationship is unavailable: leave the interior unpainted
         // instead of replacing the missing image with fillRef or placeholder
         // paint (which commonly produces a black rectangle).
-        let own = if sp_pr.and_then(|p| child(p, "blipFill")).is_some() {
-            Some(Fill::None)
+        let own = if let Some(blip_fill) = sp_pr.and_then(|p| child(p, "blipFill")) {
+            Some(
+                parse_part_blip_fill(blip_fill, theme, source_part, rels, zip)
+                    .unwrap_or(Fill::None),
+            )
         } else {
             sp_pr.and_then(|p| parse_fill(p, theme))
         };
@@ -1213,29 +1214,25 @@ pub(crate) fn parse_shape(
     });
 
     // Effects from spPr > effectLst (outerShdw / innerShdw / glow / softEdge /
-    // reflection are independent siblings — ECMA-376 §20.1.8.16). Pull each.
-    let style_effects = style_node
-        .and_then(|style| child(style, "effectRef"))
-        .map(|effect_ref| parse_style_matrix_effects(effect_ref, theme))
-        .unwrap_or_default();
-    let style_scene3d = style_effects.scene3d;
-    let style_sp3d = style_effects.sp3d;
-    let local_effect_node =
-        sp_pr.and_then(|p| child(p, "effectLst").or_else(|| child(p, "effectDag")));
-    let EffectLst {
+    // reflection are independent siblings — ECMA-376 §20.1.8.16). A local
+    // effect component replaces the style component (MS-OI29500
+    // §20.1.2.2.37(b)); with neither, a placeholder inherits its layout
+    // slot's effect and 3-D components, the same tiers a p:pic uses.
+    let PictureShapeProperties {
         shadow,
         inner_shadow,
         glow,
         soft_edge,
         reflection,
+        scene3d,
+        sp3d,
         ..
-    } = if local_effect_node.is_some() {
-        // MS-OI29500 §20.1.2.2.37(b): a local effect component replaces the
-        // style component rather than merging missing fields from effectRef.
-        parse_effect_lst(local_effect_node, theme)
-    } else {
-        style_effects.effects
-    };
+    } = resolve_picture_shape_properties(
+        sp_pr,
+        style_node,
+        ph_node.and_then(|_| lph.lookup_picture_properties(&ph_type, ph_idx)),
+        theme_source,
+    );
 
     Some(ShapeElement {
         math_fallback: None,
@@ -1273,10 +1270,8 @@ pub(crate) fn parse_shape(
         placeholder_type: placeholder_type_out,
         placeholder_idx: ph_idx,
         text_rect: None,
-        scene3d: sp_pr.and_then(parse_scene3d).or(style_scene3d),
-        sp3d: sp_pr
-            .and_then(|node| parse_sp3d(node, theme))
-            .or(style_sp3d),
+        scene3d,
+        sp3d,
     })
 }
 
@@ -2952,188 +2947,15 @@ fn parse_sp_node(
     skip_placeholders: bool,
     group_fill: Option<&Fill>,
 ) {
-    let theme = theme_source.colors();
     if skip_placeholders && is_placeholder(node) {
         return;
     }
-    // Image-filled shape: render through the same source resolver as
-    // p:pic. [MS-ODRAWXML] §1.3.3 / §2.26.1.1 identify svgBlip as the
-    // SVG resource and the main blip raster as its compatibility copy.
-    // That copy can be absent or point at a missing part; in that case
-    // the surviving SVG is still the authored picture. Requiring the
-    // raster here used to fall through to parse_shape, where the shape's
-    // fillRef could paint a black rectangle instead.
-    let sp_pr_node = child(node, "spPr");
-    let blip_fill_node = sp_pr_node.and_then(|p| child(p, "blipFill"));
-    let blip_source = blip_fill_node.and_then(|bf| resolve_blip_source(bf, slide_part, rels, zip));
-    if let Some(BlipSource {
-        image_path,
-        mime_type,
-        intrinsic_width_px,
-        intrinsic_height_px,
-        svg_image_path,
-    }) = blip_source
-    {
-        if let Some(xfrm_node) = sp_pr_node.and_then(|p| child(p, "xfrm")) {
-            let t = parse_xfrm(xfrm_node);
-            if t.cx > 0 && t.cy > 0 {
-                // §20.1.9.18 — the sp's prstGeom (any preset, not just
-                // roundRect) is the picture's clip silhouette.
-                let (prst_geom, prst_adjust) =
-                    sp_pr_node.map(parse_pic_prst_geom).unwrap_or((None, None));
-                let cust_geom = sp_pr_node
-                    .and_then(|p| child(p, "custGeom"))
-                    .map(|geometry| parse_cust_geom(geometry, t.cx as f64, t.cy as f64));
-                let PictureShapeProperties {
-                    stroke,
-                    shadow,
-                    inner_shadow,
-                    glow,
-                    soft_edge,
-                    reflection,
-                    scene3d,
-                    sp3d,
-                } = resolve_picture_shape_properties(
-                    sp_pr_node,
-                    child(node, "style"),
-                    None,
-                    theme_source,
-                );
-                out.push(SlideElement::Picture(PictureElement {
-                    id: own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id")),
-                    x: t.x,
-                    y: t.y,
-                    width: t.cx,
-                    height: t.cy,
-                    rotation: t.rot,
-                    flip_h: t.flip_h,
-                    flip_v: t.flip_v,
-                    image_path,
-                    mime_type,
-                    svg_image_path,
-                    intrinsic_width_px,
-                    intrinsic_height_px,
-                    stroke,
-                    // The sp's spPr fill is this blipFill itself; there
-                    // is no separate backing fill.
-                    fill: None,
-                    prst_geom,
-                    prst_adjust,
-                    src_rect: blip_fill_node.and_then(parse_src_rect),
-                    alpha: None, /* alpha is baked by the ordered blip chain */
-                    duotone: blip_fill_node.and_then(|bf| {
-                        parse_blip_duotone(
-                            bf,
-                            &PptxSchemeResolver { theme },
-                            ooxml_common::color::TintMode::PowerPointLinear,
-                        )
-                    }),
-                    blip_effects: blip_fill_node
-                        .map(|bf| {
-                            parse_picture_blip_effects(
-                                bf,
-                                &PptxSchemeResolver { theme },
-                                ooxml_common::color::TintMode::PowerPointLinear,
-                                slide_part,
-                                rels,
-                            )
-                        })
-                        .unwrap_or_default(),
-                    cust_geom,
-                    shadow,
-                    inner_shadow,
-                    glow,
-                    soft_edge,
-                    reflection,
-                    scene3d,
-                    sp3d,
-                }));
-                return;
-            }
-        }
-    }
-    // Picture-placeholder inheritance: slide sp has a ph but no own blipFill →
-    // look up an inherited blipFill from the layout placeholder. Transform
-    // comes from the slide's xfrm when present, otherwise from the layout.
-    if blip_fill_node.is_none() {
-        if let Some(ph) = node
-            .descendants()
-            .find(|n| n.is_element() && n.tag_name().name() == "ph")
-        {
-            let ph_type = attr(&ph, "type").unwrap_or_else(|| "body".into());
-            let ph_idx: Option<u32> = attr(&ph, "idx")
-                .and_then(|v| v.parse().ok())
-                .filter(|idx| *idx != u32::MAX);
-            if let Some(bf) = lph.lookup_blip_fill(&ph_type, ph_idx) {
-                let slide_xfrm = sp_pr_node.and_then(|p| child(p, "xfrm")).map(parse_xfrm);
-                let t = slide_xfrm.or_else(|| lph.lookup(&ph_type, ph_idx).cloned());
-                if let Some(t) = t {
-                    if t.cx > 0 && t.cy > 0 {
-                        let PictureShapeProperties {
-                            stroke,
-                            shadow,
-                            inner_shadow,
-                            glow,
-                            soft_edge,
-                            reflection,
-                            scene3d,
-                            sp3d,
-                        } = resolve_picture_shape_properties(
-                            sp_pr_node,
-                            child(node, "style"),
-                            lph.lookup_picture_properties(&ph_type, ph_idx),
-                            theme_source,
-                        );
-                        out.push(SlideElement::Picture(PictureElement {
-                            id: own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id")),
-                            x: t.x,
-                            y: t.y,
-                            width: t.cx,
-                            height: t.cy,
-                            rotation: t.rot,
-                            flip_h: t.flip_h,
-                            flip_v: t.flip_v,
-                            image_path: bf.image_path,
-                            mime_type: bf.mime_type,
-                            // TODO: an inherited layout-placeholder blipFill
-                            // (LayoutPlaceholders::lookup_blip_fill) does not
-                            // yet carry the svgBlip extension. Picture
-                            // placeholders pointing at an SVG are rare; thread
-                            // the svg path through BlipFill if a sample needs it.
-                            svg_image_path: None,
-                            // Intrinsic size is only consumed by the ink
-                            // fallback (PNG-IHDR centering); inherited
-                            // placeholder pictures stretch to the box, so
-                            // None matches the prior behaviour.
-                            intrinsic_width_px: None,
-                            intrinsic_height_px: None,
-                            stroke,
-                            fill: None,
-                            prst_geom: None,
-                            prst_adjust: None,
-                            src_rect: bf.src_rect,
-                            alpha: bf.alpha,
-                            // §20.1.8.23 duotone inherited from the layout
-                            // placeholder's blipFill (resolved through the
-                            // theme in InheritedBlipFill); the PictureElement
-                            // render applies it via the shared core cache.
-                            duotone: bf.duotone,
-                            blip_effects: bf.blip_effects,
-                            cust_geom: None,
-                            shadow,
-                            inner_shadow,
-                            glow,
-                            soft_edge,
-                            reflection,
-                            scene3d,
-                            sp3d,
-                        }));
-                        return;
-                    }
-                }
-            }
-        }
-    }
+    // A p:sp whose spPr carries a:blipFill is an ordinary shape with a picture
+    // fill (ECMA-376 §20.1.8.14 "Picture Fill" is one choice of
+    // EG_FillProperties, §19.3.1.44 spPr). It keeps its text body, outline,
+    // effects, hyperlink and placeholder inheritance; only p:pic
+    // (§19.3.1.37) is a picture element. parse_shape resolves the blip into
+    // Fill::Image, and the renderer clips it to the geometry path.
     if let Some(shape) = parse_shape(node, lph, theme_source, rels, slide_part, group_fill, zip) {
         out.push(SlideElement::Shape(shape));
     }
@@ -4728,7 +4550,7 @@ mod style_ref_tests {
 #[cfg(test)]
 mod picture_property_resolution_tests {
     use super::*;
-    use crate::master::{InheritedBlipFill, LayoutPlaceholders};
+    use crate::master::LayoutPlaceholders;
     use crate::theme::PptxTheme;
     use std::io::{Cursor, Write};
 
@@ -4826,6 +4648,35 @@ mod picture_property_resolution_tests {
         picture
     }
 
+    fn run_tree_shape(
+        xml: &str,
+        placeholders: &LayoutPlaceholders,
+        theme: &(impl PptxThemeSource + ?Sized),
+        zip: &mut PptxZip,
+    ) -> ShapeElement {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let mut out = Vec::new();
+        let rels = HashMap::from([("rIdImg".to_owned(), "../media/image1.png".to_owned())]);
+        parse_sp_tree_node(
+            doc.root_element(),
+            placeholders,
+            "ppt/slides/slide1.xml",
+            &rels,
+            &HashMap::new(),
+            zip,
+            theme,
+            &mut out,
+            false,
+            None,
+            DepthGuard::root(),
+        );
+        assert_eq!(out.len(), 1, "a p:sp yields exactly one element");
+        let SlideElement::Shape(shape) = out.pop().unwrap() else {
+            panic!("a picture-filled p:sp is an ordinary ShapeElement")
+        };
+        shape
+    }
+
     fn assert_theme_properties(picture: &PictureElement) {
         assert_eq!(
             picture.stroke.as_ref().map(|stroke| stroke.width),
@@ -4870,7 +4721,7 @@ mod picture_property_resolution_tests {
         assert_theme_properties(&ordinary);
 
         let mut zip = image_zip();
-        let blip_shape = run_tree_child(
+        let blip_shape = run_tree_shape(
             r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
                            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -4885,7 +4736,212 @@ mod picture_property_resolution_tests {
             &mut zip,
         );
         assert_eq!(blip_shape.id.as_deref(), Some("2"));
-        assert_theme_properties(&blip_shape);
+        assert!(matches!(
+            blip_shape.fill,
+            Some(Fill::Image { ref image_path, .. }) if image_path == "ppt/media/image1.png"
+        ));
+        assert_eq!(
+            blip_shape.stroke.as_ref().map(|stroke| stroke.width),
+            Some(22_222)
+        );
+        assert_eq!(
+            blip_shape.shadow.as_ref().map(|shadow| shadow.dist),
+            Some(200)
+        );
+        assert_eq!(
+            blip_shape
+                .scene3d
+                .as_ref()
+                .map(|scene| scene.camera.prst.as_str()),
+            Some("isometricLeftUp")
+        );
+        assert_eq!(
+            blip_shape
+                .sp3d
+                .as_ref()
+                .map(|surface| surface.prst_material.as_str()),
+            Some("matte")
+        );
+    }
+
+    const PICTURE_FILLED_NS: &str = r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+
+    #[test]
+    fn picture_filled_text_box_keeps_its_text_body_geometry_and_hyperlink() {
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}>
+              <p:nvSpPr><p:cNvPr id="2" name="Card"><a:hlinkClick r:id="rIdLink"/></p:cNvPr>
+                <p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="3000" cy="2000"/></a:xfrm>
+                <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
+                <a:blipFill><a:blip r:embed="rIdImg"/><a:srcRect l="10000"/>
+                  <a:stretch><a:fillRect/></a:stretch></a:blipFill>
+                <a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr>
+              <p:txBody>
+                <a:bodyPr wrap="square" lIns="216000" tIns="216000" rIns="216000" bIns="216000"><a:noAutofit/></a:bodyPr>
+                <a:lstStyle/>
+                <a:p><a:r><a:rPr lang="en-US" sz="4800" b="1"/><a:t>Marker-2619</a:t></a:r></a:p>
+              </p:txBody>
+            </p:sp>"#
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(
+            &xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        assert_eq!(shape.geometry, "roundRect");
+        let Some(Fill::Image {
+            ref image_path,
+            stretch,
+            ref src_rect,
+            ..
+        }) = shape.fill
+        else {
+            panic!(
+                "expected the blip as the shape's picture fill, got {:?}",
+                shape.fill
+            )
+        };
+        assert_eq!(image_path, "ppt/media/image1.png");
+        assert!(stretch);
+        assert!(src_rect.is_some());
+        assert_eq!(
+            shape.stroke.as_ref().map(|stroke| stroke.width),
+            Some(12_700)
+        );
+        let body = shape
+            .text_body
+            .as_ref()
+            .expect("the text body survives the picture fill");
+        assert_eq!(
+            (body.l_ins, body.t_ins, body.r_ins, body.b_ins),
+            (216_000, 216_000, 216_000, 216_000)
+        );
+        assert_eq!(body.auto_fit, "none");
+        assert!(serde_json::to_string(body).unwrap().contains("Marker-2619"));
+        assert_eq!(shape.id.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn picture_filled_custom_geometry_keeps_text_and_tile_mode() {
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}>
+              <p:nvSpPr><p:cNvPr id="3" name="Free form"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:custGeom><a:pathLst><a:path w="1000" h="1000">
+                  <a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="1000" y="0"/></a:lnTo>
+                  <a:lnTo><a:pt x="0" y="1000"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+                <a:blipFill dpi="96" rotWithShape="1"><a:blip r:embed="rIdImg"/>
+                  <a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/></a:blipFill></p:spPr>
+              <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Tile-2619</a:t></a:r></a:p></p:txBody>
+            </p:sp>"#
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(
+            &xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        assert!(shape.cust_geom.is_some());
+        assert!(matches!(
+            shape.fill,
+            Some(Fill::Image {
+                tile: Some(_),
+                stretch: false,
+                ..
+            })
+        ));
+        assert!(serde_json::to_string(&shape.text_body)
+            .unwrap()
+            .contains("Tile-2619"));
+    }
+
+    #[test]
+    fn picture_filled_shape_in_a_group_takes_the_group_transform() {
+        let xml = format!(
+            r#"<p:grpSp {PICTURE_FILLED_NS}>
+              <p:nvGrpSpPr><p:cNvPr id="10" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+              <p:grpSpPr><a:xfrm><a:off x="1000" y="1000"/><a:ext cx="2000" cy="2000"/>
+                <a:chOff x="0" y="0"/><a:chExt cx="1000" cy="1000"/></a:xfrm></p:grpSpPr>
+              <p:sp>
+                <p:nvSpPr><p:cNvPr id="11" name="Child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="100" y="100"/><a:ext cx="500" cy="500"/></a:xfrm>
+                  <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+                  <a:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr>
+                <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Group-2619</a:t></a:r></a:p></p:txBody>
+              </p:sp>
+            </p:grpSp>"#
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(
+            &xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        assert_eq!(
+            (shape.x, shape.y, shape.width, shape.height),
+            (1200, 1200, 1000, 1000)
+        );
+        assert!(matches!(shape.fill, Some(Fill::Image { .. })));
+        assert!(serde_json::to_string(&shape.text_body)
+            .unwrap()
+            .contains("Group-2619"));
+    }
+
+    #[test]
+    fn placeholder_inherits_a_layout_picture_fill_and_keeps_its_own_text() {
+        let mut placeholders = LayoutPlaceholders::default();
+        placeholders.by_idx.insert(
+            4,
+            Transform {
+                cx: 1000,
+                cy: 1000,
+                ..Default::default()
+            },
+        );
+        placeholders.by_idx_fill.insert(
+            4,
+            Fill::Image {
+                image_path: "ppt/media/image1.png".to_owned(),
+                mime_type: "image/png".to_owned(),
+                svg_image_path: None,
+                dpi: None,
+                rot_with_shape: None,
+                src_rect: None,
+                fill_rect: None,
+                stretch: true,
+                tile: None,
+                alpha: None,
+                duotone: None,
+                blip_effects: Vec::new(),
+            },
+        );
+        let xml = format!(
+            r#"<p:sp {PICTURE_FILLED_NS}>
+              <p:nvSpPr><p:cNvPr id="5" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="4"/></p:nvPr></p:nvSpPr>
+              <p:spPr/>
+              <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Placeholder-2619</a:t></a:r></a:p></p:txBody>
+            </p:sp>"#
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(&xml, &placeholders, &PptxTheme::default(), &mut zip);
+        assert!(matches!(shape.fill, Some(Fill::Image { .. })));
+        assert!(serde_json::to_string(&shape.text_body)
+            .unwrap()
+            .contains("Placeholder-2619"));
+
+        // The slide's own fill is the nearer tier and replaces the layout picture.
+        let own = xml.replace(
+            "<p:spPr/>",
+            r#"<p:spPr><a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill></p:spPr>"#,
+        );
+        let mut zip = image_zip();
+        let shape = run_tree_shape(&own, &placeholders, &PptxTheme::default(), &mut zip);
+        assert!(matches!(shape.fill, Some(Fill::Solid { .. })));
     }
 
     #[test]
@@ -4930,16 +4986,22 @@ mod picture_property_resolution_tests {
             DepthGuard::root(),
         );
 
-        let SlideElement::Picture(picture) = out.pop().expect("picture output") else {
+        let SlideElement::Shape(shape) = out.pop().expect("shape output") else {
+            panic!("a picture-filled p:sp is an ordinary ShapeElement")
+        };
+        let Some(Fill::Image {
+            image_path,
+            mime_type,
+            svg_image_path,
+            ..
+        }) = shape.fill
+        else {
             panic!("the surviving SVG must not fall through to the black shape-style fill")
         };
-        assert_eq!(picture.image_path, "ppt/media/image2.svg");
-        assert_eq!(picture.mime_type, "image/svg+xml");
-        assert_eq!(
-            picture.svg_image_path.as_deref(),
-            Some("ppt/media/image2.svg")
-        );
-        assert!(picture.stroke.is_none());
+        assert_eq!(image_path, "ppt/media/image2.svg");
+        assert_eq!(mime_type, "image/svg+xml");
+        assert_eq!(svg_image_path.as_deref(), Some("ppt/media/image2.svg"));
+        assert!(shape.stroke.is_none());
     }
 
     #[test]
@@ -5004,17 +5066,27 @@ mod picture_property_resolution_tests {
             cy: 1000,
             ..Default::default()
         };
-        let inherited_blip = InheritedBlipFill {
+        let inherited_blip = Fill::Image {
             image_path: "ppt/media/image1.png".to_owned(),
             mime_type: "image/png".to_owned(),
+            svg_image_path: None,
+            dpi: None,
+            rot_with_shape: None,
             src_rect: None,
+            fill_rect: None,
+            stretch: true,
+            tile: None,
             alpha: None,
             duotone: None,
             blip_effects: Vec::new(),
         };
         let mut placeholders = LayoutPlaceholders::default();
         placeholders.by_idx.insert(9, transform);
-        placeholders.by_idx_blip_fill.insert(9, inherited_blip);
+        placeholders.by_idx_fill.insert(9, inherited_blip);
+        // The layout parser records the slot's outline in both tiers.
+        placeholders
+            .by_idx_stroke
+            .insert(9, properties.stroke.clone().expect("layout outline"));
         placeholders.by_idx_picture_properties.insert(9, properties);
 
         let assert_inherited = |picture: &PictureElement| {
@@ -5040,7 +5112,7 @@ mod picture_property_resolution_tests {
         };
 
         let mut zip = image_zip();
-        let inherited_shape = run_tree_child(
+        let inherited_shape = run_tree_shape(
             r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
               <p:nvSpPr><p:cNvPr id="3" name="Inherited"/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="9"/></p:nvPr></p:nvSpPr>
@@ -5050,7 +5122,29 @@ mod picture_property_resolution_tests {
             &HashMap::new(),
             &mut zip,
         );
-        assert_inherited(&inherited_shape);
+        assert!(matches!(inherited_shape.fill, Some(Fill::Image { .. })));
+        assert_eq!(
+            inherited_shape.stroke.as_ref().map(|stroke| stroke.width),
+            Some(33_333)
+        );
+        assert_eq!(
+            inherited_shape.shadow.as_ref().map(|shadow| shadow.dist),
+            Some(700)
+        );
+        assert_eq!(
+            inherited_shape
+                .scene3d
+                .as_ref()
+                .map(|scene| scene.camera.prst.as_str()),
+            Some("perspectiveFront")
+        );
+        assert_eq!(
+            inherited_shape
+                .sp3d
+                .as_ref()
+                .map(|surface| surface.prst_material.as_str()),
+            Some("plastic")
+        );
 
         let mut zip = image_zip();
         let placeholder_picture = run_tree_child(

@@ -6,7 +6,8 @@
 //! `MasterBundle` → `ParsedMaster` type rename (fields unchanged).
 
 use crate::fill::{
-    parse_background, parse_cust_geom_with_paint, parse_fill, parse_reflection, parse_xfrm,
+    parse_background, parse_cust_geom_with_paint, parse_fill, parse_part_blip_fill,
+    parse_reflection, parse_xfrm,
 };
 use crate::shape::{
     extract_decorative_shapes, resolve_picture_shape_properties, PictureShapeProperties,
@@ -26,17 +27,11 @@ use crate::text::{
     SharedLevelRunProperties, DEFAULT_TEXT_STYLE_MAR_L, HARD_DEFAULT_FONT_SIZE,
     HARD_DEFAULT_TEXT_COLOR,
 };
-use crate::theme::{
-    bake_clr_map, parse_theme_part, PptxSchemeResolver, PptxTheme, PptxThemeSource,
-};
+use crate::theme::{bake_clr_map, parse_theme_part, PptxTheme, PptxThemeSource};
 use crate::types::*;
 use crate::{
-    attr, attr_r, build_smartart_drawings, child, find_rel_target_by_type,
-    note_layout_master_parse, parse_preflighted_pptx_xml, parse_rels, read_zip_str, resolve_path,
-    PptxZip,
-};
-use ooxml_common::blip::{
-    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect, Duotone, SrcRect,
+    attr, build_smartart_drawings, child, find_rel_target_by_type, note_layout_master_parse,
+    parse_preflighted_pptx_xml, parse_rels, read_zip_str, resolve_path, PptxZip,
 };
 use ooxml_common::rels::relationship_part_path;
 use std::collections::HashMap;
@@ -180,17 +175,13 @@ pub(crate) struct LayoutPlaceholders {
     /// East Asian line-break per placeholder type from master lstStyle > lvl1pPr
     /// @eaLnBrk (fallback when the layout has none) — ECMA-376 §21.1.2.2.7
     pub(crate) by_type_master_ea_ln_brk: HashMap<String, bool>,
-    /// Inherited blipFill (data URL + src rect) per placeholder idx from layout spPr
-    pub(crate) by_idx_blip_fill: HashMap<u32, InheritedBlipFill>,
-    /// Inherited blipFill per placeholder type from layout spPr
-    pub(crate) by_type_blip_fill: HashMap<String, InheritedBlipFill>,
     /// Default text color per placeholder idx, from layout lstStyle defRPr solidFill
     pub(crate) by_idx_color: HashMap<u32, String>,
     /// Default text color per placeholder type, from layout lstStyle defRPr solidFill
     pub(crate) by_type_color: HashMap<String, String>,
     /// Default text color from master (txStyles + spTree lstStyle) — fallback when layout has none
     pub(crate) by_type_master_color: HashMap<String, String>,
-    /// `<p:spPr><a:solidFill | a:noFill | a:gradFill | a:pattFill>` per placeholder idx.
+    /// `<p:spPr><a:solidFill | a:noFill | a:gradFill | a:pattFill | a:blipFill>` per placeholder idx.
     /// Used to inherit a layout-level shape fill (e.g. a tinted body placeholder)
     /// onto slide-level shapes whose `<p:spPr>` is empty.
     pub(crate) by_idx_fill: HashMap<u32, Fill>,
@@ -281,22 +272,6 @@ pub(crate) fn preset_adjustment(gd_nodes: &[roxmltree::Node<'_, '_>], index: usi
         .and_then(|gd| attr(gd, "fmla"))
         .and_then(|fmla| fmla.strip_prefix("val ").map(str::to_owned))
         .and_then(|value| value.parse::<f64>().ok())
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct InheritedBlipFill {
-    /// Embedded zip path of the inherited picture-placeholder blip.
-    pub(crate) image_path: String,
-    /// MIME of the blip at `image_path`.
-    pub(crate) mime_type: String,
-    pub(crate) src_rect: Option<SrcRect>,
-    pub(crate) alpha: Option<f64>,
-    /// ECMA-376 §20.1.8.23 `<a:duotone>` recolour on the layout placeholder's
-    /// blipFill, resolved through the theme. Inherited onto the slide picture
-    /// placeholder that omits its own blipFill (see `shape.rs`).
-    pub(crate) duotone: Option<Duotone>,
-    /// CT_Blip pixel effects on the same blipFill, inherited with it.
-    pub(crate) blip_effects: Vec<ooxml_common::blip::BlipEffect>,
 }
 
 impl LayoutPlaceholders {
@@ -888,21 +863,6 @@ impl LayoutPlaceholders {
             None => by_type(&self.by_type_spacing),
         };
         layout.or(&by_type(&self.by_type_master_spacing))
-    }
-
-    /// Look up inherited blipFill from the layout placeholder spPr. Used when a slide
-    /// references a picture placeholder (e.g. ph type="pic") without its own blipFill —
-    /// the image defined on the layout's matching placeholder should render through.
-    /// Idx-strict per ECMA-376 §19.3.1.36 (see `lookup_fill`'s rationale).
-    pub(crate) fn lookup_blip_fill(
-        &self,
-        ph_type: &str,
-        ph_idx: Option<u32>,
-    ) -> Option<InheritedBlipFill> {
-        if let Some(i) = ph_idx {
-            return self.by_idx_blip_fill.get(&i).cloned();
-        }
-        self.by_type_blip_fill.get(ph_type).cloned()
     }
 
     /// Look up inherited stroke from the layout placeholder spPr > ln.
@@ -2341,56 +2301,23 @@ pub(crate) fn parse_layout_placeholders(
             resolve_picture_shape_properties(Some(sp_pr), child(sp, "style"), None, theme_source);
         let layout_stroke = layout_picture_properties.stroke.clone();
 
-        // Layout spPr fill (solidFill / noFill / gradFill / pattFill). The
-        // slide-level placeholder shape inherits this when its own `<p:spPr>` is
-        // empty — that's how a "tinted body placeholder" carries through to the
-        // slide. We deliberately exclude grpFill here (group inheritance is
-        // resolved at slide parse time, not from the layout).
-        let layout_fill: Option<Fill> = parse_fill(sp_pr, theme);
+        // Layout spPr fill (solidFill / noFill / gradFill / pattFill / blipFill).
+        // The slide-level placeholder shape inherits this when its own
+        // `<p:spPr>` is empty — that's how a "tinted body placeholder" or a
+        // picture-filled placeholder carries through to the slide. A blipFill
+        // resolves against the layout's own relationships (OPC Part 2 §6.4.1);
+        // an unresolvable one inherits nothing. We deliberately exclude grpFill
+        // here (group inheritance is resolved at slide parse time, not from the
+        // layout).
+        let layout_fill: Option<Fill> = match child(sp_pr, "blipFill") {
+            Some(blip_fill) => {
+                parse_part_blip_fill(blip_fill, theme, layout_part, layout_rels, zip)
+            }
+            None => parse_fill(sp_pr, theme),
+        };
         let layout_xfrm = child(sp_pr, "xfrm").map(parse_xfrm).unwrap_or_default();
         let layout_geometry =
             InheritedShapeGeometry::from_sp_pr(sp_pr, layout_xfrm.cx as f64, layout_xfrm.cy as f64);
-
-        // Layout spPr > blipFill → image that bleeds through when the slide's
-        // matching placeholder has no own blipFill (picture placeholder inheritance).
-        let layout_blip_fill: Option<InheritedBlipFill> = child(sp_pr, "blipFill").and_then(|bf| {
-            let rid = child(bf, "blip").and_then(|b| attr_r(&b, "embed"))?;
-            let rel_target = layout_rels.get(&rid)?;
-            let image_path = resolve_path(layout_part, rel_target);
-            // Verify the part exists so a dangling rId yields None (no inherited
-            // fill), preserving the prior data-URL behaviour. `index_for_name`
-            // reads the central directory only (no inflate), unlike the former
-            // `read_zip_bytes` which decompressed the entry just to discard it.
-            zip.index_for_name(&image_path)?;
-            let mime_type = mime_from_ext(&image_path).to_owned();
-            Some(InheritedBlipFill {
-                image_path,
-                mime_type,
-                src_rect: parse_src_rect(bf),
-                alpha: None, /* alpha is baked by the ordered blip chain */
-                // §20.1.8.23 duotone on the layout placeholder blipFill, resolved
-                // through the theme; inherited onto the slide picture placeholder.
-                duotone: parse_blip_duotone(
-                    bf,
-                    &PptxSchemeResolver { theme },
-                    ooxml_common::color::TintMode::PowerPointLinear,
-                ),
-                // CT_Blip pixel effects travel with the inherited blipFill.
-                blip_effects: {
-                    let mut effects = parse_blip_effects(
-                        bf,
-                        &PptxSchemeResolver { theme },
-                        ooxml_common::color::TintMode::PowerPointLinear,
-                    );
-                    ooxml_common::blip::resolve_blip_effect_images(&mut effects, &mut |rid| {
-                        layout_rels
-                            .get(rid)
-                            .map(|target| resolve_path(layout_part, target))
-                    });
-                    effects
-                },
-            })
-        });
 
         if let Some(ph) = ph_node {
             // CT_Placeholder defaults an omitted @type to `obj`. The idx binds
@@ -2504,9 +2431,6 @@ pub(crate) fn parse_layout_placeholders(
                     lph.by_idx_body_pr
                         .entry(idx)
                         .or_insert_with(|| effective_body_pr.clone());
-                }
-                if let Some(ref bf) = layout_blip_fill {
-                    lph.by_idx_blip_fill.entry(idx).or_insert(bf.clone());
                 }
                 if let Some(ref c) = layout_color {
                     lph.by_idx_color.entry(idx).or_insert(c.clone());
@@ -2658,9 +2582,6 @@ pub(crate) fn parse_layout_placeholders(
                 lph.by_type_picture_properties
                     .entry(ph_type.clone())
                     .or_insert(layout_picture_properties);
-            }
-            if let Some(bf) = layout_blip_fill {
-                lph.by_type_blip_fill.entry(ph_type.clone()).or_insert(bf);
             }
             if let Some(c) = layout_color {
                 lph.by_type_color.entry(ph_type.clone()).or_insert(c);
