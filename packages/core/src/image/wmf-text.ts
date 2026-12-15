@@ -35,8 +35,9 @@
 // position, glyph-index strings (ETO_GLYPH_INDEX names glyphs of a font
 // program we do not have), '@' vertical faces (font-mapper behaviour),
 // undefined alignment codes, character sets MS-WMF names no code page for
-// (DEFAULT_CHARSET in a face without a published symbol encoding, see
-// `defaultCharsetIsSymbol`; MAC_CHARSET; unassigned values), bytes undefined
+// (DEFAULT_CHARSET text other than printable ASCII in a face without a
+// published symbol encoding, see `decodeWmfTextBytes`; MAC_CHARSET;
+// unassigned values), bytes undefined
 // in the selected code page, and malformed records.
 
 import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
@@ -231,7 +232,8 @@ export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: st
  *  treated alike under CharSet 1 and 2. Host glyph coverage is not evidence:
  *  it cannot tell a Unicode face's private-use mapping from a Windows symbol
  *  cmap. Any other face plays in the playback system's ANSI code page, which
- *  a metafile does not record, so its text stays undefined as before. */
+ *  a metafile does not record (see decodeWmfTextBytes for the printable
+ *  ASCII that every such code page shares). */
 export function defaultCharsetIsSymbol(face: string): boolean {
   return hasMetafileSymbolEncoding(face);
 }
@@ -269,10 +271,17 @@ export function decodeWmfTextBytes(
 ): Decoded {
   const units: TextUnit[] = [];
   if (charset === DEFAULT_CHARSET) {
-    // A symbol-encoded face plays as SYMBOL_CHARSET (defaultCharsetIsSymbol);
-    // the code page of any other face is the playback system's locale.
-    if (!defaultCharsetIsSymbol(face)) return { problem: 'undefined character set' };
-    charset = SYMBOL_CHARSET;
+    // A symbol-encoded face plays as SYMBOL_CHARSET (defaultCharsetIsSymbol).
+    // Any other face plays in the playback system's ANSI code page, which a
+    // metafile does not record. Printable ASCII (0x20-0x7E) is the same
+    // character in every Windows ANSI and DBCS code page (no DBCS lead byte
+    // lies below 0x80), so a string of it alone is locale-independent and
+    // draws as ASCII, as Word draws it (public specimen docx-120, figure D).
+    // A string with any other byte keeps the result it always had.
+    if (defaultCharsetIsSymbol(face)) charset = SYMBOL_CHARSET;
+    else if (bytes.every((byte) => byte >= 0x20 && byte <= 0x7e)) {
+      return { units: Array.from(bytes, (byte, index) => ({ text: String.fromCharCode(byte), start: index, count: 1, face: 'authored' as const })) };
+    } else return { problem: 'undefined character set' };
   }
   if (charset === SYMBOL_CHARSET) {
     // Symbol fonts are addressed through the F000 private range of their

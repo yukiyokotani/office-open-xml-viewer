@@ -668,11 +668,21 @@ describe('WMF text: DEFAULT_CHARSET', () => {
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
   });
 
+  it('draws printable ASCII in a face without a symbol encoding, as Word does (docx-120 D)', () => {
+    const run = play(picture(font({ charset: 1, face: 'Noto Sans', pitchAndFamily: 0x22 }), extText(0, 50, ascii('a+b=g'))));
+    expect(run.painted()).toEqual(['a+b=g']);
+    expect(run.texts()[0].font).toBe('400 20px "Noto Sans", sans-serif');
+    expect(run.unsupported).toEqual([]);
+    const plain = play(picture(font({ charset: 1 }), textOut(0, 50, ascii(' ~'))));
+    expect(plain.painted()).toEqual([' ~']);
+  });
+
   it.each([
-    ['Test Face', [0x3d, 0x2b, 0x61], []], // ASCII
-    ['MS Gothic', [0x82, 0xa0], []], // Shift_JIS あ: never decoded as code page 1252
-    ['Private Symbols', [0x41, 0x42], ['Private Symbols']], // host coverage is not evidence
-  ] as const)('leaves %s text under CharSet 1 undefined, as before', (face, bytes, installed) => {
+    ['MS Gothic', [0x82, 0xa0], []], // Shift_JIS あ: never decoded in a guessed code page
+    ['Test Face', [0x61, 0x2b, 0xe9], []], // ASCII mixed with a byte >= 0x80
+    ['Test Face', [0x61, 0x09, 0x62], []], // ASCII mixed with a control byte
+    ['Private Symbols', [0x41, 0x80], ['Private Symbols']], // host coverage is not evidence
+  ] as const)('leaves %s text with a non-printable-ASCII byte under CharSet 1 undefined, as before', (face, bytes, installed) => {
     const run = play(picture(font({ charset: 1, face }), extText(0, 50, [...bytes])), installed);
     expect(run.texts()).toEqual([]);
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (undefined character set)']);
