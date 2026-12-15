@@ -3010,6 +3010,7 @@ fn parse_sp_node(
                     group_fill,
                     zip,
                     &t,
+                    scene3d.as_ref(),
                 );
                 out.push(SlideElement::Picture(PictureElement {
                     id: own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id")),
@@ -3106,6 +3107,7 @@ fn parse_sp_node(
                             group_fill,
                             zip,
                             &t,
+                            scene3d.as_ref(),
                         );
                         out.push(SlideElement::Picture(PictureElement {
                             id: own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id")),
@@ -3168,8 +3170,9 @@ fn parse_sp_node(
 /// outline, effects and 3-D exactly as before; this returns the same node
 /// parsed as the shape it is, so its `p:txBody` gets the text frame and text
 /// inheritance any `p:sp` gets. Only the text is kept: fill, outline, effects
-/// and bevel belong to the picture. The camera stays, so the text follows the
-/// picture's projection as a shape's text does. `None` when there is no text.
+/// and bevel belong to the picture. The text takes the picture's camera, so it
+/// follows the picture's projection as a shape's text does. `None` when there
+/// is no text.
 #[allow(clippy::too_many_arguments)]
 fn picture_filled_shape_text(
     node: roxmltree::Node<'_, '_>,
@@ -3180,6 +3183,7 @@ fn picture_filled_shape_text(
     group_fill: Option<&Fill>,
     zip: &mut PptxZip,
     frame: &Transform,
+    camera: Option<&Scene3d>,
 ) -> Option<Box<ShapeElement>> {
     let has_text = child(node, "txBody").is_some_and(|body| {
         body.descendants()
@@ -3206,6 +3210,9 @@ fn picture_filled_shape_text(
     shape.soft_edge = None;
     shape.reflection = None;
     shape.sp3d = None;
+    // The picture's resolved camera (local, style or layout slot): the text
+    // projects with the picture it sits on.
+    shape.scene3d = camera.cloned();
     Some(Box::new(shape))
 }
 
@@ -3971,6 +3978,13 @@ fn offset_slide_element(el: &mut SlideElement, dx: i64, dy: i64) {
         SlideElement::Picture(p) => {
             p.x += dx;
             p.y += dy;
+            if let Some(text) = p.text_shape.take() {
+                let mut text = SlideElement::Shape(*text);
+                offset_slide_element(&mut text, dx, dy);
+                if let SlideElement::Shape(text) = text {
+                    p.text_shape = Some(Box::new(text));
+                }
+            }
         }
         SlideElement::Table(t) => {
             t.x += dx;
@@ -5044,6 +5058,144 @@ mod picture_property_resolution_tests {
         );
         assert_eq!(text.placeholder_idx, Some(4));
         assert!(text.fill.is_none());
+    }
+
+    /// The text frame follows the group transform that maps the picture.
+    #[test]
+    fn picture_filled_shape_text_in_a_group_takes_the_group_transform() {
+        let xml = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:nvGrpSpPr><p:cNvPr id="2" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm><a:off x="3000000" y="2000000"/><a:ext cx="2000000" cy="2000000"/>
+            <a:chOff x="0" y="0"/><a:chExt cx="1000000" cy="1000000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm>
+              <a:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr>
+            <p:txBody><a:bodyPr/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:grpSp>"#;
+        let mut zip = image_zip();
+        let picture = run_tree_child(
+            xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        assert_eq!(
+            (picture.x, picture.y, picture.width, picture.height),
+            (3_000_000, 2_000_000, 2_000_000, 2_000_000)
+        );
+        let text = picture.text_shape.expect("the p:sp text");
+        assert_eq!(
+            (text.x, text.y, text.width, text.height),
+            (3_000_000, 2_000_000, 2_000_000, 2_000_000)
+        );
+    }
+
+    /// The nested text shape is serialized with the `SlideElement` tag, as the
+    /// TypeScript consumers of `ShapeElement` require.
+    #[test]
+    fn picture_filled_shape_text_serializes_as_a_tagged_shape() {
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+            <a:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody></p:sp>"#;
+        let mut zip = image_zip();
+        let picture = run_tree_child(
+            xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        let json = serde_json::to_value(SlideElement::Picture(picture)).unwrap();
+        assert_eq!(json["type"], "picture");
+        assert_eq!(json["textShape"]["type"], "shape");
+        assert_eq!(json["textShape"]["width"], 1000);
+    }
+
+    /// The markdown projection keeps the text of a picture-filled p:sp.
+    #[test]
+    fn picture_filled_shape_text_is_in_the_markdown_projection() {
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+            <a:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody></p:sp>"#;
+        let mut zip = image_zip();
+        let picture = run_tree_child(
+            xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        let mut out = crate::markdown::MarkdownWriter::new(u64::MAX);
+        crate::markdown::render_element_md(&SlideElement::Picture(picture), &mut out);
+        assert!(out.into_string().contains("Caption"));
+    }
+
+    /// A picture inherited from a layout slot takes that slot's camera; its
+    /// text takes the same camera, so it projects with the picture.
+    #[test]
+    fn picture_filled_placeholder_text_takes_the_inherited_camera() {
+        let property_xml = roxmltree::Document::parse(
+            r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:spPr><a:scene3d><a:camera prst="orthographicFront"><a:rot lat="0" lon="2700000" rev="0"/></a:camera>
+                <a:lightRig rig="threePt" dir="t"/></a:scene3d></p:spPr>
+            </p:sp>"#,
+        )
+        .unwrap();
+        let properties = resolve_picture_shape_properties(
+            child(property_xml.root_element(), "spPr"),
+            None,
+            None,
+            &HashMap::new(),
+        );
+        let mut placeholders = LayoutPlaceholders::default();
+        placeholders.by_idx.insert(
+            10,
+            Transform {
+                cx: 4000,
+                cy: 3000,
+                ..Default::default()
+            },
+        );
+        placeholders.by_idx_blip_fill.insert(
+            10,
+            InheritedBlipFill {
+                image_path: "ppt/media/image1.png".to_owned(),
+                mime_type: "image/png".to_owned(),
+                src_rect: None,
+                alpha: None,
+                duotone: None,
+                blip_effects: Vec::new(),
+            },
+        );
+        placeholders
+            .by_idx_picture_properties
+            .insert(10, properties);
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="10"/></p:nvPr></p:nvSpPr>
+          <p:spPr/>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody>
+        </p:sp>"#;
+        let mut zip = image_zip();
+        let picture = run_tree_child(xml, &placeholders, &PptxTheme::default(), &mut zip);
+        let camera = |scene: Option<&Scene3d>| {
+            scene.map(|scene| {
+                (
+                    scene.camera.prst.clone(),
+                    scene.camera.rot.as_ref().map(|rot| rot.lon),
+                )
+            })
+        };
+        assert_eq!(
+            camera(picture.scene3d.as_ref()),
+            Some(("orthographicFront".to_owned(), Some(45.0)))
+        );
+        let text = picture.text_shape.as_deref().expect("the placeholder text");
+        assert_eq!(
+            camera(text.scene3d.as_ref()),
+            camera(picture.scene3d.as_ref())
+        );
     }
 
     /// Without text the picture is exactly the picture it was.

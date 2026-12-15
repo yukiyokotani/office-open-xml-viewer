@@ -796,7 +796,14 @@ pub struct PictureElement {
     /// placeholder text inheritance). It has no fill, outline, effects or
     /// bevel of its own: those belong to the picture. `None` for a `p:pic`
     /// and for a picture-filled `p:sp` without text.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Serialized as a shape element, with its `"type": "shape"` tag, so the
+    /// TypeScript `ShapeElement` consumers read it like any slide shape.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_tagged_shape"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<TaggedShapeElement>"))]
     pub text_shape: Option<Box<ShapeElement>>,
 }
 
@@ -1624,6 +1631,46 @@ impl GroupTransform {
     }
 }
 
+/// Wire schema of a nested shape written by `serialize_tagged_shape`.
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[allow(dead_code)]
+struct TaggedShapeElement {
+    r#type: ShapeElementTag,
+    #[serde(flatten)]
+    shape: ShapeElement,
+}
+
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+enum ShapeElementTag {
+    Shape,
+}
+
+/// Serialize a nested shape with the `SlideElement` tag (`"type": "shape"`)
+/// that every top-level shape carries.
+fn serialize_tagged_shape<S: serde::Serializer>(
+    shape: &Option<Box<ShapeElement>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Tagged<'a> {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        #[serde(flatten)]
+        shape: &'a ShapeElement,
+    }
+    match shape {
+        Some(shape) => serializer.serialize_some(&Tagged {
+            kind: "shape",
+            shape,
+        }),
+        None => serializer.serialize_none(),
+    }
+}
+
 pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &GroupTransform) {
     match el {
         SlideElement::Shape(s) => {
@@ -1687,6 +1734,15 @@ pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &GroupTransfo
             p.rotation = nt.rot;
             p.flip_h = nt.flip_h;
             p.flip_v = nt.flip_v;
+            // The text of a picture-filled p:sp shares the picture's frame:
+            // map it through the same group transform as a shape.
+            if let Some(text) = p.text_shape.take() {
+                let mut text = SlideElement::Shape(*text);
+                apply_group_transform_to_element(&mut text, gt);
+                if let SlideElement::Shape(text) = text {
+                    p.text_shape = Some(Box::new(text));
+                }
+            }
         }
         SlideElement::Table(tbl) => {
             if let Some(fallback) = &mut tbl.math_fallback {
