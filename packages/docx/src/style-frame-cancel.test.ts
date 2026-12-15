@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { storeZip } from './conformance/generate.js';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
@@ -142,69 +142,6 @@ it('keeps a zero-width frame apart from an adjacent automatic-width frame', () =
   expect(effectiveFrameIdentity(zero.framePr!)).not.toBe(effectiveFrameIdentity(automatic.framePr!));
 });
 
-it('keeps a frame whose numbering level authors a framePr', () => {
-  // The level's frame attributes do not join the paragraph cascade (as on
-  // main), so the paragraph's own wrap="auto" is never judged as restoring
-  // every default. Windows Word applies the level's framePr as a layer
-  // (#2626 control C8); that cascade is a separate follow-up.
-  const numbering = '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
-    + '<w:lvlText w:val="%1."/><w:pPr><w:framePr w:hAnchor="page" w:x="720"/></w:pPr></w:lvl></w:abstractNum>'
-    + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
-  const numPr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
-  const styles = `<w:style w:type="paragraph" w:styleId="Listed"><w:name w:val="Listed"/><w:pPr>${numPr}<w:framePr w:wrap="auto"/></w:pPr></w:style>`;
-  const model = loadDocument(
-    `<w:p><w:pPr>${numPr}<w:framePr w:wrap="auto"/></w:pPr><w:r><w:t>Direct</w:t></w:r></w:p>`
-      + '<w:p><w:pPr><w:pStyle w:val="Listed"/></w:pPr><w:r><w:t>Style</w:t></w:r></w:p>',
-    styles,
-    numbering,
-  );
-  for (const paragraph of model.body) expect(paragraph, JSON.stringify(paragraph)).toMatchObject({ framePr: { wrap: 'auto' } });
-});
-
-it('matches numbering levels by their declared ilvl for the veto', () => {
-  const lvl = (ilvl: string, frame = '') => `<w:lvl w:ilvl="${ilvl}"><w:start w:val="1"/><w:numFmt w:val="decimal"/>`
-    + `<w:lvlText w:val="%1."/>${frame ? `<w:pPr>${frame}</w:pPr>` : ''}</w:lvl>`;
-  const numbering = (levels: string) => `<w:abstractNum w:abstractNumId="0">${levels}</w:abstractNum>`
-    + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
-  const frame = '<w:framePr w:hAnchor="page" w:x="720"/>';
-  const item = '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
-    + '<w:framePr w:vAnchor="margin" w:wrap="auto"/></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>';
-  const first = (levels: string) => loadDocument(item, '', numbering(levels)).body[0];
-  // Declared level 0 (second in document order) authors a framePr.
-  expect(first(lvl('1') + lvl('0', frame))).toMatchObject({ framePr: { vAnchor: 'margin', wrap: 'auto' } });
-  // No declared level 0 at all: unknown, the frame stays.
-  expect(first(lvl('1'))).toMatchObject({ framePr: { vAnchor: 'margin', wrap: 'auto' } });
-  // A repeated declared ilvl is unknown too. (An unparseable ilvl never gets
-  // here: the package is rejected as OOXML_DOCX_ILVL repair-required.)
-  expect(first(lvl('0') + lvl('0'))).toMatchObject({ framePr: { wrap: 'auto' } });
-  // Exactly one declared level 0 without a framePr: the frame is cancelled
-  // even though the first level in document order authors one.
-  expect(first(lvl('1', frame) + lvl('0'))).not.toHaveProperty('framePr.wrap');
-});
-
-it('keeps a frame when the numbering level cannot be shown frame-free', () => {
-  // §17.9.21: abstractNum 1 only links to the numbering style ListStyle,
-  // whose numId 2 defines a level with a framePr. The parser does not
-  // follow the link, so the frame stays as on main.
-  const numbering = '<w:abstractNum w:abstractNumId="1"><w:numStyleLink w:val="ListStyle"/></w:abstractNum>'
-    + '<w:abstractNum w:abstractNumId="2"><w:styleLink w:val="ListStyle"/><w:lvl w:ilvl="0"><w:start w:val="1"/>'
-    + '<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:framePr w:hAnchor="page" w:x="720"/></w:pPr></w:lvl></w:abstractNum>'
-    + '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>';
-  const styles = '<w:style w:type="numbering" w:styleId="ListStyle"><w:name w:val="ListStyle"/>'
-    + '<w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>';
-  const paragraph = (numId: number) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`
-    + `<w:framePr w:wrap="auto"/></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
-  const linked = loadDocument(paragraph(1) + paragraph(2), styles, numbering);
-  for (const item of linked.body) expect(item, JSON.stringify(item)).toMatchObject({ framePr: { wrap: 'auto' } });
-  // An unresolvable numId is unknown as well.
-  const dangling = loadDocument(paragraph(9), styles, numbering);
-  expect(dangling.body[0]).toMatchObject({ framePr: { wrap: 'auto' } });
-  // A resolved level without a framePr does not veto.
-  const plainNumbering = '<w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
-    + '<w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="3"><w:abstractNumId w:val="3"/></w:num>';
-  expect(loadDocument(paragraph(3), '', plainNumbering).body[0]).not.toHaveProperty('framePr.wrap');
-});
-
 it('drops a margin-anchored frame without an offset', () => {
   // Windows Word 16.0 (#2626 control C9) lays each of these out as an
   // ordinary paragraph in the flow.
@@ -243,4 +180,61 @@ it('keeps the authored frame of a table cell paragraph', () => {
 it('keeps a margin-anchored frame with an offset whatever yAlign says', () => {
   const frame = loadDocument('<w:p><w:pPr><w:framePr w:vAnchor="margin" w:y="720" w:yAlign="inline"/></w:pPr><w:r><w:t>Offset</w:t></w:r></w:p>').body[0];
   expect(frame).toMatchObject({ framePr: { vAnchor: 'margin', y: 36, yAlign: 'inline' } });
+});
+
+describe('numbered paragraphs keep their authored frame', () => {
+  // Cancellation applies only to paragraphs with no numbering from any
+  // source. A numbering level's framePr does not reach the paragraph
+  // cascade, and resolving levels for the check proved fragile, so every
+  // numbered or backlinked paragraph keeps its frame exactly as on main.
+  const lvl = (ilvl: string, extra = '') => `<w:lvl w:ilvl="${ilvl}"><w:start w:val="1"/><w:numFmt w:val="decimal"/>`
+    + `<w:lvlText w:val="%1."/>${extra}</w:lvl>`;
+  const levelFrame = '<w:pPr><w:framePr w:hAnchor="page" w:x="720"/></w:pPr>';
+  const own = '<w:framePr w:vAnchor="margin" w:wrap="auto"/>';
+  const numPr = (numId: number, ilvl = 0) => `<w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr>`;
+  const first = (body: string, styles: string, numbering: string) => loadDocument(body, styles, numbering).body[0];
+  const kept = { framePr: { vAnchor: 'margin', wrap: 'auto' } };
+
+  it('keeps a style backlinked from an out-of-order level', () => {
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('1', `<w:pStyle w:val="Listed"/>${levelFrame}`)}${lvl('0')}</w:abstractNum>`
+      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const styles = `<w:style w:type="paragraph" w:styleId="Listed"><w:name w:val="Listed"/><w:pPr>${numPr(1)}</w:pPr></w:style>`;
+    expect(first(`<w:p><w:pPr><w:pStyle w:val="Listed"/>${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`, styles, numbering))
+      .toMatchObject(kept);
+  });
+
+  it('keeps a paragraph whose level override is frame-free', () => {
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0', levelFrame)}</w:abstractNum>`
+      + `<w:num w:numId="1"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl=" 1 ">${lvl('1')}</w:lvlOverride></w:num>`;
+    expect(first(`<w:p><w:pPr>${numPr(1)}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`, '', numbering)).toMatchObject(kept);
+  });
+
+  it('keeps a numbered paragraph even when its level is frame-free', () => {
+    // Deliberately narrower than earlier revisions of this change, which
+    // cancelled here: no level lookup is trusted for the decision.
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
+    expect(first(`<w:p><w:pPr>${numPr(1)}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`, '', numbering)).toMatchObject(kept);
+  });
+
+  it('keeps a paragraph numbered through its style chain or a backlink', () => {
+    const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('0')}${lvl('1', '<w:pStyle w:val="Linked"/>')}</w:abstractNum>`
+      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+    const styles = `<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:pPr>${numPr(1)}</w:pPr></w:style>`
+      + '<w:style w:type="paragraph" w:styleId="Derived"><w:name w:val="Derived"/><w:basedOn w:val="Base"/></w:style>'
+      + '<w:style w:type="paragraph" w:styleId="Linked"><w:name w:val="Linked"/></w:style>';
+    const paragraph = (pPr: string) => `<w:p><w:pPr>${pPr}${own}</w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
+    const body = loadDocument(
+      paragraph('<w:pStyle w:val="Derived"/>')
+        + paragraph(`<w:pStyle w:val="Derived"/>${numPr(0)}`)
+        + paragraph('<w:pStyle w:val="Linked"/>')
+        + paragraph(''),
+      styles,
+      numbering,
+    ).body;
+    expect(body[0]).toMatchObject(kept);
+    expect(body[1]).toMatchObject(kept);
+    expect(body[2]).toMatchObject(kept);
+    // A paragraph with no numbering from any source is cancelled.
+    expect(body[3]).not.toHaveProperty('framePr.wrap');
+  });
 });

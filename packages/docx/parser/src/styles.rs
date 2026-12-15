@@ -445,10 +445,10 @@ impl ParaFmt {
     /// ([`FramePrFacts::restores_word_defaults`]). Frames that come only from
     /// the document default keep their own rules (#2344, #2459).
     ///
-    /// `keep_authored` skips that judgement: the paragraph's numbering level
-    /// authors a framePr, whose attributes do not reach this cascade, or the
-    /// paragraph is not a main-body paragraph outside tables, the only
-    /// context Word controls measured (the parser decides).
+    /// `keep_authored` skips that judgement: the paragraph is numbered from
+    /// any source (a numbering level's framePr does not reach this cascade),
+    /// or it is not a main-body paragraph outside tables, the only context
+    /// Word controls measured (the parser decides).
     pub fn resolved_frame_pr(&self, keep_authored: bool) -> Option<crate::types::FramePr> {
         let facts = self.frame_pr.as_deref()?;
         if !keep_authored && self.frame_above_defaults && facts.restores_word_defaults() {
@@ -1433,6 +1433,38 @@ impl StyleMap {
             current = def.based_on.as_deref();
         }
         chain
+    }
+
+    /// Whether the paragraph style `style_id` (or the default paragraph
+    /// style) or any `basedOn` ancestor sets a non-zero `numPr/numId`, or is
+    /// named by a numbering level's `w:pStyle` backlink (`backlinked`).
+    /// Presence checks only; frame cancellation skips such paragraphs.
+    pub(crate) fn paragraph_style_chain_numbered(
+        &self,
+        style_id: Option<&str>,
+        backlinked: impl Fn(&str) -> bool,
+    ) -> bool {
+        let Some(start) = style_id.or(self.default_para_style_id.as_deref()) else {
+            return false;
+        };
+        let mut visited = HashSet::new();
+        let mut current = Some(start);
+        while let Some(id) = current {
+            if !visited.insert(id) {
+                return false;
+            }
+            if backlinked(id) {
+                return true;
+            }
+            let Some(def) = self.styles.get(id) else {
+                return false;
+            };
+            if def.para.num_id.is_some_and(|num_id| num_id != 0) {
+                return true;
+            }
+            current = def.based_on.as_deref();
+        }
+        false
     }
 
     /// Lays a character style's run effects (`style`, resolved along its own
@@ -3959,8 +3991,7 @@ mod tests {
                 .resolved_frame_pr(false)
                 .is_none()
         );
-        // A numbering level's framePr does not reach this cascade, so a
-        // paragraph whose level authors one is never judged cancelled.
+        // A numbered paragraph is never judged cancelled (the parser decides).
         assert!(para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#)
             .resolved_frame_pr(true)
             .is_some());

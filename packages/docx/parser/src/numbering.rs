@@ -352,15 +352,6 @@ pub struct LevelDef {
     /// both parts are parsed (see `StyleMap::resolve_numbering_level_backlinks`).
     /// `None` ⇒ no style association on this level.
     pub p_style: Option<String>,
-    /// The level's pPr authors a `<w:framePr>` (§17.9.6, §17.3.1.11). The
-    /// level's frame attributes are not part of the paragraph cascade here;
-    /// the flag only stops the cascade from cancelling a frame on the
-    /// assumption that every frame attribute is Word's default (#2618).
-    pub frame_pr_authored: bool,
-    /// The level's declared `w:ilvl` (§17.9.6), `None` when absent or not a
-    /// decimal number. Levels are otherwise indexed by document order; only
-    /// [`NumberingMap::level_has_no_frame`] matches on the declared value.
-    declared_ilvl: Option<u32>,
 }
 
 /// ECMA-376 §17.9.20 `<w:numPicBullet>` — an image used as a list marker. The
@@ -411,8 +402,6 @@ impl Default for LevelDef {
             rpr: RunFmt::default(),
             pic_bullet: None,
             p_style: None,
-            frame_pr_authored: false,
-            declared_ilvl: None,
         }
     }
 }
@@ -421,14 +410,6 @@ impl Default for LevelDef {
 pub struct NumberingMap {
     /// abstractNumId → [level0..level8]
     abstract_nums: HashMap<u32, Vec<LevelDef>>,
-    /// abstractNumIds whose definition is a §17.9.21 `<w:numStyleLink>` to a
-    /// numbering style. The parser does not follow the link for markers;
-    /// [`Self::level_has_no_frame`] treats such a level as unknown.
-    style_linked_abstracts: HashSet<u32>,
-    /// numIds with a `<w:lvlOverride>` whose `w:ilvl` is absent, not a
-    /// decimal number or repeated; [`Self::level_has_no_frame`] treats
-    /// their levels as unknown.
-    ambiguous_level_overrides: HashSet<u32>,
     /// numId → abstractNumId
     num_to_abstract: HashMap<u32, u32>,
     /// numId → level override starts
@@ -575,8 +556,6 @@ fn parse_level_def(
         rpr,
         pic_bullet,
         p_style,
-        frame_pr_authored: level_para.frame_pr.is_some(),
-        declared_ilvl: attr_w(lvl_node, "ilvl").and_then(|v| v.trim().parse().ok()),
     }
 }
 
@@ -684,9 +663,6 @@ impl NumberingMap {
                 continue;
             };
             let abs_id: u32 = abs_id_s.parse().unwrap_or(0);
-            if child_w(abs_node, "numStyleLink").is_some() {
-                map.style_linked_abstracts.insert(abs_id);
-            }
             let mut levels = vec![];
             for lvl_node in children_w(abs_node, "lvl") {
                 let depth = levels.len();
@@ -709,12 +685,7 @@ impl NumberingMap {
             // Level overrides
             let mut overrides = HashMap::new();
             let mut level_overrides = HashMap::new();
-            let mut declared_override_levels = HashSet::new();
             for lvl_ov in children_w(num_node, "lvlOverride") {
-                let declared = attr_w(lvl_ov, "ilvl").and_then(|v| v.trim().parse::<u32>().ok());
-                if !declared.is_some_and(|ilvl| declared_override_levels.insert(ilvl)) {
-                    map.ambiguous_level_overrides.insert(num_id);
-                }
                 let ilvl: u32 = attr_w(lvl_ov, "ilvl")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
@@ -763,44 +734,20 @@ impl NumberingMap {
         levels.get(level as usize)
     }
 
-    /// Whether the parser positively knows that the effective level
-    /// (numId, level) authors no `<w:framePr>`. Levels match on their
-    /// declared `w:ilvl` (§17.9.6) and a `<w:lvlOverride>` on its own
-    /// `w:ilvl` (§17.9.7), not on document order. The answer is true only
-    /// for exactly one matching level without a framePr, in an abstract
-    /// definition that is not a §17.9.21 `numStyleLink` (which the parser
-    /// does not follow). An unresolved numId, a missing, repeated or
-    /// unparseable ilvl, or a style link is unknown, so it answers false.
-    /// Only the frame-cancellation veto reads this (#2618); markers keep
-    /// [`Self::get_level`].
-    pub fn level_has_no_frame(&self, num_id: u32, level: u32) -> bool {
-        if self.ambiguous_level_overrides.contains(&num_id) {
-            return false;
-        }
-        if let Some(ov) = self
-            .num_level_overrides
-            .get(&num_id)
-            .and_then(|m| m.get(&level))
-        {
-            return !ov.frame_pr_authored;
-        }
-        let Some(abs_id) = self.num_to_abstract.get(&num_id) else {
-            return false;
-        };
-        if self.style_linked_abstracts.contains(abs_id) {
-            return false;
-        }
-        let Some(levels) = self.abstract_nums.get(abs_id) else {
-            return false;
-        };
-        if levels.iter().any(|def| def.declared_ilvl.is_none()) {
-            return false;
-        }
-        let mut matching = levels.iter().filter(|def| def.declared_ilvl == Some(level));
-        match (matching.next(), matching.next()) {
-            (Some(def), None) => !def.frame_pr_authored,
-            _ => false,
-        }
+    /// Whether any `<w:lvl><w:pStyle>` (§17.9.23), in an abstract definition
+    /// or a `<w:lvlOverride>` level, names `style_id`. A presence check only,
+    /// with no level resolution: such a style's paragraphs may be numbered
+    /// through the backlink, so frame cancellation leaves them alone (#2618).
+    pub fn is_backlinked_style(&self, style_id: &str) -> bool {
+        self.abstract_nums
+            .values()
+            .flatten()
+            .chain(
+                self.num_level_overrides
+                    .values()
+                    .flat_map(|levels| levels.values()),
+            )
+            .any(|def| def.p_style.as_deref() == Some(style_id))
     }
 
     /// ECMA-376 §17.9.23 — the numbering level ASSOCIATED with a paragraph
