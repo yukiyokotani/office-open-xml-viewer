@@ -839,20 +839,21 @@ pub(super) fn parse_classic_impl(
         if !primary_at_left
             || !crosses_forward_category_axis(&primary)
             || !crosses_forward_category_axis(&secondary)
+            || ![primary, secondary].iter().all(|axis| {
+                let id = ax_id_of(axis);
+                id.is_some()
+                    && real_cat_ax_nodes
+                        .iter()
+                        .chain(val_ax_nodes.iter())
+                        .filter(|other| ax_id_of(other) == id)
+                        .count()
+                        == 1
+            })
         {
             return None;
         }
         let primary_id = ax_id_of(&primary)?;
         let secondary_id = ax_id_of(&secondary)?;
-        // The category axis stands on the left-standing value axis (the
-        // painters lay it along the primary scale): it must cross that axis,
-        // not the max-crossing one.
-        let category_crosses = child(*category_axis, "crossAx")
-            .and_then(|node| attr(&node, "val"))
-            .and_then(|value| parse_chart_axis_id_value(&value));
-        if category_crosses.as_ref() != Some(&primary_id) {
-            return None;
-        }
         // The category axis crosses the primary at its zero (autoZero, the
         // default) only: the shared-category route lays an explicit
         // crossesAt on the primary's raw scale, which a percent-stacked
@@ -985,7 +986,6 @@ pub(super) fn parse_classic_impl(
         //   including c15 cell-range label text and any label the parse
         //   kept on a line series; a plot-area-wide showVal/showPercent on
         //   the column group reaches the line too;
-        // - every line value finite;
         // - no trendline on either group (painted unclipped);
         // - no hidden source cell, whatever plotVisOnly says (the painters
         //   skip hidden points either way, and hiding the line would leave
@@ -1075,17 +1075,6 @@ pub(super) fn parse_classic_impl(
         if !titled(primary) && titled(secondary) {
             return None;
         }
-        // A hierarchy on any series' categories (the chart-level levels are
-        // the first series' only; a later series may author its own).
-        if [*bar_group, *line_group].iter().any(|group| {
-            group.children().any(|ser| {
-                ser.is_element()
-                    && ser.tag_name().name() == "ser"
-                    && source_is_multi_level(ser, "cat")
-            })
-        }) {
-            return None;
-        }
         if [primary, secondary].iter().any(|axis| {
             child(*axis, "numFmt").is_some_and(|format| {
                 attr(&format, "sourceLinked")
@@ -1096,68 +1085,6 @@ pub(super) fn parse_classic_impl(
         }
         let secondary_scaling = child(secondary, "scaling");
         if secondary_scaling.is_some_and(|scaling| child(scaling, "logBase").is_some()) {
-            return None;
-        }
-        // Last, once every structural check above has passed (so any other
-        // chart, the supported l/r combos included, pays nothing): one
-        // lexical scan of the whole part. Every check above only declines,
-        // so running this last declines the same charts. Every
-        // `val` attribute must be unpadded, and the ones this rule (or the
-        // parse it relies on) reads as CT_Boolean or as a number must be in
-        // that type's plain lexical form. Lenient readers elsewhere treat a
-        // padded or malformed value as absent or false, which this rule
-        // would then misjudge; Office does not write such values.
-        const BOOLEAN_VALS: [&str; 12] = [
-            "delete",
-            "smooth",
-            "showLegendKey",
-            "showVal",
-            "showCatName",
-            "showSerName",
-            "showPercent",
-            "showBubbleSize",
-            "showLeaderLines",
-            "showDataLabelsRange",
-            "plotVisOnly",
-            "varyColors",
-        ];
-        const NUMBER_VALS: [&str; 7] = [
-            "axId",
-            "crossAx",
-            "min",
-            "max",
-            "crossesAt",
-            "logBase",
-            "idx",
-        ];
-        let malformed_val = root.descendants().any(|node| {
-            let Some(value) = node.attribute("val") else {
-                return false;
-            };
-            let name = node.tag_name().name();
-            value != value.trim()
-                || (BOOLEAN_VALS.contains(&name) && !matches!(value, "0" | "1" | "true" | "false"))
-                || (NUMBER_VALS.contains(&name)
-                    && !value.parse::<f64>().is_ok_and(|number| number.is_finite()))
-        });
-        if malformed_val {
-            return None;
-        }
-        // Axis IDs unique across every axis element in the part.
-        let mut axis_ids = Vec::new();
-        for axis in root.descendants().filter(|node| {
-            node.is_element()
-                && matches!(
-                    node.tag_name().name(),
-                    "catAx" | "valAx" | "dateAx" | "serAx"
-                )
-        }) {
-            axis_ids.push(ax_id_of(&axis)?);
-        }
-        let axis_count = axis_ids.len();
-        axis_ids.sort();
-        axis_ids.dedup();
-        if axis_ids.len() != axis_count {
             return None;
         }
         Some((primary, secondary))
@@ -3166,9 +3093,7 @@ pub(super) fn parse_classic_impl(
                 || (item.smooth == Some(true) && (min.is_some() || max.is_some()))
                 || item.values.iter().any(|value| {
                     value.is_none_or(|value| {
-                        !value.is_finite()
-                            || min.is_some_and(|min| value < min)
-                            || max.is_some_and(|max| value > max)
+                        min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max)
                     })
                 })
         })

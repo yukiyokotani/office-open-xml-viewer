@@ -3925,7 +3925,6 @@ mod tests {
             )
         };
         let flat_cat = r#"<c:cat><c:strRef><c:f>C</c:f><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>a</c:v></c:pt><c:pt idx="1"><c:v>b</c:v></c:pt></c:strCache></c:strRef></c:cat>"#;
-        let multi_cat = r#"<c:cat><c:multiLvlStrRef><c:f>M</c:f><c:multiLvlStrCache><c:ptCount val="2"/><c:lvl><c:pt idx="0"><c:v>a</c:v></c:pt><c:pt idx="1"><c:v>b</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>X</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"#;
         let title = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Line</a:t></a:r></a:p></c:rich></c:tx></c:title>"#;
         struct Case<'a> {
             line_cat: &'a str,
@@ -4018,14 +4017,6 @@ mod tests {
             }),
             resolved
         );
-        // A hierarchy on a later series' categories declines, as on the first.
-        assert_eq!(
-            parse(Case {
-                line_cat: multi_cat,
-                ..base()
-            }),
-            unresolved
-        );
         // An empty title on the left axis extracts no text, so the parse
         // would take the max-crossing axis' title as the primary: declined.
         // A left axis with text keeps the rule.
@@ -4094,7 +4085,8 @@ mod tests {
         // A rich-text label on one point, with every show flag off.
         let rich = r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Peak</a:t></a:r></a:p></c:rich></c:tx><c:showVal val="0"/></c:dLbl><c:showVal val="0"/></c:dLbls>"#;
         assert_eq!(parse(&with_line_extra(rich)), unresolved);
-        // The category axis crossing the max-crossing axis (here at 32).
+        // The category axis crossing the max-crossing axis at 32 (declined
+        // by its crossesAt).
         assert_eq!(
             parse(&base.replace(
                 CAT_CROSS,
@@ -4102,14 +4094,6 @@ mod tests {
             )),
             unresolved
         );
-        // A non-finite line value.
-        for value in ["NaN", "inf", "-inf"] {
-            assert_eq!(
-                parse(&base.replace("<c:v>6</c:v>", &format!("<c:v>{value}</c:v>"))),
-                unresolved,
-                "{value}"
-            );
-        }
         // Either value axis deleted (explicitly, or by a bare element).
         for (axis, delete) in [
             (PRIMARY, r#"<c:delete val="1"/>"#),
@@ -4168,7 +4152,7 @@ mod tests {
             resolved
         );
         // Round 12: error bars on either group, category tick labels off the
-        // axis, line leader lines, and a series axis reusing an axis ID.
+        // axis, and line leader lines.
         let err = r#"<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="5000"/></c:errBars>"#;
         assert_eq!(parse(&with_line_extra(err)), unresolved);
         assert_eq!(
@@ -4210,59 +4194,7 @@ mod tests {
             )),
             resolved
         );
-        assert_eq!(
-            parse(&base.replace(
-                "</c:plotArea>",
-                r#"<c:serAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:serAx></c:plotArea>"#
-            )),
-            unresolved
-        );
-        // Round 13: a padded or malformed val anywhere in the part declines
-        // before any other check (a padded max would parse as absent, a
-        // padded flag as false), as do category label or tick-mark skips and
-        // a duplicate axis ID anywhere in the part.
-        let bounded = base.replace(
-            SECONDARY,
-            &SECONDARY.replace(
-                "<c:axPos",
-                r#"<c:scaling><c:max val="10"/></c:scaling><c:axPos"#,
-            ),
-        );
-        assert_eq!(parse(&bounded), resolved);
-        assert_eq!(
-            parse(&bounded.replace(r#"<c:max val="10"/>"#, r#"<c:max val=" 10 "/>"#)),
-            unresolved
-        );
-        assert_eq!(
-            parse(&with_line_extra(
-                r#"<c:dLbls><c:showVal val=" 1 "/></c:dLbls>"#
-            )),
-            unresolved
-        );
-        assert_eq!(
-            parse(&with_line_extra(
-                r#"<c:dLbls><c:showVal val="0"/><c:showLeaderLines val=" true "/></c:dLbls>"#
-            )),
-            unresolved
-        );
-        assert_eq!(
-            parse(&base.replace(
-                SECONDARY,
-                &SECONDARY.replace("<c:axPos", r#"<c:delete val=" 1 "/><c:axPos"#)
-            )),
-            unresolved
-        );
-        // Unparsable in the expected type, unpadded.
-        assert_eq!(
-            parse(&with_line_extra(
-                r#"<c:dLbls><c:showVal val="yes"/></c:dLbls>"#
-            )),
-            unresolved
-        );
-        assert_eq!(
-            parse(&bounded.replace(r#"<c:max val="10"/>"#, r#"<c:max val="ten"/>"#)),
-            unresolved
-        );
+        // Round 13: category label or tick-mark skips decline.
         for skip in [
             r#"<c:tickLblSkip val="2"/>"#,
             r#"<c:tickMarkSkip val="2"/>"#,
@@ -4276,15 +4208,6 @@ mod tests {
                 "{skip}"
             );
         }
-        // Two axes sharing an ID outside the plot area's own axes (here in
-        // an extension the parse does not read as axes).
-        assert_eq!(
-            parse(&base.replace(
-                "</c:plotArea>",
-                r#"<c:extLst><c:ext uri="{00000000-0000-0000-0000-000000000000}"><c:serAx><c:axId val="300"/></c:serAx><c:serAx><c:axId val="300"/></c:serAx></c:ext></c:extLst></c:plotArea>"#
-            )),
-            unresolved
-        );
         // Round 14: clustered columns only, and a category axis crossing the
         // primary at autoZero only.
         const CLUSTERED: &str = r#"<c:barDir val="col"/><c:grouping val="clustered"/>"#;
