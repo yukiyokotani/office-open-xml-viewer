@@ -3977,13 +3977,14 @@ function* paginateBodyPassSteps(
           // included) is committed.
           || (state.flow.pageHasContent
             && atMostWithinLayoutPrecision(state.flow.cursorBlockPt, state.flow.regionStartBlockPt))
-          // A wrapping float in the rest of the column could move or shorten
-          // the probe, whose wrap clearance would then be charged as line
-          // extent (no control measured a float there): the earlier path.
-          // Where the line starts its page the probe runs on a page without
-          // content, which holds the line unmeasured, so only the current
-          // page is checked.
-          || (!startsPage && state.flow.pageHasContent && session.breakLineProbeObstructed?.(acquisitionLocation(state)) !== false)) return false;
+          // A float wrap exclusion anywhere on the page (any wrap type,
+          // margins and outdents included) could move or shorten the probe,
+          // whose wrap clearance would then be charged as line extent; no
+          // control has a float there, so the earlier path is kept. Decided
+          // before any transition, pageBreakBefore included. The page that
+          // pageBreakBefore opens is never probed: it has no content, so it
+          // holds the line unmeasured (below), and only this page can be.
+          || session.breakLineProbeObstructed?.(acquisitionLocation(state)) !== false) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
         // there (#2505 r12).
         if (startsPage) {

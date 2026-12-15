@@ -4387,10 +4387,9 @@ function openConcreteBodyLayoutSession(
       return families.every((family) => demanded.has(family.trim().toLowerCase()));
     },
     breakLineProbeObstructed(location) {
-      const band = location.availableBounds;
-      return paragraphWrapExclusions(state.floats, location.flowDomainId).some(({ bounds }) =>
-        bounds.yPt < band.yPt + band.heightPt && bounds.yPt + bounds.heightPt > band.yPt
-        && bounds.xPt < band.xPt + band.widthPt && bounds.xPt + bounds.widthPt > band.xPt);
+      // Any wrap exclusion on the page, of any wrap type and anywhere
+      // (margins and outdents included): no geometry is computed.
+      return paragraphWrapExclusions(state.floats, location.flowDomainId).length > 0;
     },
     measureLeadingColumnBreakLine(line, sourceRef, location) {
       const candidate = { ...state };

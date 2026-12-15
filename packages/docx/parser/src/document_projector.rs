@@ -412,11 +412,12 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                             Event::GeneralRef(_) | Event::CData(_) => scan.cdata(),
                             _ => scan.other(),
                         }
-                    } else if self.capture.is_none() {
-                        // Between body blocks the same events decline as
-                        // inside one: a comment, a processing instruction or
-                        // non-whitespace character data ends the successor
-                        // mode; whitespace-only text is XML formatting.
+                    } else if self.capture.is_none() && self.break_line_successor {
+                        // Between a break paragraph and the next block the
+                        // same events decline as inside one: a comment, a
+                        // processing instruction or non-whitespace character
+                        // data ends the successor mode; whitespace-only text
+                        // is XML formatting.
                         let formatting = matches!(&event, Event::Text(text)
                             if text.iter().all(u8::is_ascii_whitespace));
                         if !formatting {

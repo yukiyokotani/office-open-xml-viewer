@@ -486,9 +486,9 @@ export interface BodyLayoutSession {
    * visible content names (rendered or theme families), so the break line is
    * measured with a face main also loads. */
   breakLineFamiliesDemanded?(families: readonly string[]): boolean;
-  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: a wrapping float's exclusion meets the
-   * rest of the column from the location's cursor, so it could move or
-   * shorten the break line's probe. */
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the location's page holds a float wrap
+   * exclusion of any kind anywhere, which could move or shorten the break
+   * line's probe. */
   breakLineProbeObstructed?(location: BodyAcquisitionLocation): boolean;
   measureTable(request: BodyTableAcquisitionInput): AcquiredTableBlock;
   /** B1 story acquisition. Optional only for synthetic body-only kernels. */
