@@ -3832,4 +3832,66 @@ mod tests {
             assert_eq!(groups, resolved);
         }
     }
+
+    #[test]
+    fn crossing_at_max_counts_points_from_caches_without_resolving_ranges() {
+        // Review round 7 of #2616: the rule reads point counts from authored
+        // caches only. A cacheless series declines it without a worksheet
+        // lookup, so the normal parse resolves each range once, as on main
+        // (a second resolution would charge the reference budget twice).
+        #[derive(Default)]
+        struct Counting {
+            numbers: std::collections::BTreeMap<String, usize>,
+            strings: usize,
+        }
+        impl ChartReferenceResolver for Counting {
+            fn resolve_strings(&mut self, _formula: &str) -> Option<Vec<String>> {
+                self.strings += 1;
+                None
+            }
+            fn resolve_numbers(&mut self, formula: &str) -> Option<Vec<Option<f64>>> {
+                *self.numbers.entry(formula.to_string()).or_default() += 1;
+                Some(vec![Some(1.0); 7])
+            }
+        }
+        let cached = r#"<c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Bars</c:f><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>50</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#;
+        let cacheless =
+            r#"<c:ser><c:idx val="1"/><c:val><c:numRef><c:f>Line</c:f></c:numRef></c:val></c:ser>"#;
+        let cached_line = r#"<c:ser><c:idx val="1"/><c:val><c:numRef><c:f>Line</c:f><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#;
+        let parse = |line_series: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{cached}<c:axId val="10"/><c:axId val="100"/></c:barChart><c:lineChart><c:grouping val="standard"/>{line_series}<c:axId val="10"/><c:axId val="200"/></c:lineChart><c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx><c:valAx><c:axId val="100"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx><c:valAx><c:axId val="200"/><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let mut references = Counting::default();
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    references: std::cell::Cell::new(Some(&mut references)),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            let axes = model
+                .plot_groups
+                .expect("plot groups")
+                .iter()
+                .map(|group| group.value_axis.clone())
+                .collect::<Vec<_>>();
+            (axes, references.numbers, references.strings)
+        };
+        // The cacheless line (seven worksheet points against a one-point
+        // cached column series) declines, and its range is resolved once.
+        let (axes, numbers, strings) = parse(cacheless);
+        assert_eq!(axes, vec!["unresolved".to_string(); 2]);
+        assert_eq!(numbers.get("Line"), Some(&1));
+        assert_eq!(numbers.get("Bars"), None);
+        assert_eq!(strings, 0);
+        // With caches on both series the rule resolves and resolves no range.
+        let (axes, numbers, strings) = parse(cached_line);
+        assert_eq!(axes, vec!["primary".to_string(), "secondary".to_string()]);
+        assert!(numbers.is_empty());
+        assert_eq!(strings, 0);
+    }
 }

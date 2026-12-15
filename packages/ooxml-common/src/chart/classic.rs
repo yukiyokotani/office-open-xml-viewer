@@ -980,8 +980,9 @@ pub(super) fn parse_classic_impl(
             return None;
         }
         let (secondary_min, secondary_max) = extract_axis_min_max(secondary);
-        let series: Vec<_> = [bar_group, line_group]
-            .into_iter()
+        // Series in document order: the first one owns the chart categories.
+        let series: Vec<_> = groups
+            .iter()
             .flat_map(|group| {
                 group
                     .children()
@@ -992,13 +993,20 @@ pub(super) fn parse_classic_impl(
         if series.len() > MAX_CHART_PLOT_SERIES {
             return None;
         }
-        let check_hidden = plot_visible_only == Some(true);
+        // Point counts come from the authored caches (or literals) only.
+        // Resolving a worksheet range here would charge the reference budget
+        // a second time when the normal parse below resolves it again, so a
+        // series without a cache declines.
+        let cached = |ser: &roxmltree::Node, tag: &str| {
+            child(*ser, tag).is_some_and(has_authored_reference_data)
+        };
         let mut point_count = None;
         let mut series_with_categories = 0;
         for ser in &series {
-            // Each source is decoded once here; its length is all the rule
-            // keeps.
-            let values = collect_number_source(*ser, "val", references)?;
+            if !cached(ser, "val") {
+                return None;
+            }
+            let values = collect_num_cache_positional(*ser, "val");
             if values.is_empty() || *point_count.get_or_insert(values.len()) != values.len() {
                 return None;
             }
@@ -1010,26 +1018,14 @@ pub(super) fn parse_classic_impl(
             {
                 return None;
             }
-            if check_hidden
-                && collect_source_hidden(*ser, "val", references)
-                    .is_some_and(|hidden| hidden.contains(&true))
-            {
-                return None;
-            }
             if child(*ser, "cat").is_some() {
                 if source_is_multi_level(*ser, "cat") {
                     return None;
                 }
-                let count = collect_string_source_with_provenance(*ser, "cat", references)?
-                    .labels
-                    .len();
-                if count != values.len() {
+                if !cached(ser, "cat") {
                     return None;
                 }
-                if check_hidden
-                    && collect_source_hidden(*ser, "cat", references)
-                        .is_some_and(|hidden| hidden.contains(&true))
-                {
+                if collect_str_cache_positional(*ser, "cat").len() != values.len() {
                     return None;
                 }
                 series_with_categories += 1;
@@ -1037,8 +1033,28 @@ pub(super) fn parse_classic_impl(
         }
         // Either every series names its categories or none does, so the
         // shared list cannot come from a series of another length.
-        (series_with_categories == 0 || series_with_categories == series.len())
-            .then_some((primary, secondary))
+        if series_with_categories != 0 && series_with_categories != series.len() {
+            return None;
+        }
+        // Hidden source cells, read through the same visibility lookups the
+        // normal parse makes (every series' values, the first series'
+        // categories), which the host answers once.
+        if plot_visible_only == Some(true) {
+            let hidden =
+                |found: Option<Vec<bool>>| found.is_some_and(|cells| cells.contains(&true));
+            for ser in &series {
+                if hidden(collect_source_hidden(*ser, "val", references)) {
+                    return None;
+                }
+            }
+            if series
+                .first()
+                .is_some_and(|first| hidden(collect_source_hidden(*first, "cat", references)))
+            {
+                return None;
+            }
+        }
+        Some((primary, secondary))
     })();
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
