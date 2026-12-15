@@ -416,6 +416,10 @@ impl Default for LevelDef {
 pub struct NumberingMap {
     /// abstractNumId → [level0..level8]
     abstract_nums: HashMap<u32, Vec<LevelDef>>,
+    /// abstractNumIds whose definition is a §17.9.21 `<w:numStyleLink>` to a
+    /// numbering style. The parser does not follow the link for markers;
+    /// [`Self::level_has_no_frame`] treats such a level as unknown.
+    style_linked_abstracts: HashSet<u32>,
     /// numId → abstractNumId
     num_to_abstract: HashMap<u32, u32>,
     /// numId → level override starts
@@ -670,6 +674,9 @@ impl NumberingMap {
                 continue;
             };
             let abs_id: u32 = abs_id_s.parse().unwrap_or(0);
+            if child_w(abs_node, "numStyleLink").is_some() {
+                map.style_linked_abstracts.insert(abs_id);
+            }
             let mut levels = vec![];
             for lvl_node in children_w(abs_node, "lvl") {
                 let depth = levels.len();
@@ -739,6 +746,32 @@ impl NumberingMap {
         let abs_id = self.num_to_abstract.get(&num_id)?;
         let levels = self.abstract_nums.get(abs_id)?;
         levels.get(level as usize)
+    }
+
+    /// Whether the parser positively knows that the effective level
+    /// (numId, level) authors no `<w:framePr>`: a resolved level without one,
+    /// in an abstract definition that is not a §17.9.21 `numStyleLink`
+    /// (which the parser does not follow). An unresolved numId, a missing
+    /// level or a style link is unknown, so it answers false. Only the
+    /// frame-cancellation veto reads this (#2618).
+    pub fn level_has_no_frame(&self, num_id: u32, level: u32) -> bool {
+        if let Some(ov) = self
+            .num_level_overrides
+            .get(&num_id)
+            .and_then(|m| m.get(&level))
+        {
+            return !ov.frame_pr_authored;
+        }
+        let Some(abs_id) = self.num_to_abstract.get(&num_id) else {
+            return false;
+        };
+        if self.style_linked_abstracts.contains(abs_id) {
+            return false;
+        }
+        self.abstract_nums
+            .get(abs_id)
+            .and_then(|levels| levels.get(level as usize))
+            .is_some_and(|def| !def.frame_pr_authored)
     }
 
     /// ECMA-376 §17.9.23 — the numbering level ASSOCIATED with a paragraph

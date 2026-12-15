@@ -7,6 +7,7 @@ import { effectiveFrameIdentity } from './layout/frame.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { measureContext } from './test-support/tab-fitting.test-support.js';
 import { textRunsForPage } from './text-run-projection.js';
+import type { DocxTextRunInfo } from './types.js';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 
 // Issue #2618: a style based on a framed style writes
@@ -50,6 +51,11 @@ function loadDocument(body: string, styles = '', numbering?: string) {
   } finally {
     archive.free();
   }
+}
+
+/** Every rendered run of the body paragraph at `index`. */
+function paragraphRuns(runs: readonly DocxTextRunInfo[], index: number) {
+  return runs.filter((run) => run.source?.story === 'body' && run.source.path[0] === index);
 }
 
 function subtitleFrame(frame: string, direct = false) {
@@ -96,21 +102,21 @@ it('lays the cancelled subtitle out at full width below the framed title', () =>
   const services = createLayoutServices(model, { measureContext: measureContext() });
   const result = layoutDocument(model, services, { currentDateMs: 0 });
   const runs = textRunsForPage(result, 0, { scale: 1 });
-  const line = (text: string) => runs.filter((run) => run.text.includes(text));
-  const title = line('Framed');
-  const subtitle = line('Subtitle');
-  // One line, not one character per line.
+  const [title, subtitle, body] = [0, 1, 2].map((index) => paragraphRuns(runs, index));
+  // One line, not one character per line: every run of the subtitle
+  // paragraph shares one Y.
+  expect(subtitle.map((run) => run.text).join('')).toBe('Subtitle text that stays on one line');
   expect(new Set(subtitle.map((run) => run.y)).size).toBe(1);
   expect(subtitle[0]!.y).toBeGreaterThan(title[0]!.y);
-  expect(line('Body')[0]!.y).toBeGreaterThan(subtitle[0]!.y);
+  expect(body[0]!.y).toBeGreaterThan(subtitle[0]!.y);
 });
 
 it('keeps the text of a w="0" frame on one line', () => {
   const model = loadModel('<w:framePr w:w="0"/>');
   const services = createLayoutServices(model, { measureContext: measureContext() });
   const result = layoutDocument(model, services, { currentDateMs: 0 });
-  const subtitle = textRunsForPage(result, 0, { scale: 1 }).filter((run) => run.text.includes('Subtitle'));
-  expect(subtitle.length).toBeGreaterThan(0);
+  const subtitle = paragraphRuns(textRunsForPage(result, 0, { scale: 1 }), 1);
+  expect(subtitle.map((run) => run.text).join('')).toBe('Subtitle text that stays on one line');
   expect(new Set(subtitle.map((run) => run.y)).size).toBe(1);
 });
 
@@ -153,6 +159,29 @@ it('keeps a frame whose numbering level authors a framePr', () => {
     numbering,
   );
   for (const paragraph of model.body) expect(paragraph, JSON.stringify(paragraph)).toMatchObject({ framePr: { wrap: 'auto' } });
+});
+
+it('keeps a frame when the numbering level cannot be shown frame-free', () => {
+  // §17.9.21: abstractNum 1 only links to the numbering style ListStyle,
+  // whose numId 2 defines a level with a framePr. The parser does not
+  // follow the link, so the frame stays as on main.
+  const numbering = '<w:abstractNum w:abstractNumId="1"><w:numStyleLink w:val="ListStyle"/></w:abstractNum>'
+    + '<w:abstractNum w:abstractNumId="2"><w:styleLink w:val="ListStyle"/><w:lvl w:ilvl="0"><w:start w:val="1"/>'
+    + '<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:framePr w:hAnchor="page" w:x="720"/></w:pPr></w:lvl></w:abstractNum>'
+    + '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>';
+  const styles = '<w:style w:type="numbering" w:styleId="ListStyle"><w:name w:val="ListStyle"/>'
+    + '<w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>';
+  const paragraph = (numId: number) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`
+    + `<w:framePr w:wrap="auto"/></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>`;
+  const linked = loadDocument(paragraph(1) + paragraph(2), styles, numbering);
+  for (const item of linked.body) expect(item, JSON.stringify(item)).toMatchObject({ framePr: { wrap: 'auto' } });
+  // An unresolvable numId is unknown as well.
+  const dangling = loadDocument(paragraph(9), styles, numbering);
+  expect(dangling.body[0]).toMatchObject({ framePr: { wrap: 'auto' } });
+  // A resolved level without a framePr does not veto.
+  const plainNumbering = '<w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
+    + '<w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="3"><w:abstractNumId w:val="3"/></w:num>';
+  expect(loadDocument(paragraph(3), '', plainNumbering).body[0]).not.toHaveProperty('framePr.wrap');
 });
 
 it('drops a margin-anchored frame without an offset', () => {
