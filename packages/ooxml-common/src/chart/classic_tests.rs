@@ -4167,6 +4167,56 @@ mod tests {
             )),
             resolved
         );
+        // Round 12: error bars on either group, category tick labels off the
+        // axis, line leader lines, and a series axis reusing an axis ID.
+        let err = r#"<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="5000"/></c:errBars>"#;
+        assert_eq!(parse(&with_line_extra(err)), unresolved);
+        assert_eq!(
+            parse(&base.replace(
+                r#"</c:numRef></c:val></c:ser><c:axId val="10"/><c:axId val="100"/>"#,
+                &format!(
+                    r#"</c:numRef></c:val>{err}</c:ser><c:axId val="10"/><c:axId val="100"/>"#
+                )
+            )),
+            unresolved
+        );
+        for position in ["high", "low", "none"] {
+            assert_eq!(
+                parse(&base.replace(
+                    CAT_CROSS,
+                    &format!(r#"<c:tickLblPos val="{position}"/>{CAT_CROSS}"#)
+                )),
+                unresolved,
+                "{position}"
+            );
+        }
+        assert_eq!(
+            parse(&base.replace(
+                CAT_CROSS,
+                &format!(r#"<c:tickLblPos val="nextTo"/>{CAT_CROSS}"#)
+            )),
+            resolved
+        );
+        for leaders in [
+            r#"<c:dLbls><c:showVal val="0"/><c:showLeaderLines val="1"/></c:dLbls>"#,
+            r#"<c:dLbls><c:showVal val="0"/><c:showLeaderLines/></c:dLbls>"#,
+            r#"<c:dLbls><c:showVal val="0"/><c:extLst><c:ext uri="{CE6537A1-D6FC-4f65-9D91-7224C49458BB}"><c15:showLeaderLines val="1"/></c:ext></c:extLst></c:dLbls>"#,
+        ] {
+            assert_eq!(parse(&with_line_extra(leaders)), unresolved, "{leaders}");
+        }
+        assert_eq!(
+            parse(&with_line_extra(
+                r#"<c:dLbls><c:showVal val="0"/><c:showLeaderLines val="0"/></c:dLbls>"#
+            )),
+            resolved
+        );
+        assert_eq!(
+            parse(&base.replace(
+                "</c:plotArea>",
+                r#"<c:serAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:serAx></c:plotArea>"#
+            )),
+            unresolved
+        );
         // An explicitly kept axis still resolves.
         assert_eq!(
             parse(&base.replace(

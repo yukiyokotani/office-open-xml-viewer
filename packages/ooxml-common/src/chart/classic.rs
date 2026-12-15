@@ -839,13 +839,22 @@ pub(super) fn parse_classic_impl(
         if !primary_at_left
             || !crosses_forward_category_axis(&primary)
             || !crosses_forward_category_axis(&secondary)
-            || ![primary, secondary].iter().all(|axis| {
+            || ![primary, secondary, *category_axis].iter().all(|axis| {
+                // Unique among every axis element in the part, a series
+                // axis included.
                 let id = ax_id_of(axis);
                 id.is_some()
-                    && real_cat_ax_nodes
-                        .iter()
-                        .chain(val_ax_nodes.iter())
-                        .filter(|other| ax_id_of(other) == id)
+                    && root
+                        .descendants()
+                        .filter(|other| {
+                            other.is_element()
+                                && matches!(
+                                    other.tag_name().name(),
+                                    "catAx" | "valAx" | "dateAx" | "serAx"
+                                )
+                                && ax_id_of(other) == id
+                        })
+                        .take(2)
                         .count()
                         == 1
             })
@@ -865,13 +874,18 @@ pub(super) fn parse_classic_impl(
         }
         // A deleted value axis is not drawn by Office; the shared-category
         // route would still draw its rule. Tick labels anywhere but next to
-        // the axis (low, high, none) are not placed by that route either.
-        if [primary, secondary].iter().any(|axis| {
-            bool_child(*axis, "delete").unwrap_or(false)
-                || child(*axis, "tickLblPos")
-                    .and_then(|node| attr(&node, "val"))
-                    .is_some_and(|value| value != "nextTo")
-        }) {
+        // the axis (low, high, none), on either value axis or on the shared
+        // category axis, are not placed by that route either.
+        let labels_off_axis = |axis: roxmltree::Node| {
+            child(axis, "tickLblPos")
+                .and_then(|node| attr(&node, "val"))
+                .is_some_and(|value| value != "nextTo")
+        };
+        if labels_off_axis(*category_axis)
+            || [primary, secondary]
+                .iter()
+                .any(|axis| bool_child(*axis, "delete").unwrap_or(false) || labels_off_axis(*axis))
+        {
             return None;
         }
         // Eligibility is read from the same chart groups the plot model
@@ -960,8 +974,9 @@ pub(super) fn parse_classic_impl(
         //   point as painted (the line pass does not clip to the plot): no
         //   blank point and no smoothed line under an authored bound, read
         //   after the parse;
-        // - no error bars on the line and no data labels it would need (that
-        //   route paints neither for a line on the shared category axis),
+        // - no error bars on either group (stroked without plot clipping)
+        //   and no line data labels or leader lines (that route paints
+        //   neither for a line on the shared category axis),
         //   including c15 cell-range label text and any label the parse
         //   kept on a line series; a plot-area-wide showVal/showPercent on
         //   the column group reaches the line too;
@@ -1004,15 +1019,20 @@ pub(super) fn parse_classic_impl(
             node.is_element()
                 && (matches!(
                     node.tag_name().name(),
-                    "errBars" | "datalabelsRange" | "showDataLabelsRange"
-                ) || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
-                    && (shows_labels(node, &LABEL_FLAGS) || child(node, "tx").is_some())))
+                    "datalabelsRange" | "showDataLabelsRange"
+                ) || (node.tag_name().name() == "showLeaderLines"
+                    // CT_Boolean: present without val means true.
+                    && attr(&node, "val")
+                        .is_none_or(|value| value == "1" || value.eq_ignore_ascii_case("true")))
+                    || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
+                        && (shows_labels(node, &LABEL_FLAGS) || child(node, "tx").is_some())))
         }) || [*bar_group, *line_group].iter().any(|group| {
-            // A trendline on either group is painted without plot clipping
-            // and can leave the authored bounds (a forward forecast).
-            group
-                .descendants()
-                .any(|node| node.is_element() && node.tag_name().name() == "trendline")
+            // Trendlines and error bars on either group are painted without
+            // plot clipping and can leave the authored bounds (a forward
+            // forecast, an error bar past the axis maximum).
+            group.descendants().any(|node| {
+                node.is_element() && matches!(node.tag_name().name(), "trendline" | "errBars")
+            })
         }) || child(*bar_group, "dLbls")
             .is_some_and(|labels| shows_labels(labels, &["showVal", "showPercent"]))
         {
