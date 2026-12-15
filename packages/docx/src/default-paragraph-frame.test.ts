@@ -63,9 +63,9 @@ it('retains defaults that size or position a frame, and lets direct frame proper
   expect(firstFrame(neutralFrame.replace('w:w="0"', 'w:w="720"'))?.w).toBe(36);
   expect(firstFrame(neutralFrame.replace('w:h="0"', 'w:h="720"'))?.h).toBe(36);
   expect(firstFrame(neutralFrame.replace('w:xAlign="left"', 'w:xAlign="right"'))?.xAlign).toBe('right');
-  // Word sizes a w="0" frame to its content ([MS-DOC] sprmPDxaWidth, #2618).
-  expect(firstFrame('', neutralFrame)).toMatchObject({ vAnchor: 'margin' });
-  expect(firstFrame('', neutralFrame)?.w).toBeUndefined();
+  // The same element declared by the paragraph itself positions nothing:
+  // Word for Windows lays it out as an ordinary paragraph (#2618 control C5).
+  expect(firstFrame('', neutralFrame)).toBeUndefined();
   // Only the bare and the fully spelled-out forms are inert; every mixed
   // form keeps its frame.
   for (const mixed of [

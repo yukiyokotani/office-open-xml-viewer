@@ -59,6 +59,18 @@ it('drops the inherited frame when a style or the paragraph restores every Word 
   expect(subtitleFrame(CANCEL, true)).toBeUndefined();
 });
 
+it('drops a frame whose only position is a zero offset or a margin anchor', () => {
+  // Word for Windows 16.0: docx-119 variant E (inherited y="0", no yAlign).
+  // Control C5 (the element alone) is in default-paragraph-frame.test.ts.
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0"/>')).toBeUndefined();
+  // Over the framed Title the C5 element keeps the inherited notBeside wrap.
+  expect(subtitleFrame('<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>', true))
+    .toMatchObject({ wrap: 'notBeside' });
+  // A page anchor or an x offset has no control and keeps the frame.
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0" w:vAnchor="page"/>')).toBeDefined();
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0" w:x="720"/>')).toBeDefined();
+});
+
 it('keeps a frame for each variant Word keeps, and sizes a zero width to its content', () => {
   // Word for Mac 16.115.3 PDFs of the seven variants in #2618.
   expect(subtitleFrame('<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>')?.w).toBeCloseTo(467.8);

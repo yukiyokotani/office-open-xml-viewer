@@ -545,21 +545,29 @@ impl FramePrFacts {
     /// them as sprms with these defaults: sprmPDxaWidth 0 (automatic width),
     /// sprmPWHeightAbs automatic height, sprmPDxaAbs left, sprmPDyaAbs inline,
     /// sprmPWr auto, sprmPDxaFromText / sprmPDyaFromText 0 and no drop cap
-    /// (sprmPDcs). The `plusOne` position operands keep an explicit `x="0"` or
-    /// `y="0"` apart from left and inline.
+    /// (sprmPDcs).
     ///
-    /// Word for Mac 16.115.3 PDFs of a style based on a framed style (issue
-    /// #2618) lay `<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"
-    /// w:yAlign="inline"/>` out as an ordinary paragraph although `h`,
-    /// `hAnchor="text"`, `y` and `anchorLock` are inherited: `hRule="auto"`
-    /// ignores `h`, `yAlign` supersedes `y`, `text` is Word's anchor default
-    /// ([MS-OI29500] 2.1.43 e, g), and the anchor lock positions nothing.
-    /// Leaving out any one of the four attributes leaves an inherited width,
-    /// height, wrap or position in place, and Word keeps the frame.
+    /// Word evidence, all for frames a style or the paragraph declares:
+    /// - Word for Mac 16.115.3 PDFs of a style based on a framed style (issue
+    ///   #2618) lay `<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"
+    ///   w:yAlign="inline"/>` out as an ordinary paragraph although `h`,
+    ///   `hAnchor="text"`, `y="1"` and `anchorLock` are inherited: `hRule="auto"`
+    ///   ignores `h`, `yAlign` supersedes `y`, and the anchor lock positions
+    ///   nothing. Leaving out any one of the four attributes leaves an
+    ///   inherited width, height, wrap or the 1-twip offset in place, and
+    ///   Word keeps the frame.
+    /// - Word for Windows 16.0 PDFs of public corpus docx-119 (variant E) lay
+    ///   the same style without `yAlign` out as an ordinary paragraph when the
+    ///   inherited offset is `y="0"`: a zero offset positions nothing.
+    /// - Word for Windows 16.0 lays a paragraph whose own framePr is
+    ///   `w="0" h="0" hRule="exact" hSpace="0" vSpace="0" vAnchor="margin"
+    ///   xAlign="left" y="0"` out as an ordinary paragraph (#2618 control C5;
+    ///   #2344 measured the same element as a document default on Mac), so a
+    ///   margin anchor without an offset positions nothing either.
     ///
-    /// The measurements do not cover a margin or page anchor, an `x` or
-    /// `xAlign`, distances or a drop cap together with the four defaults;
-    /// any of these keeps the frame, as before.
+    /// No control covers a page anchor, a non-text `hAnchor`, an `x`
+    /// offset, distances or a drop cap next to these defaults; any of these
+    /// keeps the frame.
     fn restores_word_defaults(&self) -> bool {
         let zero = |value: Option<f64>| value.unwrap_or(0.0) == 0.0;
         let auto_height = zero(self.h) || self.h_rule.as_deref() == Some("auto");
@@ -569,7 +577,7 @@ impl FramePrFacts {
         };
         let inline = match self.y_align.as_deref() {
             Some(align) => align == "inline",
-            None => self.y.is_none(),
+            None => zero(self.y),
         };
         zero(self.w)
             && auto_height
@@ -577,7 +585,7 @@ impl FramePrFacts {
             && inline
             && matches!(self.wrap.as_deref(), None | Some("auto"))
             && matches!(self.h_anchor.as_deref(), None | Some("text"))
-            && matches!(self.v_anchor.as_deref(), None | Some("text"))
+            && matches!(self.v_anchor.as_deref(), None | Some("text" | "margin"))
             && zero(self.h_space)
             && zero(self.v_space)
             && matches!(self.drop_cap.as_deref(), None | Some("none"))
@@ -3862,7 +3870,8 @@ mod tests {
             r#"w:x="720""#,
             r#"w:xAlign="right""#,
             r#"w:hAnchor="page""#,
-            r#"w:vAnchor="margin""#,
+            r#"w:hAnchor="margin""#,
+            r#"w:vAnchor="page""#,
             r#"w:hSpace="180""#,
             r#"w:vSpace="180""#,
             r#"w:dropCap="drop""#,
@@ -3873,6 +3882,23 @@ mod tests {
             );
             assert!(frame(&xml).is_some(), "{kept}");
         }
+        // Windows Word: an inherited zero offset positions nothing
+        // (docx-119 E), nor does a margin anchor without an offset (C5).
+        let mut zero_y = ParaFmt::default();
+        apply_para(
+            &mut zero_y,
+            &para_fmt_from(&TITLE.replace(r#"w:y="1""#, r#"w:y="0""#)),
+        );
+        apply_para(
+            &mut zero_y,
+            &para_fmt_from(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#),
+        );
+        assert!(zero_y.resolved_frame_pr().is_none());
+        assert!(para_fmt_from(
+            r#"<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>"#
+        )
+        .resolved_frame_pr()
+        .is_none());
         // Spelled-out defaults that position nothing still cancel.
         assert!(frame(
             r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:xAlign="left" w:hAnchor="text" w:vAnchor="text" w:hSpace="0" w:vSpace="0" w:dropCap="none"/>"#
