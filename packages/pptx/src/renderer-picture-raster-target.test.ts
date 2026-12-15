@@ -34,6 +34,7 @@ function canvas(
 ): HTMLCanvasElement {
   const state: Record<string, unknown> = {
     fillStyle: '', strokeStyle: '', globalAlpha: 1, lineWidth: 1,
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
   };
   const context = new Proxy(state, {
     get(target, property: string) {
@@ -201,6 +202,26 @@ describe('PPTX display-sized picture decode', () => {
         mimeType: 'image/tiff',
       }],
     } as Slide;
+
+    await expect(renderSlide(canvas(undefined, fillText), slide, 9_144_000, 6_858_000, {
+      width: 960,
+      dpr: 1,
+      fetchImage: vi.fn(async () => new Blob(['tiff'], { type: 'image/tiff' })),
+    })).resolves.toBeDefined();
+
+    expect(fillText).toHaveBeenCalledWith('TIFF image unavailable', 240, 180, 480);
+  });
+
+  it('paints the unavailable-image marker inside a TIFF picture fill without the codec', async () => {
+    coreMocks.decode.mockRejectedValue(new OptionalImageCodecUnavailableError('tiff'));
+    const fillText = vi.fn();
+    const slide = { index: 0, slideNumber: 1, background: null, elements: [{
+      type: 'shape', x: 0, y: 0, width: 4_572_000, height: 3_429_000,
+      rotation: 0, flipH: false, flipV: false, geometry: 'rect',
+      fill: { fillType: 'image', imagePath: 'ppt/media/optional.tiff', mimeType: 'image/tiff', stretch: true },
+      stroke: null, textBody: null, defaultTextColor: null, custGeom: null,
+      adj: null, adj2: null, adj3: null, adj4: null, adj5: null, adj6: null, adj7: null, adj8: null, shadow: null,
+    }] } as unknown as Slide;
 
     await expect(renderSlide(canvas(undefined, fillText), slide, 9_144_000, 6_858_000, {
       width: 960,

@@ -42,6 +42,19 @@ type MasterTextBodyPropertyMaps = HashMap<String, InheritedBodyPr>;
 // `Clone` lets `parse_layout` cache one resolved `LayoutPlaceholders` per layout
 // and hand each slide a copy to layer its per-slide master txStyles fallbacks
 // onto without mutating the cached instance (D4).
+/// PowerPoint's unbound-placeholder sentinel idx (the unsigned maximum). It
+/// names no layout slot.
+pub(crate) const UNBOUND_PLACEHOLDER_IDX: u32 = u32::MAX;
+
+/// The layout slot whose effective idx is 0, as stored on `LayoutPlaceholders`.
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct ZeroIdxSlot {
+    pub(crate) ph_type: String,
+    /// The slot's own fill, `None` when it authors none.
+    pub(crate) fill: Option<Fill>,
+    pub(crate) picture_properties: PictureShapeProperties,
+}
+
 #[derive(Default, Clone, serde::Serialize)]
 pub(crate) struct LayoutPlaceholders {
     pub(crate) by_idx: HashMap<u32, Transform>,
@@ -171,11 +184,10 @@ pub(crate) struct LayoutPlaceholders {
     pub(crate) by_type_picture_properties: HashMap<String, PictureShapeProperties>,
     pub(crate) by_idx_picture_properties: HashMap<u32, PictureShapeProperties>,
     /// The layout slot whose effective idx is 0 (an omitted idx defaults to 0,
-    /// CT_Placeholder): its type and its picture-like properties, which may be
-    /// empty. PowerPoint binds a slide placeholder to the layout slot with the
-    /// same idx (MS-OI29500 §19.3.1.36(b)), so a slide placeholder without an
-    /// idx takes this slot, not the first slot of its type.
-    pub(crate) zero_idx_picture_properties: Option<(String, PictureShapeProperties)>,
+    /// CT_Placeholder). PowerPoint binds a slide placeholder to the layout slot
+    /// with the same idx (MS-OI29500 §19.3.1.36(b)), so a slide placeholder
+    /// without an idx takes this slot, not the first slot of its type.
+    pub(crate) zero_idx_slot: Option<ZeroIdxSlot>,
     /// Paragraph alignment per placeholder type from master lstStyle > lvl1pPr algn (fallback)
     pub(crate) by_type_master_alignment: HashMap<String, String>,
     /// East Asian line-break per placeholder type from master lstStyle > lvl1pPr
@@ -886,25 +898,36 @@ impl LayoutPlaceholders {
         })
     }
 
+    /// The idx-0 layout slot a slide placeholder binds to: its effective idx
+    /// (an omitted idx is 0) is 0 and the slot has its type.
+    fn zero_idx_slot_for(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<&ZeroIdxSlot> {
+        if ph_idx.unwrap_or(0) != 0 {
+            return None;
+        }
+        self.zero_idx_slot
+            .as_ref()
+            .filter(|slot| slot.ph_type == ph_type)
+    }
+
     /// Look up all picture-affecting shape properties from the matching layout
     /// placeholder slot. Matching is by effective idx (MS-OI29500
     /// §19.3.1.36(b)); an omitted idx is 0, so a slide placeholder without
     /// one takes the layout slot whose idx is 0 or omitted. MS-OI29500 also
     /// requires that slot to have the slide placeholder's type; a deck that
-    /// breaks that rule keeps the first-slot-of-type fallback.
+    /// breaks that rule keeps the first-slot-of-type fallback. `ph_idx` is the
+    /// authored idx: the unbound sentinel `UNBOUND_PLACEHOLDER_IDX` matches no
+    /// slot, so an unbound placeholder inherits no layout effects or 3-D.
     pub(crate) fn lookup_picture_properties(
         &self,
         ph_type: &str,
         ph_idx: Option<u32>,
     ) -> Option<PictureShapeProperties> {
-        if ph_idx.unwrap_or(0) == 0 {
-            if let Some((_, slot)) = self
-                .zero_idx_picture_properties
-                .as_ref()
-                .filter(|(slot_type, _)| slot_type == ph_type)
-            {
-                return (!slot.is_empty()).then(|| slot.clone());
-            }
+        if ph_idx == Some(UNBOUND_PLACEHOLDER_IDX) {
+            return None;
+        }
+        if let Some(slot) = self.zero_idx_slot_for(ph_type, ph_idx) {
+            let properties = &slot.picture_properties;
+            return (!properties.is_empty()).then(|| properties.clone());
         }
         if let Some(i) = ph_idx {
             return self.by_idx_picture_properties.get(&i).cloned().or_else(|| {
@@ -1007,7 +1030,16 @@ impl LayoutPlaceholders {
     /// The type-only fallback only applies when the slide-level shape itself
     /// has no idx, in which case "first body placeholder we found" is the
     /// best we can do.
+    ///
+    /// `ph_idx` is the authored idx. A slide placeholder whose effective idx is
+    /// 0 takes the idx-0 slot of its type even when that slot has no fill
+    /// (MS-OI29500 §19.3.1.36(b)). The unbound sentinel keeps the type
+    /// fallback.
     pub(crate) fn lookup_fill(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Fill> {
+        if let Some(slot) = self.zero_idx_slot_for(ph_type, ph_idx) {
+            return slot.fill.clone();
+        }
+        let ph_idx = ph_idx.filter(|idx| *idx != UNBOUND_PLACEHOLDER_IDX);
         if let Some(i) = ph_idx {
             return self.by_idx_fill.get(&i).cloned();
         }
@@ -2362,9 +2394,12 @@ pub(crate) fn parse_layout_placeholders(
             if first_of_type && has_tabs {
                 lph.by_type_level_tabs.insert(ph_type.clone(), tabs.clone());
             }
-            if ph_idx.unwrap_or(0) == 0 && lph.zero_idx_picture_properties.is_none() {
-                lph.zero_idx_picture_properties =
-                    Some((ph_type.clone(), layout_picture_properties.clone()));
+            if ph_idx.unwrap_or(0) == 0 && lph.zero_idx_slot.is_none() {
+                lph.zero_idx_slot = Some(ZeroIdxSlot {
+                    ph_type: ph_type.clone(),
+                    fill: layout_fill.clone(),
+                    picture_properties: layout_picture_properties.clone(),
+                });
             }
             if let Some(idx) = ph_idx {
                 let new_slot = !lph.by_idx_placeholder_type.contains_key(&idx);
@@ -4269,6 +4304,67 @@ mod placeholder_geometry_tests {
         );
         assert!(shape.glow.is_none());
         assert!(shape.scene3d.is_none());
+    }
+
+    /// A slide placeholder without an idx binds to the idx-0 slot of its type
+    /// for its fill too; an earlier `idx="2"` body slot with noFill must not
+    /// mask the idx-0 slot's fill.
+    #[test]
+    fn placeholder_without_idx_takes_the_fill_of_the_idx_zero_slot() {
+        let placeholders = parse_layout_geometry(
+            r#"<p:sp>
+              <p:nvSpPr><p:cNvPr id="2" name="Body 2"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:noFill/></p:spPr>
+            </p:sp>
+            <p:sp>
+              <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill></p:spPr>
+            </p:sp>"#,
+        );
+        let shape = parse_slide_shape(
+            r#"<p:nvSpPr><p:cNvPr id="4" name="Slide body"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+              <p:spPr/>"#,
+            &placeholders,
+        );
+        assert!(matches!(shape.fill, Some(Fill::Solid { ref color }) if color == "12BFD8"));
+    }
+
+    /// The unbound sentinel idx names no layout slot: it must not borrow the
+    /// idx-0 slot's effects or camera.
+    #[test]
+    fn unbound_placeholder_inherits_no_layout_effects_or_3d() {
+        let placeholders = parse_layout_geometry(
+            r#"<p:sp>
+              <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+              <p:spPr>
+                <a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:effectLst><a:glow rad="127000"><a:srgbClr val="00FF00"/></a:glow></a:effectLst>
+                <a:scene3d><a:camera prst="perspectiveLeft"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>
+              </p:spPr>
+            </p:sp>"#,
+        );
+        let shape = parse_slide_shape(
+            r#"<p:nvSpPr><p:cNvPr id="4" name="Unbound"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body" idx="4294967295"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+                <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>"#,
+            &placeholders,
+        );
+        assert!(shape.glow.is_none());
+        assert!(shape.scene3d.is_none());
+        // An omitted idx is 0 and does bind to that slot.
+        let bound = parse_slide_shape(
+            r#"<p:nvSpPr><p:cNvPr id="5" name="Bound"/><p:cNvSpPr/>
+                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>"#,
+            &placeholders,
+        );
+        assert!(bound.glow.is_some());
     }
 
     #[test]

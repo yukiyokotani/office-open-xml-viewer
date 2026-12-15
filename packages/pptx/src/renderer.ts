@@ -2925,10 +2925,11 @@ function paintTiledBackground(
   return true;
 }
 
-interface PreparedShapeFill {
-  image: SvgImageSource;
-  intrinsicSize?: Readonly<{ width: number; height: number }>;
-}
+type PreparedShapeFill =
+  | { image: SvgImageSource; intrinsicSize?: Readonly<{ width: number; height: number }> }
+  // The optional TIFF codec is absent: paint the unavailable-image marker
+  // inside the geometry, as the picture path does (paintUnavailablePicture).
+  | { unavailable: 'tiff' };
 
 /** Key of one prepared (decoded + pixel-transformed) shape blip. The decode
  * applies the CT_Blip effects (§20.1.8.13) in document order, so the key must
@@ -2981,6 +2982,16 @@ export function paintPreparedShapeImageFill(
   if (!prepared || !(bounds.w > 0) || !(bounds.h > 0)) return false;
   if (!shapeImageFillModeIsPaintable(fill)) return false;
   const { x, y, w, h } = bounds;
+  if ('unavailable' in prepared) {
+    ctx.save();
+    try {
+      ctx.clip(evenOdd ? 'evenodd' : 'nonzero');
+      paintOptionalImagePlaceholder(ctx, prepared.unavailable, { x, y, width: w, height: h });
+    } finally {
+      ctx.restore();
+    }
+    return true;
+  }
   ctx.save();
   try {
     ctx.clip(evenOdd ? 'evenodd' : 'nonzero');
@@ -10048,7 +10059,7 @@ async function renderSlideLeased(
           shapeFillImages.set(key, image ? { image, intrinsicSize } : null);
         } catch (error) {
           if (isOptionalImageCodecUnavailableError(error, 'tiff')) {
-            shapeFillImages.set(key, null);
+            shapeFillImages.set(key, { unavailable: 'tiff' });
             return;
           }
           if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) throw error;

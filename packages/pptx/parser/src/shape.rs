@@ -13,6 +13,7 @@ use crate::fill::{
 };
 use crate::master::{
     DefaultTextLevels, InheritedShapeGeometry, LayoutPlaceholders, TableTextLevels,
+    UNBOUND_PLACEHOLDER_IDX,
 };
 use crate::text::{
     complete_level_faces, complete_level_sizes, empty_level_bullets, parse_text_body,
@@ -829,14 +830,16 @@ pub(crate) fn parse_shape(
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "ph");
     let explicit_ph_type = ph_node.as_ref().and_then(|n| attr(n, "type"));
-    let ph_idx: Option<u32> = ph_node
+    // The authored idx, the unbound sentinel included: the slot lookups that
+    // bind by effective idx (fill, effects) must tell it from an omitted idx.
+    let ph_slot_idx: Option<u32> = ph_node
         .as_ref()
         .and_then(|n| attr(n, "idx"))
-        .and_then(|v| v.parse().ok())
-        // PowerPoint uses the unsigned maximum as an unbound-placeholder
-        // sentinel. It is not a real layout slot; treating it as an authored
-        // idx suppresses the normal type/bodyStyle fallback.
-        .filter(|idx| *idx != u32::MAX);
+        .and_then(|v| v.parse().ok());
+    // PowerPoint uses the unsigned maximum as an unbound-placeholder
+    // sentinel. It is not a real layout slot; treating it as an authored
+    // idx suppresses the normal type/bodyStyle fallback.
+    let ph_idx: Option<u32> = ph_slot_idx.filter(|idx| *idx != UNBOUND_PLACEHOLDER_IDX);
     let ph_type = explicit_ph_type
         .clone()
         .or_else(|| ph_idx.and_then(|idx| lph.by_idx_placeholder_type.get(&idx).cloned()))
@@ -1006,7 +1009,7 @@ pub(crate) fn parse_shape(
             sp_pr.and_then(|p| parse_fill(p, theme))
         };
         let inherited = if own.is_none() && style_fill.is_none() && ph_node.is_some() {
-            lph.lookup_fill(&ph_type, ph_idx)
+            lph.lookup_fill(&ph_type, ph_slot_idx)
         } else {
             None
         };
@@ -1022,7 +1025,7 @@ pub(crate) fn parse_shape(
         {
             // An omitted picture fill mode merges from the style link, then the
             // layout placeholder, then the base default tile.
-            let layout_fill = ph_node.and_then(|_| lph.lookup_fill(&ph_type, ph_idx));
+            let layout_fill = ph_node.and_then(|_| lph.lookup_fill(&ph_type, ph_slot_idx));
             let style_source = if own_is_effective {
                 style_fill.as_ref()
             } else {
@@ -1267,7 +1270,7 @@ pub(crate) fn parse_shape(
         sp_pr,
         style_node,
         ph_node
-            .and_then(|_| lph.lookup_picture_properties(&ph_type, ph_idx))
+            .and_then(|_| lph.lookup_picture_properties(&ph_type, ph_slot_idx))
             .unwrap_or_default(),
         theme_source,
     );
