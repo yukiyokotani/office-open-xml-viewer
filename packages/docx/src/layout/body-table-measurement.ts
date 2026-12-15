@@ -1892,6 +1892,34 @@ function wordTableRowPolicies(
   };
 }
 
+/** The row rules of an ordinary in-flow body table fragment, which a group
+ * of adjacent tables (§17.4.37) takes as one table: the Word row policies
+ * above, the band-end clip of over-band authored tracks and the page band
+ * bound of its repeated header rows. */
+function inFlowTableRowRules(
+  state: BodyTableMeasurementContext['state'],
+  request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt'>,
+): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt'
+  | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  return {
+    // A row whose authored exact or atLeast track exceeds a fresh band is
+    // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
+    clipsOverBandTrack: true,
+    // So does a table nested in its rows, on a page no story narrows at its
+    // start (TableFragmentContext.clipsNestedOverBandTrack).
+    clipsNestedOverBandTrack: true,
+    ...wordTableRowPolicies(state.layoutSettings.compat, request),
+    // No page of the section offers a body band taller than its margins
+    // give along the block axis (a header or footer only narrows it); in a
+    // vertical section, along either page axis.
+    pageBandBoundPt: Math.max(
+      request.freshPageBlockExtentPt,
+      state.pageH - state.marginTop - state.marginBottom,
+      state.verticalPhys === undefined ? 0 : state.pageWidth - state.marginLeft - state.marginRight,
+    ),
+  };
+}
+
 /** WORD_REPEATED_HEADER_ROW_FIELD_COPY for every body table path (in flow,
  * adjacent group, floating, owner host, upright), by DocxCompatProfile. A
  * table in a note is laid out without it (footnote-table-fragmentation.ts). */
@@ -1917,21 +1945,7 @@ function takeInFlowTableFragment(
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
     ...emptyBodyBand(request),
-    // A row whose authored exact or atLeast track exceeds a fresh band is
-    // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
-    clipsOverBandTrack: true,
-    // So does a table nested in its rows, on a page no story narrows at its
-    // start (TableFragmentContext.clipsNestedOverBandTrack).
-    clipsNestedOverBandTrack: true,
-    ...wordTableRowPolicies(state.layoutSettings.compat, request),
-    // No page of the section offers a body band taller than its margins
-    // give along the block axis (a header or footer only narrows it); in a
-    // vertical section, along either page axis.
-    pageBandBoundPt: Math.max(
-      request.freshPageBlockExtentPt,
-      state.pageH - state.marginTop - state.marginBottom,
-      state.verticalPhys === undefined ? 0 : state.pageWidth - state.marginLeft - state.marginRight,
-    ),
+    ...inFlowTableRowRules(state, request),
     placement: {
       container: {
         id: request.location.flowDomainId,
@@ -2280,11 +2294,9 @@ function measureAdjacentGroupAt(
     services,
     compatibility: 'word',
     ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-    // §17.4.37: the group is one table and takes the measured row rules of
-    // one (takeInFlowTableFragment). Its other rows keep their authored
-    // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
-    clipsSplitCantSplitRowTrack: true,
-    ...wordTableRowPolicies(context.state.layoutSettings.compat, request),
+    // §17.4.37: the group is one table and takes the row rules of one,
+    // over-band authored tracks included (#2610).
+    ...inFlowTableRowRules(context.state, request),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,
@@ -2322,6 +2334,8 @@ function measureAdjacentGroupAt(
     // only where the group ends with it.
     ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
       ? { endsPhysicalPage: true as const } : {}),
+    // Clipped for an authored track as one table is (inFlowFragmentCharge).
+    ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),

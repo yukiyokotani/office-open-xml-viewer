@@ -62,7 +62,7 @@ const sideBySide = (left: string, right: string, trPr = '') => `<w:tbl><w:tblPr>
  * had before the mode rules. */
 function layout(
   body: string, compatibilityMode?: 15, narrowed = false,
-  { plain = false, evenHeader }: { plain?: boolean; evenHeader?: string } = {},
+  { plain = false, evenHeader, footnotes }: { plain?: boolean; evenHeader?: string; footnotes?: string } = {},
 ) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
@@ -70,12 +70,14 @@ function layout(
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${compatibilityMode || evenHeader ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${evenHeader ? `<Relationship Id="even" Type="${rel}/header" Target="header2.xml"/>` : ''}
+      ${footnotes ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
       ${narrowed ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/><Relationship Id="footer" Type="${rel}/footer" Target="footer1.xml"/>` : ''}
     </Relationships>`],
     ...(narrowed ? [
       ['word/header1.xml', `<w:hdr xmlns:w="${w}">${lines('HD', 5)}</w:hdr>`] as [string, string],
       ['word/footer1.xml', `<w:ftr xmlns:w="${w}">${lines('FT', 5)}</w:ftr>`] as [string, string],
     ] : []),
+    ...(footnotes ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${footnotes}</w:footnotes>`] as [string, string]] : []),
     ...(evenHeader ? [['word/header2.xml', `<w:hdr xmlns:w="${w}">${evenHeader}</w:hdr>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       ${narrowed ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>' : ''}
@@ -423,7 +425,7 @@ describe('rows without a selectable unit', () => {
     // `inCantSplit`: the rows of a table nested in a cantSplit row. Unless
     // `pastBandEverywhere`, only cantSplit rows, and unit-less rows nested
     // in one, get the height past the band; with it, every unit-less row
-    // may (#2609), and the grouped encoding below is not compared.
+    // may (#2609).
     const rowsOf = (depth: number, inCantSplit: boolean): string[] => {
       let open = false;
       return Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
@@ -456,18 +458,13 @@ describe('rows without a selectable unit', () => {
     for (let index = 0; index < 200; index += 1) {
       const rows = rowsOf(0, false);
       // The same rows as one table, and as two adjacent tables of one style
-      // (§17.4.37), which show the same texts on the same pages: every
-      // track past the band here is a cantSplit row's or nested in one (see
-      // rowsOf), so the row rules select it in both encodings. Outside the
-      // equivalence: a row without cantSplit whose authored track exceeds
-      // the band, which one table clips at the band end and a group keeps
-      // whole, as before the rules.
+      // (§17.4.37), which show the same texts on the same pages (#2610).
       const cut = 1 + Math.floor(random() * rows.length);
       for (const mode of [undefined, 15 as const]) {
         const pages = layout(`${table(rows.join(''), true)}${para('AFTER')}`, mode);
         expect(pages.length, `case ${index}`).toBeLessThanOrEqual(20);
         expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
-        if (!pastBandEverywhere && cut < rows.length) {
+        if (cut < rows.length) {
           const grouped = layout(`${table(rows.slice(0, cut).join(''), true)}${table(rows.slice(cut).join(''), true)}${para('AFTER')}`, mode);
           expect(textsOf(grouped), `case ${index} grouped`).toEqual(textsOf(pages));
         }
@@ -552,6 +549,51 @@ describe('adjacent same-style tables', () => {
     const two = layout(`${para('BEFORE')}${table(first, true)}${table(second, true)}${para('AFTER')}`, mode);
     expect(shown(two)).toEqual(shown(one));
   });
+
+  it.each([['exact', undefined, 0], ['exact', 15, 240], ['atLeast', undefined, 0], ['atLeast', 15, 0]] as const)('a group places the %s track of a row without cantSplit as one table does (mode %s; #2610)', (rule, mode, offsetPt) => {
+    // A 100pt row, then a 250pt row whose one line is bottom-aligned in its
+    // track, as one table and as adjacent tables of one style (§17.4.37).
+    // An exact row is one unit (word-over-band-exact-row): painted whole in
+    // mode 15, the line where its track puts it (the last 10pt of the 250pt,
+    // past the band end); clipped at the band end before mode 15 and laid
+    // out from its top. An atLeast row whose track exceeds every band is
+    // clipped at the band end and laid out from its top in both modes
+    // (TableFragmentContext.clipsOverBandTrack).
+    const tall = row(para('B'), `<w:trHeight w:val="5000" w:hRule="${rule}"/>`)
+      .replace('</w:tcPr>', '<w:vAlign w:val="bottom"/></w:tcPr>');
+    const offsetsOf = (pages: Pages) => {
+      // The offsets of the blocks that hold the line: the cell's own.
+      const offsets: number[] = [];
+      JSON.stringify(pages[1]!.layers.body, (_key, value) => {
+        if (value && typeof value === 'object' && typeof value.offsetPt === 'number'
+          && JSON.stringify(value.layout ?? null).includes('"text":"B"')) offsets.push(value.offsetPt);
+        return value;
+      });
+      return offsets;
+    };
+    const one = layout(`${table(row(lines('A', 10)) + tall, true)}${para('AFTER')}`, mode);
+    const two = layout(`${table(row(lines('A', 10)), true)}${table(tall, true)}${para('AFTER')}`, mode);
+    expect(offsetsOf(one)).toEqual([offsetPt]);
+    expect(offsetsOf(two)).toEqual([offsetPt]);
+    expect(textsOf(two)).toEqual(textsOf(one));
+  });
+
+  it.each([['exact', undefined], ['exact', 15], ['atLeast', undefined], ['atLeast', 15]] as const)('a group clips a footnoted %s track at the band its note leaves, as one table does (mode %s; #2610)', (rule, mode) => {
+    // The 250pt row of the test above starts page 2 and refers to a note of
+    // two lines: retried at the band the note leaves, the row is clipped
+    // there in both encodings (inFlowFragmentCharge clipsAuthoredTrack).
+    const tall = row(`${para('B')}<w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>`, `<w:trHeight w:val="5000" w:hRule="${rule}"/>`);
+    const notes = { footnotes: `<w:footnote w:id="1">${para('N1')}${para('N2')}</w:footnote>` };
+    /** Each page's texts and the clip heights of its tables. */
+    const clipsOf = (pages: Pages) => pages.map((page, index) => ({
+      texts: textsOf(pages)[index],
+      clips: page.layers.body.flatMap((node) => node.kind === 'table' && node.clipBounds ? [node.clipBounds.heightPt] : []),
+    }));
+    const one = layout(`${table(row(lines('A', 10)) + tall + row(para('Z')), true)}${para('AFTER')}`, mode, false, notes);
+    const two = layout(`${table(row(lines('A', 10)), true)}${table(tall, true)}${table(row(para('Z')), true)}${para('AFTER')}`, mode, false, notes);
+    expect(clipsOf(one)[1]!.clips[0]).toBeLessThan(BAND_PT);
+    expect(clipsOf(two)).toEqual(clipsOf(one));
+  });
 });
 
 // WORD_NESTED_TABLE_HEADER_ROWS_ONCE: a table nested in a table cell repeats
@@ -616,27 +658,6 @@ describe('header rows of nested tables', () => {
     const nested = table(row(para('NH'), HEADER) + rows('N', 30));
     const pages = layout(`${table(row(`${nested}<w:p/>`) + row(para('R2')))}${para('AFTER')}`, 15, false, { plain: true });
     expect(textsOf(pages)).toEqual([`NH,${range('N', 1, 9)}`, `NH,${range('N', 10, 18)}`, `NH,${range('N', 19, 27)}`, 'NH,N28,N29,N30,R2,AFTER']);
-  });
-
-  it.each([['exact', undefined, 0], ['exact', 15, 240], ['atLeast', undefined, 240], ['atLeast', 15, 240]] as const)('a group keeps the %s track of a row without cantSplit (mode %s)', (rule, mode, offsetPt) => {
-    // Adjacent tables of one style (§17.4.37): a 100pt row, then a 250pt
-    // row whose one line is bottom-aligned in its track. An atLeast row is
-    // not one the row rules decide, so the line stays where its track puts
-    // it, past the band end (the last 10pt of the 250pt below the 20pt
-    // margin). An exact row is one unit (word-over-band-exact-row): painted
-    // whole in mode 15, the line where its track puts it; clipped at the
-    // band end before mode 15 and laid out from its top, as one table's is.
-    const tall = row(para('B'), `<w:trHeight w:val="5000" w:hRule="${rule}"/>`)
-      .replace('</w:tcPr>', '<w:vAlign w:val="bottom"/></w:tcPr>');
-    const pages = layout(`${table(row(lines('A', 10)), true)}${table(tall, true)}${para('AFTER')}`, mode);
-    // The offsets of the blocks that hold the line: the cell's own.
-    const offsets: number[] = [];
-    JSON.stringify(pages[1]!.layers.body, (_key, value) => {
-      if (value && typeof value === 'object' && typeof value.offsetPt === 'number'
-        && JSON.stringify(value.layout ?? null).includes('"text":"B"')) offsets.push(value.offsetPt);
-      return value;
-    });
-    expect(offsets).toEqual([offsetPt]);
   });
 
   it('selects a cantSplit row nested below header rows in work linear in the depth', () => {

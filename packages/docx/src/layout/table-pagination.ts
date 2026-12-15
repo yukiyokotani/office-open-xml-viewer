@@ -357,7 +357,8 @@ export interface TableFragmentContext {
    * whole past the band (SelectedRow.wholePastBand), which materializeFragment
    * passes to tableFragmentPastBandPt as `cant-split-whole-row`. */
   readonly keepsOverBandFragment?: 'floating-table' | 'note' | 'empty-body-band' | 'story-narrowed-whole-row';
-  /** An ordinary in-flow body table fragment: a row whose authored track
+  /** An ordinary in-flow body table fragment, of one table or of a group of
+   * adjacent tables (§17.4.37): a row whose authored track
    * exceeds a band that no fresh page enlarges is clipped at its end
    * ({@link partialRow}). Set by body-table-measurement.ts, and by
    * takeTableFragment for the fragment that keeps the page-end clip at a
@@ -371,13 +372,6 @@ export interface TableFragmentContext {
    * as well (clipsOverBandTrack), or the nested row would charge more than
    * any page band and the body row could never be admitted (#2501). */
   readonly clipsNestedOverBandTrack?: true;
-  /** A group of adjacent tables (§17.4.37, body-table-measurement.ts), which
-   * sets neither clipsOverBandTrack nor clipsNestedOverBandTrack: a cantSplit
-   * row fragmented under `overBandCantSplitRow: 'continue'`, in the group or
-   * in a table nested in it, is selected with both, as in one table, since
-   * such a row had no selection of its own before the rule. Every other row
-   * of a group keeps its authored track as before. */
-  readonly clipsSplitCantSplitRowTrack?: true;
   /** An ordinary in-flow body table fragment: a height no page of its
    * section offers as body band (the margin band, which a header or footer
    * only narrows). Repeated header rows taller than it are left out
@@ -4320,13 +4314,8 @@ function takeTableFragmentPass(
     // candidate itself for a completed first fragment proven to be its source
     // row, the kept selection for any other.
     const nestedTakes: NestedTakes = new Map();
-    // TableFragmentContext.clipsSplitCantSplitRowTrack.
-    const rowContext = context.clipsSplitCantSplitRowTrack === true && row.cantSplit
-      && context.overBandCantSplitRow === 'continue' && (splitCantSplitRowIndex === rowIndex || !canTakeWhole)
-      ? Object.freeze({ ...subtreeContext, clipsOverBandTrack: true as const, clipsNestedOverBandTrack: true as const })
-      : subtreeContext;
     const selectionOf = (candidate: TableRowLayoutInput) => partialRow(
-      source, candidate, rowCursor, availablePt, freshSourceHeightPt, canGainPageSpace, rowContext,
+      source, candidate, rowCursor, availablePt, freshSourceHeightPt, canGainPageSpace, subtreeContext,
       nestedTakes, prefixGeometry,
       canTakeWhole && row.heightRule !== 'auto' && row.heightPt !== null
         && row.heightPt > availablePt + EPSILON_PT,
