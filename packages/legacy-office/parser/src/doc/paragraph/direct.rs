@@ -69,6 +69,8 @@ impl Properties {
             keep_next: self.flag("keepNext", false),
             keep_lines: self.flag("keepLines", false),
             mark_vanish: false,
+            mark_spec_vanish: false,
+            measured_text: false,
             widow_control: self.flag("widowControl", true),
             overflow_punct: self.flag("overflowPunct", true),
             adjust_right_ind: self.flag("adjustRightInd", true),
