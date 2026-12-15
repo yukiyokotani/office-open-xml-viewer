@@ -854,6 +854,23 @@ pub(super) fn parse_classic_impl(
         }
         let primary_id = ax_id_of(&primary)?;
         let secondary_id = ax_id_of(&secondary)?;
+        // The category axis stands on the left-standing value axis (the
+        // painters lay it along the primary scale): it must cross that axis,
+        // not the max-crossing one.
+        let category_crosses = child(*category_axis, "crossAx")
+            .and_then(|node| attr(&node, "val"))
+            .and_then(|value| parse_chart_axis_id_value(&value));
+        if category_crosses.as_ref() != Some(&primary_id) {
+            return None;
+        }
+        // A deleted value axis is not drawn by Office; the shared-category
+        // route would still draw its rule.
+        if [primary, secondary]
+            .iter()
+            .any(|axis| bool_child(*axis, "delete").unwrap_or(false))
+        {
+            return None;
+        }
         // Eligibility is read from the same chart groups the plot model
         // keeps (direct children of the first plotArea). A group anywhere
         // else (an extension, a second plot area) or of another kind, populated
@@ -941,9 +958,11 @@ pub(super) fn parse_classic_impl(
         //   blank point and no smoothed line under an authored bound, read
         //   after the parse;
         // - no error bars on the line and no data labels it would need (that
-        //   route paints neither for a line on the shared category axis); a
-        //   plot-area-wide showVal/showPercent on the column group reaches
-        //   the line too;
+        //   route paints neither for a line on the shared category axis),
+        //   including c15 cell-range label text and any label the parse
+        //   kept on a line series; a plot-area-wide showVal/showPercent on
+        //   the column group reaches the line too;
+        // - every line value finite;
         // - no hidden source cell, whatever plotVisOnly says (the painters
         //   skip hidden points either way, and hiding the line would leave
         //   its axis' display-unit label without the axis), read after the
@@ -979,9 +998,11 @@ pub(super) fn parse_classic_impl(
         ];
         if line_group.descendants().any(|node| {
             node.is_element()
-                && (node.tag_name().name() == "errBars"
-                    || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
-                        && (shows_labels(node, &LABEL_FLAGS) || child(node, "tx").is_some())))
+                && (matches!(
+                    node.tag_name().name(),
+                    "errBars" | "datalabelsRange" | "showDataLabelsRange"
+                ) || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
+                    && (shows_labels(node, &LABEL_FLAGS) || child(node, "tx").is_some())))
         }) || child(*bar_group, "dLbls")
             .is_some_and(|labels| shows_labels(labels, &["showVal", "showPercent"]))
         {
@@ -3033,10 +3054,24 @@ pub(super) fn parse_classic_impl(
         let line_start = plot_groups.get(1).map_or(0, |group| group.series_start);
         let line_series = series.get(line_start..).unwrap_or_default();
         !line_series.iter().any(|item| {
-            (item.smooth == Some(true) && (min.is_some() || max.is_some()))
+            // Any label the parse kept on a line series (an override, custom
+            // or cell-range text, or a shown series label) would not be
+            // painted on this route.
+            item.data_label_overrides.is_some()
+                || item.series_data_labels.as_ref().is_some_and(|labels| {
+                    labels.show_val
+                        || labels.show_cat_name
+                        || labels.show_ser_name
+                        || labels.show_percent
+                        || labels.show_bubble_size
+                        || labels.show_legend_key
+                })
+                || (item.smooth == Some(true) && (min.is_some() || max.is_some()))
                 || item.values.iter().any(|value| {
                     value.is_none_or(|value| {
-                        min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max)
+                        !value.is_finite()
+                            || min.is_some_and(|min| value < min)
+                            || max.is_some_and(|max| value > max)
                     })
                 })
         })

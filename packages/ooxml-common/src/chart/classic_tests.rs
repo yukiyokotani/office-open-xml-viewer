@@ -4046,6 +4046,96 @@ mod tests {
     }
 
     #[test]
+    fn crossing_at_max_declines_unpainted_labels_crossings_values_and_deleted_axes() {
+        // Review round 10 of #2616: each variant below declines from XML or
+        // parsed data alone.
+        const LINE_SER: &str = r#"<c:ser><c:idx val="1"/><c:val><c:numRef><c:f>L</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>5</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#;
+        const CAT_CROSS: &str = r#"<c:crossAx val="100"/></c:catAx>"#;
+        const PRIMARY: &str = r#"<c:valAx><c:axId val="100"/><c:axPos val="l"/>"#;
+        const SECONDARY: &str = r#"<c:valAx><c:axId val="200"/><c:axPos val="l"/>"#;
+        let base = format!(
+            r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>B</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>50</c:v></c:pt><c:pt idx="1"><c:v>40</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="10"/><c:axId val="100"/></c:barChart><c:lineChart><c:grouping val="standard"/>{LINE_SER}<c:axId val="10"/><c:axId val="200"/></c:lineChart><c:catAx><c:axId val="10"/><c:axPos val="b"/>{CAT_CROSS}{PRIMARY}<c:crossAx val="10"/></c:valAx>{SECONDARY}<c:crossAx val="10"/><c:crosses val="max"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#
+        );
+        let parse = |xml: &str| {
+            let doc = chart_space_of(xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            model
+                .plot_groups
+                .expect("plot groups")
+                .iter()
+                .map(|group| group.value_axis.clone())
+                .collect::<Vec<_>>()
+        };
+        let resolved = vec!["primary".to_string(), "secondary".to_string()];
+        let unresolved = vec!["unresolved".to_string(); 2];
+        assert_eq!(parse(&base), resolved);
+        let with_line_extra = |extra: &str| {
+            base.replace(
+                LINE_SER,
+                &LINE_SER.replace("</c:val></c:ser>", &format!("</c:val>{extra}</c:ser>")),
+            )
+        };
+        // Line labels with text from a c15 cell range (shown only through
+        // the extension flag), or the range alone.
+        let range = r#"<c:extLst><c:ext uri="{02D57815-91ED-43cb-92C2-25804820EDAC}"><c15:datalabelsRange><c15:f>R</c15:f><c15:dlblRangeCache><c:ptCount val="2"/><c:pt idx="0"><c:v>x</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst>"#;
+        let shown_by_range = r#"<c:dLbls><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/><c:extLst><c:ext uri="{CE6537A1-D6FC-4f65-9D91-7224C49458BB}"><c15:showDataLabelsRange val="1"/></c:ext></c:extLst></c:dLbls>"#;
+        assert_eq!(
+            parse(&with_line_extra(&format!("{shown_by_range}{range}"))),
+            unresolved
+        );
+        assert_eq!(parse(&with_line_extra(range)), unresolved);
+        // A rich-text label on one point, with every show flag off.
+        let rich = r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Peak</a:t></a:r></a:p></c:rich></c:tx><c:showVal val="0"/></c:dLbl><c:showVal val="0"/></c:dLbls>"#;
+        assert_eq!(parse(&with_line_extra(rich)), unresolved);
+        // The category axis crossing the max-crossing axis (here at 32).
+        assert_eq!(
+            parse(&base.replace(
+                CAT_CROSS,
+                r#"<c:crossAx val="200"/><c:crossesAt val="32"/></c:catAx>"#
+            )),
+            unresolved
+        );
+        // A non-finite line value.
+        for value in ["NaN", "inf", "-inf"] {
+            assert_eq!(
+                parse(&base.replace("<c:v>6</c:v>", &format!("<c:v>{value}</c:v>"))),
+                unresolved,
+                "{value}"
+            );
+        }
+        // Either value axis deleted (explicitly, or by a bare element).
+        for (axis, delete) in [
+            (PRIMARY, r#"<c:delete val="1"/>"#),
+            (SECONDARY, r#"<c:delete val="1"/>"#),
+            (SECONDARY, "<c:delete/>"),
+        ] {
+            assert_eq!(
+                parse(&base.replace(
+                    axis,
+                    &axis.replace("<c:axPos", &format!("{delete}<c:axPos"))
+                )),
+                unresolved,
+                "{delete}"
+            );
+        }
+        // An explicitly kept axis still resolves.
+        assert_eq!(
+            parse(&base.replace(
+                SECONDARY,
+                &SECONDARY.replace("<c:axPos", r#"<c:delete val="0"/><c:axPos"#)
+            )),
+            resolved
+        );
+    }
+
+    #[test]
     fn crossing_at_max_counts_parsed_points_without_resolving_ranges_again() {
         // Review rounds 7 and 8 of #2616: the rule makes no worksheet lookup.
         // Point counts come from what the parse collected, so each range is
