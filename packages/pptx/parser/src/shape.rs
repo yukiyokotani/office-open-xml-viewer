@@ -5160,6 +5160,56 @@ mod picture_property_resolution_tests {
         assert!(out.into_string().contains("Caption"));
     }
 
+    /// The text frame inputs of the caption (geometry, adjustments, custom
+    /// paths and text rectangle) are those of an ordinary `p:sp` with the same
+    /// geometry, for a custGeom whose `a:rect` (§20.1.9.22) is the lower-right
+    /// quarter and for a preset with its own text rectangle (§20.1.9.21).
+    #[test]
+    fn picture_filled_shape_text_frame_inputs_match_an_ordinary_shape() {
+        let cust = r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="hc" t="vc" r="r" b="b"/><a:pathLst><a:path w="3000" h="2000"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="3000" y="0"/></a:lnTo><a:lnTo><a:pt x="3000" y="2000"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
+        let arrow = r#"<a:prstGeom prst="rightArrow"><a:avLst><a:gd name="adj1" fmla="val 30000"/><a:gd name="adj2" fmla="val 70000"/></a:avLst></a:prstGeom>"#;
+        let blip = r#"<a:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
+        for geometry in [cust, arrow] {
+            let xml = format!(
+                r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="1000" y="2000"/><a:ext cx="3000" cy="2000"/></a:xfrm>{geometry}{blip}</p:spPr>
+              <p:txBody><a:bodyPr/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody></p:sp>"#
+            );
+            let picture = run_tree_child(
+                &xml,
+                &LayoutPlaceholders::default(),
+                &PptxTheme::default(),
+                &mut image_zip(),
+            );
+            let text = picture.text_shape.expect("plain 2-D text is admitted");
+            let ordinary_xml = xml.replace(blip, "<a:noFill/>");
+            let doc = roxmltree::Document::parse(&ordinary_xml).unwrap();
+            let ordinary = parse_shape(
+                doc.root_element(),
+                &LayoutPlaceholders::default(),
+                &PptxTheme::default(),
+                &HashMap::new(),
+                "ppt/slides/slide1.xml",
+                None,
+                &mut image_zip(),
+            )
+            .unwrap();
+            let frame = |shape: &ShapeElement| {
+                serde_json::json!({
+                    "geometry": shape.geometry,
+                    "adj": shape.adj,
+                    "adj2": shape.adj2,
+                    "custGeom": shape.cust_geom,
+                    "textRect": shape.text_rect,
+                    "box": [shape.x, shape.y, shape.width, shape.height],
+                    "textBody": shape.text_body,
+                })
+            };
+            assert_eq!(frame(&text), frame(&ordinary));
+        }
+    }
+
     /// A title placeholder painted by a picture fill keeps its text as the
     /// slide heading, and the body skips it as for any title.
     #[test]
