@@ -453,7 +453,7 @@ impl ParaFmt {
     /// only from the document default keep their own rules (#2344, #2459).
     ///
     /// `keep_authored` skips that judgement: the paragraph is numbered from
-    /// any source (a numbering level's framePr does not reach this cascade),
+    /// any source (no control measured a cancelling form under numbering),
     /// or it is not a main-body paragraph outside tables, the only context
     /// Word controls measured (the parser decides).
     pub fn resolved_frame_pr(&self, keep_authored: bool) -> Option<crate::types::FramePr> {
@@ -474,6 +474,17 @@ impl ParaFmt {
                 .frame_pr
                 .as_deref()
                 .is_some_and(FramePrFacts::matches_measured_cancellation)
+    }
+}
+
+impl ParaFmt {
+    /// A cascade layer for [`apply_para`] that carries only `frame` (a
+    /// numbering level's pPr framePr, §17.9.6).
+    pub(crate) fn frame_only(frame: &FramePrFacts) -> ParaFmt {
+        ParaFmt {
+            frame_pr: Some(Box::new(frame.clone())),
+            ..ParaFmt::default()
+        }
     }
 }
 
@@ -3902,6 +3913,27 @@ mod tests {
         assert!(!unlocked.anchor_lock);
         let unlocked_wire = serde_json::to_value(&unlocked).expect("framePr serializes");
         assert!(unlocked_wire.get("__anchorLock").is_none());
+    }
+
+    #[test]
+    fn frame_layer_carries_only_the_frame() {
+        // A numbering level's pPr becomes a frame-only cascade layer: its
+        // indents stay with the level's own indent axes.
+        let level =
+            para_fmt_from(r#"<w:framePr w:hAnchor="page" w:x="720"/><w:ind w:left="720"/>"#);
+        let layer = ParaFmt::frame_only(level.frame_pr.as_deref().expect("level frame"));
+        assert!(layer.indent_left.is_none());
+        let mut paragraph = ParaFmt::default();
+        apply_para(&mut paragraph, &layer);
+        apply_para(
+            &mut paragraph,
+            &para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#),
+        );
+        let frame = paragraph.frame_pr.expect("framed").resolve();
+        assert_eq!(
+            (frame.h_anchor.as_str(), frame.x, frame.wrap.as_str()),
+            ("page", Some(36.0), "auto")
+        );
     }
 
     #[test]

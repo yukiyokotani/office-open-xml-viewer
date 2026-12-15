@@ -35,8 +35,9 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
-    parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt, RawTblBorders, RunFmt, StyleMap,
+    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
+    merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
+    RawTblBorders, RunFmt, StyleMap,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -9047,6 +9048,38 @@ fn paragraph_source_excludes_top_line_punct(node: roxmltree::Node) -> bool {
     false
 }
 
+/// The frame cascade of a paragraph whose numbering level carries a framePr:
+/// the level sits below the paragraph style for style-origin numbering and
+/// above it for directly selected numbering; direct pPr is applied last. Kept
+/// out of line so its `ParaFmt` temporaries stay off the paragraph parser's
+/// stack frame.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn level_frame_cascade(
+    style_map: &StyleMap,
+    style_id: Option<&str>,
+    paragraph_style: &ParaFmt,
+    table_style_id: Option<&str>,
+    cond: Option<&CondFmt>,
+    level_frame: &crate::styles::FramePrFacts,
+    direct_numbering: bool,
+    direct_para: &ParaFmt,
+) -> Option<Box<crate::styles::FramePrFacts>> {
+    let level = ParaFmt::frame_only(level_frame);
+    let mut cascade = if direct_numbering {
+        let (mut styled, _) = style_map.resolve_para_cond(style_id, table_style_id, cond);
+        apply_para(&mut styled, &level);
+        styled
+    } else {
+        let mut lower = style_map.resolve_para_below_style(table_style_id, cond);
+        apply_para(&mut lower, &level);
+        apply_para(&mut lower, paragraph_style);
+        lower
+    };
+    apply_direct_para(&mut cascade, direct_para);
+    cascade.frame_pr
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_paragraph_cond_at_depth_with_diagnostics(
     node: roxmltree::Node,
@@ -9166,9 +9199,27 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
 
+    // A level's framePr joins the frame cascade at the same layer as its
+    // indents and tabs (§17.7.2: style-origin numbering below the paragraph
+    // style, directly selected numbering above it, direct pPr last). Windows
+    // Word 16.0 frames every paragraph of a level whose pPr has
+    // `<w:framePr w:hAnchor="page" w:x="720"/>`, with or without its own
+    // framePr (#2626 control C8). Only paragraphs of such a level re-resolve.
+    if let Some(level_frame) = level.and_then(|l| l.frame_pr.as_deref()) {
+        base_para.frame_pr = level_frame_cascade(
+            style_map,
+            explicit_style_id.as_deref(),
+            &paragraph_style,
+            table_style_id,
+            cond,
+            level_frame,
+            direct_numbering,
+            &direct_para,
+        );
+    }
     // Frame cancellation skips every numbered paragraph (a non-zero numId
-    // from any layer, or a resolved marker): a numbering level's framePr
-    // does not reach this cascade, so such a frame is kept as on main.
+    // from any layer, or a resolved marker): no Word control measured a
+    // cancelling form under numbering, so such a frame is kept.
     let numbered_paragraph = frame_cancellation
         && !style_map.doc_default_frame()
         && base_para.frame_cancels()
