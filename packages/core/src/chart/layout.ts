@@ -64,7 +64,13 @@ export function legendRowsFitting(height: number, rowHeight: number, padding: nu
  * the pure reserve calculation shared by every chart family. */
 export interface ChartLegendMetrics {
   itemWidths: readonly number[];
+  /** Text pitch of a top/bottom row: the tallest text block plus the row
+   *  extra. Rows under a capped band or in a manual box are counted with it. */
   rowHeight: number;
+  /** Tallest legend key (a filled key is a fixed 7 pt). A top/bottom row is
+   *  pitched at least this tall where the band has room, so keys of stacked
+   *  rows never overlap; absent = no taller key. */
+  keyHeight?: number;
   itemGap: number;
   horizontalPadding: number;
   verticalPadding: number;
@@ -277,7 +283,11 @@ export function chartLegendReserve(
     availableWidth,
     metrics.itemGap,
   ).length;
-  const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
+  // A key taller than the text pitch sets the row pitch. The 30% cap still
+  // counts rows by the text pitch, so no row shown before is lost; paint then
+  // spaces those rows as far as the band allows (`drawLegend`).
+  const desiredHeight = rowCount * Math.max(metrics.rowHeight, metrics.keyHeight ?? 0)
+    + metrics.verticalPadding;
   const reserveH = Math.min(h * 0.3, desiredHeight);
   return {
     side,

@@ -201,12 +201,11 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     expect(rec.rects.every(rect => rect.y + rect.h <= h + 1e-9)).toBe(true);
   });
 
-  it('admits the roundoff row even where tall filled keys then overlap', () => {
-    // 1.03 pt at 2.5 px/pt: 2.575 px text, 6.575 px rows, two rows reserved
-    // in 17.15 px. The text layout floored this to one row; the second row
-    // is the roundoff case this change restores. Its 17.5 px filled key
-    // overlaps the first: tall filled keys under small text are a separate
-    // spacing question (follow-up), not part of the row count.
+  it('admits the roundoff row under tall filled keys', () => {
+    // 1.03 pt at 2.5 px/pt: 2.575 px text, 6.575 px rows. The text layout
+    // floored two reserved rows to one; the second row is the roundoff case
+    // this change restores. The 17.5 px filled keys now pitch the rows
+    // (#2632), which the 'filled legend keys' cases below check.
     const rec = textRecorder({ Alpha: 65, Bravo: 65 });
     renderChart(
       rec.ctx,
@@ -408,5 +407,58 @@ describe('side legend text fit at fractional px/pt', () => {
       PT_TO_PX,
     );
     expect(rec.texts).toContain(label);
+  });
+});
+
+describe('filled legend keys under small legend text (#2632)', () => {
+  const drawnOf = (names: string[], texts: string[]): string[] =>
+    names.filter(name => texts.includes(name));
+  const KEY = FILLED_LEGEND_KEY_PT * PT_TO_PX;
+  const keysOf = (rects: Array<{ x: number; y: number; w: number; h: number }>) =>
+    rects.filter(rect => Math.abs(rect.w - KEY) < 1e-6);
+  const overlaps = (keys: Array<{ x: number; y: number; w: number; h: number }>): boolean =>
+    keys.some((a, i) => keys.some((b, j) => j > i
+      && a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6
+      && a.y < b.y + b.h - 1e-6 && b.y < a.y + a.h - 1e-6));
+
+  for (const hpt of [100, 200, 300]) {
+    it(`${hpt / 100} pt bottom legend: stacked keys do not overlap and stay in the band`, () => {
+      // Equal labels, one per row, so every key sits at the same x.
+      const names = ['Alpha', 'Bravo', 'Charlie'];
+      const rec = textRecorder({ Alpha: 100, Bravo: 100, Charlie: 100 });
+      const rect = { x: 0, y: 0, w: 150, h: 300 };
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names), rect, PT_TO_PX);
+      expect(drawnOf(names, rec.texts)).toEqual(names);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(3);
+      expect(overlaps(keys)).toBe(false);
+      for (const key of keys) expect(key.y + key.h).toBeLessThanOrEqual(rect.h + 1e-9);
+      // The automatic band grows to hold the keys at full 7 pt size.
+      for (const key of keys) expect(key.h).toBeCloseTo(KEY, 6);
+    });
+
+    it(`${hpt / 100} pt right legend: stacked keys do not overlap`, () => {
+      const names = ['Alpha', 'Bravo', 'Charlie'];
+      const rec = textRecorder();
+      renderChart(rec.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: hpt }, names),
+        { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+      expect(drawnOf(names, rec.texts)).toEqual(names);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(3);
+      expect(overlaps(keys)).toBe(false);
+    });
+  }
+
+  it('3 pt: a band short of key-pitched rows keeps every row and shrinks the keys', () => {
+    // Same two rows as '3 pt: both rows of a 20 px band', but with equal
+    // labels so both keys share one x: they must not overlap either.
+    const rec = textRecorder({ Alpha: 120, Bravo: 120 });
+    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo']),
+      { x: 0, y: 0, w: 150, h: 68 }, PT_TO_PX);
+    expect(drawnOf(['Alpha', 'Bravo'], rec.texts)).toEqual(['Alpha', 'Bravo']);
+    const keys = keysOf(rec.rects);
+    expect(keys).toHaveLength(2);
+    expect(overlaps(keys)).toBe(false);
+    for (const key of keys) expect(key.y + key.h).toBeLessThanOrEqual(68 + 1e-9);
   });
 });

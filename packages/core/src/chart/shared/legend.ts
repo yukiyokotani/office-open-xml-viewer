@@ -920,6 +920,18 @@ export function legendSwatchHeight(entry: LegendEntry, fontSize: number, ptToPx:
   return entry.swatchStyle === 'fill' ? FILLED_LEGEND_KEY_PT * ptToPx : fontSize;
 }
 
+/** Tallest key of the legend. Only a fixed 7 pt filled key can exceed the text
+ *  pitch (legend text under about 4 pt at 4/3 px/pt); line and marker keys are
+ *  as tall as their text. */
+function legendKeyHeight(
+  entries: readonly LegendEntry[],
+  fontSizes: readonly number[],
+  ptToPx: number,
+): number {
+  return Math.max(0, ...entries.map((entry, index) =>
+    legendSwatchHeight(entry, fontSizes[index], ptToPx)));
+}
+
 
 /** Resolve side-legend text into the same bounded lines that paint consumes.
  * Office wraps a long series name at word boundaries in a left/right legend
@@ -1002,6 +1014,7 @@ export function measuredLegendReserve(
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
     rowHeight: legendRowHeight(entries, fontSizes),
+    keyHeight: legendKeyHeight(entries, fontSizes, ptToPx),
     itemGap: LEGEND_ITEM_GAP,
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
@@ -1087,6 +1100,15 @@ export function drawLegend(
       0,
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
     );
+    // Rows are counted by the text pitch, as always. A key taller than that
+    // pitch (a 7 pt filled key under text smaller than about 4 pt) spreads
+    // the same rows as far as the band allows, up to the key height, and is
+    // drawn no taller than the resulting pitch, so stacked keys never overlap
+    // or leave the band.
+    const keyH = legendKeyHeight(entries, fontSizes, ptToPx);
+    const pitch = keyH > rowH && visibleRows.length > 0
+      ? Math.min(keyH, (lh - LEGEND_VERTICAL_PADDING) / visibleRows.length)
+      : rowH;
     const top = ly + LEGEND_VERTICAL_PADDING / 2;
     for (let rowIndex = 0; rowIndex < visibleRows.length; rowIndex++) {
       const row = visibleRows[rowIndex];
@@ -1094,7 +1116,7 @@ export function drawLegend(
       const total = widths.reduce((sum, width) => sum + width, 0)
         + LEGEND_ITEM_GAP * Math.max(0, row.length - 1);
       let rx = lx + Math.max(0, (lw - total) / 2);
-      const ry = top + rowIndex * rowH + rowH / 2;
+      const ry = top + rowIndex * pitch + pitch / 2;
       for (let item = 0; item < row.length; item++) {
         const index = row[item];
         const sw = swatches[index];
@@ -1108,7 +1130,7 @@ export function drawLegend(
           effectiveWidth - sw - gap + LEGEND_MEASUREMENT_EPSILON_PX,
         );
         setLegendFont(ctx, entryStyles[index], ptToPx);
-        const swatchH = legendSwatchHeight(entries[index], fontSizes[index], ptToPx);
+        const swatchH = Math.min(pitch, legendSwatchHeight(entries[index], fontSizes[index], ptToPx));
         drawLegendSwatch(
           ctx, entries[index].swatchStyle, entries[index].color,
           rx, ry - swatchH / 2, sw, swatchH,
@@ -1157,16 +1179,27 @@ export function drawLegend(
       ? sideLegendLabelLines(ctx, entry.label, maxTextPx)
       : authoredTextLines(entry.label).map(line => elideToWidth(ctx, line, maxTextPx));
   });
-  const entryHeights = labelLines.map((lines, index) =>
+  const textHeights = labelLines.map((lines, index) =>
     lines.length * fontSizes[index] + LEGEND_ROW_EXTRA_PX
   );
   let visibleCount = 0;
   let visibleHeight = 0;
   while (visibleCount < entries.length
-    && visibleHeight + entryHeights[visibleCount] <= lh) {
-    visibleHeight += entryHeights[visibleCount];
+    && visibleHeight + textHeights[visibleCount] <= lh) {
+    visibleHeight += textHeights[visibleCount];
     visibleCount++;
   }
+  // Entries are counted by their text height, as always. A filled key taller
+  // than its entry (text under about 4 pt) makes that entry as tall as the key
+  // when the column has room for every visible entry so pitched; otherwise
+  // the key is drawn no taller than its entry. Either way stacked keys never
+  // overlap.
+  const keyHeights = entries.map((entry, index) =>
+    legendSwatchHeight(entry, fontSizes[index], ptToPx));
+  const pitchedHeights = textHeights.map((height, index) => Math.max(height, keyHeights[index]));
+  const pitchedHeight = pitchedHeights.slice(0, visibleCount).reduce((sum, height) => sum + height, 0);
+  const entryHeights = pitchedHeight <= lh ? pitchedHeights : textHeights;
+  if (pitchedHeight <= lh) visibleHeight = pitchedHeight;
   let ry = visibleCount === entries.length
     ? ly + (lh - visibleHeight) / 2
     : ly;
@@ -1177,7 +1210,7 @@ export function drawLegend(
       ry += entryH;
       continue;
     }
-    const swatchH = legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
+    const swatchH = Math.min(entryH, keyHeights[i]);
     drawLegendSwatch(
       ctx, entries[i].swatchStyle, entries[i].color,
       lx, ry + (entryH - swatchH) / 2, sw, swatchH,
@@ -1192,10 +1225,13 @@ export function drawLegend(
     );
     setLegendFont(ctx, entryStyles[i], ptToPx);
     ctx.fillStyle = entryStyles[i].color; ctx.textAlign = 'left';
+    // A key-pitched entry centres its text block on the key; otherwise the
+    // offset is exactly 0.
+    const textTop = ry + (entryH - textHeights[i]) / 2;
     labelLines[i].forEach((line, lineIndex) =>
       // Preserve the established single-line baseline byte-for-byte. Extra
       // wrapped lines continue at one authored font-size interval.
-      ctx.fillText(line, lx + sw + gap, ry + fontSizes[i] * (lineIndex + 0.5))
+      ctx.fillText(line, lx + sw + gap, textTop + fontSizes[i] * (lineIndex + 0.5))
     );
     ry += entryH;
   }
