@@ -778,6 +778,65 @@ pub(super) fn parse_classic_impl(
         if is_scatter_axes || val_ax_nodes.len() != 2 {
             return None;
         }
+        // One lexical scan of the whole part, before any other check: every
+        // `val` attribute must be unpadded, and the ones this rule (or the
+        // parse it relies on) reads as CT_Boolean or as a number must be in
+        // that type's plain lexical form. Lenient readers elsewhere treat a
+        // padded or malformed value as absent or false, which this rule
+        // would then misjudge; Office does not write such values.
+        const BOOLEAN_VALS: [&str; 12] = [
+            "delete",
+            "smooth",
+            "showLegendKey",
+            "showVal",
+            "showCatName",
+            "showSerName",
+            "showPercent",
+            "showBubbleSize",
+            "showLeaderLines",
+            "showDataLabelsRange",
+            "plotVisOnly",
+            "varyColors",
+        ];
+        const NUMBER_VALS: [&str; 7] = [
+            "axId",
+            "crossAx",
+            "min",
+            "max",
+            "crossesAt",
+            "logBase",
+            "idx",
+        ];
+        let malformed_val = root.descendants().any(|node| {
+            let Some(value) = node.attribute("val") else {
+                return false;
+            };
+            let name = node.tag_name().name();
+            value != value.trim()
+                || (BOOLEAN_VALS.contains(&name) && !matches!(value, "0" | "1" | "true" | "false"))
+                || (NUMBER_VALS.contains(&name)
+                    && !value.parse::<f64>().is_ok_and(|number| number.is_finite()))
+        });
+        if malformed_val {
+            return None;
+        }
+        // Axis IDs unique across every axis element in the part.
+        let mut axis_ids = Vec::new();
+        for axis in root.descendants().filter(|node| {
+            node.is_element()
+                && matches!(
+                    node.tag_name().name(),
+                    "catAx" | "valAx" | "dateAx" | "serAx"
+                )
+        }) {
+            axis_ids.push(ax_id_of(&axis)?);
+        }
+        let axis_count = axis_ids.len();
+        axis_ids.sort();
+        axis_ids.dedup();
+        if axis_ids.len() != axis_count {
+            return None;
+        }
         let (first, second) = (val_ax_nodes[0], val_ax_nodes[1]);
         if ax_pos(&first).as_deref() != Some("l") || ax_pos(&second).as_deref() != Some("l") {
             return None;
@@ -839,25 +898,6 @@ pub(super) fn parse_classic_impl(
         if !primary_at_left
             || !crosses_forward_category_axis(&primary)
             || !crosses_forward_category_axis(&secondary)
-            || ![primary, secondary, *category_axis].iter().all(|axis| {
-                // Unique among every axis element in the part, a series
-                // axis included.
-                let id = ax_id_of(axis);
-                id.is_some()
-                    && root
-                        .descendants()
-                        .filter(|other| {
-                            other.is_element()
-                                && matches!(
-                                    other.tag_name().name(),
-                                    "catAx" | "valAx" | "dateAx" | "serAx"
-                                )
-                                && ax_id_of(other) == id
-                        })
-                        .take(2)
-                        .count()
-                        == 1
-            })
         {
             return None;
         }
@@ -881,7 +921,11 @@ pub(super) fn parse_classic_impl(
                 .and_then(|node| attr(&node, "val"))
                 .is_some_and(|value| value != "nextTo")
         };
+        // Label and tick-mark skips on the shared category axis are not
+        // honoured by the shared-category route.
         if labels_off_axis(*category_axis)
+            || child(*category_axis, "tickLblSkip").is_some()
+            || child(*category_axis, "tickMarkSkip").is_some()
             || [primary, secondary]
                 .iter()
                 .any(|axis| bool_child(*axis, "delete").unwrap_or(false) || labels_off_axis(*axis))

@@ -4217,6 +4217,74 @@ mod tests {
             )),
             unresolved
         );
+        // Round 13: a padded or malformed val anywhere in the part declines
+        // before any other check (a padded max would parse as absent, a
+        // padded flag as false), as do category label or tick-mark skips and
+        // a duplicate axis ID anywhere in the part.
+        let bounded = base.replace(
+            SECONDARY,
+            &SECONDARY.replace(
+                "<c:axPos",
+                r#"<c:scaling><c:max val="10"/></c:scaling><c:axPos"#,
+            ),
+        );
+        assert_eq!(parse(&bounded), resolved);
+        assert_eq!(
+            parse(&bounded.replace(r#"<c:max val="10"/>"#, r#"<c:max val=" 10 "/>"#)),
+            unresolved
+        );
+        assert_eq!(
+            parse(&with_line_extra(
+                r#"<c:dLbls><c:showVal val=" 1 "/></c:dLbls>"#
+            )),
+            unresolved
+        );
+        assert_eq!(
+            parse(&with_line_extra(
+                r#"<c:dLbls><c:showVal val="0"/><c:showLeaderLines val=" true "/></c:dLbls>"#
+            )),
+            unresolved
+        );
+        assert_eq!(
+            parse(&base.replace(
+                SECONDARY,
+                &SECONDARY.replace("<c:axPos", r#"<c:delete val=" 1 "/><c:axPos"#)
+            )),
+            unresolved
+        );
+        // Unparsable in the expected type, unpadded.
+        assert_eq!(
+            parse(&with_line_extra(
+                r#"<c:dLbls><c:showVal val="yes"/></c:dLbls>"#
+            )),
+            unresolved
+        );
+        assert_eq!(
+            parse(&bounded.replace(r#"<c:max val="10"/>"#, r#"<c:max val="ten"/>"#)),
+            unresolved
+        );
+        for skip in [
+            r#"<c:tickLblSkip val="2"/>"#,
+            r#"<c:tickMarkSkip val="2"/>"#,
+        ] {
+            assert_eq!(
+                parse(&base.replace(
+                    CAT_CROSS,
+                    &CAT_CROSS.replace("</c:catAx>", &format!("{skip}</c:catAx>"))
+                )),
+                unresolved,
+                "{skip}"
+            );
+        }
+        // Two axes sharing an ID outside the plot area's own axes (here in
+        // an extension the parse does not read as axes).
+        assert_eq!(
+            parse(&base.replace(
+                "</c:plotArea>",
+                r#"<c:extLst><c:ext uri="{00000000-0000-0000-0000-000000000000}"><c:serAx><c:axId val="300"/></c:serAx><c:serAx><c:axId val="300"/></c:serAx></c:ext></c:extLst></c:plotArea>"#
+            )),
+            unresolved
+        );
         // An explicitly kept axis still resolves.
         assert_eq!(
             parse(&base.replace(
