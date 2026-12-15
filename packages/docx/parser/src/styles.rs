@@ -433,6 +433,18 @@ pub struct ParaFmt {
     neutral_frame_bare: bool,
 }
 
+impl ParaFmt {
+    /// Only this level's `framePr`, as a cascade layer for [`apply_para`]
+    /// (a numbering level's pPr, §17.9.6); `None` without one.
+    pub(crate) fn frame_layer(&self) -> Option<ParaFmt> {
+        let frame = self.frame_pr.clone()?;
+        Some(ParaFmt {
+            frame_pr: Some(frame),
+            ..ParaFmt::default()
+        })
+    }
+}
+
 /// The authored attributes of one `<w:framePr>` level, every one optional so
 /// that the style hierarchy can layer them attribute by attribute.
 ///
@@ -3714,6 +3726,30 @@ mod tests {
         assert!(!unlocked.anchor_lock);
         let unlocked_wire = serde_json::to_value(&unlocked).expect("framePr serializes");
         assert!(unlocked_wire.get("__anchorLock").is_none());
+    }
+
+    #[test]
+    fn frame_layer_carries_only_the_frame() {
+        // A numbering level's pPr becomes a frame-only cascade layer: its
+        // indents stay with the level's own indent axes.
+        let level =
+            para_fmt_from(r#"<w:framePr w:hAnchor="page" w:x="720"/><w:ind w:left="720"/>"#);
+        let layer = level.frame_layer().expect("level frame layer");
+        assert!(layer.indent_left.is_none());
+        let mut paragraph = ParaFmt::default();
+        apply_para(&mut paragraph, &layer);
+        apply_para(
+            &mut paragraph,
+            &para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#),
+        );
+        let frame = paragraph.frame_pr.expect("framed").resolve();
+        assert_eq!(
+            (frame.h_anchor.as_str(), frame.x, frame.wrap.as_str()),
+            ("page", Some(36.0), "auto")
+        );
+        assert!(para_fmt_from(r#"<w:ind w:left="720"/>"#)
+            .frame_layer()
+            .is_none());
     }
 
     #[test]
