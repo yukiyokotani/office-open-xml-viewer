@@ -766,13 +766,12 @@ pub(super) fn parse_classic_impl(
     // category axis at autoZero or min with no crossesAt (left; on a reversed
     // category axis min is the right edge, and crossesAt can stand it
     // anywhere). The rest of the rule: exactly two value axes, unique axis
-    // IDs, every chart group (populated or empty) a direct plotArea child that
-    // is a vertical column, line or area group binding exactly one category
-    // axis and one of the two value axes (in either axId order), and series
-    // on both value axes. Anything else (an empty group on one axis,
-    // horizontal bars, scatter/bubble/3-D/stock/radar groups, a group outside
-    // the plot area's own children) keeps the positional selection and the
-    // same-side ambiguity below unchanged.
+    // IDs, and exactly two chart groups, both direct plotArea children with
+    // series and sharing one category axis: a vertical column group on the
+    // left-standing axis and a line group on the max-crossing axis (the
+    // form of #2616 and of the Excel export, drawn by the bar-combo painter).
+    // Anything else keeps the positional selection and the same-side
+    // ambiguity below unchanged.
     let value_axes_split_by_crossing = (|| {
         if is_scatter_axes || val_ax_nodes.len() != 2 {
             return None;
@@ -854,55 +853,67 @@ pub(super) fn parse_classic_impl(
         if groups.len() > MAX_CHART_PLOT_GROUPS {
             return None;
         }
+        // Exactly the shape the bar-combo painter draws with a secondary value
+        // axis and no secondary category axis: two populated groups sharing
+        // one category axis, a vertical column group on the left-standing axis
+        // and a line group on the max-crossing axis (in either XML order). Area
+        // groups (filled against the primary scale), two column or two line
+        // groups, separate category axes and more groups all decline.
+        let (bar_group, line_group) = match groups.as_slice() {
+            [first, second]
+                if first.tag_name().name() == "barChart"
+                    && second.tag_name().name() == "lineChart" =>
+            {
+                (first, second)
+            }
+            [first, second]
+                if first.tag_name().name() == "lineChart"
+                    && second.tag_name().name() == "barChart" =>
+            {
+                (second, first)
+            }
+            _ => return None,
+        };
+        if child(*bar_group, "barDir")
+            .and_then(|node| attr(&node, "val"))
+            .as_deref()
+            == Some("bar")
+        {
+            return None;
+        }
         let category_ids: Vec<String> = real_cat_ax_nodes.iter().filter_map(ax_id_of).collect();
-        let (mut primary_used, mut secondary_used) = (false, false);
-        for group in groups {
-            if group.parent() != Some(plot_area) {
+        // A group's (category, value) pair, classified by axis kind as the
+        // plot-group axis claims below do, so either axId order binds it.
+        let group_pair = |group: &roxmltree::Node| -> Option<(String, String)> {
+            if group.parent() != Some(plot_area)
+                || !group
+                    .children()
+                    .any(|node| node.is_element() && node.tag_name().name() == "ser")
+            {
                 return None;
             }
-            let vertical = match group.tag_name().name() {
-                "barChart" => {
-                    child(group, "barDir")
-                        .and_then(|node| attr(&node, "val"))
-                        .as_deref()
-                        != Some("bar")
-                }
-                "lineChart" | "areaChart" => true,
-                _ => false,
-            };
-            if !vertical {
-                return None;
-            }
-            // Exactly one category axis and one of the two value axes.
             let ids = group
                 .children()
                 .filter(|node| node.is_element() && node.tag_name().name() == "axId")
                 .take(MAX_CHART_GROUP_AXIS_IDS + 1)
                 .map(|node| attr(&node, "val").and_then(|value| parse_chart_axis_id_value(&value)))
                 .collect::<Option<Vec<_>>>()?;
-            // Resolved by axis kind, as the plot-group axis claims below do,
-            // so either axId order binds the same pair.
             let [first_id, second_id] = ids.as_slice() else {
                 return None;
             };
-            let is_value = |id: &String| id == &primary_id || id == &secondary_id;
-            let value = match (
-                category_ids.contains(first_id) && is_value(second_id),
-                category_ids.contains(second_id) && is_value(first_id),
+            match (
+                category_ids.contains(first_id),
+                category_ids.contains(second_id),
             ) {
-                (true, false) => second_id,
-                (false, true) => first_id,
-                _ => return None,
-            };
-            if group
-                .children()
-                .any(|node| node.is_element() && node.tag_name().name() == "ser")
-            {
-                primary_used |= value == &primary_id;
-                secondary_used |= value == &secondary_id;
+                (true, false) => Some((first_id.clone(), second_id.clone())),
+                (false, true) => Some((second_id.clone(), first_id.clone())),
+                _ => None,
             }
-        }
-        (primary_used && secondary_used).then_some((primary, secondary))
+        };
+        let (bar_category, bar_value) = group_pair(bar_group)?;
+        let (line_category, line_value) = group_pair(line_group)?;
+        (bar_category == line_category && bar_value == primary_id && line_value == secondary_id)
+            .then_some((primary, secondary))
     })();
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
@@ -1007,15 +1018,9 @@ pub(super) fn parse_classic_impl(
             return None;
         }
         let primary_value_id = val_ax.as_ref().and_then(ax_id_of)?;
-        let secondary_value_id = value_axes_split_by_crossing
-            .map(|(_, secondary)| secondary)
-            .or_else(|| {
-                val_ax_nodes
-                    .iter()
-                    .find(|node| ax_pos(node).as_deref() == Some("r"))
-                    .copied()
-            })
-            .as_ref()
+        let secondary_value_id = val_ax_nodes
+            .iter()
+            .find(|node| ax_pos(node).as_deref() == Some("r"))
             .and_then(ax_id_of)?;
         if primary_value_id == secondary_value_id {
             return None;

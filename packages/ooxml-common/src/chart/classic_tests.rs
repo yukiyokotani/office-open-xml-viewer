@@ -3095,19 +3095,21 @@ mod tests {
             assert!(!secondary_cat);
         }
 
-        // A four-axis form whose deleted secondary category axis sits beside
-        // the primary one pairs through the crossing-resolved value axis too.
+        // A four-axis form (the line on its own deleted category axis) is
+        // outside the rule's one-shared-category-axis shape and keeps main's
+        // same-side ambiguity.
         let hidden_cat = r#"<c:catAx><c:axId val="20"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="200"/></c:catAx>"#;
         let four = format!(
             "{cat_b}{primary}{}{hidden_cat}",
             secondary.replace(r#"crossAx val="10""#, r#"crossAx val="20""#),
         );
         assert_eq!(
-            parse(&four, r#"<c:axId val="20"/><c:axId val="200"/>"#).0,
-            vec![
-                ("primary".to_string(), "primary".to_string()),
-                ("secondary".to_string(), "secondary".to_string()),
-            ],
+            parse(&four, r#"<c:axId val="20"/><c:axId val="200"/>"#)
+                .0
+                .iter()
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>(),
+            vec!["unresolved", "unresolved"],
         );
 
         // Without exactly one axis at max, against a reversed category axis,
@@ -3291,6 +3293,112 @@ mod tests {
         assert_eq!(
             with_scatter,
             (Some(100.0), true, vec!["unresolved".to_string(); 3]),
+        );
+        // Review round 4: only a column group and a line group sharing one
+        // category axis are resolved. Every other combination keeps main's
+        // positional result (first left value axis, no secondary value axis,
+        // unresolved value axes, which the dispatcher leaves unsupported).
+        let declined = |body: String, groups: usize| {
+            assert_eq!(
+                parse_body(&body),
+                (Some(100.0), false, vec!["unresolved".to_string(); groups]),
+                "{body}"
+            );
+        };
+        let group = |tag: &str, extra: &str, cat: &str, val: &str, series: &str| {
+            format!(
+                r#"<c:{tag}>{extra}{series}<c:axId val="{cat}"/><c:axId val="{val}"/></c:{tag}>"#
+            )
+        };
+        let col = r#"<c:barDir val="col"/><c:grouping val="clustered"/>"#;
+        let stacked_area = r#"<c:grouping val="stacked"/>"#;
+        let cat_20 = r#"<c:catAx><c:axId val="20"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="200"/></c:catAx>"#;
+        // Stacked area groups on both axes (area fills use the primary scale).
+        declined(
+            format!(
+                "{}{}{AXES}",
+                group("areaChart", stacked_area, "10", "100", &ser("50")),
+                group("areaChart", stacked_area, "10", "200", &ser("5")),
+            ),
+            2,
+        );
+        // Columns with an area group on the secondary axis.
+        declined(
+            format!(
+                "{}{}{AXES}",
+                bar("col", &ser("50")),
+                group("areaChart", stacked_area, "10", "200", &ser("5")),
+            ),
+            2,
+        );
+        // Two column groups, on one category axis or on separate ones (the
+        // secondary columns would be laid out with the primary count).
+        declined(
+            format!(
+                "{}{}{AXES}",
+                bar("col", &ser("50")),
+                group("barChart", col, "10", "200", &ser("5")),
+            ),
+            2,
+        );
+        declined(
+            format!(
+                "{}{}{AXES}{cat_20}",
+                bar("col", &ser("50")),
+                group("barChart", col, "20", "200", &ser("5")),
+            ),
+            2,
+        );
+        // Two line groups.
+        declined(
+            format!(
+                "{}{}{AXES}",
+                group("lineChart", "", "10", "100", &ser("50")),
+                line(&ser("5")),
+            ),
+            2,
+        );
+        // A column and a line group on separate category axes.
+        declined(
+            format!(
+                "{}{}{AXES}{cat_20}",
+                bar("col", &ser("50")),
+                group("lineChart", "", "20", "200", &ser("5")),
+            ),
+            2,
+        );
+        // More than two groups, even an empty third one.
+        declined(
+            format!(
+                "{}{}{}{AXES}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                group("lineChart", "", "10", "200", ""),
+            ),
+            3,
+        );
+        // The column group on the max-crossing axis and the line on the
+        // other: the line would need the left (primary) slot.
+        declined(
+            format!(
+                "{}{}{AXES}",
+                group("barChart", col, "10", "200", &ser("50")),
+                group("lineChart", "", "10", "100", &ser("5")),
+            ),
+            2,
+        );
+        // The admitted shape in either XML order of the two groups.
+        assert_eq!(
+            parse_body(&format!(
+                "{}{}{AXES}",
+                line(&ser("5")),
+                bar("col", &ser("50"))
+            )),
+            (
+                Some(1000.0),
+                true,
+                vec!["secondary".to_string(), "primary".to_string()]
+            ),
         );
         // A line group naming a third axis ID, or more than two IDs, declines.
         assert_eq!(
