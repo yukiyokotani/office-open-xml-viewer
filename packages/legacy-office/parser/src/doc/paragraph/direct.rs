@@ -51,6 +51,10 @@ impl Properties {
             }),
             numbering: None,
             no_hanging_indent_tab: false,
+            // DOC paragraphs leave ECMA-376 topLinePunct off, as before it
+            // was read for DOCX.
+            top_line_punct: false,
+            top_line_punct_source_excluded: false,
             justified_compression: false,
             line_extra_above: false,
             indents_from_floats: false,
@@ -69,6 +73,8 @@ impl Properties {
             keep_next: self.flag("keepNext", false),
             keep_lines: self.flag("keepLines", false),
             mark_vanish: false,
+            mark_spec_vanish: false,
+            measured_text: false,
             widow_control: self.flag("widowControl", true),
             overflow_punct: self.flag("overflowPunct", true),
             adjust_right_ind: self.flag("adjustRightInd", true),

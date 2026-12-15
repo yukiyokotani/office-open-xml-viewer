@@ -42,6 +42,28 @@ describe('metafile text demand covers what the players measure and paint', () =>
     expect(demanded.has(0xf04a)).toBe(true);
   });
 
+  it('WMF DEFAULT_CHARSET text: published symbol faces and printable ASCII (#2622)', () => {
+    const wmf = wmfFixture([
+      r.setWindowExt(1000, 1000),
+      r.createFont('Symbol', { charset: 1 }), // 0: published symbol encoding
+      r.createFont('Arial', { charset: 1 }), // 1: no symbol encoding: printable ASCII only
+      r.selectObject(0), r.extTextOut(bytes(0x3d, 0x2b, 0x61)),
+      r.selectObject(1), r.textOut(bytes(0x41, 0xe9)), r.textOut(bytes(0x5a)),
+    ]);
+    expect(missing(wmf)).toEqual([]);
+    const demanded = scalarsOf(wmf) as Set<number>;
+    for (const ch of '=+α\uf03d\uf061Z') expect(demanded.has(ch.codePointAt(0)!), ch).toBe(true);
+    for (const ch of 'é\uf0e9') expect(demanded.has(ch.codePointAt(0)!), ch).toBe(false);
+    // A META_TEXTOUT with a negative (signed) StringLength resolves no
+    // DEFAULT_CHARSET text, in demand as in playback.
+    const negative = wmfFixture([
+      r.setWindowExt(1000, 1000), r.createFont('Arial', { charset: 1 }), r.selectObject(0),
+      r.textOut(new Uint8Array(0x8000).fill(0x5a)),
+    ]);
+    expect(missing(negative)).toEqual([]);
+    expect((scalarsOf(negative) as Set<number>).has(0x5a)).toBe(false);
+  });
+
   it('follows the selected font through the object table and saved DC levels', () => {
     const wmf = wmfFixture([
       r.setWindowExt(1000, 1000),

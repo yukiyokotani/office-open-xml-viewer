@@ -3100,4 +3100,118 @@ mod tests {
             Some("midCat")
         );
     }
+
+    #[test]
+    fn left_value_axis_crossing_at_max_reads_as_the_right_axis() {
+        // #2616: openpyxl's second-axis recipe writes both value axes at
+        // axPos="l" and the second at crosses="max". Office places that axis
+        // at the right edge, so the chart parses exactly as the same chart
+        // with axPos="r" (the shape Excel saves), in either axis order.
+        let ser = |idx: u32, values: [&str; 2]| {
+            format!(
+                r#"<c:ser><c:idx val="{idx}"/><c:val><c:numRef><c:f>S{idx}</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>{}</c:v></c:pt><c:pt idx="1"><c:v>{}</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#,
+                values[0], values[1]
+            )
+        };
+        let chart = |primary: &str, secondary: &str, secondary_first: bool, cat_extra: &str| {
+            let primary = format!(
+                r#"<c:valAx><c:axId val="100"/><c:axPos val="l"/>{primary}<c:crossAx val="10"/></c:valAx>"#
+            );
+            let secondary = format!(
+                r#"<c:valAx><c:axId val="200"/>{secondary}<c:crossAx val="10"/></c:valAx>"#
+            );
+            let axes = if secondary_first {
+                format!("{secondary}{primary}")
+            } else {
+                format!("{primary}{secondary}")
+            };
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:axId val="10"/><c:axId val="100"/></c:barChart><c:lineChart><c:grouping val="standard"/>{}<c:axId val="10"/><c:axId val="200"/></c:lineChart><c:catAx><c:axId val="10"/>{cat_extra}<c:axPos val="b"/><c:crossAx val="100"/></c:catAx>{axes}</c:plotArea></c:chart></c:chartSpace>"#,
+                ser(0, ["50", "40"]),
+                ser(1, ["5", "6"]),
+            );
+            let doc = chart_space_of(&xml);
+            parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses")
+        };
+        let value_axes = |model: &ChartModel| {
+            model
+                .plot_groups
+                .as_ref()
+                .expect("plot groups")
+                .iter()
+                .map(|group| group.value_axis.clone())
+                .collect::<Vec<_>>()
+        };
+        let max = r#"<c:crosses val="max"/>"#;
+        for secondary_first in [false, true] {
+            let openpyxl = chart(
+                "",
+                &format!(r#"<c:axPos val="l"/>{max}"#),
+                secondary_first,
+                "",
+            );
+            let excel = chart(
+                "",
+                &format!(r#"<c:axPos val="r"/>{max}"#),
+                secondary_first,
+                "",
+            );
+            assert_eq!(openpyxl, excel, "secondary first: {secondary_first}");
+            assert_eq!(value_axes(&openpyxl), ["primary", "secondary"]);
+            assert!(openpyxl.secondary_val_axis.is_some());
+        }
+        // Not re-read: both or neither at max, a crossesAt (which overrides
+        // crosses), or a reversed category axis (max is then the left edge).
+        let unresolved = ["unresolved", "unresolved"];
+        for (primary, secondary, cat_extra) in [
+            (max, &format!(r#"<c:axPos val="l"/>{max}"#), ""),
+            ("", &r#"<c:axPos val="l"/>"#.to_string(), ""),
+            (
+                "",
+                &format!(r#"<c:axPos val="l"/>{max}<c:crossesAt val="3"/>"#),
+                "",
+            ),
+            (
+                "",
+                &format!(r#"<c:axPos val="l"/>{max}"#),
+                r#"<c:scaling><c:orientation val="maxMin"/></c:scaling>"#,
+            ),
+        ] {
+            let model = chart(primary, secondary, false, cat_extra);
+            assert_eq!(
+                value_axes(&model),
+                unresolved,
+                "{primary}{secondary}{cat_extra}"
+            );
+        }
+        // openpyxl's ScatterChart with y_axis.crosses="max": two value axes,
+        // both axPos="l", and no category axis. Not re-read (the max axis
+        // crosses no catAx): the group keeps the axes it has without the
+        // crossing, and no secondary value axis appears.
+        let scatter = |y_crosses: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val="lineMarker"/><c:ser><c:idx val="0"/><c:xVal><c:numRef><c:f>X</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:f>Y</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:yVal></c:ser><c:axId val="10"/><c:axId val="20"/></c:scatterChart><c:valAx><c:axId val="10"/><c:axPos val="l"/><c:crossAx val="20"/></c:valAx><c:valAx><c:axId val="20"/><c:axPos val="l"/><c:crossAx val="10"/>{y_crosses}</c:valAx></c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("scatter parses")
+        };
+        let at_max = scatter(max);
+        assert_eq!(value_axes(&at_max), value_axes(&scatter("")));
+        assert!(!value_axes(&at_max).contains(&"secondary".to_string()));
+        assert!(at_max.secondary_val_axis.is_none());
+    }
 }

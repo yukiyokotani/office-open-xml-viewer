@@ -30,6 +30,14 @@ export function metafileSymbolCodeToUnicode(code: number, face: string): string 
   return table?.[code];
 }
 
+/** Whether `face` has a published symbol encoding here (a shared symbol
+ *  table or a playback encoding): the same repertoire
+ *  {@link metafileSymbolCodeToUnicode} reads, so a face is symbol-encoded
+ *  exactly when SYMBOL_CHARSET playback would convert its codes. */
+export function hasMetafileSymbolEncoding(face: string): boolean {
+  return symbolTable(face) !== null || PLAYBACK_ENCODINGS.has(face.trim().toLowerCase());
+}
+
 /** Only shared symbol tables contribute to font demand. MT Extra
  *  conversions paint with a generic family during playback. */
 export const METAFILE_SYMBOL_FACES: readonly string[] = SYMBOL_FONT_KEY_LIST;

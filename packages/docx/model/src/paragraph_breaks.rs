@@ -563,6 +563,42 @@ mod tests {
     }
 
     #[test]
+    fn top_line_punct_source_excluded_reaches_every_piece() {
+        let text = |text: &str| {
+            DocRun::Text(Box::new(crate::TextRun {
+                text: text.into(),
+                ..Default::default()
+            }))
+        };
+        let pieces = |source_tab: bool| {
+            let para = DocParagraph {
+                top_line_punct: true,
+                top_line_punct_source_excluded: source_tab,
+                runs: vec![
+                    text("a"),
+                    DocRun::Break {
+                        break_type: BreakType::Page,
+                        clear: None,
+                    },
+                    text("b"),
+                ],
+                ..Default::default()
+            };
+            let mut flags = Vec::new();
+            visit_para_on_page_breaks::<()>(para, false, |piece| {
+                if let ParaPiece::Para(p) = piece {
+                    flags.push(p.top_line_punct_source_excluded);
+                }
+                Ok(())
+            })
+            .unwrap();
+            flags
+        };
+        assert_eq!(pieces(true), vec![true, true]);
+        assert_eq!(pieces(false), vec![false, false]);
+    }
+
+    #[test]
     fn fragmented_runs_are_processed_without_quadratic_boundary_scans() {
         let mut para = DocParagraph::default();
         for index in 0..20_000 {

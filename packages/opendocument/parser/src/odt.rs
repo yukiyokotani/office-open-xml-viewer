@@ -1637,6 +1637,8 @@ impl<'a> Reader<'a> {
                             parity: None,
                             same_paragraph_as_previous: None,
                             page_break_before: None,
+                            break_line: None,
+                            break_line_split_mark: None,
                         }));
                     } else if let Some((bottom_before, ..)) = previous {
                         // The gap above the table: carried by the preceding
@@ -1669,6 +1671,8 @@ impl<'a> Reader<'a> {
                 parity: None,
                 same_paragraph_as_previous: None,
                 page_break_before: None,
+                break_line: None,
+                break_line_split_mark: None,
             }));
         }
         Ok(out)

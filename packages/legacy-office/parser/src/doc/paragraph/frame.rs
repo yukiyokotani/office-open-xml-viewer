@@ -40,6 +40,11 @@ pub(super) struct Frame {
     drop_cap: u16,
     /// sprmPFrameTextFlow. The DOCX frame model has no counterpart.
     text_flow: Option<u16>,
+    /// Bit `FrameProperty as u16` is set once that property's SPRM was
+    /// applied anywhere in the cascade, whatever its value. Presence, not
+    /// value, tells an authored frame from bare offsets: an explicit
+    /// sprmPWr or a zero width is still an authored frame property.
+    written: u16,
 }
 
 fn nonnegative_twips(operand: &[u8]) -> Result<u16, String> {
@@ -130,6 +135,9 @@ impl Frame {
             }
             _ => return Ok(false),
         }
+        if let Some(property) = FrameProperty::from_code(code) {
+            self.written |= 1 << property as u16;
+        }
         self.applied = true;
         Ok(true)
     }
@@ -152,6 +160,9 @@ impl Frame {
             no_allow_overlap: key.no_overlap,
             drop_cap: key.drop_cap,
             text_flow: (key.text_flow != 0).then_some(key.text_flow),
+            // A row key is compared by value; only its anchor presence is
+            // known, and an anchored frame is never anchor-less.
+            written: 0,
         }
     }
     /// The effective [MS-DOC] 2.4.3 row-identity frame operands. A paragraph
@@ -195,6 +206,47 @@ pub(in crate::doc) struct TableParagraphFrame {
 }
 
 impl Frame {
+    /// Each written sprmPDxaAbs / sprmPDyaAbs operand is a positive numeric
+    /// position, the class the Word controls measured; none of the special
+    /// alignment or inline codes (0 and negative multiples of 4).
+    fn offsets_are_numeric(&self) -> bool {
+        let written = |property: FrameProperty| self.written & (1 << property as u16) != 0;
+        (!written(FrameProperty::X) || self.dxa_abs > 0)
+            && (!written(FrameProperty::Y) || self.dya_abs > 0)
+    }
+
+    /// Only sprmPDxaAbs and/or sprmPDyaAbs were applied, each with a numeric
+    /// position: no sprmPPc, sprmPWr, size, distance, lock, overlap, drop cap
+    /// or text flow SPRM, whatever their values.
+    pub(in crate::doc) fn is_anchorless_offset_only(&self) -> bool {
+        let offsets = (1 << FrameProperty::X as u16) | (1 << FrameProperty::Y as u16);
+        self.applied && self.written & !offsets == 0 && self.offsets_are_numeric()
+    }
+
+    /// A frame without sprmPPc in the class the body controls cover:
+    /// numeric offsets, optionally sprmPDxaWidth and sprmPWr around (2).
+    /// The controls set width and wrap with X offsets only; with a Y offset
+    /// they are extrapolated.
+    fn is_measured_anchorless_shape(&self) -> bool {
+        let measured = [
+            FrameProperty::X,
+            FrameProperty::Y,
+            FrameProperty::Width,
+            FrameProperty::Wrap,
+        ]
+        .iter()
+        .fold(0u16, |mask, property| mask | (1 << *property as u16));
+        let wrap_written = self.written & (1 << FrameProperty::Wrap as u16) != 0;
+        self.written & !measured == 0
+            && (!wrap_written || self.wrap == 2)
+            && self.offsets_are_numeric()
+    }
+
+    /// A frame SPRM was applied but sprmPPc was not.
+    pub(in crate::doc) fn lacks_anchor(&self) -> bool {
+        self.applied && self.position_code.is_none()
+    }
+
     pub(in crate::doc) fn table_paragraph_facts(&self) -> Option<TableParagraphFrame> {
         self.applied.then_some(TableParagraphFrame {
             position_code: self.position_code,
@@ -213,7 +265,10 @@ impl Frame {
 /// Why a frame cannot be projected. Every variant keeps the file fail-closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::doc) enum FrameGap {
-    /// MS-DOC 2.6.2 gives sprmPPc no default anchor.
+    /// MS-DOC 2.6.2 gives sprmPPc no default, and the frame lies outside the
+    /// class whose placement without it the Word controls show (frames with
+    /// sprmPFNoAllowOverlap or sprmPFrameTextFlow keep
+    /// `UnrepresentableProperty` first).
     MissingAnchor,
     /// PositionCodeOperand value 3: "not absolutely positioned".
     UnpositionedAnchor,
@@ -232,7 +287,7 @@ impl Frame {
     /// binary format has no presence bit, so any applied frame SPRM marks the
     /// paragraph as framed. Resetting SPRMs that would restore every default
     /// are not interpreted as frame removal; they fail closed through the
-    /// anchor/inline gaps below instead of guessing Word's criterion.
+    /// inline gap below instead of guessing Word's criterion.
     pub(in crate::doc) fn direct(&self) -> Result<Option<docx_model::FramePr>, FrameGap> {
         if !self.applied {
             return Ok(None);
@@ -240,7 +295,20 @@ impl Frame {
         if self.no_allow_overlap || self.text_flow.is_some() {
             return Err(FrameGap::UnrepresentableProperty);
         }
-        let code = self.position_code.ok_or(FrameGap::MissingAnchor)?;
+        // MS-DOC 2.6.2 states no default for sprmPPc. Word places a body
+        // frame without it as pcVert 0 (margin) and pcHorz 0 (column), the
+        // values 2.6.3 gives sprmTPc by default. Separate controls show each
+        // part: a sprmPDyaAbs-only frame sits 1440 twips below the top
+        // margin at the column edge, and sprmPDxaAbs frames (alone, with
+        // sprmPWr around or with sprmPDxaWidth) match an explicit sprmPPc
+        // 0x00 or 0x20 horizontally. A Y offset combined with width or wrap
+        // is extrapolated from those controls, not measured as a
+        // combination. Only this class is projected; the story records the
+        // approximation where it keeps the frame.
+        if self.position_code.is_none() && !self.is_measured_anchorless_shape() {
+            return Err(FrameGap::MissingAnchor);
+        }
+        let code = self.position_code.unwrap_or(0);
         // MS-DOC 2.9.208: bits 4-5 pcVert, bits 6-7 pcHorz.
         let vertical = (code >> 4) & 3;
         let horizontal = (code >> 6) & 3;
@@ -316,6 +384,7 @@ impl Frame {
             h_space: f64::from(self.dxa_from_text) / 20.0,
             v_space: f64::from(self.dya_from_text) / 20.0,
             w: (self.width != 0).then(|| f64::from(self.width) / 20.0),
+            w_automatic: false,
             h,
             x,
             y,
@@ -474,11 +543,83 @@ mod tests {
     }
 
     #[test]
+    fn only_offset_writes_are_anchorless_offset_only() {
+        assert!(!Frame::default().is_anchorless_offset_only());
+        let x = (0x8418, &36i16.to_le_bytes()[..]);
+        let y = (0x8419, &1441i16.to_le_bytes()[..]);
+        assert!(frame(&[x]).is_anchorless_offset_only());
+        assert!(frame(&[y]).is_anchorless_offset_only());
+        assert!(frame(&[x, y]).is_anchorless_offset_only());
+        // Presence, not value: a default-valued wrap, width or anchor is
+        // still an authored frame property.
+        for other in [
+            (0x2423, &[0u8][..]),
+            (0x2423, &[2u8][..]),
+            (0x841a, &0u16.to_le_bytes()[..]),
+            (0x261b, &[0u8][..]),
+            (0x2430, &[0u8][..]),
+            (0x842f, &0u16.to_le_bytes()[..]),
+        ] {
+            assert!(!frame(&[x, other]).is_anchorless_offset_only(), "{other:?}");
+        }
+        // Special alignment and inline codes are not measured offsets.
+        for special in [0i16, -4, -8, -12, -16] {
+            let operand = special.to_le_bytes();
+            assert!(!frame(&[(0x8418, &operand[..])]).is_anchorless_offset_only());
+            assert!(!frame(&[(0x8419, &operand[..])]).is_anchorless_offset_only());
+        }
+    }
+
+    #[test]
     fn implicit_or_unrepresentable_frames_stay_fail_closed() {
         assert!(Frame::default().direct().unwrap().is_none());
+        // Without sprmPPc Word places the frame from the top margin and the
+        // column; the story records the approximation.
+        crate::rejection::take_best_effort();
+        let value = frame(&[(0x8419, &1441i16.to_le_bytes())])
+            .direct()
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            frame(&[(0x8419, &2i16.to_le_bytes())]).direct().err(),
-            Some(FrameGap::MissingAnchor)
+            (value.h_anchor.as_str(), value.v_anchor.as_str()),
+            ("text", "margin")
+        );
+        assert_eq!(
+            (value.x_align.as_deref(), value.y),
+            (Some("left"), Some(72.0))
+        );
+        assert!(crate::rejection::take_best_effort().is_empty());
+        let x = (0x8418, &2881i16.to_le_bytes()[..]);
+        let y = (0x8419, &1441i16.to_le_bytes()[..]);
+        for measured in [
+            vec![y],
+            vec![y, (0x2423, &[2u8][..])],
+            vec![y, (0x841a, &2880u16.to_le_bytes()[..])],
+            vec![x, y],
+        ] {
+            assert!(frame(&measured).direct().unwrap().is_some(), "{measured:?}");
+        }
+        // Unmeasured shapes without sprmPPc stay refused: other wraps,
+        // special alignment codes, and size, distance or lock operands.
+        for unmeasured in [
+            vec![y, (0x2423, &[0u8][..])],
+            vec![y, (0x2423, &[5u8][..])],
+            vec![y, (0x8418, &(-8i16).to_le_bytes()[..])],
+            vec![(0x8419, &(-4i16).to_le_bytes()[..])],
+            vec![y, (0x442b, &400u16.to_le_bytes()[..])],
+            vec![y, (0x842f, &180u16.to_le_bytes()[..])],
+            vec![y, (0x2430, &[1u8][..])],
+        ] {
+            assert_eq!(
+                frame(&unmeasured).direct().err(),
+                Some(FrameGap::MissingAnchor),
+                "{unmeasured:?}"
+            );
+        }
+        // The default anchor does not make an inline Y placeable.
+        assert_eq!(
+            frame(&[(0x8418, &36i16.to_le_bytes())]).direct().err(),
+            Some(FrameGap::InlineVerticalPosition)
         );
         for code in [0x30u8, 0xc0] {
             assert_eq!(

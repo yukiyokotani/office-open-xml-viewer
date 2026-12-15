@@ -237,6 +237,8 @@ export function computeFrameBox(
   const vBand = frameYContainer(fp.vAnchor, paraTop, contentH, state);
 
   // Frame width: explicit `w` (exact) else natural content width (§17.3.1.11 w).
+  // Paragraph-frame callers pass an authored 0 as automatic
+  // (wordParagraphFrameGeometry); table hosts keep the exact width.
   const frameW = fp.w != null ? fp.w : contentW;
 
   // Frame height. For a drop cap the height is `lines` × the anchor paragraph's
