@@ -320,6 +320,11 @@ export function renderLineChart(
     valAxFontPx * 2.2 + 10 + valTitleW,
     dataTableHeaderW,
   );
+  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
+  let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
+  // Set only by the overflow fallback below; labels are then elided to it.
+  let secLabelMaxW: number | undefined;
+  const titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
 
   const provisionalPlan = planValueAxis(
     chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentCurve,
@@ -353,16 +358,6 @@ export function renderLineChart(
     titleLeftBandW = Math.max(titleLeftBandW,
       legLeftW + primaryLabelWidth + 10 + valTitleW);
   }
-  // Keep the plot when long secondary tick labels (literal text in a number
-  // format) would take the whole width; see `fitValueLabelWidths`.
-  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
-  const [fittedSecLabelW] = fitValueLabelWidths(
-    [secLabelTextW],
-    w - titleLeftBandW - legRightW - w * 0.05 - secLabelGapW - secTitleBandW,
-  );
-  const secLabelMaxW = fittedSecLabelW < secLabelTextW ? fittedSecLabelW : undefined;
-  const secLabelBandW = secLabelGapW > 0 ? fittedSecLabelW + secLabelGapW : 0;
-  const titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
   // Value tick labels with authored breaks (a number format containing a line
   // feed) are centred on their ticks, so the top label rises half its extra
   // lines above the single-line half-label reserve. Exactly 0 without breaks.
@@ -419,6 +414,25 @@ export function renderLineChart(
     honorPlotAreaManualLayout: true,
     manualOuterInsets,
   });
+  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
+  // secondary tick labels leave no plot. The band enters the right pad and an
+  // outer-layout inset linearly, so without label text the plot would be
+  // `pw + secLabelTextW` wide.
+  if (lineFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
+    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], lineFrame.plotRect.pw + secLabelTextW);
+    const narrowedW = secLabelTextW - fittedSecLabelW;
+    secLabelMaxW = fittedSecLabelW;
+    secLabelBandW -= narrowedW;
+    pad.r -= narrowedW;
+    if (manualOuterInsets.r > 0) manualOuterInsets.r -= narrowedW;
+    lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+      titleBand,
+      legendReserve: leg,
+      pad,
+      honorPlotAreaManualLayout: true,
+      manualOuterInsets,
+    });
+  }
   // The automatic title box follows the inner plot width. Resolve that width
   // from the same frame that owns the axis/legend gutters, then run one stable
   // vertical-layout pass if wrapping adds title lines.

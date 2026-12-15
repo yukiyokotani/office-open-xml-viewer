@@ -167,4 +167,30 @@ describe('automatic value-axis label band budget (#2635)', () => {
       expect((label.x ?? 0) - width).toBeGreaterThanOrEqual(-0.5);
     }
   });
+
+  // Review cases: charts main already lays out keep main's exact geometry.
+  const CAD = '0" Canadian dollars"';
+  const texts = (rec: ReturnType<typeof recordingContext>): string[] =>
+    rec.painted.filter(p => p.op === 'text').map(p => p.text ?? '');
+
+  it('a 320 px combo whose 18 pt labels fit keeps them whole', () => {
+    const rec = recordingContext();
+    renderChart(rec.ctx, comboModel(CAD), { x: 0, y: 0, w: 320, h: 240 }, 1);
+    expect(rec.painted.some(p => p.op === 'fill' && p.style === '#1696d2')).toBe(true);
+    const all = texts(rec);
+    expect(all.some(text => /^\d+ Canadian dollars$/.test(text))).toBe(true);
+    expect(all.some(text => text.includes('…'))).toBe(false);
+  });
+
+  it('an authored inner plot keeps labels whole in its own gutter', () => {
+    const rec = recordingContext();
+    renderChart(rec.ctx, comboModel(CAD, {
+      plotAreaManualLayout: {
+        layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.25, h: 0.7,
+      },
+    }), { x: 0, y: 0, w: 400, h: 240 }, 1);
+    const all = texts(rec);
+    expect(all.some(text => /^\d+ Canadian dollars$/.test(text))).toBe(true);
+    expect(all.some(text => text.includes('…'))).toBe(false);
+  });
 });

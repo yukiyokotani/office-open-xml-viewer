@@ -591,23 +591,22 @@ export function axisLabelPx(sizeHpt: number | null | undefined, h: number, ptToP
   return chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, h * 0.045);
 }
 
-/** Fit the measured tick-label text widths of the vertical value axes beside
- *  the plot (primary and secondary) into the automatic layout. `roomW` is the
- *  chart width left after every other horizontal band (legend, axis titles,
- *  tick gaps, gutters).
+/** Overflow fallback for the measured tick-label text widths of the vertical
+ *  value axes beside the plot (primary and secondary). Callers lay out with
+ *  the full measured widths first and call this only when that layout leaves
+ *  no plot (width <= 0), so every chart that fits, automatic or authored,
+ *  keeps its exact geometry. `roomW` is the plot width the same layout has
+ *  with no label text: the width the labels and the plot share.
  *
  *  Library policy: ECMA-376 defines no automatic plot-area geometry (see
- *  ChartPad in layout.ts), but Office never gives the data plot up to its tick
- *  labels. Without a bound, a long number format (literal text in
- *  `formatCode`) made the reserved bands wider than the chart and nothing but
- *  the background was painted. The label texts together keep at most half of
- *  `roomW`, so the plot always keeps the other half — the same half-frame rule
- *  as the horizontal bar category band in families/bar.ts. When the measured
- *  widths exceed it, only the widest bands are narrowed, to one common width
- *  that spends the budget exactly (a short axis keeps its complete labels
- *  beside a long one), and the painter elides each label to its fitted
- *  width. Widths that fit are returned unchanged, so ordinary charts lay out
- *  exactly as before. */
+ *  ChartPad in layout.ts). Without a fallback, a long number format (literal
+ *  text in `formatCode`) made the reserved bands wider than the chart, and the
+ *  painter drew nothing but the background. The label texts then keep at
+ *  most half of `roomW`, so the plot gets the other half, as the horizontal
+ *  bar category band already does in families/bar.ts. Only the widest bands
+ *  are narrowed, to one common width that spends that budget exactly (a short
+ *  axis keeps its complete labels beside a long one), and the painter elides
+ *  each label to its fitted width. */
 export function fitValueLabelWidths(widths: readonly number[], roomW: number): number[] {
   let budget = Math.max(0, roomW) / 2;
   if (widths.reduce((sum, width) => sum + width, 0) <= budget) return [...widths];

@@ -197,16 +197,10 @@ export function renderStockChart(
   const secTitleBandW = sec?.title
     ? secondaryAxisTitleBandW(sec, ptToPx)
     : 0;
-  // Keep the plot when long secondary tick labels (literal text in a number
-  // format) would take the whole width; see `fitValueLabelWidths`.
   const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
-  const [fittedSecLabelW] = fitValueLabelWidths(
-    [secLabelTextW],
-    w - legLeftW - Math.max(valAxFontPx * 2.2 + 10 + valTitleW, dataTableHeaderW)
-      - legRightW - w * 0.05 - secLabelGapW - secTitleBandW,
-  );
-  const secLabelMaxW = fittedSecLabelW < secLabelTextW ? fittedSecLabelW : undefined;
-  const secLabelBandW = secLabelGapW > 0 ? fittedSecLabelW + secLabelGapW : 0;
+  let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
+  // Set only by the overflow fallback below; labels are then elided to it.
+  let secLabelMaxW: number | undefined;
 
   // ── Value-axis extent: across every series' plotted values (the hi-lo line
   // needs both the low and high extremes). Authored bounds are retained and
@@ -276,12 +270,29 @@ export function renderStockChart(
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
 
-  const stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+  let stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
     legendReserve: leg,
     pad,
     honorPlotAreaManualLayout: true,
   });
+  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
+  // secondary tick labels leave no plot. The band enters the right pad
+  // linearly, so without label text the plot would be `pw + secLabelTextW`
+  // wide.
+  if (stockFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
+    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], stockFrame.plotRect.pw + secLabelTextW);
+    const narrowedW = secLabelTextW - fittedSecLabelW;
+    secLabelMaxW = fittedSecLabelW;
+    secLabelBandW -= narrowedW;
+    pad.r -= narrowedW;
+    stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+      titleBand,
+      legendReserve: leg,
+      pad,
+      honorPlotAreaManualLayout: true,
+    });
+  }
   const { px0, py0, pw } = stockFrame.plotRect;
   let { ph } = stockFrame.plotRect;
   if (pw <= 0 || ph <= 0) return;
