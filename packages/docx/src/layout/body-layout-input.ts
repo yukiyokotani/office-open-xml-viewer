@@ -183,6 +183,8 @@ export interface BodyTableSourceInput {
   readonly rowCount?: number;
   /** §17.4.57 page/margin-positioned table whose exclusion can affect earlier text. */
   readonly pageOwnedFloatingTable?: boolean;
+  /** §17.4.57 tblpPr is authored, whatever its anchor. */
+  readonly authoredFloatingTable?: true;
 }
 
 export interface BodyAdjacentTableGroupInput {

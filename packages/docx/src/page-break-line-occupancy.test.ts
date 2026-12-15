@@ -25,6 +25,22 @@ const para = (text: string, pPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` :
 const lines = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => para(`${prefix}${String(i + 1).padStart(2, '0')}`)).join('');
 const breakPara = (pPr = '', rPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:br w:type="page"/></w:r></w:p>`;
 const BREAK = breakPara();
+const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const pic = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
+const graphic = (cx: number, cy: number) => `<wp:docPr id="1" name="p"/><a:graphic><a:graphicData uri="${pic}"><pic:pic>`
+  + '<pic:nvPicPr><pic:cNvPr id="1" name="a.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+  + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`;
+/** A paragraph holding only an inline 8 x 8 pt picture. */
+const IMAGE_ONLY = `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="101600" cy="101600"/>${graphic(101600, 101600)}</wp:inline></w:drawing></w:r></w:p>`;
+/** A text paragraph with a page-relative wrapNone picture. */
+const TEXT_WITH_FLOAT = (text: string) => '<w:p><w:r><w:t>' + text + '</w:t></w:r><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+  + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>254000</wp:posOffset></wp:positionV>'
+  + `<wp:extent cx="254000" cy="254000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>${graphic(254000, 254000)}</wp:anchor></w:drawing></w:r></w:p>`;
+/** A table positioned relative to the text with offsets (§17.4.57). */
+const FLOATING_TABLE = (text: string) => '<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" w:horzAnchor="text" w:tblpX="200" w:tblpY="200"/><w:tblW w:w="1600" w:type="dxa"/></w:tblPr>'
+  + `<w:tblGrid><w:gridCol w:w="1600"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`;
 /** A page-anchored framed paragraph (§17.3.1.11). */
 const FRAME = (text: string) => '<w:p><w:pPr><w:framePr w:w="1000" w:h="200" w:hRule="exact" w:hAnchor="page" w:vAnchor="page" w:x="2400" w:y="400"/></w:pPr>'
   + `<w:r><w:t>${text}</w:t></w:r></w:p>`;
@@ -103,9 +119,11 @@ function documentFor(body: string, {
 }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
-    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>'],
+    ['word/media/a.png', PNG],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+      <Relationship Id="img" Type="${rel}/image" Target="media/a.png"/>
       ${settings ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
       ${footnotes !== undefined ? `<Relationship Id="fn" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
@@ -115,7 +133,7 @@ function documentFor(body: string, {
       <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
       ${footnotes}</w:footnotes>`] as [string, string]] : []),
     ...(header !== undefined ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${header}</w:hdr>`] as [string, string]] : []),
-    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:pic="${pic}"><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr>${sz(16)}</w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
@@ -316,7 +334,8 @@ describe('parser facts that layout may decline', () => {
     expect(layout(body, { mode: 15, splitMark: true })).toEqual(['A', '', 'B,C']);
   });
 
-  it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext'] as const)(
+  it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
+    'objectNext', 'floatingTableNext', 'sectionCarried'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -324,7 +343,11 @@ describe('parser facts that layout may decline', () => {
       for (let seed = 1; seed <= 60; seed += 1) {
         const { body, mode, split, footnotes } = randomBreakDocument(seed, context);
         const options = { mode, splitMark: split, ownSection: true, footnotes } as const;
-        expect(geometry(body, options), `seed ${seed}`).toEqual(geometry(body, { ...options, withoutBreakLines: true }));
+        // A generated document the paginator rejects must be rejected alike.
+        const outcome = (variant: Options) => {
+          try { return geometry(body, variant); } catch (error) { return `throws ${(error as Error).message}`; }
+        };
+        expect(outcome(options), `seed ${seed}`).toEqual(outcome({ ...options, withoutBreakLines: true }));
       }
     },
     30_000,
@@ -335,9 +358,12 @@ describe('parser facts that layout may decline', () => {
 /** Contexts the rule excludes: vertical sections (with footnotes), a break
  * inside a field result, a break whose next transition is a section start
  * other than nextPage, a break whose successor has pageBreakBefore, and
- * two-column sections, a page-anchored frame or a collapsed section mark
- * right after the break. Sections may have two columns in every context. */
-type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext';
+ * two-column sections, a page-anchored frame, a collapsed section mark, a
+ * paragraph with objects or a floating table right after the break, and
+ * a break whose nextPage section start carries the line before an
+ * unmeasured successor. Sections may have two columns in every context. */
+type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
+  | 'objectNext' | 'floatingTableNext' | 'sectionCarried';
 
 function randomBreakDocument(seed: number, context: ExcludedContext) {
   const vertical = context === 'vertical';
@@ -374,7 +400,8 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
           '<w:spacing w:line="480" w:lineRule="auto"/>', '<w:spacing w:before="200" w:line="300" w:lineRule="atLeast"/>']),
         pick(['', '<w:rPr><w:sz w:val="40"/></w:rPr>', '<w:rPr><w:vanish/></w:rPr>',
           '<w:rPr><w:del w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr>']),
-        context === 'section' || rnd() < 0.3 ? sect(pick(types)) : '',
+        context === 'sectionCarried' ? sect('nextPage')
+          : context === 'section' || rnd() < 0.3 ? sect(pick(types)) : '',
       ].join('');
       const hint = rnd() < 0.3 ? '<w:lastRenderedPageBreak/>' : '';
       const runs = pick([
@@ -388,6 +415,12 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
       if (context === 'frameNext') blocks.push(FRAME(`F${i}`));
       if (context === 'collapsedMarkNext') blocks.push(`<w:p><w:pPr>${sect('continuous')}</w:pPr></w:p>`);
+      if (context === 'objectNext') blocks.push(rnd() < 0.5 ? IMAGE_ONLY : TEXT_WITH_FLOAT(`O${i}`));
+      if (context === 'floatingTableNext') blocks.push(FLOATING_TABLE(`F${i}`));
+      if (context === 'sectionCarried') {
+        blocks.push(pick([FRAME(`F${i}`), `<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`,
+          IMAGE_ONLY, FLOATING_TABLE(`T${i}`)]));
+      }
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
     } else {
@@ -460,6 +493,30 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     // The ending section is narrower than the continuous one after it.
     same(body.replace('<w:pgSz w:w="4000"', '<w:pgSz w:w="3600"'), options);
     same(body, options);
+  });
+
+  it('keeps the earlier path before a paragraph with objects', () => {
+    same(`${lines('L', 10)}${BREAK}${IMAGE_ONLY}${para('TEXT')}`, { mode: 15 });
+    same(`${lines('L', 10)}${BREAK}${TEXT_WITH_FLOAT('TEXT')}`, { mode: 15 });
+    expect(layout(`${lines('L', 10)}${BREAK}${TEXT_WITH_FLOAT('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), 'TEXT']);
+  });
+
+  it('keeps the earlier path before a floating table of any anchor', () => {
+    same(`${lines('L', 10)}${BREAK}${FLOATING_TABLE('T')}${para('TEXT')}`, { mode: 15 });
+  });
+
+  it('checks the successor of a line carried by a nextPage section start', () => {
+    // The break paragraph ends a section; its line moves on only before a
+    // measured successor in one horizontal column.
+    const ending = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+    for (const next of [FRAME('F'), para('H', '<w:pageBreakBefore/>'), IMAGE_ONLY, FLOATING_TABLE('T')]) {
+      same(`${lines('L', 10)}${ending}${next}${para('TEXT')}`, { mode: 15 });
+    }
+    for (const section of ['<w:textDirection w:val="tbRl"/>', '<w:cols w:num="2" w:space="0"/>']) {
+      same(`${lines('L', 10)}${ending}${para('TEXT')}`, { mode: 15, section });
+    }
+    // A measured successor: the line moves on (r12 sectLast).
+    expect(layout(`${lines('L', 10)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), '', 'TEXT']);
   });
 
   it('keeps the earlier path before a page-anchored frame', () => {

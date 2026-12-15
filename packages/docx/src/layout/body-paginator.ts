@@ -956,12 +956,13 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
 
 /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the entry the paginator lays out next
  * after a page break (past its retained split mark and the hidden
- * paragraphs it consumes), when that is a measured successor: an in-flow,
- * unframed body paragraph or table without pageBreakBefore and without
- * page-positioned objects. Anything else declines the break line and keeps
- * the earlier path (unmeasured): a section boundary, a collapsed section
- * mark (pagination discards it, so the boundary is next), a frame, a
- * paragraph that holds only objects, another break, the document end. */
+ * paragraphs it consumes, as the body loop skips them), when it is one of
+ * the successors #2505 r10/r12 measured; otherwise 'decline', which keeps
+ * the earlier path. Admitted, and nothing else: a body paragraph whose runs
+ * are text and line breaks only (an empty paragraph included; no inline or
+ * anchored object, field, tab or other run), without a frame, pageBreakBefore
+ * or a section-mark collapse; and a table, or a group of adjacent tables,
+ * without tblpPr. */
 function effectiveBreakLineSuccessor(
   sequence: BodyLayoutInput['sequence'],
   breakIndex: number,
@@ -971,19 +972,19 @@ function effectiveBreakLineSuccessor(
   while (sequence[index]?.kind === 'consume-source') index += 1;
   const entry = sequence[index];
   if (entry?.kind === 'adjacent-table-group') {
-    return entry.tables.some((table) => table.pageOwnedFloatingTable === true) ? 'decline' : index;
+    return entry.tables.every((table) => table.authoredFloatingTable !== true) ? index : 'decline';
   }
   if (entry?.kind !== 'body-block') return 'decline';
   const block = entry.block;
-  if (block.kind === 'table') return block.pageOwnedFloatingTable === true ? 'decline' : index;
-  if (block.kind !== 'paragraph') return 'decline';
-  if (block.continuousSectionRole === 'collapse-mark'
-    || block.pageBreakBefore
-    || block.framed !== undefined
-    || block.textFrameMember === true
-    || (block.pageOwnedAnchorOccurrenceIds?.length ?? 0) > 0
-    || (block.inkless === true && block.onlyTextualContent !== true)) return 'decline';
-  return index;
+  if (block.kind === 'table') return block.authoredFloatingTable !== true ? index : 'decline';
+  return block.onlyTextualContent === true
+    && block.framed === undefined
+    && block.textFrameMember !== true
+    && !block.pageBreakBefore
+    && block.continuousSectionRole === undefined
+    && (block.pageOwnedAnchorOccurrenceIds?.length ?? 0) === 0
+    ? index
+    : 'decline';
 }
 
 function isUndecoratedInklessMark(layout: ParagraphLayout): boolean {
@@ -4062,8 +4063,15 @@ function* paginateBodyPassSteps(
       // after the one that holds it).
       // Only a nextPage start (#2505 r12): the others resolve their own
       // transition (a column, a parity page) and keep the earlier path.
-      if (entry.section.startType === 'nextPage') {
-        yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
+      // The incoming section must be one horizontal column, and what it lays
+      // out first a measured successor (#2505 r12 sectLast: text).
+      if (entry.section.startType === 'nextPage' && entry.breakLine) {
+        const incomingSection = sectionContextForPage(entry.section, state.flow.pageIndex);
+        if (incomingSection.columns.length <= 1
+          && sectionWritingMode(incomingSection) === 'horizontal-tb'
+          && effectiveBreakLineSuccessor(input.sequence, entryIndex, false) !== 'decline') {
+          yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
+        }
       }
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);
       const incomingWritingMode = sectionWritingMode(

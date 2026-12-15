@@ -1358,6 +1358,8 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? { pageOwnedFloatingTable: true }
       : {}),
+    // §17.4.57 tblpPr authored at all, whatever its anchor.
+    ...(table.tblpPr ? { authoredFloatingTable: true as const } : {}),
   });
 }
 
