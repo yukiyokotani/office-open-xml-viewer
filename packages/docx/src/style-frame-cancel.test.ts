@@ -161,6 +161,27 @@ it('keeps a frame whose numbering level authors a framePr', () => {
   for (const paragraph of model.body) expect(paragraph, JSON.stringify(paragraph)).toMatchObject({ framePr: { wrap: 'auto' } });
 });
 
+it('matches numbering levels by their declared ilvl for the veto', () => {
+  const lvl = (ilvl: string, frame = '') => `<w:lvl w:ilvl="${ilvl}"><w:start w:val="1"/><w:numFmt w:val="decimal"/>`
+    + `<w:lvlText w:val="%1."/>${frame ? `<w:pPr>${frame}</w:pPr>` : ''}</w:lvl>`;
+  const numbering = (levels: string) => `<w:abstractNum w:abstractNumId="0">${levels}</w:abstractNum>`
+    + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+  const frame = '<w:framePr w:hAnchor="page" w:x="720"/>';
+  const item = '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+    + '<w:framePr w:vAnchor="margin" w:wrap="auto"/></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>';
+  const first = (levels: string) => loadDocument(item, '', numbering(levels)).body[0];
+  // Declared level 0 (second in document order) authors a framePr.
+  expect(first(lvl('1') + lvl('0', frame))).toMatchObject({ framePr: { vAnchor: 'margin', wrap: 'auto' } });
+  // No declared level 0 at all: unknown, the frame stays.
+  expect(first(lvl('1'))).toMatchObject({ framePr: { vAnchor: 'margin', wrap: 'auto' } });
+  // A repeated declared ilvl is unknown too. (An unparseable ilvl never gets
+  // here: the package is rejected as OOXML_DOCX_ILVL repair-required.)
+  expect(first(lvl('0') + lvl('0'))).toMatchObject({ framePr: { wrap: 'auto' } });
+  // Exactly one declared level 0 without a framePr: the frame is cancelled
+  // even though the first level in document order authors one.
+  expect(first(lvl('1', frame) + lvl('0'))).not.toHaveProperty('framePr.wrap');
+});
+
 it('keeps a frame when the numbering level cannot be shown frame-free', () => {
   // §17.9.21: abstractNum 1 only links to the numbering style ListStyle,
   // whose numId 2 defines a level with a framePr. The parser does not

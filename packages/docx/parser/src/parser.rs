@@ -8897,18 +8897,20 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // are not applied. Any effective numbering whose level the parser cannot
     // positively show to be frame-free (an unresolved numId, a missing level,
     // a §17.9.21 numStyleLink the parser does not follow) vetoes too.
-    let numbering_level_frame = match base_para.num_id.filter(|&id| id != 0) {
-        None => false,
-        Some(num_id) => {
-            let styled = base_para.num_level.map(|lvl| (num_id, lvl));
-            let marker = numbering.as_ref().map(|num| (num.num_id, num.level));
-            let known = [styled, marker].into_iter().flatten().collect::<Vec<_>>();
-            known.is_empty()
-                || known
-                    .iter()
-                    .any(|&(id, lvl)| !num_map.level_has_no_frame(id, lvl))
-        }
-    };
+    let numbering_level_frame = frame_cancellation
+        && base_para.frame_pr.is_some()
+        && match base_para.num_id.filter(|&id| id != 0) {
+            None => false,
+            Some(num_id) => {
+                let styled = base_para.num_level.map(|lvl| (num_id, lvl));
+                let marker = numbering.as_ref().map(|num| (num.num_id, num.level));
+                (styled.is_none() && marker.is_none())
+                    || [styled, marker]
+                        .into_iter()
+                        .flatten()
+                        .any(|(id, lvl)| !num_map.level_has_no_frame(id, lvl))
+            }
+        };
 
     // Indent precedence (ECMA-376 §17.7.2 style hierarchy + §§17.7.8.1,
     // 17.9.22) depends on where numPr originated. Style-origin numbering is

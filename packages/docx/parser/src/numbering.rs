@@ -357,6 +357,10 @@ pub struct LevelDef {
     /// the flag only stops the cascade from cancelling a frame on the
     /// assumption that every frame attribute is Word's default (#2618).
     pub frame_pr_authored: bool,
+    /// The level's declared `w:ilvl` (§17.9.6), `None` when absent or not a
+    /// decimal number. Levels are otherwise indexed by document order; only
+    /// [`NumberingMap::level_has_no_frame`] matches on the declared value.
+    declared_ilvl: Option<u32>,
 }
 
 /// ECMA-376 §17.9.20 `<w:numPicBullet>` — an image used as a list marker. The
@@ -408,6 +412,7 @@ impl Default for LevelDef {
             pic_bullet: None,
             p_style: None,
             frame_pr_authored: false,
+            declared_ilvl: None,
         }
     }
 }
@@ -420,6 +425,10 @@ pub struct NumberingMap {
     /// numbering style. The parser does not follow the link for markers;
     /// [`Self::level_has_no_frame`] treats such a level as unknown.
     style_linked_abstracts: HashSet<u32>,
+    /// numIds with a `<w:lvlOverride>` whose `w:ilvl` is absent, not a
+    /// decimal number or repeated; [`Self::level_has_no_frame`] treats
+    /// their levels as unknown.
+    ambiguous_level_overrides: HashSet<u32>,
     /// numId → abstractNumId
     num_to_abstract: HashMap<u32, u32>,
     /// numId → level override starts
@@ -567,6 +576,7 @@ fn parse_level_def(
         pic_bullet,
         p_style,
         frame_pr_authored: level_para.frame_pr.is_some(),
+        declared_ilvl: attr_w(lvl_node, "ilvl").and_then(|v| v.trim().parse().ok()),
     }
 }
 
@@ -699,7 +709,12 @@ impl NumberingMap {
             // Level overrides
             let mut overrides = HashMap::new();
             let mut level_overrides = HashMap::new();
+            let mut declared_override_levels = HashSet::new();
             for lvl_ov in children_w(num_node, "lvlOverride") {
+                let declared = attr_w(lvl_ov, "ilvl").and_then(|v| v.trim().parse::<u32>().ok());
+                if !declared.is_some_and(|ilvl| declared_override_levels.insert(ilvl)) {
+                    map.ambiguous_level_overrides.insert(num_id);
+                }
                 let ilvl: u32 = attr_w(lvl_ov, "ilvl")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
@@ -749,12 +764,19 @@ impl NumberingMap {
     }
 
     /// Whether the parser positively knows that the effective level
-    /// (numId, level) authors no `<w:framePr>`: a resolved level without one,
-    /// in an abstract definition that is not a §17.9.21 `numStyleLink`
-    /// (which the parser does not follow). An unresolved numId, a missing
-    /// level or a style link is unknown, so it answers false. Only the
-    /// frame-cancellation veto reads this (#2618).
+    /// (numId, level) authors no `<w:framePr>`. Levels match on their
+    /// declared `w:ilvl` (§17.9.6) and a `<w:lvlOverride>` on its own
+    /// `w:ilvl` (§17.9.7), not on document order. The answer is true only
+    /// for exactly one matching level without a framePr, in an abstract
+    /// definition that is not a §17.9.21 `numStyleLink` (which the parser
+    /// does not follow). An unresolved numId, a missing, repeated or
+    /// unparseable ilvl, or a style link is unknown, so it answers false.
+    /// Only the frame-cancellation veto reads this (#2618); markers keep
+    /// [`Self::get_level`].
     pub fn level_has_no_frame(&self, num_id: u32, level: u32) -> bool {
+        if self.ambiguous_level_overrides.contains(&num_id) {
+            return false;
+        }
         if let Some(ov) = self
             .num_level_overrides
             .get(&num_id)
@@ -768,10 +790,17 @@ impl NumberingMap {
         if self.style_linked_abstracts.contains(abs_id) {
             return false;
         }
-        self.abstract_nums
-            .get(abs_id)
-            .and_then(|levels| levels.get(level as usize))
-            .is_some_and(|def| !def.frame_pr_authored)
+        let Some(levels) = self.abstract_nums.get(abs_id) else {
+            return false;
+        };
+        if levels.iter().any(|def| def.declared_ilvl.is_none()) {
+            return false;
+        }
+        let mut matching = levels.iter().filter(|def| def.declared_ilvl == Some(level));
+        match (matching.next(), matching.next()) {
+            (Some(def), None) => !def.frame_pr_authored,
+            _ => false,
+        }
     }
 
     /// ECMA-376 §17.9.23 — the numbering level ASSOCIATED with a paragraph
