@@ -4125,6 +4125,48 @@ mod tests {
                 "{delete}"
             );
         }
+        // Round 11: a trendline on either group, and tick labels anywhere
+        // but next to either value axis.
+        let trend =
+            r#"<c:trendline><c:trendlineType val="linear"/><c:forward val="1"/></c:trendline>"#;
+        assert_eq!(parse(&with_line_extra(trend)), unresolved);
+        assert_eq!(
+            parse(&base.replace(
+                r#"</c:numRef></c:val></c:ser><c:axId val="10"/><c:axId val="100"/>"#,
+                &format!(
+                    r#"</c:numRef></c:val>{trend}</c:ser><c:axId val="10"/><c:axId val="100"/>"#
+                )
+            )),
+            unresolved
+        );
+        for (axis, position) in [
+            (SECONDARY, "low"),
+            (SECONDARY, "high"),
+            (SECONDARY, "none"),
+            (PRIMARY, "high"),
+        ] {
+            assert_eq!(
+                parse(&base.replace(
+                    axis,
+                    &axis.replace(
+                        r#"<c:axPos val="l"/>"#,
+                        &format!(r#"<c:axPos val="l"/><c:tickLblPos val="{position}"/>"#)
+                    )
+                )),
+                unresolved,
+                "{position}"
+            );
+        }
+        assert_eq!(
+            parse(&base.replace(
+                SECONDARY,
+                &SECONDARY.replace(
+                    r#"<c:axPos val="l"/>"#,
+                    r#"<c:axPos val="l"/><c:tickLblPos val="nextTo"/>"#
+                )
+            )),
+            resolved
+        );
         // An explicitly kept axis still resolves.
         assert_eq!(
             parse(&base.replace(

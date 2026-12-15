@@ -864,11 +864,14 @@ pub(super) fn parse_classic_impl(
             return None;
         }
         // A deleted value axis is not drawn by Office; the shared-category
-        // route would still draw its rule.
-        if [primary, secondary]
-            .iter()
-            .any(|axis| bool_child(*axis, "delete").unwrap_or(false))
-        {
+        // route would still draw its rule. Tick labels anywhere but next to
+        // the axis (low, high, none) are not placed by that route either.
+        if [primary, secondary].iter().any(|axis| {
+            bool_child(*axis, "delete").unwrap_or(false)
+                || child(*axis, "tickLblPos")
+                    .and_then(|node| attr(&node, "val"))
+                    .is_some_and(|value| value != "nextTo")
+        }) {
             return None;
         }
         // Eligibility is read from the same chart groups the plot model
@@ -963,6 +966,7 @@ pub(super) fn parse_classic_impl(
         //   kept on a line series; a plot-area-wide showVal/showPercent on
         //   the column group reaches the line too;
         // - every line value finite;
+        // - no trendline on either group (painted unclipped);
         // - no hidden source cell, whatever plotVisOnly says (the painters
         //   skip hidden points either way, and hiding the line would leave
         //   its axis' display-unit label without the axis), read after the
@@ -1003,6 +1007,12 @@ pub(super) fn parse_classic_impl(
                     "errBars" | "datalabelsRange" | "showDataLabelsRange"
                 ) || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
                     && (shows_labels(node, &LABEL_FLAGS) || child(node, "tx").is_some())))
+        }) || [*bar_group, *line_group].iter().any(|group| {
+            // A trendline on either group is painted without plot clipping
+            // and can leave the authored bounds (a forward forecast).
+            group
+                .descendants()
+                .any(|node| node.is_element() && node.tag_name().name() == "trendline")
         }) || child(*bar_group, "dLbls")
             .is_some_and(|labels| shows_labels(labels, &["showVal", "showPercent"]))
         {
