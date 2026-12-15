@@ -746,10 +746,61 @@ pub(super) fn parse_classic_impl(
         None
     };
 
+    // Two left value axes, one crossing its category axis at the maximum
+    // (#2616). `axPos` only records a side; `crosses` (§21.2.2.33,
+    // ST_Crosses §21.2.3.8 "max") says where an axis crosses its perpendicular
+    // axis, so a value axis that crosses a minMax category axis at its maximum
+    // stands at the right whatever its `axPos`. Excel draws it there as the
+    // secondary value axis. Writers that keep the default `axPos="l"` on the
+    // second value axis and set only `crosses="max"` produce this form, often
+    // with both chart groups sharing one category axis. Resolved only for the
+    // exact pair (two value axes, both `l`, exactly one at `max`, crossing a
+    // minMax category axis); anything else keeps the same-side ambiguity below.
+    let value_axes_split_by_crossing = (|| {
+        if is_scatter_axes || val_ax_nodes.len() != 2 {
+            return None;
+        }
+        let (first, second) = (val_ax_nodes[0], val_ax_nodes[1]);
+        if ax_pos(&first).as_deref() != Some("l") || ax_pos(&second).as_deref() != Some("l") {
+            return None;
+        }
+        let crosses_at_max = |axis: &roxmltree::Node| matches!(extract_axis_crosses(*axis), (Some(crosses), None) if crosses == "max");
+        let (primary, secondary) = match (crosses_at_max(&first), crosses_at_max(&second)) {
+            (false, true) => (first, second),
+            (true, false) => (second, first),
+            _ => return None,
+        };
+        let crossed_id = child(secondary, "crossAx")
+            .and_then(|node| attr(&node, "val"))
+            .and_then(|value| parse_chart_axis_id_value(&value))?;
+        let mut crossed = real_cat_ax_nodes
+            .iter()
+            .filter(|axis| ax_id_of(axis).as_ref() == Some(&crossed_id));
+        let crossed_axis = crossed.next()?;
+        if crossed.next().is_some()
+            || extract_axis_orientation(*crossed_axis).as_deref() == Some("maxMin")
+            || ![primary, secondary].iter().all(|axis| {
+                let id = ax_id_of(axis);
+                id.is_some()
+                    && real_cat_ax_nodes
+                        .iter()
+                        .chain(val_ax_nodes.iter())
+                        .filter(|other| ax_id_of(other) == id)
+                        .count()
+                        == 1
+            })
+        {
+            return None;
+        }
+        Some((primary, secondary))
+    })();
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
-    // is the category axis above. Secondary (combo charts) = a right-edge valAx.
-    let val_ax = if is_scatter_axes {
+    // is the category axis above. Secondary (combo charts) = a right-edge valAx,
+    // or the left one that crosses at the maximum (above).
+    let val_ax = if let Some((primary, _)) = value_axes_split_by_crossing {
+        Some(primary)
+    } else if is_scatter_axes {
         val_ax_nodes
             .iter()
             .find(|n| matches!(ax_pos(n).as_deref(), Some("l") | Some("r")))
@@ -846,9 +897,15 @@ pub(super) fn parse_classic_impl(
             return None;
         }
         let primary_value_id = val_ax.as_ref().and_then(ax_id_of)?;
-        let secondary_value_id = val_ax_nodes
-            .iter()
-            .find(|node| ax_pos(node).as_deref() == Some("r"))
+        let secondary_value_id = value_axes_split_by_crossing
+            .map(|(_, secondary)| secondary)
+            .or_else(|| {
+                val_ax_nodes
+                    .iter()
+                    .find(|node| ax_pos(node).as_deref() == Some("r"))
+                    .copied()
+            })
+            .as_ref()
             .and_then(ax_id_of)?;
         if primary_value_id == secondary_value_id {
             return None;
@@ -936,6 +993,7 @@ pub(super) fn parse_classic_impl(
             .and_then(|ids| ids.get(1))
             .or_else(|| combo_scatter_axis_ids.get(1)),
     )
+    .or(value_axes_split_by_crossing.map(|(_, secondary)| secondary))
     .or_else(|| {
         if !is_scatter_axes && val_ax_nodes.len() >= 2 {
             val_ax_nodes
@@ -1075,6 +1133,15 @@ pub(super) fn parse_classic_impl(
         .filter(|ids| ids.len() > 1)
         .flatten()
         .collect();
+    // The crossing-resolved pair (above) is not ambiguous by position; a
+    // duplicated axis ID still is (counted next).
+    if let Some((primary, secondary)) = value_axes_split_by_crossing {
+        for axis in [primary, secondary] {
+            if let Some(id) = ax_id_of(&axis) {
+                ambiguous_axis_ids.remove(&id);
+            }
+        }
+    }
     let mut axis_id_counts = BTreeMap::<String, usize>::new();
     for axis in &plot_axis_nodes {
         if let Some(id) = ax_id_of(axis) {

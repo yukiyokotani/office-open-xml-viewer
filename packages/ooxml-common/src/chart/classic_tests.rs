@@ -3034,6 +3034,108 @@ mod tests {
     }
 
     #[test]
+    fn left_value_axis_crossing_at_max_is_the_secondary_value_axis() {
+        // #2616: a bar and a line group share one category axis; the line's
+        // value axis keeps axPos="l" but crosses the category axis at its
+        // maximum (§21.2.2.33), which places it at the right.
+        let parse = |axes: &str, line_ids: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+                    <c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>100</c:v></c:pt></c:numLit></c:val></c:ser>
+                    <c:axId val="10"/><c:axId val="100"/></c:barChart>
+                  <c:lineChart><c:grouping val="standard"/>
+                    <c:ser><c:idx val="1"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>0.1</c:v></c:pt></c:numLit></c:val></c:ser>
+                    {line_ids}</c:lineChart>
+                  {axes}
+                </c:plotArea></c:chart></c:chartSpace>"#,
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            let groups = model.plot_groups.clone().expect("plot groups");
+            (
+                groups
+                    .iter()
+                    .map(|group| (group.category_axis.clone(), group.value_axis.clone()))
+                    .collect::<Vec<_>>(),
+                model
+                    .series
+                    .iter()
+                    .map(|series| series.use_secondary_axis)
+                    .collect::<Vec<_>>(),
+                model.secondary_val_axis.map(|axis| axis.max),
+                model.secondary_cat_axis.is_some(),
+            )
+        };
+        let cat = r#"<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:crossAx val="100"/></c:catAx>"#;
+        let primary = r#"<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>"#;
+        let secondary = r#"<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/><c:max val="0.5"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx>"#;
+        let line_ids = r#"<c:axId val="10"/><c:axId val="200"/>"#;
+        let shared = vec![
+            ("primary".to_string(), "primary".to_string()),
+            ("primary".to_string(), "secondary".to_string()),
+        ];
+        let cat_b = cat.replace(r#"axPos val="l""#, r#"axPos val="b""#);
+        for axes in [
+            format!("{cat_b}{primary}{secondary}"),
+            // Either XML order of the value axes.
+            format!("{cat_b}{secondary}{primary}"),
+        ] {
+            let (groups, secondary_flags, secondary_max, secondary_cat) = parse(&axes, line_ids);
+            assert_eq!(groups, shared);
+            assert_eq!(secondary_flags, vec![None, Some(true)]);
+            assert_eq!(secondary_max, Some(Some(0.5)));
+            assert!(!secondary_cat);
+        }
+
+        // A four-axis form whose deleted secondary category axis sits beside
+        // the primary one pairs through the crossing-resolved value axis too.
+        let hidden_cat = r#"<c:catAx><c:axId val="20"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="200"/></c:catAx>"#;
+        let four = format!(
+            "{cat_b}{primary}{}{hidden_cat}",
+            secondary.replace(r#"crossAx val="10""#, r#"crossAx val="20""#),
+        );
+        assert_eq!(
+            parse(&four, r#"<c:axId val="20"/><c:axId val="200"/>"#).0,
+            vec![
+                ("primary".to_string(), "primary".to_string()),
+                ("secondary".to_string(), "secondary".to_string()),
+            ],
+        );
+
+        // Without exactly one axis at max, against a reversed category axis,
+        // or with a duplicated axis ID, the same-side pair stays ambiguous.
+        let unresolved = |axes: String| parse(&axes, line_ids).0[1].1.clone();
+        let no_max = secondary.replace(r#"<c:crosses val="max"/>"#, "");
+        assert_eq!(
+            unresolved(format!("{cat_b}{primary}{no_max}")),
+            "unresolved"
+        );
+        let both_max = primary.replace("</c:valAx>", r#"<c:crosses val="max"/></c:valAx>"#);
+        assert_eq!(
+            unresolved(format!("{cat_b}{both_max}{secondary}")),
+            "unresolved"
+        );
+        let reversed = cat_b.replace("minMax", "maxMin");
+        assert_eq!(
+            unresolved(format!("{reversed}{primary}{secondary}")),
+            "unresolved"
+        );
+        let duplicate = cat_b.replace(r#"axId val="10""#, r#"axId val="200""#);
+        assert_ne!(
+            parse(&format!("{duplicate}{primary}{secondary}"), line_ids).0,
+            shared,
+        );
+    }
+
+    #[test]
     fn secondary_category_axis_reports_a_date_axis() {
         let xml = format!(
             r#"<c:chartSpace xmlns:c="{C_NS}"><c:chart><c:plotArea>

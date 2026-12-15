@@ -34,6 +34,28 @@ test('groups on a deleted secondary category axis share the primary categories',
   expect(classicPlotDispatch(combo(['area', 'line'], hidden))).toBe('area-groups');
 });
 
+test('a line on the shared category axis and a secondary value axis is a bar combo (#2616)', () => {
+  // Three axes: both groups name the one category axis; the line names the
+  // secondary value axis. There is no secondary category axis at all.
+  const model = combo(['bar', 'line'], { hidden: true });
+  const [bar, line] = model.plotGroups!;
+  const shared = {
+    ...model,
+    secondaryCatAxis: undefined,
+    plotGroups: [bar, { ...line, categoryAxis: 'primary' as const }],
+  };
+  expect(classicPlotDispatch(shared)).toBe('bar-combo');
+  expect(classicPlotDispatch({
+    ...shared, plotGroups: [{ ...line, categoryAxis: 'primary' as const }, bar]
+      .map((group, index) => ({ ...group, seriesStart: index })),
+  })).toBe('bar-combo');
+  // Same-side value axes the parser could not tell apart stay unsupported.
+  expect(classicPlotDispatch({
+    ...shared,
+    plotGroups: [bar, { ...line, categoryAxis: 'primary' as const, valueAxis: 'unresolved' as const }],
+  })).toBe('unsupported');
+});
+
 test('only columns on primary categories can pair with a line on visible secondary axes', () => {
   const model = combo(['bar', 'line'], { hidden: false });
   const [bar, line] = model.plotGroups!;
