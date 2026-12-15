@@ -6808,12 +6808,17 @@ impl BodyParseCursor {
                 // source scan found the successor of a break paragraph
                 // holding only measured source, and no field (§17.16) is open
                 // around it.
-                result.measured_text = self.break_line_source == BreakLineSource::Successor
+                // Break lines are off for the whole document where docDefaults
+                // name any hiding property (StyleMap::defaults_hide_marks).
+                let break_lines_on = !style_map.defaults_hide_marks();
+                result.measured_text = break_lines_on
+                    && self.break_line_source == BreakLineSource::Successor
                     && !result.mark_vanish
                     && !result.mark_spec_vanish
                     && !starts_in_field
                     && self.field.top().is_none();
-                let break_source = self.break_line_source == BreakLineSource::BreakParagraph;
+                let break_source =
+                    break_lines_on && self.break_line_source == BreakLineSource::BreakParagraph;
                 // word-page-break-line-occupancy: a page break inside a field
                 // result is unmeasured and keeps the earlier path. The field
                 // state at the break itself counts: open when the paragraph

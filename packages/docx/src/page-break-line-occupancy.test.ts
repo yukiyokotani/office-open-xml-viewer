@@ -80,6 +80,8 @@ type Options = Readonly<{
   withoutBreakLines?: boolean;
   /** Children of w:footnotes (separators are added). */
   footnotes?: string;
+  /** Extra children of the docDefaults run properties. */
+  defaultRunProperties?: string;
   /** Children of w:endnotes (separators are added). */
   endnotes?: string;
   /** Children of w:numbering; relationship `pic` names the test image. */
@@ -157,7 +159,7 @@ function layoutPages(body: string, options: Options = {}) {
 
 function documentFor(body: string, {
   mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
-  footnotes, endnotes, numbering, rootAttributes = '',
+  footnotes, endnotes, numbering, defaultRunProperties = '', rootAttributes = '',
 }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
@@ -187,7 +189,7 @@ function documentFor(body: string, {
     ...(header !== undefined ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${header}</w:hdr>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:pic="${pic}" ${rootAttributes}><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
-      <w:rPrDefault><w:rPr>${sz(16)}</w:rPr></w:rPrDefault>
+      <w:rPrDefault><w:rPr>${sz(16)}${defaultRunProperties}</w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
     </w:docDefaults>${styles}</w:styles>`],
     ...(settings ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
@@ -1141,6 +1143,18 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       ] as const) {
         const body = `${lines('L', k)}${boxed(reference)}${BREAK}${para('TEXT')}`;
         for (const mode of [{ mode: 15 }, {}] as const) same(body, { ...mode, ...notes, rootAttributes: `xmlns:v="${v}"` });
+      }
+    }
+  });
+
+  it('keeps the earlier path in a document whose defaults name a hiding property', () => {
+    // docDefaults hide every run; the default paragraph style shows them
+    // again (vanish val=0), so marks look shown after the merge.
+    const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="N"><w:name w:val="Normal"/><w:rPr><w:vanish w:val="0"/><w:specVanish w:val="0"/><w:webHidden w:val="0"/></w:rPr></w:style>';
+    for (const hiding of ['<w:vanish/>', '<w:specVanish/>', '<w:webHidden/>']) {
+      for (const k of [9, 10]) {
+        const body = `${lines('L', k)}${BREAK}${para('TEXT')}`;
+        for (const mode of [{ mode: 15 }, {}] as const) same(body, { ...mode, styles, defaultRunProperties: hiding });
       }
     }
   });

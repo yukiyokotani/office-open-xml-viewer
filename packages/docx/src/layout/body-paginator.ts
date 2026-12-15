@@ -3633,12 +3633,6 @@ function* paginateBodyPassSteps(
   // line commits its transition at the mark, so the destination page's
   // checkpoint holds this decision for a replay that starts there.
   let skippedSplitMarkEntryIndex = -1;
-  // WORD_PAGE_BREAK_LINE_OCCUPANCY: what occupies a column the flow entered
-  // at a column break (whose paragraph mark opens it) is unmeasured, and a
-  // continuous section can change the column set on the same page; so a
-  // document with any multi-column section or any body column break places
-  // no break line at all (no control has either beside an applied line).
-  const breakLinesBesideColumns = documentHasColumns(input);
   let pageAcceptances: string[] = [];
   let restorePageCheckpoint: () => PageEntryResume = () => { throw new Error('Missing page note checkpoint'); };
   let installModernNoteArea = () => {};
@@ -3985,7 +3979,10 @@ function* paginateBodyPassSteps(
           // for the whole document. #2505 r12 shows the line moving from a
           // full column to the next, but what occupies a column the flow
           // entered at a column break is unmeasured.
-          || breakLinesBesideColumns
+          // A document with any multi-column section or any body column
+          // break places no break line at all (no control has either beside
+          // an applied line); asked only of a candidate that gets here.
+          || documentHasColumns(input)
           || activeRegion(state).section.columns.length > 1
           // A region a continuous section opened below earlier content, with
           // the break at its start: no control measured it, so the earlier
