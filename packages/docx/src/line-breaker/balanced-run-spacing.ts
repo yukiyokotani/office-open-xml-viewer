@@ -31,21 +31,43 @@ function faceKanaAreEmWide(
   const key = `${routeFingerprint}|${request.weight}|${request.style}`;
   const known = faces.get(key);
   if (known !== undefined) return known;
+  // One measurement of the whole probe, not one per kana: per-cluster
+  // geometry costs a measurement per prefix. A face's kana are never wider
+  // than its em (they sit in the full-width cell; proportional faces only
+  // narrow them), so the probe is one em per kana exactly when every kana is.
   const probe = shape({
     ...independentTextShapeRequest(request, WORD_BALANCED_RUN_SPACING_KANA_PROBE),
     fontHint: 'eastAsia',
     measure: true,
-    clusterGeometry: true,
+    clusterGeometry: false,
   });
-  const clusters = probe.clusters ?? [];
   // The probe must be drawn by the face being judged: a kana that falls back
   // to another face says nothing about this one.
+  const count = WORD_BALANCED_RUN_SPACING_KANA_PROBE.length;
   const emWide = probe.spans.length > 0
     && probe.spans.every((span) => span.fontRoute.fingerprint === routeFingerprint)
-    && clusters.length === WORD_BALANCED_RUN_SPACING_KANA_PROBE.length
-    && clusters.every((cluster) => wordBalancedRunSpacingEmWide(cluster.advancePt, request.fontSizePt));
+    && wordBalancedRunSpacingEmWide(probe.advancePt / count, request.fontSizePt);
   faces.set(key, emWide);
   return emWide;
+}
+
+const graphemeAnswerCache = new WeakMap<object, Map<string, Map<string, boolean>>>();
+
+/** Per-grapheme answers for the faces of `request`, or undefined when the
+ * request crosses language ranges (its faces vary along the text). */
+function graphemeAnswers(service: object, request: Readonly<TextShapeRequest>): Map<string, boolean> | undefined {
+  if (request.languageRanges !== undefined) return undefined;
+  let byRequest = graphemeAnswerCache.get(service);
+  if (!byRequest) graphemeAnswerCache.set(service, byRequest = new Map());
+  const key = JSON.stringify([
+    request.fonts, request.themeFonts, request.themeFontPresence, request.fontHint, request.weight,
+    request.style, request.fontSizePt, request.kerning, request.verticalForms, request.language,
+    request.eastAsiaLanguage, request.complexScriptLanguage, request.scriptClassLanguage,
+    request.canvasEastAsiaLanguage, request.canvasLanguagePin, request.complexScript,
+  ]);
+  let answers = byRequest.get(key);
+  if (!answers) byRequest.set(key, answers = new Map());
+  return answers;
 }
 
 /**
@@ -72,14 +94,25 @@ export function balancedRunSpacingParts(
   let emGlyphDouble: ((start: number, end: number) => boolean) | undefined;
   if (classes.includes('em-glyph') && measurement) {
     const request = measurement.request();
-    const shaped = measurement.shape({ ...request, measure: true, clusterGeometry: true });
-    const clusters = shaped.clusters ?? [];
+    // A grapheme's answer depends on the faces and size the request selects,
+    // not on its neighbours: reuse it across pieces, so text whose graphemes
+    // were all judged before is not shaped again.
+    const known = graphemeAnswers(measurement.service, request);
+    const pending = classes.some((kind, index) => kind === 'em-glyph'
+      && known?.get(text.slice(bounds[index]!, bounds[index + 1]!)) === undefined);
+    let shaped: TextShapeResult | undefined;
+    if (pending) shaped = measurement.shape({ ...request, measure: true, clusterGeometry: true });
     emGlyphDouble = (start, end) => {
-      const span = shaped.spans.find((candidate) => candidate.start <= start && start < candidate.end);
-      const cluster = clusters.find((candidate) => candidate.range.start === start);
-      return span !== undefined && cluster !== undefined && cluster.range.end === end
+      const grapheme = text.slice(start, end);
+      const cached = known?.get(grapheme);
+      if (cached !== undefined) return cached;
+      const span = shaped!.spans.find((candidate) => candidate.start <= start && start < candidate.end);
+      const cluster = shaped!.clusters?.find((candidate) => candidate.range.start === start);
+      const double = span !== undefined && cluster !== undefined && cluster.range.end === end
         && wordBalancedRunSpacingEmWide(cluster.advancePt, request.fontSizePt)
         && faceKanaAreEmWide(measurement.service, measurement.shape, request, span.fontRoute.fingerprint);
+      known?.set(grapheme, double);
+      return double;
     };
   }
   const parts: { text: string; factor: 1 | 2 }[] = [];

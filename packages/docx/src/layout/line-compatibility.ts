@@ -1138,7 +1138,9 @@ export const WORD_BALANCED_RUN_SPACING_KANA_PROBE = String.fromCodePoint(
 
 /** Inclusive code point ranges, as pairs, that
  * {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH} measured double in every
- * face. U+4E00-9FFF is the block the 25 sampled ideographs come from. */
+ * face. U+4E00-9FFF is the block the 25 sampled ideographs come from; all
+ * 25 doubled, as ECMA-376 §17.15.3.3 has every double-byte character take
+ * twice the width of a single-byte one, so the block is taken whole. */
 const BALANCED_RUN_SPACING_ALWAYS_DOUBLE: readonly number[] = [
   0x3008, 0x3011, 0x3014, 0x3015, 0x309B, 0x309C, 0x30FB, 0x30FB,
   0x31F0, 0x31F0, 0x4E00, 0x9FFF, 0xFF01, 0xFF01, 0xFF03, 0xFF06,
