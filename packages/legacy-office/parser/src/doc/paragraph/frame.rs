@@ -223,8 +223,10 @@ impl Frame {
         self.applied && self.written & !offsets == 0 && self.offsets_are_numeric()
     }
 
-    /// A frame without sprmPPc in the class the body controls measured:
+    /// A frame without sprmPPc in the class the body controls cover:
     /// numeric offsets, optionally sprmPDxaWidth and sprmPWr around (2).
+    /// The controls set width and wrap with X offsets only; with a Y offset
+    /// they are extrapolated.
     fn is_measured_anchorless_shape(&self) -> bool {
         let measured = [
             FrameProperty::X,
@@ -264,7 +266,9 @@ impl Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::doc) enum FrameGap {
     /// MS-DOC 2.6.2 gives sprmPPc no default, and the frame lies outside the
-    /// class whose placement without it the Word controls measured.
+    /// class whose placement without it the Word controls show (frames with
+    /// sprmPFNoAllowOverlap or sprmPFrameTextFlow keep
+    /// `UnrepresentableProperty` first).
     MissingAnchor,
     /// PositionCodeOperand value 3: "not absolutely positioned".
     UnpositionedAnchor,
@@ -293,12 +297,14 @@ impl Frame {
         }
         // MS-DOC 2.6.2 states no default for sprmPPc. Word places a body
         // frame without it as pcVert 0 (margin) and pcHorz 0 (column), the
-        // values 2.6.3 gives sprmTPc by default: a sprmPDyaAbs-only control
-        // sits 1440 twips below the top margin at the column edge, and
-        // sprmPDxaAbs-only controls (alone, with sprmPWr around or with
-        // sprmPDxaWidth) match an explicit sprmPPc 0x00 or 0x20
-        // horizontally. Only that measured class is projected; the story
-        // records the approximation where it keeps the frame.
+        // values 2.6.3 gives sprmTPc by default. Separate controls show each
+        // part: a sprmPDyaAbs-only frame sits 1440 twips below the top
+        // margin at the column edge, and sprmPDxaAbs frames (alone, with
+        // sprmPWr around or with sprmPDxaWidth) match an explicit sprmPPc
+        // 0x00 or 0x20 horizontally. A Y offset combined with width or wrap
+        // is extrapolated from those controls, not measured as a
+        // combination. Only this class is projected; the story records the
+        // approximation where it keeps the frame.
         if self.position_code.is_none() && !self.is_measured_anchorless_shape() {
             return Err(FrameGap::MissingAnchor);
         }

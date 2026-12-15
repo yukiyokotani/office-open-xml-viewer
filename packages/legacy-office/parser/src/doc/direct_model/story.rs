@@ -169,6 +169,7 @@ pub(super) fn project(
                 );
                 if main_story
                     && nested
+                    && context.source_cell_index.is_some()
                     && direct
                         .native_frame
                         .as_ref()
@@ -182,7 +183,8 @@ pub(super) fn project(
                     // move. The frame facts still segment rows ([MS-DOC]
                     // 2.4.3); rows split by them into adjacent tables are
                     // unobserved and keep the gate below, as do frames with
-                    // any other frame SPRM.
+                    // any other frame SPRM and depth-2 row terminators
+                    // (sprmPFInnerTtp), which no control covers.
                     crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
                     paragraph.frame_pr = None;
                 } else if table_context

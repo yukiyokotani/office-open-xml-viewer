@@ -2740,6 +2740,26 @@ fn nested_cell_offsets_without_other_frame_sprms_are_ordinary_flow() {
 }
 
 #[test]
+fn nested_row_terminator_offsets_stay_refused() {
+    // The Word controls cover nested cell paragraphs only. A depth-2 row
+    // terminator (sprmPFInnerTtp) with the same offsets keeps the gate.
+    let row = |frame: Vec<u8>| {
+        let mut properties = [nested_row(500), frame].concat();
+        if properties.len() % 2 == 0 {
+            properties.extend(sprm(0x2416, &[1], false));
+        }
+        properties
+    };
+    for frame in [offset(0x8418, 2880), offset(0x8419, 1440)] {
+        let bytes =
+            nested_frame_source_with_rows(Vec::new(), Vec::new(), row(frame.clone()), row(frame));
+        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
+            .expect_err("framed nested row terminator stays refused");
+        assert!(error.contains("unsupported formatting"), "{error}");
+    }
+}
+
+#[test]
 fn body_offsets_without_sprmppc_use_the_default_anchor() {
     let text = "a\rb\r";
     let units = text.encode_utf16().count();
@@ -2762,10 +2782,17 @@ fn body_offsets_without_sprmppc_use_the_default_anchor() {
     crate::rejection::take_best_effort();
     let result =
         super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).unwrap();
-    assert!(crate::rejection::take_best_effort().contains(&(
-        crate::rejection::BestEffort::Approximated,
-        "Word paragraph frame without sprmPPc"
-    )));
+    let approximated: Vec<_> = crate::rejection::take_best_effort()
+        .into_iter()
+        .filter(|(kind, _)| *kind == crate::rejection::BestEffort::Approximated)
+        .collect();
+    assert_eq!(
+        approximated,
+        [(
+            crate::rejection::BestEffort::Approximated,
+            "Word paragraph frame without sprmPPc"
+        )]
+    );
     let BodyElement::Paragraph(paragraph) = &result.document.body[0] else {
         panic!("paragraph")
     };
