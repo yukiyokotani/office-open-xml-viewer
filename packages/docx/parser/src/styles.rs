@@ -3966,7 +3966,7 @@ mod tests {
         ] {
             let resolved = frame(kept).unwrap_or_else(|| panic!("{kept} keeps the frame"));
             // The authored 0 stays for frame identity; layout sizes it
-            // automatically ([MS-DOC] sprmPDxaWidth).
+            // automatically, as Word does.
             assert_eq!(resolved.w, Some(0.0), "{kept}");
         }
         assert_eq!(

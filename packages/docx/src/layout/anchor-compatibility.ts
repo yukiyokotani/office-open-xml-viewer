@@ -353,7 +353,7 @@ export const WORD_FRAME_ZERO_WIDTH_AUTOMATIC = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/style-frame-cancel.test.ts#keeps the text of a w="0" frame on one line',
   },
-  description: 'Size a paragraph frame (not a table cell-owner host) whose effective authored w is literally "0" to its content, as for an omitted w; another spelling that reads as 0 keeps the exact width. ECMA-376 §17.3.1.11 makes a present w exact; [MS-DOC] 2.6.2 sprmPDxaWidth defines 0 as automatic width, and Word for Mac 16.115.3 (#2618) and Word for Windows 16.0.20625 controls (#2626 C1-C6) keep the text of every w="0" frame on its lines. The authored 0 stays on the FramePr, so adjacent frames keep separate §17.3.1.11 identities.',
+  description: 'Size a paragraph frame (not a table cell-owner host) whose effective authored w is literally "0" to its content, as for an omitted w; another spelling that reads as 0 keeps the exact width. ECMA-376 §17.3.1.11 makes a present w exact, but Word for Mac 16.115.3 (#2618) and Word for Windows 16.0.20625 controls (#2626 C1-C6) keep the text of every w="0" frame on its lines. The authored 0 stays on the FramePr, so adjacent frames keep separate §17.3.1.11 identities.',
 });
 
 /** The parser's private fact that the effective raw w is literally "0". */
