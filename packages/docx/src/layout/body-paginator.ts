@@ -972,9 +972,9 @@ function documentHasColumns(input: BodyLayoutInput): boolean {
  * after a page break (past its retained split mark), when it is the one
  * successor #2505 r10/r12 measured with more than one control; otherwise
  * 'decline', which keeps the earlier path. Admitted, and nothing else, by the
- * parser's raw source scan (parser break_line_source: a positive list of
- * element and attribute names, read before any Markup Compatibility
- * processing, for a direct child of w:body): the body paragraph right after
+ * parser's raw source scan (parser break_line_source: WordprocessingML
+ * elements only, read before any Markup Compatibility processing, for a
+ * direct child of w:body): the body paragraph right after
  * the break paragraph, of text only (an empty paragraph included, no break of
  * any kind, no section properties, no field open around it, a shown mark),
  * carrying no note shapes, without a frame, pageBreakBefore or a

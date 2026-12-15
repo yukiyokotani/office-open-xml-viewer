@@ -442,8 +442,6 @@ const MC_ROOT = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibilit
  * raw source). `run` wraps a run; `paragraph` adds paragraph-level content;
  * `tag` changes a start tag; `block` wraps the block. */
 const PROVENANCE = {
-  ignorableAttribute: { tag: ' x:extra="1"' },
-  namespaceDeclaration: { tag: ' xmlns:y="urn:y"' },
   ignorableElement: { paragraph: '<x:extra/>' },
   alternateContent: { run: (run: string) => `<mc:AlternateContent><mc:Choice Requires="wps">${run}</mc:Choice><mc:Fallback>${run}</mc:Fallback></mc:AlternateContent>` },
   alternateContentBlock: { block: (block: string) => `<mc:AlternateContent><mc:Choice Requires="wps">${block}</mc:Choice><mc:Fallback>${block}</mc:Fallback></mc:AlternateContent>` },
@@ -465,17 +463,11 @@ type ProvenanceKind = keyof typeof PROVENANCE;
 const PROVENANCE_KINDS = Object.keys(PROVENANCE) as ProvenanceKind[];
 
 /** Put provenance `kind` into a paragraph or table; `at` (0..1) chooses
- * which run, start tag or paragraph it lands on. */
+ * which run or paragraph it lands on. */
 function withProvenance(block: string, kind: ProvenanceKind, at: number): string {
-  const entry: { tag?: string; paragraph?: string; run?: (run: string) => string; block?: (block: string) => string } = PROVENANCE[kind];
+  const entry: { paragraph?: string; run?: (run: string) => string; block?: (block: string) => string } = PROVENANCE[kind];
   const choose = <T,>(items: readonly T[]) => items[Math.min(items.length - 1, Math.floor(at * items.length))]!;
   if (entry.block) return entry.block(block);
-  if (entry.tag) {
-    const starts = [...block.matchAll(/<w:[A-Za-z]+/g)];
-    const start = choose(starts);
-    const end = start.index! + start[0].length;
-    return block.slice(0, end) + entry.tag + block.slice(end);
-  }
   const runs = [...block.matchAll(/<w:r(?: [^>]*)?>.*?<\/w:r>/g)];
   if (entry.run && runs.length > 0) {
     const run = choose(runs);
@@ -654,18 +646,13 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     expect(layout(`${lines('L', 10)}${richBreak}${richText}`, options)[1]).toBe('');
     // A table successor is not admitted (one #2505 control measured it).
     same(`${lines('L', 10)}${richBreak}${richTable}`, options);
-    const sites = (block: string) => [...block.matchAll(/<w:[A-Za-z]+/g)].length;
     const cases: [string, string][] = [];
     for (const kind of PROVENANCE_KINDS) {
-      // Every start tag for a tag change, every run or paragraph otherwise.
-      const spread = 'tag' in PROVENANCE[kind] ? sites(richBreak) : 3;
-      for (let site = 0; site < spread; site += 1) {
-        cases.push([withProvenance(richBreak, kind, (site + 0.5) / spread), richText]);
-      }
-      for (const next of [richText, richTable]) {
-        const spreadNext = 'tag' in PROVENANCE[kind] ? sites(next) : 3;
-        for (let site = 0; site < spreadNext; site += 1) {
-          cases.push([richBreak, withProvenance(next, kind, (site + 0.5) / spreadNext)]);
+      // Spread over the runs or paragraphs of each block.
+      for (let site = 0; site < 3; site += 1) {
+        cases.push([withProvenance(richBreak, kind, (site + 0.5) / 3), richText]);
+        for (const next of [richText, richTable]) {
+          cases.push([richBreak, withProvenance(next, kind, (site + 0.5) / 3)]);
         }
       }
     }

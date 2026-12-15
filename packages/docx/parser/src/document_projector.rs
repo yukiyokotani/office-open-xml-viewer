@@ -279,7 +279,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         if visible
                             && self.handle_start(namespace, &start, next_depth, source_offset)?
                         {
-                            self.start_raw_scan(namespace, &start, &context);
+                            self.start_raw_scan(namespace, &start);
                             self.append_retained_element(
                                 &start, &context, &mce_scope, *opaque, false,
                             )?;
@@ -340,7 +340,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         match kind {
                             ProcessedElementKind::Retained { opaque, .. } if visible => {
                                 if self.handle_empty(namespace, &empty, source_offset)? {
-                                    self.start_raw_scan(namespace, &empty, &context);
+                                    self.start_raw_scan(namespace, &empty);
                                     self.append_retained_element(
                                         &empty, &context, &mce_scope, opaque, true,
                                     )?;
@@ -1228,12 +1228,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
     /// Start the raw scan of a body paragraph whose capture `handle_start` /
     /// `handle_empty` just opened. Every captured block takes the successor
     /// mode, so only the block right after a break paragraph is a successor.
-    fn start_raw_scan(
-        &mut self,
-        namespace: Option<&str>,
-        root: &BytesStart<'_>,
-        context: &NamespaceContext,
-    ) {
+    fn start_raw_scan(&mut self, namespace: Option<&str>, root: &BytesStart<'_>) {
         if !self.classify_break_lines {
             return;
         }
@@ -1249,7 +1244,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         }
         let direct = capture.root_depth == body_depth.saturating_add(1);
         capture.scan = Some(BreakLineSourceScan::start(
-            namespace, root, context, direct, successor,
+            namespace, root, direct, successor,
         ));
     }
 
@@ -1812,10 +1807,7 @@ mod tests {
     fn provenance() -> Vec<(&'static str, String)> {
         let revision = r#"w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z""#;
         let mut kinds = vec![
-            ("ignorable attribute on the run", r#"<w:r x:extra="1">{RUN}</w:r>"#.to_string()),
-            ("ignorable attribute on run formatting", r#"<w:r><w:rPr><w:b x:extra="1"/></w:rPr>{RUN}</w:r>"#.to_string()),
             ("ignorable element", r#"<w:r><w:rPr><x:extra/></w:rPr>{RUN}</w:r>"#.to_string()),
-            ("ignorable attribute on the paragraph", r#"<w:r>{RUN}</w:r><!--P x:extra="1"-->"#.to_string()),
             ("alternate content", r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:r>{RUN}</w:r></mc:Choice><mc:Fallback><w:r>{RUN}</w:r></mc:Fallback></mc:AlternateContent>"#.to_string()),
             ("content control", r#"<w:sdt><w:sdtContent><w:r>{RUN}</w:r></w:sdtContent></w:sdt>"#.to_string()),
             ("custom XML", r#"<w:customXml w:element="e"><w:r>{RUN}</w:r></w:customXml>"#.to_string()),
@@ -1826,7 +1818,6 @@ mod tests {
             ("permission range", r#"<w:permStart w:id="1" w:edGrp="everyone"/><w:r>{RUN}</w:r><w:permEnd w:id="1"/>"#.to_string()),
             ("proofing mark", r#"<w:proofErr w:type="spellStart"/><w:r>{RUN}</w:r>"#.to_string()),
             ("comment range", r#"<w:commentRangeStart w:id="1"/><w:r>{RUN}</w:r><w:commentRangeEnd w:id="1"/>"#.to_string()),
-            ("namespace declaration", r#"<w:r xmlns:y="urn:y">{RUN}</w:r>"#.to_string()),
             ("comment", r#"<!-- c --><w:r>{RUN}</w:r>"#.to_string()),
             ("unknown element", r#"<w:r>{RUN}</w:r><w:unknownMark/>"#.to_string()),
             ("mark revision", format!(r#"<w:r>{{RUN}}</w:r><!--MARK<w:del {revision}/>-->"#)),
@@ -1844,9 +1835,6 @@ mod tests {
     /// A paragraph holding `run_content` in the provenance wrapper `kind`.
     fn paragraph_with(kind: &str, run_content: &str) -> String {
         let inner = kind.replace("{RUN}", run_content);
-        if let Some(rest) = inner.strip_suffix(r#"<!--P x:extra="1"-->"#) {
-            return format!(r#"<w:p x:extra="1">{rest}</w:p>"#);
-        }
         if let Some((rest, mark)) = inner.split_once("<!--MARK") {
             let mark = mark.trim_end_matches("-->");
             return format!(r#"<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{rest}</w:p>"#);
@@ -1879,16 +1867,9 @@ mod tests {
         assert_eq!(sources(&format!("{sect_break}{TEXT}")), [B, S]);
         assert_eq!(sources(&format!("{BREAK}{sect_text}")), [B, U]);
 
-        // Attributes: explicit expanded names per element and parent.
-        for (name, paragraph) in [
-            ("rsid outside the list", r#"<w:p w:rsidUnknown="1"><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
-            ("measure on a paragraph border", r#"<w:p><w:pPr><w:pBdr><w:top w:val="single" w:w="4"/></w:pBdr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
-            ("val on paragraph spacing", r#"<w:p><w:pPr><w:spacing w:val="4"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
-            ("paraId on a run", r#"<w:p><w:r w14:paraId="1A2B3C4D"><w:br w:type="page"/></w:r></w:p>"#.to_string()),
-            ("r:id on a section type", r#"<w:p><w:pPr><w:sectPr><w:type r:id="r1" w:val="nextPage"/></w:sectPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
-        ] {
-            assert_eq!(sources(&format!("{paragraph}{TEXT}")), [U, U], "{name}");
-        }
+        // Attributes are not checked: a tracked change inside properties is.
+        let numbering_change = r#"<w:p><w:pPr><w:numPr><w:ins w:id="9" w:author="a"/></w:numPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#;
+        assert_eq!(sources(&format!("{numbering_change}{TEXT}")), [U, U]);
         // Whitespace-only character data between elements is XML formatting
         // (pretty-printed source); any other character data outside w:t
         // declines.

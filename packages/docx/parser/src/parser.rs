@@ -6513,7 +6513,7 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// only measured source (`break_line_source`), so a deleted mark
 /// (§17.13.5.15), any other revision, container or unknown markup never
 /// reaches here.
-fn page_break_line(paragraph: &mut DocParagraph) -> Option<DocParagraph> {
+fn page_break_line(paragraph: &DocParagraph) -> Option<DocParagraph> {
     // A frame may come from the paragraph style, which the source scan does
     // not see.
     if paragraph.mark_vanish || paragraph.mark_spec_vanish || paragraph.frame_pr.is_some() {
@@ -6529,27 +6529,19 @@ fn page_break_line(paragraph: &mut DocParagraph) -> Option<DocParagraph> {
         return None;
     }
     // Copy the paragraph without the content and identity the line does not
-    // measure: the dropped parts are moved out and back, so the line holds no
-    // copy of them.
-    let runs = std::mem::take(&mut paragraph.runs);
-    let run_revisions = std::mem::take(&mut paragraph.run_revisions);
-    let complex_field_boundaries = std::mem::take(&mut paragraph.complex_field_boundaries);
-    let bookmarks = std::mem::take(&mut paragraph.bookmarks);
-    let comment_marks = std::mem::take(&mut paragraph.comment_marks);
-    let tab_stops = std::mem::take(&mut paragraph.tab_stops);
-    let numbering = paragraph.numbering.take();
-    let borders = paragraph.borders.take();
-    let paragraph_id = paragraph.paragraph_id.take();
-    let mut line = paragraph.clone();
-    paragraph.runs = runs;
-    paragraph.run_revisions = run_revisions;
-    paragraph.complex_field_boundaries = complex_field_boundaries;
-    paragraph.bookmarks = bookmarks;
-    paragraph.comment_marks = comment_marks;
-    paragraph.tab_stops = tab_stops;
-    paragraph.numbering = numbering;
-    paragraph.borders = borders;
-    paragraph.paragraph_id = paragraph_id;
+    // measure (a break paragraph's runs are a page break and hints only).
+    let mut line = DocParagraph {
+        runs: Vec::new(),
+        run_revisions: Default::default(),
+        complex_field_boundaries: Vec::new(),
+        bookmarks: Vec::new(),
+        comment_marks: Default::default(),
+        tab_stops: Default::default(),
+        numbering: None,
+        borders: None,
+        paragraph_id: None,
+        ..paragraph.clone()
+    };
     line.ends_at_hard_break = None;
     line.continues_paragraph = None;
     line.space_before = 0.0;
@@ -6904,7 +6896,7 @@ impl BodyParseCursor {
                             if break_in_field || lone_break_split_mark || !break_source {
                                 None
                             } else {
-                                page_break_line(&mut result).map(Box::new)
+                                page_break_line(&result).map(Box::new)
                             };
                         if !section_subsumes_page_break {
                             // Mode 15 retains the split mark in the model;
@@ -6938,13 +6930,13 @@ impl BodyParseCursor {
                             leading_column_break_line(child, &result, style_map, theme)
                                 .map(Box::new)
                         };
-                        let mut result = result;
+                        let result = result;
                         let mut break_line = if hinted_lone_break
                             && !break_in_field
                             && !lone_break_split_mark
                             && break_source
                         {
-                            page_break_line(&mut result).map(Box::new)
+                            page_break_line(&result).map(Box::new)
                         } else {
                             None
                         };
