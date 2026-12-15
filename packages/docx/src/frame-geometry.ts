@@ -13,7 +13,6 @@
 // single source of exclusion-rect construction).
 
 import type { FramePr } from './types.js';
-import { wordFrameAuthoredWidthPt } from './layout/anchor-compatibility.js';
 import type {
   AnchorGeometryContext,
   FloatRegistrationState,
@@ -237,9 +236,10 @@ export function computeFrameBox(
   // only band.start (= paraTop) is consumed there.
   const vBand = frameYContainer(fp.vAnchor, paraTop, contentH, state);
 
-  // Frame width: explicit `w` (exact) else natural content width (§17.3.1.11 w;
-  // an authored 0 is automatic, WORD_FRAME_ZERO_WIDTH_AUTOMATIC).
-  const frameW = wordFrameAuthoredWidthPt(fp) ?? contentW;
+  // Frame width: explicit `w` (exact) else natural content width (§17.3.1.11 w).
+  // Paragraph-frame callers pass an authored 0 as automatic
+  // (wordParagraphFrameGeometry); table hosts keep the exact width.
+  const frameW = fp.w != null ? fp.w : contentW;
 
   // Frame height. For a drop cap the height is `lines` × the anchor paragraph's
   // line height (§17.3.1.11 lines: "the height of the drop cap is the first N

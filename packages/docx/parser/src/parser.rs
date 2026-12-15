@@ -34,8 +34,9 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
-    parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt, RawTblBorders, RunFmt, StyleMap,
+    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
+    merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
+    RawTblBorders, RunFmt, StyleMap,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -8878,6 +8879,29 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
 
+    // A level's framePr joins the frame cascade at the same layer (Windows
+    // Word 16.0 frames every paragraph of a level whose pPr has
+    // `<w:framePr w:hAnchor="page" w:x="720"/>`, with or without its own
+    // framePr; #2626 control C8). Only paragraphs of such a level re-resolve.
+    let frame_pr = match level.and_then(|l| l.frame_layer.as_deref()) {
+        Some(level_frame) => {
+            let mut cascade = if direct_numbering {
+                let (mut styled, _) =
+                    style_map.resolve_para_cond(explicit_style_id.as_deref(), table_style_id, cond);
+                apply_para(&mut styled, level_frame);
+                styled
+            } else {
+                let mut lower = style_map.resolve_para_below_style(table_style_id, cond);
+                apply_para(&mut lower, level_frame);
+                apply_para(&mut lower, &paragraph_style);
+                lower
+            };
+            apply_direct_para(&mut cascade, &direct_para);
+            cascade.resolved_frame_pr()
+        }
+        None => base_para.resolved_frame_pr(),
+    };
+
     // Indent precedence (ECMA-376 §17.7.2 style hierarchy + §§17.7.8.1,
     // 17.9.22) depends on where numPr originated. Style-origin numbering is
     // applied before the paragraph style; direct numPr and its associated level
@@ -9024,13 +9048,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // defaults and table formatting, then style-origin numbering, then the
     // paragraph style, then directly selected numbering, then direct pPr. Each
     // layer's clears remove lower stops at their positions.
-    let selected_level = numbering
+    let level_tabs = numbering
         .as_ref()
-        .and_then(|num| num_map.get_level(num.num_id, num.level));
-    let level_tabs = selected_level.and_then(|l| l.tab_stops.clone());
-    // A level framePr keeps a frame the cascade would otherwise cancel
-    // (ParaFmt::resolved_frame_pr).
-    let numbering_level_frame = selected_level.is_some_and(|l| l.frame_pr_authored);
+        .and_then(|num| num_map.get_level(num.num_id, num.level))
+        .and_then(|l| l.tab_stops.clone());
     let tab_stops = match level_tabs.as_deref() {
         Some(level_tabs) => {
             let layer = |base: Vec<(f64, String, String)>, fmt: &ParaFmt| {
@@ -9165,9 +9186,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         snap_to_grid: base_para.snap_to_grid,
         // ECMA-376 §17.3.1.11 — text-frame / drop-cap properties, resolved
         // through the style chain. Some ⇒ paragraph is part of a text frame.
-        frame_pr: base_para
-            .resolved_frame_pr(numbering_level_frame)
-            .map(Box::new),
+        frame_pr: frame_pr.map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
     }
 }

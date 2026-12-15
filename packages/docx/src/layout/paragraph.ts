@@ -8751,6 +8751,7 @@ export function acquireRetainedFrameGroup(
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const fp = group.framePr;
+  // WORD_FRAME_ZERO_WIDTH_AUTOMATIC: an authored w="0" is automatic width.
   const authoredWidthPt = wordFrameAuthoredWidthPt(fp);
   const finalWidthPt = authoredWidthPt != null
     ? Math.max(0, authoredWidthPt)

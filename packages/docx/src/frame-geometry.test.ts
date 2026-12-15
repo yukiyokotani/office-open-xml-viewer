@@ -7,6 +7,7 @@ import {
 import type { FrameBox } from './frame-geometry.js';
 import type { FramePr } from './types.js';
 import type { FloatRect } from './float-layout.js';
+import { wordParagraphFrameGeometry } from './layout/anchor-compatibility.js';
 
 // Table-driven geometry assertions for paragraph frames / drop caps
 // (ECMA-376 §17.3.1.11). The VRT only exercises dropCap="drop" wrap="around"
@@ -498,5 +499,27 @@ describe('frame geometry (§17.3.1.11) — generic frame (dropCap="none") sizing
     registerFloat(b, fp, st);
     expect(st.floats).toHaveLength(1);
     expect(st.floats[0].side).toBe('bothSides');
+  });
+});
+
+describe('frame geometry (§17.3.1.11) — authored zero width', () => {
+  // #2626 round 2: a table cell-owner host keeps the exact authored w="0";
+  // only paragraph frames read it as automatic (wordParagraphFrameGeometry).
+  const zero = frame({ w: 0, hAnchor: 'page', vAnchor: 'page', xAlign: 'right', y: 36, wrap: 'around' });
+  const page = makeState({ pageWidth: 300, contentX: 72, contentW: 156, marginLeft: 72, marginRight: 72 });
+
+  it('keeps an exact zero width for the shared geometry (table hosts)', () => {
+    const b = box(zero, page, 0, 100, 20, 0);
+    expect(b.w).toBe(0);
+    expect(b.x).toBe(300);
+  });
+
+  it('sizes a paragraph frame with w="0" to its content', () => {
+    const geometry = wordParagraphFrameGeometry(zero);
+    expect(geometry.w).toBeUndefined();
+    expect(zero.w).toBe(0);
+    const b = box(geometry, page, 0, 100, 20, 0);
+    expect(b.w).toBe(100);
+    expect(b.x).toBe(200);
   });
 });
