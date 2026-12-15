@@ -3630,24 +3630,25 @@ fn max_crossing_left_value_axis<'a, 'input>(
             && child(n, "crosses").and_then(|c| attr(&c, "val")).as_deref() == Some("max")
     };
     let left = |n: roxmltree::Node| effective_ax_pos(n, None).as_deref() == Some("l");
-    if !left(first)
-        || !left(second)
-        || at_max(first) == at_max(second)
-        || root.descendants().any(|n| {
-            matches!(n.tag_name().name(), "catAx" | "dateAx")
-                && extract_axis_orientation(n).as_deref() == Some("maxMin")
-        })
-    {
+    if !left(first) || !left(second) || at_max(first) == at_max(second) {
         return None;
     }
     let axis = if at_max(first) { first } else { second };
-    // It must cross a real category axis: a scatter chart's two value axes
-    // (openpyxl writes both at axPos="l") have none and keep main's reading.
+    // It must cross a real category axis (a scatter chart's two value axes,
+    // which openpyxl writes both at axPos="l", have none and keep main's
+    // reading), and no category axis may be reversed (max is then the left
+    // edge).
     let crossed = child(axis, "crossAx").and_then(|c| attr(&c, "val"))?;
-    root.descendants()
-        .any(|n| {
-            matches!(n.tag_name().name(), "catAx" | "dateAx")
-                && child(n, "axId").and_then(|c| attr(&c, "val")).as_deref() == Some(&*crossed)
-        })
-        .then_some(axis)
+    let mut crosses_category = false;
+    for n in root
+        .descendants()
+        .filter(|n| matches!(n.tag_name().name(), "catAx" | "dateAx"))
+    {
+        if extract_axis_orientation(n).as_deref() == Some("maxMin") {
+            return None;
+        }
+        crosses_category |=
+            child(n, "axId").and_then(|c| attr(&c, "val")).as_deref() == Some(crossed.as_str());
+    }
+    crosses_category.then_some(axis)
 }
