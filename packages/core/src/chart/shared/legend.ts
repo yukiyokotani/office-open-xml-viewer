@@ -7,7 +7,6 @@ import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerF
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
 import { axisLineWidthPx } from '../axis-style.js';
-import { EMU_PER_PT } from '../../units.js';
 import { localizedCategoryText } from '../chart-number-format.js';
 import { sharedCategoriesNumeric } from '../category-spacing.js';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
@@ -367,6 +366,9 @@ export function drawLegendSwatch(
   fallbackEffect?: ChartExElementStyle | null,
   directEffectIndex = 0,
   fallbackEffectIndex = directEffectIndex,
+  /** Upper bound on a filled key's resolved outline width in px, applied
+   *  after every default and minimum; set only for keys painted smaller. */
+  maxOutlinePx = Infinity,
 ): void {
   if (style === 'none') return;
   // A line/scatter series with markers shows the same compound key as Excel:
@@ -390,7 +392,7 @@ export function drawLegendSwatch(
   const body = (target: CanvasRenderingContext2D): void => drawLegendSwatchBody(
     target, style, color, x, y, w, h, fillPaint,
     outlinePaint, outlineColor, outlineWidthEmu, outlineDash,
-    outlineCustomDash, outlineCap, outlineJoin, ptToPx, shapeRotationDeg,
+    outlineCustomDash, outlineCap, outlineJoin, ptToPx, shapeRotationDeg, maxOutlinePx,
   );
   paintChartStyleEffects(
     ctx, directEffect, fallbackEffect, directEffectIndex,
@@ -426,6 +428,7 @@ function drawLegendSwatchBody(
   outlineJoin: string | null,
   ptToPx: number,
   shapeRotationDeg: number,
+  maxOutlinePx = Infinity,
 ): void {
   ctx.fillStyle = color;
   if (style === 'line') {
@@ -486,7 +489,7 @@ function drawLegendSwatchBody(
         ? resolveFill(outlinePaint, ctx, x, y, w, h, shapeRotationDeg)
         : outlineColor ? `#${outlineColor}` : null;
     if (resolvedOutline) {
-      const outlineWidth = axisLineWidthPx(outlineWidthEmu, ptToPx);
+      const outlineWidth = Math.min(axisLineWidthPx(outlineWidthEmu, ptToPx), maxOutlinePx);
       ctx.save();
       ctx.strokeStyle = resolvedOutline;
       ctx.lineWidth = outlineWidth;
@@ -934,9 +937,9 @@ const SHRUNK_LEGEND_KEY_GAP_PX = 1;
  *  their size. Paint only: the reservation, row count and row positions are
  *  never changed for a key. `room` comes from absolute coordinates, so a key
  *  that fits exactly may compare a few ulps over it; the measurement epsilon
- *  keeps such a key at full size. A shrunk key's outline is capped at half
- *  the side, so its inset stroke path never collapses to nothing (an
- *  outline-only key would otherwise vanish). */
+ *  keeps such a key at full size. A shrunk key's resolved outline width (after
+ *  the 0.5 pt minimum) is capped at half the side, so its inset stroke path
+ *  never collapses to nothing (an outline-only key would otherwise vanish). */
 function legendKeyBox(
   entry: LegendEntry,
   fontSize: number,
@@ -945,15 +948,11 @@ function legendKeyBox(
   cy: number,
   sw: number,
   room: number,
-): { x: number; y: number; w: number; h: number; outlineWidthEmu: number | null | undefined } | null {
+): { x: number; y: number; w: number; h: number; maxOutlinePx: number } | null {
   if (entry.swatchStyle !== 'fill'
     || legendSwatchHeight(entry, fontSize, ptToPx) <= room + LEGEND_MEASUREMENT_EPSILON_PX) return null;
   const side = Math.max(0, Math.min(sw, room - SHRUNK_LEGEND_KEY_GAP_PX));
-  const maxOutlinePx = side / 2;
-  const outlineWidthEmu = axisLineWidthPx(entry.outlineWidthEmu, ptToPx) > maxOutlinePx
-    ? maxOutlinePx / ptToPx * EMU_PER_PT
-    : entry.outlineWidthEmu;
-  return { x: x + (sw - side) / 2, y: cy - side / 2, w: side, h: side, outlineWidthEmu };
+  return { x: x + (sw - side) / 2, y: cy - side / 2, w: side, h: side, maxOutlinePx: side / 2 };
 }
 
 
@@ -1151,18 +1150,19 @@ export function drawLegend(
         setLegendFont(ctx, entryStyles[index], ptToPx);
         const swatchH = legendSwatchHeight(entries[index], fontSizes[index], ptToPx);
         const key = legendKeyBox(entries[index], fontSizes[index], ptToPx, rx, ry, sw, keyRoom)
-          ?? { x: rx, y: ry - swatchH / 2, w: sw, h: swatchH, outlineWidthEmu: entries[index].outlineWidthEmu };
+          ?? { x: rx, y: ry - swatchH / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
         drawLegendSwatch(
           ctx, entries[index].swatchStyle, entries[index].color,
           key.x, key.y, key.w, key.h,
           entries[index].marker, entries[index].fillPaint,
           entries[index].outlinePaint,
-          entries[index].outlineColor, key.outlineWidthEmu,
+          entries[index].outlineColor, entries[index].outlineWidthEmu,
           entries[index].outlineDash, entries[index].outlineCustomDash,
           entries[index].outlineCap, entries[index].outlineJoin,
           ptToPx, shapeRotationDeg,
           entries[index].directEffect, entries[index].fallbackEffect,
           entries[index].directEffectIndex, entries[index].fallbackEffectIndex,
+          key.maxOutlinePx,
         );
         ctx.fillStyle = entryStyles[index].color;
         ctx.textAlign = 'left';
@@ -1226,18 +1226,19 @@ export function drawLegend(
       : 2 * Math.min(ry + entryH / 2 - ly, ly + lh - (ry + entryH / 2));
     const swatchH = legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
     const key = legendKeyBox(entries[i], fontSizes[i], ptToPx, lx, ry + entryH / 2, sw, keyRoom)
-      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH, outlineWidthEmu: entries[i].outlineWidthEmu };
+      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
     drawLegendSwatch(
       ctx, entries[i].swatchStyle, entries[i].color,
       key.x, key.y, key.w, key.h,
       entries[i].marker, entries[i].fillPaint,
       entries[i].outlinePaint,
-      entries[i].outlineColor, key.outlineWidthEmu,
+      entries[i].outlineColor, entries[i].outlineWidthEmu,
       entries[i].outlineDash, entries[i].outlineCustomDash,
       entries[i].outlineCap, entries[i].outlineJoin,
       ptToPx, shapeRotationDeg,
       entries[i].directEffect, entries[i].fallbackEffect,
       entries[i].directEffectIndex, entries[i].fallbackEffectIndex,
+      key.maxOutlinePx,
     );
     setLegendFont(ctx, entryStyles[i], ptToPx);
     ctx.fillStyle = entryStyles[i].color; ctx.textAlign = 'left';

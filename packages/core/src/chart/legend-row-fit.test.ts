@@ -505,6 +505,40 @@ describe('filled legend keys under small legend text (#2632)', () => {
     }
   });
 
+  it('a shrunk outline-only key keeps its outline past the 0.5 pt minimum (r4)', () => {
+    // 6 px/pt: a 44 x 80 px manual side box holds the 42 px key slot but no
+    // text, so each entry is 4 px tall and its key is painted 3 px square.
+    // The cap applies to the resolved stroke (after the 0.5 pt = 3 px
+    // minimum), so the inset path stays 1.5 px rather than 0.
+    const strokes: Array<{ w: number; h: number }> = [];
+    const rec = textRecorder();
+    const ctx = new Proxy(rec.ctx as unknown as Record<string, unknown>, {
+      get(target, prop: string) {
+        if (prop === 'strokeRect') {
+          return (_x: number, _y: number, w: number, h: number) => { strokes.push({ w, h }); };
+        }
+        return target[prop];
+      },
+      set(target, prop: string, value) { target[prop] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const model = barModel({
+      legendPos: 'r',
+      legendFontSizeHpt: 100,
+      legendManualLayout: {
+        xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+        x: 0.8, y: 0.1, w: 44 / RECT.w, h: 80 / RECT.h,
+      },
+    }, ['Alpha', 'Bravo']);
+    model.series = model.series.map(s => ({ ...s, color: '00000000', lineColor: '000000', lineWidthEmu: 76200 }));
+    renderChart(ctx, model, RECT, 6);
+    const keyStrokes = strokes.filter(stroke => stroke.w <= 42 && stroke.h <= 42);
+    expect(keyStrokes).toHaveLength(2);
+    for (const stroke of keyStrokes) {
+      expect(stroke.w).toBeGreaterThan(0);
+      expect(stroke.h).toBeGreaterThan(0);
+    }
+  });
+
   it('keeps main\'s full-size keys and text rows whenever the keys fit', () => {
     // 4 pt and larger: the 7 pt key fits the text pitch, so nothing changes.
     for (const hpt of [400, 800, 1200]) {
