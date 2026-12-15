@@ -746,31 +746,33 @@ pub(super) fn parse_classic_impl(
         None
     };
 
-    // Two left value axes, one crossing its category axis at the maximum
-    // (#2616). `axPos` only records a side; `crosses` (§21.2.2.33,
-    // ST_Crosses §21.2.3.8 "max") says where an axis crosses its perpendicular
-    // axis, so a value axis that crosses a minMax category axis at its maximum
-    // stands at the right whatever its `axPos`. Excel draws it there as the
-    // secondary value axis. Writers that keep the default `axPos="l"` on the
-    // second value axis and set only `crosses="max"` produce this form, often
-    // with both chart groups sharing one category axis. Resolved only for the
-    // exact pair: two value axes, both `l`, exactly one with `crosses="max"`
-    // and no `crossesAt`, crossing one category axis whose orientation is
-    // absent or minMax, unique axis IDs, every chart group (populated or
-    // empty) a direct plotArea child that is a vertical column, line or area
-    // group binding exactly one category axis and one of the two value axes
-    // (the painters that place a secondary value axis at the right), and
-    // series on both value axes. Anything else (an empty group on one axis,
+    // Two value axes written at axPos="l", one crossing its category axis at
+    // the maximum (#2616). Office ignores `axPos` and places an axis from
+    // `crosses` (valAx), `crossesAt` (catAx/dateAx) and the perpendicular
+    // axis's scaling/orientation (MS-OE376, Part 4 §5.7.2.10,
+    // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/cb45ef55-15f4-42c6-84bc-b15cdfc8c604);
+    // `crosses` (§21.2.2.33, ST_Crosses §21.2.3.8 "max") on a minMax category
+    // axis therefore stands the axis at the right edge. Windows Excel's
+    // export of public specimen xlsx-027 (bars on one axis, the line on the
+    // max-crossing axis, both written "l") draws that axis at the right and
+    // the other at the left. Writers that keep the default `axPos="l"` on
+    // the second value axis and set only `crosses="max"` produce this form.
+    //
+    // "Primary" and "secondary" are this viewer's model slots, not OOXML
+    // terms: the painters draw the primary value axis at the left and the
+    // secondary at the right, so the pair is resolved only when the
+    // effective edges are exactly that. The max-crossing axis must cross a
+    // minMax category axis at max (right), and the other must cross a minMax
+    // category axis at autoZero or min with no crossesAt (left; on a reversed
+    // category axis min is the right edge, and crossesAt can stand it
+    // anywhere). The rest of the rule: exactly two value axes, unique axis
+    // IDs, every chart group (populated or empty) a direct plotArea child that
+    // is a vertical column, line or area group binding exactly one category
+    // axis and one of the two value axes (in either axId order), and series
+    // on both value axes. Anything else (an empty group on one axis,
     // horizontal bars, scatter/bubble/3-D/stock/radar groups, a group outside
     // the plot area's own children) keeps the positional selection and the
     // same-side ambiguity below unchanged.
-    // Office's implementation note on axPos (MS-OE376, Part 4 §5.7.2.10,
-    // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/cb45ef55-15f4-42c6-84bc-b15cdfc8c604)
-    // says Office ignores axPos and places an axis from `crosses` (valAx),
-    // `crossesAt` (catAx/dateAx) and the perpendicular axis's
-    // scaling/orientation. "Primary" and "secondary" are this viewer's model
-    // slots, not OOXML terms: the value axis standing at the right is mapped
-    // to the secondary slot so the existing painters draw it there.
     let value_axes_split_by_crossing = (|| {
         if is_scatter_axes || val_ax_nodes.len() != 2 {
             return None;
@@ -791,18 +793,35 @@ pub(super) fn parse_classic_impl(
             (true, false) => (second, first),
             _ => return None,
         };
-        let crossed_id = child(secondary, "crossAx")
-            .and_then(|node| attr(&node, "val"))
-            .and_then(|value| parse_chart_axis_id_value(&value))?;
-        let mut crossed = real_cat_ax_nodes
-            .iter()
-            .filter(|axis| ax_id_of(axis).as_ref() == Some(&crossed_id));
-        let crossed_axis = crossed.next()?;
-        if crossed.next().is_some()
-            || !matches!(
-                extract_axis_orientation(*crossed_axis).as_deref(),
-                None | Some("minMax")
-            )
+        // The one category axis `axis` crosses, when its orientation is
+        // absent or minMax (the painters' left-to-right category order).
+        let crosses_forward_category_axis = |axis: &roxmltree::Node| {
+            let crossed_id = child(*axis, "crossAx")
+                .and_then(|node| attr(&node, "val"))
+                .and_then(|value| parse_chart_axis_id_value(&value));
+            let mut crossed = real_cat_ax_nodes
+                .iter()
+                .filter(|candidate| crossed_id.is_some() && ax_id_of(candidate) == crossed_id);
+            match (crossed.next(), crossed.next()) {
+                (Some(crossed_axis), None) => matches!(
+                    extract_axis_orientation(*crossed_axis).as_deref(),
+                    None | Some("minMax")
+                ),
+                _ => false,
+            }
+        };
+        // Left edge: autoZero (the first category for a category axis, and
+        // the default) or min on a forward category axis, no crossesAt.
+        let primary_at_left = child(primary, "crossesAt").is_none()
+            && matches!(
+                child(primary, "crosses")
+                    .and_then(|node| attr(&node, "val"))
+                    .as_deref(),
+                None | Some("autoZero") | Some("min")
+            );
+        if !primary_at_left
+            || !crosses_forward_category_axis(&primary)
+            || !crosses_forward_category_axis(&secondary)
             || ![primary, secondary].iter().all(|axis| {
                 let id = ax_id_of(axis);
                 id.is_some()
@@ -861,13 +880,20 @@ pub(super) fn parse_classic_impl(
                 .take(MAX_CHART_GROUP_AXIS_IDS + 1)
                 .map(|node| attr(&node, "val").and_then(|value| parse_chart_axis_id_value(&value)))
                 .collect::<Option<Vec<_>>>()?;
-            let [category, value] = ids.as_slice() else {
+            // Resolved by axis kind, as the plot-group axis claims below do,
+            // so either axId order binds the same pair.
+            let [first_id, second_id] = ids.as_slice() else {
                 return None;
             };
-            if !category_ids.contains(category) || (value != &primary_id && value != &secondary_id)
-            {
-                return None;
-            }
+            let is_value = |id: &String| id == &primary_id || id == &secondary_id;
+            let value = match (
+                category_ids.contains(first_id) && is_value(second_id),
+                category_ids.contains(second_id) && is_value(first_id),
+            ) {
+                (true, false) => second_id,
+                (false, true) => first_id,
+                _ => return None,
+            };
             if group
                 .children()
                 .any(|node| node.is_element() && node.tag_name().name() == "ser")

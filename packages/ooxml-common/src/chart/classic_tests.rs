@@ -3156,6 +3156,48 @@ mod tests {
             parse(&format!("{duplicate}{primary}{secondary}"), line_ids).0,
             shared,
         );
+
+        // Review round 3: both value axes stand at the right. Axis 100
+        // crosses a reversed category axis at min (its right edge) and axis
+        // 200 crosses a forward one at max. The painters' primary slot is the
+        // left edge, so the pair is not resolved and the groups keep main's
+        // ambiguity (the dispatcher leaves the chart unsupported).
+        let reversed_primary_cat = r#"<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="maxMin"/></c:scaling><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>"#;
+        let forward_line_cat = r#"<c:catAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="t"/><c:crossAx val="200"/></c:catAx>"#;
+        let both_right = format!(
+            "{reversed_primary_cat}{forward_line_cat}{}{}",
+            primary.replace("</c:valAx>", r#"<c:crosses val="min"/></c:valAx>"#),
+            secondary.replace(r#"crossAx val="10""#, r#"crossAx val="20""#),
+        );
+        let (groups, _, secondary_max, _) =
+            parse(&both_right, r#"<c:axId val="20"/><c:axId val="200"/>"#);
+        assert_eq!(groups[0].1, "unresolved");
+        assert_eq!(groups[1].1, "unresolved");
+        assert_eq!(secondary_max, None);
+        // A primary axis crossing at min on a forward category axis, or at
+        // an explicit category, is not resolved as the left axis unless it
+        // stands there: min is the left edge, crossesAt is declined.
+        let at_min = primary.replace("</c:valAx>", r#"<c:crosses val="min"/></c:valAx>"#);
+        assert_eq!(
+            parse(&format!("{cat_b}{at_min}{secondary}"), line_ids).0,
+            shared
+        );
+        let at_category = primary.replace("</c:valAx>", r#"<c:crossesAt val="3"/></c:valAx>"#);
+        assert_eq!(
+            unresolved(format!("{cat_b}{at_category}{secondary}")),
+            "unresolved"
+        );
+
+        // Review round 3: a group's axIds are classified by axis kind, so the
+        // value axis may come first.
+        assert_eq!(
+            parse(
+                &format!("{cat_b}{primary}{secondary}"),
+                r#"<c:axId val="200"/><c:axId val="10"/>"#,
+            )
+            .0,
+            shared,
+        );
     }
 
     #[test]
