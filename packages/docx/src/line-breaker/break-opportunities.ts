@@ -1,4 +1,5 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
+import { topLineAllowance } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
@@ -283,6 +284,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     sameLatinSpaceFace,
   } = context;
   const s = seg as LayoutTextSeg;
+  decideLineStartCompression(context, s);
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
   // its gap; one that starts the line does not.
   if (s.autoSpaceBeforePt !== undefined) {
@@ -1701,6 +1703,27 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   }
 }
 
+/** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the text segment `s` about to be
+ * fitted to a line that holds no ink yet decides, before it is fitted, how
+ * much wider the measure of that line is (topLineAllowance; performAvailW,
+ * wholeLineMeasure). The decision is kept for the line and drawn as decided
+ * (performFlush). */
+function decideLineStartCompression(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): void {
+  const { breakerState } = context;
+  if (breakerState.lineHasInk) return;
+  breakerState.lineStartCompressionPx = s.topLinePunct === true
+    ? topLineAllowance(s, breakerState.queue, context) : 0;
+}
+
+/** The measure of a whole line, as the current line's decisions see it.
+ * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line led by a compressed mark is
+ * laid out as in a measure wider by its half cell, and nothing else changes,
+ * so its decisions about what a whole line holds see that measure too. */
+function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
+  const { breakerState } = context;
+  return lineFitWidth(context, breakerState.lineMaxWidth) + breakerState.lineStartCompressionPx;
+}
+
 /** End the current line before the text segment `s`, which moves to the
  * next line leading a unit `unitWidth` wide. §17.3.1.16: the line's
  * line-end-forbidden end (its trailing openers, whichever runs they are of)
@@ -1709,9 +1732,13 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
 function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
   const { breakerState } = context;
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, lineFitWidth(context, breakerState.lineMaxWidth)));
+    retractedPx + unitWidth, wholeLineMeasure(context)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
-  if (retraction.kind !== 'retracted') return false;
+  if (retraction.kind !== 'retracted') {
+    // `s` goes on to lead the fresh line without being processed again.
+    decideLineStartCompression(context, s);
+    return false;
+  }
   breakerState.queue.unshift(s);
   queueRetraction(breakerState.queue, retraction);
   return true;
@@ -1912,7 +1939,7 @@ function prepareAtomicTextFit(
     const chunkWForFit = fitWidthFor(chunkW, chunkTrail, next, chunkTail);
     if (
       !fitsLineWidth(breakerState.currentWidth + chunkWForFit, availW()) &&
-      fitsLineWidth(chunkWForFit, lineFitWidth(context, breakerState.lineMaxWidth))
+      fitsLineWidth(chunkWForFit, wholeLineMeasure(context))
     ) {
       if (endLineBefore(context, s, chunkWForFit)) return true;
     }

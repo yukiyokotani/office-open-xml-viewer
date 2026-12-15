@@ -1,5 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression } from './punctuation-on-demand.js';
+import { isTopLineInkless } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -464,6 +465,7 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.snapBlock = null;
   breakerState.lineXOffset = 0;
   breakerState.lineMaxWidth = maxWidth;
+  breakerState.lineStartCompressionPx = 0;
   breakerState.lineWindowLeftPt = undefined;
   breakerState.lineWindowRightPt = undefined;
   breakerState.lineMarginExtension = marginExtensionWidth(operationState);
@@ -980,6 +982,7 @@ export function performRejectGap(
   breakerState.queue.restore(snapshot.queue);
   breakerState.currentLine = [];
   breakerState.admissions = [];
+  breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.latinLineGaps = [];
   breakerState.mixedSpace = createMixedSpaceState();
@@ -1053,7 +1056,8 @@ export function performAvailW(operationState: PassOperationState) {
   const { breakerState, firstIndent, widthPolicy } = operationState;
   return widthPolicy !== 'bounded'
     ? Number.POSITIVE_INFINITY
-    : lineFitWidth(operationState, breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0));
+    : lineFitWidth(operationState, breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0))
+      + breakerState.lineStartCompressionPx;
 }
 
 type LineFitState = Pick<PassOperationState,
@@ -1393,6 +1397,11 @@ export function performFlush(
       ? { listLabelFirstIndent: true as const } : {}),
     ...(breakerState.lineLabelShiftPx !== 0
       ? { listLabelShiftPx: breakerState.lineLabelShiftPx } : {}),
+    // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: drawn as decided when the line's
+    // measure was chosen (decideLineStartCompression); a line that took no
+    // ink took no mark.
+    ...(breakerState.lineStartCompressionPx > 0 && breakerState.lineHasInk
+      ? { lineStartCompressionPx: breakerState.lineStartCompressionPx } : {}),
     physicalLineIndex: breakerState.physicalLineIndex,
     ...(justifiedGapPlan
       ? {
@@ -1469,6 +1478,7 @@ export function performFlush(
   }
   breakerState.currentLine = [];
   breakerState.admissions = [];
+  breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
@@ -1740,6 +1750,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   commitMixedLineItem(breakerState, s, scale);
+  if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += committedWidth;
   // An end- or centre-aligned list label starts its width (or half of it)
   // before the label position, so the pen advances only by the rest.

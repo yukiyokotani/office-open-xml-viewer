@@ -415,6 +415,13 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Width an end- or centre-aligned list label starts before its position
      * on the current line (px). */
     lineLabelShiftPx: 0,
+    /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the leading half cell of the
+     *  opening mark that starts this line (px); the line has that much more
+     *  room and starts that much earlier. */
+    lineStartCompressionPx: 0,
+    /** The current line holds an item that is not inkless for the
+     *  line-start decision (isTopLineInkless). */
+    lineHasInk: false,
     lineMaxWidth: maxWidth,
     lineXOffset: 0,
     /** Absolute physical edges of the wrap window the current line fragment

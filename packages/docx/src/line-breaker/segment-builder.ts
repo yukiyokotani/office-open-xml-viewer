@@ -385,6 +385,17 @@ export function appendTextPiece(
       ? undefined
       : fitTextRegionByEntry.get(fitTextFragmentEntryIndex);
 
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION is measured for horizontal runs
+  // without character spacing, ruby or fitText. Any authored spacing (an
+  // explicit 0 included) and any fitText (a field result's too, which has no
+  // region index) decline. The language and the direction are those of the
+  // mark itself (top-line-punctuation.ts): a segment can cross language
+  // ranges, and a wrapped tail starts inside it.
+  const topLinePunctRun = environment.topLinePunct === true && environment.verticalCJK !== true
+    && effectiveCharacterSpacing === undefined && rubyGroup === undefined
+    && fitTextRegionIndex === undefined && r.fitTextVal === undefined
+    && acquiredTypography?.fitText === undefined ? true as const : undefined;
+
   // IX1 — resolve the run's hyperlink target ONCE (§17.16.22 external URL /
   // §17.16.23 internal anchor). An external URL (`r.hyperlink`) wins over the
   // internal `w:anchor` when both are present, matching the parser's rule.
@@ -466,6 +477,7 @@ export function appendTextPiece(
     hyperlink,
     rtl,
     overflowPunctuationEastAsianRun,
+    topLinePunctRun,
     reduced: false,
     firstSeg: true,
     gluePending: false,
@@ -1451,6 +1463,8 @@ interface SegmentEmissionState {
   readonly hyperlink: HyperlinkTarget | undefined;
   readonly rtl: true | undefined;
   readonly overflowPunctuationEastAsianRun: true | undefined;
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION may apply to the run's marks. */
+  readonly topLinePunctRun: true | undefined;
   reduced: boolean;
   firstSeg: boolean;
   gluePending: boolean;
@@ -2118,6 +2132,7 @@ function emitResolvedTextSegment(
     hyperlink,
     rtl,
     overflowPunctuationEastAsianRun,
+    topLinePunctRun,
     joinPreviousRun,
   } = emissionState;
   const {
@@ -2482,6 +2497,8 @@ function emitResolvedTextSegment(
     punctuationCompressions,
     ...(punctuationCompressionCapacities ? { punctuationCompressionCapacities } : {}),
     eastAsiaLanguage: r.langEastAsia,
+    // WORD_TOP_LINE_PUNCTUATION_COMPRESSION (topLinePunctRun above).
+    ...(topLinePunctRun ? { topLinePunct: true as const } : {}),
     overflowPunctuationEastAsianRun,
     overflowPunctuationBidiLanguage: r.langBidi,
     charScale: effectiveCharacterScale,

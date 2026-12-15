@@ -754,6 +754,7 @@ impl Context<'_> {
                             reflection: None,
                             scene3d: None,
                             sp3d: None,
+                            text_shape: None,
                         }),
                         inherited,
                     )?;

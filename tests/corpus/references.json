@@ -911,6 +911,14 @@
     "source": "40d927147c1575e390d4c5bff1a484101e6488034d825481f81acfbbfbfdd164",
     "pdf": "43f87b522246aa28a1760e904461270be01c9da13ee8d29106b3b45b302b15f3"
   },
+  "docx-120-wmf-default-charset.win.pdf": {
+    "source": "b69f75ec28b5c008d72598584e84b920fac0a81c54a227276090417a46c9bddc",
+    "pdf": "c61521c1c1d86bc4cd91fae27b2cf5bdc25321e08c71602721e871baaaf4d9af"
+  },
+  "docx-123-top-line-punctuation.win.pdf": {
+    "source": "cb978c05a71241fb2b8a6f2bf360e12145e9f6b604a36bd54e024828f8306950",
+    "pdf": "31a47b7a248d79deed1772ec51fe836562d1cc6aa8491164cd5ed920d43fc73b"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
@@ -1102,6 +1110,10 @@
   "pptx-024-scaled-linear-gradient.win.pdf": {
     "source": "ae4be6961f2b95b67aa1fbbf25d510d0445c034d40e38e6d0785df2006678213",
     "pdf": "ea0155c9058b285dc91bea8eb5ec4e430e9828a593e3faf81bc42ee8d6283f46"
+  },
+  "pptx-025-picture-fill-shape-text.win.pdf": {
+    "source": "092f82c68686e7ea7cd8c3b38b3dad3210b01088111fb3aa871ba61698f52f5c",
+    "pdf": "32c7bd61e66941454e267f6f2e2c43f720411bdb238e8876a0975ef6a533b892"
   },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
