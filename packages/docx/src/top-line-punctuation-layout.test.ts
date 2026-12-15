@@ -260,6 +260,16 @@ describe('topLinePunct through the parser and layout', () => {
       .toEqual(lineContents(paragraph(body, { bandPt: 36, pPr, top: false })));
   });
 
+  it('leaves a kashida paragraph alone where a wider measure would hold more', () => {
+    // A 44pt band: with the half cell the kashida line fit would hold all
+    // four cells, which the paragraph without the rule does not even in a
+    // band half a cell wider.
+    const body = (top: boolean) => `<w:p><w:pPr><w:ind w:left="8480"/><w:jc w:val="highKashida"/>${top ? '<w:topLinePunct/>' : ''}</w:pPr>`
+      + run('（甲甲甲') + '</w:p>';
+    expect(lineContents(body(true))).toEqual(lineContents(body(false)));
+    expect(lineContents(body(true))).toEqual(['（甲甲', '甲']);
+  });
+
   it('draws a mark that leads a line ended by a manual break as its measure was decided', () => {
     const br = '<w:r><w:br/></w:r>';
     const bold = (text: string) => run(text, 'ja-JP', '<w:b/>');
@@ -308,6 +318,8 @@ describe('topLinePunct through the parser and layout', () => {
     ['a regional-indicator pair (wider than without the rule)', [text('（甲甲甲'), mark('\u{1f1ef}\u{1f1f5}')], 39],
     ['a zero-width space after an opener (wider than without the rule)', [opener4, mark('​'), text('甲')], 39],
     ['seventeen regional indicators in their own run', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
+    ['an opener moved down with a non-breaking hyphen unit (wider than without the rule)', [text('甲甲'), text('（', 40, '<w:b/>'),
+      { kind: 'whole', text: '-乙', xml: run('乙').replace('<w:t xml:space="preserve">', '<w:noBreakHyphen/><w:t xml:space="preserve">') }, text('甲')], 36],
     ['an opener in its own run before a Latin word (wider than without the rule)', [text('甲甲甲'), text('（', 40, '<w:b/>'), text('ABC'), text(' 甲')], 36],
   ])('breaks a line led by a compressed mark as the paragraph without the rule breaks it a half cell wider: %s', (_path, tokens, bandPt, pPr = '') => {
     const on = lineContents(paragraph(tokensXml(tokens), { bandPt, pPr }));
