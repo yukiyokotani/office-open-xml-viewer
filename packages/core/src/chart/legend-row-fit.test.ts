@@ -135,8 +135,9 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     }
   }
 
-  it('reproduces the failing ratios the fit tolerance absorbs', () => {
-    // The pre-fix paint test; documents why the tolerance is needed.
+  it('reproduces the failing ratios that re-flooring the reserved band loses', () => {
+    // The pre-fix paint test: re-flooring the reserved height drops a row,
+    // which is why an automatic band reuses its reserved row count.
     const naiveRows = (hpt: number, rows: number): number => {
       const rowHeight = chartTextFontSizePx(hpt, PT_TO_PX)! + LEGEND_ROW_EXTRA_PX;
       const reserveH = rows * rowHeight + LEGEND_VERTICAL_PADDING;
@@ -365,8 +366,8 @@ describe('side legend text fit at fractional px/pt', () => {
 
   it('keeps the keys of a manual side legend too narrow for any text', () => {
     // A 1/48-wide box (13.33 px) holds the 9.33 px filled key but no text
-    // after the 4 px gap. The text slot is negative, and the roundoff
-    // tolerance must not turn it positive: that would wrap each label into
+    // after the 4 px gap. The text slot is negative, and a manual column
+    // uses main's exact width, so nothing may turn it positive: that would wrap each label into
     // more lines than the 20 px box holds and drop both keys.
     const box = { x: 0.8, y: 0.1, w: 1 / 48, h: 20 / RECT.h };
     const rec = textRecorder();
