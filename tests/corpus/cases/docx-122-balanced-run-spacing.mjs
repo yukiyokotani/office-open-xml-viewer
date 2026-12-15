@@ -30,7 +30,7 @@ const fixed = (runs, n, opts = {}) => ({ ...para(runs, opts), height: n });
 const caption = (text, before = 1) => ({ kind: 'p', style: 'caption', bold: true, lines: [text], before });
 
 export default {
-  id: 'docx-116',
+  id: 'docx-122',
   slug: 'balanced-run-spacing',
   format: 'docx',
   title: 'Run spacing with balanced character widths',
@@ -41,7 +41,7 @@ export default {
   ],
   parts: () => docxPackage([
     ...header({
-      id: 'docx-116',
+      id: 'docx-122',
       title: 'Run spacing with balanced character widths',
       verify: [
         'Verify: ideographs, kana and full-width letters are spaced',
