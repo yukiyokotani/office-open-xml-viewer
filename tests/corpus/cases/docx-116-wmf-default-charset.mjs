@@ -33,10 +33,10 @@ const picture = (face, charset, pitchAndFamily, draw) => wmf({
 });
 // FF_ROMAN | VARIABLE_PITCH for Symbol, FF_SWISS | VARIABLE_PITCH for Noto Sans.
 const PICTURES = [
-  ['A. Symbol, CharSet 2', 'SYMBOL_CHARSET, ExtTextOut: α+β=γ', picture('Symbol', SYMBOL_CHARSET, 0x12, R.extTextOut)],
-  ['B. Symbol, CharSet 1', 'DEFAULT_CHARSET, ExtTextOut: α+β=γ', picture('Symbol', DEFAULT_CHARSET, 0x12, R.extTextOut)],
-  ['C. Symbol, CharSet 1', 'DEFAULT_CHARSET, TextOut: α+β=γ', picture('Symbol', DEFAULT_CHARSET, 0x12, R.textOut)],
-  ['D. Noto Sans, CharSet 1', 'DEFAULT_CHARSET, ExtTextOut: a+b=g', picture('Noto Sans', DEFAULT_CHARSET, 0x22, R.extTextOut)],
+  ['A. Symbol, CharSet 2', 'ExtTextOut: α+β=γ', picture('Symbol', SYMBOL_CHARSET, 0x12, R.extTextOut)],
+  ['B. Symbol, CharSet 1', 'ExtTextOut: α+β=γ', picture('Symbol', DEFAULT_CHARSET, 0x12, R.extTextOut)],
+  ['C. Symbol, CharSet 1', 'TextOut: α+β=γ', picture('Symbol', DEFAULT_CHARSET, 0x12, R.textOut)],
+  ['D. Noto Sans, CharSet 1', 'ExtTextOut: a+b=g', picture('Noto Sans', DEFAULT_CHARSET, 0x22, R.extTextOut)],
 ].map(([title, note, bytes], i) => ({ title, note, rId: `rId${3 + i}`, file: `media/image${i + 1}.wmf`, bytes }));
 
 function inline(id, { title, rId }) {
@@ -78,9 +78,9 @@ export default {
       id: 'docx-116',
       title: 'WMF text under DEFAULT_CHARSET',
       verify: [
-        'Verify: each WMF plays the bytes "a+b=g" in the font named below',
-        'it; Symbol draws α+β=γ under CharSet 1 as under CharSet 2, and',
-        'Noto Sans under CharSet 1 draws a+b=g. No picture is blank.',
+        'Verify: each WMF plays "a+b=g" in the font below it.',
+        'Symbol draws α+β=γ under CharSet 1 as under 2;',
+        'Noto Sans draws a+b=g. No picture is blank.',
       ],
     }),
     { kind: 'raw', at: DOCX.rowLine(2), xml: TABLE },
