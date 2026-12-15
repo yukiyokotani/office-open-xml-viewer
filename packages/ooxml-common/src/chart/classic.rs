@@ -704,11 +704,6 @@ pub(super) fn parse_classic_impl(
     if val_ax_nodes.len() > MAX_CHART_PLOT_AXES {
         return None;
     }
-    let authored_ax_pos = |n: &roxmltree::Node| -> Option<String> {
-        n.children()
-            .find(|c| c.is_element() && c.tag_name().name() == "axPos")
-            .and_then(|c| attr(&c, "val"))
-    };
     // Office ignores axPos (MS-OE376 §5.7.2.10) and places a value axis from
     // its crossing (§21.2.2.33): one crossing a forward category axis at max
     // stands at the right edge. openpyxl's second-axis recipe (#2616) writes
@@ -716,37 +711,11 @@ pub(super) fn parse_classic_impl(
     // that one axis as axPos="r", the shape Excel itself saves, so the chart
     // takes the existing right-axis combo route unchanged. Only this
     // same-side pair (which main leaves unresolved) is re-read.
-    let crosses_at_max = |n: &roxmltree::Node| {
-        child(*n, "crossesAt").is_none()
-            && child(*n, "crosses")
-                .and_then(|c| attr(&c, "val"))
-                .as_deref()
-                == Some("max")
-    };
     let max_crossing_left_axis = match val_ax_nodes.as_slice() {
-        [first, second]
-            if authored_ax_pos(first).as_deref() == Some("l")
-                && authored_ax_pos(second).as_deref() == Some("l")
-                && crosses_at_max(first) != crosses_at_max(second)
-                && !root.descendants().any(|n| {
-                    matches!(n.tag_name().name(), "catAx" | "dateAx")
-                        && extract_axis_orientation(n).as_deref() == Some("maxMin")
-                }) =>
-        {
-            Some(if crosses_at_max(first) {
-                *first
-            } else {
-                *second
-            })
-        }
+        [first, second] => max_crossing_left_value_axis(root, *first, *second),
         _ => None,
     };
-    let ax_pos = |n: &roxmltree::Node| -> Option<String> {
-        if Some(*n) == max_crossing_left_axis {
-            return Some("r".to_string());
-        }
-        authored_ax_pos(n)
-    };
+    let ax_pos = |n: &roxmltree::Node| effective_ax_pos(*n, max_crossing_left_axis);
     let ax_id_of = |n: &roxmltree::Node| -> Option<String> {
         n.children()
             .find(|c| c.is_element() && c.tag_name().name() == "axId")
@@ -3635,4 +3604,40 @@ pub(super) fn parse_classic_impl(
         chartex_marker_symbol: None,
         chartex_connector_lines: None,
     })
+}
+
+/// `<c:axPos val>`, except that the value axis picked by
+/// [`max_crossing_left_value_axis`] reads as `"r"`. Kept out of line: it is
+/// called from many sites.
+#[inline(never)]
+fn effective_ax_pos(node: roxmltree::Node, right_edge: Option<roxmltree::Node>) -> Option<String> {
+    if Some(node) == right_edge {
+        return Some("r".to_string());
+    }
+    child(node, "axPos").and_then(|c| attr(&c, "val"))
+}
+
+/// The one of two `axPos="l"` value axes that crosses at max (with no
+/// `crossesAt`), when the other does not and no category axis is reversed.
+fn max_crossing_left_value_axis<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
+    first: roxmltree::Node<'a, 'input>,
+    second: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let at_max = |n: roxmltree::Node| {
+        child(n, "crossesAt").is_none()
+            && child(n, "crosses").and_then(|c| attr(&c, "val")).as_deref() == Some("max")
+    };
+    let left = |n: roxmltree::Node| effective_ax_pos(n, None).as_deref() == Some("l");
+    if !left(first)
+        || !left(second)
+        || at_max(first) == at_max(second)
+        || root.descendants().any(|n| {
+            matches!(n.tag_name().name(), "catAx" | "dateAx")
+                && extract_axis_orientation(n).as_deref() == Some("maxMin")
+        })
+    {
+        return None;
+    }
+    Some(if at_max(first) { first } else { second })
 }
