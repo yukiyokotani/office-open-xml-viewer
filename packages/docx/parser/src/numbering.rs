@@ -10,7 +10,7 @@ use ooxml_common::mce::select_alternate_content;
 use ooxml_common::ns::{attr_ns, is_w_ns, relationships};
 use ooxml_common::numbering::format_counter;
 use ooxml_common::numbering::{CounterEngine, CounterIdentity, LevelFacts};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -410,8 +410,9 @@ impl Default for LevelDef {
 pub struct NumberingMap {
     /// abstractNumId → declared `w:ilvl` → level. Keyed by the declared ilvl
     /// (§17.9.6), not by the `<w:lvl>` element's position: an abstractNum may
-    /// list its levels in any order or leave some out.
-    abstract_nums: HashMap<u32, HashMap<u32, LevelDef>>,
+    /// list its levels in any order or leave some out. Ordered by ilvl so walks
+    /// over levels (picture-bullet reads) stay deterministic.
+    abstract_nums: HashMap<u32, BTreeMap<u32, LevelDef>>,
     /// numId → abstractNumId
     num_to_abstract: HashMap<u32, u32>,
     /// numId → level override starts
@@ -424,7 +425,7 @@ pub struct NumberingMap {
     /// `lvlRestart` still controls later ancestor-triggered resets. Consulted
     /// before the abstract's levels in `get_level`,
     /// so lvlText/numFmt/indents/rPr/pStyle all substitute per-numId.
-    num_level_overrides: HashMap<u32, HashMap<u32, LevelDef>>,
+    num_level_overrides: HashMap<u32, BTreeMap<u32, LevelDef>>,
     /// Per-**abstractNumId** per-level counter. ECMA-376 §17.9.1 and §17.9.15
     /// define abstract numbering definitions and concrete numbering instances;
     /// they do not by themselves establish this runtime counter-store policy.
@@ -667,7 +668,7 @@ impl NumberingMap {
             let abs_id: u32 = abs_id_s.parse().unwrap_or(0);
             // §17.9.6 — each `<w:lvl>` names its level with the required
             // `w:ilvl`; the element order carries no meaning.
-            let mut levels = HashMap::new();
+            let mut levels = BTreeMap::new();
             for lvl_node in children_w(abs_node, "lvl") {
                 let Some(ilvl) = attr_w(lvl_node, "ilvl").and_then(|v| v.parse::<u32>().ok())
                 else {
@@ -691,7 +692,7 @@ impl NumberingMap {
             }
             // Level overrides
             let mut overrides = HashMap::new();
-            let mut level_overrides = HashMap::new();
+            let mut level_overrides = BTreeMap::new();
             for lvl_ov in children_w(num_node, "lvlOverride") {
                 let ilvl: u32 = attr_w(lvl_ov, "ilvl")
                     .and_then(|v| v.parse().ok())
@@ -911,8 +912,8 @@ fn counter_identity(aliases: &HashMap<u32, u32>, num_id: u32) -> CounterIdentity
 /// effective level definition's start, else 1.
 fn start_for(
     num_overrides: &HashMap<u32, HashMap<u32, u32>>,
-    abstracts: &HashMap<u32, HashMap<u32, LevelDef>>,
-    overrides: &HashMap<u32, HashMap<u32, LevelDef>>,
+    abstracts: &HashMap<u32, BTreeMap<u32, LevelDef>>,
+    overrides: &HashMap<u32, BTreeMap<u32, LevelDef>>,
     aliases: &HashMap<u32, u32>,
     num_id: u32,
     level: u32,
@@ -926,8 +927,8 @@ fn start_for(
 }
 
 fn level_facts<'a>(
-    abstracts: &'a HashMap<u32, HashMap<u32, LevelDef>>,
-    overrides: &'a HashMap<u32, HashMap<u32, LevelDef>>,
+    abstracts: &'a HashMap<u32, BTreeMap<u32, LevelDef>>,
+    overrides: &'a HashMap<u32, BTreeMap<u32, LevelDef>>,
     aliases: &HashMap<u32, u32>,
     num_id: u32,
     level: u32,
