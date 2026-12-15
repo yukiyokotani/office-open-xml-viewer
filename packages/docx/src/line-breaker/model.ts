@@ -1005,6 +1005,10 @@ export interface LineLayoutEnvironment {
   readonly lineGridActive?: boolean;
   /** Explicit paragraph character-allocation fact; omission is unknown. */
   readonly characterGridActive?: boolean;
+  /** §17.6.5 linesAndChars per-character delta of the paragraph's active
+   * character grid, in points (absent without such a grid). Read by
+   * WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH's automatic gap. */
+  readonly linesAndCharsDeltaPt?: number;
   /** Paragraph base direction after inherited bidi resolution. */
   readonly paragraphRtl?: boolean;
   readonly resolvedLocalFonts?: Readonly<Record<string, ResolvedFontMetric>>;

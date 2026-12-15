@@ -266,7 +266,7 @@ const stylesXml = (extra = '', docLang) => XML_DECL + `<w:styles ${W}>`
 
 // compatibilityMode 15 selects current Word layout instead of the Word 2007
 // compatibility mode a settings-less document opens in.
-const settingsXml = (extra = '', after = '') => XML_DECL + `<w:settings ${W}>${extra}<w:compat>`
+const settingsXml = (extra = '', after = '', compat = '') => XML_DECL + `<w:settings ${W}>${extra}<w:compat>${compat}`
   + '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
   + `</w:compat>${after}</w:settings>`;
 
@@ -283,6 +283,7 @@ export const FONT_TABLE_ENTRIES = [
 const FONT_TABLE = XML_DECL + `<w:fonts ${W}>${FONT_TABLE_ENTRIES}</w:fonts>`;
 
 /** Build a package. extra: { styles?: xml, docLang?: { val?, eastAsia?, bidi? } | null (docDefaults w:lang), settings?: xml (before w:compat),
+ * compat?: xml (w:compat children before compatSetting),
  * settingsAfter?: xml (after w:compat: themeFontLang, clrSchemeMapping, ...),
  * firstSection?: section, parts?: { path: xml|bytes }, rels?: [[id, type,
  * target]] (from word/document.xml), overrides?: { part: contentType },
@@ -313,7 +314,7 @@ export function docxPackage(blocks, extra = {}) {
     ]),
     'word/document.xml': document,
     'word/styles.xml': stylesXml(extra.styles, extra.docLang),
-    'word/settings.xml': settingsXml(extra.settings, extra.settingsAfter),
+    'word/settings.xml': settingsXml(extra.settings, extra.settingsAfter, extra.compat),
     ...(ownFontTable ? {} : { 'word/fontTable.xml': FONT_TABLE }),
     ...(extra.parts ?? {}),
   };

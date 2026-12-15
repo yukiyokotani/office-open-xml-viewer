@@ -50,6 +50,7 @@ import {
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
+import { balancedRunSpacingParts } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION,
@@ -1458,6 +1459,10 @@ interface SegmentEmissionState {
    * extension, TextShapeSpan.breakBefore false): it keeps that protection,
    * as the span itself would. Consumed by that emission. */
   unitContinuesPrevious?: boolean;
+  /** How many times the piece being emitted takes the run's §17.3.2.35
+   * spacing (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH); set while the parts
+   * of balancedRunSpacingParts are emitted, so they are not split again. */
+  balancedRunSpacingFactor?: 1 | 2;
   /** The run's display text around the emitted pieces, with a cursor. The
    * text service decides a script-scoped substitute's scope over this whole
    * contiguous context, not over one word (core fontSubstituteScriptScope). */
@@ -1705,6 +1710,50 @@ function pushSegmentPiece(
           ? { text: retainedContext.text, offset: retainedContext.offset + partOffset } : undefined,
       );
       partOffset += part.length;
+    }
+    return;
+  }
+  if (
+    emissionState.balancedRunSpacingFactor === undefined &&
+    compatOf(environment).balanceSingleByteDoubleByteWidth &&
+    !cs &&
+    !mappedSymbolUnicode &&
+    fitTextRegionIndex === undefined &&
+    !verticalGlyphFlow(environment) &&
+    (emissionState.effectiveCharacterSpacing ?? 0) !== 0
+  ) {
+    // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 a double-width
+    // character takes the run spacing twice. Split where that changes, so
+    // each segment keeps one uniform spacing (measure == paint).
+    const service = environment.layoutServices?.text;
+    const pieceStyle = (cs ? csItalic : base.italic) ? ('italic' as const) : ('normal' as const);
+    const pieceWeight = (cs ? csBold : base.bold) ? 700 : 400;
+    const parts = balancedRunSpacingParts(text, service ? {
+      service,
+      shape: (request) => service.shape(request),
+      request: () => unpinnedPieceShapeRequest(
+        emissionState, text, cs, pieceWeight, pieceStyle, mappedSymbolUnicode, retainedContext),
+    } : undefined);
+    let partOffset = 0;
+    for (const part of parts) {
+      emissionState.balancedRunSpacingFactor = part.factor;
+      try {
+        pushSegmentPiece(
+          emissionState,
+          part.text,
+          cs,
+          fontFamily,
+          parts.length === 1 ? authoritativeSpan : undefined,
+          compressCharacterWhitespace,
+          mappedSymbolUnicode,
+          retainedContext
+            ? { text: retainedContext.text, offset: retainedContext.offset + partOffset } : undefined,
+          rangeResolved,
+        );
+      } finally {
+        emissionState.balancedRunSpacingFactor = undefined;
+      }
+      partOffset += part.text.length;
     }
     return;
   }
@@ -2427,7 +2476,9 @@ function emitResolvedTextSegment(
     // base under a rightVertical guide; the cell gives the last one back.
     charSpacing: rubyGroup?.rightVerticalColumn === true
       ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
-      : effectiveCharacterSpacing,
+      : effectiveCharacterSpacing !== undefined && emissionState.balancedRunSpacingFactor === 2
+        ? effectiveCharacterSpacing * 2
+        : effectiveCharacterSpacing,
     punctuationCompressions,
     ...(punctuationCompressionCapacities ? { punctuationCompressionCapacities } : {}),
     eastAsiaLanguage: r.langEastAsia,

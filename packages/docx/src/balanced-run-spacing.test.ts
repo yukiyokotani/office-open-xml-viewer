@@ -1,0 +1,205 @@
+import { compatProfile } from './test-support/compat-environment.test-support.js';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import {
+  buildSegments,
+  layoutLines,
+  segAdvanceWidth,
+  type LayoutTextSeg,
+  type LineLayoutEnvironment,
+} from './line-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import {
+  WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH,
+  wordBalancedRunSpacingClass,
+  wordBalancedRunSpacingEmWide,
+} from './layout/line-compatibility.js';
+import type { DocRun, DocxDocumentModel } from './types.js';
+
+// WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 a double-width
+// character takes the §17.3.2.35 run spacing twice. The synthetic faces
+// below are told apart only by their measured advances (no font names reach
+// a decision): "Em Face" draws every kana one em wide, "Proportional Face"
+// draws kana narrower than the em.
+const EM = 10;
+
+function measureContext(): CanvasRenderingContext2D {
+  const context = {
+    font: '',
+    letterSpacing: '0px',
+    fontKerning: 'auto',
+    measureText(text: string) {
+      const proportional = context.font.includes('Proportional Face');
+      const width = [...text].reduce((sum, character) => {
+        const codePoint = character.codePointAt(0)!;
+        if (codePoint >= 0x3041 && codePoint <= 0x30ff) return sum + (proportional ? 7 : EM);
+        if (character === 'α') return sum + 6; // proportional Greek
+        if (character === 'Ω') return sum + EM; // em-wide Greek
+        if (codePoint >= 0x2000 && codePoint <= 0x2fff) return sum + EM;
+        if (codePoint >= 0x4e00 && codePoint <= 0x9fff) return sum + EM;
+        if (codePoint >= 0xff01 && codePoint <= 0xff5e) return sum + 6; // proportional full-width forms
+        return sum + 5;
+      }, 0);
+      return {
+        width,
+        actualBoundingBoxAscent: 8,
+        actualBoundingBoxDescent: 2,
+        fontBoundingBoxAscent: 8,
+        fontBoundingBoxDescent: 2,
+      } as TextMetrics;
+    },
+  };
+  return context as unknown as CanvasRenderingContext2D;
+}
+
+function model(): DocxDocumentModel {
+  return {
+    section: {},
+    body: [],
+    headers: { default: null, first: null, even: null },
+    footers: { default: null, first: null, even: null },
+  } as unknown as DocxDocumentModel;
+}
+
+function textRun(text: string, charSpacing: number, eastAsia = 'Em Face', extra: object = {}): DocRun {
+  return {
+    type: 'text',
+    text,
+    bold: false,
+    italic: false,
+    underline: false,
+    strikethrough: false,
+    fontSize: EM,
+    color: null,
+    fontFamily: 'Test Latin',
+    fontFamilyEastAsia: eastAsia,
+    fontHint: 'eastAsia',
+    charSpacing,
+    isLink: false,
+    background: null,
+    vertAlign: null,
+    ...extra,
+  } as unknown as DocRun;
+}
+
+function environment(enabled: boolean, extra: Partial<LineLayoutEnvironment> = {}): LineLayoutEnvironment {
+  return {
+    pageIndex: 0,
+    totalPages: 1,
+    compat: compatProfile({ balanceSingleByteDoubleByteWidth: enabled }),
+    layoutServices: createLayoutServices(model(), { measureContext: measureContext() }),
+    autoSpaceDE: false,
+    autoSpaceDN: false,
+    ...extra,
+  };
+}
+
+function spacing(runs: readonly DocRun[], enabled = true, extra: Partial<LineLayoutEnvironment> = {}): [string, number | undefined][] {
+  return buildSegments(runs, environment(enabled, extra))
+    .filter((segment): segment is LayoutTextSeg => 'text' in segment)
+    .map((segment) => [segment.text, segment.charSpacing]);
+}
+
+describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
+  it('records the Windows Word sweep as its evidence', () => {
+    expect(WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH.evidence).toEqual({
+      kind: 'office-observation',
+      syntheticFixtureId: 'balance-run-spacing-character-class-sweep',
+      application: 'Microsoft Word',
+      version: '16.0.20625',
+      platform: 'Windows',
+    });
+  });
+
+  it('classifies the measured inventory', () => {
+    const kind = (character: string) => wordBalancedRunSpacingClass(character.codePointAt(0)!);
+    // Always double: ideographs, full-width forms, CJK brackets, U+30FB.
+    for (const character of ['永', '仝', 'Ａ', '，', '．', '（', '￥', '「', '】', '・', '゛', 'ㇰ', '｟']) {
+      expect(kind(character), character).toBe('double');
+    }
+    // Double only for an em-wide glyph in an em-kana face.
+    for (const character of ['あ', 'ア', 'ー', '、', '。', '　', '々', 'Ω', 'α', 'Я', '─', '→', '※', '—', '‘']) {
+      expect(kind(character), character).toBe('em-glyph');
+    }
+    // Single: Latin-1, half-width kana, ASCII, U+FF60, the unmodelled
+    // U+2010/2020/2021 (issue #2621), U+0020 and unmeasured code points.
+    for (const character of ['A', '1', ' ', '±', '§', '¢', 'ｱ', '｠', '‐', '†', '‡', '−', '＂', '㐀', '가']) {
+      expect(kind(character), character).toBe('single');
+    }
+  });
+
+  it('judges one em within half a 2048-unit font unit', () => {
+    expect(wordBalancedRunSpacingEmWide(10.5, 10.5)).toBe(true);
+    expect(wordBalancedRunSpacingEmWide(10.5 * 2049.5 / 2048, 10.5)).toBe(false);
+    expect(wordBalancedRunSpacingEmWide(10.5 * 2074 / 2048, 10.5)).toBe(false);
+    expect(wordBalancedRunSpacingEmWide(5.25, 10.5)).toBe(false);
+  });
+
+  it('doubles the spacing of ideographs and keeps it single for ASCII', () => {
+    expect(spacing([textRun('永永', -0.2), textRun('AB', -0.2, 'Em Face', { fontHint: undefined })])).toEqual([
+      ['永永', -0.4],
+      ['AB', -0.2],
+    ]);
+  });
+
+  it('doubles kana only in a face whose kana are all one em wide', () => {
+    expect(spacing([textRun('あい', 1)])).toEqual([['あい', 2]]);
+    expect(spacing([textRun('あい', 1, 'Proportional Face')])).toEqual([['あい', 1]]);
+    // Ideographs and full-width forms double in either face, at any advance.
+    expect(spacing([textRun('永Ａ', 1, 'Proportional Face')])).toEqual([['永Ａ', 2]]);
+  });
+
+  it('judges symbols by their own glyph in an em-kana face', () => {
+    expect(spacing([textRun('ΩαΩ', 1)])).toEqual([
+      ['Ω', 2],
+      ['α', 1],
+      ['Ω', 2],
+    ]);
+  });
+
+  it('keeps U+2010, U+2020 and U+2021 at single spacing (issue #2621)', () => {
+    expect(spacing([textRun('永‐†‡永', 1)])).toEqual([
+      ['永', 2],
+      ['‐†‡', 1],
+      ['永', 2],
+    ]);
+  });
+
+  it('changes nothing without the setting, without spacing or in vertical text', () => {
+    expect(spacing([textRun('永あ', 1)], false)).toEqual([['永あ', 1]]);
+    expect(spacing([textRun('永あ', 0)])).toEqual([['永あ', 0]]);
+    expect(spacing([textRun('永あ', 1)], true, { verticalCJK: true })).toEqual([['永あ', 1]]);
+  });
+
+  it('measures the doubled spacing after every double-width character', () => {
+    const [segment] = buildSegments([textRun('永永永', 1)], environment(true))
+      .filter((candidate): candidate is LayoutTextSeg => 'text' in candidate);
+    expect(segAdvanceWidth(segment!, 30, undefined, 1)).toBe(36);
+  });
+
+  it('counts the spacing after the line\'s last character in line fitting', () => {
+    const lineTexts = (width: number) => layoutLines(
+      measureContext(),
+      buildSegments([textRun('永'.repeat(4), 1)], environment(true))
+        .filter((segment): segment is LayoutTextSeg => 'text' in segment),
+      width, 0, 1, [], undefined, {}, 0, DEFAULT_KINSOKU_RULES, undefined, 36, width, false,
+    ).map((line) => line.segments
+      .filter((segment): segment is LayoutTextSeg => 'text' in segment)
+      .map((segment) => segment.text).join(''));
+    // Four ideographs of 10pt with 2pt after each: 48pt.
+    expect(lineTexts(48)).toEqual(['永永永永']);
+    expect(lineTexts(47.9)).toEqual(['永永永', '永']);
+  });
+
+  it('adds a quarter of the East Asian side\'s grid delta and doubled spacing to the automatic gap', () => {
+    const gap = (enabled: boolean, extra: Partial<LineLayoutEnvironment> = {}) => buildSegments(
+      [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
+      environment(enabled, { autoSpaceDE: true, ...extra }),
+    ).filter((segment): segment is LayoutTextSeg => 'text' in segment)
+      .map((segment) => segment.autoSpaceBeforePt);
+    // (10 + 2) / 4 and (10 - 0.5 + 2) / 4; without the setting a quarter em.
+    expect(gap(true)).toEqual([undefined, 3]);
+    expect(gap(true, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.875]);
+    expect(gap(false, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.5]);
+  });
+});

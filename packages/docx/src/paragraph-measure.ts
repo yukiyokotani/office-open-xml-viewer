@@ -430,6 +430,9 @@ export function measureParagraph(
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
     characterGridActive: context.characterGrid.active,
+    ...(context.characterGrid.active && context.characterGrid.kind === 'linesAndChars'
+      && context.characterGrid.deltaPt !== null
+      ? { linesAndCharsDeltaPt: context.characterGrid.deltaPt } : {}),
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
