@@ -56,9 +56,11 @@ type Options = Readonly<{
   margins?: readonly [number, number];
   /** Add the 1x1 PNG `word/media/a.png` as relationship `img`. */
   image?: boolean;
+  /** First-page (w:titlePg) and default header bodies. */
+  headers?: Readonly<{ first: string; default: string }>;
 }>;
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
-function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1, margins, image = false }: Options = {}) {
+function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1, margins, image = false, headers }: Options = {}) {
   const [top, bottom] = margins ?? (narrow ? [1520, 1200] : [400, 400]);
   // The two-column page is twice as wide, so each column is as wide as the
   // one-column page's.
@@ -71,12 +73,19 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote = 
       ${mode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
       ${image ? `<Relationship Id="img" Type="${rel}/image" Target="media/a.png"/>` : ''}
+      ${headers ? `<Relationship Id="hFirst" Type="${rel}/header" Target="header1.xml"/><Relationship Id="hDefault" Type="${rel}/header" Target="header2.xml"/>` : ''}
     </Relationships>`],
+    ...(headers ? [
+      ['word/header1.xml', `<w:hdr xmlns:w="${w}">${headers.first}</w:hdr>`],
+      ['word/header2.xml', `<w:hdr xmlns:w="${w}">${headers.default}</w:hdr>`],
+    ] as [string, string][] : []),
     ...(image ? [['word/media/a.png', PNG] as [string, Uint8Array]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}" xmlns:wp="${wp}" xmlns:a="${dml}" xmlns:pic="${pic}"><w:body>${body}<w:sectPr>
+      ${headers ? '<w:headerReference w:type="first" r:id="hFirst"/><w:headerReference w:type="default" r:id="hDefault"/>' : ''}
       <w:pgSz w:w="${columns > 1 ? 7200 : 4000}" w:h="2800"/>
       <w:pgMar w:top="${top}" w:right="400" w:bottom="${bottom}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
       ${columns > 1 ? `<w:cols w:num="${columns}" w:space="0"/>` : ''}
+      ${headers ? '<w:titlePg/>' : ''}
     </w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
@@ -145,6 +154,23 @@ describe('mode 15: a unit no band holds is retained alone, unclipped', () => {
     const first = tablesOf(pages)[0]!;
     expect(first.clipBounds).toBeDefined();
     expect(first.clipBounds!.yPt + first.clipBounds!.heightPt).toBeCloseTo(120, 3);
+  });
+
+  it('keeps the band-end clip on a page that holds a footnote reserve', () => {
+    // A paragraph with a footnote above a shaded row of one 110pt exact
+    // line: the row stays on page 1 and is clipped where the note band
+    // begins, not painted over it.
+    const shade = '<w:shd w:val="clear" w:color="auto" w:fill="CCCCCC"/>';
+    const tall = '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr><w:r><w:t>T</w:t></w:r></w:p>';
+    // A tall default header leaves later pages a 60pt band, so the row stays
+    // in the 70pt page 1 leaves below the paragraph and the note band.
+    const headers = { first: para('H'), default: lines('D', 6) };
+    const pages = layout(`${para('P', true)}${table(row(tall, '', shade))}${para('AFTER')}`, { mode: 15, footnote: true, headers });
+    expect(textsOf(pages)[0]).toMatch(/T/);
+    const first = tablesOf(pages)[0]!;
+    expect(first.clipBounds).toBeDefined();
+    const noteTop = Math.min(...pages[0]!.layers.notes.map((node) => node.flowBounds.yPt));
+    expect(first.clipBounds!.yPt + first.clipBounds!.heightPt).toBeLessThanOrEqual(noteTop + 1e-6);
   });
 
   it('paints a line taller than a 100pt band to its end, the next row on page 2', () => {

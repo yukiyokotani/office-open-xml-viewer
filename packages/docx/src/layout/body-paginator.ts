@@ -5182,6 +5182,7 @@ function* paginateBodyPassSteps(
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
+            ...(state.footnoteReservePt > 0 ? { footnoteReservePage: true as const } : {}),
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;

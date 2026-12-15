@@ -132,6 +132,9 @@ export interface BodyTableAcquisitionInput {
   /** The page holds a section region of more than one column
    * (WORD_OVER_BAND_CELL_UNIT is measured on pages of one column only). */
   readonly multiColumnPage?: true;
+  /** The page holds a committed footnote reserve (WORD_OVER_BAND_CELL_UNIT
+   * keeps the band-end clip there, as the note band begins below it). */
+  readonly footnoteReservePage?: true;
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;

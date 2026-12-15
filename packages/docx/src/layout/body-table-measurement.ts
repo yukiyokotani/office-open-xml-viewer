@@ -1879,13 +1879,16 @@ type InFlowTableFragment =
  * tables in notes are placed by their own rules and are given none. */
 function wordTableRowPolicies(
   compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
-  multiColumn: boolean,
+  request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage'>,
 ): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  // WORD_OVER_BAND_CELL_UNIT is measured on pages of one column without a
+  // footnote reserve; elsewhere the band-end clip is kept.
+  const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
     overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
     repeatedHeaderRowAdmission: compat.repeatedHeaderRowAdmission,
     overBandExactRow: compat.overBandExactRow === 'plain' ? undefined : compat.overBandExactRow,
-    overBandCellUnit: compat.overBandCellUnit === 'clip' || multiColumn ? undefined : compat.overBandCellUnit,
+    overBandCellUnit: compat.overBandCellUnit === 'clip' || cellUnitOff ? undefined : compat.overBandCellUnit,
   };
 }
 
@@ -1920,7 +1923,7 @@ function takeInFlowTableFragment(
     // So does a table nested in its rows, on a page no story narrows at its
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
-    ...wordTableRowPolicies(state.layoutSettings.compat, request.multiColumnPage === true),
+    ...wordTableRowPolicies(state.layoutSettings.compat, request),
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
     // vertical section, along either page axis.
@@ -2281,7 +2284,7 @@ function measureAdjacentGroupAt(
     // one (takeInFlowTableFragment). Its other rows keep their authored
     // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
     clipsSplitCantSplitRowTrack: true,
-    ...wordTableRowPolicies(context.state.layoutSettings.compat, request.multiColumnPage === true),
+    ...wordTableRowPolicies(context.state.layoutSettings.compat, request),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,
