@@ -1,4 +1,5 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
+import { topLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
@@ -282,6 +283,12 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     sameLatinSpaceFace,
   } = context;
   const s = seg as LayoutTextSeg;
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the segment that starts the line
+  // decides its extra room before it is fitted.
+  if (s.topLinePunct === true && breakerState.currentLine.every(isInklessLineItem)) {
+    const mark = topLineMark(s);
+    breakerState.lineStartCompressionPx = mark === undefined ? 0 : strAdvance(s, mark) / 2;
+  }
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
   // its gap; one that starts the line does not.
   if (s.autoSpaceBeforePt !== undefined) {

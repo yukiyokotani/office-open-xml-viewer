@@ -9110,6 +9110,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         widow_control: base_para.widow_control.unwrap_or(true),
         // ECMA-376 §17.3.1.21: omission is explicitly equivalent to true.
         overflow_punct: base_para.overflow_punct.unwrap_or(true),
+        // ECMA-376 §17.3.1.43: never specified in the hierarchy means off.
+        top_line_punct: base_para.top_line_punct.unwrap_or(false),
         // ECMA-376 §17.3.1.2-3: omission means automatic spacing is on; only a
         // resolved `false` is carried so default paragraphs serialize unchanged.
         auto_space_de: base_para.auto_space_de.filter(|enabled| !enabled),
@@ -25508,6 +25510,29 @@ mod rtl_tests {
             })
             .expect("paragraph present");
         assert!(para.overflow_punct);
+    }
+
+    /// ECMA-376 §17.3.1.43: topLinePunct is off unless the hierarchy sets it;
+    /// a direct value overrides the style's.
+    #[test]
+    fn top_line_punct_follows_the_style_cascade() {
+        let paragraphs = |xml: &str| -> Vec<bool> {
+            body_from(xml)
+                .iter()
+                .filter_map(|e| match e {
+                    BodyElement::Paragraph(p) => Some(p.top_line_punct),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            paragraphs(
+                r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct w:val="0"/></w:pPr><w:r><w:t>c</w:t></w:r></w:p>"#
+            ),
+            vec![false, true, false]
+        );
     }
 
     /// ECMA-376 §17.3.1.7 — a `between` border is a first-class pBdr edge: a

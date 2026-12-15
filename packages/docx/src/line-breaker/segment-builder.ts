@@ -46,6 +46,7 @@ import {
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
+  wordTopLinePunctuationLanguage,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
@@ -2406,6 +2407,12 @@ function emitResolvedTextSegment(
       : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,
+    // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: measured for horizontal
+    // Chinese/Japanese/Korean runs without character spacing, ruby or fitText.
+    ...(environment.topLinePunct === true && environment.verticalCJK !== true
+      && wordTopLinePunctuationLanguage(r.langEastAsia)
+      && !effectiveCharacterSpacing && rubyGroup === undefined && fitTextRegionIndex === undefined
+      ? { topLinePunct: true as const } : {}),
     overflowPunctuationEastAsianRun,
     overflowPunctuationBidiLanguage: r.langBidi,
     charScale: effectiveCharacterScale,

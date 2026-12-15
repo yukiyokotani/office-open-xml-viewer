@@ -936,6 +936,44 @@ export const WORD_LATIN_LINE_END_MARKS_MODE15 = defineCompatibilityRule({
   description: 'Where word-overflow-punctuation-latin-parent-run lets a Latin `.` or `,` extend past the text limit (ECMA-376 §17.3.1.21), Word for Windows does so only below compatibility mode 15. One-parameter controls (40 paragraphs per mark whose right indent grows by 0.25 pt, the mark starting 3 pt inside the limit): with compatibility mode 15 or 16 the marked word leaves the line as soon as the mark crosses the limit, for left, center and right alignment, for overflowPunct on, off or absent, for Calibri at 9, 11 and 14 pt, Arial and Times New Roman, and with an East Asian language or theme language on the run, and with East Asian text later in the same run (each mark after a Latin letter; a mark after other text is not measured and keeps the extension); with mode 11, 12, 14 or no mode it stays for one further mark advance, and with overflowPunct off it does not. Inside a table cell the word leaves at the limit in mode 14 and in mode 15 (left alignment measured; mode 16, which matched mode 15 in every paragraph control, is taken with it). Other cell alignments, cells below mode 14, modes outside 11 to 16, headers, footers, notes and text boxes are not measured and keep the extension. Justified paragraphs are outside this rule: mode 14 hangs the mark, and mode 15 keeps the word by compressing spaces well past one mark advance, which the mark extension currently stands in for.',
 });
 
+export const WORD_TOP_LINE_PUNCTUATION_COMPRESSION = defineCompatibilityRule({
+  id: 'word-top-line-punctuation-compression',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'top-line-punctuation-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.43 topLinePunct compresses punctuation that starts a line without naming the characters; [MS-OE376] §2.1.68 limits it to Chinese, Japanese and Korean runs. Windows Word removes the leading half of the cell of a full-width opening mark (（「『【〔［｛〈《) that starts a line: the mark is drawn half a cell before the line start and the line has that half cell more room, which counts when the line is fitted and when it is aligned. Evidence: Windows Word 16.0.20625 controls (11 documents, 20-cell bands of MS Mincho with ja-JP East Asian language): each of those nine marks starts the paragraph, a soft-wrapped line and a line after a manual break, and the first line of a hanging-indent and of a first-line-indent paragraph, half a cell (5.04pt at 10pt) before the line start; a first line starting with （ keeps its twentieth cell up to half a cell (100 twips) of overflow and wraps it at 110 twips. The same holds with jc both, left, center (the line is centred half a cell narrower), right and distribute, with characterSpacingControl doNotCompress, compressPunctuation, compressPunctuationAndJapaneseKana and omitted, with balanceSingleByteDoubleByteWidth, in compatibility modes 14, 15 and omitted, and under a 12pt linesAndChars grid with charSpace 6752, where the half is that of the grid cell (6.84pt; overflow kept up to 137 twips, wrapped at 150). Without topLinePunct none of this happens. A lines-only grid, which leaves the character pitch alone, behaves as no grid: in a Word for Microsoft 365 PDF of a document under such a grid, paragraphs of 12pt text that start with （ under topLinePunct start 6pt before their start edge. Not compressed at a line start: 、。，．）」・ and U+3000 after a manual break, and quotation marks and ( set in the Latin face. Unmeasured, and kept uncompressed: other languages, runs with character spacing, table cells, text boxes, frames, headers, footers and notes, right-to-left and vertical text, snapToChars grids, and paragraphs holding tabs.',
+});
+
+/** The full-width opening marks {@link WORD_TOP_LINE_PUNCTUATION_COMPRESSION}
+ * measured at a line start. */
+export const WORD_TOP_LINE_COMPRESSED_PUNCTUATION: ReadonlySet<string> = new Set([
+  '（', '「', '『', '【', '〔', '［', '｛', '〈', '《',
+]);
+
+/** Whether a paragraph with topLinePunct lies in the measured scope of
+ * {@link WORD_TOP_LINE_PUNCTUATION_COMPRESSION}. */
+export function wordTopLinePunctuationInScope(input: Readonly<{
+  story: string;
+  nested: boolean;
+  framed: boolean;
+  rtl: boolean;
+  horizontal: boolean;
+  grid: 'none' | 'lines' | 'linesAndChars' | 'snapToChars';
+  tabs: boolean;
+}>): boolean {
+  return input.story === 'body' && !input.nested && !input.framed && !input.rtl && input.horizontal
+    && input.grid !== 'snapToChars' && !input.tabs;
+}
+
+/** Whether a run's East Asian language is one [MS-OE376] §2.1.68 names. */
+export function wordTopLinePunctuationLanguage(language: string | undefined): boolean {
+  return language !== undefined && /^(ja|zh|ko)(-|$)/i.test(language);
+}
+
 export const WORD_JUSTIFICATION_PUNCTUATION_HANG = defineCompatibilityRule({
   id: 'word-justification-punctuation-hang',
   evidence: {

@@ -1548,6 +1548,10 @@ pub struct DocParagraph {
     /// ECMA-376 §17.3.1.21 `w:overflowPunct` — permit one punctuation
     /// character beyond paragraph extents. Omission defaults to true.
     pub overflow_punct: bool,
+    /// ECMA-376 §17.3.1.43 `w:topLinePunct` resolved through the style
+    /// cascade: present (`true`) only when on; omission means off.
+    #[serde(rename = "topLinePunct", skip_serializing_if = "std::ops::Not::not", default)]
+    pub top_line_punct: bool,
     /// ECMA-376 §17.3.1.2 `w:autoSpaceDE` resolved through the style cascade:
     /// `Some(false)` when disabled; omitted (`None`) means the spec default, on.
     #[serde(

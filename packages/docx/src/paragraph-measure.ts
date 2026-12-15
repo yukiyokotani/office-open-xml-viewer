@@ -419,6 +419,7 @@ export function measureParagraph(
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
+    ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,

@@ -19,6 +19,7 @@ import {
   wordOverflowPunctuation,
   type CjkClosingMarkHang,
   type OverflowPunctuation,
+  wordTopLinePunctuationInScope,
 } from './layout/line-compatibility.js';
 import type { NumberingMarkerGeometry } from './layout/numbering-marker.js';
 import type { SectionFlow } from './layout/types.js';
@@ -225,6 +226,8 @@ export interface ParagraphLayoutContext {
   readonly overflowPunct?: OverflowPunctuation;
   /** WORD_JUSTIFICATION_PUNCTUATION_HANG; absent outside its measured scope. */
   readonly cjkClosingMarkHang?: CjkClosingMarkHang;
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION; absent outside its measured scope. */
+  readonly topLinePunct?: true;
   /** ECMA-376 §17.3.1.45 wordWrap; present only when disabled. */
   readonly wordWrap?: false;
   /** The paragraph piece ends at a page or column break of its source paragraph. */
@@ -531,6 +534,16 @@ export function resolveParagraphLayoutContext(
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
     )),
+    ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
+      story: story.story,
+      nested: story.containers.length > 0 || story.headerFooterHosted === true,
+      framed: paragraph.framePr != null,
+      rtl: baseRtl,
+      horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined,
+      grid: section.grid.kind,
+      tabs: paragraph.runs.some((run) => run.type === 'ptab'
+        || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))),
+    }) ? { topLinePunct: true as const } : {}),
     ...(paragraph.wordWrap === false ? { wordWrap: false as const } : {}),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),
     mathDefJc: settings.mathDefJc,

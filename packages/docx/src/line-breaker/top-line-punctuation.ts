@@ -1,0 +1,25 @@
+// WORD_TOP_LINE_PUNCTUATION_COMPRESSION (ECMA-376 §17.3.1.43 topLinePunct):
+// a measured full-width opening mark that starts a line loses the leading half
+// of its cell. The breaker widens that line's room by the half cell
+// (LineBreakerState.lineStartCompressionPx) and the line plan starts the line
+// that much earlier (LayoutLine.lineStartCompressionPx).
+
+import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION } from '../layout/line-compatibility.js';
+import { isInklessLineItem } from './break-queue.js';
+import type { LayoutSeg, LayoutTextSeg } from './model.js';
+
+/** The opening mark `seg` starts with, when its run is in the rule's scope. */
+export function topLineMark(seg: LayoutTextSeg): string | undefined {
+  if (seg.topLinePunct !== true || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(seg.text.charAt(0))) return undefined;
+  // Every mark is one BMP unit; a combining sequence on it is another cluster.
+  // Only the head is segmented, so a long segment costs nothing per line.
+  const head = seg.text.slice(0, 8);
+  return (graphemeClusterOffsets(head)[0] ?? head.length) === 1 ? head.charAt(0) : undefined;
+}
+
+/** Whether the first inked item of `line` is text starting with such a mark. */
+export function lineStartsWithTopLineMark(line: readonly LayoutSeg[]): boolean {
+  const first = line.find((item) => !isInklessLineItem(item));
+  return first !== undefined && 'text' in first && topLineMark(first) !== undefined;
+}

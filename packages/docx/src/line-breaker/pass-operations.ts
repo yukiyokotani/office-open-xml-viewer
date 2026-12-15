@@ -1,4 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
+import { lineStartsWithTopLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -463,6 +464,7 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.snapBlock = null;
   breakerState.lineXOffset = 0;
   breakerState.lineMaxWidth = maxWidth;
+  breakerState.lineStartCompressionPx = 0;
   breakerState.lineWindowLeftPt = undefined;
   breakerState.lineWindowRightPt = undefined;
   breakerState.lineMarginExtension = marginExtensionWidth(operationState);
@@ -1052,7 +1054,8 @@ export function performAvailW(operationState: PassOperationState) {
   const { breakerState, firstIndent, widthPolicy } = operationState;
   return widthPolicy !== 'bounded'
     ? Number.POSITIVE_INFINITY
-    : lineFitWidth(operationState, breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0));
+    : lineFitWidth(operationState, breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0))
+      + breakerState.lineStartCompressionPx;
 }
 
 type LineFitState = Pick<PassOperationState,
@@ -1384,6 +1387,8 @@ export function performFlush(
       ? { listLabelFirstIndent: true as const } : {}),
     ...(breakerState.lineLabelShiftPx !== 0
       ? { listLabelShiftPx: breakerState.lineLabelShiftPx } : {}),
+    ...(breakerState.lineStartCompressionPx > 0 && lineStartsWithTopLineMark(breakerState.currentLine)
+      ? { lineStartCompressionPx: breakerState.lineStartCompressionPx } : {}),
     physicalLineIndex: breakerState.physicalLineIndex,
     ...(justifiedGapPlan
       ? {
