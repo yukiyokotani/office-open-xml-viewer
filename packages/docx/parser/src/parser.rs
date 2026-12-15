@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
 
+use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
@@ -2266,7 +2267,7 @@ impl DocxBodyCursor {
                 .as_mut()
                 .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
-            semantic.compatibility_markup = block.compatibility_markup;
+            semantic.break_line_source = block.break_line_source;
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
@@ -6503,22 +6504,17 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// and after, borders and the number label need no room and are dropped,
 /// and an auto line needs only its single (natural) height, so an auto
 /// multiple becomes single. Only what measures the line, and the
-/// paragraph's pageBreakBefore, is kept. None where the mark is not shown on that line:
-/// hidden (§17.3.2.41) or deleted (§17.13.5.15), which joins the paragraph
-/// to the next one, and in a frame (§17.3.1.11, unmeasured). None too where
-/// the paragraph holds anything outside the content the controls measured
-/// (`measured_content::break_paragraph`): a revision marker or range of any kind
-/// (§17.13.5, including custom XML revision ranges), a container around the
-/// break, or an element this reader does not know. A deleted or moved break is
-/// gone from the final view, and the rest is unmeasured, so all of it keeps
-/// the earlier path.
-fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Option<DocParagraph> {
-    let revised = !measured_content::break_paragraph(node);
-    if paragraph.mark_vanish
-        || revised
-        || paragraph.run_revisions.iter().any(Option::is_some)
-        || paragraph.frame_pr.is_some()
-    {
+/// paragraph's pageBreakBefore, is kept. None where the mark is not shown on
+/// that line: hidden (§17.3.2.41), which joins the paragraph to the next one,
+/// and in a frame (§17.3.1.11, unmeasured, possibly from the style). The
+/// caller gives a line only to a paragraph the raw source scan found to hold
+/// only measured source (`break_line_source`), so a deleted mark
+/// (§17.13.5.15), any other revision, container or unknown markup never
+/// reaches here.
+fn page_break_line(paragraph: &mut DocParagraph) -> Option<DocParagraph> {
+    // A frame may come from the paragraph style, which the source scan does
+    // not see.
+    if paragraph.mark_vanish || paragraph.frame_pr.is_some() {
         return None;
     }
     // Copy the paragraph without the content and identity the line does not
@@ -6562,182 +6558,6 @@ fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Optio
         }
     }
     Some(line)
-}
-
-/// word-page-break-line-occupancy: positive lists of the paragraph content
-/// the #2505 r8-r12 controls measured, for the paragraph that holds only a
-/// page break (`break_paragraph`) and for the text paragraph after it
-/// (`text_paragraph`). Both admit paragraph properties (§17.3.1.26 CT_PPr
-/// without pPrChange) with their mark run properties (§17.3.2.28 without ins,
-/// del, moveFrom, moveTo and rPrChange) and section properties (§17.6.17
-/// CT_SectPr without sectPrChange), runs with run properties, and bookmark,
-/// comment-range and proofing marks. A break paragraph's runs hold only
-/// breaks and lastRenderedPageBreak hints; a text paragraph's runs hold text,
-/// line breaks and hints. Anything else (revision markers and ranges of any
-/// kind, containers such as hyperlinks or content controls, fields, tabs,
-/// symbols, note references, objects, elements of other namespaces, unknown
-/// elements) is outside the lists. The controls hold no extension element in
-/// these run properties, so none is admitted.
-mod measured_content {
-    use super::is_w_ns;
-
-    fn w_name<'a>(node: roxmltree::Node<'a, 'a>) -> Option<&'a str> {
-        is_w_ns(node.tag_name().namespace()).then(|| node.tag_name().name())
-    }
-    fn elements<'a>(
-        node: roxmltree::Node<'a, 'a>,
-    ) -> impl Iterator<Item = roxmltree::Node<'a, 'a>> {
-        node.children().filter(roxmltree::Node::is_element)
-    }
-    fn leaf(node: roxmltree::Node) -> bool {
-        elements(node).next().is_none()
-    }
-    fn leaves_named(node: roxmltree::Node, names: &[&str]) -> bool {
-        elements(node)
-            .all(|child| w_name(child).is_some_and(|name| names.contains(&name)) && leaf(child))
-    }
-    fn run_properties(rpr: roxmltree::Node) -> bool {
-        elements(rpr).all(|child| {
-            w_name(child).is_some_and(|name| {
-                matches!(
-                    name,
-                    "rStyle"
-                        | "rFonts"
-                        | "b"
-                        | "bCs"
-                        | "i"
-                        | "iCs"
-                        | "caps"
-                        | "smallCaps"
-                        | "strike"
-                        | "dstrike"
-                        | "outline"
-                        | "shadow"
-                        | "emboss"
-                        | "imprint"
-                        | "noProof"
-                        | "snapToGrid"
-                        | "vanish"
-                        | "webHidden"
-                        | "color"
-                        | "spacing"
-                        | "w"
-                        | "kern"
-                        | "position"
-                        | "sz"
-                        | "szCs"
-                        | "highlight"
-                        | "u"
-                        | "effect"
-                        | "bdr"
-                        | "shd"
-                        | "fitText"
-                        | "vertAlign"
-                        | "rtl"
-                        | "cs"
-                        | "em"
-                        | "lang"
-                        | "eastAsianLayout"
-                        | "specVanish"
-                        | "oMath"
-                )
-            }) && leaf(child)
-        })
-    }
-    fn section_properties(sect_pr: roxmltree::Node) -> bool {
-        elements(sect_pr).all(|child| match w_name(child) {
-            Some("footnotePr" | "endnotePr") => {
-                leaves_named(child, &["pos", "numFmt", "numStart", "numRestart"])
-            }
-            Some("pgBorders") => leaves_named(child, &["top", "left", "bottom", "right"]),
-            Some("cols") => leaves_named(child, &["col"]),
-            Some(
-                "headerReference" | "footerReference" | "type" | "pgSz" | "pgMar" | "paperSrc"
-                | "lnNumType" | "pgNumType" | "formProt" | "vAlign" | "noEndnote" | "titlePg"
-                | "textDirection" | "bidi" | "rtlGutter" | "docGrid" | "printerSettings",
-            ) => leaf(child),
-            _ => false,
-        })
-    }
-    fn paragraph_properties(ppr: roxmltree::Node) -> bool {
-        elements(ppr).all(|child| match w_name(child) {
-            Some("rPr") => run_properties(child),
-            Some("sectPr") => section_properties(child),
-            Some("numPr") => leaves_named(child, &["ilvl", "numId"]),
-            Some("pBdr") => {
-                leaves_named(child, &["top", "left", "bottom", "right", "between", "bar"])
-            }
-            Some("tabs") => leaves_named(child, &["tab"]),
-            Some(
-                "pStyle"
-                | "keepNext"
-                | "keepLines"
-                | "pageBreakBefore"
-                | "framePr"
-                | "widowControl"
-                | "suppressLineNumbers"
-                | "shd"
-                | "suppressAutoHyphens"
-                | "kinsoku"
-                | "wordWrap"
-                | "overflowPunct"
-                | "topLinePunct"
-                | "autoSpaceDE"
-                | "autoSpaceDN"
-                | "bidi"
-                | "adjustRightInd"
-                | "snapToGrid"
-                | "spacing"
-                | "ind"
-                | "contextualSpacing"
-                | "mirrorIndents"
-                | "suppressOverlap"
-                | "jc"
-                | "textDirection"
-                | "textAlignment"
-                | "textboxTightWrap"
-                | "outlineLvl"
-                | "divId"
-                | "cnfStyle",
-            ) => leaf(child),
-            _ => false,
-        })
-    }
-    fn paragraph(p: roxmltree::Node, run_content: fn(roxmltree::Node) -> bool) -> bool {
-        elements(p).all(|child| match w_name(child) {
-            Some("pPr") => paragraph_properties(child),
-            Some("r") => elements(child).all(|content| match w_name(content) {
-                Some("rPr") => run_properties(content),
-                _ => run_content(content),
-            }),
-            Some(
-                "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd"
-                | "proofErr",
-            ) => leaf(child),
-            _ => false,
-        })
-    }
-    /// A paragraph holding only a page break, with its hints.
-    pub(super) fn break_paragraph(p: roxmltree::Node) -> bool {
-        paragraph(p, |content| {
-            matches!(w_name(content), Some("br" | "lastRenderedPageBreak")) && leaf(content)
-        })
-    }
-    /// A paragraph of text and line breaks (§17.3.3.1 textWrapping), with
-    /// lastRenderedPageBreak hints.
-    pub(super) fn text_paragraph(p: roxmltree::Node) -> bool {
-        paragraph(p, |content| {
-            leaf(content)
-                && match w_name(content) {
-                    Some("t" | "lastRenderedPageBreak") => true,
-                    Some("br") => content
-                        .attributes()
-                        .find(|attribute| attribute.name() == "type")
-                        .is_none_or(|attribute| attribute.value() == "textWrapping"),
-                    _ => false,
-                }
-        })
-    }
 }
 
 /// Acquire the ordinary leading column-break case from its direct run.
@@ -6830,12 +6650,11 @@ struct BodyParseCursor {
     /// by `section_ordinal` (`section_character_grid_delta_pt`). Empty for a
     /// nested or fixed story, which keeps its host's scope.
     section_character_deltas: Vec<f64>,
-    /// The block being parsed held markup that Markup Compatibility (Part 3)
-    /// processing removed or rewrote before projection
-    /// (`ProjectedBodyBlock::compatibility_markup`): its XML here no longer
-    /// shows all that was authored, so word-page-break-line-occupancy gives
-    /// it neither a break line nor the measured-text fact.
-    compatibility_markup: bool,
+    /// word-page-break-line-occupancy: the raw source verdict of the block
+    /// being parsed (`ProjectedBodyBlock::break_line_source`). Only the
+    /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
+    /// break line and no successor fact is given.
+    break_line_source: BreakLineSource,
 }
 
 impl BodyParseCursor {
@@ -6974,13 +6793,14 @@ impl BodyParseCursor {
                     }
                 };
                 // word-page-break-line-occupancy: whether this body paragraph
-                // is one of the text paragraphs measured after a break line:
-                // only measured content, and no part of a field (§17.16) open
+                // is a text paragraph measured after a break line: the raw
+                // source scan found the successor of a break paragraph
+                // holding only measured source, and no field (§17.16) is open
                 // around it.
-                result.measured_text = !self.compatibility_markup
+                result.measured_text = self.break_line_source == BreakLineSource::Successor
                     && !starts_in_field
-                    && self.field.top().is_none()
-                    && measured_content::text_paragraph(child);
+                    && self.field.top().is_none();
+                let break_source = self.break_line_source == BreakLineSource::BreakParagraph;
                 // word-page-break-line-occupancy: a page break inside a field
                 // result is unmeasured and keeps the earlier path. The field
                 // state at the break itself counts: open when the paragraph
@@ -7067,11 +6887,10 @@ impl BodyParseCursor {
                         // The elements stay as before; the line is a fact
                         // layout may decline (it then keeps the earlier path).
                         let mut break_line =
-                            if break_in_field || lone_break_split_mark || self.compatibility_markup
-                            {
+                            if break_in_field || lone_break_split_mark || !break_source {
                                 None
                             } else {
-                                page_break_line(child, &mut result).map(Box::new)
+                                page_break_line(&mut result).map(Box::new)
                             };
                         if !section_subsumes_page_break {
                             // Mode 15 retains the split mark in the model;
@@ -7109,9 +6928,9 @@ impl BodyParseCursor {
                         let mut break_line = if hinted_lone_break
                             && !break_in_field
                             && !lone_break_split_mark
-                            && !self.compatibility_markup
+                            && break_source
                         {
-                            page_break_line(child, &mut result).map(Box::new)
+                            page_break_line(&mut result).map(Box::new)
                         } else {
                             None
                         };
@@ -7184,9 +7003,10 @@ impl BodyParseCursor {
                     &mut child_diagnostics,
                 );
                 let mut table = table;
-                // word-page-break-line-occupancy: the projected block lost
-                // authored markup, the table's nested content included.
-                table.compatibility_markup = self.compatibility_markup;
+                // word-page-break-line-occupancy: the raw source scan found
+                // the successor of a break paragraph, a table holding only
+                // measured source.
+                table.break_line_successor = self.break_line_source == BreakLineSource::Successor;
                 output.push(BodyElement::Table(Box::new(table)));
             }
             "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
@@ -19762,7 +19582,7 @@ fn parse_table_with_diagnostics(
         tblp_pr,
         overlap,
         table_layout,
-        compatibility_markup: false,
+        break_line_successor: false,
     }
 }
 
@@ -24511,10 +24331,32 @@ mod split_page_break_mark_tests {
                 let streamed =
                     parse_from_bytes_streamed_with_limits(&bytes, None, None, "split-mark-test")
                         .unwrap();
-                assert_eq!(
-                    serde_json::to_value(&streamed).unwrap(),
-                    serde_json::to_value(&document).unwrap()
-                );
+                // word-page-break-line-occupancy facts come from the raw
+                // source scan of the streamed body only; the elements agree.
+                fn without_break_line_facts(value: &mut serde_json::Value) {
+                    match value {
+                        serde_json::Value::Object(map) => {
+                            for key in [
+                                "__breakLine",
+                                "__breakLineSplitMark",
+                                "__measuredText",
+                                "__breakLineSuccessor",
+                            ] {
+                                map.remove(key);
+                            }
+                            map.values_mut().for_each(without_break_line_facts);
+                        }
+                        serde_json::Value::Array(items) => {
+                            items.iter_mut().for_each(without_break_line_facts)
+                        }
+                        _ => {}
+                    }
+                }
+                let mut streamed_json = serde_json::to_value(&streamed).unwrap();
+                without_break_line_facts(&mut streamed_json);
+                assert_eq!(streamed_json, serde_json::to_value(&document).unwrap());
+                // The layout path, which carries the facts.
+                let document = streamed;
                 let offset = usize::from(!prefix.is_empty());
                 assert_eq!(
                     document.body.len(),
@@ -31542,6 +31384,30 @@ mod column_tests {
         }
     }
 
+    /// The streamed main body (the only path that gives break lines and the
+    /// successor fact), with the namespaces the cases use declared on the
+    /// document element.
+    fn streamed_body(body_inner: &str) -> Vec<BodyElement> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let xml = format!(
+            r#"<w:document xmlns:w="{W_NS}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:x" mc:Ignorable="w14 x"><w:body>{body_inner}</w:body></w:document>"#
+        );
+        let mut bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+            crate::parser::write_test_content_types(&mut writer);
+            writer
+                .start_file("word/document.xml", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+            writer.finish().unwrap();
+        }
+        parse_from_bytes_streamed_with_limits(&bytes, None, None, "test")
+            .unwrap()
+            .body
+    }
+
     /// word-page-break-line-occupancy: a paragraph holding only a page break
     /// gives the break the line it shares with its shown mark.
     #[test]
@@ -31551,12 +31417,12 @@ mod column_tests {
             | BodyElement::SectionBreak { break_line, .. } => break_line.clone(),
             _ => None,
         };
-        let body = body_from(
+        let body = streamed_body(
             r#"<w:p><w:pPr><w:spacing w:before="120" w:after="140" w:line="480" w:lineRule="auto"/>
                  <w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/></w:pBdr>
                  <w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/><w:keepNext/>
                  <w:rPr><w:sz w:val="40"/></w:rPr></w:pPr>
-                 <w:bookmarkStart w:id="0" w:name="b"/><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:br w:type="page"/></w:r><w:bookmarkEnd w:id="0"/></w:p>"#,
+                 <w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:br w:type="page"/></w:r></w:p>"#,
         );
         assert_eq!(body.len(), 1);
         let line = line_of(&body[0]).expect("break line");
@@ -31572,7 +31438,7 @@ mod column_tests {
             "<w:vanish/>",
             r#"<w:del w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/>"#,
         ] {
-            let body = body_from(&format!(
+            let body = streamed_body(&format!(
                 r#"<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
             ));
             assert!(
@@ -31580,14 +31446,14 @@ mod column_tests {
                 "{mark}"
             );
         }
-        let body = body_from(r#"<w:p><w:r><w:br w:type="page"/><w:t>after</w:t></w:r></w:p>"#);
+        let body = streamed_body(r#"<w:p><w:r><w:br w:type="page"/><w:t>after</w:t></w:r></w:p>"#);
         assert!(body.iter().all(|element| line_of(element).is_none()));
 
         // A break or mark under any revision keeps the earlier path; the
         // elements stay those of main (the break is still emitted).
         let revision = r#"w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z""#;
         for tag in ["del", "ins", "moveFrom", "moveTo"] {
-            let body = body_from(&format!(
+            let body = streamed_body(&format!(
                 r#"<w:p><w:{tag} {revision}><w:r><w:br w:type="page"/></w:r></w:{tag}></w:p>"#
             ));
             assert!(
@@ -31596,7 +31462,7 @@ mod column_tests {
             );
         }
         for mark in ["ins", "moveTo", "moveFrom"] {
-            let body = body_from(&format!(
+            let body = streamed_body(&format!(
                 r#"<w:p><w:pPr><w:rPr><w:{mark} {revision}/></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
             ));
             assert!(
@@ -31625,25 +31491,29 @@ mod column_tests {
             r#"<w:p><w:r><w:br w:type="page"/></w:r><w:moveToRangeEnd w:id="9"/></w:p>"#.to_string(),
             r#"<w:p><w:hyperlink w:anchor="a"><w:r><w:br w:type="page"/></w:r></w:hyperlink></w:p>"#.to_string(),
             r#"<w:p><w:r><w:br w:type="page"/></w:r><w:unknownMark/></w:p>"#.to_string(),
-            r#"<w:p xmlns:x="urn:x"><w:r><w:rPr><x:unknown/></w:rPr><w:br w:type="page"/></w:r></w:p>"#.to_string(),
+            // Bookmarks, comment ranges and proofing marks are unmeasured
+            // in a break paragraph (#2505 r10 measured them only before it).
+            r#"<w:p><w:bookmarkStart w:id="0" w:name="b"/><w:r><w:br w:type="page"/></w:r><w:bookmarkEnd w:id="0"/></w:p>"#.to_string(),
+            r#"<w:p><w:proofErr w:type="spellStart"/><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string(),
+            r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:br w:type="page"/></w:r><w:commentRangeEnd w:id="0"/></w:p>"#.to_string(),
+            r#"<w:p><w:r><w:rPr><x:unknown/></w:rPr><w:br w:type="page"/></w:r></w:p>"#.to_string(),
             r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="9" w:author="a"/></w:numPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string(),
         ] {
-            let body = body_from(&xml);
+            let body = streamed_body(&xml);
             assert!(
                 body.iter().all(|element| line_of(element).is_none()),
                 "{xml}"
             );
         }
-        // The measured content keeps its line: properties, bookmarks,
-        // proofing marks and hints.
-        let body = body_from(
-            r#"<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0"/><w:rPr><w:rFonts w:ascii="A"/><w:sz w:val="20"/><w:lang w:val="en-US"/></w:rPr></w:pPr><w:proofErr w:type="spellStart"/><w:bookmarkStart w:id="1" w:name="b"/><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+        // The measured content keeps its line: properties and hints.
+        let body = streamed_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0"/><w:rPr><w:rFonts w:ascii="A"/><w:sz w:val="20"/><w:lang w:val="en-US"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#,
         );
         assert!(body.iter().any(|element| line_of(element).is_some()));
 
         // A break that is a field result keeps the earlier path, whatever
         // the field state at the paragraph start.
-        let body = body_from(
+        let body = streamed_body(
             r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "x" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
         );
         assert!(body
@@ -31653,7 +31523,7 @@ mod column_tests {
 
         // pageBreakBefore travels with the line, so layout applies both or
         // neither; no transition of its own.
-        let body = body_from(
+        let body = streamed_body(
             r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#,
         );
         assert_eq!(body.len(), 1);
@@ -31661,8 +31531,8 @@ mod column_tests {
 
         // Word's layout cache does not make the paragraph hold more than the
         // break.
-        let body = body_from(
-            r#"<w:p w14:paraId="1A2B3C4D" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#,
+        let body = streamed_body(
+            r#"<w:p w14:paraId="1A2B3C4D"><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#,
         );
         assert_eq!(body.len(), 1);
         let line = line_of(&body[0]).expect("break line");
@@ -31670,8 +31540,9 @@ mod column_tests {
         assert!(line.paragraph_id.is_none() && line.tab_stops.is_empty());
 
         // A section start that stands for the break carries its line.
-        let body =
-            body_from(r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#);
+        let body = streamed_body(
+            r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#,
+        );
         assert_eq!(body.len(), 1);
         assert!(matches!(body[0], BodyElement::SectionBreak { .. }));
         assert!(line_of(&body[0]).is_some());
@@ -31679,8 +31550,9 @@ mod column_tests {
 
     #[test]
     fn body_paragraphs_record_whether_they_are_measured_text() {
+        const BREAK: &str = r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#;
         let measured = |xml: &str| -> Vec<bool> {
-            body_from(xml)
+            streamed_body(xml)
                 .iter()
                 .filter_map(|element| match element {
                     BodyElement::Paragraph(paragraph) => Some(paragraph.measured_text),
@@ -31691,13 +31563,15 @@ mod column_tests {
         for xml in [
             r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#,
             r#"<w:p/>"#,
-            r#"<w:p><w:pPr><w:keepNext/><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr><w:proofErr w:type="spellStart"/><w:bookmarkStart w:id="1" w:name="b"/><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>a</w:t><w:br/><w:t>b</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+            r#"<w:p><w:pPr><w:keepNext/><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>a</w:t><w:br/><w:t>b</w:t></w:r></w:p>"#,
         ] {
-            assert_eq!(measured(xml), [true], "{xml}");
+            assert_eq!(measured(&format!("{BREAK}{xml}")), [true], "{xml}");
+            // Only the block after a break paragraph carries the fact.
+            assert_eq!(measured(xml), [false], "{xml}");
         }
         // A cached complex result, a field without a result, simple fields,
         // a tab, a note reference, a symbol, ruby, a hyperlink, a revision,
-        // an extension element in run properties.
+        // an extension element in run properties, a bookmark.
         for xml in [
             r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>q</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
             r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
@@ -31708,19 +31582,21 @@ mod column_tests {
             r#"<w:p><w:r><w:ruby><w:rt><w:r><w:t>r</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>b</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>"#,
             r#"<w:p><w:hyperlink w:anchor="a"><w:r><w:t>a</w:t></w:r></w:hyperlink></w:p>"#,
             r#"<w:p><w:ins w:id="9" w:author="a"><w:r><w:t>a</w:t></w:r></w:ins></w:p>"#,
-            r#"<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:r><w:rPr><w14:ligatures w14:val="standard"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:rPr><w14:ligatures w14:val="standard"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:p><w:bookmarkStart w:id="1" w:name="b"/><w:r><w:t>a</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
         ] {
-            assert_eq!(measured(xml), [false], "{xml}");
+            assert_eq!(measured(&format!("{BREAK}{xml}")), [false], "{xml}");
         }
-        // A result that spans paragraphs: no paragraph from begin to end.
+        // A field result that spans the break: the paragraph after it is
+        // inside the field.
         assert_eq!(
-            measured(
+            measured(&format!(
                 r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>a</w:t></w:r></w:p>
+                   {BREAK}
                    <w:p><w:r><w:t>middle</w:t></w:r></w:p>
-                   <w:p><w:r><w:t>b</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
-                   <w:p><w:r><w:t>after</w:t></w:r></w:p>"#
-            ),
-            [false, false, false, true]
+                   <w:p><w:r><w:t>b</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+            )),
+            [false, false, false]
         );
     }
 

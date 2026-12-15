@@ -8,6 +8,7 @@
 //! pass can hand one complete paragraph/table/section block at a time to the
 //! existing semantic parser.
 
+use crate::break_line_source::{BreakLineSource, BreakLineSourceScan, RawSdtWrapper};
 use crate::chartex_choice::{self, Facts, Verdict, CHARTEX_NS, PATH};
 use std::collections::HashSet;
 use std::io::BufRead;
@@ -50,12 +51,9 @@ pub(crate) struct ProjectedBodyBlock {
     pub(crate) source_offset: usize,
     pub(crate) local_name: String,
     pub(crate) xml: Vec<u8>,
-    /// The source block held markup that Part 3 (Markup Compatibility)
-    /// processing removed or rewrote before `xml` was captured: an ignored or
-    /// unwrapped element of an Ignorable namespace, or AlternateContent.
-    /// word-page-break-line-occupancy reads it: `xml` then no longer shows
-    /// everything that was authored.
-    pub(crate) compatibility_markup: bool,
+    /// word-page-break-line-occupancy: the verdict of the raw source scan
+    /// (`break_line_source`), taken before any Part 3 processing.
+    pub(crate) break_line_source: BreakLineSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +142,8 @@ struct Capture {
     source_offset: usize,
     local_name: String,
     xml: Vec<u8>,
-    compatibility_markup: bool,
+    /// Raw source scan of a body paragraph or table (`break_line_source`).
+    scan: Option<BreakLineSourceScan>,
 }
 
 /// Streaming body projector. `next_block` retains at most one complete logical
@@ -170,6 +169,12 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     background: Option<Vec<u8>>,
     cover_break_after: Vec<bool>,
     discarded_provisional_choices: usize,
+    /// word-page-break-line-occupancy: the next body block is scanned as the
+    /// successor of a break paragraph (`BreakLineSourceScan::finish`).
+    break_line_successor: bool,
+    /// The raw scan of an open block-level content control directly in
+    /// `w:body`, which may be the measured wrapper of a break paragraph.
+    raw_sdt: Option<RawSdtWrapper>,
     finished: bool,
 }
 
@@ -201,6 +206,8 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             background: None,
             cover_break_after: Vec::new(),
             discarded_provisional_choices: 0,
+            break_line_successor: false,
+            raw_sdt: None,
             finished: false,
         }
     }
@@ -243,6 +250,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         ));
                     }
 
+                    self.scan_raw_element(namespace, &start, &context, false);
                     let mut visible = self
                         .frames
                         .last()
@@ -252,7 +260,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     }
                     let (kind, mce_scope) =
                         self.classify_processed_element(namespace, &start, &context, visible)?;
-                    self.note_compatibility_markup(&kind);
                     if self.capture.is_some() {
                         if let ProcessedElementKind::Retained { opaque, .. } = &kind {
                             if visible {
@@ -265,6 +272,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         if visible
                             && self.handle_start(namespace, &start, next_depth, source_offset)?
                         {
+                            self.start_raw_scan(namespace, &start, &context);
                             self.append_retained_element(
                                 &start, &context, &mce_scope, *opaque, false,
                             )?;
@@ -293,6 +301,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     .map_err(|error| {
                         self.map_bounded_error(error, HardResourceLimitKind::XmlContextBytes)
                     })?;
+                    self.scan_raw_element(namespace, &empty, &context, true);
                     let mut visible = self
                         .frames
                         .last()
@@ -303,7 +312,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let (kind, mce_scope) =
                         self.classify_processed_element(namespace, &empty, &context, visible)?;
                     self.reject_empty_provisional_choice(&kind);
-                    self.note_compatibility_markup(&kind);
                     if self.capture.is_some() {
                         match kind {
                             ProcessedElementKind::Retained { opaque, .. } if visible => {
@@ -325,6 +333,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         match kind {
                             ProcessedElementKind::Retained { opaque, .. } if visible => {
                                 if self.handle_empty(namespace, &empty, source_offset)? {
+                                    self.start_raw_scan(namespace, &empty, &context);
                                     self.append_retained_element(
                                         &empty, &context, &mce_scope, opaque, true,
                                     )?;
@@ -346,6 +355,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     }
                 }
                 Event::End(end) => {
+                    if let Some(scan) = self.raw_scan() {
+                        scan.end();
+                    }
+                    self.scan_raw_end();
                     self.observe_choice_end()?;
                     if let Some(capture) = self.capture.as_ref() {
                         let closes_capture = self.depth == capture.root_depth;
@@ -387,6 +400,13 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     return Ok(None);
                 }
                 event => {
+                    if let Some(scan) = self.raw_scan() {
+                        match &event {
+                            Event::Text(text) => scan.text(text.as_ref()),
+                            Event::GeneralRef(_) | Event::CData(_) => scan.cdata(),
+                            _ => scan.other(),
+                        }
+                    }
                     let retained_content = self.frames.last().is_some_and(|frame| {
                         frame.visible
                             && matches!(
@@ -1141,7 +1161,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
-                compatibility_markup: self.inside_compatibility_markup(),
+                scan: None,
             });
             return Ok(true);
         }
@@ -1159,30 +1179,100 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
-                compatibility_markup: self.inside_compatibility_markup(),
+                scan: None,
             });
             return Ok(true);
         }
         Ok(false)
     }
 
-    /// Record, for the block being captured, markup that Part 3 processing
-    /// removes or rewrites instead of retaining.
-    fn note_compatibility_markup(&mut self, kind: &ProcessedElementKind) {
-        if let Some(capture) = self.capture.as_mut() {
-            if !matches!(kind, ProcessedElementKind::Retained { .. }) {
-                capture.compatibility_markup = true;
+    fn raw_scan(&mut self) -> Option<&mut BreakLineSourceScan> {
+        self.capture
+            .as_mut()
+            .and_then(|capture| capture.scan.as_mut())
+    }
+
+    /// Feed one raw start or empty tag, before Part 3 processing, to the scan
+    /// of the block being captured. Outside a block, any direct child of
+    /// `w:body` other than a paragraph or table (a content control, custom
+    /// XML, AlternateContent, a body-level bookmark, ...) ends the successor
+    /// mode: the block after it is no longer the one after the break.
+    fn scan_raw_element(
+        &mut self,
+        namespace: Option<&str>,
+        start: &BytesStart<'_>,
+        context: &NamespaceContext,
+        empty: bool,
+    ) {
+        if let Some(scan) = self.raw_scan() {
+            scan.element(namespace, start, context, empty);
+            return;
+        }
+        if self.capture.is_some() {
+            return;
+        }
+        let local = start.local_name();
+        let block = is_w_ns(namespace) && matches!(local.as_ref(), b"p" | b"tbl");
+        let depth = self.depth.saturating_add(1);
+        if self.body_content_depth == Some(self.depth) {
+            if !block {
+                self.break_line_successor = false;
+            }
+            if is_w_ns(namespace) && local.as_ref() == b"sdt" && !empty {
+                self.raw_sdt = Some(RawSdtWrapper::start(start, depth));
+            }
+        } else if let Some(wrapper) = self.raw_sdt.as_mut() {
+            // A block is judged by `start_raw_scan` (`admits_block`).
+            if !block {
+                wrapper.element(namespace, start, context, depth, empty);
             }
         }
     }
 
-    /// A block captured here sits inside markup that Part 3 processing
-    /// removed or rewrote (a selected AlternateContent branch, an unwrapped
-    /// ProcessContent element).
-    fn inside_compatibility_markup(&self) -> bool {
-        self.frames
-            .iter()
-            .any(|frame| !matches!(frame.kind, ProcessedElementKind::Retained { .. }))
+    /// The end tag at `self.depth`, outside any captured block.
+    fn scan_raw_end(&mut self) {
+        if self.capture.is_some() {
+            return;
+        }
+        if let Some(wrapper) = self.raw_sdt.as_mut() {
+            if wrapper.depth() == self.depth {
+                self.raw_sdt = None;
+            } else {
+                wrapper.end(self.depth);
+            }
+        }
+    }
+
+    /// Start the raw scan of a body paragraph or table whose capture
+    /// `handle_start` / `handle_empty` just opened.
+    fn start_raw_scan(
+        &mut self,
+        namespace: Option<&str>,
+        root: &BytesStart<'_>,
+        context: &NamespaceContext,
+    ) {
+        let Some(body_depth) = self.body_content_depth else {
+            return;
+        };
+        let successor = std::mem::take(&mut self.break_line_successor);
+        let Some(capture) = self.capture.as_mut() else {
+            return;
+        };
+        if !matches!(capture.local_name.as_str(), "p" | "tbl") {
+            return;
+        }
+        let direct = capture.root_depth == body_depth.saturating_add(1);
+        let wrapped = self
+            .raw_sdt
+            .as_mut()
+            .is_some_and(|wrapper| wrapper.admits_block(capture.root_depth));
+        capture.scan = Some(BreakLineSourceScan::start(
+            namespace,
+            root,
+            context,
+            direct || wrapped,
+            direct && successor,
+        ));
     }
 
     fn handle_empty(
@@ -1209,7 +1299,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset,
             local_name,
             xml: Vec::new(),
-            compatibility_markup: self.inside_compatibility_markup(),
+            scan: None,
         });
         Ok(true)
     }
@@ -1398,7 +1488,13 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.background = Some(capture.xml);
             return Ok(None);
         }
+        let (break_line_source, successor_follows) = capture.scan.map_or(
+            (BreakLineSource::Unmeasured, false),
+            BreakLineSourceScan::finish,
+        );
+        self.break_line_successor = successor_follows;
         if capture.local_name == "tbl" && !captured_table_has_rows(&capture.xml)? {
+            self.break_line_successor = false;
             return Ok(None);
         }
         let ordinal = self.cover_break_after.len();
@@ -1416,7 +1512,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset: capture.source_offset,
             local_name: capture.local_name,
             xml: capture.xml,
-            compatibility_markup: capture.compatibility_markup,
+            break_line_source,
         }))
     }
 
@@ -1715,29 +1811,181 @@ mod tests {
         assert_eq!(blocks[0].local_name, "p");
     }
 
-    #[test]
-    fn records_compatibility_markup_removed_from_a_block() {
+    /// word-page-break-line-occupancy: the raw source scan
+    /// (`break_line_source`) of each projected block.
+    fn sources(body: &str) -> Vec<BreakLineSource> {
         let xml = format!(
-            r#"<w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:wps="{WPS}" xmlns:x="urn:x" mc:Ignorable="x"><w:body>
-              <w:p><w:r><w:t>plain</w:t></w:r></w:p>
-              <w:p><w:r><w:rPr><x:extra/></w:rPr><w:t>ignored</w:t></w:r></w:p>
-              <w:p><mc:AlternateContent><mc:Choice Requires="wps"><w:r><w:t>choice</w:t></w:r></mc:Choice><mc:Fallback/></mc:AlternateContent></w:p>
-              <mc:AlternateContent><mc:Choice Requires="wps"><w:p><w:r><w:t>block choice</w:t></w:r></w:p></mc:Choice></mc:AlternateContent>
-              <w:sectPr/>
-            </w:body></w:document>"#,
+            r#"<w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:wps="{WPS}" xmlns:x="urn:x" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="x w14"><w:body>{body}<w:sectPr/></w:body></w:document>"#,
         );
         let (blocks, _) = project(&xml);
+        blocks
+            .iter()
+            .filter(|block| block.local_name != "sectPr")
+            .map(|block| block.break_line_source)
+            .collect()
+    }
+
+    const BREAK: &str = r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#;
+    const TEXT: &str = r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>"#;
+    const TABLE: &str = r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+
+    /// Neighbouring kinds of provenance that a projection may hide, as
+    /// (name, wrapper of a run, run properties, run attributes).
+    fn provenance() -> Vec<(&'static str, String)> {
+        let revision = r#"w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z""#;
+        let mut kinds = vec![
+            ("ignorable attribute on the run", r#"<w:r x:extra="1">{RUN}</w:r>"#.to_string()),
+            ("ignorable attribute on run formatting", r#"<w:r><w:rPr><w:b x:extra="1"/></w:rPr>{RUN}</w:r>"#.to_string()),
+            ("ignorable element", r#"<w:r><w:rPr><x:extra/></w:rPr>{RUN}</w:r>"#.to_string()),
+            ("ignorable attribute on the paragraph", r#"<w:r>{RUN}</w:r><!--P x:extra="1"-->"#.to_string()),
+            ("alternate content", r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:r>{RUN}</w:r></mc:Choice><mc:Fallback><w:r>{RUN}</w:r></mc:Fallback></mc:AlternateContent>"#.to_string()),
+            ("content control", r#"<w:sdt><w:sdtContent><w:r>{RUN}</w:r></w:sdtContent></w:sdt>"#.to_string()),
+            ("custom XML", r#"<w:customXml w:element="e"><w:r>{RUN}</w:r></w:customXml>"#.to_string()),
+            ("smart tag", r#"<w:smartTag w:element="e"><w:r>{RUN}</w:r></w:smartTag>"#.to_string()),
+            ("simple field", r#"<w:fldSimple w:instr=" QUOTE x "><w:r>{RUN}</w:r></w:fldSimple>"#.to_string()),
+            ("hyperlink", r#"<w:hyperlink w:anchor="a"><w:r>{RUN}</w:r></w:hyperlink>"#.to_string()),
+            ("bookmark", r#"<w:bookmarkStart w:id="1" w:name="b"/><w:r>{RUN}</w:r><w:bookmarkEnd w:id="1"/>"#.to_string()),
+            ("permission range", r#"<w:permStart w:id="1" w:edGrp="everyone"/><w:r>{RUN}</w:r><w:permEnd w:id="1"/>"#.to_string()),
+            ("proofing mark", r#"<w:proofErr w:type="spellStart"/><w:r>{RUN}</w:r>"#.to_string()),
+            ("comment range", r#"<w:commentRangeStart w:id="1"/><w:r>{RUN}</w:r><w:commentRangeEnd w:id="1"/>"#.to_string()),
+            ("namespace declaration", r#"<w:r xmlns:y="urn:y">{RUN}</w:r>"#.to_string()),
+            ("comment", r#"<!-- c --><w:r>{RUN}</w:r>"#.to_string()),
+            ("unknown element", r#"<w:r>{RUN}</w:r><w:unknownMark/>"#.to_string()),
+            ("mark revision", format!(r#"<w:r>{{RUN}}</w:r><!--MARK<w:del {revision}/>-->"#)),
+            ("run formatting revision", format!(r#"<w:r><w:rPr><w:rPrChange {revision}><w:rPr/></w:rPrChange></w:rPr>{{RUN}}</w:r>"#)),
+        ];
+        for tag in ["ins", "del", "moveFrom", "moveTo"] {
+            kinds.push((
+                tag,
+                format!(r#"<w:{tag} {revision}><w:r>{{RUN}}</w:r></w:{tag}>"#),
+            ));
+        }
+        kinds
+    }
+
+    /// A paragraph holding `run_content` in the provenance wrapper `kind`.
+    fn paragraph_with(kind: &str, run_content: &str) -> String {
+        let inner = kind.replace("{RUN}", run_content);
+        if let Some(rest) = inner.strip_suffix(r#"<!--P x:extra="1"-->"#) {
+            return format!(r#"<w:p x:extra="1">{rest}</w:p>"#);
+        }
+        if let Some((rest, mark)) = inner.split_once("<!--MARK") {
+            let mark = mark.trim_end_matches("-->");
+            return format!(r#"<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{rest}</w:p>"#);
+        }
+        format!("<w:p>{inner}</w:p>")
+    }
+
+    #[test]
+    fn break_line_source_is_decided_from_raw_events() {
+        use BreakLineSource::{BreakParagraph as B, Successor as S, Unmeasured as U};
+        // Only a break paragraph and the block after it are classified.
+        assert_eq!(sources(&format!("{TEXT}{BREAK}{TEXT}{TEXT}")), [U, B, S, U]);
         assert_eq!(
-            blocks
-                .iter()
-                .map(|block| block.compatibility_markup)
-                .collect::<Vec<_>>(),
-            [false, true, true, true, false]
+            sources(&format!("{BREAK}{TABLE}{TABLE}{TEXT}")),
+            [B, S, S, S]
         );
-        // The removed markup is gone from the projected XML itself.
-        assert!(!String::from_utf8(blocks[1].xml.clone())
-            .unwrap()
-            .contains("extra"));
+        assert_eq!(sources(&format!("{BREAK}<w:p/>")), [B, S]);
+        // A hidden paragraph passes the successor mode on.
+        let hidden = r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
+        assert_eq!(sources(&format!("{BREAK}{hidden}{TEXT}")), [B, S, S]);
+        // Measured source: formatting, identifiers, hints and preserved text.
+        let measured_break = r#"<w:p w:rsidR="00AB1234" w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:sz w:val="20"/></w:rPr></w:pPr><w:r w:rsidR="00AB1234"><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#;
+        let measured_text =
+            r#"<w:p><w:r><w:t xml:space="preserve"> a </w:t><w:br/><w:t>b</w:t></w:r></w:p>"#;
+        assert_eq!(sources(&format!("{measured_break}{measured_text}")), [B, S]);
+
+        // Each kind of provenance in the break paragraph or the successor.
+        for (name, kind) in provenance() {
+            let broken = paragraph_with(&kind, r#"<w:br w:type="page"/>"#);
+            assert_eq!(sources(&format!("{broken}{TEXT}")), [U, U], "break: {name}");
+            let text = paragraph_with(&kind, "<w:t>a</w:t>");
+            assert_eq!(
+                sources(&format!("{BREAK}{text}")),
+                [B, U],
+                "successor: {name}"
+            );
+            let table = TABLE.replace(
+                r#"<w:p><w:r><w:t>c</w:t></w:r></w:p>"#,
+                &paragraph_with(&kind, "<w:t>c</w:t>"),
+            );
+            assert_eq!(sources(&format!("{BREAK}{table}")), [B, U], "table: {name}");
+        }
+
+        // A block that is not a direct child of w:body: AlternateContent,
+        // custom XML, a content control around a successor; a body-level
+        // element between the break and the next block.
+        for (open, close) in [
+            (
+                r#"<mc:AlternateContent><mc:Choice Requires="wps">"#,
+                "</mc:Choice></mc:AlternateContent>",
+            ),
+            (r#"<w:customXml w:element="e">"#, "</w:customXml>"),
+            (
+                "<w:sdt><w:sdtPr><w:id w:val=\"1\"/></w:sdtPr><w:sdtContent>",
+                "</w:sdtContent></w:sdt>",
+            ),
+        ] {
+            // (custom XML around a block is not projected at all.)
+            for inner in [TEXT, TABLE] {
+                let found = sources(&format!("{BREAK}{open}{inner}{close}{TEXT}"));
+                assert_eq!(found[0], B, "{open}");
+                assert!(
+                    found[1..].iter().all(|source| *source == U),
+                    "{open}: {found:?}"
+                );
+            }
+            if !open.starts_with("<w:sdt>") {
+                let found = sources(&format!("{open}{BREAK}{close}{TEXT}"));
+                assert!(found.iter().all(|source| *source == U), "{open}: {found:?}");
+            }
+        }
+        assert_eq!(
+            sources(&format!(
+                r#"{BREAK}<w:bookmarkStart w:id="1" w:name="b"/>{TEXT}"#
+            )),
+            [B, U]
+        );
+        // The measured content-control wrapper of a break paragraph (#2505
+        // r10 br-sdt), and nothing more in it.
+        let sdt = |properties: &str, content: &str| {
+            format!("<w:sdt><w:sdtPr>{properties}</w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>")
+        };
+        assert_eq!(
+            sources(&format!("{}{TEXT}", sdt(r#"<w:id w:val="1"/>"#, BREAK))),
+            [B, S]
+        );
+        assert_eq!(
+            sources(&format!(
+                "{}{TEXT}",
+                sdt(r#"<w:id w:val="1"/><w:tag w:val="t"/>"#, BREAK)
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                "{}{TEXT}",
+                sdt(r#"<w:id w:val="1"/>"#, &format!("{TEXT}{BREAK}"))
+            )),
+            [U, U, U]
+        );
+
+        // Tables outside the measured source.
+        for table in [
+            TABLE.replace("<w:tblPr>", r#"<w:tblPr><w:tblpPr w:tblpY="100"/>"#),
+            TABLE.replace(
+                "<w:p><w:r><w:t>c</w:t></w:r></w:p>",
+                &format!("{TABLE}<w:p/>"),
+            ),
+            TABLE.replace(
+                "<w:tr>",
+                r#"<w:tr><w:tblPrEx><w:jc w:val="center"/></w:tblPrEx>"#,
+            ),
+            TABLE.replace("<w:tblPr>", r#"<w:tblPr><x:extra/>"#),
+            TABLE.replace("<w:tbl>", r#"<w:tbl x:extra="1">"#),
+        ] {
+            assert_eq!(sources(&format!("{BREAK}{table}")), [B, U], "{table}");
+        }
     }
 
     #[test]

@@ -169,10 +169,9 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
-  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: a text paragraph of the content the
-   * controls measured after a break line (parser measured_content: text,
-   * line breaks and hints; no field, tab, symbol, note reference, ruby,
-   * container, revision or unknown element). */
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph follows a break paragraph
+   * and its raw source holds only measured text, line breaks and hints, with
+   * no field open around it (parser break_line_source). */
   readonly measuredText?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph carries note shapes
    * after its own content (parser-model withNoteShapeHostParagraph). */
@@ -196,12 +195,10 @@ export interface BodyTableSourceInput {
   readonly rowCount?: number;
   /** §17.4.57 page/margin-positioned table whose exclusion can affect earlier text. */
   readonly pageOwnedFloatingTable?: boolean;
-  /** §17.4.57 tblpPr is authored, whatever its anchor. */
-  readonly authoredFloatingTable?: true;
-  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: Markup Compatibility processing removed
-   * or rewrote authored markup of the table (its nested content included)
-   * before parsing. */
-  readonly compatibilityMarkup?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the table follows a break paragraph and
+   * its raw source holds only measured content (parser break_line_source):
+   * no tblpPr, no nested table, cells of text paragraphs. */
+  readonly breakLineSuccessor?: true;
 }
 
 export interface BodyAdjacentTableGroupInput {

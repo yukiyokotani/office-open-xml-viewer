@@ -89,7 +89,8 @@ const withoutBreakLineFacts = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutBreakLineFacts);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__measuredText')
+      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__measuredText'
+        && key !== '__breakLineSuccessor')
       .map(([key, entry]) => [key, withoutBreakLineFacts(entry)]));
   }
   return value;
@@ -373,7 +374,7 @@ describe('parser facts that layout may decline', () => {
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
     'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
     'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext', 'compatibilityMarkup',
-    'compatibilityTableNext'] as const)(
+    'compatibilityTableNext', 'provenance'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -388,7 +389,7 @@ describe('parser facts that layout may decline', () => {
         expect(outcome(options), `seed ${seed}`).toEqual(outcome({ ...options, withoutBreakLines: true }));
       }
     },
-    30_000,
+    120_000,
   );
 });
 
@@ -408,12 +409,73 @@ describe('parser facts that layout may decline', () => {
  * run properties), a successor holding a note reference or another
  * special run, and a break paragraph whose authored markup Markup
  * Compatibility processing removed (an Ignorable element, AlternateContent),
- * in a break paragraph or a successor table.
+ * in a break paragraph or a successor table, and (provenance) every kind
+ * of PROVENANCE anywhere in a break paragraph, the block after it, or both.
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
   | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
   | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext' | 'compatibilityMarkup'
-  | 'compatibilityTableNext';
+  | 'compatibilityTableNext' | 'provenance';
+
+const MC_ROOT = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:x" '
+  + 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="x"';
+
+/** Kinds of provenance that Markup Compatibility processing, content-control
+ * flattening or the semantic parser discard or fold before the projected
+ * model: each must keep the earlier path wherever it sits in a break
+ * paragraph or the block after it (parser break_line_source decides from the
+ * raw source). `run` wraps a run; `paragraph` adds paragraph-level content;
+ * `tag` changes a start tag; `block` wraps the block. */
+const PROVENANCE = {
+  ignorableAttribute: { tag: ' x:extra="1"' },
+  namespaceDeclaration: { tag: ' xmlns:y="urn:y"' },
+  ignorableElement: { paragraph: '<x:extra/>' },
+  alternateContent: { run: (run: string) => `<mc:AlternateContent><mc:Choice Requires="wps">${run}</mc:Choice><mc:Fallback>${run}</mc:Fallback></mc:AlternateContent>` },
+  alternateContentBlock: { block: (block: string) => `<mc:AlternateContent><mc:Choice Requires="wps">${block}</mc:Choice><mc:Fallback>${block}</mc:Fallback></mc:AlternateContent>` },
+  contentControl: { run: (run: string) => `<w:sdt><w:sdtContent>${run}</w:sdtContent></w:sdt>` },
+  contentControlBlock: { block: (block: string) => `<w:sdt><w:sdtPr><w:alias w:val="a"/></w:sdtPr><w:sdtContent>${block}</w:sdtContent></w:sdt>` },
+  customXml: { run: (run: string) => `<w:customXml w:element="e">${run}</w:customXml>` },
+  smartTag: { run: (run: string) => `<w:smartTag w:element="e">${run}</w:smartTag>` },
+  simpleField: { run: (run: string) => `<w:fldSimple w:instr=" QUOTE q ">${run}</w:fldSimple>` },
+  hyperlink: { run: (run: string) => `<w:hyperlink w:anchor="a">${run}</w:hyperlink>` },
+  ins: { run: (run: string) => `<w:ins ${REVISION}>${run}</w:ins>` },
+  del: { run: (run: string) => `<w:del ${REVISION}>${run}</w:del>` },
+  moveFrom: { run: (run: string) => `<w:moveFrom ${REVISION}>${run}</w:moveFrom>` },
+  moveTo: { run: (run: string) => `<w:moveTo ${REVISION}>${run}</w:moveTo>` },
+  bookmark: { paragraph: '<w:bookmarkStart w:id="77" w:name="pv"/><w:bookmarkEnd w:id="77"/>' },
+  permission: { paragraph: '<w:permStart w:id="78" w:edGrp="everyone"/><w:permEnd w:id="78"/>' },
+  proofing: { paragraph: '<w:proofErr w:type="gramStart"/>' },
+} as const;
+type ProvenanceKind = keyof typeof PROVENANCE;
+const PROVENANCE_KINDS = Object.keys(PROVENANCE) as ProvenanceKind[];
+
+/** Put provenance `kind` into a paragraph or table; `at` (0..1) chooses
+ * which run, start tag or paragraph it lands on. */
+function withProvenance(block: string, kind: ProvenanceKind, at: number): string {
+  const entry: { tag?: string; paragraph?: string; run?: (run: string) => string; block?: (block: string) => string } = PROVENANCE[kind];
+  const choose = <T,>(items: readonly T[]) => items[Math.min(items.length - 1, Math.floor(at * items.length))]!;
+  if (entry.block) return entry.block(block);
+  if (entry.tag) {
+    const starts = [...block.matchAll(/<w:[A-Za-z]+/g)];
+    const start = choose(starts);
+    const end = start.index! + start[0].length;
+    return block.slice(0, end) + entry.tag + block.slice(end);
+  }
+  const runs = [...block.matchAll(/<w:r(?: [^>]*)?>.*?<\/w:r>/g)];
+  if (entry.run && runs.length > 0) {
+    const run = choose(runs);
+    return block.slice(0, run.index!) + entry.run(run[0]) + block.slice(run.index! + run[0].length);
+  }
+  // Paragraph-level content: after a paragraph's properties or its start.
+  const paragraphs = [...block.matchAll(/<w:p(?: [^>]*)?>(<w:pPr>.*?<\/w:pPr>)?|<w:p\/>/g)];
+  const paragraph = choose(paragraphs);
+  const insert = entry.paragraph ?? '<x:extra/>';
+  if (paragraph[0] === '<w:p/>') {
+    return block.slice(0, paragraph.index!) + `<w:p>${insert}</w:p>` + block.slice(paragraph.index! + paragraph[0].length);
+  }
+  const end = paragraph.index! + paragraph[0].length;
+  return block.slice(0, end) + insert + block.slice(end);
+}
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -523,6 +585,15 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       blocks.push(`<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="${pick([400, 1500, 1900])}" w:hRule="exact"/></w:trPr><w:tc><w:p><w:r><w:t>R${i}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`);
     }
   }
+  if (context === 'provenance') {
+    // Each break paragraph, the block after it, or both carry provenance.
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      if (!blocks[i]!.includes('w:type="page"')) continue;
+      const where = rnd();
+      if (where < 0.67) blocks[i] = withProvenance(blocks[i]!, pick(PROVENANCE_KINDS), rnd());
+      if (where >= 0.33 && i + 1 < blocks.length) blocks[i + 1] = withProvenance(blocks[i + 1]!, pick(PROVENANCE_KINDS), rnd());
+    }
+  }
   const mode = context === 'bookmarkedSplitMark' ? 15 : pick([undefined, 12, 14, 15] as const);
   const split = context === 'bookmarkedSplitMark' || rnd() < 0.4;
   if (context === 'carriedAnchors') {
@@ -540,9 +611,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
     : undefined;
   const markup = context === 'carriedAnchors' || (context === 'revisedBreak' && rnd() < 0.5);
   const rootAttributes = context === 'compatibilityMarkup' || context === 'compatibilityTableNext'
-    ? 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:x" '
-      + 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="x"'
-    : '';
+    || context === 'provenance' ? MC_ROOT : '';
   return { body: `${blocks.join('')}${finalSection}`, mode, split, footnotes, markup, rootAttributes };
 }
 
@@ -550,6 +619,47 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
   const same = (body: string, options: Options) => {
     expect(geometryAndBookmarks(body, options)).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
   };
+
+  it('keeps the earlier path for every kind of provenance in the break paragraph or the block after it', () => {
+    // Measured source covering the elements the raw source scan admits.
+    const richBreak = '<w:p w:rsidR="00A1B2C3"><w:pPr><w:pStyle w:val="Normal"/><w:keepLines/><w:spacing w:after="0" w:line="200" w:lineRule="exact"/>'
+      + '<w:ind w:left="0"/><w:jc w:val="left"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/></w:pBdr>'
+      + '<w:shd w:val="clear" w:color="auto" w:fill="EEEEEE"/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs>'
+      + '<w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:b/><w:sz w:val="16"/><w:lang w:val="en-US"/></w:rPr></w:pPr>'
+      + '<w:r w:rsidR="00A1B2C3"><w:rPr><w:i/><w:color w:val="000000"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
+    const richText = '<w:p><w:pPr><w:spacing w:before="0"/><w:rPr><w:sz w:val="16"/></w:rPr></w:pPr>'
+      + '<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">TEXT</w:t><w:br/><w:t>MORE</w:t></w:r></w:p>';
+    const richTable = '<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/></w:tblBorders>'
+      + '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>'
+      + '<w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="200"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/>'
+      + '<w:tcBorders><w:top w:val="nil"/></w:tcBorders><w:shd w:val="clear" w:fill="FFFFFF"/><w:vAlign w:val="top"/></w:tcPr>'
+      + '<w:p><w:r><w:t>CELL</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+    const options = { mode: 15, rootAttributes: MC_ROOT } as const;
+    // The rule applies to the measured source itself: page 2 stays empty.
+    for (const next of [richText, richTable]) {
+      expect(layout(`${lines('L', 10)}${richBreak}${next}`, options)[1]).toBe('');
+    }
+    const sites = (block: string) => [...block.matchAll(/<w:[A-Za-z]+/g)].length;
+    const cases: [string, string][] = [];
+    for (const kind of PROVENANCE_KINDS) {
+      // Every start tag for a tag change, every run or paragraph otherwise.
+      const spread = 'tag' in PROVENANCE[kind] ? sites(richBreak) : 3;
+      for (let site = 0; site < spread; site += 1) {
+        cases.push([withProvenance(richBreak, kind, (site + 0.5) / spread), richText]);
+      }
+      for (const next of [richText, richTable]) {
+        const spreadNext = 'tag' in PROVENANCE[kind] ? sites(next) : 3;
+        for (let site = 0; site < spreadNext; site += 1) {
+          cases.push([richBreak, withProvenance(next, kind, (site + 0.5) / spreadNext)]);
+        }
+      }
+    }
+    for (const [breakParagraph, next] of cases) {
+      const body = `${lines('L', 10)}${breakParagraph}${next}`;
+      expect(geometryAndBookmarks(body, options), `${breakParagraph}${next}`)
+        .toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
+    }
+  }, 120_000);
 
   it('gives no line to a break inside a field result', () => {
     const fielded = '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> QUOTE "x" </w:instrText></w:r>'

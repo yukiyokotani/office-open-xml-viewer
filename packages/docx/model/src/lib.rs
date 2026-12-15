@@ -1529,10 +1529,11 @@ pub struct DocParagraph {
         default
     )]
     pub complex_field_boundaries: Vec<ComplexFieldBoundaryWire>,
-    /// Parser-private: the body paragraph is one of the text paragraphs the
-    /// word-page-break-line-occupancy controls measured after a break line
-    /// (text, line breaks and the content of `measured_content` in the parser,
-    /// with no part of a field §17.16 in or around it). Read at the
+    /// Parser-private (word-page-break-line-occupancy): the body paragraph is
+    /// the block after a paragraph holding only a page break (or after a
+    /// hidden one passed over), its raw source holds only measured text,
+    /// line breaks and hints (parser `break_line_source`), and no field
+    /// §17.16 is open around it. Set for no other paragraph. Read at the
     /// TypeScript normalization boundary, which moves it to a side table.
     #[serde(
         rename = "__measuredText",
@@ -4477,16 +4478,15 @@ pub struct DocTable {
     /// `parser-model.ts` snapshots this serde-only wire before layout.
     #[serde(rename = "__tableLayout")]
     pub table_layout: TableLayoutAcquisitionWire,
-    /// Parser-private: Markup Compatibility (Part 3) processing removed or
-    /// rewrote authored markup of this body table block, its nested content
-    /// included, before it was parsed (`ProjectedBodyBlock::
-    /// compatibility_markup`). word-page-break-line-occupancy reads it.
+    /// Parser-private (word-page-break-line-occupancy): this body table is
+    /// the block after a paragraph holding only a page break, and its raw
+    /// source holds only measured content (parser `break_line_source`).
     #[serde(
-        rename = "__compatibilityMarkup",
+        rename = "__breakLineSuccessor",
         skip_serializing_if = "std::ops::Not::not",
         default
     )]
-    pub compatibility_markup: bool,
+    pub break_line_successor: bool,
 }
 
 /// ECMA-376 CT_TblWidth as authored. `None` on either attribute is distinct

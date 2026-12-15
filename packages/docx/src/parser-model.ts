@@ -225,7 +225,8 @@ export interface InternalDocParagraph extends DocParagraph {
   paragraphMarkFontFacts?: InternalRunFontFacts;
   readonly __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
   __runRevisions?: readonly (DocRun['revision'] | null)[];
-  /** Parser-private: the paragraph is of measured text content. */
+  /** Parser-private: the paragraph follows a break paragraph and is of
+   * measured text source (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
   readonly __measuredText?: true;
 }
 
@@ -255,22 +256,18 @@ const inlineObjectPositions = new WeakMap<object, number>();
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
 
-/** Body paragraphs of measured text content, from the parser's private
+/** Body paragraphs after a break paragraph, of measured text source, from the parser's private
  * `__measuredText` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
 const measuredTextParagraphs = new WeakSet<object>();
 
-/** WORD_PAGE_BREAK_LINE_OCCUPANCY: a text paragraph of the content measured
- * after a break line. The parser's positive list of its source (text, line
- * breaks and hints; no field in or around it, no tab, symbol, note reference,
- * ruby, container, revision, unknown element or markup that Markup
- * Compatibility processing removed or rewrote), and runs that agree: no field
- * run, complex field result, note reference or tab character. */
+/** WORD_PAGE_BREAK_LINE_OCCUPANCY: the parser's fact that the paragraph
+ * follows a break paragraph and its raw source holds only measured text, line
+ * breaks and hints, with no field open around it (parser break_line_source,
+ * decided before any Markup Compatibility processing). The one source of
+ * truth: nothing here re-derives it from the projected runs. */
 function isMeasuredTextParagraph(paragraph: DocParagraph): boolean {
-  return (measuredTextParagraphs.has(paragraph)
-    || (paragraph as InternalDocParagraph).__measuredText === true)
-    && !paragraph.runs.some((run) => run.type === 'field'
-      || (run.type === 'text' && (run.noteRef !== undefined || run.text.includes('\t'))))
-    && ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) === 0;
+  return measuredTextParagraphs.has(paragraph)
+    || (paragraph as InternalDocParagraph).__measuredText === true;
 }
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
@@ -863,9 +860,9 @@ const sectionPlacementInputsByBody = new WeakMap<
 
 interface InternalTable extends DocTable {
   readonly __tableLayout?: TableLayoutAcquisitionWire;
-  /** Parser-private (WORD_PAGE_BREAK_LINE_OCCUPANCY): Markup Compatibility
-   * processing removed or rewrote authored markup of this body table. */
-  readonly __compatibilityMarkup?: true;
+  /** Parser-private (WORD_PAGE_BREAK_LINE_OCCUPANCY): the table after a
+   * break paragraph, of measured source only. */
+  readonly __breakLineSuccessor?: true;
 }
 
 type InternalTableRow = DocTable['rows'][number] & {
@@ -1401,12 +1398,10 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? { pageOwnedFloatingTable: true }
       : {}),
-    // §17.4.57 tblpPr authored at all, whatever its anchor.
-    ...(table.tblpPr ? { authoredFloatingTable: true as const } : {}),
-    // Authored markup that Markup Compatibility processing removed or
-    // rewrote before parsing (the parser's projected-block fact).
-    ...((table as Readonly<InternalTable>).__compatibilityMarkup === true
-      ? { compatibilityMarkup: true as const }
+    // WORD_PAGE_BREAK_LINE_OCCUPANCY: the parser's raw source scan found
+    // the table after a break paragraph holding only measured source.
+    ...((table as Readonly<InternalTable>).__breakLineSuccessor === true
+      ? { breakLineSuccessor: true as const }
       : {}),
   });
 }
