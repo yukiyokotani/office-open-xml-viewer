@@ -100,7 +100,8 @@ export function placeOptionalHyphenPrefix(
     // ordinary overlong-word policy. A too-wide conditional glyph must not
     // overflow the current line or create an empty hyphen-only line.
     if (context.breakerState.currentLine.length > 0 && !first.joinPrev) {
-      if (!context.flush(undefined, false, first.src, first)) context.breakerState.queue.unshift(first);
+      context.flush(undefined, false, first.src);
+      context.breakerState.queue.unshift(first);
       return true;
     }
     return false;

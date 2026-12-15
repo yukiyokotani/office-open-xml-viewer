@@ -36,6 +36,9 @@ import {
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import {
+  LineStartCompressionRefusal,
+  performCaptureLineStart,
+  performRefuseLineStartCompression,
   performLineHeadRequirement,
   performForcedPlacement,
   performMinimalLegalTextWidth,
@@ -222,8 +225,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   // here we place each tab-delimited cell at its mirrored stop. No-op for a line
   // without tabs (LTR paragraphs skip this entirely — `baseRtl` is false).
 
-  const flush = (forceHeight?: number, brTerminated = false, nextStart?: LineBoundary, next?: LayoutSeg): boolean =>
-    performFlush(operationState, forceHeight, brTerminated, nextStart, next);
+  const flush = (forceHeight?: number, brTerminated = false, nextStart?: LineBoundary) =>
+    performFlush(operationState, forceHeight, brTerminated, nextStart);
 
   const prospectiveSnapAdvance = (s: LayoutTextSeg, naturalWidth: number): number =>
     performProspectiveSnapAdvance(operationState, s, naturalWidth);
@@ -410,9 +413,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   const retractCurrentLineForLeadingKinsoku = (next: LayoutTextSeg): CrossRunKinsokuRetraction =>
     performRetractCurrentLineForLeadingKinsoku(operationState, next);
   const retractLineEndForbidden = (
-    nextText: string,
+    next: LayoutTextSeg,
     admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
-  ): CrossRunKinsokuRetraction => performRetractLineEndForbidden(operationState, nextText, admits);
+  ): CrossRunKinsokuRetraction => performRetractLineEndForbidden(operationState, next, admits);
 
   /** Keep one otherwise-forbidden line-start grapheme with the current line.
    * This is the only legal fallback when cross-run retraction would split an
@@ -488,18 +491,31 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   startLine(lineHeadRequirement());
 
-  // The paragraph's last line ends like any other (performFlush): when its
-  // end moves down, the moved characters are broken into the next line.
-  let paragraphEnded = false;
-  while (!paragraphEnded) {
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line whose half cell is refused
+  // is laid out again from its start (performRefuseLineStartCompression); the
+  // paragraph's last line is committed here, so it may be refused here too.
+  const lineStart = segs.some((segment) => 'text' in segment && segment.topLinePunct === true)
+    ? {
+      capture: () => performCaptureLineStart(operationState),
+      refuse: (refusal: LineStartCompressionRefusal) => performRefuseLineStartCompression(operationState, refusal),
+    }
+    : undefined;
+  for (let ended = false; !ended;) {
     iterateBreakOpportunities(operationState, {
       captureGapSnapshot: () => performCaptureGapSnapshot(operationState, false),
       rejectGap: (rejection) => performRejectGap(operationState, rejection),
+      ...(lineStart ? { lineStart } : {}),
     });
-    paragraphEnded = true;
-    if (breakerState.currentLine.length > 0) paragraphEnded = !flush();
-    // Trailing <w:br/>: emit the empty line it opened (§17.3.3.1).
-    else if (breakerState.trailingBreakFontSize !== null) flush(breakerState.trailingBreakFontSize);
+    ended = true;
+    try {
+      if (breakerState.currentLine.length > 0) flush();
+      // Trailing <w:br/>: emit the empty line it opened (§17.3.3.1).
+      else if (breakerState.trailingBreakFontSize !== null) flush(breakerState.trailingBreakFontSize);
+    } catch (error) {
+      if (!(error instanceof LineStartCompressionRefusal) || !lineStart) throw error;
+      lineStart.refuse(error);
+      ended = false;
+    }
   }
 
   // Gap fragments on a physical baseline share the tallest line metrics. The

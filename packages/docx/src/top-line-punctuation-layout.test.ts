@@ -139,6 +139,42 @@ function lineContents(body: string): string[] {
   return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''));
 }
 
+/** Each line of the first paragraph on the first page: its content (as
+ * lineContents), where it starts and where its last visible cluster ends (pt
+ * from the left margin), and whether that cluster is a line-end-forbidden
+ * opener. The measurer gives every character one cluster. */
+function lineGeometry(body: string): { text: string; startPt: number; visibleEndPt: number; forbiddenEnd: boolean }[] {
+  const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
+  if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+  return node.lines.map((line) => {
+    let startPt = Number.POSITIVE_INFINITY;
+    let visibleEndPt = 0;
+    let forbiddenEnd = false;
+    for (const piece of line.placements) {
+      if (piece.kind === 'text') {
+        const first = piece.clusters[0];
+        if (first) startPt = Math.min(startPt, piece.origin.xPt + first.offset.xPt - 72);
+        const visible = [...piece.text.replace(/[\s\u3000]+$/u, '')];
+        const last = piece.clusters[visible.length - 1];
+        if (visible.length > 0 && last) {
+          visibleEndPt = piece.origin.xPt + last.offset.xPt + last.advancePt - 72;
+          forbiddenEnd = '（「'.includes(visible.at(-1)!);
+        }
+      } else if ('bounds' in piece && piece.bounds) {
+        startPt = Math.min(startPt, piece.bounds.xPt - 72);
+        visibleEndPt = piece.bounds.xPt + piece.bounds.widthPt - 72;
+        forbiddenEnd = false;
+      }
+    }
+    return {
+      text: line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''),
+      startPt: Number.isFinite(startPt) ? startPt : 0,
+      visibleEndPt,
+      forbiddenEnd,
+    };
+  });
+}
+
 /** An inline picture `widthPt` square. */
 function inlinePicture(widthPt: number): string {
   const size = widthPt * EMU;
@@ -258,21 +294,79 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(smaller), '（')).toEqual({ xPt: -3.75, line: 0 });
   });
 
-  // Every way a line can end: wherever the fourth cell, an opener, fits the
-  // 36pt band only with the half cell, the breaks are those without the rule
-  // (performFlush). Tabs and fields keep a paragraph out of the rule's scope.
+  // Every way a line can end: wherever the half cell is all that lets a
+  // line-end-forbidden character onto a line, that line is laid out as
+  // without the rule (performFlush refuses the half cell), so the breaks are
+  // those without the rule. Tabs and fields keep a paragraph out of scope.
+  const sized = (text: string, halfPoints: number) => run(text).replace('<w:sz w:val="40"/>', `<w:sz w:val="${halfPoints}"/>`);
+  const opener4 = run('（甲甲（');
   it.each([
-    ['text overflow', run('ABCD') + run(' 甲')],
-    ['an inline equation', '<m:oMath><m:r><m:t>xyz</m:t></m:r></m:oMath>' + run('甲')],
-    ['an inline picture', inlinePicture(15) + run('甲')],
-    ['a manual line break', '<w:r><w:br/></w:r>' + run('甲')],
-    ['the paragraph end', ''],
-    ['an optional hyphen', run('a').replace('</w:t></w:r>', '</w:t><w:softHyphen/><w:t>b</w:t></w:r>') + run(' 甲')],
-    ['a justified Latin word', run('ABCD') + run(' 甲'), '<w:jc w:val="both"/>'],
-  ])('never ends a line with an opener only its half cell let on: %s', (_path, after, pPr = '') => {
-    const body = (top: boolean) => paragraph(run('（甲甲（') + after, { bandPt: 36, top, pPr });
+    ['text overflow', opener4 + run('ABCD') + run(' 甲'), 36, ''],
+    ['an inline equation', opener4 + '<m:oMath><m:r><m:t>xyz</m:t></m:r></m:oMath>' + run('甲'), 36, ''],
+    ['an inline picture', opener4 + inlinePicture(15) + run('甲'), 36, ''],
+    ['a manual line break', opener4 + '<w:r><w:br/></w:r>' + run('甲'), 36, ''],
+    ['the paragraph end', opener4, 36, ''],
+    ['an optional hyphen', opener4 + run('a').replace('</w:t></w:r>', '</w:t><w:softHyphen/><w:t>b</w:t></w:r>') + run(' 甲'), 36, ''],
+    ['a justified Latin word', opener4 + run('ABCD') + run(' 甲'), 36, '<w:jc w:val="both"/>'],
+    ['white space before a manual break', opener4 + run(' ', 'en-US') + '<w:r><w:br/></w:r>' + run('甲'), 35, ''],
+    ['a smaller opener after content the half cell let on', run('（甲甲') + sized('乙', 28) + sized('（', 12), 35, ''],
+  ])('never ends a line with an opener only its half cell let on: %s', (_path, runs, bandPt, pPr) => {
+    const body = (top: boolean) => paragraph(runs, { bandPt, top, pPr });
     const off = lineContents(body(false));
-    expect(off[0]).toBe('（甲甲');
+    expect(off[0]?.startsWith('（甲甲')).toBe(true);
     expect(lineContents(body(true))).toEqual(off);
   });
+
+  it('breaks as without the rule wherever the half cell does not lead a line (randomized)', () => {
+    let seed = 0x2630;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+    const characters = ['（', '（', '「', '甲', '乙', 'あ', '）', '、', ' '];
+    const tokens = () => {
+      const count = 3 + Math.floor(random() * 6);
+      let xml = '';
+      for (let index = 0; index < count; index += 1) {
+        const roll = random();
+        if (roll < 0.08) xml += '<w:r><w:br/></w:r>';
+        else if (roll < 0.14) xml += '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>';
+        else {
+          let text = '';
+          for (let length = 1 + Math.floor(random() * 3); length > 0; length -= 1) text += pick(characters);
+          xml += text.trim() === '' ? run(text, 'en-US') : sized(text, pick([40, 40, 28, 12]));
+        }
+      }
+      return xml;
+    };
+    const failures: string[] = [];
+    for (let sample = 0; sample < 60; sample += 1) {
+      const runs = run(pick(['（', '「', '（甲'])) + tokens();
+      for (const bandPt of [22, 31, 36, 47]) {
+        const on = lineGeometry(paragraph(runs, { bandPt }));
+        const off = lineGeometry(paragraph(runs, { bandPt, top: false }));
+        const label = `${bandPt}pt ${JSON.stringify(off.map((line) => line.text))} / ${JSON.stringify(on.map((line) => line.text))}`;
+        // No line ends, at its visible end, with a line-end-forbidden
+        // character the line could not hold without its half cell.
+        for (const line of on) {
+          if (line.forbiddenEnd && line.visibleEndPt - line.startPt > bandPt + 0.01) failures.push(`forbidden end: ${label}`);
+        }
+        // The breaks are those without the rule up to the first line the half
+        // cell legitimately changed: a compressed line holding more, or a line
+        // whose opener kinsoku moved down to lead such a line.
+        const first = on.findIndex((line, index) => line.text !== off[index]?.text);
+        if (first < 0) {
+          if (on.length !== off.length) failures.push(`line count: ${label}`);
+          continue;
+        }
+        const longer = on[first]!.startPt < 0 && on[first]!.text.startsWith(off[first]?.text ?? '');
+        const retracted = (on[first + 1]?.startPt ?? 0) < 0 && (off[first]?.text ?? '').startsWith(on[first]!.text);
+        if (!longer && !retracted) failures.push(`breaks: ${label}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 60_000);
 });

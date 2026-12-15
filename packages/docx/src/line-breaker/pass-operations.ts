@@ -93,7 +93,6 @@ import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   retractLeadingKinsoku,
-  queueRetraction,
   retractLineEndForbidden,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
@@ -126,7 +125,7 @@ export interface PassOperationState extends LineBreakerPassInput {
     leader: 'none' | 'dot' | 'hyphen' | 'underscore' | 'heavy' | 'middleDot';
   }[];
   readonly bidiIntervalPx: number;
-  readonly flush: (forceHeight?: number, brTerminated?: boolean, nextStart?: LineBoundary, next?: LayoutSeg) => boolean;
+  readonly flush: (forceHeight?: number, brTerminated?: boolean, nextStart?: LineBoundary) => void;
   readonly prospectiveSnapAdvance: (s: LayoutTextSeg, naturalWidth: number) => number;
   readonly prospectiveCellAdvance: (pieces: readonly Readonly<{ segment: LayoutTextSeg; naturalPx: number }>[]) => number;
   readonly addToLine: (
@@ -182,7 +181,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
-    nextText: string,
+    next: LayoutTextSeg,
     admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
   ) => CrossRunKinsokuRetraction;
   readonly keepLeadingKinsokuWithCurrentLine: (
@@ -466,6 +465,7 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.lineXOffset = 0;
   breakerState.lineMaxWidth = maxWidth;
   breakerState.lineStartCompressionPx = 0;
+  breakerState.lineStartCompressionRefused = false;
   breakerState.lineWindowLeftPt = undefined;
   breakerState.lineWindowRightPt = undefined;
   breakerState.lineMarginExtension = marginExtensionWidth(operationState);
@@ -920,16 +920,115 @@ export function performCaptureGapSnapshot(
   const { breakerState } = operationState;
   const transaction = breakerState.gapTransaction;
   if (!transaction?.narrowed) return;
+  transaction.snapshot = captureLineStartState(breakerState, includeInHand);
+}
+
+/** The breaker state at the start of a line, from which the line is laid out
+ * again (a rejected float-gap fragment, a refused line-start half cell). */
+export type LineStartState = NonNullable<GapTransaction['snapshot']>;
+
+function captureLineStartState(breakerState: PassOperationState['breakerState'], includeInHand: boolean): LineStartState {
   const {
     lines, queue, currentLine: _line, admissions: _admissions, latinLineGaps: _gaps,
-    gapTransaction: _transaction, inHand, snapBlock, ...scalars
+    gapTransaction: _transaction, lineStartState: _lineStart, inHand, snapBlock, ...scalars
   } = breakerState;
-  transaction.snapshot = {
+  return {
     scalars: { ...scalars },
     snapBlock: snapBlock ? { ...snapBlock } : null,
     linesLength: lines.length,
     queue: queue.snapshot(includeInHand ? inHand : undefined),
   };
+}
+
+function restoreLineStartState(breakerState: PassOperationState['breakerState'], snapshot: LineStartState): void {
+  Object.assign(breakerState, snapshot.scalars);
+  breakerState.snapBlock = snapshot.snapBlock
+    ? { ...(snapshot.snapBlock as NonNullable<typeof breakerState.snapBlock>) }
+    : null;
+  breakerState.lines.length = snapshot.linesLength;
+  breakerState.queue.restore(snapshot.queue);
+  breakerState.currentLine = [];
+  breakerState.admissions = [];
+  breakerState.lineHasInk = false;
+  breakerState.kinsokuBlockedLength = 0;
+  breakerState.latinLineGaps = [];
+  breakerState.mixedSpace = createMixedSpaceState();
+  breakerState.inHand = undefined;
+}
+
+/** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: thrown by performFlush, the one
+ * place a line is committed, when the line ends at its visible end with a
+ * line-end-forbidden character that only its half cell let on. The line is
+ * then laid out again from its start without the half cell
+ * (performRefuseLineStartCompression). */
+export class LineStartCompressionRefusal extends Error {
+  constructor() {
+    super('The line-start half cell admitted a line-end-forbidden end');
+    this.name = 'LineStartCompressionRefusal';
+  }
+}
+
+/** Keep the state the current line starts from, once per line, while it
+ * holds nothing yet: a refused half cell lays the line out again from it. */
+export function performCaptureLineStart(operationState: PassOperationState): void {
+  const { breakerState } = operationState;
+  if (breakerState.currentLine.length > 0 || breakerState.gapTransaction?.narrowed) return;
+  if (breakerState.lineStartState?.linesLength === breakerState.lines.length) return;
+  breakerState.lineStartState = captureLineStartState(breakerState, false);
+}
+
+/** Lay the current line out again from its start as the paragraph without
+ * topLinePunct lays it out: with no half cell, every path places and commits
+ * exactly what it places and commits without the rule. */
+export function performRefuseLineStartCompression(
+  operationState: PassOperationState,
+  refusal: LineStartCompressionRefusal,
+): void {
+  const { breakerState } = operationState;
+  const snapshot = breakerState.lineStartState;
+  if (!snapshot || snapshot.linesLength !== breakerState.lines.length) throw refusal;
+  restoreLineStartState(breakerState, snapshot);
+  breakerState.lineStartState = snapshot;
+  breakerState.lineStartCompressionPx = 0;
+  breakerState.lineStartCompressionRefused = true;
+}
+
+/** Whether the line about to be committed ends, ignoring its trailing white
+ * space, with a line-end-forbidden character (§17.3.1.16) that does not fit
+ * the room the line has without its half cell: the half cell alone admitted
+ * it, and without the rule the line breaks before it. */
+function lineStartCompressionAdmitsForbiddenEnd(operationState: PassOperationState): boolean {
+  const { breakerState, kinsoku } = operationState;
+  const allowance = breakerState.lineStartCompressionPx;
+  if (allowance <= 0 || !kinsoku.enabled) return false;
+  const end = visibleLineEnd(operationState);
+  return end !== undefined && kinsoku.lineEndForbidden.has(end.codePoint)
+    && !operationState.fitsMeasuredWidth(breakerState.currentWidth - end.trailingPx, operationState.availW() - allowance);
+}
+
+const TRAILING_WHITE_SPACE_RE = /[\s\u3000]+$/u;
+
+/** The last visible character of the current line and the advance of the
+ * white space after it; undefined when an object or a tab ends the line. */
+function visibleLineEnd(operationState: PassOperationState): { codePoint: number; trailingPx: number } | undefined {
+  const line = operationState.breakerState.currentLine;
+  let trailingPx = 0;
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (isInklessLineItem(item)) continue;
+    if (!('text' in item)) return undefined;
+    const visible = item.text.replace(TRAILING_WHITE_SPACE_RE, '');
+    if (visible.length === 0) {
+      trailingPx += item.measuredWidth;
+      continue;
+    }
+    if (visible.length < item.text.length) {
+      trailingPx += Math.max(0, item.measuredWidth - operationState.strAdvance(item, visible));
+    }
+    // The boundaries inside `visible`: its last cluster starts at the last.
+    return { codePoint: visible.codePointAt(graphemeClusterOffsets(visible).at(-1) ?? 0)!, trailingPx };
+  }
+  return undefined;
 }
 
 /** Called by every placement path that would force its unit into the
@@ -974,19 +1073,7 @@ export function performRejectGap(
   const transaction = breakerState.gapTransaction;
   const snapshot = transaction?.snapshot;
   if (!transaction || !snapshot || !transaction.window) throw rejection;
-  Object.assign(breakerState, snapshot.scalars);
-  breakerState.snapBlock = snapshot.snapBlock
-    ? { ...(snapshot.snapBlock as NonNullable<typeof breakerState.snapBlock>) }
-    : null;
-  breakerState.lines.length = snapshot.linesLength;
-  breakerState.queue.restore(snapshot.queue);
-  breakerState.currentLine = [];
-  breakerState.admissions = [];
-  breakerState.lineHasInk = false;
-  breakerState.kinsokuBlockedLength = 0;
-  breakerState.latinLineGaps = [];
-  breakerState.mixedSpace = createMixedSpaceState();
-  breakerState.inHand = undefined;
+  restoreLineStartState(breakerState, snapshot);
   // A replay ends the fragment before the forced unit. If the replay cannot
   // reach that source boundary, the whole fragment is rejected instead.
   if (rejection.stopBefore && !transaction.stopBefore) {
@@ -1164,60 +1251,13 @@ export function isListLabelItem(segment: LayoutTextSeg | LayoutImageSeg | Layout
   return 'listLabel' in segment && segment.listLabel !== undefined;
 }
 
-/** Every line ends here: it is the one place a line's end is committed.
- *
- * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the half cell a compressed line-start
- * opener gives its line (lineStartCompressionPx) never leaves a
- * line-end-forbidden character (§17.3.1.16) at the line's end that the line
- * without it could not hold. Whatever ends the line (text overflow, an
- * inline object or equation, a tab, a manual break, a hyphenation or
- * justification candidate, the paragraph's end), such an end moves to the
- * next line, as the line would have broken before it without the rule.
- *
- * `next` is the item the line ends before, when the caller holds it rather
- * than the queue. When the end moved, the moved characters and then `next`
- * are queued and this returns true: the caller places nothing and returns.
- * Otherwise `next` is the caller's, as before. A caller that has just moved
- * the line's forbidden end itself (kinsoku) leaves a permitted end, so the
- * line is not retracted again here. */
 export function performFlush(
   operationState: PassOperationState,
   forceHeight?: number,
   brTerminated = false,
   nextStart?: LineBoundary,
-  next?: LayoutSeg,
-): boolean {
-  const { breakerState } = operationState;
-  const allowance = breakerState.lineStartCompressionPx;
-  const retraction = allowance > 0 && breakerState.currentLine.length > 0
-    && !operationState.fitsMeasuredWidth(breakerState.currentWidth, operationState.availW() - allowance)
-    ? performRetractLineEndForbidden(operationState, nextLineText(next ?? breakerState.queue.peek()), () => true)
-    : undefined;
-  if (retraction?.kind !== 'retracted') {
-    flushLine(operationState, forceHeight, brTerminated, nextStart);
-    return false;
-  }
-  // The line now ends where it would have without the rule: an ordinary
-  // wrap, not the manual break or paragraph end that asked for it, which
-  // follows the moved characters on the next line.
-  flushLine(operationState, undefined, false, retraction.tail.src);
-  if (next !== undefined) breakerState.queue.unshift(next);
-  queueRetraction(breakerState.queue, retraction);
-  return true;
-}
-
-/** The text a line's end is joined to across the break (a grapheme cluster
- * is never cut): an object, a tab or a break carries none. */
-function nextLineText(next: LayoutSeg | undefined): string {
-  return next !== undefined && 'text' in next ? next.text : '';
-}
-
-function flushLine(
-  operationState: PassOperationState,
-  forceHeight?: number,
-  brTerminated = false,
-  nextStart?: LineBoundary,
-): void {
+) {
+  if (lineStartCompressionAdmitsForbiddenEnd(operationState)) throw new LineStartCompressionRefusal();
   const {
     breakerState,
     materializeLatinSpaceCompression,
@@ -2677,7 +2717,8 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     // An adjusted candidate that was refused must be reconsidered at a fresh
     // line origin; the ordinary isolated-width path cannot override this fit.
     if (boundaries.some(delta => delta !== 0) && breaker.currentLine.length > 0) {
-      if (!state.flush(undefined, false, first.src, first)) breaker.queue.unshift(first);
+      state.flush(undefined, false, first.src);
+      breaker.queue.unshift(first);
       return true;
     }
     if (members.length > 1) breaker.justifiedUnitEnd = members.at(-1);
@@ -3340,11 +3381,11 @@ export function performRetractCurrentLineForLeadingKinsoku(
 
 export function performRetractLineEndForbidden(
   operationState: PassOperationState,
-  nextText: string,
+  next: LayoutTextSeg,
   admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
 ): CrossRunKinsokuRetraction {
   return operationState.breakerState.mayRetractLine
-    ? retractLineEndForbidden(kinsokuLine(operationState), nextText, admits) : { kind: 'none' };
+    ? retractLineEndForbidden(kinsokuLine(operationState), next, admits) : { kind: 'none' };
 }
 
 export function performKeepLeadingKinsokuWithCurrentLine(

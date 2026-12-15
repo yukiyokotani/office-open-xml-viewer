@@ -366,7 +366,7 @@ export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg)
  * be kept from a line edge and stays. */
 export function retractLineEndForbidden(
   context: KinsokuLine,
-  nextText: string,
+  next: LayoutTextSeg,
   admits: (retractedAdvancePx: number, head: LineItem) => boolean,
 ): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
@@ -374,9 +374,9 @@ export function retractLineEndForbidden(
   const end = { index: line.length, offset: 0 };
   // A mark is never parted from its base, whatever fits and whether or not
   // kinsoku applies; an opener stays when the move does not fit.
-  const cutsCluster = splitsCluster(line, end, codePointLeadingAt(line, end, nextText));
+  const cutsCluster = splitsCluster(line, end, codePointLeadingAt(line, end, next.text));
   if (!kinsoku.enabled && !cutsCluster) return { kind: 'none' };
-  const point = lineRetractionPoint(context.breakerState, kinsoku, nextText, false);
+  const point = lineRetractionPoint(context.breakerState, kinsoku, next.text, false);
   if (typeof point === 'string') return { kind: 'none' };
   if (!cutsCluster) {
     const { advancePx, head } = retractedAdvance(context, point);
