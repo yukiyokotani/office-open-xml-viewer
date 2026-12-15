@@ -45,16 +45,20 @@ export interface ChartLegendReserve {
   rowCount?: number;
 }
 
-/** Canvas metrics are fractional, and a reserve built as
- * `rows * rowHeight + padding` does not divide back to exactly `rows` (one ULP
- * short floors to one row fewer). A hundredth of a CSS pixel is far below a
- * visible overflow and absorbs that roundoff in every legend fit test. */
-export const LEGEND_MEASUREMENT_EPSILON_PX = 0.01;
+/** Relative tolerance for {@link legendRowsFitting}. A reserve built as
+ * `rows * rowHeight + padding` does not always divide back to exactly `rows`:
+ * 8 pt at 4/3 px/pt gives 0.9999999999999999, which floors to one row fewer.
+ * That roundoff is a few ULPs of the quotient, so the tolerance scales with
+ * the quotient; an absolute pixel slack would also admit a row the band is
+ * genuinely short of (a capped band 0.005 px below five rows must keep four). */
+const LEGEND_ROW_FIT_RELATIVE_TOLERANCE = 1e-9;
 
 /** Whole legend rows of `rowHeight` that fit in `height` after `padding`. */
 export function legendRowsFitting(height: number, rowHeight: number, padding: number): number {
   if (!(rowHeight > 0)) return 0;
-  return Math.max(0, Math.floor((height - padding + LEGEND_MEASUREMENT_EPSILON_PX) / rowHeight));
+  const rows = (height - padding) / rowHeight;
+  if (!(rows > 0)) return 0;
+  return Math.floor(rows * (1 + LEGEND_ROW_FIT_RELATIVE_TOLERANCE));
 }
 
 /** Canvas-measured legend entry widths used by automatic packing. The renderer

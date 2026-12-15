@@ -58,8 +58,12 @@ function barModel(over: Partial<ChartModel>, names: string[]): ChartModel {
 function textRecorder(widths: Record<string, number> = {}): {
   ctx: CanvasRenderingContext2D;
   texts: string[];
+  textYs: Map<string, number>;
+  rects: Array<{ x: number; y: number; w: number; h: number }>;
 } {
   const texts: string[] = [];
+  const textYs = new Map<string, number>();
+  const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif',
     fillStyle: '#000',
@@ -76,7 +80,12 @@ function textRecorder(widths: Record<string, number> = {}): {
         case 'measureText':
           return (t: string) => ({ width: widths[String(t)] ?? String(t).length * 6 });
         case 'fillText':
-          return (t: string) => { texts.push(String(t)); };
+          return (t: string, _x: number, y: number) => {
+            texts.push(String(t));
+            textYs.set(String(t), y);
+          };
+        case 'fillRect':
+          return (x: number, y: number, w: number, h: number) => { rects.push({ x, y, w, h }); };
         case 'createLinearGradient':
         case 'createRadialGradient':
           return () => ({ addColorStop() {} });
@@ -86,7 +95,7 @@ function textRecorder(widths: Record<string, number> = {}): {
     },
     set(_t, prop: string, value) { state[prop] = value; return true; },
   };
-  return { ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D, texts };
+  return { ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D, texts, textYs, rects };
 }
 
 const RECT: ChartRect = { x: 0, y: 0, w: 640, h: 360 };
@@ -162,6 +171,27 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     expect(drawn).toEqual(TWO_ROWS.slice(0, 4));
   });
 
+  it('keeps out a row the capped band is genuinely short of', () => {
+    // 1 pt at 2 px/pt: rows are 2 + 4 = 6 px, five rows plus padding need
+    // 34 px, and the 30% cap of 113.3167 px leaves 33.995 px. That band is
+    // 0.005 px short, not one ULP short: four rows, as before this change.
+    const h = 113.3167;
+    // 60 px labels: a 14 px key + 4 + 60 = 78 px item fits the 132 px band
+    // alone, two do not, so each label is its own row.
+    const names = Array.from({ length: 5 }, (_, index) => `Legend #${index + 1}0`);
+    expect(names.every(name => name.length * 6 === 60)).toBe(true);
+    const rec = textRecorder();
+    renderChart(
+      rec.ctx,
+      barModel({ legendPos: 'b', legendFontSizeHpt: 100 }, names),
+      { x: 0, y: 0, w: 140, h },
+      2,
+    );
+    expect(names.filter(name => rec.texts.includes(name))).toEqual(names.slice(0, 4));
+    for (const name of names.slice(0, 4)) expect(rec.textYs.get(name)!).toBeLessThan(h);
+    expect(rec.rects.every(rect => rect.y + rect.h <= h + 1e-9)).toBe(true);
+  });
+
   it('reports the uncapped row count', () => {
     const leg = chartLegendReserve(
       barModel({ legendPos: 't' }, TWO_ROWS),
@@ -180,6 +210,33 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
 });
 
 describe('side legend text fit at fractional px/pt', () => {
+  it('keeps the keys of a manual side legend too narrow for any text', () => {
+    // A 1/48-wide box (13.33 px) holds the 9.33 px filled key but no text
+    // after the 4 px gap. The text slot is negative, and the roundoff
+    // tolerance must not turn it positive: that would wrap each label into
+    // more lines than the 20 px box holds and drop both keys.
+    const box = { x: 0.8, y: 0.1, w: 1 / 48, h: 20 / RECT.h };
+    const rec = textRecorder();
+    renderChart(
+      rec.ctx,
+      barModel({
+        legendPos: 'r',
+        legendFontSizeHpt: 800,
+        legendManualLayout: {
+          xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor', ...box,
+        },
+      }, ['Revenue', 'Costs']),
+      RECT,
+      PT_TO_PX,
+    );
+    const left = RECT.w * box.x;
+    const top = RECT.h * box.y;
+    const keys = rec.rects.filter(rect =>
+      rect.x >= left - 1e-9 && rect.x + rect.w <= left + RECT.w * box.w + 1e-9
+      && rect.y >= top - 1e-9 && rect.y + rect.h <= top + 20 + 1e-9);
+    expect(keys).toHaveLength(2);
+  });
+
   it('keeps the widest label whole when key + gap + text loses one ULP', () => {
     // 7 pt filled key at 4/3 = 9.333… px. The column is reserved as
     // key + 4 + text + 8 and painted as (that - 8) - key - 4, which gives

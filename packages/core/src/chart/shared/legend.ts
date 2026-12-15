@@ -14,8 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, LEGEND_MEASUREMENT_EPSILON_PX, legendRowsFitting, packLegendRows,
-  resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -867,8 +866,10 @@ const LEGEND_SIDE_PADDING = 8;
 // The item width is measured as key + gap + text, then split back into those
 // components for paint. Fractional Canvas metrics can lose one ULP in that
 // subtraction (e.g. 24.453475952148438 becomes 24.453475952148434), falsely
-// eliding a label that was already proven to fit; LEGEND_MEASUREMENT_EPSILON_PX
-// (layout.ts, shared with the row-count fit) absorbs that roundoff.
+// eliding a label that was already proven to fit. A hundredth of a CSS pixel is
+// safely below a visible/device-pixel overflow while absorbing that arithmetic
+// roundoff.
+const LEGEND_MEASUREMENT_EPSILON_PX = 0.01;
 
 // Office vector output keeps a filled legend key at roughly 7pt square even
 // when the legend text is larger (for example, a 15pt legend still has a 7pt
@@ -1125,8 +1126,13 @@ export function drawLegend(
   // edge of the reserved legend column. Long series names wrap to at most two
   // measured lines; use those same lines to plan row heights and to paint, so
   // reserve and draw cannot disagree about which words fit.
-  // Same key + gap + text roundoff as the horizontal path above.
-  const maxTextPx = lw - Math.max(...swatches, 0) - gap + LEGEND_MEASUREMENT_EPSILON_PX;
+  // The column is reserved as key + gap + text + padding, so recovering the
+  // text width by subtraction has the same roundoff as the horizontal path
+  // above. Only a positive slot is a roundoff case: a column narrower than
+  // key + gap has no text room, and the tolerance must not invent some (a
+  // positive slot would send every label through wrapping and drop the keys).
+  const textSlotPx = lw - Math.max(...swatches, 0) - gap;
+  const maxTextPx = textSlotPx > 0 ? textSlotPx + LEGEND_MEASUREMENT_EPSILON_PX : textSlotPx;
   // Point/category legends can contain dozens of independent keys; keep their
   // historical one-line/elided rows so wrapping one category cannot starve
   // later entries. Series-driven legends are the bounded multi-line case.
