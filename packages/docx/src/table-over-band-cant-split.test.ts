@@ -62,21 +62,24 @@ const sideBySide = (left: string, right: string, trPr = '') => `<w:tbl><w:tblPr>
  * had before the mode rules. */
 function layout(
   body: string, compatibilityMode?: 15, narrowed = false,
-  { plain = false }: { plain?: boolean } = {},
+  { plain = false, evenHeader }: { plain?: boolean; evenHeader?: string } = {},
 ) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
-      ${compatibilityMode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${compatibilityMode || evenHeader ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${evenHeader ? `<Relationship Id="even" Type="${rel}/header" Target="header2.xml"/>` : ''}
       ${narrowed ? `<Relationship Id="header" Type="${rel}/header" Target="header1.xml"/><Relationship Id="footer" Type="${rel}/footer" Target="footer1.xml"/>` : ''}
     </Relationships>`],
     ...(narrowed ? [
       ['word/header1.xml', `<w:hdr xmlns:w="${w}">${lines('HD', 5)}</w:hdr>`] as [string, string],
       ['word/footer1.xml', `<w:ftr xmlns:w="${w}">${lines('FT', 5)}</w:ftr>`] as [string, string],
     ] : []),
+    ...(evenHeader ? [['word/header2.xml', `<w:hdr xmlns:w="${w}">${evenHeader}</w:hdr>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
       ${narrowed ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>' : ''}
+      ${evenHeader ? '<w:headerReference w:type="even" r:id="even"/>' : ''}
       <w:pgSz w:w="4000" w:h="2800"/>
       <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="${narrowed ? 520 : 0}" w:footer="${narrowed ? 200 : 0}" w:gutter="0"/>
     </w:sectPr></w:body></w:document>`],
@@ -84,9 +87,9 @@ function layout(
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
     </w:docDefaults><w:style w:type="table" w:styleId="Grouped"><w:name w:val="Grouped"/></w:style></w:styles>`],
-    ...(compatibilityMode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
+    ...(compatibilityMode || evenHeader ? [['word/settings.xml', `<w:settings xmlns:w="${w}">${evenHeader ? '<w:evenAndOddHeaders/>' : ''}${compatibilityMode ? `<w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/>
-    </w:compat></w:settings>`] as [string, string]] : []),
+    </w:compat>` : ''}</w:settings>`] as [string, string]] : []),
   ]);
   const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
   const document = plain
@@ -341,6 +344,36 @@ describe('rows without a selectable unit', () => {
     expect(tableOf(pages[0]!)!.flowBounds.heightPt).toBe(BAND_PT);
   });
 
+  // #2609: the same rows without cantSplit. Nothing in them can be cut, so
+  // each is one fragment clipped at the band end, as the cantSplit row above,
+  // and the next row starts the next page.
+  it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('places a cell-less or vMerge-only row without cantSplit clipped at the band end (%s)', (_name, mode) => {
+    for (const [rows, expected] of [
+      [cellLess(AT_LEAST), ['', 'R2,AFTER']],
+      [merged(AT_LEAST, 'restart', '<w:p/>') + merged(AT_LEAST, 'continue', '<w:p/>'), ['', '', 'R2,AFTER']],
+    ] as const) {
+      const pages = layout(`${table(rows + row(para('R2')))}${para('AFTER')}`, mode);
+      expect(textsOf(pages)).toEqual(expected);
+      for (const page of pages.slice(0, -1)) {
+        expect(tableOf(page)!.flowBounds.heightPt).toBe(BAND_PT);
+        expect(tableOf(page)!.clipBounds?.heightPt).toBe(BAND_PT);
+      }
+    }
+  });
+
+  // A nested unit-less row in a row that can still move: the outer row
+  // waits for a page whose band holds the nested row, as before #2609.
+  // Odd pages have a 100pt band, even pages 40pt (an eight-line even header).
+  it('mode 15: a nested cell-less row waits with the row that holds it for a taller band', () => {
+    const nested = `${table(cellLess('<w:trHeight w:val="1000" w:hRule="atLeast"/>') + row(para('NEND')))}<w:p/>`;
+    const twoCells = `<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+      <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+      </w:tblPr><w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="1600"/></w:tblGrid><w:tr>${[nested, para('RIGHT')].map((content) => (
+      `<w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr>${content}</w:tc>`)).join('')}</w:tr></w:tbl>`;
+    const pages = layout(`${lines('P', 6)}${twoCells}${para('AFTER')}`, 15, false, { evenHeader: lines('EH', 8) });
+    expect(textsOf(pages)).toEqual([`${range('P', 1, 6)},RIGHT`, '', 'NEND,AFTER']);
+  });
+
   it('mode 15: a row that keeps the clip charges the pages it hides as before', () => {
     // 220pt of row in a 100pt band: clipped on page 1, one hidden page,
     // and the next row on page 3, at the top level and nested alike.
@@ -379,7 +412,7 @@ describe('rows without a selectable unit', () => {
   // holding a table of such rows or two of them side by side, with and without cantSplit: every one
   // lays out, in both modes, with the paragraph after the table on its
   // last page.
-  it('lays out every generated table of unit-less rows', () => {
+  it.each([false, true])('lays out every generated table of unit-less rows (past the band without cantSplit: %s)', (pastBandEverywhere) => {
     let seed = 0x2608;
     const random = () => {
       seed = (seed + 0x6D2B79F5) | 0;
@@ -387,17 +420,17 @@ describe('rows without a selectable unit', () => {
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    // `inCantSplit`: the rows of a table nested in a cantSplit row. Only
-    // cantSplit rows, and unit-less rows nested in one, get the height past
-    // the band: elsewhere a unit-less row past the band is outside these
-    // rules (it does not lay out in either mode, with or without them).
+    // `inCantSplit`: the rows of a table nested in a cantSplit row. Unless
+    // `pastBandEverywhere`, only cantSplit rows, and unit-less rows nested
+    // in one, get the height past the band; with it, every unit-less row
+    // may (#2609), and the grouped encoding below is not compared.
     const rowsOf = (depth: number, inCantSplit: boolean): string[] => {
       let open = false;
       return Array.from({ length: 1 + Math.floor(random() * 3) }, (_, at) => {
         const cantSplit = random() < 0.7;
         const tall = random() < 0.7 ? AT_LEAST : '';
         const trPr = cantSplit ? `${CANT_SPLIT}${tall}` : '';
-        const unitLess = cantSplit || !inCantSplit ? trPr : tall;
+        const unitLess = cantSplit || (!inCantSplit && !pastBandEverywhere) ? trPr : tall;
         const kind = Math.floor(random() * (depth < 2 ? 7 : 5)) + (depth === 0 && random() < 0.12 ? 10 : 0);
         if (kind === 0) { open = false; return cellLess(unitLess); }
         if (kind === 1) { open = false; return emptyCell(unitLess); }
@@ -434,7 +467,7 @@ describe('rows without a selectable unit', () => {
         const pages = layout(`${table(rows.join(''), true)}${para('AFTER')}`, mode);
         expect(pages.length, `case ${index}`).toBeLessThanOrEqual(20);
         expect(textsOf(pages).at(-1), `case ${index}`).toContain('AFTER');
-        if (cut < rows.length) {
+        if (!pastBandEverywhere && cut < rows.length) {
           const grouped = layout(`${table(rows.slice(0, cut).join(''), true)}${table(rows.slice(cut).join(''), true)}${para('AFTER')}`, mode);
           expect(textsOf(grouped), `case ${index} grouped`).toEqual(textsOf(pages));
         }
