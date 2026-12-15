@@ -228,6 +228,11 @@ export interface InternalDocParagraph extends DocParagraph {
   /** Parser-private: the paragraph follows a break paragraph and is of
    * measured text source (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
   readonly __measuredText?: true;
+  /** topLinePunct is on and the source paragraph of this piece (which may
+   *  be split at a page or column break) holds a tab or field result text,
+   *  which the topLinePunct layout scope leaves out. A parser fact, not
+   *  part of the public paragraph. */
+  readonly __topLinePunctSourceExcluded?: boolean;
 }
 
 type UnavailableDrawingRunWire = Omit<

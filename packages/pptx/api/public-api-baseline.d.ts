@@ -1757,6 +1757,7 @@ export interface PictureElement {
     reflection?: Reflection;
     scene3d?: Scene3d;
     sp3d?: Sp3d;
+    textShape?: ShapeElement;
 }
 export interface PptxComment {
     authorId?: number;

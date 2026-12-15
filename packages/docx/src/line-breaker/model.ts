@@ -471,6 +471,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION may apply to this run: a
+   * measured opening mark of a Chinese, Japanese or Korean left-to-right
+   * range that starts a line loses the leading half of its cell. */
+  topLinePunct?: true;
   /** The originating parent run contains East Asian-script content. When that
    * run has no effective East-Asian language, this provides the bounded union
    * fallback independently of the observed Latin-parent compatibility rule. */
@@ -750,6 +754,9 @@ export interface LayoutLine {
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (px). */
   listLabelShiftPx?: number;
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the line starts this much (px)
+   * before its start edge and has this much more room. */
+  lineStartCompressionPx?: number;
   /** Present on a numbered first line whose leading edge a float moved:
    * the marker's logical leading edge and the body start, both logical px
    * from the paragraph's leading indent, and the body start from the line's
@@ -942,6 +949,9 @@ export interface LineLayoutEnvironment {
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
   readonly characterSpacingKeepsPunctuationCells?: boolean;
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
+   * (ParagraphLayoutContext.topLinePunct). */
+  readonly topLinePunct?: boolean;
   /** Private fixed plain-body capability. Presence is semantic admission, not
    * merely an available width; always reserves the original first indent. */
   readonly nativeUnitMinimumBandPt?: number;

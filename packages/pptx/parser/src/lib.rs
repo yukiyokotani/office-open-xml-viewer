@@ -4121,6 +4121,7 @@ mod tests {
             reflection: None,
             scene3d: None,
             sp3d: None,
+            text_shape: None,
         };
         let json = serde_json::to_string(&pic).unwrap();
         assert!(

@@ -116,7 +116,8 @@ when the pattern depends on the font's metrics.
 ## Binary parts
 
 Pictures and metafiles are written by deterministic helpers in
-`tests/corpus/lib/` (`png.mjs`; `emf.mjs` for Enhanced Metafiles). A helper
+`tests/corpus/lib/` (`png.mjs`; `emf.mjs` for Enhanced Metafiles; `wmf.mjs`
+for Windows Metafiles). A helper
 writes records explicitly (no external tools, no compression that varies by
 platform) and draws on the grid in device units that map to whole grid
 fields. A metafile specimen states its clip, transform and record list in

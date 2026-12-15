@@ -245,6 +245,42 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     });
   }
 
+  it('paints the text of a picture-filled p:sp over the unchanged picture (#2619)', async () => {
+    const text: ShapeElement = {
+      ...orthographicBeveledShape(), x: 96 * 9525, y: 96 * 9525, width: 192 * 9525, height: 96 * 9525,
+      geometry: 'rect', fill: null, scene3d: undefined, sp3d: undefined,
+      textBody: {
+        verticalAnchor: 'ctr', defaultFontSize: 32, defaultBold: false, defaultItalic: false,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'none', vert: 'horz', autoFit: 'none',
+        paragraphs: [{ alignment: 'ctr', marL: 0, marR: 0, indent: 0,
+          spaceBefore: null, spaceAfter: null, spaceLine: null, lvl: 0,
+          bullet: { type: 'none' }, defFontSize: 32, defColor: 'FF0000',
+          defBold: false, defItalic: false, defFontFamily: 'Arial', tabStops: [], eaLnBrk: true,
+          runs: [{ type: 'text', text: 'MMMM', bold: false, italic: false, underline: false,
+            strikethrough: false, fontSize: 32, color: 'FF0000', fontFamily: 'Arial' }] }],
+      },
+    };
+    const picture: PictureElement = {
+      type: 'picture', x: text.x, y: text.y, width: text.width, height: text.height,
+      rotation: 0, flipH: false, flipV: false, imagePath: 'ppt/media/blue.png', mimeType: 'image/png',
+      stroke: { color: '00FF00', width: 4 * 9525 },
+    };
+    const plain = await render(picture);
+    const withText = await render({ ...picture, textShape: text });
+    let red = 0;
+    let changedOutsideText = 0;
+    for (let i = 0; i < plain.length; i += 4) {
+      const x = i / 4 % 400, y = Math.floor(i / 4 / 400);
+      if (withText[i] > 200 && withText[i + 1] < 60 && withText[i + 2] < 60) red++;
+      const inTextBand = x >= 96 && x < 288 && y >= 120 && y < 168;
+      if (!inTextBand && (plain[i] !== withText[i] || plain[i + 1] !== withText[i + 1] || plain[i + 2] !== withText[i + 2])) {
+        changedOutsideText++;
+      }
+    }
+    expect(red).toBeGreaterThan(200);
+    expect(changedOutsideText).toBe(0);
+  });
+
   it('projects a 100 by 1000 shape under a one-degree perspective tilt', async () => {
     const shape = orthographicBeveledShape();
     Object.assign(shape, { x: 50 * 9525, y: 80 * 9525, width: 100 * 9525,
