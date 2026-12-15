@@ -150,7 +150,6 @@ import {
   drawImageCropped,
   hasImageEffectOutset,
   metafileRasterSize,
-  isMetafileMime,
   sourceRasterTargetSize,
   isOoxmlDecodedImageLimitError,
   OoxmlDecodedImageLimitError,
@@ -316,18 +315,6 @@ export interface RenderContext {
   pictureBulletImages?: ReadonlyMap<string, SvgImageSource | null>;
   /** Shape blip-fill sources settled before synchronous shape/text painting. */
   shapeFillImages?: ReadonlyMap<string, PreparedShapeFill | null>;
-  /**
-   * The flat copies a scene3d projection renders (rotation 0, see
-   * renderShape) with the picture fill prepared for the authored shape and
-   * that shape's orientation. Preparation keys an effect chain by the
-   * authored rotation, so the flat copy paints this bitmap instead of looking
-   * up its own unrotated key.
-   */
-  projectedShapeFill?: {
-    readonly elements: readonly ShapeElement[];
-    readonly prepared: PreparedShapeFill | null | undefined;
-    readonly orientation: Readonly<{ rotation: number; flipH: boolean; flipV: boolean }>;
-  };
 }
 
 /** Information about a rendered text segment for building a transparent selection overlay. */
@@ -965,6 +952,7 @@ const failedMath = new WeakSet<MathNode[]>();
 /** All currently supported text-bearing slide elements, including table cells. */
 function* elementTextBodies(element: SlideElement): Generator<TextBody> {
   if (element.type === 'shape' && element.textBody) yield element.textBody;
+  else if (element.type === 'picture' && element.textShape?.textBody) yield element.textShape.textBody;
   else if (element.type === 'table') {
     for (const row of element.rows) for (const cell of row.cells) {
       if (cell.textBody) yield cell.textBody;
@@ -2926,12 +2914,10 @@ function paintTiledBackground(
   return true;
 }
 
-type PreparedShapeFill =
-  | { image: SvgImageSource; intrinsicSize?: Readonly<{ width: number; height: number }> }
-  // The optional TIFF codec is absent, or the blip is a QuickDraw PICT this
-  // library does not decode: paint the unavailable-image marker inside the
-  // geometry, as the picture path does (paintUnavailablePicture).
-  | { unavailable: 'tiff' | 'pict' };
+interface PreparedShapeFill {
+  image: SvgImageSource;
+  intrinsicSize?: Readonly<{ width: number; height: number }>;
+}
 
 /** Key of one prepared (decoded + pixel-transformed) shape blip. The decode
  * applies the CT_Blip effects (§20.1.8.13) in document order, so the key must
@@ -2942,10 +2928,6 @@ type PreparedShapeFill =
 function shapeFillKey(fill: ImageFill, widthEmu: number, heightEmu: number, host: BlipHostOrientation = {}): string {
   return JSON.stringify([
     fill.svgImagePath ?? null,
-    // A source crop sends an SVG/PNG pair to the raster copy at preparation;
-    // keep cropped and uncropped uses of one pair apart so an uncropped use
-    // still gets the vector original.
-    fill.svgImagePath ? fill.srcRect != null : null,
     imagePlanKey(fill.imagePath, pixelTransform(fill, host)),
     // §20.1.8.15 rad uses physical coordinates. Prepared identity and paint
     // lookup must retain the same authored frame as the effect decoder: the
@@ -2959,11 +2941,12 @@ function shapeFillKey(fill: ImageFill, widthEmu: number, heightEmu: number, host
 }
 
 /** EG_FillModeProperties (§20.1.8.14) is an optional choice of `tile` or
- * `stretch`, and the two are mutually exclusive. The parser completes an
- * omitted mode through the MS-OI29500 §20.1.8(a) inheritance chain (base
- * default `tile`), so a parsed shape fill always carries one. A schema-invalid
- * tile+stretch pair still fails closed here, the same rule as the core chart
- * picture-fill path. */
+ * `stretch` with no schema default, and the two are mutually exclusive. An
+ * ordinary shape paints a blip only when exactly one mode is authored: an
+ * omitted mode has no specified placement and no Office evidence here, and a
+ * tile+stretch pair is schema-invalid, so both fail closed (nothing is
+ * painted, as before shape image fills were supported). This is the same rule
+ * as the core chart picture-fill path. */
 function shapeImageFillModeIsPaintable(fill: ImageFill): boolean {
   return (fill.tile != null) !== (fill.stretch === true);
 }
@@ -2984,16 +2967,6 @@ export function paintPreparedShapeImageFill(
   if (!prepared || !(bounds.w > 0) || !(bounds.h > 0)) return false;
   if (!shapeImageFillModeIsPaintable(fill)) return false;
   const { x, y, w, h } = bounds;
-  if ('unavailable' in prepared) {
-    ctx.save();
-    try {
-      ctx.clip(evenOdd ? 'evenodd' : 'nonzero');
-      paintOptionalImagePlaceholder(ctx, prepared.unavailable, { x, y, width: w, height: h });
-    } finally {
-      ctx.restore();
-    }
-    return true;
-  }
   ctx.save();
   try {
     ctx.clip(evenOdd ? 'evenodd' : 'nonzero');
@@ -4319,108 +4292,6 @@ export function shapeTextRotation(vert: string, rotation: number, flipH: boolean
   return reflectedShapeTextRotation(rotation, flipH, flipV);
 }
 
-/** The fill silhouette of a shape: its fill-bearing custom paths, or its
- *  preset fill path. Appends subpaths to the current path (no beginPath). */
-function shapeFillOutline(el: ShapeElement): import('@silurus/ooxml-core').FillOutline {
-  const geom = el.geometry.toLowerCase();
-  return (target, bx, by, bw, bh) => {
-    if (el.custGeom) {
-      const paths = el.custGeomPaint?.length === el.custGeom.length
-        ? el.custGeom.filter((_, index) => el.custGeomPaint?.[index].fill !== 'none')
-        : el.custGeom;
-      buildCustomPath(target, paths, bx, by, bw, bh);
-    } else if (!buildPresetGeometryFillPath(target, geom, bx, by, bw, bh,
-      [el.adj, el.adj2, el.adj3, el.adj4, el.adj5, el.adj6, el.adj7, el.adj8])) {
-      buildShapePath(target, geom, bx, by, bw, bh, el.adj, el.adj2, el.adj3, el.adj4);
-    }
-  };
-}
-
-/**
- * sp3d contour (ECMA-376 §20.1.5.12 `contourW` / `<a:contourClr>`) of a
- * shape, the same flat approximation a picture paints (`strokeContourEdge` in
- * `paintResolvedPicture`): a uniform rim in the contour colour just OUTSIDE
- * the silhouette, drawn as a 2x-wide stroke clipped to the region outside the
- * silhouette. Painted after the body and outline, before any camera warp.
- */
-function strokeShapeContour(
-  target: CanvasRenderingContext2D,
-  el: ShapeElement,
-  scale: number,
-  outline: import('@silurus/ooxml-core').FillOutline,
-  ox: number,
-  oy: number,
-  ow: number,
-  oh: number,
-): void {
-  const sp3d = el.sp3d;
-  if (!sp3d || !((sp3d.contourW ?? 0) > 0) || !sp3d.contourClr) return;
-  const wPx = Math.max(0.5, (sp3d.contourW as number) * scale);
-  target.save();
-  try {
-    clearShadow(target);
-    target.beginPath();
-    const pad = wPx * 2 + Math.max(ow, oh);
-    target.rect(ox - pad, oy - pad, ow + 2 * pad, oh + 2 * pad);
-    outline(target, ox, oy, ow, oh);
-    target.clip('evenodd');
-    target.beginPath();
-    outline(target, ox, oy, ow, oh);
-    target.strokeStyle = hexToRgba(sp3d.contourClr);
-    target.lineWidth = wPx * 2;
-    target.setLineDash([]);
-    target.stroke();
-  } finally {
-    target.restore();
-  }
-}
-
-/** True when the context would cast a canvas shadow from the next draw. */
-function canvasShadowIsActive(ctx: CanvasRenderingContext2D): boolean {
-  const color = String(ctx.shadowColor ?? '').replace(/\s+/g, '').toLowerCase();
-  if (!color || color === 'transparent' || /^rgba\(.*,0(\.0*)?\)$/.test(color)) return false;
-  return (ctx.shadowBlur ?? 0) > 0 || (ctx.shadowOffsetX ?? 0) !== 0 || (ctx.shadowOffsetY ?? 0) !== 0;
-}
-
-/**
- * Cast the active canvas shadow (a glow, or the native outer-shadow fallback)
- * from a picture fill's whole silhouette, exactly as a solid fill of the same
- * path casts it, then clear the shadow. A picture fill paints clipped to the
- * geometry, and a canvas clip also clips the shadow its own draw casts, so the
- * clipped draw cannot cast it. The silhouette is filled far outside the
- * canvas with the shadow offset back onto the shape, so only the shadow lands.
- */
-function castShapeFillShadow(
-  target: CanvasRenderingContext2D,
-  outline: import('@silurus/ooxml-core').FillOutline,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
-  evenOdd: boolean,
-  alpha: number | null | undefined,
-): void {
-  if (!canvasShadowIsActive(target)) return;
-  const m = target.getTransform();
-  const corners = [[bx, by], [bx + bw, by], [bx, by + bh], [bx + bw, by + bh]]
-    .map(([px, py]) => m.a * px + m.c * py + m.e);
-  const canvasWidth = (target.canvas as { width?: number } | undefined)?.width ?? 0;
-  const offset = Math.ceil(Math.max(0, ...corners) + Math.abs(Math.min(0, ...corners)) + canvasWidth)
-    + Math.ceil((target.shadowBlur ?? 0) * 2) + 64;
-  target.save();
-  try {
-    target.setTransform(m.a, m.b, m.c, m.d, m.e - offset, m.f);
-    target.shadowOffsetX = (target.shadowOffsetX ?? 0) + offset;
-    target.beginPath();
-    outline(target, bx, by, bw, bh);
-    target.fillStyle = `rgba(0,0,0,${alpha == null ? 1 : Math.max(0, Math.min(1, alpha))})`;
-    target.fill(evenOdd ? 'evenodd' : 'nonzero');
-  } finally {
-    target.restore();
-  }
-  clearShadow(target);
-}
-
 function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: number, themeDefaultColor = '#000000', slideNumber?: number, rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 }, onTextRun?: TextRunCallback, fetchImage?: FetchImage) {
   if (usesPathShade(el.stroke?.fill)) ctx = trackPaintPath(ctx);
   const x = emuToPx(el.x, scale);
@@ -4529,31 +4400,6 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
       fill: null,
       stroke: null,
     };
-    const projectedRc: RenderContext = el.fill?.fillType === 'image'
-      ? {
-          ...rc,
-          projectedShapeFill: {
-            elements: [localEl, localBodyEl],
-            prepared: rc.shapeFillImages?.get(shapeFillKey(el.fill, el.width, el.height, el)),
-            orientation: { rotation: el.rotation, flipH: el.flipH, flipV: el.flipV },
-          },
-        }
-      : rc;
-    // The contour rim is painted on the flat face before the warp, like a
-    // picture's (`paintEdges`), in the local face frame with its flips.
-    const projectedContour = el.sp3d?.contourW && el.sp3d.contourClr
-      ? (octx: CanvasRenderingContext2D, ox: number, oy: number, ow: number, oh: number) => {
-          octx.save();
-          if (localEl.flipH || localEl.flipV) {
-            octx.translate(ox + ow / 2, oy + oh / 2);
-            if (localEl.flipH) octx.scale(-1, 1);
-            if (localEl.flipV) octx.scale(1, -1);
-            octx.translate(-(ox + ow / 2), -(oy + oh / 2));
-          }
-          strokeShapeContour(octx, el, scale, shapeFillOutline(el), ox, oy, ow, oh);
-          octx.restore();
-        }
-      : undefined;
     const edgePadCss =
       (el.stroke ? (el.stroke.width * scale) / 2 : 0) +
       (el.sp3d?.contourW ? el.sp3d.contourW * scale : 0) +
@@ -4585,11 +4431,10 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
         // localEl is at the origin (x=y=0) with the element's own EMU size, so
         // the recursive render fills the (0,0,w,h) offscreen at the same scale.
         // No onTextRun → the projected text is not selectable (see the note).
-          renderShape(octx, projectedElement, scale, themeDefaultColor, slideNumber, projectedRc, undefined);
+          renderShape(octx, projectedElement, scale, themeDefaultColor, slideNumber, rc, undefined);
         },
         padded
-          ? { bevels, backDepthCss, extrusion: extrusion ?? undefined, edgePadCss, preservePatternFrame,
-              ...(projectedContour && projectedElement !== localTextEl ? { paintEdges: projectedContour } : {}) }
+          ? { bevels, backDepthCss, extrusion: extrusion ?? undefined, edgePadCss, preservePatternFrame }
           : { preservePatternFrame, measureOverflow: true },
       );
     const paintProjectedBody = (target: CanvasRenderingContext2D): boolean =>
@@ -4686,20 +4531,26 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
   }
 
   const geom = el.geometry.toLowerCase();
-  const fillOutline = shapeFillOutline(el);
+  const fillOutline: import('@silurus/ooxml-core').FillOutline = (target, bx, by, bw, bh) => {
+    if (el.custGeom) {
+      const paths = el.custGeomPaint?.length === el.custGeom.length
+        ? el.custGeom.filter((_, index) => el.custGeomPaint?.[index].fill !== 'none')
+        : el.custGeom;
+      buildCustomPath(target, paths, bx, by, bw, bh);
+    } else if (!buildPresetGeometryFillPath(target, geom, bx, by, bw, bh,
+      [el.adj, el.adj2, el.adj3, el.adj4, el.adj5, el.adj6, el.adj7, el.adj8])) {
+      buildShapePath(target, geom, bx, by, bw, bh, el.adj, el.adj2, el.adj3, el.adj4);
+    }
+  };
   // The slide may render at any requested width. Convert the PDF-measured
   // one-point pattern cell through this render's EMU-to-canvas scale.
   const fillStyle = resolveShapeFill(el.fill, ctx, x, y, w, h, el.rotation, scale * PT_TO_EMU, fillOutline);
   const imageFill = el.fill?.fillType === 'image' && shapeImageFillModeIsPaintable(el.fill)
     ? el.fill
     : null;
-  const projectedFill = rc.projectedShapeFill?.elements.includes(el) ? rc.projectedShapeFill : undefined;
   const preparedImageFill = imageFill
-    ? projectedFill
-      ? projectedFill.prepared
-      : rc.shapeFillImages?.get(shapeFillKey(imageFill, el.width, el.height, el))
+    ? rc.shapeFillImages?.get(shapeFillKey(imageFill, el.width, el.height, el))
     : undefined;
-  const imageFillOrientation = projectedFill?.orientation ?? el;
   const hasPreparedImageFill = Boolean(imageFill && preparedImageFill);
 
   // The Canvas API exposes a single shadow slot, so when both an outer shadow
@@ -4776,14 +4627,9 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
           { x: bx, y: by, w: bw, h: bh },
           scale,
           evenOdd,
-          imageFillOrientation,
+          el,
         )
       : undefined;
-    // A glow (or the native outer-shadow fallback) set on the target is cast
-    // by the fill, as a solid fill casts it; the clipped picture cannot.
-    if (paintImageFill && preparedImageFill) {
-      castShapeFillShadow(target, fillOutline, bx, by, bw, bh, evenOddFill, imageFill?.alpha);
-    }
 
     if (usePresetEngine && !silhouette) {
       const skipTrailingStroke = leaderPlan?.restroke != null;
@@ -4958,12 +4804,7 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
         el.scene3d?.camera,
       )
     : [];
-  const contourPadCss = el.sp3d?.contourW && el.sp3d.contourClr ? el.sp3d.contourW * scale : 0;
-  const flatBevelEdgePadCss = (el.stroke ? (el.stroke.width * scale) / 2 : 0) + contourPadCss + 2;
-  const paintContour = contourPadCss > 0
-    ? (target: CanvasRenderingContext2D, ox: number, oy: number, ow: number, oh: number) =>
-        strokeShapeContour(target, el, scale, fillOutline, ox, oy, ow, oh)
-    : undefined;
+  const flatBevelEdgePadCss = (el.stroke ? (el.stroke.width * scale) / 2 : 0) + 2;
   const paintLineDecorations = (target: CanvasRenderingContext2D): void => {
     if (usesPathShade(el.stroke?.fill)) target = trackPaintPath(target);
     if (el.stroke && hasPresetLineEnds(geom)) {
@@ -5054,7 +4895,7 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
         flatBevels,
         (octx, ox, oy, ow, oh) =>
           paintShapeBody(octx, undefined, { x: ox, y: oy, w: ow, h: oh }),
-        paintContour,
+        undefined,
         flatBevelEdgePadCss,
       );
       if (ok) {
@@ -5065,7 +4906,6 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
     }
     paintShapeBody(target);
     paintLineDecorations(target);
-    paintContour?.(target, x, y, w, h);
   };
   paintWithRasterEffects(
     ctx,
@@ -9808,11 +9648,7 @@ async function renderSlideLeased(
       if (!(width > 0) || !(height >= 0)) continue;
       // A stretched chain is evaluated on the full source frame (fillRect and
       // srcRect included); that frame is also part of the prepared identity.
-      // A cropped stretched metafile rasterizes at that full source frame too,
-      // as a cropped metafile picture does (`metafileRasterSize`), so the
-      // fractional crop keeps the destination's resolution.
-      const effectFrame = !fill.tile
-        && (fill.blipEffects?.length || (fill.srcRect && isMetafileMime(fill.mimeType)))
+      const effectFrame = fill.blipEffects?.length && !fill.tile
         ? stretchedSourceFrame(width, height, fill.srcRect, fill.fillRect)
         : { width, height };
       const key = shapeFillKey(fill, width, height, host);
@@ -9999,8 +9835,10 @@ async function renderSlideLeased(
       return added;
     };
     prepareChartRenderedSizes(false);
-    for (const el of slide.elements) {
-      if (el.type !== 'shape' || !el.textBody) continue;
+    for (const element of slide.elements) {
+      // A picture-filled p:sp paints its text (and bullets) through its text shape.
+      const el = element.type === 'picture' ? element.textShape : element;
+      if (el?.type !== 'shape' || !el.textBody) continue;
       for (const para of el.textBody.paragraphs) {
         const b = asBullet(para.bullet);
         if (b.type === 'blip') {
@@ -10132,12 +9970,6 @@ async function renderSlideLeased(
           preserveNaturalSize, hasSourceCrop,
         }],
       ) => {
-        // PICT is an opaque unavailable-image resource (see preparePicture):
-        // no decoder runs, the marker keeps the authored geometry visible.
-        if (fill.mimeType === 'image/x-pict') {
-          shapeFillImages.set(key, { unavailable: 'pict' });
-          return;
-        }
         const vector = fill.mimeType === 'image/svg+xml' || (!pixelTransform(fill, host)
           && preferVectorBlip({
             svgImagePath: fill.svgImagePath,
@@ -10190,7 +10022,7 @@ async function renderSlideLeased(
           shapeFillImages.set(key, image ? { image, intrinsicSize } : null);
         } catch (error) {
           if (isOptionalImageCodecUnavailableError(error, 'tiff')) {
-            shapeFillImages.set(key, { unavailable: 'tiff' });
+            shapeFillImages.set(key, null);
             return;
           }
           if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) throw error;
@@ -10267,6 +10099,13 @@ async function renderSlideLeased(
       if (step) {
         withPatternCoordinateSpace(ctx, slidePatternFrame, () => step.paint(ctx));
         if (step.failure) throw step.failure.error;
+      }
+      // A picture-filled p:sp: the picture painted the image, its outline and
+      // effects; the text goes on top in the p:sp's own text frame.
+      const textShape = el.type === 'picture' ? el.textShape : undefined;
+      if (textShape) {
+        withPatternCoordinateSpace(ctx, slidePatternFrame, () =>
+          renderShape(ctx, textShape, scale, hardDefaultTextColor, slideNumber, rc, elementTextRun, opts.fetchImage));
       }
     } else if (el.type === 'table') {
       withPatternCoordinateSpace(ctx, slidePatternFrame, () => {

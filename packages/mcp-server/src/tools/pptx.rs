@@ -118,7 +118,12 @@ fn shape(element: &SlideElement) -> Option<&ShapeElement> {
     }
 }
 fn text_body(element: &SlideElement) -> Option<&TextBody> {
-    shape(element).and_then(|shape| shape.text_body.as_ref())
+    match element {
+        // A picture-filled p:sp keeps its text on its text shape.
+        SlideElement::Picture(picture) => picture.text_shape.as_deref(),
+        _ => shape(element),
+    }
+    .and_then(|shape| shape.text_body.as_ref())
 }
 fn placeholder_type(element: &SlideElement) -> Option<&str> {
     shape(element).and_then(|shape| shape.placeholder_type.as_deref())

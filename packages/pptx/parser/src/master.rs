@@ -6,8 +6,7 @@
 //! `MasterBundle` → `ParsedMaster` type rename (fields unchanged).
 
 use crate::fill::{
-    parse_background, parse_cust_geom_with_paint, parse_fill, parse_part_blip_fill,
-    parse_reflection, parse_style_matrix_fill_from_source, parse_xfrm,
+    parse_background, parse_cust_geom_with_paint, parse_fill, parse_reflection, parse_xfrm,
 };
 use crate::shape::{
     extract_decorative_shapes, resolve_picture_shape_properties, PictureShapeProperties,
@@ -27,11 +26,17 @@ use crate::text::{
     SharedLevelRunProperties, DEFAULT_TEXT_STYLE_MAR_L, HARD_DEFAULT_FONT_SIZE,
     HARD_DEFAULT_TEXT_COLOR,
 };
-use crate::theme::{bake_clr_map, parse_theme_part, PptxTheme, PptxThemeSource};
+use crate::theme::{
+    bake_clr_map, parse_theme_part, PptxSchemeResolver, PptxTheme, PptxThemeSource,
+};
 use crate::types::*;
 use crate::{
-    attr, build_smartart_drawings, child, find_rel_target_by_type, note_layout_master_parse,
-    parse_preflighted_pptx_xml, parse_rels, read_zip_str, resolve_path, PptxZip,
+    attr, attr_r, build_smartart_drawings, child, find_rel_target_by_type,
+    note_layout_master_parse, parse_preflighted_pptx_xml, parse_rels, read_zip_str, resolve_path,
+    PptxZip,
+};
+use ooxml_common::blip::{
+    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect, Duotone, SrcRect,
 };
 use ooxml_common::rels::relationship_part_path;
 use std::collections::HashMap;
@@ -42,27 +47,6 @@ type MasterTextBodyPropertyMaps = HashMap<String, InheritedBodyPr>;
 // `Clone` lets `parse_layout` cache one resolved `LayoutPlaceholders` per layout
 // and hand each slide a copy to layer its per-slide master txStyles fallbacks
 // onto without mutating the cached instance (D4).
-/// PowerPoint's unbound-placeholder sentinel idx (the unsigned maximum). It
-/// names no layout slot.
-pub(crate) const UNBOUND_PLACEHOLDER_IDX: u32 = u32::MAX;
-
-/// The shape properties of the layout slot whose effective idx is 0, as
-/// stored on `LayoutPlaceholders`. A slide placeholder bound to this slot
-/// takes every shape property from it alone (`None` means the slot authors
-/// none), never from another slot of the same type.
-#[derive(Clone, serde::Serialize)]
-pub(crate) struct ZeroIdxSlot {
-    pub(crate) ph_type: String,
-    pub(crate) transform: Option<Transform>,
-    pub(crate) geometry: Option<InheritedShapeGeometry>,
-    pub(crate) fill: Option<Fill>,
-    /// The fill of the slot's `p:style` `fillRef`, kept only as a source for
-    /// an omitted picture fill mode (MS-OI29500 §20.1.8(a)).
-    pub(crate) style_fill: Option<Fill>,
-    pub(crate) stroke: Option<Stroke>,
-    pub(crate) picture_properties: PictureShapeProperties,
-}
-
 #[derive(Default, Clone, serde::Serialize)]
 pub(crate) struct LayoutPlaceholders {
     pub(crate) by_idx: HashMap<u32, Transform>,
@@ -191,27 +175,22 @@ pub(crate) struct LayoutPlaceholders {
     /// components as an ordinary `p:pic`.
     pub(crate) by_type_picture_properties: HashMap<String, PictureShapeProperties>,
     pub(crate) by_idx_picture_properties: HashMap<u32, PictureShapeProperties>,
-    /// The layout slot whose effective idx is 0 (an omitted idx defaults to 0,
-    /// CT_Placeholder). PowerPoint binds a slide placeholder to the layout slot
-    /// with the same idx (MS-OI29500 §19.3.1.36(b)), so a slide placeholder
-    /// without an idx takes this slot, not the first slot of its type.
-    pub(crate) zero_idx_slot: Option<ZeroIdxSlot>,
-    /// Picture fills of layout slots' `p:style` fillRef, by idx and by type;
-    /// a source for an omitted picture fill mode only.
-    pub(crate) by_idx_style_fill: HashMap<u32, Fill>,
-    pub(crate) by_type_style_fill: HashMap<String, Fill>,
     /// Paragraph alignment per placeholder type from master lstStyle > lvl1pPr algn (fallback)
     pub(crate) by_type_master_alignment: HashMap<String, String>,
     /// East Asian line-break per placeholder type from master lstStyle > lvl1pPr
     /// @eaLnBrk (fallback when the layout has none) — ECMA-376 §21.1.2.2.7
     pub(crate) by_type_master_ea_ln_brk: HashMap<String, bool>,
+    /// Inherited blipFill (data URL + src rect) per placeholder idx from layout spPr
+    pub(crate) by_idx_blip_fill: HashMap<u32, InheritedBlipFill>,
+    /// Inherited blipFill per placeholder type from layout spPr
+    pub(crate) by_type_blip_fill: HashMap<String, InheritedBlipFill>,
     /// Default text color per placeholder idx, from layout lstStyle defRPr solidFill
     pub(crate) by_idx_color: HashMap<u32, String>,
     /// Default text color per placeholder type, from layout lstStyle defRPr solidFill
     pub(crate) by_type_color: HashMap<String, String>,
     /// Default text color from master (txStyles + spTree lstStyle) — fallback when layout has none
     pub(crate) by_type_master_color: HashMap<String, String>,
-    /// `<p:spPr><a:solidFill | a:noFill | a:gradFill | a:pattFill | a:blipFill>` per placeholder idx.
+    /// `<p:spPr><a:solidFill | a:noFill | a:gradFill | a:pattFill>` per placeholder idx.
     /// Used to inherit a layout-level shape fill (e.g. a tinted body placeholder)
     /// onto slide-level shapes whose `<p:spPr>` is empty.
     pub(crate) by_idx_fill: HashMap<u32, Fill>,
@@ -302,6 +281,22 @@ pub(crate) fn preset_adjustment(gd_nodes: &[roxmltree::Node<'_, '_>], index: usi
         .and_then(|gd| attr(gd, "fmla"))
         .and_then(|fmla| fmla.strip_prefix("val ").map(str::to_owned))
         .and_then(|value| value.parse::<f64>().ok())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct InheritedBlipFill {
+    /// Embedded zip path of the inherited picture-placeholder blip.
+    pub(crate) image_path: String,
+    /// MIME of the blip at `image_path`.
+    pub(crate) mime_type: String,
+    pub(crate) src_rect: Option<SrcRect>,
+    pub(crate) alpha: Option<f64>,
+    /// ECMA-376 §20.1.8.23 `<a:duotone>` recolour on the layout placeholder's
+    /// blipFill, resolved through the theme. Inherited onto the slide picture
+    /// placeholder that omits its own blipFill (see `shape.rs`).
+    pub(crate) duotone: Option<Duotone>,
+    /// CT_Blip pixel effects on the same blipFill, inherited with it.
+    pub(crate) blip_effects: Vec<ooxml_common::blip::BlipEffect>,
 }
 
 impl LayoutPlaceholders {
@@ -895,6 +890,21 @@ impl LayoutPlaceholders {
         layout.or(&by_type(&self.by_type_master_spacing))
     }
 
+    /// Look up inherited blipFill from the layout placeholder spPr. Used when a slide
+    /// references a picture placeholder (e.g. ph type="pic") without its own blipFill —
+    /// the image defined on the layout's matching placeholder should render through.
+    /// Idx-strict per ECMA-376 §19.3.1.36 (see `lookup_fill`'s rationale).
+    pub(crate) fn lookup_blip_fill(
+        &self,
+        ph_type: &str,
+        ph_idx: Option<u32>,
+    ) -> Option<InheritedBlipFill> {
+        if let Some(i) = ph_idx {
+            return self.by_idx_blip_fill.get(&i).cloned();
+        }
+        self.by_type_blip_fill.get(ph_type).cloned()
+    }
+
     /// Look up inherited stroke from the layout placeholder spPr > ln.
     /// Idx-strict per ECMA-376 §19.3.1.36 (see `lookup_fill`'s rationale).
     pub(crate) fn lookup_stroke(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Stroke> {
@@ -910,26 +920,9 @@ impl LayoutPlaceholders {
         })
     }
 
-    /// The idx-0 layout slot a slide placeholder binds to: its authored idx is
-    /// omitted or 0 (MS-OI29500 §19.3.1.36(b); an omitted idx is 0) and the
-    /// slot has its type. `None` keeps the established lookups below.
-    pub(crate) fn zero_idx_slot_for(
-        &self,
-        ph_type: &str,
-        ph_idx: Option<u32>,
-    ) -> Option<&ZeroIdxSlot> {
-        if ph_idx.unwrap_or(0) != 0 {
-            return None;
-        }
-        self.zero_idx_slot
-            .as_ref()
-            .filter(|slot| slot.ph_type == ph_type)
-    }
-
-    /// Look up all picture-affecting shape properties from the matching layout
-    /// placeholder slot. Explicit idx matching remains strict per §19.3.1.36,
-    /// exactly like fill, geometry and stroke. A slide shape bound to the
-    /// idx-0 slot reads it from `zero_idx_slot_for` instead.
+    /// Look up all picture-affecting shape properties from the same placeholder
+    /// slot as an inherited blipFill. Explicit idx matching remains strict per
+    /// §19.3.1.36, exactly like fill, geometry, stroke and blipFill.
     pub(crate) fn lookup_picture_properties(
         &self,
         ph_type: &str,
@@ -1036,33 +1029,6 @@ impl LayoutPlaceholders {
     /// The type-only fallback only applies when the slide-level shape itself
     /// has no idx, in which case "first body placeholder we found" is the
     /// best we can do.
-    /// The picture fill of the matching layout slot's `p:style` fillRef, a
-    /// source for an omitted fill mode only. Matched like `lookup_fill`.
-    pub(crate) fn lookup_style_fill(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Fill> {
-        if let Some(i) = ph_idx {
-            return self.by_idx_style_fill.get(&i).cloned();
-        }
-        self.by_type_style_fill.get(ph_type).cloned().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_style_fill.get("").cloned()
-            } else {
-                None
-            }
-        })
-    }
-
-    /// The master transform a placeholder of this type falls back to when its
-    /// layout slot authors none (the tail of `lookup`).
-    pub(crate) fn lookup_master_transform(&self, ph_type: &str) -> Option<&Transform> {
-        self.master_by_type.get(ph_type).or_else(|| {
-            if ph_type == "obj" {
-                self.master_by_type.get("body")
-            } else {
-                None
-            }
-        })
-    }
-
     pub(crate) fn lookup_fill(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<Fill> {
         if let Some(i) = ph_idx {
             return self.by_idx_fill.get(&i).cloned();
@@ -2375,29 +2341,56 @@ pub(crate) fn parse_layout_placeholders(
             resolve_picture_shape_properties(Some(sp_pr), child(sp, "style"), None, theme_source);
         let layout_stroke = layout_picture_properties.stroke.clone();
 
-        // Layout spPr fill (solidFill / noFill / gradFill / pattFill / blipFill).
-        // The slide-level placeholder shape inherits this when its own
-        // `<p:spPr>` is empty — that's how a "tinted body placeholder" or a
-        // picture-filled placeholder carries through to the slide. A blipFill
-        // resolves against the layout's own relationships (OPC Part 2 §6.4.1);
-        // an unresolvable one inherits nothing. We deliberately exclude grpFill
-        // here (group inheritance is resolved at slide parse time, not from the
-        // layout).
-        let layout_fill: Option<Fill> = match child(sp_pr, "blipFill") {
-            Some(blip_fill) => {
-                parse_part_blip_fill(blip_fill, theme, layout_part, layout_rels, zip)
-            }
-            None => parse_fill(sp_pr, theme),
-        };
-        // A picture fill from the slot's style (`p:style` fillRef into the
-        // theme fill styles) completes an omitted mode on the slide shape.
-        let layout_style_fill: Option<Fill> = child(sp, "style")
-            .and_then(|style| child(style, "fillRef"))
-            .and_then(|fill_ref| parse_style_matrix_fill_from_source(fill_ref, theme_source))
-            .filter(|fill| matches!(fill, Fill::Image { .. }));
+        // Layout spPr fill (solidFill / noFill / gradFill / pattFill). The
+        // slide-level placeholder shape inherits this when its own `<p:spPr>` is
+        // empty — that's how a "tinted body placeholder" carries through to the
+        // slide. We deliberately exclude grpFill here (group inheritance is
+        // resolved at slide parse time, not from the layout).
+        let layout_fill: Option<Fill> = parse_fill(sp_pr, theme);
         let layout_xfrm = child(sp_pr, "xfrm").map(parse_xfrm).unwrap_or_default();
         let layout_geometry =
             InheritedShapeGeometry::from_sp_pr(sp_pr, layout_xfrm.cx as f64, layout_xfrm.cy as f64);
+
+        // Layout spPr > blipFill → image that bleeds through when the slide's
+        // matching placeholder has no own blipFill (picture placeholder inheritance).
+        let layout_blip_fill: Option<InheritedBlipFill> = child(sp_pr, "blipFill").and_then(|bf| {
+            let rid = child(bf, "blip").and_then(|b| attr_r(&b, "embed"))?;
+            let rel_target = layout_rels.get(&rid)?;
+            let image_path = resolve_path(layout_part, rel_target);
+            // Verify the part exists so a dangling rId yields None (no inherited
+            // fill), preserving the prior data-URL behaviour. `index_for_name`
+            // reads the central directory only (no inflate), unlike the former
+            // `read_zip_bytes` which decompressed the entry just to discard it.
+            zip.index_for_name(&image_path)?;
+            let mime_type = mime_from_ext(&image_path).to_owned();
+            Some(InheritedBlipFill {
+                image_path,
+                mime_type,
+                src_rect: parse_src_rect(bf),
+                alpha: None, /* alpha is baked by the ordered blip chain */
+                // §20.1.8.23 duotone on the layout placeholder blipFill, resolved
+                // through the theme; inherited onto the slide picture placeholder.
+                duotone: parse_blip_duotone(
+                    bf,
+                    &PptxSchemeResolver { theme },
+                    ooxml_common::color::TintMode::PowerPointLinear,
+                ),
+                // CT_Blip pixel effects travel with the inherited blipFill.
+                blip_effects: {
+                    let mut effects = parse_blip_effects(
+                        bf,
+                        &PptxSchemeResolver { theme },
+                        ooxml_common::color::TintMode::PowerPointLinear,
+                    );
+                    ooxml_common::blip::resolve_blip_effect_images(&mut effects, &mut |rid| {
+                        layout_rels
+                            .get(rid)
+                            .map(|target| resolve_path(layout_part, target))
+                    });
+                    effects
+                },
+            })
+        });
 
         if let Some(ph) = ph_node {
             // CT_Placeholder defaults an omitted @type to `obj`. The idx binds
@@ -2423,17 +2416,6 @@ pub(crate) fn parse_layout_placeholders(
             let has_tabs = has_any_level_tab(&tabs);
             if first_of_type && has_tabs {
                 lph.by_type_level_tabs.insert(ph_type.clone(), tabs.clone());
-            }
-            if ph_idx.unwrap_or(0) == 0 && lph.zero_idx_slot.is_none() {
-                lph.zero_idx_slot = Some(ZeroIdxSlot {
-                    ph_type: ph_type.clone(),
-                    transform: t_opt.clone(),
-                    geometry: layout_geometry.clone(),
-                    fill: layout_fill.clone(),
-                    style_fill: layout_style_fill.clone(),
-                    stroke: layout_stroke.clone(),
-                    picture_properties: layout_picture_properties.clone(),
-                });
             }
             if let Some(idx) = ph_idx {
                 let new_slot = !lph.by_idx_placeholder_type.contains_key(&idx);
@@ -2523,14 +2505,14 @@ pub(crate) fn parse_layout_placeholders(
                         .entry(idx)
                         .or_insert_with(|| effective_body_pr.clone());
                 }
+                if let Some(ref bf) = layout_blip_fill {
+                    lph.by_idx_blip_fill.entry(idx).or_insert(bf.clone());
+                }
                 if let Some(ref c) = layout_color {
                     lph.by_idx_color.entry(idx).or_insert(c.clone());
                 }
                 if let Some(ref f) = layout_fill {
                     lph.by_idx_fill.entry(idx).or_insert(f.clone());
-                }
-                if let Some(ref f) = layout_style_fill {
-                    lph.by_idx_style_fill.entry(idx).or_insert(f.clone());
                 }
                 if let Some(ref geometry) = layout_geometry {
                     lph.by_idx_geometry
@@ -2677,14 +2659,14 @@ pub(crate) fn parse_layout_placeholders(
                     .entry(ph_type.clone())
                     .or_insert(layout_picture_properties);
             }
+            if let Some(bf) = layout_blip_fill {
+                lph.by_type_blip_fill.entry(ph_type.clone()).or_insert(bf);
+            }
             if let Some(c) = layout_color {
                 lph.by_type_color.entry(ph_type.clone()).or_insert(c);
             }
             if let Some(f) = layout_fill {
                 lph.by_type_fill.entry(ph_type.clone()).or_insert(f);
-            }
-            if let Some(f) = layout_style_fill {
-                lph.by_type_style_fill.entry(ph_type.clone()).or_insert(f);
             }
             if let Some(geometry) = layout_geometry {
                 lph.by_type_geometry
@@ -4305,106 +4287,6 @@ mod placeholder_geometry_tests {
                 .map(|surface| surface.prst_material.as_str()),
             Some("plastic")
         );
-    }
-
-    /// MS-OI29500 §19.3.1.36(b): a slide placeholder inherits from the layout
-    /// slot with the same idx, and an omitted idx is 0. A slide `type="body"`
-    /// without an idx must not take effects from an earlier `idx="2"` body slot.
-    #[test]
-    fn placeholder_without_idx_takes_effects_from_the_idx_zero_slot_only() {
-        let placeholders = parse_layout_geometry(
-            r#"<p:sp>
-              <p:nvSpPr><p:cNvPr id="2" name="Body 2"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr>
-              <p:spPr>
-                <a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:effectLst><a:glow rad="127000"><a:srgbClr val="00FF00"/></a:glow></a:effectLst>
-                <a:scene3d><a:camera prst="perspectiveLeft"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>
-              </p:spPr>
-            </p:sp>
-            <p:sp>
-              <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-              <p:spPr/>
-            </p:sp>"#,
-        );
-        assert!(placeholders
-            .zero_idx_slot_for("body", None)
-            .is_some_and(|slot| slot.picture_properties.is_empty()));
-        assert!(placeholders
-            .lookup_picture_properties("body", Some(2))
-            .is_some_and(|properties| properties.glow.is_some()));
-
-        let shape = parse_slide_shape(
-            r#"<p:nvSpPr><p:cNvPr id="4" name="Slide body"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>"#,
-            &placeholders,
-        );
-        assert!(shape.glow.is_none());
-        assert!(shape.scene3d.is_none());
-    }
-
-    /// A slide placeholder without an idx binds to the idx-0 slot of its type
-    /// for its fill too; an earlier `idx="2"` body slot with noFill must not
-    /// mask the idx-0 slot's fill.
-    #[test]
-    fn placeholder_without_idx_takes_the_fill_of_the_idx_zero_slot() {
-        let placeholders = parse_layout_geometry(
-            r#"<p:sp>
-              <p:nvSpPr><p:cNvPr id="2" name="Body 2"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr>
-              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:noFill/></p:spPr>
-            </p:sp>
-            <p:sp>
-              <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill></p:spPr>
-            </p:sp>"#,
-        );
-        let shape = parse_slide_shape(
-            r#"<p:nvSpPr><p:cNvPr id="4" name="Slide body"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-              <p:spPr/>"#,
-            &placeholders,
-        );
-        assert!(matches!(shape.fill, Some(Fill::Solid { ref color }) if color == "12BFD8"));
-    }
-
-    /// The unbound sentinel idx names no layout slot: it must not borrow the
-    /// idx-0 slot's effects or camera.
-    #[test]
-    fn unbound_placeholder_inherits_no_layout_effects_or_3d() {
-        let placeholders = parse_layout_geometry(
-            r#"<p:sp>
-              <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-              <p:spPr>
-                <a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:effectLst><a:glow rad="127000"><a:srgbClr val="00FF00"/></a:glow></a:effectLst>
-                <a:scene3d><a:camera prst="perspectiveLeft"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>
-              </p:spPr>
-            </p:sp>"#,
-        );
-        let shape = parse_slide_shape(
-            r#"<p:nvSpPr><p:cNvPr id="4" name="Unbound"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body" idx="4294967295"/></p:nvPr></p:nvSpPr>
-              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>"#,
-            &placeholders,
-        );
-        assert!(shape.glow.is_none());
-        assert!(shape.scene3d.is_none());
-        // An omitted idx is 0 and does bind to that slot.
-        let bound = parse_slide_shape(
-            r#"<p:nvSpPr><p:cNvPr id="5" name="Bound"/><p:cNvSpPr/>
-                <p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>"#,
-            &placeholders,
-        );
-        assert!(bound.glow.is_some());
     }
 
     #[test]

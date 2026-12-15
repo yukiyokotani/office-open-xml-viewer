@@ -245,54 +245,40 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     });
   }
 
-  it('projects a rotated picture fill with a blip effect from its authored preparation', async () => {
-    // Preparation keys a grayscl chain by the authored 30 degree rotation; the
-    // flat face the camera warps is drawn unrotated and must still find it.
-    const shape: ShapeElement = {
-      ...orthographicBeveledShape(), geometry: 'rect', rotation: 30, sp3d: undefined,
-      fill: { fillType: 'image', imagePath: 'ppt/media/blue.png', mimeType: 'image/png',
-        stretch: true, blipEffects: [{ type: 'grayscale' }] },
-      scene3d: { camera: { prst: 'perspectiveLeft' }, lightRig: { rig: 'threePt', dir: 't' } },
+  it('paints the text of a picture-filled p:sp over the unchanged picture (#2619)', async () => {
+    const text: ShapeElement = {
+      ...orthographicBeveledShape(), x: 96 * 9525, y: 96 * 9525, width: 192 * 9525, height: 96 * 9525,
+      geometry: 'rect', fill: null, scene3d: undefined, sp3d: undefined,
+      textBody: {
+        verticalAnchor: 'ctr', defaultFontSize: 32, defaultBold: false, defaultItalic: false,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'none', vert: 'horz', autoFit: 'none',
+        paragraphs: [{ alignment: 'ctr', marL: 0, marR: 0, indent: 0,
+          spaceBefore: null, spaceAfter: null, spaceLine: null, lvl: 0,
+          bullet: { type: 'none' }, defFontSize: 32, defColor: 'FF0000',
+          defBold: false, defItalic: false, defFontFamily: 'Arial', tabStops: [], eaLnBrk: true,
+          runs: [{ type: 'text', text: 'MMMM', bold: false, italic: false, underline: false,
+            strikethrough: false, fontSize: 32, color: 'FF0000', fontFamily: 'Arial' }] }],
+      },
     };
-    const [r, g, b] = pixel(await render(shape), 152, 152);
-    // grayscl turns the blue source into one neutral grey; white means no fill.
-    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(2);
-    expect(r).toBeLessThan(200);
-  });
-
-  // A picture fill is painted clipped to the geometry, so the effects a
-  // picture paints outside its silhouette must reach past that clip too.
-  function pictureFilledRect(): ShapeElement {
-    return {
-      ...orthographicBeveledShape(), geometry: 'rect', scene3d: undefined, sp3d: undefined,
-      fill: { fillType: 'image', imagePath: 'ppt/media/blue.png', mimeType: 'image/png', stretch: true },
-    };
-  }
-  function asPicture(shape: ShapeElement): PictureElement {
-    return {
-      type: 'picture', x: shape.x, y: shape.y, width: shape.width, height: shape.height,
+    const picture: PictureElement = {
+      type: 'picture', x: text.x, y: text.y, width: text.width, height: text.height,
       rotation: 0, flipH: false, flipV: false, imagePath: 'ppt/media/blue.png', mimeType: 'image/png',
-      stroke: null, scene3d: shape.scene3d, sp3d: shape.sp3d, glow: shape.glow,
-    } as PictureElement;
-  }
-
-  it('paints the sp3d contour rim of a picture-filled shape as a picture does', async () => {
-    const shape: ShapeElement = { ...pictureFilledRect(),
-      sp3d: { prstMaterial: 'matte', contourW: 20 * 9525, contourClr: 'FF0000' } };
-    // The 96 px body spans x 96..192; the 20 px rim lies just outside it.
-    expect(pixel(await render(shape), 86, 144)).toEqual([255, 0, 0]);
-    expect(pixel(await render(asPicture(shape)), 86, 144)).toEqual([255, 0, 0]);
-    expect(pixel(await render(shape), 144, 144)).toEqual([68, 114, 196]);
-  });
-
-  it('casts the glow of a picture-filled shape outside its clip as a picture does', async () => {
-    const shape: ShapeElement = { ...pictureFilledRect(),
-      glow: { color: 'FF0000', alpha: 1, radius: 20 * 9525 } };
-    const filled = pixel(await render(shape), 90, 144);
-    const picture = pixel(await render(asPicture(shape)), 90, 144);
-    expect(filled[1]).toBeLessThan(250);
-    filled.forEach((channel, i) => expect(Math.abs(channel - picture[i])).toBeLessThanOrEqual(3));
-    expect(pixel(await render(shape), 144, 144)).toEqual([68, 114, 196]);
+      stroke: { color: '00FF00', width: 4 * 9525 },
+    };
+    const plain = await render(picture);
+    const withText = await render({ ...picture, textShape: text });
+    let red = 0;
+    let changedOutsideText = 0;
+    for (let i = 0; i < plain.length; i += 4) {
+      const x = i / 4 % 400, y = Math.floor(i / 4 / 400);
+      if (withText[i] > 200 && withText[i + 1] < 60 && withText[i + 2] < 60) red++;
+      const inTextBand = x >= 96 && x < 288 && y >= 120 && y < 168;
+      if (!inTextBand && (plain[i] !== withText[i] || plain[i + 1] !== withText[i + 1] || plain[i + 2] !== withText[i + 2])) {
+        changedOutsideText++;
+      }
+    }
+    expect(red).toBeGreaterThan(200);
+    expect(changedOutsideText).toBe(0);
   });
 
   it('projects a 100 by 1000 shape under a one-degree perspective tilt', async () => {

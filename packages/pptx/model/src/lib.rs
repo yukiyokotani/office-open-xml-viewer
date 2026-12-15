@@ -789,6 +789,15 @@ pub struct PictureElement {
     /// Phase A.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sp3d: Option<Sp3d>,
+    /// Text of a `p:sp` whose spPr fill is `a:blipFill` (ECMA-376 §20.1.8.14).
+    /// The picture above paints the image; this shape carries the same
+    /// element's `p:txBody`, laid out in the text frame the `p:sp` defines
+    /// (geometry text rectangle, bodyPr insets, autofit, vert, rotation and
+    /// placeholder text inheritance). It has no fill, outline, effects or
+    /// bevel of its own: those belong to the picture. `None` for a `p:pic`
+    /// and for a picture-filled `p:sp` without text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_shape: Option<Box<ShapeElement>>,
 }
 
 /// ECMA-376 §19.3.1.17/18 a:audioFile / a:videoFile and the
@@ -896,10 +905,8 @@ pub enum Fill {
         /// the fill-mode is `tile`.
         #[serde(skip_serializing_if = "Option::is_none")]
         fill_rect: Option<FillRect>,
-        /// Presence of `<a:stretch>`, true beside `tile` for a conflicting
-        /// pair, false for an omitted mode. A `p:sp` fill completes an
-        /// omitted mode from its inheritance chain, else the MS-OI29500
-        /// §20.1.8(a) base default `tile`; other hosts keep the omission.
+        /// Presence of `<a:stretch>`. False for an omitted fill mode, which
+        /// has no schema default; true beside `tile` for a conflicting pair.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         stretch: bool,
         /// `<a:tile>` (§20.1.8.58). `Some` only when the blipFill is tiled;
