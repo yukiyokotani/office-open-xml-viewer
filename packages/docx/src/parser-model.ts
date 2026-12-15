@@ -225,6 +225,9 @@ export interface InternalDocParagraph extends DocParagraph {
   paragraphMarkFontFacts?: InternalRunFontFacts;
   readonly __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
   __runRevisions?: readonly (DocRun['revision'] | null)[];
+  /** Parser-private: the paragraph follows a break paragraph and is of
+   * measured text source (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
+  readonly __measuredText?: true;
   /** topLinePunct is on and the source paragraph of this piece (which may
    *  be split at a page or column break) holds a tab or field result text,
    *  which the topLinePunct layout scope leaves out. A parser fact, not
@@ -258,6 +261,19 @@ const inlineObjectPositions = new WeakMap<object, number>();
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
 
+/** Body paragraphs after a break paragraph, of measured text source, from the parser's private
+ * `__measuredText` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
+const measuredTextParagraphs = new WeakSet<object>();
+
+/** WORD_PAGE_BREAK_LINE_OCCUPANCY: the parser's fact that the paragraph
+ * follows a break paragraph and its raw source holds only measured text runs
+ * (no break, no section properties), with no field open around it (parser break_line_source,
+ * decided before any Markup Compatibility processing). The one source of
+ * truth: nothing here re-derives it from the projected runs. */
+function isMeasuredTextParagraph(paragraph: DocParagraph): boolean {
+  return measuredTextParagraphs.has(paragraph)
+    || (paragraph as InternalDocParagraph).__measuredText === true;
+}
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
   readonly UnavailableDrawingSidecarEntry[]
@@ -1304,6 +1320,8 @@ export function publicAnchorBridge(
 
 function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
   const joinsNext = joinsNextParagraphs.has(paragraph);
+  const carriesAnchorRuns = ((paragraph as Readonly<{ __carriedAnchorRuns?: readonly DocRun[] }>)
+    .__carriedAnchorRuns?.length ?? 0) > 0;
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1351,6 +1369,27 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
+    // WORD_PAGE_BREAK_LINE_OCCUPANCY facts.
+    // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured.
+    ...(isMeasuredTextParagraph(paragraph) && paragraph.numbering?.picBulletImagePath === undefined
+      ? { measuredText: true as const } : {}),
+    // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
+    // after its own content: drawings and anchors, never text.
+    ...(carriesAnchorRuns ? { carriedAnchorRuns: true as const } : {}),
+    // A paragraph that is only its mark: no content (carried note shapes
+    // included), nothing that anchors (bookmarks §17.13.6.2, comment ranges
+    // §17.13.4) and nothing a mark paints by itself (numbering, borders,
+    // shading).
+    ...(paragraph.runs.length === 0
+      && !carriesAnchorRuns
+      && !paragraphHasUnavailableDrawing(paragraph)
+      && (paragraph.bookmarks?.length ?? 0) === 0
+      && (paragraph.commentMarks?.length ?? 0) === 0
+      && paragraph.numbering == null
+      && !paragraph.borders
+      && !paragraph.shading
+      ? { markOnly: true as const }
+      : {}),
     ...(pageOwnedAnchorOccurrenceIds.length === 0 ? {} : { pageOwnedAnchorOccurrenceIds }),
   });
 }
@@ -1452,6 +1491,82 @@ export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagra
   return leadingColumnBreakLines.get(element) ?? element.__leadingLine;
 }
 
+/** Parser-private wire of word-page-break-line-occupancy: the line a page
+ * break shares with its own paragraph mark (on the page break, or on the
+ * section start that stands for it). Normalization moves it into a side table
+ * so the public BodyElement carries no private field. */
+type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sectionBreak' }> & {
+  __breakLine?: DocParagraph;
+  /** The next element is a split mark that layout drops where it places the line. */
+  __breakLineSplitMark?: boolean;
+};
+type PageBreakLineFacts = Readonly<{ line: DocParagraph; splitMark: boolean }>;
+const pageBreakLines = new WeakMap<BodyElement, PageBreakLineFacts>();
+
+function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
+  return pageBreakLines.get(element)
+    ?? (element.__breakLine
+      ? { line: element.__breakLine, splitMark: element.__breakLineSplitMark === true }
+      : undefined);
+}
+
+/** Layout input of a break line: the line to measure, and whether the
+ * paragraph's pageBreakBefore (§17.3.1.23) starts a page before it. Layout
+ * applies both together or neither, so a context that keeps the earlier path
+ * also keeps the earlier single transition. */
+function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: SourceRef) {
+  if (!facts) return {};
+  const { line } = facts;
+  return {
+    breakLine: {
+      ...paragraphAcquisitionInput({ ...line, pageBreakBefore: false }, source),
+      type: 'paragraph' as const,
+    },
+    ...(line.pageBreakBefore === true ? { breakLineStartsPage: true as const } : {}),
+    ...(facts.splitMark ? { breakLineSplitMark: true as const } : {}),
+    breakLineFamilies: breakLineFamilies(line),
+  };
+}
+
+/** The authored families the break line is measured with: the empty
+ * paragraph's own families and its mark's font slots (a slot left to the
+ * theme names none: the theme faces are always demanded). Break lines take
+ * no part in font demand, so layout places a line only where every one of
+ * these is a family visible text already demands (body-paginator.ts). */
+function breakLineFamilies(line: DocParagraph): readonly string[] {
+  const fonts = paragraphMarkShapeInput(line)?.fonts;
+  const names = [
+    line.defaultFontFamily, line.defaultFontFamilyEastAsia,
+    fonts?.ascii, fonts?.highAnsi, fonts?.eastAsia, fonts?.complexScript,
+  ].map((name) => name?.trim()).filter((name): name is string => !!name);
+  return Object.freeze([...new Set(names)]);
+}
+
+/** Detach the private break line of `element`, returning the element
+ * without it (the same object when owned) and the line. The caller attaches
+ * the line to the final element object it returns, so a later copy (a section
+ * marker whose headers change) does not lose it. */
+function detachPageBreakLine<T extends InternalBreakLineCarrier>(
+  element: T,
+  consumeOwned: boolean,
+): [T, PageBreakLineFacts | undefined] {
+  const line = element.__breakLine;
+  if (!line && element.__breakLineSplitMark === undefined) return [element, undefined];
+  const facts = line ? { line, splitMark: element.__breakLineSplitMark === true } : undefined;
+  if (consumeOwned) {
+    delete element.__breakLine;
+    delete element.__breakLineSplitMark;
+    return [element, facts];
+  }
+  const { __breakLine: _privateLine, __breakLineSplitMark: _privateSplitMark, ...rest } = element;
+  return [rest as T, facts];
+}
+
+function attachPageBreakLine<T extends BodyElement>(element: T, facts: PageBreakLineFacts | undefined): T {
+  if (facts) pageBreakLines.set(element, facts);
+  return element;
+}
+
 function bodyLayoutSequenceInput(
   body: readonly BodyElement[],
   sectionAtMarker: (bodyIndex: number) => AcquiredBodySectionReference,
@@ -1516,6 +1631,7 @@ function bodyLayoutSequenceInput(
     }
     if (element.type === 'pageBreak' || element.type === 'columnBreak') {
       const line = element.type === 'columnBreak' ? leadingColumnBreakLine(element) : undefined;
+      const breakLine = element.type === 'pageBreak' ? pageBreakLine(element) : undefined;
       return Object.freeze({
         kind: 'authored-break' as const,
         source,
@@ -1523,6 +1639,7 @@ function bodyLayoutSequenceInput(
         ...(line
           ? { leadingLine: { ...paragraphAcquisitionInput(line, source), type: 'paragraph' as const } }
           : {}),
+        ...breakLineEntryFields(breakLine, source),
         ...(element.type === 'pageBreak' && element.origin !== undefined
           ? { origin: element.origin }
           : {}),
@@ -1535,10 +1652,12 @@ function bodyLayoutSequenceInput(
       });
     }
     if (element.type === 'sectionBreak') {
+      const breakLine = pageBreakLine(element);
       return Object.freeze({
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
+        ...breakLineEntryFields(breakLine, source),
       });
     }
     throw new Error(`Unsupported body layout source at ${entryBodyIndex}`);
@@ -2127,12 +2246,14 @@ export function paragraphAcquisitionInput(
     __paragraphTypographyAcquisition: _privateParagraphTypography,
     __complexFieldBoundaries: _privateComplexFieldBoundaries,
     __runRevisions: _privateRunRevisions,
+    __measuredText: _privateMeasuredText,
     __carriedAnchorRuns: carriedRuns,
     ...semanticParagraph
   } = paragraph as DocParagraph & Record<string, unknown> & {
     __paragraphTypographyAcquisition?: InternalParagraphTypographyWire;
     __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
     __runRevisions?: readonly (DocRun['revision'] | null)[];
+    __measuredText?: true;
     __carriedAnchorRuns?: readonly DocRun[];
   };
   const typographyInput = paragraphTypographyAcquisitionInput(parserParagraph);
@@ -2830,18 +2951,26 @@ function normalizeInternalDocumentModelWithOwnership(
       );
       const spacingChanged = spacing.spaceBefore !== element.spaceBefore
         || spacing.spaceAfter !== element.spaceAfter;
+      const measuredText = internalParagraph.__measuredText === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {
         if (runsChanged) Object.assign(element, { runs });
         if (spacingChanged) Object.assign(element, spacing);
         delete (element as InternalDocParagraph).__runRevisions;
+        delete (element as { __measuredText?: true }).__measuredText;
         paragraph = element;
-      } else if (runsChanged || spacingChanged) {
-        const { __runRevisions: _privateRunRevisions, ...publicParagraph } = internalParagraph;
+      } else if (runsChanged || spacingChanged || measuredText) {
+        const {
+          __runRevisions: _privateRunRevisions,
+          __measuredText: _privateMeasuredText,
+          ...publicParagraph
+        } = internalParagraph;
         paragraph = { ...publicParagraph, ...spacing, runs } as Extract<BodyElement, { type: 'paragraph' }>;
       } else {
         paragraph = element;
       }
+      // The parser's measured-text fact leaves the public paragraph for a side table.
+      if (measuredText) measuredTextParagraphs.add(paragraph);
       if (unavailableDrawings.length > 0) {
         unavailableDrawingSidecars.set(
           paragraph,
@@ -2887,7 +3016,13 @@ function normalizeInternalDocumentModelWithOwnership(
       leadingColumnBreakLines.set(columnBreak, line);
       return columnBreak;
     }
+    if (element.type === 'pageBreak') {
+      const [pageBreak, line] = detachPageBreakLine(element, consumeOwned);
+      return attachPageBreakLine(pageBreak, line);
+    }
     if (element.type !== 'sectionBreak') return element;
+    const [sectionBreak, breakLine] = detachPageBreakLine(element, consumeOwned);
+    element = sectionBreak;
     const elementIndex = path.at(-1) ?? 0;
     let sectionChanged = false;
     const normalizeParts = (
@@ -2912,8 +3047,8 @@ function normalizeInternalDocumentModelWithOwnership(
     };
     const headers = normalizeParts(element.headers, 'header');
     const footers = normalizeParts(element.footers, 'footer');
-    if (!sectionChanged) return element;
-    return { ...element, headers, footers };
+    if (!sectionChanged) return attachPageBreakLine(element, breakLine);
+    return attachPageBreakLine({ ...element, headers, footers }, breakLine);
   };
   const normalizeBody = (
     body: BodyElement[],

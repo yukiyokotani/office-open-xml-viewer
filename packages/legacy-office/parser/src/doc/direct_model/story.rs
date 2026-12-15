@@ -779,6 +779,8 @@ pub(super) fn project(
                 parity: None,
                 same_paragraph_as_previous,
                 page_break_before: page_break_before.then_some(true),
+                break_line: None,
+                break_line_split_mark: None,
             },
             Block::ColumnBreak => BodyElement::ColumnBreak { leading_line: None },
         };

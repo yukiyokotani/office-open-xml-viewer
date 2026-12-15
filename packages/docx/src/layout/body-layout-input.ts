@@ -169,6 +169,19 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph follows a break paragraph
+   * and its raw source holds only measured text runs (no break, no section
+   * properties), with
+   * no field open around it (parser break_line_source). */
+  readonly measuredText?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph carries note shapes
+   * after its own content (parser-model withNoteShapeHostParagraph). */
+  readonly carriedAnchorRuns?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph is only its mark, with no
+   * content (carried note shapes included), no anchors (bookmarks, comment
+   * ranges) and no numbering,
+   * borders or shading. */
+  readonly markOnly?: true;
   /** Mutually exclusive Word/LibreOffice section-mark spacing interop role
    * (WORD_CONTINUOUS_SECTION_MARK_SPACING). */
   readonly continuousSectionRole?:
@@ -225,8 +238,31 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       sameSourceParagraphAsPrevious?: boolean;
       /** Measurement input for the inkless line preceding a leading column break. */
       leadingLine?: LayoutParagraphBlock;
+      /** word-page-break-line-occupancy: measurement input for the line a
+       * page break shares with its own paragraph mark. */
+      breakLine?: LayoutParagraphBlock;
+      /** The break paragraph has pageBreakBefore, applied with the line. */
+      breakLineStartsPage?: true;
+      /** The authored families the break line is measured with (parser-model
+       * breakLineFamilies). */
+      breakLineFamilies?: readonly string[];
+      /** The next entry is the §14.8.3.38 split mark that the line replaces
+       * where layout places it (compatibility mode 15). */
+      breakLineSplitMark?: true;
     }>
-  | Readonly<{ kind: 'begin-section'; source: SourceRef; section: TSection }>
+  | Readonly<{
+      kind: 'begin-section';
+      source: SourceRef;
+      section: TSection;
+      /** word-page-break-line-occupancy: the break line of a paragraph
+       * holding only a page break whose mark ends the previous section, where
+       * this page-advancing start stands for the break. */
+      breakLine?: LayoutParagraphBlock;
+      breakLineStartsPage?: true;
+      /** The authored families the break line is measured with (parser-model
+       * breakLineFamilies). */
+      breakLineFamilies?: readonly string[];
+    }>
   | Readonly<{
       kind: 'consume-source';
       source: SourceRef;
