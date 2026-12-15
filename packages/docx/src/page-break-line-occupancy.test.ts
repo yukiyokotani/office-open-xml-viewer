@@ -89,8 +89,7 @@ const withoutBreakLineFacts = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutBreakLineFacts);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__measuredText'
-        && key !== '__breakLineSuccessor')
+      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__measuredText')
       .map(([key, entry]) => [key, withoutBreakLineFacts(entry)]));
   }
   return value;
@@ -628,7 +627,7 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       + '<w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:b/><w:sz w:val="16"/><w:lang w:val="en-US"/></w:rPr></w:pPr>'
       + '<w:r w:rsidR="00A1B2C3"><w:rPr><w:i/><w:color w:val="000000"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
     const richText = '<w:p><w:pPr><w:spacing w:before="0"/><w:rPr><w:sz w:val="16"/></w:rPr></w:pPr>'
-      + '<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">TEXT</w:t><w:br/><w:t>MORE</w:t></w:r></w:p>';
+      + '<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">TEXT</w:t><w:t>MORE</w:t></w:r></w:p>';
     const richTable = '<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/></w:tblBorders>'
       + '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>'
       + '<w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="200"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/>'
@@ -636,9 +635,9 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       + '<w:p><w:r><w:t>CELL</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
     const options = { mode: 15, rootAttributes: MC_ROOT } as const;
     // The rule applies to the measured source itself: page 2 stays empty.
-    for (const next of [richText, richTable]) {
-      expect(layout(`${lines('L', 10)}${richBreak}${next}`, options)[1]).toBe('');
-    }
+    expect(layout(`${lines('L', 10)}${richBreak}${richText}`, options)[1]).toBe('');
+    // A table successor is not admitted (one #2505 control measured it).
+    same(`${lines('L', 10)}${richBreak}${richTable}`, options);
     const sites = (block: string) => [...block.matchAll(/<w:[A-Za-z]+/g)].length;
     const cases: [string, string][] = [];
     for (const kind of PROVENANCE_KINDS) {
@@ -762,19 +761,16 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
     // Main: the table on page 2.
     expect(layout(`${lines('L', 10)}${BREAK}${successors[0]}`, { mode: 15, rootAttributes: root })[1]).toMatch(/^T/);
-    // The same table without lost markup is a measured successor.
-    expect(layout(`${lines('L', 10)}${BREAK}${plainTable}${para('NEXT')}`, { mode: 15, rootAttributes: root })[1]).toBe('');
-    // A §17.4.37 logical table (adjacent tables under one default table
-    // style) of which a later member lost markup.
+    // A table without lost markup, a §17.4.37 logical table (adjacent tables
+    // under one default table style) and a hidden paragraph of measured text
+    // are not admitted either: each was measured by a single #2505 control.
     const styles = '<w:style w:type="table" w:default="1" w:styleId="Grid"/>';
-    const group = (second: string) => `${plainTable}${tableWith(second, para('U'))}${para('NEXT')}`;
-    for (const view of [false, true]) {
-      for (const k of [9, 10]) {
-        same(`${lines('L', k)}${BREAK}${group('<x:extra/>')}`, { mode: 15, markup: view, rootAttributes: root, styles });
-      }
+    const plainHidden = '<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>H</w:t></w:r></w:p>';
+    for (const k of [9, 10]) {
+      same(`${lines('L', k)}${BREAK}${plainTable}${para('NEXT')}`, { mode: 15, rootAttributes: root });
+      same(`${lines('L', k)}${BREAK}${plainTable}${tableWith('', para('U'))}${para('NEXT')}`, { mode: 15, rootAttributes: root, styles });
+      same(`${lines('L', k)}${BREAK}${plainHidden}${para('NEXT')}`, { mode: 15, rootAttributes: root });
     }
-    expect(layout(`${lines('L', 10)}${BREAK}${group('<x:extra/>')}`, { mode: 15, rootAttributes: root, styles })[1]).toMatch(/^T/);
-    expect(layout(`${lines('L', 10)}${BREAK}${group('')}`, { mode: 15, rootAttributes: root, styles })[1]).toBe('');
   }, 30_000);
 
   it('keeps the earlier path before a collapsed section mark', () => {
@@ -906,13 +902,16 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
-  it('moves the line before a successor that ends a nextPage section (measured)', () => {
-    // #2505 r10 026 (succ-section): L01..L10 fill the band, a lone break
-    // paragraph, END closing a nextPage section, TEXT in the next section.
-    // Word: p2 empty, END p3, TEXT p4 (main: END p2, TEXT p3).
+  it('keeps the earlier path before a successor that ends a section', () => {
+    // #2505 r10 succ-section measured a successor closing a nextPage section
+    // (Word: p2 empty, END p3, TEXT p4), a single control: the shape is not
+    // admitted, for any section start type.
     const end = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:t>END</w:t></w:r></w:p>`;
+    for (const type of ['', '<w:type w:val="oddPage"/>', '<w:type w:val="evenPage"/>']) {
+      same(`${lines('L', 10)}${BREAK}${end}${para('TEXT')}`, { mode: 15, section: type });
+    }
     expect(layout(`${lines('L', 10)}${BREAK}${end}${para('TEXT')}`, { mode: 15 }))
-      .toEqual([range('L', 10), '', 'END', 'TEXT']);
+      .toEqual([range('L', 10), 'END', 'TEXT']);
   });
 
   it('keeps the earlier path where note shapes ride the split mark or the successor', () => {
@@ -936,14 +935,25 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
   });
 
   it('opens the destination page at the successor the paginator lays out', () => {
-    // A hidden paragraph between the break and the text is consumed; the
-    // text is the standalone start and its space before is dropped.
+    // The text is the standalone start and its space before is dropped.
     const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>';
+    expect(geometry(`${lines('L', 10)}${BREAK}${text}`, { mode: 15 }).at(-1)).toMatch(/^TEXT@20$/);
+    // A hidden paragraph between the break and the text keeps the earlier path.
     const hidden = '<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>H</w:t></w:r></w:p>';
     for (const k of [9, 10]) {
-      const withHidden = geometry(`${lines('L', k)}${BREAK}${hidden}${text}`, { mode: 15 });
-      expect(withHidden).toEqual(geometry(`${lines('L', k)}${BREAK}${text}`, { mode: 15 }));
-      expect(withHidden.at(-1)).toMatch(/^TEXT@20$/);
+      same(`${lines('L', k)}${BREAK}${hidden}${text}`, { mode: 15 });
+    }
+  });
+
+  it('keeps the earlier path for a break paragraph with a second break or a successor with a break', () => {
+    const second = [
+      '<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="column"/></w:r></w:p>',
+      '<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:br w:type="page"/></w:r></w:p>',
+    ];
+    for (const k of [9, 10]) {
+      for (const broken of second) same(`${lines('L', k)}${broken}${para('TEXT')}`, { mode: 15 });
+      same(`${lines('L', k)}${BREAK}<w:p><w:r><w:br/></w:r></w:p>${para('TEXT')}`, { mode: 15 });
+      same(`${lines('L', k)}${BREAK}<w:p><w:r><w:t>A</w:t><w:br/><w:t>B</w:t></w:r></w:p>`, { mode: 15 });
     }
   });
 

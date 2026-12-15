@@ -955,22 +955,21 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
 }
 
 /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the entry the paginator lays out next
- * after a page break (past its retained split mark and the hidden
- * paragraphs it consumes, as the body loop skips them), when it is one of
- * the successors #2505 r10/r12 measured; otherwise 'decline', which keeps
- * the earlier path. Admitted, and nothing else, by the parser's raw source
- * scan (parser break_line_source: a positive list of element and attribute
- * names, read before any Markup Compatibility processing, for a direct child
- * of w:body): a body paragraph of measured text (text, line breaks and
- * hints, an empty paragraph included, with no field open around it) whose
- * runs are text and line breaks only, carrying no note shapes, without a
- * frame, pageBreakBefore or a section-mark collapse; and a table, or a group
- * of adjacent tables, each of measured source. Hidden paragraphs passed over
- * must be measured text too. A retained split mark is
- * passed over only when it is nothing but its mark (#2505 r9): one that
- * carries an anchor (a bookmark or comment range, which resolve where the
- * mark is laid out) or paints by itself keeps the earlier path, where it is
- * laid out. */
+ * after a page break (past its retained split mark), when it is the one
+ * successor #2505 r10/r12 measured with more than one control; otherwise
+ * 'decline', which keeps the earlier path. Admitted, and nothing else, by the
+ * parser's raw source scan (parser break_line_source: a positive list of
+ * element and attribute names, read before any Markup Compatibility
+ * processing, for a direct child of w:body): the body paragraph right after
+ * the break paragraph, of text only (an empty paragraph included, no break of
+ * any kind, no section properties, no field open around it), carrying no note
+ * shapes, without a frame, pageBreakBefore or a section-mark collapse. A
+ * table, a hidden paragraph the body loop consumes, and anything else keep
+ * the earlier path (each was measured by one control or none). A retained
+ * split mark is passed over only when it is nothing but its mark (#2505 r9):
+ * one that carries an anchor (a bookmark or comment range, which resolve
+ * where the mark is laid out) or paints by itself keeps the earlier path,
+ * where it is laid out. */
 function effectiveBreakLineSuccessor(
   sequence: BodyLayoutInput['sequence'],
   breakIndex: number,
@@ -982,21 +981,12 @@ function effectiveBreakLineSuccessor(
       return 'decline';
     }
   }
-  let index = breakIndex + (splitMark ? 2 : 1);
-  for (let consumed = sequence[index]; consumed?.kind === 'consume-source'; consumed = sequence[index]) {
-    if (consumed.measuredText !== true) return 'decline';
-    index += 1;
-  }
+  const index = breakIndex + (splitMark ? 2 : 1);
   const entry = sequence[index];
-  if (entry?.kind === 'adjacent-table-group') {
-    return entry.tables.every((table) => table.breakLineSuccessor === true) ? index : 'decline';
-  }
   if (entry?.kind !== 'body-block') return 'decline';
   const block = entry.block;
-  if (block.kind === 'table') {
-    return block.breakLineSuccessor === true ? index : 'decline';
-  }
-  return block.onlyTextualContent === true
+  return block.kind === 'paragraph'
+    && block.onlyTextualContent === true
     && block.measuredText === true
     && block.carriedAnchorRuns !== true
     && block.framed === undefined

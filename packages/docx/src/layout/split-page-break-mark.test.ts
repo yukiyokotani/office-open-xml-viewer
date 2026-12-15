@@ -43,20 +43,14 @@ it('lays the split paragraph mark at the next page top and displaces a near-page
           actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }),
       } as unknown as CanvasRenderingContext2D;
       const layout = layoutDocument(model, createLayoutServices(model, { measureContext: context }), { currentDateMs: 0 });
-      // Without the setting the 18pt line the break shares with its mark
-      // does not fit the 10pt left after the row, so the break paragraph
-      // moves on and leaves page 2 empty (word-page-break-line-occupancy,
-      // #2505 r9 controls); with it the mark opens page 2 as its own line.
-      expect(layout.pages).toHaveLength(3);
+      expect(layout.pages).toHaveLength(enabled ? 3 : 2);
       expect(layout.pages[0]?.layers.body.map(block => block.kind)).toEqual(['table']);
-      const blocks = layout.pages[1]?.layers.body;
       if (enabled) {
+        const blocks = layout.pages[1]?.layers.body;
         expect(blocks?.map(block => block.kind)).toEqual(['paragraph']);
         expect(blocks?.[0]?.flowBounds).toMatchObject({ yPt: 72, heightPt: 18 });
-      } else {
-        expect(blocks).toEqual([]);
       }
-      expect(layout.pages[2]?.layers.body.map(block => block.kind)).toEqual(['table']);
+      expect(layout.pages[enabled ? 2 : 1]?.layers.body.map(block => block.kind)).toEqual(['table']);
     } finally { archive.free(); }
   }
 });

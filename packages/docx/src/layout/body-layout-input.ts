@@ -170,7 +170,8 @@ export interface BodyParagraphSourceInput {
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph follows a break paragraph
-   * and its raw source holds only measured text, line breaks and hints, with
+   * and its raw source holds only measured text runs (no break, no section
+   * properties), with
    * no field open around it (parser break_line_source). */
   readonly measuredText?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph carries note shapes
@@ -195,10 +196,6 @@ export interface BodyTableSourceInput {
   readonly rowCount?: number;
   /** §17.4.57 page/margin-positioned table whose exclusion can affect earlier text. */
   readonly pageOwnedFloatingTable?: boolean;
-  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the table follows a break paragraph and
-   * its raw source holds only measured content (parser break_line_source):
-   * no tblpPr, no nested table, cells of text paragraphs. */
-  readonly breakLineSuccessor?: true;
 }
 
 export interface BodyAdjacentTableGroupInput {
@@ -264,9 +261,6 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       kind: 'consume-source';
       source: SourceRef;
       reason: 'hidden-paragraph';
-      /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the hidden paragraph is measured
-       * text (parser-model isMeasuredTextParagraph). */
-      measuredText?: true;
       /** Parse facts of the hidden paragraph (§17.3.1.23, §17.3.1.11). */
       pageBreakBefore?: true;
       framed?: 'frame' | 'drop-cap';

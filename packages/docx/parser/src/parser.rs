@@ -7002,11 +7002,6 @@ impl BodyParseCursor {
                         .unwrap_or_else(|| LogicalTableSequenceContext::standalone(child)),
                     &mut child_diagnostics,
                 );
-                let mut table = table;
-                // word-page-break-line-occupancy: the raw source scan found
-                // the successor of a break paragraph, a table holding only
-                // measured source.
-                table.break_line_successor = self.break_line_source == BreakLineSource::Successor;
                 output.push(BodyElement::Table(Box::new(table)));
             }
             "sectPr" if !is_final_body_sect_pr && !matches!(self.flow, StoryFlow::Fixed { .. }) => {
@@ -19582,7 +19577,6 @@ fn parse_table_with_diagnostics(
         tblp_pr,
         overlap,
         table_layout,
-        break_line_successor: false,
     }
 }
 
@@ -24336,12 +24330,7 @@ mod split_page_break_mark_tests {
                 fn without_break_line_facts(value: &mut serde_json::Value) {
                     match value {
                         serde_json::Value::Object(map) => {
-                            for key in [
-                                "__breakLine",
-                                "__breakLineSplitMark",
-                                "__measuredText",
-                                "__breakLineSuccessor",
-                            ] {
+                            for key in ["__breakLine", "__breakLineSplitMark", "__measuredText"] {
                                 map.remove(key);
                             }
                             map.values_mut().for_each(without_break_line_facts);
@@ -31563,7 +31552,7 @@ mod column_tests {
         for xml in [
             r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#,
             r#"<w:p/>"#,
-            r#"<w:p><w:pPr><w:keepNext/><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>a</w:t><w:br/><w:t>b</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:keepNext/><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>a</w:t><w:t>b</w:t></w:r></w:p>"#,
         ] {
             assert_eq!(measured(&format!("{BREAK}{xml}")), [true], "{xml}");
             // Only the block after a break paragraph carries the fact.
@@ -31577,6 +31566,7 @@ mod column_tests {
             r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "q" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
             r#"<w:p><w:fldSimple w:instr=" QUOTE &quot;q&quot; "><w:r><w:t>q</w:t></w:r></w:fldSimple></w:p>"#,
             r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>a</w:t><w:br/><w:t>b</w:t></w:r></w:p>"#,
             r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
             r#"<w:p><w:r><w:sym w:font="Symbol" w:char="F020"/></w:r></w:p>"#,
             r#"<w:p><w:r><w:ruby><w:rt><w:r><w:t>r</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>b</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>"#,

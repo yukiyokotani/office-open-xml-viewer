@@ -8,7 +8,7 @@
 //! pass can hand one complete paragraph/table/section block at a time to the
 //! existing semantic parser.
 
-use crate::break_line_source::{BreakLineSource, BreakLineSourceScan, RawSdtWrapper};
+use crate::break_line_source::{BreakLineSource, BreakLineSourceScan};
 use crate::chartex_choice::{self, Facts, Verdict, CHARTEX_NS, PATH};
 use std::collections::HashSet;
 use std::io::BufRead;
@@ -142,7 +142,7 @@ struct Capture {
     source_offset: usize,
     local_name: String,
     xml: Vec<u8>,
-    /// Raw source scan of a body paragraph or table (`break_line_source`).
+    /// Raw source scan of a body paragraph (`break_line_source`).
     scan: Option<BreakLineSourceScan>,
 }
 
@@ -172,9 +172,6 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// word-page-break-line-occupancy: the next body block is scanned as the
     /// successor of a break paragraph (`BreakLineSourceScan::finish`).
     break_line_successor: bool,
-    /// The raw scan of an open block-level content control directly in
-    /// `w:body`, which may be the measured wrapper of a break paragraph.
-    raw_sdt: Option<RawSdtWrapper>,
     finished: bool,
 }
 
@@ -207,7 +204,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             cover_break_after: Vec::new(),
             discarded_provisional_choices: 0,
             break_line_successor: false,
-            raw_sdt: None,
             finished: false,
         }
     }
@@ -358,7 +354,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     if let Some(scan) = self.raw_scan() {
                         scan.end();
                     }
-                    self.scan_raw_end();
                     self.observe_choice_end()?;
                     if let Some(capture) = self.capture.as_ref() {
                         let closes_capture = self.depth == capture.root_depth;
@@ -1208,43 +1203,17 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             scan.element(namespace, start, context, empty);
             return;
         }
-        if self.capture.is_some() {
-            return;
-        }
-        let local = start.local_name();
-        let block = is_w_ns(namespace) && matches!(local.as_ref(), b"p" | b"tbl");
-        let depth = self.depth.saturating_add(1);
-        if self.body_content_depth == Some(self.depth) {
-            if !block {
+        if self.capture.is_none() && self.body_content_depth == Some(self.depth) {
+            let local = start.local_name();
+            if !(is_w_ns(namespace) && matches!(local.as_ref(), b"p" | b"tbl")) {
                 self.break_line_successor = false;
             }
-            if is_w_ns(namespace) && local.as_ref() == b"sdt" && !empty {
-                self.raw_sdt = Some(RawSdtWrapper::start(start, depth));
-            }
-        } else if let Some(wrapper) = self.raw_sdt.as_mut() {
-            // A block is judged by `start_raw_scan` (`admits_block`).
-            if !block {
-                wrapper.element(namespace, start, context, depth, empty);
-            }
         }
     }
 
-    /// The end tag at `self.depth`, outside any captured block.
-    fn scan_raw_end(&mut self) {
-        if self.capture.is_some() {
-            return;
-        }
-        if let Some(wrapper) = self.raw_sdt.as_mut() {
-            if wrapper.depth() == self.depth {
-                self.raw_sdt = None;
-            } else {
-                wrapper.end(self.depth);
-            }
-        }
-    }
-
-    /// Start the raw scan of a body paragraph or table whose capture
-    /// `handle_start` / `handle_empty` just opened.
+    /// Start the raw scan of a body paragraph whose capture `handle_start` /
+    /// `handle_empty` just opened. Every captured block takes the successor
+    /// mode, so only the block right after a break paragraph is a successor.
     fn start_raw_scan(
         &mut self,
         namespace: Option<&str>,
@@ -1258,20 +1227,12 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         let Some(capture) = self.capture.as_mut() else {
             return;
         };
-        if !matches!(capture.local_name.as_str(), "p" | "tbl") {
+        if capture.local_name != "p" {
             return;
         }
         let direct = capture.root_depth == body_depth.saturating_add(1);
-        let wrapped = self
-            .raw_sdt
-            .as_mut()
-            .is_some_and(|wrapper| wrapper.admits_block(capture.root_depth));
         capture.scan = Some(BreakLineSourceScan::start(
-            namespace,
-            root,
-            context,
-            direct || wrapped,
-            direct && successor,
+            namespace, root, context, direct, successor,
         ));
     }
 
@@ -1488,11 +1449,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.background = Some(capture.xml);
             return Ok(None);
         }
-        let (break_line_source, successor_follows) = capture.scan.map_or(
-            (BreakLineSource::Unmeasured, false),
-            BreakLineSourceScan::finish,
-        );
-        self.break_line_successor = successor_follows;
+        let break_line_source = capture
+            .scan
+            .map_or(BreakLineSource::Unmeasured, BreakLineSourceScan::finish);
+        self.break_line_successor = break_line_source == BreakLineSource::BreakParagraph;
         if capture.local_name == "tbl" && !captured_table_has_rows(&capture.xml)? {
             self.break_line_successor = false;
             return Ok(None);
@@ -1879,21 +1839,71 @@ mod tests {
     #[test]
     fn break_line_source_is_decided_from_raw_events() {
         use BreakLineSource::{BreakParagraph as B, Successor as S, Unmeasured as U};
-        // Only a break paragraph and the block after it are classified.
+        // Only a break paragraph and the paragraph right after it.
         assert_eq!(sources(&format!("{TEXT}{BREAK}{TEXT}{TEXT}")), [U, B, S, U]);
-        assert_eq!(
-            sources(&format!("{BREAK}{TABLE}{TABLE}{TEXT}")),
-            [B, S, S, S]
-        );
         assert_eq!(sources(&format!("{BREAK}<w:p/>")), [B, S]);
-        // A hidden paragraph passes the successor mode on.
+        // A table successor, and anything after a table, is not admitted.
+        assert_eq!(sources(&format!("{BREAK}{TABLE}{TEXT}")), [B, U, U]);
+        // A hidden paragraph consumes the successor mode.
         let hidden = r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
-        assert_eq!(sources(&format!("{BREAK}{hidden}{TEXT}")), [B, S, S]);
+        assert_eq!(sources(&format!("{BREAK}{hidden}{TEXT}")), [B, S, U]);
         // Measured source: formatting, identifiers, hints and preserved text.
-        let measured_break = r#"<w:p w:rsidR="00AB1234" w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:sz w:val="20"/></w:rPr></w:pPr><w:r w:rsidR="00AB1234"><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#;
+        let measured_break = r#"<w:p w:rsidR="00AB1234" w:rsidRDefault="00AB1234" w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:sz w:val="20"/></w:rPr></w:pPr><w:r w:rsidR="00AB1234"><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#;
         let measured_text =
-            r#"<w:p><w:r><w:t xml:space="preserve"> a </w:t><w:br/><w:t>b</w:t></w:r></w:p>"#;
+            r#"<w:p><w:r><w:t xml:space="preserve"> a </w:t><w:t>b</w:t></w:r></w:p>"#;
         assert_eq!(sources(&format!("{measured_break}{measured_text}")), [B, S]);
+        // A break paragraph that ends a section keeps its verdict; a
+        // successor that ends a section is not admitted.
+        let sect = r#"<w:sectPr w:rsidR="00AB1234"><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>"#;
+        let sect_break =
+            format!(r#"<w:p><w:pPr>{sect}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#);
+        let sect_text = format!(r#"<w:p><w:pPr>{sect}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#);
+        assert_eq!(sources(&format!("{sect_break}{TEXT}")), [B, S]);
+        assert_eq!(sources(&format!("{BREAK}{sect_text}")), [B, U]);
+
+        // Attributes: explicit expanded names per element and parent.
+        for (name, paragraph) in [
+            ("rsid outside the list", r#"<w:p w:rsidUnknown="1"><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
+            ("measure on a paragraph border", r#"<w:p><w:pPr><w:pBdr><w:top w:val="single" w:w="4"/></w:pBdr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
+            ("val on paragraph spacing", r#"<w:p><w:pPr><w:spacing w:val="4"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
+            ("paraId on a run", r#"<w:p><w:r w14:paraId="1A2B3C4D"><w:br w:type="page"/></w:r></w:p>"#.to_string()),
+            ("r:id on a section type", r#"<w:p><w:pPr><w:sectPr><w:type r:id="r1" w:val="nextPage"/></w:sectPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string()),
+        ] {
+            assert_eq!(sources(&format!("{paragraph}{TEXT}")), [U, U], "{name}");
+        }
+
+        // Exactly one authored page break, and no other break.
+        for (name, runs) in [
+            (
+                "two page breaks",
+                r#"<w:r><w:br w:type="page"/></w:r><w:r><w:br w:type="page"/></w:r>"#,
+            ),
+            (
+                "hidden column break",
+                r#"<w:r><w:br w:type="page"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="column"/></w:r>"#,
+            ),
+            ("line break", r#"<w:r><w:br w:type="page"/><w:br/></w:r>"#),
+            ("line break only", "<w:r><w:br/></w:r>"),
+            ("column break only", r#"<w:r><w:br w:type="column"/></w:r>"#),
+        ] {
+            assert_eq!(
+                sources(&format!("<w:p>{runs}</w:p>{TEXT}")),
+                [U, U],
+                "{name}"
+            );
+        }
+        // No break of any kind in a successor.
+        for runs in [
+            "<w:r><w:br/></w:r>",
+            "<w:r><w:t>a</w:t><w:br/><w:t>b</w:t></w:r>",
+            r#"<w:r><w:br w:type="textWrapping"/></w:r>"#,
+        ] {
+            assert_eq!(
+                sources(&format!("{BREAK}<w:p>{runs}</w:p>")),
+                [B, U],
+                "{runs}"
+            );
+        }
 
         // Each kind of provenance in the break paragraph or the successor.
         for (name, kind) in provenance() {
@@ -1905,16 +1915,11 @@ mod tests {
                 [B, U],
                 "successor: {name}"
             );
-            let table = TABLE.replace(
-                r#"<w:p><w:r><w:t>c</w:t></w:r></w:p>"#,
-                &paragraph_with(&kind, "<w:t>c</w:t>"),
-            );
-            assert_eq!(sources(&format!("{BREAK}{table}")), [B, U], "table: {name}");
         }
 
-        // A block that is not a direct child of w:body: AlternateContent,
-        // custom XML, a content control around a successor; a body-level
-        // element between the break and the next block.
+        // A paragraph that is not a direct child of w:body: AlternateContent,
+        // custom XML, a content control (with or without properties); a
+        // body-level element between the break and the next block.
         for (open, close) in [
             (
                 r#"<mc:AlternateContent><mc:Choice Requires="wps">"#,
@@ -1925,20 +1930,17 @@ mod tests {
                 "<w:sdt><w:sdtPr><w:id w:val=\"1\"/></w:sdtPr><w:sdtContent>",
                 "</w:sdtContent></w:sdt>",
             ),
+            ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
         ] {
             // (custom XML around a block is not projected at all.)
-            for inner in [TEXT, TABLE] {
-                let found = sources(&format!("{BREAK}{open}{inner}{close}{TEXT}"));
-                assert_eq!(found[0], B, "{open}");
-                assert!(
-                    found[1..].iter().all(|source| *source == U),
-                    "{open}: {found:?}"
-                );
-            }
-            if !open.starts_with("<w:sdt>") {
-                let found = sources(&format!("{open}{BREAK}{close}{TEXT}"));
-                assert!(found.iter().all(|source| *source == U), "{open}: {found:?}");
-            }
+            let found = sources(&format!("{BREAK}{open}{TEXT}{close}{TEXT}"));
+            assert_eq!(found[0], B, "{open}");
+            assert!(
+                found[1..].iter().all(|source| *source == U),
+                "{open}: {found:?}"
+            );
+            let found = sources(&format!("{open}{BREAK}{close}{TEXT}"));
+            assert!(found.iter().all(|source| *source == U), "{open}: {found:?}");
         }
         assert_eq!(
             sources(&format!(
@@ -1946,46 +1948,6 @@ mod tests {
             )),
             [B, U]
         );
-        // The measured content-control wrapper of a break paragraph (#2505
-        // r10 br-sdt), and nothing more in it.
-        let sdt = |properties: &str, content: &str| {
-            format!("<w:sdt><w:sdtPr>{properties}</w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>")
-        };
-        assert_eq!(
-            sources(&format!("{}{TEXT}", sdt(r#"<w:id w:val="1"/>"#, BREAK))),
-            [B, S]
-        );
-        assert_eq!(
-            sources(&format!(
-                "{}{TEXT}",
-                sdt(r#"<w:id w:val="1"/><w:tag w:val="t"/>"#, BREAK)
-            )),
-            [U, U]
-        );
-        assert_eq!(
-            sources(&format!(
-                "{}{TEXT}",
-                sdt(r#"<w:id w:val="1"/>"#, &format!("{TEXT}{BREAK}"))
-            )),
-            [U, U, U]
-        );
-
-        // Tables outside the measured source.
-        for table in [
-            TABLE.replace("<w:tblPr>", r#"<w:tblPr><w:tblpPr w:tblpY="100"/>"#),
-            TABLE.replace(
-                "<w:p><w:r><w:t>c</w:t></w:r></w:p>",
-                &format!("{TABLE}<w:p/>"),
-            ),
-            TABLE.replace(
-                "<w:tr>",
-                r#"<w:tr><w:tblPrEx><w:jc w:val="center"/></w:tblPrEx>"#,
-            ),
-            TABLE.replace("<w:tblPr>", r#"<w:tblPr><x:extra/>"#),
-            TABLE.replace("<w:tbl>", r#"<w:tbl x:extra="1">"#),
-        ] {
-            assert_eq!(sources(&format!("{BREAK}{table}")), [B, U], "{table}");
-        }
     }
 
     #[test]

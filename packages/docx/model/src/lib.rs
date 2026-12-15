@@ -1530,9 +1530,9 @@ pub struct DocParagraph {
     )]
     pub complex_field_boundaries: Vec<ComplexFieldBoundaryWire>,
     /// Parser-private (word-page-break-line-occupancy): the body paragraph is
-    /// the block after a paragraph holding only a page break (or after a
-    /// hidden one passed over), its raw source holds only measured text,
-    /// line breaks and hints (parser `break_line_source`), and no field
+    /// the block right after a paragraph holding only a page break, its raw
+    /// source holds only measured text runs, with no break and no section
+    /// properties (parser `break_line_source`), and no field
     /// §17.16 is open around it. Set for no other paragraph. Read at the
     /// TypeScript normalization boundary, which moves it to a side table.
     #[serde(
@@ -4478,15 +4478,6 @@ pub struct DocTable {
     /// `parser-model.ts` snapshots this serde-only wire before layout.
     #[serde(rename = "__tableLayout")]
     pub table_layout: TableLayoutAcquisitionWire,
-    /// Parser-private (word-page-break-line-occupancy): this body table is
-    /// the block after a paragraph holding only a page break, and its raw
-    /// source holds only measured content (parser `break_line_source`).
-    #[serde(
-        rename = "__breakLineSuccessor",
-        skip_serializing_if = "std::ops::Not::not",
-        default
-    )]
-    pub break_line_successor: bool,
 }
 
 /// ECMA-376 CT_TblWidth as authored. `None` on either attribute is distinct

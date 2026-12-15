@@ -261,8 +261,8 @@ const joinsNextParagraphs = new WeakSet<object>();
 const measuredTextParagraphs = new WeakSet<object>();
 
 /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the parser's fact that the paragraph
- * follows a break paragraph and its raw source holds only measured text, line
- * breaks and hints, with no field open around it (parser break_line_source,
+ * follows a break paragraph and its raw source holds only measured text runs
+ * (no break, no section properties), with no field open around it (parser break_line_source,
  * decided before any Markup Compatibility processing). The one source of
  * truth: nothing here re-derives it from the projected runs. */
 function isMeasuredTextParagraph(paragraph: DocParagraph): boolean {
@@ -860,9 +860,6 @@ const sectionPlacementInputsByBody = new WeakMap<
 
 interface InternalTable extends DocTable {
   readonly __tableLayout?: TableLayoutAcquisitionWire;
-  /** Parser-private (WORD_PAGE_BREAK_LINE_OCCUPANCY): the table after a
-   * break paragraph, of measured source only. */
-  readonly __breakLineSuccessor?: true;
 }
 
 type InternalTableRow = DocTable['rows'][number] & {
@@ -1398,11 +1395,6 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? { pageOwnedFloatingTable: true }
       : {}),
-    // WORD_PAGE_BREAK_LINE_OCCUPANCY: the parser's raw source scan found
-    // the table after a break paragraph holding only measured source.
-    ...((table as Readonly<InternalTable>).__breakLineSuccessor === true
-      ? { breakLineSuccessor: true as const }
-      : {}),
   });
 }
 
@@ -1606,9 +1598,6 @@ function bodyLayoutSequenceInput(
         kind: 'consume-source' as const,
         source,
         reason: 'hidden-paragraph' as const,
-        // WORD_PAGE_BREAK_LINE_OCCUPANCY: a break line passes over a hidden
-        // paragraph of measured text only.
-        ...(isMeasuredTextParagraph(element) ? { measuredText: true as const } : {}),
         ...(element.pageBreakBefore === true ? { pageBreakBefore: true as const } : {}),
         ...paragraphFrameFact(element),
       });

@@ -253,11 +253,7 @@ function canonicalLayoutBody(
       // whole-document structuredClone while preserving the store's strict
       // non-aliasing contract with the mutable compatibility model.
       const detached = structuredClone(element);
-      const {
-        __tableLayout: _tableLayout,
-        __breakLineSuccessor: _breakLineSuccessor,
-        ...table
-      } = detached as typeof detached & { __tableLayout?: unknown; __breakLineSuccessor?: unknown };
+      const { __tableLayout: _tableLayout, ...table } = detached as typeof detached & { __tableLayout?: unknown };
       return {
       ...table,
       rows: detached.rows.map((row, rowIndex) => {
@@ -377,10 +373,8 @@ function canonicalOwnedLayoutBody(
     if (element.type === 'table') {
       const table = element as typeof element & {
         __tableLayout?: unknown;
-        __breakLineSuccessor?: unknown;
       };
       delete table.__tableLayout;
-      delete table.__breakLineSuccessor;
       table.rows.forEach((row, rowIndex) => {
         const retainedRow = row as typeof row & {
             __tableRowLayout?: unknown;
