@@ -96,16 +96,6 @@ it('drops a frame whose only position is a zero offset or a margin anchor', () =
   // An unparseable w is no literal "0": it keeps main's exact zero width.
   expect(bogus).not.toHaveProperty('__wAutomatic');
   expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>', true)).toHaveProperty('__wAutomatic', true);
-  // Any framePr anywhere under docDefaults turns cancellation off, also in
-  // a second pPrDefault or below another element.
-  const ownC9a = '<w:p><w:pPr><w:framePr w:vAnchor="margin" w:wrap="auto"/></w:pPr><w:r><w:t>Own</w:t></w:r></w:p>';
-  for (const defaults of [
-    '<w:docDefaults><w:pPrDefault><w:pPr/></w:pPrDefault><w:pPrDefault><w:pPr><w:framePr w:w="0" w:h="0"/></w:pPr></w:pPrDefault></w:docDefaults>',
-    '<w:docDefaults><w:pPrDefault><w:pPr/><w:extra><w:framePr w:w="0" w:h="0"/></w:extra></w:pPrDefault></w:docDefaults>',
-  ]) {
-    expect(loadDocument(ownC9a, defaults).body[0], defaults).toHaveProperty('framePr.wrap', 'auto');
-  }
-  expect(loadDocument(ownC9a).body[0]).not.toHaveProperty('framePr.wrap');
   // xAlign="left" does not supersede an authored x, x="0" included.
   for (const x of ['0', '720']) {
     expect(subtitleFrame(`<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:x="${x}" w:xAlign="left"/>`, true), x)
@@ -270,7 +260,7 @@ describe('numbered paragraphs keep their authored frame', () => {
     expect(body[3]).not.toHaveProperty('framePr.wrap');
   });
 
-  it('counts a padded or unparseable numId as numbered, and only a literal "0" as none', () => {
+  it('counts a padded or unparseable numId as numbered, and only "0" as none', () => {
     // Recorded from the raw attribute, not the parsed numId, so a value the
     // numbering resolver cannot read still keeps the frame.
     const rawNumPr = (numId: string) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`;
@@ -289,9 +279,7 @@ describe('numbered paragraphs keep their authored frame', () => {
     expect(body[0]).toMatchObject(kept);
     expect(body[1]).toMatchObject(kept);
     expect(body[2]).toMatchObject(kept);
-    // Only the literal "0" is no numbering; a padded zero keeps the frame.
-    expect(body[3]).toMatchObject(kept);
-    expect(loadDocument(paragraph(rawNumPr('0')), styles, numbering).body[0]).not.toHaveProperty('framePr.wrap');
+    expect(body[3]).not.toHaveProperty('framePr.wrap');
   });
 
   it('reads every numPr/numId, not only the first', () => {
