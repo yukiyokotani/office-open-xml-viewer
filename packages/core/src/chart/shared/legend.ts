@@ -910,9 +910,20 @@ export function legendSwatchWidths(
 /** Height of one top/bottom legend row: the tallest entry's authored line
  *  block (lines one font size apart) plus the row extra. Text without breaks
  *  keeps the single-line `max(fontSize) + extra` row. */
-function legendRowHeight(entries: readonly LegendEntry[], fontSizes: readonly number[]): number {
-  return Math.max(0, ...fontSizes.map((fontSize, index) =>
-    authoredLineCount(entries[index]?.label ?? '') * fontSize)) + LEGEND_ROW_EXTRA_PX;
+// One top/bottom row pitch for both the reserve and paint: the taller of the
+// entry's text block and its key, plus the row gap. Filled keys are a fixed
+// 7 pt (FILLED_LEGEND_KEY_PT), so below about 7 pt text a text-only pitch
+// stacked the next row's key into the previous one; line and marker keys
+// scale with the font and never exceed the text.
+function legendRowHeight(
+  entries: readonly LegendEntry[],
+  fontSizes: readonly number[],
+  ptToPx: number,
+): number {
+  return Math.max(0, ...fontSizes.map((fontSize, index) => Math.max(
+    authoredLineCount(entries[index]?.label ?? '') * fontSize,
+    entries[index] ? legendSwatchHeight(entries[index], fontSize, ptToPx) : 0,
+  ))) + LEGEND_ROW_EXTRA_PX;
 }
 
 
@@ -997,7 +1008,7 @@ export function measuredLegendReserve(
     itemWidths,
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
-    rowHeight: legendRowHeight(entries, fontSizes),
+    rowHeight: legendRowHeight(entries, fontSizes, ptToPx),
     itemGap: LEGEND_ITEM_GAP,
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
@@ -1057,7 +1068,7 @@ export function drawLegend(
     : entryStyles.map(entryStyle => legendFontSizePx(entryStyle, ptToPx));
   if (entryStyles[0]) setLegendFont(ctx, entryStyles[0], ptToPx);
   ctx.textBaseline = 'middle';
-  const rowH = legendRowHeight(entries, fontSizes);
+  const rowH = legendRowHeight(entries, fontSizes, ptToPx);
   const swatches = canReuseMeasure
     ? measured.swatches
     : entries.map((entry, index) =>

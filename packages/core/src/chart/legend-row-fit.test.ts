@@ -172,24 +172,48 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
   });
 
   it('keeps out a row the capped band is genuinely short of', () => {
-    // 1 pt at 2 px/pt: rows are 2 + 4 = 6 px, five rows plus padding need
-    // 34 px, and the 30% cap of 113.3167 px leaves 33.995 px. That band is
-    // 0.005 px short, not one ULP short: four rows, as before this change.
+    // 1 pt at 2 px/pt with line keys (as tall as the text): rows are
+    // 2 + 4 = 6 px, five rows plus padding need 34 px, and the 30% cap of
+    // 113.3167 px leaves 33.995 px. That band is 0.005 px short, not one ULP
+    // short: four rows, as before this change.
     const h = 113.3167;
-    // 60 px labels: a 14 px key + 4 + 60 = 78 px item fits the 132 px band
-    // alone, two do not, so each label is its own row.
+    // 60 px labels: a 3.2 px key + 4 + 60 = 67.2 px item fits the 132 px
+    // band alone, two do not, so each label is its own row.
     const names = Array.from({ length: 5 }, (_, index) => `Legend #${index + 1}0`);
     expect(names.every(name => name.length * 6 === 60)).toBe(true);
     const rec = textRecorder();
     renderChart(
       rec.ctx,
-      barModel({ legendPos: 'b', legendFontSizeHpt: 100 }, names),
+      barModel({ chartType: 'line', legendPos: 'b', legendFontSizeHpt: 100 }, names),
       { x: 0, y: 0, w: 140, h },
       2,
     );
     expect(names.filter(name => rec.texts.includes(name))).toEqual(names.slice(0, 4));
     for (const name of names.slice(0, 4)) expect(rec.textYs.get(name)!).toBeLessThan(h);
     expect(rec.rects.every(rect => rect.y + rect.h <= h + 1e-9)).toBe(true);
+  });
+
+  it('spaces rows by the filled key when the key is taller than the text', () => {
+    // 1.03 pt at 2.5 px/pt: text is 2.575 px but the filled key is a fixed
+    // 7 pt = 17.5 px. A text-only pitch (6.575 px) would stack the second
+    // key 6.575 px under the first, overlapping it and leaving the chart.
+    const h = 200;
+    const names = ['Alpha', 'Bravo'];
+    // 17.5 + 4 + 65 = 86.5 px items: one per row in the 142 px band.
+    const rec = textRecorder({ Alpha: 65, Bravo: 65 });
+    renderChart(
+      rec.ctx,
+      barModel({ legendPos: 'b', legendFontSizeHpt: 103 }, names),
+      { x: 0, y: 0, w: 150, h },
+      2.5,
+    );
+    const keys = rec.rects
+      .filter(rect => Math.abs(rect.h - 17.5) < 1e-9 && Math.abs(rect.w - 17.5) < 1e-9)
+      .sort((a, b) => a.y - b.y);
+    expect(keys).toHaveLength(2);
+    expect(keys[1].y).toBeGreaterThanOrEqual(keys[0].y + keys[0].h);
+    expect(keys[1].y + keys[1].h).toBeLessThanOrEqual(h);
+    for (const name of names) expect(rec.texts).toContain(name);
   });
 
   it('reports the uncapped row count', () => {
