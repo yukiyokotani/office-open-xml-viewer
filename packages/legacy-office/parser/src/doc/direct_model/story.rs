@@ -221,6 +221,12 @@ pub(super) fn project(
                 }
             }
             _ if direct.frame_gap.is_some() => formatting.unsupported_paragraph_properties = true,
+            // The one admitted placement of a frame without sprmPPc: a main
+            // story paragraph outside tables keeps the measured Word
+            // placement (Frame::direct).
+            (None, _) if anchorless && main_story && paragraph.frame_pr.is_some() => {
+                crate::rejection::approximated("Word paragraph frame without sprmPPc", ());
+            }
             _ => {}
         }
         if let Some((reference, marker)) = direct.numbering {

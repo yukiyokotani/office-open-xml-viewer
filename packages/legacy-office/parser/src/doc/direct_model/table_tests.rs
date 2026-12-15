@@ -2714,16 +2714,23 @@ fn nested_cell_offsets_without_other_frame_sprms_are_ordinary_flow() {
         let bytes = nested_frame_source(frame.clone(), frame);
         crate::rejection::take_best_effort();
         assert!(nested_target_frame(&bytes).is_none());
-        assert!(crate::rejection::take_best_effort().contains(&(
+        let notes = crate::rejection::take_best_effort();
+        assert!(notes.contains(&(
             crate::rejection::BestEffort::Skipped,
             "Word nested cell frame offsets without sprmPPc"
         )));
+        assert!(!notes
+            .iter()
+            .any(|(kind, _)| *kind == crate::rejection::BestEffort::Approximated));
     }
     // Any other frame SPRM, even a wrap or an explicit anchor, keeps the
     // framed-table gate.
     for frame in [
         [offset(0x8418, 2880), sprm(0x2423, &[2], false)].concat(),
         [sprm(0x261b, &[0x20], false), offset(0x8418, 2880)].concat(),
+        // Special alignment codes are not measured offsets.
+        sprm(0x8418, &(-8i16).to_le_bytes(), false),
+        sprm(0x8419, &(-4i16).to_le_bytes(), false),
     ] {
         let bytes = nested_frame_source(frame.clone(), frame);
         let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
@@ -2752,8 +2759,13 @@ fn body_offsets_without_sprmppc_use_the_default_anchor() {
     // Word control: sprmPDyaAbs 1440 twips alone puts the frame 1440 twips
     // below the top margin at the column's left edge.
     let bytes = body(offset(0x8419, 1440));
+    crate::rejection::take_best_effort();
     let result =
         super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).unwrap();
+    assert!(crate::rejection::take_best_effort().contains(&(
+        crate::rejection::BestEffort::Approximated,
+        "Word paragraph frame without sprmPPc"
+    )));
     let BodyElement::Paragraph(paragraph) = &result.document.body[0] else {
         panic!("paragraph")
     };
@@ -2766,11 +2778,23 @@ fn body_offsets_without_sprmppc_use_the_default_anchor() {
         (frame.x_align.as_deref(), frame.y),
         (Some("left"), Some(72.0))
     );
-    // sprmPDxaAbs alone has an inline Y, which stays refused.
-    let bytes = body(offset(0x8418, 2880));
-    let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
-        .expect_err("inline frame stays refused");
-    assert!(error.contains("unsupported formatting"), "{error}");
+    // sprmPDxaAbs alone has an inline Y, and an unmeasured wrap (through)
+    // has no measured placement: both stay refused.
+    for frame in [
+        offset(0x8418, 2880),
+        // sprmPFKeepFollow 0 keeps the PAPX grpprl length odd.
+        [
+            offset(0x8419, 1440),
+            sprm(0x2423, &[5], false),
+            sprm(0x2406, &[0], false),
+        ]
+        .concat(),
+    ] {
+        let bytes = body(frame);
+        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
+            .expect_err("unmeasured frame without sprmPPc stays refused");
+        assert!(error.contains("unsupported formatting"), "{error}");
+    }
 }
 
 /// The CP after the last paragraph the fixture's PAPX FKP covers.
