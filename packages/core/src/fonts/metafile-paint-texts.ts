@@ -19,8 +19,8 @@
  *   (`Hg`, the weighted average-width letters). A SYMBOL_CHARSET string
  *   paints differently depending on whether the host face draws its codes
  *   (its repertoire's Unicode otherwise). For shared symbol tables both
- *   outcomes are returned, as for a DEFAULT_CHARSET string, which plays as
- *   symbol codes in a symbol-encoded face and as ANSI text otherwise. Records the player never draws (no font, malformed font,
+ *   outcomes are returned. A DEFAULT_CHARSET string in a face with a
+ *   published symbol encoding is a SYMBOL_CHARSET string. Records the player never draws (no font, malformed font,
  *   zero height, `@` vertical face, ETO_GLYPH_INDEX) paint nothing;
  * - EMF EMR_EXTTEXTOUTW (MS-EMF 2.3.5.8): the UTF-16 string, and for a string
  *   with Windows symbol cmap codes (U+F000–F0FF) every shared conversion
@@ -34,7 +34,7 @@
  */
 import { isSymbolFontFamily } from './symbol-font.js';
 import { isEmf, isWmf } from '../image/wmf.js';
-import { decodeWmfTextBytes, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
+import { decodeWmfTextBytes, defaultCharsetIsSymbol, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
 import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
 
 /** The players' fixed probe and joiner texts: GDI text-metric probes
@@ -120,14 +120,14 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
     }
     // Only the shared symbol tables contribute converted text to demand.
     // Playback-only conversions (MT Extra) use a generic family.
-    // A DEFAULT_CHARSET string plays as symbol codes or as ANSI text
-    // depending on whether the face is symbol-encoded on the host
-    // (wmf-text.ts defaultCharsetIsSymbol): both outcomes are demanded.
-    const symbol = font.charset === SYMBOL_CHARSET;
-    const resolved = font.charset === DEFAULT_CHARSET;
-    if ((symbol || resolved) && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
-    const shared = (symbol || resolved) && isSymbolFontFamily(font.face);
-    for (const covers of shared || resolved ? [false, true] : [symbol]) {
+    // A DEFAULT_CHARSET string in a face with a published symbol encoding
+    // plays as SYMBOL_CHARSET (wmf-text.ts defaultCharsetIsSymbol); in any
+    // other face it does not play.
+    const symbol = font.charset === SYMBOL_CHARSET
+      || (font.charset === DEFAULT_CHARSET && defaultCharsetIsSymbol(font.face));
+    if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
+    const shared = symbol && isSymbolFontFamily(font.face);
+    for (const covers of shared ? [false, true] : [symbol]) {
       const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers);
       if ('problem' in decoded) continue;
       for (const unit of decoded.units) if (!visit(unit.text)) return false;

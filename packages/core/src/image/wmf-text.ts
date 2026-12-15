@@ -35,11 +35,9 @@
 // position, glyph-index strings (ETO_GLYPH_INDEX names glyphs of a font
 // program we do not have), '@' vertical faces (font-mapper behaviour),
 // undefined alignment codes, character sets MS-WMF names no code page for
-// (MAC_CHARSET, unassigned values), bytes undefined in the selected code
-// page, and malformed records. DEFAULT_CHARSET text always draws (see
-// `resolveDefaultCharset`); only its non-ASCII bytes in a face that is not
-// symbol-encoded are reported, since their code page is the playback
-// system's locale.
+// (DEFAULT_CHARSET in a face without a published symbol encoding, see
+// `defaultCharsetIsSymbol`; MAC_CHARSET; unassigned values), bytes undefined
+// in the selected code page, and malformed records.
 
 import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
@@ -96,9 +94,9 @@ const OPAQUE = 0x0002;
 
 // MS-WMF 2.3.3.5 String decoding table: CharSet → code page. Charsets
 // absent from it (MAC_CHARSET, …) decode undefined; DEFAULT_CHARSET is
-// resolved against the face first (`resolveDefaultCharset`).
+// resolved against the face first (`defaultCharsetIsSymbol`).
 const ANSI_CHARSET = 0; // 1252
-const DEFAULT_CHARSET = 1; // resolved per face, see resolveDefaultCharset
+const DEFAULT_CHARSET = 1; // resolved per face, see defaultCharsetIsSymbol
 const SYMBOL_CHARSET = 2; // 42 (CP_SYMBOL: byte b → U+F000 + b)
 const JOHAB_CHARSET = 130; // 1361
 const OEM_CHARSET = 255; // 437
@@ -225,27 +223,37 @@ export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: st
  *  (OpenType cmap platform 3 encoding 0) therefore plays its text as symbol
  *  codes whatever the record's CharSet says, exactly as SYMBOL_CHARSET does.
  *
- *  The face's encoding is read from facts about the font itself, never from
- *  its name: the host face draws every code through its symbol (F000) cmap
- *  range (`faceDrawsCode`, see {@link symbolCodeCoverage}), or the face has
- *  the published symbol encoding SYMBOL_CHARSET playback already converts it
- *  with (metafile-symbol-encoding.ts), which stands for the recording host's
- *  font when this host lacks it or carries a Unicode-encoded build of it.
- *  That lookup adds no face name, no table entry and no per-face branch: it
- *  reuses exactly the knowledge SYMBOL_CHARSET playback already depends on,
- *  so every face it knows is treated alike under CharSet 1 and 2. */
-export function defaultCharsetIsSymbol(
+ *  The evidence that a face is symbol-encoded is the published symbol
+ *  encoding SYMBOL_CHARSET playback already converts it with
+ *  (metafile-symbol-encoding.ts). That lookup adds no face name, no table
+ *  entry and no per-face branch: it reuses exactly the knowledge
+ *  SYMBOL_CHARSET playback already depends on, so every face it knows is
+ *  treated alike under CharSet 1 and 2. Host glyph coverage is not evidence:
+ *  it cannot tell a Unicode face's private-use mapping from a Windows symbol
+ *  cmap. Any other face plays in the playback system's ANSI code page, which
+ *  a metafile does not record, so its text stays undefined as before. */
+export function defaultCharsetIsSymbol(face: string): boolean {
+  return hasMetafileSymbolEncoding(face);
+}
+
+/** Symbol-code coverage functions of one playback, by face and style. */
+export type SymbolCoverageCache = Map<string, (code: number) => boolean>;
+
+/** {@link symbolCodeCoverage} shared by every text record of one playback
+ *  that paints `face` at `styleWeight`: each code is measured once per
+ *  playback, not once per record. The cache lives only as long as the
+ *  playback, so a face that loads later is measured again. */
+export function playbackSymbolCoverage(
+  cache: SymbolCoverageCache,
+  ctx: AnyCtx,
   face: string,
-  codes: Iterable<number>,
-  faceDrawsCode: (code: number) => boolean,
-): boolean {
-  if (hasMetafileSymbolEncoding(face)) return true;
-  let any = false;
-  for (const code of codes) {
-    if (!faceDrawsCode(code)) return false;
-    any = true;
-  }
-  return any;
+  styleWeight: string,
+  families?: ReadonlyMap<string, string>,
+): (code: number) => boolean {
+  const key = `${styleWeight}\u0000${face}`;
+  let coverage = cache.get(key);
+  if (!coverage) cache.set(key, coverage = symbolCodeCoverage(ctx, face, styleWeight, families));
+  return coverage;
 }
 
 /** Decode a byte string under a CharacterSet, or report why it is undefined.
@@ -261,18 +269,10 @@ export function decodeWmfTextBytes(
 ): Decoded {
   const units: TextUnit[] = [];
   if (charset === DEFAULT_CHARSET) {
-    // A symbol-encoded face plays as SYMBOL_CHARSET (defaultCharsetIsSymbol).
-    // Any other face realizes in the playback system's ANSI code page, which
-    // a metafile does not record: the text draws in code page 1252 (the
-    // ANSI_CHARSET decoding below). ASCII is the same in every Windows ANSI
-    // code page, so only non-ASCII bytes are reported, never dropped.
-    if (defaultCharsetIsSymbol(face, bytes, faceDrawsCode)) charset = SYMBOL_CHARSET;
-    else {
-      const decoded = decodeWmfTextBytes(bytes, ANSI_CHARSET, face, faceDrawsCode);
-      return 'units' in decoded && bytes.some((byte) => byte >= 0x80)
-        ? { units: decoded.units, incomplete: 'default character set code page' }
-        : decoded;
-    }
+    // A symbol-encoded face plays as SYMBOL_CHARSET (defaultCharsetIsSymbol);
+    // the code page of any other face is the playback system's locale.
+    if (!defaultCharsetIsSymbol(face)) return { problem: 'undefined character set' };
+    charset = SYMBOL_CHARSET;
   }
   if (charset === SYMBOL_CHARSET) {
     // Symbol fonts are addressed through the F000 private range of their
@@ -547,6 +547,8 @@ export interface WmfTextState {
    *  (core `LoadedFontSources.families`): text paints with the faces the
    *  document's font sources loaded, as the document's own text does. */
   fontFamilies?: ReadonlyMap<string, string>;
+  /** Symbol-code coverage of this playback ({@link playbackSymbolCoverage}). */
+  symbolCoverage: SymbolCoverageCache;
 }
 
 export interface WmfTextOutput {
@@ -596,7 +598,8 @@ export function drawWmfText(
   const symbol = symbolStack(font);
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
-  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face, symbolCodeCoverage(ctx, font.face, `${style}${weight} `, s.fontFamilies));
+  const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face,
+    playbackSymbolCoverage(s.symbolCoverage, ctx, font.face, `${style}${weight} `, s.fontFamilies));
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
   const metrics = faceMetrics(ctx, css(authored));

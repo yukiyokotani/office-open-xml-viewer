@@ -36,7 +36,7 @@
 
 import { decodePackedDib, blitDibToCtx } from './dib.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
-import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type WmfFont } from './wmf-text.js';
+import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type SymbolCoverageCache, type WmfFont } from './wmf-text.js';
 
 // WMF record function codes (the subset we act on; others are skipped by size).
 const META = {
@@ -314,6 +314,8 @@ interface PlayState {
   curPen: Pen | null;
   curBrush: Brush | null;
   curFont: Font | null;
+  /** Symbol-code coverage of this playback (wmf-text.ts playbackSymbolCoverage). */
+  symbolCoverage: SymbolCoverageCache;
   textColor: string;
   bkColor: string;
   textAlign: number;
@@ -783,6 +785,7 @@ export function playWmf(
     curBrush: null,
     curFont: null,
     ...(fontFamilies ? { fontFamilies } : {}),
+    symbolCoverage: new Map(),
     textColor: '#000000',
     // Win32 DC defaults: white background, OPAQUE mode (SetBkColor/SetBkMode).
     bkColor: '#ffffff',

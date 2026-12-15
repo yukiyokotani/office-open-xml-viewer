@@ -72,7 +72,7 @@ import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pi
 // true EMF here.
 
 import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
-import { defaultCharsetIsSymbol, symbolCodeCoverage } from './wmf-text.js';
+import { defaultCharsetIsSymbol, playbackSymbolCoverage, type SymbolCoverageCache } from './wmf-text.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { decodeDib, blitDibToCtx, type DecodedDib } from './dib.js';
 import { colorRefToCss, isEmf } from './wmf.js';
@@ -407,6 +407,8 @@ interface PlayState {
   /** The document's served families and their private registered families
    *  (core `LoadedFontSources.families`); see wmf-text.ts. */
   fontFamilies?: ReadonlyMap<string, string>;
+  /** Symbol-code coverage per face and style for this playback (wmf-text.ts). */
+  symbolCoverage: SymbolCoverageCache;
   textColor: string;
   bkMode: number; // 1 = TRANSPARENT
   textAlign: number;
@@ -1834,6 +1836,28 @@ function toPxVector(s: PlayState, vx: number, vy: number): [number, number] {
   return [(px * s.W) / s.boundsW, (py * s.H) / s.boundsH];
 }
 
+/** Whether an EMR_EXTTEXTOUTW string under DEFAULT_CHARSET converts as
+ *  symbol codes (wmf-text.ts defaultCharsetIsSymbol). UTF-16 text carries no
+ *  8-bit symbol bytes, and glyph coverage cannot tell a Unicode face's
+ *  private-use mapping from a Windows symbol cmap, so the string keeps the
+ *  Unicode playback of every other CharSet (layout and diagnostics alike)
+ *  unless the face has a published symbol encoding, that encoding maps every
+ *  F000..F0FF code of the string, and the host face does not draw them all
+ *  as authored. The caller also requires a record without options, the only
+ *  records the symbol path converts. Cheapest test first: the table, then
+ *  the mapping, then host coverage. */
+function defaultCharsetConverts(face: string, str: string, drawn: (code: number) => boolean): boolean {
+  if (!defaultCharsetIsSymbol(face)) return false;
+  const codes: number[] = [];
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i) - 0xf000;
+    if (code < 0 || code > 0xff) continue;
+    if (metafileSymbolCodeToUnicode(code, face) === undefined) return false;
+    codes.push(code);
+  }
+  return codes.some((code) => !drawn(code));
+}
+
 function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): void {
   const recEnd = c.pos + c.remaining;
   if (c.remaining < 48) throw new RangeError('Truncated EMF text record');
@@ -1919,16 +1943,15 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // What each authored character (code point) draws as: itself, or its
   // conversion below (which may add a variation selector).
   let pieces = Array.from(str);
-  // DEFAULT_CHARSET (1) realizes in the face's own character set: a
-  // symbol-encoded face plays its F000 codes as SYMBOL_CHARSET does
-  // (wmf-text.ts defaultCharsetIsSymbol, shared with the WMF player).
   const symbolStyleWeight = `${font?.italic ? 'italic ' : ''}${font && font.weight >= 700 ? 'bold ' : ''}`;
-  let symbolDrawn: ((code: number) => boolean) | undefined;
   const drawnBySymbolFace = (code: number) =>
-    (symbolDrawn ??= symbolCodeCoverage(s.ctx, font!.face, symbolStyleWeight, s.fontFamilies))(code);
-  const privateCodes = () => Array.from(str.matchAll(/[\uf000-\uf0ff]/g), (match) => match[0].charCodeAt(0) - 0xf000);
+    playbackSymbolCoverage(s.symbolCoverage, s.ctx, font!.face, symbolStyleWeight, s.fontFamilies)(code);
+  const symbolCode = (char: string): number | null => {
+    const code = char.charCodeAt(0) - 0xf000;
+    return code >= 0 && code <= 0xff ? code : null;
+  };
   if (font && /[\uf000-\uf0ff]/.test(str)
-    && (font.charset === 2 || (font.charset === 1 && defaultCharsetIsSymbol(font.face, privateCodes(), drawnBySymbolFace)))) {
+    && (font.charset === 2 || (font.charset === 1 && options === 0 && defaultCharsetConverts(font.face, str, drawnBySymbolFace)))) {
     // MS-EMF 2.3.5.8 carries UTF-16. Windows symbol-font cmap entries occupy
     // F000..F0FF (OpenType cmap, Windows encoding 0): only those private
     // entries are symbol codes, never ordinary Unicode text under an ANSI
@@ -1949,10 +1972,6 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       // the fit below honours the record's extent.
       symbolAdvances = nChars > 1 && offDx !== 0;
       const drawn = drawnBySymbolFace;
-      const symbolCode = (char: string): number | null => {
-        const code = char.charCodeAt(0) - 0xf000;
-        return code >= 0 && code <= 0xff ? code : null;
-      };
       let allDrawn = true;
       for (let i = 0; i < str.length && allDrawn; i++) {
         const code = symbolCode(str[i]!);
@@ -2316,6 +2335,7 @@ export function playEmf(
     curBrush: null,
     curFont: null,
     ...(options.fontFamilies ? { fontFamilies: options.fontFamilies } : {}),
+    symbolCoverage: new Map(),
     textColor: '#000000',
     bkMode: 1,
     textAlign: 0,

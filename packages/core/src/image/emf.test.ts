@@ -952,6 +952,24 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     }
   });
 
+  it('keeps the Unicode playback of DEFAULT_CHARSET text a face draws as authored (layout and diagnostics)', () => {
+    // A Unicode-cmap face covering U+F041 U+F042 with Dx and ETO_NO_RECT: glyph
+    // coverage cannot tell it from a symbol cmap, so CharSet 1 plays exactly
+    // as CharSet 0 does, and the published Symbol face it draws stays as authored.
+    for (const face of ['Custom', 'Symbol']) {
+      const host = (font: string) => font.includes(`"${face}"`);
+      const play = (charset: number) => {
+        const m = makeRecordingCtx(host);
+        const report = vi.fn();
+        playEmf(symbolTextFile(face, charset, '\uf041\uf042', 0x100, [10, 10]), m.ctx, 100, 100, { onUnsupported: report });
+        return { calls: m.calls, reports: report.mock.calls };
+      };
+      const ansi = play(0);
+      expect(ansi.reports).toEqual([]);
+      expect(play(1)).toEqual(ansi);
+    }
+  });
+
   it('decodes every symbol-font table family by its table, leaving other families and ANSI alone', () => {
     const text = '\uf04a\uf0e8';
     const m = makeRecordingCtx();
