@@ -818,6 +818,22 @@ pub(super) fn parse_classic_impl(
                     .as_deref(),
                 None | Some("autoZero") | Some("min")
             );
+        // One category axis only, standing in the plot area with both value
+        // axes (an extra category axis is outside the shape and could carry
+        // its own crossing).
+        let plot_area = root
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "plotArea")?;
+        let [category_axis] = real_cat_ax_nodes.as_slice() else {
+            return None;
+        };
+        if category_axis.tag_name().name() != "catAx"
+            || [*category_axis, primary, secondary]
+                .iter()
+                .any(|axis| axis.parent() != Some(plot_area))
+        {
+            return None;
+        }
         if !primary_at_left
             || !crosses_forward_category_axis(&primary)
             || !crosses_forward_category_axis(&secondary)
@@ -842,9 +858,6 @@ pub(super) fn parse_classic_impl(
         // or empty, may bind these axes in a way this rule does not model
         // (a scatter/bubble group takes the axes by its own axId order), so
         // it declines the rule and leaves main's resolution in place.
-        let plot_area = root
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "plotArea")?;
         let groups: Vec<_> = root
             .descendants()
             .filter(|node| node.is_element() && is_classic_group_name(node.tag_name().name()))
@@ -912,7 +925,44 @@ pub(super) fn parse_classic_impl(
         };
         let (bar_category, bar_value) = group_pair(bar_group)?;
         let (line_category, line_value) = group_pair(line_group)?;
-        (bar_category == line_category && bar_value == primary_id && line_value == secondary_id)
+        if bar_category != line_category || bar_value != primary_id || line_value != secondary_id {
+            return None;
+        }
+        // The bar-combo painter lays every group over one category count, the
+        // first series' categories. Series of different lengths would leave
+        // points beyond that count unpainted, so the rule needs every series
+        // (and every category list) to carry the same number of points; a
+        // hierarchical category list declines too.
+        let mut point_count = None;
+        let mut agrees = |count: usize| *point_count.get_or_insert(count) == count;
+        let mut series_with_categories = 0;
+        let series: Vec<_> = [bar_group, line_group]
+            .into_iter()
+            .flat_map(|group| {
+                group
+                    .children()
+                    .filter(|node| node.is_element() && node.tag_name().name() == "ser")
+            })
+            .collect();
+        for ser in &series {
+            let values = collect_number_source(*ser, "val", references)?;
+            if values.is_empty() || !agrees(values.len()) {
+                return None;
+            }
+            if child(*ser, "cat").is_some() {
+                if source_is_multi_level(*ser, "cat") {
+                    return None;
+                }
+                let labels = collect_string_source_with_provenance(*ser, "cat", references)?;
+                if !agrees(labels.labels.len()) {
+                    return None;
+                }
+                series_with_categories += 1;
+            }
+        }
+        // Either every series names its categories or none does, so the
+        // shared list cannot come from a series of another length.
+        (series_with_categories == 0 || series_with_categories == series.len())
             .then_some((primary, secondary))
     })();
     // Primary value axis. Normally the first value axis that isn't on the right.

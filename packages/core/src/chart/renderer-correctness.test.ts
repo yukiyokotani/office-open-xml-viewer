@@ -25910,3 +25910,93 @@ describe('per-rendered-size preparation failures and sizes', () => {
     }
   });
 });
+
+describe('bar + line combo on a shared category axis with a secondary value axis (#2616)', () => {
+  const comboModel = (over: {
+    lineValues?: number[];
+    secondaryMax?: number;
+    line?: Partial<ChartSeries>;
+    lineHidden?: boolean;
+  } = {}): ChartModel => {
+    const lineValues = over.lineValues ?? [1, 2, 4, 8, 16, 32, 64];
+    return baseModel({
+      chartType: 'clusteredBar',
+      categories: lineValues.map((_, index) => `A${index}`),
+      valMin: 0,
+      valMax: 10_000,
+      plotVisibleOnly: true,
+      categorySourceHidden: lineValues.map(() => false),
+      secondaryValAxis: {
+        min: 0, max: over.secondaryMax ?? 64, title: null, hidden: false, lineHidden: false,
+        majorTickMark: 'out',
+        displayUnits: { divisor: 1000, builtInUnit: 'thousands', label: {} },
+      },
+      series: [
+        series({ values: lineValues.map(value => 10_000 / value), color: '000000', seriesType: 'bar' }),
+        series({
+          values: lineValues,
+          color: '00AACC',
+          seriesType: 'line',
+          useSecondaryAxis: true,
+          sourceHidden: over.lineHidden ? lineValues.map(() => true) : undefined,
+          ...over.line,
+        }),
+      ],
+      plotGroups: [
+        plotGroup('bar', 0, 1, { barDirection: 'col', grouping: 'clustered' }),
+        plotGroup('line', 1, 1, { valueAxis: 'secondary', grouping: 'standard' }),
+      ],
+    });
+  };
+  const lineStrokes = (rec: Recorded) =>
+    rec.strokedPaths.filter(path => path.strokeStyle.toUpperCase() === '#00AACC');
+
+  it('paints every line point and marker inside the plot when the data fit the axis', () => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, comboModel(), RECT, 1);
+    expect(lineStrokes(rec).flatMap(path => path.points)).toHaveLength(7);
+    const markers = rec.arcs.filter(arc => arc.r === 3);
+    expect(markers).toHaveLength(7);
+  });
+
+  it('clips the line to the plot and drops markers beyond an authored maximum', () => {
+    const fits = recordingCtx();
+    renderChart(fits.ctx, comboModel(), RECT, 1);
+    const rec = recordingCtx();
+    renderChart(rec.ctx, comboModel({ secondaryMax: 4 }), RECT, 1);
+    // The 64 point sits on the axis maximum, the plot top.
+    const top = Math.min(...fits.arcs.filter(arc => arc.r === 3).map(arc => arc.y));
+    // A plot-sized clip is in force around the line.
+    const plot = rec.clips.find(clip => Math.abs(clip.y - top) < 1 && clip.h > 100);
+    expect(plot).toBeDefined();
+    expect(fits.clips.some(clip => Math.abs(clip.y - top) < 1 && clip.h > 100)).toBe(false);
+    const markers = rec.arcs.filter(arc => arc.r === 3);
+    // 1, 2 and 4 are within the 0..4 axis; 8 to 64 are beyond it.
+    expect(markers).toHaveLength(3);
+    for (const marker of markers) {
+      expect(marker.y).toBeGreaterThanOrEqual(plot!.y - 0.5);
+      expect(marker.y).toBeLessThanOrEqual(plot!.y + plot!.h + 0.5);
+    }
+  });
+
+  it('paints secondary line error bars on the shared category axis', () => {
+    const errBars = [{
+      dir: 'y' as const, barType: 'both' as const, plus: Array(7).fill(1), minus: Array(7).fill(1),
+      noEndCap: true, color: 'FF0000',
+    }];
+    const rec = recordingCtx();
+    renderChart(rec.ctx, comboModel({ line: { errBars } }), RECT, 1);
+    expect(rec.strokedPaths.filter(path => path.strokeStyle.toUpperCase() === '#FF0000').length)
+      .toBeGreaterThanOrEqual(7);
+  });
+
+  it('paints the secondary display-unit label only while the secondary group is painted', () => {
+    const shown = recordingCtx();
+    renderChart(shown.ctx, comboModel(), RECT, 1);
+    expect(shown.texts.some(text => text.text === 'Thousands')).toBe(true);
+    const hidden = recordingCtx();
+    renderChart(hidden.ctx, comboModel({ lineHidden: true }), RECT, 1);
+    expect(lineStrokes(hidden)).toHaveLength(0);
+    expect(hidden.texts.some(text => text.text === 'Thousands')).toBe(false);
+  });
+});

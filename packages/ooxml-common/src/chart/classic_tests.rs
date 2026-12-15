@@ -3387,6 +3387,95 @@ mod tests {
             ),
             2,
         );
+        // Review round 5: the painter lays the groups over the first series'
+        // count, so series of different lengths decline (a one-point first
+        // bar series would drop six line points).
+        let points = |values: &[&str], with_categories: bool| {
+            let cat = if with_categories {
+                let labels: String = values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| format!(r#"<c:pt idx="{index}"><c:v>C{index}</c:v></c:pt>"#))
+                    .collect();
+                format!(
+                    r#"<c:cat><c:strLit><c:ptCount val="{}"/>{labels}</c:strLit></c:cat>"#,
+                    values.len()
+                )
+            } else {
+                String::new()
+            };
+            let pts: String = values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| format!(r#"<c:pt idx="{index}"><c:v>{value}</c:v></c:pt>"#))
+                .collect();
+            format!(
+                r#"<c:ser><c:idx val="0"/>{cat}<c:val><c:numLit><c:ptCount val="{}"/>{pts}</c:numLit></c:val></c:ser>"#,
+                values.len()
+            )
+        };
+        let seven = ["1", "2", "4", "8", "16", "32", "64"];
+        declined(
+            format!(
+                "{}{}{AXES}",
+                bar("col", &points(&["50"], true)),
+                line(&points(&seven, true)),
+            ),
+            2,
+        );
+        declined(
+            format!(
+                "{}{}{AXES}",
+                bar("col", &points(&["50"], false)),
+                line(&points(&seven, false)),
+            ),
+            2,
+        );
+        // Equal value counts but a shorter category list.
+        declined(
+            format!(
+                "{}{}{AXES}",
+                bar("col", &points(&["50", "40"], false).replace(
+                    "<c:val>",
+                    r#"<c:cat><c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val>"#,
+                )),
+                line(&points(&["1", "2"], false)),
+            ),
+            2,
+        );
+        // Categories on one series only.
+        declined(
+            format!(
+                "{}{}{AXES}",
+                bar("col", &points(&["50", "40"], true)),
+                line(&points(&["1", "2"], false)),
+            ),
+            2,
+        );
+        // Equal counts everywhere resolve.
+        assert_eq!(
+            parse_body(&format!(
+                "{}{}{AXES}",
+                bar("col", &points(&seven, true)),
+                line(&points(&seven, true)),
+            )),
+            (
+                Some(1000.0),
+                true,
+                vec!["primary".to_string(), "secondary".to_string()]
+            ),
+        );
+        // An extra category axis crossing the primary value axis declines,
+        // although no group names it.
+        declined(
+            format!(
+                "{}{}{AXES}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                r#"<c:catAx><c:axId val="20"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>"#,
+            ),
+            2,
+        );
         // The admitted shape in either XML order of the two groups.
         assert_eq!(
             parse_body(&format!(
