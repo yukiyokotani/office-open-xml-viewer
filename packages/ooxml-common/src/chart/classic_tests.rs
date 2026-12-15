@@ -3883,11 +3883,17 @@ mod tests {
         let resolved = vec!["primary".to_string(), "secondary".to_string()];
         let unresolved = vec!["unresolved".to_string(); 2];
         let on = r#"<c:plotVisOnly val="1"/>"#;
-        // Nothing hidden, or hidden cells shown (plotVisOnly off): resolved.
+        // Nothing hidden: resolved. A hidden cell declines even with hidden
+        // cells shown (plotVisOnly off, round 9): the line pass skips hidden
+        // points whatever plotVisOnly says.
         assert_eq!(parse(on, "None", false).2, resolved);
         assert_eq!(
             parse(r#"<c:plotVisOnly val="0"/>"#, "Line", false).2,
-            resolved
+            unresolved
+        );
+        assert_eq!(
+            parse(r#"<c:plotVisOnly val="0"/>"#, "Bars", false).2,
+            unresolved
         );
         // A hidden line or column cell under plotVisOnly: declined.
         assert_eq!(
@@ -3904,6 +3910,139 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Bars"));
         assert_eq!(groups, resolved);
         assert_eq!(parse(on, "None", true).2, unresolved);
+    }
+
+    #[test]
+    fn crossing_at_max_declines_lines_painted_outside_their_bounds() {
+        // Review round 9 of #2616. The rule admits only lines the bar-combo
+        // pass paints inside the authored secondary bounds, and reads the
+        // title and category shape as the parse does.
+        let pt =
+            |idx: usize, value: &str| format!(r#"<c:pt idx="{idx}"><c:v>{value}</c:v></c:pt>"#);
+        let ser = |idx: usize, cat: &str, points: &str, extra: &str| {
+            format!(
+                r#"<c:ser><c:idx val="{idx}"/>{cat}<c:val><c:numRef><c:f>S{idx}</c:f><c:numCache><c:ptCount val="2"/>{points}</c:numCache></c:numRef></c:val>{extra}</c:ser>"#
+            )
+        };
+        let flat_cat = r#"<c:cat><c:strRef><c:f>C</c:f><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>a</c:v></c:pt><c:pt idx="1"><c:v>b</c:v></c:pt></c:strCache></c:strRef></c:cat>"#;
+        let multi_cat = r#"<c:cat><c:multiLvlStrRef><c:f>M</c:f><c:multiLvlStrCache><c:ptCount val="2"/><c:lvl><c:pt idx="0"><c:v>a</c:v></c:pt><c:pt idx="1"><c:v>b</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>X</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"#;
+        let title = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Line</a:t></a:r></a:p></c:rich></c:tx></c:title>"#;
+        struct Case<'a> {
+            line_cat: &'a str,
+            line_points: String,
+            line_extra: &'a str,
+            secondary_scaling: &'a str,
+            primary_title: &'a str,
+            blanks: &'a str,
+        }
+        let base = || Case {
+            line_cat: flat_cat,
+            line_points: format!("{}{}", pt(0, "100"), pt(1, "100.5")),
+            line_extra: "",
+            secondary_scaling: r#"<c:scaling><c:min val="99"/><c:max val="101"/></c:scaling>"#,
+            primary_title: r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Bars</a:t></a:r></a:p></c:rich></c:tx></c:title>"#,
+            blanks: "",
+        };
+        let parse = |case: Case| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:axId val="10"/><c:axId val="100"/></c:barChart><c:lineChart><c:grouping val="standard"/>{}<c:axId val="10"/><c:axId val="200"/></c:lineChart><c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx><c:valAx><c:axId val="100"/><c:axPos val="l"/>{}<c:crossAx val="10"/></c:valAx><c:valAx><c:axId val="200"/>{}<c:axPos val="l"/>{title}<c:crossAx val="10"/><c:crosses val="max"/></c:valAx></c:plotArea>{}</c:chart></c:chartSpace>"#,
+                ser(0, flat_cat, &format!("{}{}", pt(0, "50"), pt(1, "40")), ""),
+                ser(1, case.line_cat, &case.line_points, case.line_extra),
+                case.primary_title,
+                case.secondary_scaling,
+                case.blanks,
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            (
+                model.secondary_val_axis.is_some(),
+                model
+                    .plot_groups
+                    .expect("plot groups")
+                    .iter()
+                    .map(|group| group.value_axis.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let resolved = (true, vec!["primary".to_string(), "secondary".to_string()]);
+        let unresolved = (false, vec!["unresolved".to_string(); 2]);
+        assert_eq!(parse(base()), resolved);
+        // A blank line point declines in every dispBlanksAs mode (zero, gap
+        // and span may each paint it outside 99..101).
+        for blanks in [
+            "",
+            r#"<c:dispBlanksAs val="zero"/>"#,
+            r#"<c:dispBlanksAs val="gap"/>"#,
+            r#"<c:dispBlanksAs val="span"/>"#,
+        ] {
+            assert_eq!(
+                parse(Case {
+                    line_points: pt(0, "100"),
+                    blanks,
+                    ..base()
+                }),
+                unresolved,
+                "{blanks}"
+            );
+        }
+        // A smoothed line declines under an authored min or max (the spline
+        // overshoots), and resolves with an automatic scale.
+        let smooth = r#"<c:smooth val="1"/>"#;
+        for scaling in [
+            r#"<c:scaling><c:min val="99"/><c:max val="101"/></c:scaling>"#,
+            r#"<c:scaling><c:min val="99"/></c:scaling>"#,
+            r#"<c:scaling><c:max val="101"/></c:scaling>"#,
+        ] {
+            assert_eq!(
+                parse(Case {
+                    line_extra: smooth,
+                    secondary_scaling: scaling,
+                    ..base()
+                }),
+                unresolved,
+                "{scaling}"
+            );
+        }
+        assert_eq!(
+            parse(Case {
+                line_extra: smooth,
+                secondary_scaling: "",
+                ..base()
+            }),
+            resolved
+        );
+        // A hierarchy on a later series' categories declines, as on the first.
+        assert_eq!(
+            parse(Case {
+                line_cat: multi_cat,
+                ..base()
+            }),
+            unresolved
+        );
+        // An empty title on the left axis extracts no text, so the parse
+        // would take the max-crossing axis' title as the primary: declined.
+        // A left axis with text keeps the rule.
+        assert_eq!(
+            parse(Case {
+                primary_title: "<c:title/>",
+                ..base()
+            }),
+            unresolved
+        );
+        assert_eq!(
+            parse(Case {
+                primary_title: title,
+                ..base()
+            }),
+            resolved
+        );
     }
 
     #[test]

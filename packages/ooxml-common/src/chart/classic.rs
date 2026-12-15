@@ -937,15 +937,18 @@ pub(super) fn parse_classic_impl(
         // - crossBetween "between" on both value axes (midCat would put the
         //   points on the tick marks while the labels stay between them);
         // - a linear secondary axis whose authored min/max hold every line
-        //   value (the line pass does not clip to the plot), read after the
-        //   parse;
+        //   point as painted (the line pass does not clip to the plot): no
+        //   blank point and no smoothed line under an authored bound, read
+        //   after the parse;
         // - no error bars on the line and no data labels it would need (that
         //   route paints neither for a line on the shared category axis); a
         //   plot-area-wide showVal/showPercent on the column group reaches
         //   the line too;
-        // - no hidden source cell under plotVisOnly (hiding the line would
-        //   leave its axis' display-unit label without the axis, and hiding
-        //   the columns would leave the line alone), read after the parse;
+        // - no hidden source cell, whatever plotVisOnly says (the painters
+        //   skip hidden points either way, and hiding the line would leave
+        //   its axis' display-unit label without the axis), read after the
+        //   parse;
+        // - no category hierarchy on any series;
         // - every series (and every category list) with the same point
         //   count: the painter lays every group over the first series'
         //   categories, so a shorter first series would drop line points;
@@ -1006,8 +1009,25 @@ pub(super) fn parse_classic_impl(
         if val_ax_nodes[0] != primary || groups[0] != *bar_group {
             return None;
         }
-        let titled = |axis: roxmltree::Node| child(axis, "title").is_some();
+        // Read as the title loop reads it: an empty `<c:title/>` yields no
+        // text, so the parse would take a titled max-crossing axis' text.
+        let titled = |axis: roxmltree::Node| {
+            extract_axis_title_with_props_resolved(axis, color_resolver)
+                .0
+                .is_some()
+        };
         if !titled(primary) && titled(secondary) {
+            return None;
+        }
+        // A hierarchy on any series' categories (the chart-level levels are
+        // the first series' only; a later series may author its own).
+        if [*bar_group, *line_group].iter().any(|group| {
+            group.children().any(|ser| {
+                ser.is_element()
+                    && ser.tag_name().name() == "ser"
+                    && source_is_multi_level(ser, "cat")
+            })
+        }) {
             return None;
         }
         if [primary, secondary].iter().any(|axis| {
@@ -2976,11 +2996,11 @@ pub(super) fn parse_classic_impl(
     let mut plot_groups = plot_groups;
     let mut series = series;
     let crossing_candidate = crossing_candidate.filter(|(_, secondary)| {
-        // Hidden source cells under plotVisOnly.
+        // Any hidden source cell, whatever plotVisOnly says: the line pass
+        // skips every point marked hidden even when the chart shows hidden
+        // data, so it could drop the whole line.
         let hidden = |cells: &Option<Vec<bool>>| cells.as_ref().is_some_and(|c| c.contains(&true));
-        if plot_visible_only == Some(true)
-            && (hidden(&category_source_hidden)
-                || series.iter().any(|item| hidden(&item.source_hidden)))
+        if hidden(&category_source_hidden) || series.iter().any(|item| hidden(&item.source_hidden))
         {
             return false;
         }
@@ -2993,6 +3013,7 @@ pub(super) fn parse_classic_impl(
             || (!categories.is_empty() && categories.len() != count)
             || series.iter().any(|item| {
                 item.values.len() != count
+                    || item.category_outer_levels.is_some()
                     || item
                         .categories
                         .as_ref()
@@ -3001,15 +3022,24 @@ pub(super) fn parse_classic_impl(
         {
             return false;
         }
-        // Line values inside the authored secondary bounds.
+        // Line points inside the authored secondary bounds as painted:
+        // - every point present (dispBlanksAs zero, gap or span may each turn
+        //   a blank into a drawn value outside the bounds);
+        // - every value within min/max;
+        // - no smoothed line under an authored bound (the spline overshoots
+        //   its points); with no authored bound the auto scale fits it, as on
+        //   the existing combo route.
         let (min, max) = extract_axis_min_max(*secondary);
         let line_start = plot_groups.get(1).map_or(0, |group| group.series_start);
-        !series
-            .get(line_start..)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(|item| item.values.iter().flatten())
-            .any(|value| min.is_some_and(|min| *value < min) || max.is_some_and(|max| *value > max))
+        let line_series = series.get(line_start..).unwrap_or_default();
+        !line_series.iter().any(|item| {
+            (item.smooth == Some(true) && (min.is_some() || max.is_some()))
+                || item.values.iter().any(|value| {
+                    value.is_none_or(|value| {
+                        min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max)
+                    })
+                })
+        })
     });
     if let (Some((_, secondary)), [bar_group, line_group]) =
         (crossing_candidate, plot_groups.as_mut_slice())
