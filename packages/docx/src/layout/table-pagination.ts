@@ -28,6 +28,7 @@ import {
   layoutTable,
   leadingHeaderCount,
   measureTableCellBlockFlowHeightPt,
+  tableCellFlowDiscardsContainment,
   mergeEndRow,
   projectedMergeRole,
   tablePrefixTracks,
@@ -2726,8 +2727,7 @@ function partialRow(
   // band, clipped with the row in docx-085): that row is clipped as before.
   const unitRule = recoversBlockedUnits && cellUnitRow
     && selectedCells.every((cell) => (
-      measureTableCellBlockFlowHeightPt(cell.input.blocks, freshAvailableContentHeightPt)
-        >= measureTableCellBlockFlowHeightPt(cell.input.blocks) - EPSILON_PT
+      !tableCellFlowDiscardsContainment(cell.input.blocks, freshAvailableContentHeightPt)
     ));
   // In mode 15 the unit is painted unclipped past the band, which it charges
   // alone, and the row continues on the next page.

@@ -16,6 +16,9 @@ import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const dml = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const pic = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 
 beforeAll(() => {
   initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
@@ -51,8 +54,11 @@ type Options = Readonly<{
   mode?: 11 | 12 | 14 | 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number;
   /** Top and bottom page margins in twips, in place of the 100pt or 4pt band. */
   margins?: readonly [number, number];
+  /** Add the 1x1 PNG `word/media/a.png` as relationship `img`. */
+  image?: boolean;
 }>;
-function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1, margins }: Options = {}) {
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
+function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1, margins, image = false }: Options = {}) {
   const [top, bottom] = margins ?? (narrow ? [1520, 1200] : [400, 400]);
   // The two-column page is twice as wide, so each column is as wide as the
   // one-column page's.
@@ -64,8 +70,10 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote = 
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${mode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
+      ${image ? `<Relationship Id="img" Type="${rel}/image" Target="media/a.png"/>` : ''}
     </Relationships>`],
-    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
+    ...(image ? [['word/media/a.png', PNG] as [string, Uint8Array]] : []),
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}" xmlns:wp="${wp}" xmlns:a="${dml}" xmlns:pic="${pic}"><w:body>${body}<w:sectPr>
       <w:pgSz w:w="${columns > 1 ? 7200 : 4000}" w:h="2800"/>
       <w:pgMar w:top="${top}" w:right="400" w:bottom="${bottom}" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
       ${columns > 1 ? `<w:cols w:num="${columns}" w:space="0"/>` : ''}
@@ -119,6 +127,24 @@ describe('mode 15: a unit no band holds is retained alone, unclipped', () => {
     const pages = layout(`${table(nestedRow(row(para('N1')) + row(para('N2')) + row(para('N3'))) + row(para('R2')))}${para('AFTER')}`, { mode: 15, narrow: true });
     expect(textsOf(pages)).toEqual(['N1', 'N2', 'N3', '', 'R2', 'AFTER']);
     expect(tablesOf(pages).every((placed) => placed.clipBounds === undefined)).toBe(true);
+  });
+
+  it('keeps the band-end clip where the recovery leaves a layoutInCell drawing out', () => {
+    // A 150pt exact line and a 110pt square-wrapped layoutInCell picture:
+    // both flows measure 150pt, but the picture's interval is left out, so
+    // the row is clipped at the band end as before (y120, not over y130).
+    const emu = 110 * 12700;
+    const picture = `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+      + `<wp:extent cx="254000" cy="${emu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="p"/>`
+      + `<a:graphic><a:graphicData uri="${pic}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="a.png"/><pic:cNvPicPr/></pic:nvPicPr>`
+      + '<pic:blipFill><a:blip r:embed="img"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+      + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="${emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+    const tall = `<w:p><w:pPr><w:spacing w:line="3000" w:lineRule="exact"/></w:pPr>${picture}<w:r><w:t>T</w:t></w:r></w:p>`;
+    const pages = layout(`${table(row(tall) + row(para('R2')))}${para('AFTER')}`, { mode: 15, image: true });
+    const first = tablesOf(pages)[0]!;
+    expect(first.clipBounds).toBeDefined();
+    expect(first.clipBounds!.yPt + first.clipBounds!.heightPt).toBeCloseTo(120, 3);
   });
 
   it('paints a line taller than a 100pt band to its end, the next row on page 2', () => {
