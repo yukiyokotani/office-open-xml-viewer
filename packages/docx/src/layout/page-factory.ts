@@ -65,6 +65,9 @@ export interface LayoutPageAccumulatorInput {
 
 export interface LayoutPageAccumulator extends LayoutPageAccumulatorInput {
   readonly sectionRegions: readonly PageSectionRegionInput[];
+  /** Some region of `sectionRegions` belongs to a section of more than one
+   * column; kept as regions are added, so a read is O(1). */
+  readonly holdsMultiColumnSection: boolean;
   readonly paint: readonly PageLayerNode[];
   readonly readingOrder: readonly PaintNode[];
 }
@@ -540,6 +543,7 @@ export function createLayoutPageAccumulator(
   return Object.freeze({
     ...input,
     sectionRegions: Object.freeze([]),
+    holdsMultiColumnSection: false,
     paint: Object.freeze([]),
     readingOrder: Object.freeze([]),
   });
@@ -552,6 +556,7 @@ export function accumulatePageSectionRegion(
   return Object.freeze({
     ...accumulator,
     sectionRegions: Object.freeze([...accumulator.sectionRegions, sectionRegion]),
+    holdsMultiColumnSection: accumulator.holdsMultiColumnSection || sectionRegion.section.columns.length > 1,
   });
 }
 
