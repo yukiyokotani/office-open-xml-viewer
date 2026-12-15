@@ -3898,14 +3898,24 @@ function* paginateBodyPassSteps(
         if (!line || keptHostFloatEndsPage || entryIndex === breakLineDeclinedEntryIndex
           || state.flow.pageIndex === severalPageOverflowEndPage
           || !session.measureLeadingColumnBreakLine
-          || activeRegion(state).writingMode !== 'horizontal-tb') return false;
+          || activeRegion(state).writingMode !== 'horizontal-tb'
+          // Multi-column regions keep the earlier path. #2505 r12 shows the
+          // line moving from a full column to the next, but what occupies a
+          // column the flow entered at a column break (whose paragraph mark
+          // opens it) is unmeasured, and a page-level check would misread an
+          // empty column; so none is applied there.
+          || activeRegion(state).section.columns.length > 1) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
         // there (#2505 r12).
         if (startsPage) {
           const pageStart = applyAuthoredBreak(state.flow, 'pageBreakBefore');
           if (pageStart.events.length > 0) yield* commitTransition(pageStart, entryIndex);
         }
-        if (!state.flow.pageHasContent) return true;
+        // Occupancy is that of the active region: one that a continuous
+        // section opened below earlier content holds the line at its start,
+        // as an empty page does (unmeasured; the earlier path).
+        if (!state.flow.pageHasContent
+          || atMostWithinLayoutPrecision(state.flow.cursorBlockPt, state.flow.regionStartBlockPt)) return true;
         const location = acquisitionLocation(state);
         const extent = session.measureLeadingColumnBreakLine(line, source, location);
         if (!atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt)) {
@@ -3961,8 +3971,11 @@ function* paginateBodyPassSteps(
       let incomingIndex = entryIndex + (splitMark ? 2 : 1);
       while (input.sequence[incomingIndex]?.kind === 'consume-source') incomingIndex += 1;
       const incoming = input.sequence[incomingIndex];
+      // A successor with pageBreakBefore starts its own page (unmeasured).
       const lineApplies = entry.break === 'page'
-        && (incoming?.kind === 'body-block' || incoming?.kind === 'adjacent-table-group')
+        && ((incoming?.kind === 'body-block'
+          && !(incoming.block.kind === 'paragraph' && incoming.block.pageBreakBefore))
+          || incoming?.kind === 'adjacent-table-group')
         && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source));
       // Compatibility mode 15 ignores the split mark where the line applies
       // (#2505 r9); elsewhere the mark is laid out as before. The decision is
@@ -3996,19 +4009,22 @@ function* paginateBodyPassSteps(
       const breakTransition = keptHostFloatEndsPage
         ? advanceToPage(state.flow, state.flow.section, 'explicit-break')
         : applyAuthoredBreak(state.flow, entry.break, entry.parity);
-      // Decided before the transition commits, so the destination page's
-      // checkpoint holds it for a replay of that page. Where the break line
-      // applies, the paragraph held only the break (Word's layout-cache hints
-      // aside), so the break is standalone.
-      standaloneHardPageStartEntryIndex = entry.break === 'page'
+      const standaloneStart = entry.break === 'page'
         && entry.origin === 'authored'
         && entry.parity === undefined
         && (lineApplies || entry.sameSourceParagraphAsPrevious !== true)
         && breakTransition.state.pageIndex !== pageIndexBeforeBreak
         ? entryIndex + (splitMark && lineApplies ? 2 : 1)
         : null;
+      // Where the break line applies, the paragraph held only the break
+      // (Word's layout-cache hints aside), so the break is standalone, and
+      // that is decided before the transition commits so the destination
+      // page's checkpoint holds it for a replay of that page. Elsewhere the
+      // earlier order stays, checkpoint included.
+      if (lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
+      if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
       continue;
     }
     if (entry.kind === 'begin-section') {

@@ -228,10 +228,13 @@ describe('the context of the break paragraph (r9, r10, r12)', () => {
     }
   });
 
-  it('moves the line to the next column, and to the next page from the last column', () => {
+  it('keeps the earlier path in two columns', () => {
+    // Word moves the line to the next column, and from the last column to
+    // the next page (r12); multi-column regions are not applied (see the
+    // paginator), so both breaks open the next page as before.
     const columns = '<w:cols w:num="2" w:space="0"/>';
     expect(layout(`${lines('L', 10)}${BREAK}${para('TEXT')}`, { mode: 15, section: columns })).toEqual([range('L', 10), 'TEXT']);
-    expect(layout(`${lines('L', 20)}${BREAK}${para('TEXT')}`, { mode: 15, section: columns })).toEqual([range('L', 20), '', 'TEXT']);
+    expect(layout(`${lines('L', 20)}${BREAK}${para('TEXT')}`, { mode: 15, section: columns })).toEqual([range('L', 20), 'TEXT']);
   });
 });
 
@@ -310,7 +313,7 @@ describe('parser facts that layout may decline', () => {
     expect(layout(body, { mode: 15, splitMark: true })).toEqual(['A', '', 'B,C']);
   });
 
-  it.each(['vertical', 'field', 'section'] as const)(
+  it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -328,8 +331,9 @@ describe('parser facts that layout may decline', () => {
 /** Seeded random documents around lone page breaks (word-page-break-line-occupancy). */
 /** Contexts the rule excludes: vertical sections (with footnotes), a break
  * inside a field result, a break whose next transition is a section start
- * other than nextPage. */
-type ExcludedContext = 'vertical' | 'field' | 'section';
+ * other than nextPage, a break whose successor has pageBreakBefore, and
+ * two-column sections. Sections may have two columns in every context. */
+type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns';
 
 function randomBreakDocument(seed: number, context: ExcludedContext) {
   const vertical = context === 'vertical';
@@ -337,7 +341,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
   const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)]!;
   const textDirection = vertical ? '<w:textDirection w:val="tbRl"/>' : '';
-  const sect = (type: string) => `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ''}<w:pgSz w:w="4000" w:h="2800"/>
+  const sect = (type: string) => `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ''}${context === 'columns' || rnd() < 0.3 ? '<w:cols w:num="2" w:space="0"/>' : ''}<w:pgSz w:w="4000" w:h="2800"/>
     <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${textDirection}</w:sectPr>`;
   const types = context === 'section'
     ? ['continuous', 'nextColumn', 'evenPage', 'oddPage'] as const
@@ -376,6 +380,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         `<w:r><w:br w:type="column"/></w:r>`,
       ]);
       blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${field(runs)}</w:p>`);
+      if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
     } else {
@@ -384,7 +389,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
   }
   const mode = pick([undefined, 12, 14, 15] as const);
   const split = rnd() < 0.4;
-  const finalSection = sect(pick(types)).replace('<w:pgSz', rnd() < 0.3 ? '<w:cols w:num="2" w:space="0"/><w:pgSz' : '<w:pgSz');
+  const finalSection = sect(pick(types));
   const footnotes = vertical
     ? `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(30)}</w:t></w:r></w:p></w:footnote>`
       + `<w:footnote w:id="2"><w:p><w:r><w:t>${'M '.repeat(300)}</w:t></w:r></w:p></w:footnote>`
@@ -418,16 +423,42 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     same(body, { mode: 15, section: wider });
   });
 
-  it('suppresses the destination top spacing after a skipped split mark, with a footnote on that page', () => {
-    // The 70pt space before is dropped at the top of the page the break
-    // opens (word-standalone-hard-page-break-top-spacing), also when the
-    // page is laid out again for its footnote.
-    const note = `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(60)}</w:t></w:r></w:p></w:footnote>`;
-    const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>';
-    const body = `${lines('L', 9)}${BREAK}${text}`;
-    const split = geometry(body, { mode: 15, splitMark: true, footnotes: note });
-    expect(split).toEqual(geometry(body, { mode: 15, footnotes: note }));
-    expect(split[1]).toMatch(/^TEXT1?@20(\.|$| )/);
+  it('keeps the destination top-spacing decision through the page replays of a footnote', () => {
+    // The page the break opens is laid out again for the note of the
+    // paragraph with 30pt space before. Where the line applies (one column)
+    // the break is standalone on every pass, so the space is dropped at the
+    // top. In two columns, where the page-wide note area replays the page
+    // twice, the line is declined, and so it is for a hidden mark or a field
+    // result: the earlier checkpoint order stays there.
+    const note = '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
+    const text = '<w:p><w:pPr><w:spacing w:before="600"/></w:pPr><w:r><w:t>TEXT</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>';
+    expect(geometry(`${lines('L', 9)}${BREAK}${text}`, { mode: 15, footnotes: note })[1]).toMatch(/^TEXT1@20( |$)/);
+    const options = { mode: 15, section: '<w:cols w:num="2" w:space="0"/>', footnotes: note } as const;
+    const fielded = '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> QUOTE "x" </w:instrText></w:r>'
+      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+    for (const declined of [BREAK, breakPara('<w:rPr><w:vanish/></w:rPr>'), fielded]) {
+      const body = `${lines('L', 9)}${declined}${text}`;
+      same(body, options);
+      // The earlier result: the replay restores the decision from before
+      // the break, so the space before stays (30pt below the band top).
+      expect(geometry(body, options)[1]).toMatch(/^TEXT1@50( |$)/);
+    }
+  });
+
+  it('keeps the earlier path before a successor with pageBreakBefore', () => {
+    const body = `${lines('L', 10)}${BREAK}${para('H', '<w:pageBreakBefore/>')}`;
+    same(body, { mode: 15 });
+    expect(layout(body, { mode: 15 })).toEqual([range('L', 10), 'H']);
+  });
+
+  it('keeps the earlier path in a multi-column region', () => {
+    // Column 2, entered at a column break, holds that paragraph's mark;
+    // whether that occupies it for the 120pt line is unmeasured.
+    const columns = '<w:cols w:num="2" w:space="0"/>';
+    const body = '<w:p><w:r><w:t>A</w:t><w:br w:type="column"/></w:r></w:p>'
+      + `${breakPara('<w:spacing w:line="2400" w:lineRule="exact"/>')}${para('TEXT')}`;
+    expect(layout(body, { mode: 15, section: columns })).toEqual(['A', 'TEXT']);
+    same(body, { mode: 15, section: columns });
   });
 
   it('places the successor of a hinted break as of an unhinted one', () => {
