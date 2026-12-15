@@ -243,7 +243,9 @@ export function drawSecondaryValueGridlines(
  *    width (measured up front so the title clears the labels),
  *  - `primaryLabelColor` the fallback tick-label color when the axis specifies
  *    none (the primary value-axis label color). ChartEx may put this axis on
- *    the left when its series comes first. */
+ *    the left when its series comes first.
+ *  - `labelMaxW` the fitted label width when `fitValueLabelWidths` (shared/axis.ts)
+ *    narrowed the band; labels wider than it are elided. */
 export function drawSecondaryValueAxis(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -259,6 +261,7 @@ export function drawSecondaryValueAxis(
   date1904: boolean | undefined,
   percentStacked = false,
   side: 'left' | 'right' = 'right',
+  labelMaxW?: number,
 ): void {
   const axX = side === 'left' ? px0 : px0 + pw;
   const { color: secLineColor, width: secLineW } = resolveAxisLine(sec.lineColor, sec.lineWidthEmu, ptToPx);
@@ -288,6 +291,7 @@ export function drawSecondaryValueAxis(
           side === 'left' ? axX - 14 : axX + 14,
           gy,
           axisLabelLineHeightPx(secFontPx),
+          labelMaxW,
         );
       }
     }
