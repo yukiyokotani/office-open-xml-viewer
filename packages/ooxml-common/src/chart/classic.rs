@@ -704,10 +704,48 @@ pub(super) fn parse_classic_impl(
     if val_ax_nodes.len() > MAX_CHART_PLOT_AXES {
         return None;
     }
-    let ax_pos = |n: &roxmltree::Node| -> Option<String> {
+    let authored_ax_pos = |n: &roxmltree::Node| -> Option<String> {
         n.children()
             .find(|c| c.is_element() && c.tag_name().name() == "axPos")
             .and_then(|c| attr(&c, "val"))
+    };
+    // Office ignores axPos (MS-OE376 §5.7.2.10) and places a value axis from
+    // its crossing (§21.2.2.33): one crossing a forward category axis at max
+    // stands at the right edge. openpyxl's second-axis recipe (#2616) writes
+    // both value axes at axPos="l" with the second at crosses="max". Read
+    // that one axis as axPos="r", the shape Excel itself saves, so the chart
+    // takes the existing right-axis combo route unchanged. Only this
+    // same-side pair (which main leaves unresolved) is re-read.
+    let crosses_at_max = |n: &roxmltree::Node| {
+        child(*n, "crossesAt").is_none()
+            && child(*n, "crosses")
+                .and_then(|c| attr(&c, "val"))
+                .as_deref()
+                == Some("max")
+    };
+    let max_crossing_left_axis = match val_ax_nodes.as_slice() {
+        [first, second]
+            if authored_ax_pos(first).as_deref() == Some("l")
+                && authored_ax_pos(second).as_deref() == Some("l")
+                && crosses_at_max(first) != crosses_at_max(second)
+                && !root.descendants().any(|n| {
+                    matches!(n.tag_name().name(), "catAx" | "dateAx")
+                        && extract_axis_orientation(n).as_deref() == Some("maxMin")
+                }) =>
+        {
+            Some(if crosses_at_max(first) {
+                *first
+            } else {
+                *second
+            })
+        }
+        _ => None,
+    };
+    let ax_pos = |n: &roxmltree::Node| -> Option<String> {
+        if Some(*n) == max_crossing_left_axis {
+            return Some("r".to_string());
+        }
+        authored_ax_pos(n)
     };
     let ax_id_of = |n: &roxmltree::Node| -> Option<String> {
         n.children()
@@ -746,349 +784,6 @@ pub(super) fn parse_classic_impl(
         None
     };
 
-    // Two value axes written at axPos="l", one crossing its category axis at
-    // the maximum (#2616). Office ignores `axPos` and places an axis from
-    // `crosses` (valAx), `crossesAt` (catAx/dateAx) and the perpendicular
-    // axis's scaling/orientation (MS-OE376, Part 4 §5.7.2.10,
-    // https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/cb45ef55-15f4-42c6-84bc-b15cdfc8c604);
-    // `crosses` (§21.2.2.33, ST_Crosses §21.2.3.8 "max") on a minMax category
-    // axis therefore stands the axis at the right edge. Windows Excel's
-    // export of public specimen xlsx-027 (bars on one axis, the line on the
-    // max-crossing axis, both written "l") draws that axis at the right and
-    // the other at the left. Writers that keep the default `axPos="l"` on
-    // the second value axis and set only `crosses="max"` produce this form.
-    //
-    // "Primary" and "secondary" are this viewer's model slots, not OOXML
-    // terms: the painters draw the primary value axis at the left and the
-    // secondary at the right, so the pair is resolved only when the
-    // effective edges are exactly that. The max-crossing axis must cross a
-    // minMax category axis at max (right), and the other must cross a minMax
-    // category axis at autoZero or min with no crossesAt (left; on a reversed
-    // category axis min is the right edge, and crossesAt can stand it
-    // anywhere). The rest of the rule: exactly two value axes, unique axis
-    // IDs, and exactly two chart groups, both direct plotArea children with
-    // series and sharing one category axis: a vertical column group on the
-    // left-standing axis and a line group on the max-crossing axis (the
-    // form of #2616 and of the Excel export, drawn by the bar-combo painter).
-    // The parse itself runs exactly as on main (positional selection,
-    // same-side ambiguity, main's worksheet lookups). A candidate found here
-    // is applied after it: the remaining checks read what the parse
-    // collected, and the groups, series and secondary axis are relabelled.
-    let crossing_candidate = (|| {
-        if is_scatter_axes || val_ax_nodes.len() != 2 {
-            return None;
-        }
-        let (first, second) = (val_ax_nodes[0], val_ax_nodes[1]);
-        if ax_pos(&first).as_deref() != Some("l") || ax_pos(&second).as_deref() != Some("l") {
-            return None;
-        }
-        let crosses_at_max = |axis: &roxmltree::Node| {
-            child(*axis, "crossesAt").is_none()
-                && child(*axis, "crosses")
-                    .and_then(|node| attr(&node, "val"))
-                    .as_deref()
-                    == Some("max")
-        };
-        let (primary, secondary) = match (crosses_at_max(&first), crosses_at_max(&second)) {
-            (false, true) => (first, second),
-            (true, false) => (second, first),
-            _ => return None,
-        };
-        // The one category axis `axis` crosses, when its orientation is
-        // absent or minMax (the painters' left-to-right category order).
-        let crosses_forward_category_axis = |axis: &roxmltree::Node| {
-            let crossed_id = child(*axis, "crossAx")
-                .and_then(|node| attr(&node, "val"))
-                .and_then(|value| parse_chart_axis_id_value(&value));
-            let mut crossed = real_cat_ax_nodes
-                .iter()
-                .filter(|candidate| crossed_id.is_some() && ax_id_of(candidate) == crossed_id);
-            match (crossed.next(), crossed.next()) {
-                (Some(crossed_axis), None) => matches!(
-                    extract_axis_orientation(*crossed_axis).as_deref(),
-                    None | Some("minMax")
-                ),
-                _ => false,
-            }
-        };
-        // Left edge: autoZero (the first category for a category axis, and
-        // the default) or min on a forward category axis, no crossesAt.
-        let primary_at_left = child(primary, "crossesAt").is_none()
-            && matches!(
-                child(primary, "crosses")
-                    .and_then(|node| attr(&node, "val"))
-                    .as_deref(),
-                None | Some("autoZero") | Some("min")
-            );
-        // One category axis only, standing in the plot area with both value
-        // axes (an extra category axis is outside the shape and could carry
-        // its own crossing).
-        let plot_area = root
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "plotArea")?;
-        let [category_axis] = real_cat_ax_nodes.as_slice() else {
-            return None;
-        };
-        if category_axis.tag_name().name() != "catAx"
-            || [*category_axis, primary, secondary]
-                .iter()
-                .any(|axis| axis.parent() != Some(plot_area))
-        {
-            return None;
-        }
-        if !primary_at_left
-            || !crosses_forward_category_axis(&primary)
-            || !crosses_forward_category_axis(&secondary)
-            || ![primary, secondary].iter().all(|axis| {
-                let id = ax_id_of(axis);
-                id.is_some()
-                    && real_cat_ax_nodes
-                        .iter()
-                        .chain(val_ax_nodes.iter())
-                        .filter(|other| ax_id_of(other) == id)
-                        .count()
-                        == 1
-            })
-        {
-            return None;
-        }
-        let primary_id = ax_id_of(&primary)?;
-        let secondary_id = ax_id_of(&secondary)?;
-        // The category axis crosses the primary at its zero (autoZero, the
-        // default) only: the shared-category route lays an explicit
-        // crossesAt on the primary's raw scale, which a percent-stacked
-        // column group does not use.
-        if child(*category_axis, "crossesAt").is_some()
-            || child(*category_axis, "crosses")
-                .and_then(|node| attr(&node, "val"))
-                .is_some_and(|value| value != "autoZero")
-        {
-            return None;
-        }
-        // A deleted value axis is not drawn by Office; the shared-category
-        // route would still draw its rule. Tick labels anywhere but next to
-        // the axis (low, high, none), on either value axis or on the shared
-        // category axis, are not placed by that route either.
-        let labels_off_axis = |axis: roxmltree::Node| {
-            child(axis, "tickLblPos")
-                .and_then(|node| attr(&node, "val"))
-                .is_some_and(|value| value != "nextTo")
-        };
-        // Label and tick-mark skips on the shared category axis are not
-        // honoured by the shared-category route.
-        if labels_off_axis(*category_axis)
-            || child(*category_axis, "tickLblSkip").is_some()
-            || child(*category_axis, "tickMarkSkip").is_some()
-            || [primary, secondary]
-                .iter()
-                .any(|axis| bool_child(*axis, "delete").unwrap_or(false) || labels_off_axis(*axis))
-        {
-            return None;
-        }
-        // Eligibility is read from the same chart groups the plot model
-        // keeps (direct children of the first plotArea). A group anywhere
-        // else (an extension, a second plot area) or of another kind, populated
-        // or empty, may bind these axes in a way this rule does not model
-        // (a scatter/bubble group takes the axes by its own axId order), so
-        // it declines the rule and leaves main's resolution in place.
-        let groups: Vec<_> = root
-            .descendants()
-            .filter(|node| node.is_element() && is_classic_group_name(node.tag_name().name()))
-            .take(MAX_CHART_PLOT_GROUPS + 1)
-            .collect();
-        if groups.len() > MAX_CHART_PLOT_GROUPS {
-            return None;
-        }
-        // Exactly the shape the bar-combo painter draws with a secondary value
-        // axis and no secondary category axis: two populated groups sharing
-        // one category axis, a vertical column group on the left-standing axis
-        // and a line group on the max-crossing axis (in either XML order). Area
-        // groups (filled against the primary scale), two column or two line
-        // groups, separate category axes and more groups all decline.
-        let (bar_group, line_group) = match groups.as_slice() {
-            [first, second]
-                if first.tag_name().name() == "barChart"
-                    && second.tag_name().name() == "lineChart" =>
-            {
-                (first, second)
-            }
-            [first, second]
-                if first.tag_name().name() == "lineChart"
-                    && second.tag_name().name() == "barChart" =>
-            {
-                (second, first)
-            }
-            _ => return None,
-        };
-        if child(*bar_group, "barDir")
-            .and_then(|node| attr(&node, "val"))
-            .as_deref()
-            == Some("bar")
-        {
-            return None;
-        }
-        // Clustered columns only (absent and standard read as clustered, as
-        // `canonical_chart_type` does); stacked and percentStacked columns
-        // plot on a scale the raw-value checks here do not bound.
-        if child(*bar_group, "grouping")
-            .and_then(|node| attr(&node, "val"))
-            .is_some_and(|value| !matches!(value.as_str(), "clustered" | "standard"))
-        {
-            return None;
-        }
-        let category_ids: Vec<String> = real_cat_ax_nodes.iter().filter_map(ax_id_of).collect();
-        // A group's (category, value) pair, classified by axis kind as the
-        // plot-group axis claims below do, so either axId order binds it.
-        let group_pair = |group: &roxmltree::Node| -> Option<(String, String)> {
-            if group.parent() != Some(plot_area)
-                || !group
-                    .children()
-                    .any(|node| node.is_element() && node.tag_name().name() == "ser")
-            {
-                return None;
-            }
-            let ids = group
-                .children()
-                .filter(|node| node.is_element() && node.tag_name().name() == "axId")
-                .take(MAX_CHART_GROUP_AXIS_IDS + 1)
-                .map(|node| attr(&node, "val").and_then(|value| parse_chart_axis_id_value(&value)))
-                .collect::<Option<Vec<_>>>()?;
-            let [first_id, second_id] = ids.as_slice() else {
-                return None;
-            };
-            match (
-                category_ids.contains(first_id),
-                category_ids.contains(second_id),
-            ) {
-                (true, false) => Some((first_id.clone(), second_id.clone())),
-                (false, true) => Some((second_id.clone(), first_id.clone())),
-                _ => None,
-            }
-        };
-        let (bar_category, bar_value) = group_pair(bar_group)?;
-        let (line_category, line_value) = group_pair(line_group)?;
-        if bar_category != line_category || bar_value != primary_id || line_value != secondary_id {
-            return None;
-        }
-        // The route below is the existing bar-combo painter, unchanged. The
-        // rule admits only what that painter draws correctly with the line on
-        // the shared category axis, and every other form keeps main's
-        // unsupported result:
-        // - crossBetween "between" on both value axes (midCat would put the
-        //   points on the tick marks while the labels stay between them);
-        // - a linear secondary axis whose authored min/max hold every line
-        //   point as painted (the line pass does not clip to the plot): no
-        //   blank point and no smoothed line under an authored bound, read
-        //   after the parse;
-        // - no error bars on either group (stroked without plot clipping)
-        //   and no line data labels or leader lines (that route paints
-        //   neither for a line on the shared category axis),
-        //   including c15 cell-range label text and any label the parse
-        //   kept on a line series; a plot-area-wide showVal/showPercent on
-        //   the column group reaches the line too;
-        // - no trendline on either group (painted unclipped);
-        // - no hidden source cell, whatever plotVisOnly says (the painters
-        //   skip hidden points either way, and hiding the line would leave
-        //   its axis' display-unit label without the axis), read after the
-        //   parse;
-        // - no category hierarchy on any series;
-        // - every series (and every category list) with the same point
-        //   count: the painter lays every group over the first series'
-        //   categories, so a shorter first series would drop line points;
-        //   read after the parse, as the value bound is.
-        // This gate makes no worksheet lookup: the parse must make exactly
-        // main's lookups, in main's order, or a reference near the budget
-        // could be charged twice. Everything that needs source data is
-        // checked after the parse, from what it collected.
-        if [primary, secondary].iter().any(|axis| {
-            child(*axis, "crossBetween")
-                .and_then(|node| attr(&node, "val"))
-                .is_some_and(|value| value != "between")
-        }) {
-            return None;
-        }
-        let shows_labels = |node: roxmltree::Node, flags: &[&str]| {
-            flags
-                .iter()
-                .any(|name| bool_child(node, name).unwrap_or(false))
-        };
-        const LABEL_FLAGS: [&str; 6] = [
-            "showLegendKey",
-            "showVal",
-            "showCatName",
-            "showSerName",
-            "showPercent",
-            "showBubbleSize",
-        ];
-        if line_group.descendants().any(|node| {
-            node.is_element()
-                && (matches!(
-                    node.tag_name().name(),
-                    "datalabelsRange" | "showDataLabelsRange"
-                ) || (node.tag_name().name() == "showLeaderLines"
-                    // CT_Boolean: present without val means true.
-                    && attr(&node, "val")
-                        .is_none_or(|value| value == "1" || value.eq_ignore_ascii_case("true")))
-                    || (matches!(node.tag_name().name(), "dLbls" | "dLbl")
-                        && (shows_labels(node, &LABEL_FLAGS) || child(node, "tx").is_some())))
-        }) || [*bar_group, *line_group].iter().any(|group| {
-            // Trendlines and error bars on either group are painted without
-            // plot clipping and can leave the authored bounds (a forward
-            // forecast, an error bar past the axis maximum).
-            group.descendants().any(|node| {
-                node.is_element() && matches!(node.tag_name().name(), "trendline" | "errBars")
-            })
-        }) || child(*bar_group, "dLbls")
-            .is_some_and(|labels| shows_labels(labels, &["showVal", "showPercent"]))
-        {
-            return None;
-        }
-        // The bar-combo painter stacks a stacked or percentStacked line
-        // group, so the raw values checked below would not bound what it
-        // plots; only a standard (default) line group is admitted.
-        if child(*line_group, "grouping")
-            .and_then(|node| attr(&node, "val"))
-            .is_some_and(|value| value != "standard")
-        {
-            return None;
-        }
-        // The relabelling after the parse (below) keeps everything the parse
-        // read from the axes and groups it chose. That matches the resolved
-        // chart only when the parse's choices are already the resolved ones:
-        // - the left-standing axis comes first, so the positional primary is
-        //   it, and the column group comes first, so the shared categories
-        //   are the columns' own;
-        // - the max-crossing axis' title is not taken for the primary title
-        //   (the parse takes the first titled value axis);
-        // - no value axis links its number format to a source, which the
-        //   resolved axis would read from its own series.
-        if val_ax_nodes[0] != primary || groups[0] != *bar_group {
-            return None;
-        }
-        // Read as the title loop reads it: an empty `<c:title/>` yields no
-        // text, so the parse would take a titled max-crossing axis' text.
-        let titled = |axis: roxmltree::Node| {
-            extract_axis_title_with_props_resolved(axis, color_resolver)
-                .0
-                .is_some()
-        };
-        if !titled(primary) && titled(secondary) {
-            return None;
-        }
-        if [primary, secondary].iter().any(|axis| {
-            child(*axis, "numFmt").is_some_and(|format| {
-                attr(&format, "sourceLinked")
-                    .is_none_or(|value| !matches!(value.as_str(), "0" | "false"))
-            })
-        }) {
-            return None;
-        }
-        let secondary_scaling = child(secondary, "scaling");
-        if secondary_scaling.is_some_and(|scaling| child(scaling, "logBase").is_some()) {
-            return None;
-        }
-        Some((primary, secondary))
-    })();
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
     // is the category axis above. Secondary (combo charts) = a right-edge valAx.
@@ -3031,92 +2726,8 @@ pub(super) fn parse_classic_impl(
             title_manual_layout: extract_axis_title_manual_layout(ax),
         }
     };
-    let mut secondary_val_axis = secondary_val_ax
+    let secondary_val_axis = secondary_val_ax
         .map(|axis| parse_auxiliary_value_axis(axis, secondary_value_source.as_ref()));
-    // Apply the crossing candidate (above) to the chart the parse built as
-    // main does. Hidden source cells come from the parse's own visibility
-    // results; nothing here reads the worksheet. Accepted, the column group
-    // keeps the left axis (the parse's positional primary) and the line
-    // group, its series and the max-crossing axis become the secondary.
-    let mut plot_groups = plot_groups;
-    let mut series = series;
-    let crossing_candidate = crossing_candidate.filter(|(_, secondary)| {
-        // Any hidden source cell, whatever plotVisOnly says: the line pass
-        // skips every point marked hidden even when the chart shows hidden
-        // data, so it could drop the whole line.
-        let hidden = |cells: &Option<Vec<bool>>| cells.as_ref().is_some_and(|c| c.contains(&true));
-        if hidden(&category_source_hidden) || series.iter().any(|item| hidden(&item.source_hidden))
-        {
-            return false;
-        }
-        // One point count for every series and category list, no hierarchy.
-        let Some(count) = series.first().map(|item| item.values.len()) else {
-            return false;
-        };
-        if count == 0
-            || category_levels.is_some()
-            || (!categories.is_empty() && categories.len() != count)
-            || series.iter().any(|item| {
-                item.values.len() != count
-                    || item.category_outer_levels.is_some()
-                    || item
-                        .categories
-                        .as_ref()
-                        .is_some_and(|own| own.len() != count)
-            })
-        {
-            return false;
-        }
-        // Line points inside the authored secondary bounds as painted:
-        // - every point present (dispBlanksAs zero, gap or span may each turn
-        //   a blank into a drawn value outside the bounds);
-        // - every value within min/max;
-        // - no smoothed line under an authored bound (the spline overshoots
-        //   its points); with no authored bound the auto scale fits it, as on
-        //   the existing combo route.
-        let (min, max) = extract_axis_min_max(*secondary);
-        let line_start = plot_groups.get(1).map_or(0, |group| group.series_start);
-        let line_series = series.get(line_start..).unwrap_or_default();
-        !line_series.iter().any(|item| {
-            // Any label the parse kept on a line series (an override, custom
-            // or cell-range text, or a shown series label) would not be
-            // painted on this route.
-            item.data_label_overrides.is_some()
-                || item.series_data_labels.as_ref().is_some_and(|labels| {
-                    labels.show_val
-                        || labels.show_cat_name
-                        || labels.show_ser_name
-                        || labels.show_percent
-                        || labels.show_bubble_size
-                        || labels.show_legend_key
-                })
-                || (item.smooth == Some(true) && (min.is_some() || max.is_some()))
-                || item.values.iter().any(|value| {
-                    value.is_none_or(|value| {
-                        min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max)
-                    })
-                })
-        })
-    });
-    if let (Some((_, secondary)), [bar_group, line_group]) =
-        (crossing_candidate, plot_groups.as_mut_slice())
-    {
-        for group in [&mut *bar_group, &mut *line_group] {
-            group.category_axis = "primary".to_string();
-        }
-        bar_group.value_axis = "primary".to_string();
-        line_group.value_axis = "secondary".to_string();
-        let line_series = line_group.series_start
-            ..line_group
-                .series_start
-                .saturating_add(line_group.series_count);
-        for item in series.get_mut(line_series).unwrap_or_default() {
-            item.use_secondary_axis = Some(true);
-        }
-        // The axis links no source format (checked above), so this reads no
-        // worksheet either.
-        secondary_val_axis = Some(parse_auxiliary_value_axis(secondary, None));
-    }
     let secondary_cat_axis = secondary_cat_ax.map(|axis| SecondaryValueAxis {
         // Only the same-side pairing above (`paired_category_axes`) sets this;
         // the dispatcher keeps a group on such an axis to the shared-category
