@@ -2117,7 +2117,8 @@ impl DocxBodyCursor {
                 .map_err(|error| DocumentCursorFailure {
                     error,
                     theme: Box::new(degraded_theme.clone()),
-                })?;
+                })?
+                .with_break_line_classification();
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
@@ -6514,7 +6515,7 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 fn page_break_line(paragraph: &mut DocParagraph) -> Option<DocParagraph> {
     // A frame may come from the paragraph style, which the source scan does
     // not see.
-    if paragraph.mark_vanish || paragraph.frame_pr.is_some() {
+    if paragraph.mark_vanish || paragraph.mark_spec_vanish || paragraph.frame_pr.is_some() {
         return None;
     }
     // Copy the paragraph without the content and identity the line does not
@@ -6798,6 +6799,8 @@ impl BodyParseCursor {
                 // holding only measured source, and no field (§17.16) is open
                 // around it.
                 result.measured_text = self.break_line_source == BreakLineSource::Successor
+                    && !result.mark_vanish
+                    && !result.mark_spec_vanish
                     && !starts_in_field
                     && self.field.top().is_none();
                 let break_source = self.break_line_source == BreakLineSource::BreakParagraph;
@@ -9310,6 +9313,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // mark is not displayed in the normal/print view, so the renderer
         // collapses it to zero height.
         mark_vanish: mark_run.vanish.unwrap_or(false),
+        mark_spec_vanish: mark_run.spec_vanish.unwrap_or(false),
         // ECMA-376 §17.3.1.44: widowControl defaults to true when absent.
         widow_control: base_para.widow_control.unwrap_or(true),
         // ECMA-376 §17.3.1.21: omission is explicitly equivalent to true.
@@ -31567,6 +31571,7 @@ mod column_tests {
             r#"<w:p><w:fldSimple w:instr=" QUOTE &quot;q&quot; "><w:r><w:t>q</w:t></w:r></w:fldSimple></w:p>"#,
             r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r></w:p>"#,
             r#"<w:p><w:r><w:t>a</w:t><w:br/><w:t>b</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
             r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
             r#"<w:p><w:r><w:sym w:font="Symbol" w:char="F020"/></w:r></w:p>"#,
             r#"<w:p><w:r><w:ruby><w:rt><w:r><w:t>r</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>b</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>"#,

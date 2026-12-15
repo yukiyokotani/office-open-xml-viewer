@@ -172,6 +172,10 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// word-page-break-line-occupancy: the next body block is scanned as the
     /// successor of a break paragraph (`BreakLineSourceScan::finish`).
     break_line_successor: bool,
+    /// Classify body paragraphs for word-page-break-line-occupancy: set only
+    /// for the semantic body pass (`with_break_line_classification`), not
+    /// for preflight or the REF pass, which read no verdict.
+    classify_break_lines: bool,
     finished: bool,
 }
 
@@ -204,8 +208,15 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             cover_break_after: Vec::new(),
             discarded_provisional_choices: 0,
             break_line_successor: false,
+            classify_break_lines: false,
             finished: false,
         }
+    }
+
+    /// Run the raw break-line scan (`break_line_source`) over this pass.
+    pub(crate) fn with_break_line_classification(mut self) -> Self {
+        self.classify_break_lines = true;
+        self
     }
 
     pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
@@ -1220,6 +1231,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         root: &BytesStart<'_>,
         context: &NamespaceContext,
     ) {
+        if !self.classify_break_lines {
+            return;
+        }
         let Some(body_depth) = self.body_content_depth else {
             return;
         };
@@ -1640,7 +1654,8 @@ mod tests {
             BufReader::new(Cursor::new(xml.as_bytes().to_vec())),
             None,
             Rc::default(),
-        );
+        )
+        .with_break_line_classification();
         let mut blocks = Vec::new();
         while let Some(block) = projector.next_block().unwrap() {
             blocks.push(block);

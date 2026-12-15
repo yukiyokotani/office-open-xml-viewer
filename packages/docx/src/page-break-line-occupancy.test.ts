@@ -945,6 +945,31 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
+  it('keeps the earlier path where the break paragraph mark or the successor mark is hidden', () => {
+    // Sol round 16: a specVanish mark (§17.3.2.36) on the break paragraph,
+    // direct or from its style, and a successor of visible text whose own
+    // mark is hidden (vanish or specVanish, direct or from its style).
+    const styles = '<w:style w:type="paragraph" w:styleId="SV"><w:rPr><w:specVanish/></w:rPr></w:style>'
+      + '<w:style w:type="paragraph" w:styleId="HV"><w:rPr><w:vanish/></w:rPr></w:style>';
+    const breaks = [
+      '<w:p><w:pPr><w:rPr><w:specVanish/></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>',
+      '<w:p><w:pPr><w:pStyle w:val="SV"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>',
+    ];
+    const hiddenMarkText = [
+      '<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>',
+      '<w:p><w:pPr><w:rPr><w:specVanish/></w:rPr></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>',
+      '<w:p><w:pPr><w:pStyle w:val="HV"/></w:pPr><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>TEXT</w:t></w:r></w:p>',
+      '<w:p><w:pPr><w:pStyle w:val="SV"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>',
+    ];
+    for (const k of [9, 10]) {
+      for (const broken of breaks) same(`${lines('L', k)}${broken}${para('TEXT')}`, { mode: 15, styles });
+      for (const text of hiddenMarkText) same(`${lines('L', k)}${BREAK}${text}${para('AFTER')}`, { mode: 15, styles });
+    }
+    // Main: TEXT on page 2; with the hidden-mark successor, TEXT and AFTER on page 2.
+    expect(layout(`${lines('L', 10)}${breaks[0]}${para('TEXT')}`, { mode: 15, styles })).toEqual([range('L', 10), 'TEXT']);
+    expect(layout(`${lines('L', 10)}${BREAK}${hiddenMarkText[0]}${para('AFTER')}`, { mode: 15, styles })[1]).toMatch(/^TEXT/);
+  }, 60_000);
+
   it('keeps the earlier path for a break paragraph with a second break or a successor with a break', () => {
     const second = [
       '<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="column"/></w:r></w:p>',

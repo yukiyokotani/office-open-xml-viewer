@@ -311,7 +311,7 @@ fn child(parent: Ctx, local: &[u8]) -> Option<(Ctx, Attributes)> {
             | b"dstrike" | b"outline" | b"shadow" | b"emboss" | b"imprint" | b"noProof"
             | b"snapToGrid" | b"vanish" | b"webHidden" | b"spacing" | b"w" | b"kern"
             | b"position" | b"sz" | b"szCs" | b"highlight" | b"effect" | b"vertAlign" | b"rtl"
-            | b"cs" | b"em" | b"specVanish" | b"oMath" => (Leaf, VAL),
+            | b"cs" | b"em" | b"oMath" => (Leaf, VAL),
             _ => return None,
         },
         // §17.6.17 CT_SectPr without sectPrChange.

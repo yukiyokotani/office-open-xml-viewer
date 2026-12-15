@@ -962,8 +962,9 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
  * element and attribute names, read before any Markup Compatibility
  * processing, for a direct child of w:body): the body paragraph right after
  * the break paragraph, of text only (an empty paragraph included, no break of
- * any kind, no section properties, no field open around it), carrying no note
- * shapes, without a frame, pageBreakBefore or a section-mark collapse. A
+ * any kind, no section properties, no field open around it, a shown mark),
+ * carrying no note shapes, without a frame, pageBreakBefore or a
+ * section-mark collapse. A
  * table, a hidden paragraph the body loop consumes, and anything else keep
  * the earlier path (each was measured by one control or none). A retained
  * split mark is passed over only when it is nothing but its mark (#2505 r9):

@@ -1532,8 +1532,8 @@ pub struct DocParagraph {
     /// Parser-private (word-page-break-line-occupancy): the body paragraph is
     /// the block right after a paragraph holding only a page break, its raw
     /// source holds only measured text runs, with no break and no section
-    /// properties (parser `break_line_source`), and no field
-    /// §17.16 is open around it. Set for no other paragraph. Read at the
+    /// properties (parser `break_line_source`), its mark is shown (no
+    /// resolved vanish or specVanish), and no field §17.16 is open around it. Set for no other paragraph. Read at the
     /// TypeScript normalization boundary, which moves it to a side table.
     #[serde(
         rename = "__measuredText",
@@ -1541,6 +1541,12 @@ pub struct DocParagraph {
         default
     )]
     pub measured_text: bool,
+    /// Parser-private (word-page-break-line-occupancy): the paragraph mark's
+    /// resolved §17.3.2.36 `w:specVanish` (direct and style chain). Such a
+    /// mark is always hidden, so the paragraph gets no break line and is no
+    /// measured successor. Never serialized.
+    #[serde(skip)]
+    pub mark_spec_vanish: bool,
     /// ECMA-376 §17.13.6.2 `<w:bookmarkStart w:name>` — the names of every
     /// bookmark that STARTS within (or at the head of) this paragraph, in
     /// document order. A `<w:hyperlink w:anchor="X">` (§17.16.23) jumps to the
