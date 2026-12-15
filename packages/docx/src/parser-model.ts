@@ -1459,6 +1459,13 @@ type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sect
 type PageBreakLineFacts = Readonly<{ line: DocParagraph; splitMark: boolean }>;
 const pageBreakLines = new WeakMap<BodyElement, PageBreakLineFacts>();
 
+/** The break line a page break or section start carries, if any. */
+export function pageBreakLineOf(element: BodyElement): DocParagraph | undefined {
+  return element.type === 'pageBreak' || element.type === 'sectionBreak'
+    ? pageBreakLine(element)?.line
+    : undefined;
+}
+
 function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
   return pageBreakLines.get(element)
     ?? (element.__breakLine

@@ -3861,6 +3861,10 @@ function* paginateBodyPassSteps(
     try {
       wholeRowEndsLastBodyPage = false;
       let keptHostFloatEndsPage = false;
+      // WORD_PAGE_BREAK_LINE_OCCUPANCY: the break or section start right
+      // after a block that ended its page (a float kept at a region start, a
+      // row placed whole past the band), which keeps its earlier transition.
+      let breakLineDeclinedEntryIndex = -1;
       // WORD_PAGE_BREAK_LINE_OCCUPANCY: the last page of a hidden table
       // overflow charged more than one continuation page.
       let severalPageOverflowEndPage = -1;
@@ -3891,7 +3895,7 @@ function* paginateBodyPassSteps(
         startsPage: boolean,
         source: SourceRef,
       ): Generator<number, boolean, void> {
-        if (!line || keptHostFloatEndsPage
+        if (!line || keptHostFloatEndsPage || entryIndex === breakLineDeclinedEntryIndex
           || state.flow.pageIndex === severalPageOverflowEndPage
           || !session.measureLeadingColumnBreakLine
           || activeRegion(state).writingMode !== 'horizontal-tb') return false;
@@ -3951,9 +3955,14 @@ function* paginateBodyPassSteps(
       // A split mark retained in the model (§14.8.3.38) follows the break;
       // the transition after them both decides whether the line applies.
       const splitMark = entry.breakLineSplitMark === true;
-      const incoming = input.sequence[entryIndex + (splitMark ? 2 : 1)];
+      // The line applies only before ordinary body content: a section
+      // boundary (or another break) next resolves its own transition, which
+      // keeps the earlier path (unmeasured).
+      let incomingIndex = entryIndex + (splitMark ? 2 : 1);
+      while (input.sequence[incomingIndex]?.kind === 'consume-source') incomingIndex += 1;
+      const incoming = input.sequence[incomingIndex];
       const lineApplies = entry.break === 'page'
-        && !(incoming?.kind === 'begin-section' && incoming.section.startType !== 'continuous')
+        && (incoming?.kind === 'body-block' || incoming?.kind === 'adjacent-table-group')
         && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source));
       // Compatibility mode 15 ignores the split mark where the line applies
       // (#2505 r9); elsewhere the mark is laid out as before. The decision is
@@ -3984,20 +3993,22 @@ function* paginateBodyPassSteps(
           });
         }
       }
-      yield* commitTransition(
-        keptHostFloatEndsPage
-          ? advanceToPage(state.flow, state.flow.section, 'explicit-break')
-          : applyAuthoredBreak(state.flow, entry.break, entry.parity),
-        entryIndex + 1,
-      );
-      keptHostFloatEndsPage = false;
+      const breakTransition = keptHostFloatEndsPage
+        ? advanceToPage(state.flow, state.flow.section, 'explicit-break')
+        : applyAuthoredBreak(state.flow, entry.break, entry.parity);
+      // Decided before the transition commits, so the destination page's
+      // checkpoint holds it for a replay of that page. Where the break line
+      // applies, the paragraph held only the break (Word's layout-cache hints
+      // aside), so the break is standalone.
       standaloneHardPageStartEntryIndex = entry.break === 'page'
         && entry.origin === 'authored'
         && entry.parity === undefined
-        && entry.sameSourceParagraphAsPrevious !== true
-        && state.flow.pageIndex !== pageIndexBeforeBreak
+        && (lineApplies || entry.sameSourceParagraphAsPrevious !== true)
+        && breakTransition.state.pageIndex !== pageIndexBeforeBreak
         ? entryIndex + (splitMark && lineApplies ? 2 : 1)
         : null;
+      yield* commitTransition(breakTransition, entryIndex + 1);
+      keptHostFloatEndsPage = false;
       continue;
     }
     if (entry.kind === 'begin-section') {
@@ -4006,7 +4017,9 @@ function* paginateBodyPassSteps(
       // page break this page-advancing start stands for (#2505 r12: the line
       // moves on as before a page break, and the section starts on the page
       // after the one that holds it).
-      if (entry.section.startType !== 'continuous') {
+      // Only a nextPage start (#2505 r12): the others resolve their own
+      // transition (a column, a parity page) and keep the earlier path.
+      if (entry.section.startType === 'nextPage') {
         yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
       }
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);
@@ -4933,6 +4946,7 @@ function* paginateBodyPassSteps(
         let nextIndex = entryIndex + 1;
         while (input.sequence[nextIndex]?.kind === 'consume-source') nextIndex += 1;
         const next = input.sequence[nextIndex];
+        if (next?.kind === 'authored-break' || next?.kind === 'begin-section') breakLineDeclinedEntryIndex = nextIndex;
         if ((next?.kind === 'begin-section'
           && (next.section.startType === 'continuous' || next.section.startType === 'nextColumn'))
           || (next?.kind === 'authored-break' && next.break === 'column')) {
@@ -5493,6 +5507,7 @@ function* paginateBodyPassSteps(
         let nextIndex = entryIndex + 1;
         while (input.sequence[nextIndex]?.kind === 'consume-source') nextIndex += 1;
         const next = input.sequence[nextIndex];
+        if (next?.kind === 'authored-break' || next?.kind === 'begin-section') breakLineDeclinedEntryIndex = nextIndex;
         if ((next?.kind === 'begin-section'
           && (next.section.startType === 'continuous' || next.section.startType === 'nextColumn'))
           || (next?.kind === 'authored-break' && next.break === 'column')) {

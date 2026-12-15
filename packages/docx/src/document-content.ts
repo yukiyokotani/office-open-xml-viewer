@@ -12,6 +12,7 @@ import type {
 } from './types.js';
 import {
   leadingColumnBreakLine,
+  pageBreakLineOf,
   numberingMarkerShapeInput,
   paragraphMarkShapeInput,
   inlineObjectShapeInput,
@@ -359,7 +360,13 @@ function* bodyUsages(body: readonly BodyElement[], collection: FontCollection): 
     } else if (element.type === 'columnBreak') {
       const line = leadingColumnBreakLine(element);
       if (line) yield* paragraphUsages(line, collection);
+    } else if (element.type === 'pageBreak') {
+      // word-page-break-line-occupancy: the line measured with the mark font.
+      const line = pageBreakLineOf(element);
+      if (line) yield* paragraphUsages(line, collection);
     } else if (element.type === 'sectionBreak') {
+      const line = pageBreakLineOf(element);
+      if (line) yield* paragraphUsages(line, collection);
       // Non-final sections keep their resolved header/footer stories on the
       // marker; the top-level sets represent only the final section.
       yield* headerFooterUsages(element.headers, collection);

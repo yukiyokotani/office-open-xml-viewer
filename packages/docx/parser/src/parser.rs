@@ -6782,6 +6782,13 @@ impl BodyParseCursor {
                         );
                     }
                 };
+                // word-page-break-line-occupancy: a page break inside a field
+                // result is unmeasured and keeps the earlier path. The field
+                // state at the break itself counts: open when the paragraph
+                // starts, opened or closed within it, or still open after it.
+                let break_in_field = starts_in_field
+                    || self.field.top().is_some()
+                    || !result.complex_field_boundaries.is_empty();
                 let lone_break = if result.runs.len() == 1 {
                     match &result.runs[0] {
                         DocRun::Break {
@@ -6860,7 +6867,7 @@ impl BodyParseCursor {
                         // kept as before: a frame, and a break inside a field.
                         // The elements stay as before; the line is a fact
                         // layout may decline (it then keeps the earlier path).
-                        let mut break_line = if starts_in_field || lone_break_split_mark {
+                        let mut break_line = if break_in_field || lone_break_split_mark {
                             None
                         } else {
                             page_break_line(child, &mut result).map(Box::new)
@@ -6899,7 +6906,7 @@ impl BodyParseCursor {
                         };
                         let mut result = result;
                         let mut break_line =
-                            if hinted_lone_break && !starts_in_field && !lone_break_split_mark {
+                            if hinted_lone_break && !break_in_field && !lone_break_split_mark {
                                 page_break_line(child, &mut result).map(Box::new)
                             } else {
                                 None
@@ -31364,6 +31371,16 @@ mod column_tests {
             );
         }
         let body = body_from(r#"<w:p><w:r><w:br w:type="page"/><w:t>after</w:t></w:r></w:p>"#);
+        assert!(body.iter().all(|element| line_of(element).is_none()));
+
+        // A break that is a field result keeps the earlier path, whatever
+        // the field state at the paragraph start.
+        let body = body_from(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> QUOTE "x" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        );
+        assert!(body
+            .iter()
+            .any(|element| matches!(element, BodyElement::PageBreak { .. })));
         assert!(body.iter().all(|element| line_of(element).is_none()));
 
         // pageBreakBefore travels with the line, so layout applies both or

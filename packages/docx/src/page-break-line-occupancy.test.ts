@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { normalizeInternalDocumentModel, normalizeOwnedInternalDocumentModel } from './parser-model.js';
+import { docxRenderedFontFamilies } from './document-content.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 // WORD_PAGE_BREAK_LINE_OCCUPANCY: a paragraph holding only a page break
@@ -45,6 +46,8 @@ type Options = Readonly<{
   ownSection?: boolean;
   /** Remove the parser's break-line facts, which leaves the earlier model. */
   withoutBreakLines?: boolean;
+  /** Children of w:footnotes (separators are added). */
+  footnotes?: string;
 }>;
 
 /** The wire without the parser-private break-line facts. */
@@ -58,8 +61,42 @@ const withoutBreakLineFacts = (value: unknown): unknown => {
   return value;
 };
 
-function layout(body: string, {
+function layout(body: string, options: Options = {}) {
+  return textsOf(layoutPages(body, options));
+}
+
+/** Each page's body blocks as `texts@top` (pt), for geometry comparisons. */
+function geometry(body: string, options: Options = {}) {
+  return layoutPages(body, options).map((page) => page.layers.body.map((block) => {
+    const texts: string[] = [];
+    JSON.stringify(block, (_key, value) => {
+      if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
+      return value;
+    });
+    return `${texts.join('')}@${Math.round(block.flowBounds.yPt * 100) / 100}`;
+  }).join(' | '));
+}
+
+function layoutPages(body: string, options: Options = {}) {
+  const document = documentFor(body, options);
+  const measureContext = {
+    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+    measureText(this: { font: string }, text: string) {
+      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+      return {
+        width: [...text].length * em / 2,
+        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
+        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
+      };
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
+  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+}
+
+function documentFor(body: string, {
   mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
+  footnotes,
 }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
@@ -68,7 +105,12 @@ function layout(body: string, {
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
       ${settings ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
+      ${footnotes !== undefined ? `<Relationship Id="fn" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
     </Relationships>`],
+    ...(footnotes !== undefined ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">
+      <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+      <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
+      ${footnotes}</w:footnotes>`] as [string, string]] : []),
     ...(header !== undefined ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${header}</w:hdr>`] as [string, string]] : []),
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
@@ -82,24 +124,11 @@ function layout(body: string, {
   ]);
   const parsed = JSON.parse(new TextDecoder().decode(parse_docx(bytes)));
   const wire = withoutBreakLines ? withoutBreakLineFacts(parsed) as typeof parsed : parsed;
-  const document = (owned ? normalizeOwnedInternalDocumentModel : normalizeInternalDocumentModel)(wire).document;
-  const measureContext = {
-    font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
-    measureText(this: { font: string }, text: string) {
-      const em = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
-      return {
-        width: [...text].length * em / 2,
-        fontBoundingBoxAscent: em * 0.8, fontBoundingBoxDescent: em * 0.2,
-        actualBoundingBoxAscent: em * 0.8, actualBoundingBoxDescent: em * 0.2,
-      };
-    },
-  } as unknown as CanvasRenderingContext2D;
-  const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
-  return textsOf(layoutDocument(document, services, { currentDateMs: 0 }).pages);
+  return (owned ? normalizeOwnedInternalDocumentModel : normalizeInternalDocumentModel)(wire).document;
 }
 
 /** The texts laid out on each page, in order. */
-function textsOf(pages: ReturnType<typeof layoutDocument>['pages']) {
+function textsOf(pages: ReturnType<typeof layoutPages>) {
   return pages.map((page) => {
     const texts: string[] = [];
     JSON.stringify(page.layers.body, (_key, value) => {
@@ -281,33 +310,52 @@ describe('parser facts that layout may decline', () => {
     expect(layout(body, { mode: 15, splitMark: true })).toEqual(['A', '', 'B,C']);
   });
 
-  it('lays out random documents in vertical sections as without the break-line facts', () => {
-    // Vertical sections are excluded from the rule, so the facts the parser
-    // adds must leave their pages unchanged.
-    for (let seed = 1; seed <= 120; seed += 1) {
-      const { body, mode, split } = randomBreakDocument(seed, true);
-      const options = { mode, splitMark: split, ownSection: true } as const;
-      expect(layout(body, options), `seed ${seed}`).toEqual(layout(body, { ...options, withoutBreakLines: true }));
-    }
-  });
+  it.each(['vertical', 'field', 'section'] as const)(
+    'lays out random documents in excluded contexts (%s) as without the break-line facts',
+    (context) => {
+      // The rule does not apply there, so the facts the parser adds must
+      // leave the pages and their geometry unchanged.
+      for (let seed = 1; seed <= 60; seed += 1) {
+        const { body, mode, split, footnotes } = randomBreakDocument(seed, context);
+        const options = { mode, splitMark: split, ownSection: true, footnotes } as const;
+        expect(geometry(body, options), `seed ${seed}`).toEqual(geometry(body, { ...options, withoutBreakLines: true }));
+      }
+    },
+    30_000,
+  );
 });
 
 /** Seeded random documents around lone page breaks (word-page-break-line-occupancy). */
-function randomBreakDocument(seed: number, vertical: boolean) {
+/** Contexts the rule excludes: vertical sections (with footnotes), a break
+ * inside a field result, a break whose next transition is a section start
+ * other than nextPage. */
+type ExcludedContext = 'vertical' | 'field' | 'section';
+
+function randomBreakDocument(seed: number, context: ExcludedContext) {
+  const vertical = context === 'vertical';
   let s = seed * 2654435761 % 4294967296 || 1;
   const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)]!;
   const textDirection = vertical ? '<w:textDirection w:val="tbRl"/>' : '';
   const sect = (type: string) => `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ''}<w:pgSz w:w="4000" w:h="2800"/>
     <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${textDirection}</w:sectPr>`;
-  const types = ['', 'nextPage', 'continuous', 'nextColumn', 'evenPage', 'oddPage'] as const;
+  const types = context === 'section'
+    ? ['continuous', 'nextColumn', 'evenPage', 'oddPage'] as const
+    : ['', 'nextPage', 'continuous', 'nextColumn', 'evenPage', 'oddPage'] as const;
+  const field = (runs: string) => context === 'field'
+    ? '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> QUOTE "x" </w:instrText></w:r>'
+      + `<w:r><w:fldChar w:fldCharType="separate"/></w:r>${runs}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+    : runs;
   const blocks: string[] = [];
   const count = 4 + Math.floor(rnd() * 10);
   for (let i = 0; i < count; i += 1) {
     const kind = rnd();
     if (kind < 0.35) {
       const lines = 1 + Math.floor(rnd() * 6);
-      for (let l = 0; l < lines; l += 1) blocks.push(`<w:p><w:r><w:t>T${i}.${l}</w:t></w:r></w:p>`);
+      for (let l = 0; l < lines; l += 1) {
+        const note = vertical && rnd() < 0.15 ? `<w:r><w:footnoteReference w:id="${1 + Math.floor(rnd() * 2)}"/></w:r>` : '';
+        blocks.push(`<w:p><w:r><w:t>T${i}.${l}</w:t></w:r>${note}</w:p>`);
+      }
     } else if (kind < 0.8) {
       const pPr = [
         rnd() < 0.2 ? '<w:keepNext/>' : '',
@@ -317,7 +365,7 @@ function randomBreakDocument(seed: number, vertical: boolean) {
           '<w:spacing w:line="480" w:lineRule="auto"/>', '<w:spacing w:before="200" w:line="300" w:lineRule="atLeast"/>']),
         pick(['', '<w:rPr><w:sz w:val="40"/></w:rPr>', '<w:rPr><w:vanish/></w:rPr>',
           '<w:rPr><w:del w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr>']),
-        rnd() < 0.3 ? sect(pick(types)) : '',
+        context === 'section' || rnd() < 0.3 ? sect(pick(types)) : '',
       ].join('');
       const hint = rnd() < 0.3 ? '<w:lastRenderedPageBreak/>' : '';
       const runs = pick([
@@ -327,7 +375,7 @@ function randomBreakDocument(seed: number, vertical: boolean) {
         `<w:r><w:t>Y${i}</w:t><w:br w:type="page"/></w:r>`,
         `<w:r><w:br w:type="column"/></w:r>`,
       ]);
-      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${runs}</w:p>`);
+      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${field(runs)}</w:p>`);
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
     } else {
@@ -337,5 +385,73 @@ function randomBreakDocument(seed: number, vertical: boolean) {
   const mode = pick([undefined, 12, 14, 15] as const);
   const split = rnd() < 0.4;
   const finalSection = sect(pick(types)).replace('<w:pgSz', rnd() < 0.3 ? '<w:cols w:num="2" w:space="0"/><w:pgSz' : '<w:pgSz');
-  return { body: `${blocks.join('')}${finalSection}`, mode, split };
+  const footnotes = vertical
+    ? `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(30)}</w:t></w:r></w:p></w:footnote>`
+      + `<w:footnote w:id="2"><w:p><w:r><w:t>${'M '.repeat(300)}</w:t></w:r></w:p></w:footnote>`
+    : undefined;
+  return { body: `${blocks.join('')}${finalSection}`, mode, split, footnotes };
 }
+
+describe('the earlier path where the rule does not apply (Sol round 3)', () => {
+  const same = (body: string, options: Options) => {
+    expect(geometry(body, options)).toEqual(geometry(body, { ...options, withoutBreakLines: true }));
+  };
+
+  it('gives no line to a break inside a field result', () => {
+    const fielded = '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> QUOTE "x" </w:instrText></w:r>'
+      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+    expect(layout(`${lines('L', 10)}${fielded}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), 'TEXT']);
+  });
+
+  it('keeps the earlier transition before a nextColumn section start', () => {
+    const columns = '<w:cols w:num="2" w:space="0"/>';
+    const ending = `<w:p><w:pPr>${sectPr(columns)}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+    const body = `${lines('L', 10)}${ending}${para('TEXT')}`;
+    same(body, { mode: 15, section: `<w:type w:val="nextColumn"/>${columns}` });
+  });
+
+  it('keeps the earlier transition before a continuous section that changes the sheet', () => {
+    const ending = `<w:p><w:pPr>${sectPr('<w:type w:val="continuous"/>')}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+    const body = `${lines('L', 10)}${ending}${para('TEXT')}`;
+    const wider = '<w:type w:val="continuous"/>';
+    same(body.replace('<w:pgSz w:w="4000"', '<w:pgSz w:w="5000"'), { mode: 15, section: wider });
+    same(body, { mode: 15, section: wider });
+  });
+
+  it('suppresses the destination top spacing after a skipped split mark, with a footnote on that page', () => {
+    // The 70pt space before is dropped at the top of the page the break
+    // opens (word-standalone-hard-page-break-top-spacing), also when the
+    // page is laid out again for its footnote.
+    const note = `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(60)}</w:t></w:r></w:p></w:footnote>`;
+    const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>';
+    const body = `${lines('L', 9)}${BREAK}${text}`;
+    const split = geometry(body, { mode: 15, splitMark: true, footnotes: note });
+    expect(split).toEqual(geometry(body, { mode: 15, footnotes: note }));
+    expect(split[1]).toMatch(/^TEXT1?@20(\.|$| )/);
+  });
+
+  it('places the successor of a hinted break as of an unhinted one', () => {
+    const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>';
+    const hinted = '<w:p><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
+    for (const before of [lines('L', 9), lines('L', 10)]) {
+      for (const options of [{ mode: 15, splitMark: true }, { mode: 15 }, { splitMark: true }, {}] as const) {
+        expect(geometry(`${before}${hinted}${text}`, options)).toEqual(geometry(`${before}${BREAK}${text}`, options));
+      }
+    }
+  });
+});
+
+describe('font demand of the break line', () => {
+  it('asks for the mark font of a break line only', () => {
+    const mark = '<w:rPr><w:rFonts w:ascii="MarkFace" w:hAnsi="MarkFace"/></w:rPr>';
+    const run = '<w:rFonts w:ascii="RunFace" w:hAnsi="RunFace"/>';
+    const families = (pPr: string, options: Options = {}) => docxRenderedFontFamilies(
+      documentFor(`${para('A')}${breakPara(pPr, run)}${para('B')}`, options),
+    );
+    expect(families(mark)).toContain('MarkFace');
+    expect(families(mark)).not.toContain('RunFace');
+    // No line, no demand: a hidden mark, and the earlier model.
+    expect(families(mark.replace('</w:rPr>', '<w:vanish/></w:rPr>'))).not.toContain('MarkFace');
+    expect(families(mark, { withoutBreakLines: true })).not.toContain('MarkFace');
+  });
+});
