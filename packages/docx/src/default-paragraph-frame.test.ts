@@ -78,30 +78,24 @@ it('retains defaults that size or position a frame, and lets direct frame proper
     '<w:framePr w:w="0" w:h="0" w:lines="1"/>',
     '<w:framePr w:w="0" w:h="0" w:lines=" 1 "/>',
     '<w:framePr w:w="0" w:h="bad"/>',
-  ]) {
-    expect(firstFrame(mixed), mixed).toBeDefined();
-    expect(firstFrame(mixed)?.w, mixed).toBeUndefined();
-  }
+  ]) expect(firstFrame(mixed), mixed).toMatchObject({ w: 0 });
   // Whitespace around the zeros is allowed by the xsd:integer lexical form.
   expect(firstFrame('<w:framePr w:w=" 0 " w:h="0"/>')).toBeUndefined();
-  // A direct frame over either non-bare default stays a frame.
+  // Neither non-bare default clears the width of a direct frame.
   for (const notBare of ['<w:framePr w:w="0" w:h="0" w:lines=" 1 "/>', '<w:framePr w:w="0" w:h="bad"/>']) {
     expect(firstFrame(notBare, '<w:framePr w:xAlign="right"/>'), notBare)
-      .toMatchObject({ xAlign: 'right' });
+      .toMatchObject({ xAlign: 'right', w: 0 });
   }
   // A frame the paragraph declares over the bare default sizes to its content.
   const overBare = firstFrame('<w:framePr w:w="0" w:h="0"/>', '<w:framePr w:xAlign="right"/>');
   expect(overBare).toMatchObject({ xAlign: 'right' });
   expect(overBare?.w).toBeUndefined();
-  // Over the explicit #2344 default, a direct or style-level frame inherits
-  // the zero width, which sizes it to its content as well (#2618).
-  for (const [direct, style] of [['<w:framePr w:xAlign="right"/>', ''], ['', '<w:framePr w:xAlign="right"/>']]) {
-    const frame = firstFrame(neutralFrame, direct, style);
-    expect(frame).toMatchObject({ xAlign: 'right', vAnchor: 'margin' });
-    expect(frame?.w).toBeUndefined();
-  }
+  // Over the explicit #2344 default, a direct or style-level frame keeps the
+  // inherited zero width.
+  expect(firstFrame(neutralFrame, '<w:framePr w:xAlign="right"/>')).toMatchObject({ xAlign: 'right', w: 0 });
+  expect(firstFrame(neutralFrame, '', '<w:framePr w:xAlign="right"/>')).toMatchObject({ xAlign: 'right', w: 0 });
   expect(firstFrame('<w:framePr w:w="0" w:h="0"/>', '', '<w:framePr w:xAlign="right"/>'))
-    .toMatchObject({ xAlign: 'right' });
+    .toMatchObject({ xAlign: 'right', w: 0 });
   expect(firstFrame(neutralFrame, '<w:framePr w:w="720"/>')).toMatchObject({
     w: 36, vAnchor: 'margin', xAlign: 'left', y: 0,
   });

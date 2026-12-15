@@ -352,6 +352,11 @@ pub struct LevelDef {
     /// both parts are parsed (see `StyleMap::resolve_numbering_level_backlinks`).
     /// `None` ⇒ no style association on this level.
     pub p_style: Option<String>,
+    /// The level's pPr authors a `<w:framePr>` (§17.9.6, §17.3.1.11). The
+    /// level's frame attributes are not part of the paragraph cascade here;
+    /// the flag only stops the cascade from cancelling a frame on the
+    /// assumption that every frame attribute is Word's default (#2618).
+    pub frame_pr_authored: bool,
 }
 
 /// ECMA-376 §17.9.20 `<w:numPicBullet>` — an image used as a list marker. The
@@ -402,6 +407,7 @@ impl Default for LevelDef {
             rpr: RunFmt::default(),
             pic_bullet: None,
             p_style: None,
+            frame_pr_authored: false,
         }
     }
 }
@@ -556,6 +562,7 @@ fn parse_level_def(
         rpr,
         pic_bullet,
         p_style,
+        frame_pr_authored: level_para.frame_pr.is_some(),
     }
 }
 

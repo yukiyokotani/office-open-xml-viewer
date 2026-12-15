@@ -429,7 +429,9 @@ pub struct ParaFmt {
     /// A neutral document default supplies attributes to higher framePr layers.
     /// Share it across resolutions until a paragraph actually declares a frame.
     neutral_frame_defaults: Option<Arc<FramePrFacts>>,
-    /// A style, numbering level or direct pPr (not the document default)
+    /// The neutral default is the bare `w="0" h="0"` element (docx-083).
+    neutral_frame_bare: bool,
+    /// A paragraph style or the direct pPr (not the document default)
     /// authored a framePr in this cascade; see [`ParaFmt::resolved_frame_pr`].
     frame_above_defaults: bool,
 }
@@ -438,13 +440,17 @@ impl ParaFmt {
     /// The effective text frame after the whole cascade, or `None` when the
     /// paragraph is not framed.
     ///
-    /// A framePr that a style, numbering level or the paragraph authors drops
+    /// A framePr that a paragraph style or the paragraph itself authors drops
     /// the frame when every resolved frame property is Word's default
     /// ([`FramePrFacts::restores_word_defaults`]). Frames that come only from
     /// the document default keep their own rules (#2344, #2459).
-    pub fn resolved_frame_pr(&self) -> Option<crate::types::FramePr> {
+    ///
+    /// `numbering_frame` is set when the paragraph's numbering level authors
+    /// a framePr. Those attributes do not reach this cascade, so the frame is
+    /// never judged as restoring Word's defaults then.
+    pub fn resolved_frame_pr(&self, numbering_frame: bool) -> Option<crate::types::FramePr> {
         let facts = self.frame_pr.as_deref()?;
-        if self.frame_above_defaults && facts.restores_word_defaults() {
+        if !numbering_frame && self.frame_above_defaults && facts.restores_word_defaults() {
             return None;
         }
         Some(facts.resolve())
@@ -567,7 +573,8 @@ impl FramePrFacts {
     ///
     /// No control covers a page anchor, a non-text `hAnchor`, an `x`
     /// offset, distances or a drop cap next to these defaults; any of these
-    /// keeps the frame.
+    /// keeps the frame. Under an explicit `vAnchor="text"`, §17.3.1.11
+    /// ignores `yAlign`, so only a zero `y` counts as inline there.
     fn restores_word_defaults(&self) -> bool {
         let zero = |value: Option<f64>| value.unwrap_or(0.0) == 0.0;
         let auto_height = zero(self.h) || self.h_rule.as_deref() == Some("auto");
@@ -575,9 +582,11 @@ impl FramePrFacts {
             Some(align) => align == "left",
             None => self.x.is_none(),
         };
-        let inline = match self.y_align.as_deref() {
-            Some(align) => align == "inline",
-            None => zero(self.y),
+        // §17.3.1.11 ignores yAlign under an explicit vAnchor="text", so the
+        // offset decides there; elsewhere yAlign supersedes y.
+        let inline = match (self.v_anchor.as_deref(), self.y_align.as_deref()) {
+            (Some("text"), _) | (_, None) => zero(self.y),
+            (_, Some(align)) => align == "inline",
         };
         zero(self.w)
             && auto_height
@@ -619,13 +628,12 @@ impl FramePrFacts {
             // hSpace / vSpace default 0 (§17.3.1.11).
             h_space: self.h_space.unwrap_or(0.0),
             v_space: self.v_space.unwrap_or(0.0),
-            // ECMA-376 §17.3.1.11 makes a present w exact, but Word sizes a
-            // frame with w="0" to its content ([MS-DOC] 2.6.2 sprmPDxaWidth:
-            // 0 is automatic width; Word PDFs in #2618 keep the text of a
-            // w="0" frame on one line), so 0 resolves to automatic like h.
-            w: self.w.filter(|value| *value != 0.0),
-            // x/y are kept Option so the renderer can tell an absent position
-            // from an explicit 0; §17.3.1.11 assumes 0 when consumed.
+            // w/h/x/y are kept Option so the renderer can tell "auto" (absent)
+            // from an explicit 0; §17.3.1.11 assumes 0 when consumed. An
+            // authored w="0" stays on the wire for frame identity; sizing
+            // reads it as automatic width (frame-geometry.ts
+            // frameAuthoredWidthPt, #2618).
+            w: self.w,
             h,
             x: self.x,
             y: self.y,
@@ -982,6 +990,7 @@ impl StyleMap {
                             .and_then(|value| parse_measure_to_pt(&value, 20.0))
                             == Some(0.0)
                 {
+                    defaults_para.neutral_frame_bare = bare;
                     defaults_para.neutral_frame_defaults =
                         defaults_para.frame_pr.take().map(Arc::from);
                 }
@@ -1739,6 +1748,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     // width and alignment.
     if let Some(defaults) = &src.neutral_frame_defaults {
         dst.neutral_frame_defaults = Some(Arc::clone(defaults));
+        dst.neutral_frame_bare = src.neutral_frame_bare;
     }
     if let Some(src_frame) = &src.frame_pr {
         dst.frame_above_defaults |= src.frame_above_defaults;
@@ -1775,6 +1785,24 @@ fn is_bare_zero_size_frame(node: roxmltree::Node) -> bool {
     }
     names.sort_unstable();
     names == ["h", "w"]
+}
+
+/// Layer a paragraph's DIRECT pPr over its resolved style chain.
+///
+/// Word's PDFs of public corpus docx-083 size a frame that the paragraph
+/// itself declares without a width (B2, B3) to its content when the only
+/// inherited frame attributes are the bare `<w:framePr w:w="0" w:h="0"/>`
+/// document default, as for an omitted width (§17.3.1.11). The explicit
+/// #2344 default and frames that a style declares keep the inherited width.
+pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
+    let inherited_frame = dst.frame_pr.is_some();
+    apply_para(dst, src);
+    let direct_without_width = src.frame_pr.as_ref().is_some_and(|frame| frame.w.is_none());
+    if !inherited_frame && direct_without_width && dst.neutral_frame_bare {
+        if let Some(frame) = dst.frame_pr.as_mut() {
+            frame.w = None;
+        }
+    }
 }
 
 /// Layer the run format `src` OVER `dst`: every property `src` explicitly sets
@@ -3830,7 +3858,7 @@ mod tests {
             let mut cascade = ParaFmt::default();
             apply_para(&mut cascade, &para_fmt_from(TITLE));
             apply_para(&mut cascade, &para_fmt_from(subtitle));
-            cascade.resolved_frame_pr()
+            cascade.resolved_frame_pr(false)
         };
         assert!(
             frame(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
@@ -3844,7 +3872,7 @@ mod tests {
                 r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
             ),
         );
-        assert!(direct.resolved_frame_pr().is_none());
+        assert!(direct.resolved_frame_pr(false).is_none());
 
         let without_w = frame(r#"<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
             .expect("the inherited width keeps the frame");
@@ -3856,8 +3884,9 @@ mod tests {
             r#"<w:framePr w:w="0"/>"#,
         ] {
             let resolved = frame(kept).unwrap_or_else(|| panic!("{kept} keeps the frame"));
-            // [MS-DOC] sprmPDxaWidth: 0 is automatic width, not 0 pt.
-            assert_eq!(resolved.w, None, "{kept}");
+            // The authored 0 stays for frame identity; layout sizes it
+            // automatically ([MS-DOC] sprmPDxaWidth).
+            assert_eq!(resolved.w, Some(0.0), "{kept}");
         }
         assert_eq!(
             frame(r#"<w:framePr w:yAlign="inline"/>"#).unwrap().w,
@@ -3893,17 +3922,40 @@ mod tests {
             &mut zero_y,
             &para_fmt_from(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#),
         );
-        assert!(zero_y.resolved_frame_pr().is_none());
+        assert!(zero_y.resolved_frame_pr(false).is_none());
         assert!(para_fmt_from(
             r#"<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>"#
         )
-        .resolved_frame_pr()
+        .resolved_frame_pr(false)
         .is_none());
         // Spelled-out defaults that position nothing still cancel.
         assert!(frame(
-            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:xAlign="left" w:hAnchor="text" w:vAnchor="text" w:hSpace="0" w:vSpace="0" w:dropCap="none"/>"#
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:xAlign="left" w:hAnchor="text" w:hSpace="0" w:vSpace="0" w:dropCap="none"/>"#
         )
         .is_none());
+        // §17.3.1.11 ignores yAlign under an explicit vAnchor="text": the
+        // inherited 1-twip offset, or an own one, keeps the frame.
+        for kept in [
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:vAnchor="text"/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:vAnchor="text" w:y="720"/>"#,
+        ] {
+            assert!(frame(kept).is_some(), "{kept}");
+        }
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="720" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_some()
+        );
+        assert!(
+            para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="0" w:yAlign="inline"/>"#)
+                .resolved_frame_pr(false)
+                .is_none()
+        );
+        // A numbering level's framePr does not reach this cascade, so a
+        // paragraph whose level authors one is never judged cancelled.
+        assert!(para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#)
+            .resolved_frame_pr(true)
+            .is_some());
 
         // A document-default frame keeps its own rules (#2344, #2459): the
         // cancellation applies only to frames a style or paragraph authors.
@@ -3911,7 +3963,7 @@ mod tests {
         defaults.frame_above_defaults = false;
         let mut paragraph = ParaFmt::default();
         apply_para(&mut paragraph, &defaults);
-        assert!(paragraph.resolved_frame_pr().is_some());
+        assert!(paragraph.resolved_frame_pr(false).is_some());
     }
 
     // Extreme XML depth is rejected before retaining a DOM or entering the

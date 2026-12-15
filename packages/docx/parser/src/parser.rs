@@ -34,7 +34,7 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
+    apply_direct_para, apply_run, merge_cond_layers, merge_tab_stops, merge_table_margin_layer,
     parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt, RawTblBorders, RunFmt, StyleMap,
 };
 use crate::types::*;
@@ -8829,7 +8829,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // drift: an earlier hand-written copy here omitted para_borders / shading /
         // pageBreakBefore / contextualSpacing / keepNext / keepLines / widowControl,
         // dropping every DIRECT pBdr (sample-14's full-width references rule).
-        apply_para(&mut base_para, &direct_para);
+        apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
             apply_direct_run(&mut mark_run, &direct_run);
@@ -9024,10 +9024,13 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // defaults and table formatting, then style-origin numbering, then the
     // paragraph style, then directly selected numbering, then direct pPr. Each
     // layer's clears remove lower stops at their positions.
-    let level_tabs = numbering
+    let selected_level = numbering
         .as_ref()
-        .and_then(|num| num_map.get_level(num.num_id, num.level))
-        .and_then(|l| l.tab_stops.clone());
+        .and_then(|num| num_map.get_level(num.num_id, num.level));
+    let level_tabs = selected_level.and_then(|l| l.tab_stops.clone());
+    // A level framePr keeps a frame the cascade would otherwise cancel
+    // (ParaFmt::resolved_frame_pr).
+    let numbering_level_frame = selected_level.is_some_and(|l| l.frame_pr_authored);
     let tab_stops = match level_tabs.as_deref() {
         Some(level_tabs) => {
             let layer = |base: Vec<(f64, String, String)>, fmt: &ParaFmt| {
@@ -9162,7 +9165,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         snap_to_grid: base_para.snap_to_grid,
         // ECMA-376 §17.3.1.11 — text-frame / drop-cap properties, resolved
         // through the style chain. Some ⇒ paragraph is part of a text frame.
-        frame_pr: base_para.resolved_frame_pr().map(Box::new),
+        frame_pr: base_para
+            .resolved_frame_pr(numbering_level_frame)
+            .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
     }
 }

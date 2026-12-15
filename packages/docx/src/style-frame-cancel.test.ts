@@ -3,6 +3,7 @@ import { beforeAll, expect, it } from 'vitest';
 import { storeZip } from './conformance/generate.js';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { effectiveFrameIdentity } from './layout/frame.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { measureContext } from './test-support/tab-fitting.test-support.js';
 import { textRunsForPage } from './text-run-projection.js';
@@ -24,19 +25,22 @@ beforeAll(async () => {
 });
 
 function loadModel(subtitleFrame: string, direct = false) {
-  const styles = `<w:styles xmlns:w="${W}">`
-    + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
-    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr>${TITLE_FRAME}<w:spacing w:before="1920"/></w:pPr></w:style>`
-    + `<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Title"/><w:pPr>${direct ? '' : subtitleFrame}<w:spacing w:before="240" w:after="0"/></w:pPr></w:style>`
-    + '</w:styles>';
+  const styles = '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/>'
+    + `<w:pPr>${TITLE_FRAME}<w:spacing w:before="1920"/></w:pPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Title"/><w:pPr>${direct ? '' : subtitleFrame}<w:spacing w:before="240" w:after="0"/></w:pPr></w:style>`;
   const body = '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Framed title</w:t></w:r></w:p>'
     + `<w:p><w:pPr><w:pStyle w:val="Subtitle"/>${direct ? subtitleFrame : ''}</w:pPr><w:r><w:t>Subtitle text that stays on one line</w:t></w:r></w:p>`
     + '<w:p><w:r><w:t>Body text in the normal flow.</w:t></w:r></w:p>';
+  return loadDocument(body, styles);
+}
+
+function loadDocument(body: string, styles = '', numbering?: string) {
   const parts = [
-    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>'],
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>'],
     ['_rels/.rels', `<Relationships xmlns="${P}"><Relationship Id="doc" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
-    ['word/_rels/document.xml.rels', `<Relationships xmlns="${P}"><Relationship Id="styles" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
-    ['word/styles.xml', styles],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="${P}"><Relationship Id="styles" Type="${R}/styles" Target="styles.xml"/>${numbering ? `<Relationship Id="numbering" Type="${R}/numbering" Target="numbering.xml"/>` : ''}</Relationships>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${styles}</w:styles>`],
+    ...(numbering ? [['word/numbering.xml', `<w:numbering xmlns:w="${W}">${numbering}</w:numbering>`] as const] : []),
     ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1418" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`],
   ] as const;
   const encoder = new TextEncoder();
@@ -80,9 +84,9 @@ it('keeps a frame for each variant Word keeps, and sizes a zero width to its con
     '<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>',
     '<w:framePr w:w="0"/>',
   ]) {
-    const frame = subtitleFrame(variant);
-    expect(frame, variant).toBeDefined();
-    expect(frame?.w, variant).toBeUndefined();
+    // The authored zero stays on the frame for its identity; layout sizes
+    // it to its content (frameAuthoredWidthPt).
+    expect(subtitleFrame(variant)?.w, variant).toBe(0);
   }
   expect(subtitleFrame('<w:framePr w:yAlign="inline"/>')?.w).toBeCloseTo(467.8);
 });
@@ -108,4 +112,43 @@ it('keeps the text of a w="0" frame on one line', () => {
   const subtitle = textRunsForPage(result, 0, { scale: 1 }).filter((run) => run.text.includes('Subtitle'));
   expect(subtitle.length).toBeGreaterThan(0);
   expect(new Set(subtitle.map((run) => run.y)).size).toBe(1);
+});
+
+it('reads y, not yAlign, under an explicit vAnchor="text"', () => {
+  // §17.3.1.11 ignores yAlign when vAnchor is "text"; the offset keeps a frame.
+  expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:vAnchor="text"/>'))
+    .toMatchObject({ vAnchor: 'text', y: 0.05 });
+  const own = '<w:framePr w:vAnchor="text" w:y="720" w:yAlign="inline"/>';
+  const model = loadDocument(`<w:p><w:pPr>${own}</w:pPr><w:r><w:t>Offset frame</w:t></w:r></w:p>`);
+  expect(model.body[0]).toMatchObject({ framePr: { vAnchor: 'text', y: 36, yAlign: 'inline' } });
+});
+
+it('keeps a zero-width frame apart from an adjacent automatic-width frame', () => {
+  const frame = (width: string) => `<w:framePr ${width} w:vAnchor="page" w:y="1440" w:wrap="notBeside"/>`;
+  const model = loadDocument(
+    `<w:p><w:pPr>${frame('w:w="0"')}</w:pPr><w:r><w:t>Zero</w:t></w:r></w:p>`
+      + `<w:p><w:pPr>${frame('')}</w:pPr><w:r><w:t>Automatic</w:t></w:r></w:p>`,
+  );
+  const [zero, automatic] = model.body;
+  if (zero?.type !== 'paragraph' || automatic?.type !== 'paragraph') throw new Error('Expected paragraphs');
+  expect(zero.framePr?.w).toBe(0);
+  expect(automatic.framePr?.w).toBeUndefined();
+  expect(effectiveFrameIdentity(zero.framePr!)).not.toBe(effectiveFrameIdentity(automatic.framePr!));
+});
+
+it('keeps a frame whose numbering level authors a framePr', () => {
+  // The level's frame attributes do not join the paragraph cascade, so the
+  // paragraph's own wrap="auto" is never judged as restoring every default.
+  const numbering = '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
+    + '<w:lvlText w:val="%1."/><w:pPr><w:framePr w:hAnchor="page" w:x="720"/></w:pPr></w:lvl></w:abstractNum>'
+    + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+  const numPr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+  const styles = `<w:style w:type="paragraph" w:styleId="Listed"><w:name w:val="Listed"/><w:pPr>${numPr}<w:framePr w:wrap="auto"/></w:pPr></w:style>`;
+  const model = loadDocument(
+    `<w:p><w:pPr>${numPr}<w:framePr w:wrap="auto"/></w:pPr><w:r><w:t>Direct</w:t></w:r></w:p>`
+      + '<w:p><w:pPr><w:pStyle w:val="Listed"/></w:pPr><w:r><w:t>Style</w:t></w:r></w:p>',
+    styles,
+    numbering,
+  );
+  for (const paragraph of model.body) expect(paragraph, JSON.stringify(paragraph)).toMatchObject({ framePr: { wrap: 'auto' } });
 });
