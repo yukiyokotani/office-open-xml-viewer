@@ -28,6 +28,17 @@ const BREAK = breakPara();
 const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const pic = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const v = 'urn:schemas-microsoft-com:vml';
+const w10 = 'urn:schemas-microsoft-com:office:word';
+const REVISION = 'w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z"';
+/** A footnote holding a deleted page-positioned VML rect: the markup view
+ * shows it, carried by the body's last laid-out paragraph. */
+const DELETED_RECT_NOTE = `<w:footnote w:id="1"><w:p><w:del ${REVISION}><w:r><w:pict><v:rect style="position:absolute;`
+  + 'margin-left:20pt;margin-top:20pt;width:40pt;height:20pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page" '
+  + 'fillcolor="black" stroked="f"><w10:wrap type="none"/></v:rect></w:pict></w:r></w:del><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
+const NOTE_REF = '<w:r><w:footnoteReference w:id="1"/></w:r>';
+/** An in-flow table whose one row has no cells. */
+const CELLLESS_TABLE = '<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr/></w:tbl>';
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
 const graphic = (cx: number, cy: number) => `<wp:docPr id="1" name="p"/><a:graphic><a:graphicData uri="${pic}"><pic:pic>`
   + '<pic:nvPicPr><pic:cNvPr id="1" name="a.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
@@ -67,6 +78,8 @@ type Options = Readonly<{
   withoutBreakLines?: boolean;
   /** Children of w:footnotes (separators are added). */
   footnotes?: string;
+  /** Lay out the markup view (tracked changes shown). */
+  markup?: boolean;
 }>;
 
 /** The wire without the parser-private break-line facts. */
@@ -89,11 +102,19 @@ function geometry(body: string, options: Options = {}) {
   return geometryOf(layoutPages(body, options));
 }
 
-/** Each page's geometry followed by the bookmarks that resolve to it. */
+/** Each page's geometry followed by the bookmarks that resolve to it and
+ * the number of drawings its body paints. */
 function geometryAndBookmarks(body: string, options: Options = {}) {
   const pages = layoutPages(body, options);
   const blocks = geometryOf(pages);
-  return pages.map((page, index) => `${blocks[index]} #${page.bookmarkStarts.map((start) => start.name).join(',')}`);
+  return pages.map((page, index) => {
+    let drawings = 0;
+    JSON.stringify(page.layers.body, (key, value) => {
+      if (key === 'drawings' && Array.isArray(value)) drawings += value.length;
+      return value;
+    });
+    return `${blocks[index]} #${page.bookmarkStarts.map((start) => start.name).join(',')} ~${drawings}`;
+  });
 }
 
 function geometryOf(pages: ReturnType<typeof layoutPages>) {
@@ -121,7 +142,9 @@ function layoutPages(body: string, options: Options = {}) {
     },
   } as unknown as CanvasRenderingContext2D;
   const services = createLayoutServices(document, { measureContext, allowFootnoteContinuation: true });
-  return layoutDocument(document, services, { currentDateMs: 0 }).pages;
+  return layoutDocument(document, services, {
+    currentDateMs: 0, ...(options.markup ? { showTrackedChanges: true } : {}),
+  }).pages;
 }
 
 function documentFor(body: string, {
@@ -139,7 +162,7 @@ function documentFor(body: string, {
       ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
       ${footnotes !== undefined ? `<Relationship Id="fn" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
     </Relationships>`],
-    ...(footnotes !== undefined ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">
+    ...(footnotes !== undefined ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}" xmlns:v="${v}" xmlns:w10="${w10}">
       <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
       <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
       ${footnotes}</w:footnotes>`] as [string, string]] : []),
@@ -346,14 +369,15 @@ describe('parser facts that layout may decline', () => {
   });
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
-    'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark'] as const)(
+    'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
+    'carriedAnchors'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
       // leave the pages and their geometry unchanged.
       for (let seed = 1; seed <= 60; seed += 1) {
-        const { body, mode, split, footnotes } = randomBreakDocument(seed, context);
-        const options = { mode, splitMark: split, ownSection: true, footnotes } as const;
+        const { body, mode, split, footnotes, markup } = randomBreakDocument(seed, context);
+        const options = { mode, splitMark: split, ownSection: true, footnotes, markup } as const;
         // A generated document the paginator rejects must be rejected alike.
         const outcome = (variant: Options) => {
           try { return geometryAndBookmarks(body, variant); } catch (error) { return `throws ${(error as Error).message}`; }
@@ -374,9 +398,12 @@ describe('parser facts that layout may decline', () => {
  * a break whose nextPage section start carries the line before an
  * unmeasured successor, a successor holding a field (also after a section
  * start carrying the line), and a split mark (always on, mode 15) that
- * carries a bookmark. Sections may have two columns in every context. */
+ * carries a bookmark, a break or mark under revision (both views), and
+ * note shapes carried by the last paragraph after a break (markup view).
+ * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
-  | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark';
+  | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
+  | 'carriedAnchors';
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -409,10 +436,14 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
     if (kind < 0.35) {
       const lines = 1 + Math.floor(rnd() * 6);
       for (let l = 0; l < lines; l += 1) {
-        const note = vertical && rnd() < 0.15 ? `<w:r><w:footnoteReference w:id="${1 + Math.floor(rnd() * 2)}"/></w:r>` : '';
+        const note = vertical && rnd() < 0.15 ? `<w:r><w:footnoteReference w:id="${1 + Math.floor(rnd() * 2)}"/></w:r>`
+          : context === 'carriedAnchors' && rnd() < 0.3 ? NOTE_REF : '';
         blocks.push(`<w:p><w:r><w:t>T${i}.${l}</w:t></w:r>${note}</w:p>`);
       }
-    } else if (kind < 0.8) {
+    } else if (kind < 0.8 && context !== 'carriedAnchors') {
+      // revisedBreak: the break runs sit in a revision, or else the mark has one.
+      const wrapRevision = context === 'revisedBreak' && rnd() < 0.7
+        ? pick(['w:del', 'w:ins', 'w:moveFrom', 'w:moveTo']) : null;
       const pPr = [
         rnd() < 0.2 ? '<w:keepNext/>' : '',
         context === 'bookmarkedSplitMark' && rnd() < 0.3 ? '<w:shd w:val="clear" w:color="auto" w:fill="FFEE00"/>' : '',
@@ -420,8 +451,11 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         rnd() < 0.15 ? '<w:framePr w:w="1000" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>' : '',
         pick(['', '<w:spacing w:line="1800" w:lineRule="exact"/>', '<w:spacing w:line="3000" w:lineRule="exact"/>',
           '<w:spacing w:line="480" w:lineRule="auto"/>', '<w:spacing w:before="200" w:line="300" w:lineRule="atLeast"/>']),
-        pick(['', '<w:rPr><w:sz w:val="40"/></w:rPr>', '<w:rPr><w:vanish/></w:rPr>',
-          '<w:rPr><w:del w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr>']),
+        context === 'revisedBreak' && wrapRevision === null
+          ? pick([`<w:rPr><w:ins ${REVISION}/></w:rPr>`, `<w:rPr><w:moveTo ${REVISION}/></w:rPr>`,
+            `<w:rPr><w:rPrChange ${REVISION}><w:rPr/></w:rPrChange></w:rPr>`])
+          : pick(['', '<w:rPr><w:sz w:val="40"/></w:rPr>', '<w:rPr><w:vanish/></w:rPr>',
+            '<w:rPr><w:del w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr>']),
         context === 'sectionCarried' ? sect('nextPage')
           : context === 'section' || rnd() < 0.3 ? sect(pick(types)) : '',
       ].join('');
@@ -433,8 +467,9 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         `<w:r><w:t>Y${i}</w:t><w:br w:type="page"/></w:r>`,
         `<w:r><w:br w:type="column"/></w:r>`,
       ]);
+      const revised = (runs: string) => wrapRevision === null ? runs : `<${wrapRevision} ${REVISION}>${runs}</${wrapRevision}>`;
       const anchor = context === 'bookmarkedSplitMark' ? `<w:bookmarkStart w:id="${i}" w:name="B${i}"/>` : '';
-      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${field(runs)}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
+      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${revised(field(runs))}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
       if (context === 'frameNext') blocks.push(FRAME(`F${i}`));
       if (context === 'collapsedMarkNext') blocks.push(`<w:p><w:pPr>${sect('continuous')}</w:pPr></w:p>`);
@@ -453,17 +488,24 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
   }
   const mode = context === 'bookmarkedSplitMark' ? 15 : pick([undefined, 12, 14, 15] as const);
   const split = context === 'bookmarkedSplitMark' || rnd() < 0.4;
+  if (context === 'carriedAnchors') {
+    // The shape rides the text after the break, or the retained split mark
+    // when the body ends with a cell-less row.
+    blocks.push(`<w:p><w:r><w:t>REF</w:t></w:r>${NOTE_REF}</w:p>`, BREAK,
+      split && mode === 15 && rnd() < 0.5 ? CELLLESS_TABLE : para('Z'));
+  }
   const finalSection = sect(pick(types));
-  const footnotes = vertical
+  const footnotes = context === 'carriedAnchors' ? DELETED_RECT_NOTE : vertical
     ? `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(30)}</w:t></w:r></w:p></w:footnote>`
       + `<w:footnote w:id="2"><w:p><w:r><w:t>${'M '.repeat(300)}</w:t></w:r></w:p></w:footnote>`
     : undefined;
-  return { body: `${blocks.join('')}${finalSection}`, mode, split, footnotes };
+  const markup = context === 'carriedAnchors' || (context === 'revisedBreak' && rnd() < 0.5);
+  return { body: `${blocks.join('')}${finalSection}`, mode, split, footnotes, markup };
 }
 
 describe('the earlier path where the rule does not apply (Sol round 3)', () => {
   const same = (body: string, options: Options) => {
-    expect(geometry(body, options)).toEqual(geometry(body, { ...options, withoutBreakLines: true }));
+    expect(geometryAndBookmarks(body, options)).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
   };
 
   it('gives no line to a break inside a field result', () => {
@@ -564,6 +606,37 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
     // A bare split mark is still replaced by the line (r9).
     expect(layout(`${lines('L', 10)}${BREAK}${para('TEXT')}`, { mode: 15, splitMark: true })).toEqual([range('L', 10), '', 'TEXT']);
+  });
+
+  it('keeps the earlier path where the break or its mark is under revision', () => {
+    for (const view of [false, true]) {
+      for (const k of [0, 9, 10]) {
+        for (const tag of ['w:del', 'w:ins', 'w:moveFrom', 'w:moveTo']) {
+          const body = `${lines('L', k)}<w:p><${tag} ${REVISION}><w:r><w:br w:type="page"/></w:r></${tag}></w:p>${para('TEXT')}`;
+          same(body, { mode: 15, markup: view });
+          same(body, { mode: 15, markup: view, splitMark: true });
+        }
+        for (const mark of [`<w:ins ${REVISION}/>`, `<w:moveTo ${REVISION}/>`, `<w:rPrChange ${REVISION}><w:rPr/></w:rPrChange>`]) {
+          same(`${lines('L', k)}${breakPara(`<w:rPr>${mark}</w:rPr>`)}${para('TEXT')}`, { mode: 15, markup: view });
+        }
+      }
+    }
+  });
+
+  it('keeps the earlier path where note shapes ride the split mark or the successor', () => {
+    // Markup view: a deleted note shape rides the last laid-out paragraph,
+    // here the retained split mark (the body ends with a cell-less row) or
+    // the text after the break.
+    const options = { mode: 15, splitMark: true, markup: true, footnotes: DELETED_RECT_NOTE } as const;
+    for (const k of [9, 10]) {
+      for (const tail of [CELLLESS_TABLE, para('TEXT')]) {
+        const body = `${lines('L', k - 1)}<w:p><w:r><w:t>REF</w:t></w:r>${NOTE_REF}</w:p>${BREAK}${tail}`;
+        const pages = geometryAndBookmarks(body, options);
+        expect(pages).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
+        expect(pages.some((page) => page.endsWith('~1'))).toBe(true);
+        same(body, { ...options, splitMark: false });
+      }
+    }
   });
 
   it('keeps the earlier path before a page-anchored frame', () => {

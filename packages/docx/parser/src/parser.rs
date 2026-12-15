@@ -6504,12 +6504,27 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// multiple becomes single. Only what measures the line, and the
 /// paragraph's pageBreakBefore, is kept. None where the mark is not shown on that line:
 /// hidden (§17.3.2.41) or deleted (§17.13.5.15), which joins the paragraph
-/// to the next one, and in a frame (§17.3.1.11, unmeasured).
+/// to the next one, and in a frame (§17.3.1.11, unmeasured). None too where
+/// the break or its mark is under revision (§17.13.5): a deleted or moved
+/// break is gone from the final view, an inserted one or a mark revision is
+/// unmeasured, so every revision keeps the earlier path.
 fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Option<DocParagraph> {
-    let mark_deleted = child_w(node, "pPr")
+    let mark_revised = child_w(node, "pPr")
         .and_then(|ppr| child_w(ppr, "rPr"))
-        .is_some_and(|rpr| child_w(rpr, "del").is_some());
-    if paragraph.mark_vanish || mark_deleted || paragraph.frame_pr.is_some() {
+        .is_some_and(|rpr| {
+            rpr.children().any(|child| {
+                is_w_ns(child.tag_name().namespace())
+                    && matches!(
+                        child.tag_name().name(),
+                        "ins" | "del" | "moveFrom" | "moveTo" | "rPrChange"
+                    )
+            })
+        });
+    if paragraph.mark_vanish
+        || mark_revised
+        || paragraph.run_revisions.iter().any(Option::is_some)
+        || paragraph.frame_pr.is_some()
+    {
         return None;
     }
     // Copy the paragraph without the content and identity the line does not
@@ -6763,18 +6778,6 @@ impl BodyParseCursor {
                     }
                 }
                 apply_matching_leading_break(&mut result, &self.ref_leading_breaks);
-                // word-page-break-line-occupancy: whether the paragraph holds
-                // any part of a field (§17.16), which a break line before it
-                // leaves unmeasured.
-                result.touches_field = starts_in_field
-                    || self.field.top().is_some()
-                    || child.descendants().any(|node| {
-                        is_w_ns(node.tag_name().namespace())
-                            && matches!(
-                                node.tag_name().name(),
-                                "fldSimple" | "fldChar" | "instrText" | "delInstrText"
-                            )
-                    });
                 let (split_pg_break_and_para_mark, lone_break_split_mark) = match self.flow {
                     StoryFlow::MainBody {
                         split_pg_break_and_para_mark,
@@ -6794,6 +6797,18 @@ impl BodyParseCursor {
                         );
                     }
                 };
+                // word-page-break-line-occupancy: whether this body paragraph
+                // holds any part of a field (§17.16), which a break line before
+                // it leaves unmeasured.
+                result.touches_field = starts_in_field
+                    || self.field.top().is_some()
+                    || child.descendants().any(|node| {
+                        is_w_ns(node.tag_name().namespace())
+                            && matches!(
+                                node.tag_name().name(),
+                                "fldSimple" | "fldChar" | "instrText" | "delInstrText"
+                            )
+                    });
                 // word-page-break-line-occupancy: a page break inside a field
                 // result is unmeasured and keeps the earlier path. The field
                 // state at the break itself counts: open when the paragraph
@@ -31384,6 +31399,32 @@ mod column_tests {
             );
         }
         let body = body_from(r#"<w:p><w:r><w:br w:type="page"/><w:t>after</w:t></w:r></w:p>"#);
+        assert!(body.iter().all(|element| line_of(element).is_none()));
+
+        // A break or mark under any revision keeps the earlier path; the
+        // elements stay those of main (the break is still emitted).
+        let revision = r#"w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z""#;
+        for tag in ["del", "ins", "moveFrom", "moveTo"] {
+            let body = body_from(&format!(
+                r#"<w:p><w:{tag} {revision}><w:r><w:br w:type="page"/></w:r></w:{tag}></w:p>"#
+            ));
+            assert!(
+                body.iter().all(|element| line_of(element).is_none()),
+                "{tag}"
+            );
+        }
+        for mark in ["ins", "moveTo", "moveFrom"] {
+            let body = body_from(&format!(
+                r#"<w:p><w:pPr><w:rPr><w:{mark} {revision}/></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
+            ));
+            assert!(
+                body.iter().all(|element| line_of(element).is_none()),
+                "{mark}"
+            );
+        }
+        let body = body_from(&format!(
+            r#"<w:p><w:pPr><w:rPr><w:rPrChange {revision}><w:rPr/></w:rPrChange></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
+        ));
         assert!(body.iter().all(|element| line_of(element).is_none()));
 
         // A break that is a field result keeps the earlier path, whatever

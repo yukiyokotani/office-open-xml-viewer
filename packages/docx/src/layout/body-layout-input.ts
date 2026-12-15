@@ -172,8 +172,12 @@ export interface BodyParagraphSourceInput {
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph holds any part of a field
    * (§17.16), simple or complex, code or result. */
   readonly authoredField?: true;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph carries note shapes
+   * after its own content (parser-model withNoteShapeHostParagraph). */
+  readonly carriedAnchorRuns?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph is only its mark, with no
-   * content, no anchors (bookmarks, comment ranges) and no numbering,
+   * content (carried note shapes included), no anchors (bookmarks, comment
+   * ranges) and no numbering,
    * borders or shading. */
   readonly markOnly?: true;
   /** Mutually exclusive Word/LibreOffice section-mark spacing interop role

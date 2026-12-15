@@ -1301,6 +1301,8 @@ export function publicAnchorBridge(
 
 function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsPageBreak = true) {
   const joinsNext = joinsNextParagraphs.has(paragraph);
+  const carriesAnchorRuns = ((paragraph as Readonly<{ __carriedAnchorRuns?: readonly DocRun[] }>)
+    .__carriedAnchorRuns?.length ?? 0) > 0;
   const hostRelative = new Set(['paragraph', 'line', 'character']);
   const pageOwnedAnchorOccurrenceIds = Object.freeze([...new Set(
     paragraphRunsWithUnavailableDrawings(paragraph).flatMap((run, runIndex) => {
@@ -1356,10 +1358,15 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
       || ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) > 0
       ? { authoredField: true as const }
       : {}),
-    // A paragraph that is only its mark: no content, nothing that anchors
-    // (bookmarks §17.13.6.2, comment ranges §17.13.4) and nothing a mark
-    // paints by itself (numbering, borders, shading).
+    // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
+    // after its own content: drawings and anchors, never text.
+    ...(carriesAnchorRuns ? { carriedAnchorRuns: true as const } : {}),
+    // A paragraph that is only its mark: no content (carried note shapes
+    // included), nothing that anchors (bookmarks §17.13.6.2, comment ranges
+    // §17.13.4) and nothing a mark paints by itself (numbering, borders,
+    // shading).
     ...(paragraph.runs.length === 0
+      && !carriesAnchorRuns
       && !paragraphHasUnavailableDrawing(paragraph)
       && (paragraph.bookmarks?.length ?? 0) === 0
       && (paragraph.commentMarks?.length ?? 0) === 0
