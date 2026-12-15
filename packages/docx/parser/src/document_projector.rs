@@ -412,6 +412,16 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                             Event::GeneralRef(_) | Event::CData(_) => scan.cdata(),
                             _ => scan.other(),
                         }
+                    } else if self.capture.is_none() {
+                        // Between body blocks the same events decline as
+                        // inside one: a comment, a processing instruction or
+                        // non-whitespace character data ends the successor
+                        // mode; whitespace-only text is XML formatting.
+                        let formatting = matches!(&event, Event::Text(text)
+                            if text.iter().all(u8::is_ascii_whitespace));
+                        if !formatting {
+                            self.break_line_successor = false;
+                        }
                     }
                     let retained_content = self.frames.last().is_some_and(|frame| {
                         frame.visible
@@ -1862,6 +1872,16 @@ mod tests {
         // A hidden paragraph consumes the successor mode.
         let hidden = r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
         assert_eq!(sources(&format!("{BREAK}{hidden}{TEXT}")), [B, S, U]);
+        // Between the two blocks: a comment, a processing instruction or
+        // stray characters end the successor mode; formatting whitespace not.
+        for between in ["<!-- c -->", "<?pi x?>", "x", "&amp;", "<![CDATA[ ]]>"] {
+            assert_eq!(
+                sources(&format!("{BREAK}{between}{TEXT}")),
+                [B, U],
+                "{between}"
+            );
+        }
+        assert_eq!(sources(&format!("{BREAK}\n  \t{TEXT}")), [B, S]);
         // Measured source: formatting, identifiers, hints and preserved text.
         let measured_break = r#"<w:p w:rsidR="00AB1234" w:rsidRDefault="00AB1234" w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:sz w:val="20"/></w:rPr></w:pPr><w:r w:rsidR="00AB1234"><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#;
         let measured_text =

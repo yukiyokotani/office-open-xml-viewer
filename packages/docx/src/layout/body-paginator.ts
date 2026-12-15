@@ -3618,6 +3618,12 @@ function* paginateBodyPassSteps(
   // line commits its transition at the mark, so the destination page's
   // checkpoint holds this decision for a replay that starts there.
   let skippedSplitMarkEntryIndex = -1;
+  // WORD_PAGE_BREAK_LINE_OCCUPANCY: the page and column an authored column
+  // break opened (its retained mark lies there), or null. What occupies such
+  // a column is unmeasured, so no break line is placed in it. Set before the
+  // column break's transition commits, so the checkpoint of a page it opens
+  // holds it for a replay.
+  let columnBreakEntry: Readonly<{ pageIndex: number; columnIndex: number }> | null = null;
   let pageAcceptances: string[] = [];
   let restorePageCheckpoint: () => PageEntryResume = () => { throw new Error('Missing page note checkpoint'); };
   let installModernNoteArea = () => {};
@@ -3639,6 +3645,7 @@ function* paginateBodyPassSteps(
     const savedAutomatic = automaticPageStartEntryIndex;
     const savedHard = standaloneHardPageStartEntryIndex;
     const savedSkippedSplitMark = skippedSplitMarkEntryIndex;
+    const savedColumnBreakEntry = columnBreakEntry;
     const savedAutomaticColumn = automaticColumnStart;
     const savedContinuousNotePage = continuousSectionNotePage;
     const allocationCount = allocations.length;
@@ -3677,6 +3684,7 @@ function* paginateBodyPassSteps(
       automaticPageStartEntryIndex = savedAutomatic;
       standaloneHardPageStartEntryIndex = savedHard;
       skippedSplitMarkEntryIndex = savedSkippedSplitMark;
+      columnBreakEntry = savedColumnBreakEntry;
       automaticColumnStart = savedAutomaticColumn;
       continuousSectionNotePage = savedContinuousNotePage;
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
@@ -3959,12 +3967,23 @@ function* paginateBodyPassSteps(
           // opens it) is unmeasured, and a page-level check would misread an
           // empty column; so none is applied there.
           || activeRegion(state).section.columns.length > 1
+          // The same holds for a page or column an authored column break
+          // opened in a one-column section (the break advances the page).
+          || (columnBreakEntry?.pageIndex === state.flow.pageIndex
+            && columnBreakEntry.columnIndex === state.flow.columnIndex)
           // A region a continuous section opened below earlier content, with
           // the break at its start: no control measured it, so the earlier
           // path is kept, decided before any transition (pageBreakBefore
           // included) is committed.
           || (state.flow.pageHasContent
-            && atMostWithinLayoutPrecision(state.flow.cursorBlockPt, state.flow.regionStartBlockPt))) return false;
+            && atMostWithinLayoutPrecision(state.flow.cursorBlockPt, state.flow.regionStartBlockPt))
+          // A wrapping float in the rest of the column could move or shorten
+          // the probe, whose wrap clearance would then be charged as line
+          // extent (no control measured a float there): the earlier path.
+          // Where the line starts its page the probe runs on a page without
+          // content, which holds the line unmeasured, so only the current
+          // page is checked.
+          || (!startsPage && state.flow.pageHasContent && session.breakLineProbeObstructed?.(acquisitionLocation(state)) !== false)) return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
         // there (#2505 r12).
         if (startsPage) {
@@ -4073,6 +4092,11 @@ function* paginateBodyPassSteps(
       // page's checkpoint holds it for a replay of that page. Elsewhere the
       // earlier order stays, checkpoint included.
       if (lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
+      if (entry.break === 'column') {
+        columnBreakEntry = Object.freeze({
+          pageIndex: breakTransition.state.pageIndex, columnIndex: breakTransition.state.columnIndex,
+        });
+      }
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
       if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;

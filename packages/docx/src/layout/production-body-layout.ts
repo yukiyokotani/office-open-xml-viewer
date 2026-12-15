@@ -4386,6 +4386,12 @@ function openConcreteBodyLayoutSession(
       const demanded = demandedFamilies();
       return families.every((family) => demanded.has(family.trim().toLowerCase()));
     },
+    breakLineProbeObstructed(location) {
+      const band = location.availableBounds;
+      return paragraphWrapExclusions(state.floats, location.flowDomainId).some(({ bounds }) =>
+        bounds.yPt < band.yPt + band.heightPt && bounds.yPt + bounds.heightPt > band.yPt
+        && bounds.xPt < band.xPt + band.widthPt && bounds.xPt + bounds.widthPt > band.xPt);
+    },
     measureLeadingColumnBreakLine(line, sourceRef, location) {
       const candidate = { ...state };
       applyBodyAcquisitionLocationTo(services, candidate, location);

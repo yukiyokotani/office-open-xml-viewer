@@ -1023,6 +1023,30 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     same(body, { mode: 15, section: columns });
   });
 
+  it('keeps the earlier path in a page a column break opened in one column', () => {
+    // A terminal column break in a one-column section opens page 2, which
+    // holds its paragraph's mark; a 95pt line is not charged on top of it.
+    const body = '<w:p><w:r><w:t>A</w:t><w:br w:type="column"/></w:r></w:p>'
+      + `${breakPara('<w:spacing w:line="1900" w:lineRule="exact"/>')}${para('TEXT')}`;
+    for (const options of [{ mode: 15 }, {}] as const) {
+      same(body, options);
+      expect(layout(body, options)).toHaveLength(3);
+    }
+  });
+
+  it('keeps the earlier path where a wrapping float meets the rest of the column', () => {
+    // A topAndBottom float at 101-116pt (page) below eight lines: the 10pt
+    // break line fits the 20pt left, but the probe would wrap below it.
+    const float = (wrap: string) => '<w:p><w:r><w:t>F</w:t></w:r><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>254000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1282700</wp:posOffset></wp:positionV>'
+      + `<wp:extent cx="1270000" cy="190500"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${wrap}${graphic(1270000, 190500)}</wp:anchor></w:drawing></w:r></w:p>`;
+    for (const wrap of ['<wp:wrapTopAndBottom/>', '<wp:wrapSquare wrapText="bothSides"/>']) {
+      const body = `${float(wrap)}${lines('L', 7)}${BREAK}${para('TEXT')}`;
+      for (const options of [{ mode: 15 }, { mode: 15, splitMark: true }, {}] as const) same(body, options);
+      expect(layout(body, { mode: 15 })).toHaveLength(2);
+    }
+  });
+
   it('places the successor of a hinted break as of an unhinted one', () => {
     const text = '<w:p><w:pPr><w:spacing w:before="1400"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>';
     const hinted = '<w:p><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
