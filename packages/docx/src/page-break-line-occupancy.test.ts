@@ -370,7 +370,7 @@ describe('parser facts that layout may decline', () => {
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
     'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
-    'carriedAnchors', 'tabNext'] as const)(
+    'carriedAnchors', 'tabNext', 'foreignMarker'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -400,11 +400,12 @@ describe('parser facts that layout may decline', () => {
  * start carrying the line), and a split mark (always on, mode 15) that
  * carries a bookmark, a break or mark under revision (both views), and
  * note shapes carried by the last paragraph after a break (markup view),
- * and a successor holding a tab.
+ * a successor holding a tab, and a break paragraph holding a revision
+ * range or an element outside the measured content.
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
   | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
-  | 'carriedAnchors' | 'tabNext';
+  | 'carriedAnchors' | 'tabNext' | 'foreignMarker';
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -471,8 +472,14 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       const revised = (runs: string) => wrapRevision === null ? runs
         : wrapRevision === 'w:rPrChange' ? runs.replace(/<w:r>/g, `<w:r><w:rPr><w:rPrChange ${REVISION}><w:rPr/></w:rPrChange></w:rPr>`)
         : `<${wrapRevision} ${REVISION}>${runs}</${wrapRevision}>`;
+      const marker = context === 'foreignMarker' ? pick([
+        `<w:customXmlInsRangeStart ${REVISION}/>`, '<w:customXmlDelRangeEnd w:id="9"/>',
+        `<w:customXmlMoveFromRangeStart ${REVISION}/>`, '<w:customXmlMoveToRangeEnd w:id="9"/>',
+        `<w:moveFromRangeStart ${REVISION} w:name="m"/>`, '<w:moveFromRangeEnd w:id="9"/>', '<w:moveToRangeEnd w:id="9"/>',
+        '<w:unknownMark/>', '<w:permStart w:id="1"/>',
+      ]) : '';
       const anchor = context === 'bookmarkedSplitMark' ? `<w:bookmarkStart w:id="${i}" w:name="B${i}"/>` : '';
-      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${revised(field(runs))}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
+      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${revised(field(runs))}${marker}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
       if (context === 'frameNext') blocks.push(FRAME(`F${i}`));
       if (context === 'collapsedMarkNext') blocks.push(`<w:p><w:pPr>${sect('continuous')}</w:pPr></w:p>`);
@@ -641,6 +648,20 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     for (const owned of [false, true]) {
       const document = documentFor(`${BREAK}${FIELD_PARAGRAPHS[0]('TEXT')}`, { mode: 15, owned });
       expect(JSON.stringify(document.body)).not.toContain('__touchesField');
+    }
+  });
+
+  it('keeps the earlier path for revision ranges and content outside the measured list', () => {
+    const paragraphs = [
+      `<w:p><w:customXmlInsRangeStart ${REVISION}/><w:r><w:br w:type="page"/></w:r><w:customXmlInsRangeEnd w:id="9"/></w:p>`,
+      '<w:p><w:r><w:br w:type="page"/></w:r><w:customXmlInsRangeEnd w:id="9"/></w:p>',
+      '<w:p><w:r><w:br w:type="page"/></w:r><w:moveToRangeEnd w:id="9"/></w:p>',
+      '<w:p><w:r><w:br w:type="page"/></w:r><w:unknownMark/></w:p>',
+    ];
+    for (const view of [false, true]) {
+      for (const k of [9, 10]) {
+        for (const paragraph of paragraphs) same(`${lines('L', k)}${paragraph}${para('NEXT')}`, { mode: 15, markup: view });
+      }
     }
   });
 

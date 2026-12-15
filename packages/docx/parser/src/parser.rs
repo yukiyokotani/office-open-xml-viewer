@@ -6505,28 +6505,14 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// paragraph's pageBreakBefore, is kept. None where the mark is not shown on that line:
 /// hidden (§17.3.2.41) or deleted (§17.13.5.15), which joins the paragraph
 /// to the next one, and in a frame (§17.3.1.11, unmeasured). None too where
-/// the paragraph holds any revision marker (§17.13.5): on the break run (in
-/// a run revision container, or an rPrChange in its own rPr), on the mark
-/// (pPr/rPr) or on the paragraph properties (pPrChange, sectPrChange). A
-/// deleted or moved break is gone from the final view, and the others are
-/// unmeasured, so every revision keeps the earlier path.
+/// the paragraph holds anything outside the content the controls measured
+/// (`break_paragraph_is_plain`): a revision marker or range of any kind
+/// (§17.13.5, including custom XML revision ranges), a container around the
+/// break, or an element this reader does not know. A deleted or moved break is
+/// gone from the final view, and the rest is unmeasured, so all of it keeps
+/// the earlier path.
 fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Option<DocParagraph> {
-    let revised = node.descendants().any(|child| {
-        is_w_ns(child.tag_name().namespace())
-            && matches!(
-                child.tag_name().name(),
-                "ins"
-                    | "del"
-                    | "moveFrom"
-                    | "moveTo"
-                    | "moveFromRangeStart"
-                    | "moveToRangeStart"
-                    | "rPrChange"
-                    | "pPrChange"
-                    | "sectPrChange"
-                    | "numberingChange"
-            )
-    });
+    let revised = !break_paragraph_is_plain(node);
     if paragraph.mark_vanish
         || revised
         || paragraph.run_revisions.iter().any(Option::is_some)
@@ -6575,6 +6561,158 @@ fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Optio
         }
     }
     Some(line)
+}
+
+/// word-page-break-line-occupancy: a positive list of the content a
+/// paragraph holding only a page break may carry and still take its line
+/// (#2505 r8-r12 controls): paragraph properties (§17.3.1.26 CT_PPr without
+/// pPrChange) with their mark run properties (§17.3.2.28 CT_ParaRPr without
+/// ins, del, moveFrom, moveTo and rPrChange) and section properties
+/// (§17.6.17 CT_SectPr without sectPrChange); runs holding only the break,
+/// lastRenderedPageBreak hints and run properties; and bookmark, comment-range
+/// and proofing marks. Run properties may also carry extension elements of
+/// other namespaces (w14 ligatures and the like: formatting only). Anything
+/// else, revision markers and ranges included, is outside the list.
+fn break_paragraph_is_plain(paragraph: roxmltree::Node) -> bool {
+    fn w_name<'a>(node: roxmltree::Node<'a, 'a>) -> Option<&'a str> {
+        is_w_ns(node.tag_name().namespace()).then(|| node.tag_name().name())
+    }
+    fn elements<'a>(
+        node: roxmltree::Node<'a, 'a>,
+    ) -> impl Iterator<Item = roxmltree::Node<'a, 'a>> {
+        node.children().filter(roxmltree::Node::is_element)
+    }
+    fn leaf(node: roxmltree::Node) -> bool {
+        elements(node).next().is_none()
+    }
+    fn leaves_named(node: roxmltree::Node, names: &[&str]) -> bool {
+        elements(node)
+            .all(|child| w_name(child).is_some_and(|name| names.contains(&name)) && leaf(child))
+    }
+    fn run_properties(rpr: roxmltree::Node) -> bool {
+        elements(rpr).all(|child| match w_name(child) {
+            Some(name) => {
+                matches!(
+                    name,
+                    "rStyle"
+                        | "rFonts"
+                        | "b"
+                        | "bCs"
+                        | "i"
+                        | "iCs"
+                        | "caps"
+                        | "smallCaps"
+                        | "strike"
+                        | "dstrike"
+                        | "outline"
+                        | "shadow"
+                        | "emboss"
+                        | "imprint"
+                        | "noProof"
+                        | "snapToGrid"
+                        | "vanish"
+                        | "webHidden"
+                        | "color"
+                        | "spacing"
+                        | "w"
+                        | "kern"
+                        | "position"
+                        | "sz"
+                        | "szCs"
+                        | "highlight"
+                        | "u"
+                        | "effect"
+                        | "bdr"
+                        | "shd"
+                        | "fitText"
+                        | "vertAlign"
+                        | "rtl"
+                        | "cs"
+                        | "em"
+                        | "lang"
+                        | "eastAsianLayout"
+                        | "specVanish"
+                        | "oMath"
+                ) && leaf(child)
+            }
+            // Extension formatting (w14, w15 and the like).
+            None => true,
+        })
+    }
+    fn section_properties(sect_pr: roxmltree::Node) -> bool {
+        elements(sect_pr).all(|child| match w_name(child) {
+            Some("footnotePr" | "endnotePr") => {
+                leaves_named(child, &["pos", "numFmt", "numStart", "numRestart"])
+            }
+            Some("pgBorders") => leaves_named(child, &["top", "left", "bottom", "right"]),
+            Some("cols") => leaves_named(child, &["col"]),
+            Some(
+                "headerReference" | "footerReference" | "type" | "pgSz" | "pgMar" | "paperSrc"
+                | "lnNumType" | "pgNumType" | "formProt" | "vAlign" | "noEndnote" | "titlePg"
+                | "textDirection" | "bidi" | "rtlGutter" | "docGrid" | "printerSettings",
+            ) => leaf(child),
+            _ => false,
+        })
+    }
+    fn paragraph_properties(ppr: roxmltree::Node) -> bool {
+        elements(ppr).all(|child| match w_name(child) {
+            Some("rPr") => run_properties(child),
+            Some("sectPr") => section_properties(child),
+            Some("numPr") => leaves_named(child, &["ilvl", "numId"]),
+            Some("pBdr") => {
+                leaves_named(child, &["top", "left", "bottom", "right", "between", "bar"])
+            }
+            Some("tabs") => leaves_named(child, &["tab"]),
+            Some(
+                "pStyle"
+                | "keepNext"
+                | "keepLines"
+                | "pageBreakBefore"
+                | "framePr"
+                | "widowControl"
+                | "suppressLineNumbers"
+                | "shd"
+                | "suppressAutoHyphens"
+                | "kinsoku"
+                | "wordWrap"
+                | "overflowPunct"
+                | "topLinePunct"
+                | "autoSpaceDE"
+                | "autoSpaceDN"
+                | "bidi"
+                | "adjustRightInd"
+                | "snapToGrid"
+                | "spacing"
+                | "ind"
+                | "contextualSpacing"
+                | "mirrorIndents"
+                | "suppressOverlap"
+                | "jc"
+                | "textDirection"
+                | "textAlignment"
+                | "textboxTightWrap"
+                | "outlineLvl"
+                | "divId"
+                | "cnfStyle",
+            ) => leaf(child),
+            _ => false,
+        })
+    }
+    fn run(r: roxmltree::Node) -> bool {
+        elements(r).all(|child| match w_name(child) {
+            Some("rPr") => run_properties(child),
+            Some("br" | "lastRenderedPageBreak") => leaf(child),
+            _ => false,
+        })
+    }
+    elements(paragraph).all(|child| match w_name(child) {
+        Some("pPr") => paragraph_properties(child),
+        Some("r") => run(child),
+        Some(
+            "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd" | "proofErr",
+        ) => leaf(child),
+        _ => false,
+    })
 }
 
 /// Acquire the ordinary leading column-break case from its direct run.
@@ -31439,6 +31577,18 @@ mod column_tests {
             format!(
                 r#"<w:p><w:pPr><w:pPrChange {revision}><w:pPr/></w:pPrChange></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#
             ),
+            // Revision ranges, custom XML revision ranges and a range that
+            // only ends here, a container around the break, an unknown
+            // element: outside the measured content.
+            format!(
+                r#"<w:p><w:customXmlInsRangeStart {revision}/><w:r><w:br w:type="page"/></w:r><w:customXmlInsRangeEnd w:id="9"/></w:p>"#
+            ),
+            r#"<w:p><w:r><w:br w:type="page"/></w:r><w:customXmlDelRangeEnd w:id="9"/></w:p>"#.to_string(),
+            r#"<w:p><w:r><w:br w:type="page"/></w:r><w:moveFromRangeEnd w:id="9"/></w:p>"#.to_string(),
+            r#"<w:p><w:r><w:br w:type="page"/></w:r><w:moveToRangeEnd w:id="9"/></w:p>"#.to_string(),
+            r#"<w:p><w:hyperlink w:anchor="a"><w:r><w:br w:type="page"/></w:r></w:hyperlink></w:p>"#.to_string(),
+            r#"<w:p><w:r><w:br w:type="page"/></w:r><w:unknownMark/></w:p>"#.to_string(),
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="9" w:author="a"/></w:numPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#.to_string(),
         ] {
             let body = body_from(&xml);
             assert!(
@@ -31446,6 +31596,12 @@ mod column_tests {
                 "{xml}"
             );
         }
+        // The measured content keeps its line: properties, extension
+        // formatting, bookmarks, proofing marks and hints.
+        let body = body_from(
+            r#"<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0"/><w:rPr><w:rFonts w:ascii="A"/><w:sz w:val="20"/><w:lang w:val="en-US"/></w:rPr></w:pPr><w:proofErr w:type="spellStart"/><w:bookmarkStart w:id="1" w:name="b"/><w:r><w:rPr><w:sz w:val="20"/><w14:ligatures w14:val="standard"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+        );
+        assert!(body.iter().any(|element| line_of(element).is_some()));
 
         // A break that is a field result keeps the earlier path, whatever
         // the field state at the paragraph start.
