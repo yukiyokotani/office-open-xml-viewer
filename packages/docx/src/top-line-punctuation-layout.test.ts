@@ -139,39 +139,36 @@ function lineContents(body: string): string[] {
   return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''));
 }
 
-const NON_BASE = /^[\p{M}\p{Cf}\u200c\u200d\ufe00-\ufe0f]$/u;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** Each line of the first paragraph on the first page: its content (as
  * lineContents), where it starts and where its last visible cluster ends (pt
- * from the left margin), and whether the last base character is a
- * line-end-forbidden opener. */
+ * from the left margin), and whether its last grapheme cluster, read across
+ * its text pieces, starts with a line-end-forbidden opener. */
 function lineGeometry(body: string): { text: string; startPt: number; visibleEndPt: number; forbiddenEnd: boolean }[] {
   const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
   if (node?.kind !== 'paragraph') throw new Error('no paragraph');
   return node.lines.map((line) => {
     let startPt = Number.POSITIVE_INFINITY;
     let visibleEndPt = 0;
-    let forbiddenEnd = false;
+    let text = '';
     for (const piece of line.placements) {
       if (piece.kind === 'text') {
         const first = piece.clusters[0];
         if (first) startPt = Math.min(startPt, piece.origin.xPt + first.offset.xPt - 72);
-        const text = piece.text.replace(/[\s\u3000]+$/u, '');
-        const trailing = [...piece.text].length - [...text].length;
+        text += piece.text;
+        const visible = piece.text.replace(/[\s\u3000]+$/u, '');
+        const trailing = [...piece.text].length - [...visible].length;
         const last = piece.clusters[piece.clusters.length - 1 - trailing];
-        if (text.length > 0 && last) {
-          visibleEndPt = piece.origin.xPt + last.offset.xPt + last.advancePt - 72;
-          // The last base character: a mark, selector or joiner in its own
-          // run belongs to the cluster before it.
-          const base = [...text].reverse().find((character) => !NON_BASE.test(character));
-          if (base !== undefined) forbiddenEnd = '（「'.includes(base);
-        }
+        if (visible.length > 0 && last) visibleEndPt = piece.origin.xPt + last.offset.xPt + last.advancePt - 72;
       } else if ('bounds' in piece && piece.bounds) {
         startPt = Math.min(startPt, piece.bounds.xPt - 72);
         visibleEndPt = piece.bounds.xPt + piece.bounds.widthPt - 72;
-        forbiddenEnd = false;
+        text = '';
       }
     }
+    const clusters = [...graphemes.segment(text.replace(/[\s\u3000]+$/u, ''))];
+    const forbiddenEnd = '（「'.includes(clusters.at(-1)?.segment.charAt(0) || 'x');
     return {
       text: line.placements.map((piece) => piece.kind === 'text' ? piece.text : `[${piece.kind}]`).join(''),
       startPt: Number.isFinite(startPt) ? startPt : 0,
@@ -300,6 +297,17 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(smaller), '（')).toEqual({ xPt: -3.75, line: 0 });
   });
 
+  it('compresses only a mark that is a grapheme cluster of its own', () => {
+    // A variation selector or modifier after the mark extends its cluster,
+    // whether a segment or run boundary lies between them or not.
+    const bold = (text: string) => run(text, 'ja-JP', '<w:b/>');
+    expect(markStart(paragraph(run('（\ufe00甲')))).toEqual({ xPt: 0, line: 0 });
+    expect(markStart(paragraph(run('（') + bold('\ufe00甲')))).toEqual({ xPt: 0, line: 0 });
+    expect(markStart(paragraph(run('（') + bold('\u{1f3fb}甲')))).toEqual({ xPt: 0, line: 0 });
+    expect(markStart(paragraph(run('（') + bold('甲')))).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(paragraph(run('（')))).toEqual({ xPt: -5, line: 0 });
+  });
+
   // Every way a line can end: wherever the half cell is all that lets a
   // line-end-forbidden character onto a line, that line is laid out as
   // without the rule (performFlush refuses the half cell), so the breaks are
@@ -321,6 +329,11 @@ describe('topLinePunct through the parser and layout', () => {
     ['a variation selector in its own run', opener4 + mark('\ufe00'), 39, ''],
     ['a combining mark in its own run', opener4 + mark('\u3099'), 39, ''],
     ['a joiner in its own run', opener4 + mark('\u200d'), 39, ''],
+    ['an emoji modifier in its own run', opener4 + mark('\u{1f3fb}'), 39, ''],
+    ['an emoji modifier in the same run', run('（甲甲（\u{1f3fb}'), 39, ''],
+    ['a joiner sequence in its own run', opener4 + mark('\u{1f466}\u200d\u{1f466}'), 39, ''],
+    ['a keycap sequence', run('（甲甲甲') + mark('#\ufe0f\u20e3'), 39, ''],
+    ['a regional-indicator pair', run('（甲甲甲') + mark('\u{1f1ef}\u{1f1f5}'), 39, ''],
   ])('never ends a line with an opener only its half cell let on: %s', (_path, runs, bandPt, pPr) => {
     const body = (top: boolean) => paragraph(runs, { bandPt, top, pPr });
     const off = lineContents(body(false));
@@ -337,7 +350,7 @@ describe('topLinePunct through the parser and layout', () => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
-    const characters = ['（', '（', '「', '甲', '乙', 'あ', '）', '、', ' '];
+    const characters = ['（', '（', '「', '甲', '乙', 'あ', '）', '、', ' ', '\ufe00', '\u{1f3fb}'];
     const tokens = () => {
       const count = 3 + Math.floor(random() * 6);
       let xml = '';
@@ -346,7 +359,7 @@ describe('topLinePunct through the parser and layout', () => {
         if (roll < 0.08) xml += '<w:r><w:br/></w:r>';
         else if (roll < 0.14) xml += '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>';
         else if (roll < 0.22) {
-          const text = pick(['\ufe00', '\u3099', '\u200d']);
+          const text = pick(['\ufe00', '\u3099', '\u200d', '\u{1f3fb}', '\u200d\u{1f466}', '#\ufe0f\u20e3', '\u{1f1ef}\u{1f1f5}']);
           xml += pick([run(text, 'ja-JP', '<w:b/>'), sized(text, 4).replace('<w:rPr>', '<w:rPr><w:b/>')]);
         }
         else {
@@ -372,16 +385,15 @@ describe('topLinePunct through the parser and layout', () => {
             && !off.some((other) => other.text === line.text)) failures.push(`forbidden end: ${label}`);
         }
         // The breaks are those without the rule up to the first line the half
-        // cell legitimately changed: a compressed line holding more, or a line
-        // whose opener kinsoku moved down to lead such a line.
+        // cell legitimately changed: a line that kept its half cell, which is
+        // broken by the same paths in its wider room (where a cluster that
+        // overflows it may move more of it down than the narrower room did).
         const first = on.findIndex((line, index) => line.text !== off[index]?.text);
         if (first < 0) {
           if (on.length !== off.length) failures.push(`line count: ${label}`);
           continue;
         }
-        const longer = on[first]!.startPt < 0 && on[first]!.text.startsWith(off[first]?.text ?? '');
-        const retracted = (on[first + 1]?.startPt ?? 0) < 0 && (off[first]?.text ?? '').startsWith(on[first]!.text);
-        if (!longer && !retracted) failures.push(`breaks: ${label}`);
+        if (!(on[first]!.startPt < 0)) failures.push(`breaks: ${label}`);
       }
     }
     expect(failures).toEqual([]);

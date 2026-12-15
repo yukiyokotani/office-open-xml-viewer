@@ -11,7 +11,7 @@ import type {
   MeasurementTextContext,
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
-import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION, wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -414,7 +414,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performRetractCurrentLineForLeadingKinsoku(operationState, next);
   const retractLineEndForbidden = (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
+    admits: (retractedAdvancePx: number) => boolean,
   ): CrossRunKinsokuRetraction => performRetractLineEndForbidden(operationState, next, admits);
 
   /** Keep one otherwise-forbidden line-start grapheme with the current line.
@@ -494,7 +494,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line whose half cell is refused
   // is laid out again from its start (performRefuseLineStartCompression); the
   // paragraph's last line is committed here, so it may be refused here too.
-  const lineStart = segs.some((segment) => 'text' in segment && segment.topLinePunct === true)
+  const lineStart = segs.some((segment) => 'text' in segment && segment.topLinePunct === true
+    && [...segment.text].some((character) => WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(character)))
     ? {
       capture: () => performCaptureLineStart(operationState),
       refuse: (refusal: LineStartCompressionRefusal) => performRefuseLineStartCompression(operationState, refusal),

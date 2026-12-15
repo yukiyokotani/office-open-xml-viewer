@@ -1,5 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { lineStartsWithTopLineMark, topLineAllowanceAvailable, topLineMark } from './top-line-punctuation.js';
+import { lastGraphemeStart, lineStartsWithTopLineMark, topLineAllowanceAvailable, topLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -182,7 +182,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
+    admits: (retractedAdvancePx: number) => boolean,
   ) => CrossRunKinsokuRetraction;
   readonly keepLeadingKinsokuWithCurrentLine: (
     segment: LayoutTextSeg,
@@ -996,13 +996,14 @@ export function performRefuseLineStartCompression(
 
 /** Whether the line about to be committed must be laid out again without
  * its half cell: it does not fit the room it has without the half cell
- * (trailing white space aside), and its visible end is not positively a
- * line-end-allowed base character (§17.3.1.16). Anything that cannot be
- * shown to be one (a line-end-forbidden character, a combining mark,
- * variation selector, joiner or other non-base character, which may extend
- * a cluster begun in an earlier item, an unknown item, an empty line) is
- * laid out again: the replay is the unchanged path, so doubt costs nothing
- * but the half cell. */
+ * (trailing white space aside), and its visible end is not proven to be a
+ * line-end-allowed base character (§17.3.1.16) or an inline picture or
+ * equation. Proven means the last grapheme cluster (UAX #29) of the line's
+ * text, segmented across its items, is one code point outside the
+ * line-end-forbidden set; any longer cluster, an unknown item, an empty
+ * line, a cluster that may have begun before the text read, or a runtime
+ * without a segmenter is not. The replay is the unchanged path, so doubt
+ * costs nothing but the half cell. */
 function lineStartCompressionRefused(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku } = operationState;
   const allowance = breakerState.lineStartCompressionPx;
@@ -1010,42 +1011,56 @@ function lineStartCompressionRefused(operationState: PassOperationState): boolea
   const end = visibleLineEnd(operationState);
   if (operationState.fitsMeasuredWidth(breakerState.currentWidth - end.trailingPx, operationState.availW() - allowance)) return false;
   if (end.kind === 'object') return false;
-  return end.kind !== 'text' || NON_BASE_RE.test(String.fromCodePoint(end.codePoint))
-    || (kinsoku.enabled && kinsoku.lineEndForbidden.has(end.codePoint));
+  return end.kind !== 'text' || (kinsoku.enabled && kinsoku.lineEndForbidden.has(end.codePoint));
 }
 
 const TRAILING_WHITE_SPACE_RE = /[\s\u3000]+$/u;
-/** A code point that does not start a grapheme cluster of its own. */
-const NON_BASE_RE = /^[\p{Grapheme_Extend}\p{M}\p{Cf}\u200c\u200d\ufe00-\ufe0f]/u;
+/** Text read back from the line's end before its last cluster is trusted. */
+const LINE_END_CONTEXT_UNITS = 32;
 
-/** The visible end of the current line: the first code point of its last
- * visible cluster when a text item holds it, an inline picture or equation,
- * or nothing provable; and the advance of the white space after it. */
+/** The visible end of the current line and the advance of the white space
+ * after it: the code point of its last grapheme cluster when that cluster is
+ * one code point read with text before it, an inline picture or equation,
+ * or nothing provable. */
 function visibleLineEnd(operationState: PassOperationState):
   { kind: 'text'; codePoint: number; trailingPx: number }
   | { kind: 'object' | 'unknown'; trailingPx: number } {
   const line = operationState.breakerState.currentLine;
   let trailingPx = 0;
-  for (let index = line.length - 1; index >= 0; index -= 1) {
+  let index = line.length - 1;
+  let text = '';
+  for (; index >= 0; index -= 1) {
     const item = line[index]!;
     if (isInklessLineItem(item)) continue;
     if (!('text' in item)) {
       return 'imagePath' in item || 'math' in item ? { kind: 'object', trailingPx } : { kind: 'unknown', trailingPx };
     }
-    const visible = item.text.replace(TRAILING_WHITE_SPACE_RE, '');
-    if (visible.length === 0) {
+    text = item.text.replace(TRAILING_WHITE_SPACE_RE, '');
+    if (text.length === 0) {
       trailingPx += item.measuredWidth;
       continue;
     }
-    if (visible.length < item.text.length) {
-      trailingPx += Math.max(0, item.measuredWidth - operationState.strAdvance(item, visible));
+    if (text.length < item.text.length) {
+      trailingPx += Math.max(0, item.measuredWidth - operationState.strAdvance(item, text));
     }
-    // The boundaries inside `visible`: its last cluster starts at the last.
-    // A cluster starting at the item's start may have begun in an earlier
-    // item; then its first code point is not a base and is not proven.
-    return { kind: 'text', codePoint: visible.codePointAt(graphemeClusterOffsets(visible).at(-1) ?? 0)!, trailingPx };
+    break;
   }
-  return { kind: 'unknown', trailingPx };
+  if (text.length === 0) return { kind: 'unknown', trailingPx };
+  // A cluster may run across items (a mark or selector in its own run):
+  // read the text before the last visible item too, up to an object.
+  for (index -= 1; index >= 0 && text.length < LINE_END_CONTEXT_UNITS; index -= 1) {
+    const item = line[index]!;
+    if (isInklessLineItem(item)) continue;
+    if (!('text' in item)) break;
+    text = item.text + text;
+  }
+  const start = lastGraphemeStart(text);
+  // A cluster at the start of the text read may have begun before it.
+  if (start === undefined || start === 0) return { kind: 'unknown', trailingPx };
+  const codePoint = text.codePointAt(start)!;
+  return String.fromCodePoint(codePoint).length === text.length - start
+    ? { kind: 'text', codePoint, trailingPx }
+    : { kind: 'unknown', trailingPx };
 }
 
 /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: whether a line starting now may take
@@ -1053,9 +1068,11 @@ function visibleLineEnd(operationState: PassOperationState):
  * item waiting is a mark the rule compresses. */
 function lineMayTakeHalfCell(operationState: PassOperationState): boolean {
   if (!topLineAllowanceAvailable(operationState.wrapCtx)) return false;
-  for (const item of operationState.breakerState.queue) {
+  const queue = operationState.breakerState.queue[Symbol.iterator]();
+  for (let next = queue.next(); !next.done; next = queue.next()) {
+    const item = next.value;
     if (isInklessLineItem(item)) continue;
-    return 'text' in item && topLineMark(item) !== undefined;
+    return 'text' in item && topLineMark(item, { [Symbol.iterator]: () => queue }) !== undefined;
   }
   return false;
 }
@@ -1506,7 +1523,7 @@ export function performFlush(
       ? { listLabelFirstIndent: true as const } : {}),
     ...(breakerState.lineLabelShiftPx !== 0
       ? { listLabelShiftPx: breakerState.lineLabelShiftPx } : {}),
-    ...(breakerState.lineStartCompressionPx > 0 && lineStartsWithTopLineMark(breakerState.currentLine)
+    ...(breakerState.lineStartCompressionPx > 0 && lineStartsWithTopLineMark(breakerState.currentLine, breakerState.queue)
       ? { lineStartCompressionPx: breakerState.lineStartCompressionPx } : {}),
     physicalLineIndex: breakerState.physicalLineIndex,
     ...(justifiedGapPlan
@@ -3411,7 +3428,7 @@ export function performRetractCurrentLineForLeadingKinsoku(
 export function performRetractLineEndForbidden(
   operationState: PassOperationState,
   next: LayoutTextSeg,
-  admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
+  admits: (retractedAdvancePx: number) => boolean,
 ): CrossRunKinsokuRetraction {
   return operationState.breakerState.mayRetractLine
     ? retractLineEndForbidden(kinsokuLine(operationState), next, admits) : { kind: 'none' };

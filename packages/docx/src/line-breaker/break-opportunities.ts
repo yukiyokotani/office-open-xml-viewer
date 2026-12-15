@@ -298,7 +298,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // it: a refused half cell lays the line out again from there.
   if (s.topLinePunct === true && !breakerState.lineHasInk && !breakerState.lineStartCompressionRefused
     && breakerState.lineStartState?.linesLength === breakerState.lines.length) {
-    const allowance = topLineAllowance(s, context);
+    const allowance = topLineAllowance(s, breakerState.queue, context);
     if (allowance > 0) breakerState.lineStartCompressionPx = allowance;
   }
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
@@ -1689,10 +1689,11 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
  * retracted: `s` is then queued again behind it, and the caller is done. */
 function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
   const { breakerState } = context;
-  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a retracted opener that will lead
-  // the next line gives that line its half cell, as it gave this one.
-  const retraction = context.retractLineEndForbidden(s, (retractedPx, head) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context)));
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: whether the next line can hold the
+  // moved end is judged without a half cell, as without the rule: whether
+  // that line takes one is known only once it is laid out (performFlush).
+  const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
+    retractedPx + unitWidth, lineFitWidth(context, breakerState.lineMaxWidth)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') return false;
   breakerState.queue.unshift(s);
