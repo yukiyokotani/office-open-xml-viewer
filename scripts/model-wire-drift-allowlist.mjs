@@ -181,6 +181,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__wholeHeaderFooterStories: missing-in-ts': 'internal channel',
     'FieldRun<type=field>.__typographyAcquisition: missing-in-ts': 'internal channel',
     'FramePr.__anchorLock: missing-in-ts': 'internal channel',
+    'FramePr.__wAutomatic: missing-in-ts': 'internal channel',
     'ImageRun(ts Pick).__anchorAcquisition: missing-in-ts': 'internal channel',
     'ImageRun(ts Pick).__inlineObjectFontFacts: missing-in-ts': 'internal channel',
     'ImageRun(ts Pick).__inlineObjectOrigin: missing-in-ts': 'internal channel',
