@@ -1533,7 +1533,7 @@ pub struct DocParagraph {
     /// the block right after a paragraph holding only a page break, its raw
     /// source holds only measured text runs, with no break and no section
     /// properties (parser `break_line_source`), its mark is shown (no
-    /// resolved vanish or specVanish), and no field §17.16 is open around it. Set for no other paragraph. Read at the
+    /// resolved vanish or specVanish), it is not right-to-left (resolved bidi), and no field §17.16 is open around it. Set for no other paragraph. Read at the
     /// TypeScript normalization boundary, which moves it to a side table.
     #[serde(
         rename = "__measuredText",

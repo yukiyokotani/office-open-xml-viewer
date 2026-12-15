@@ -6516,7 +6516,13 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 fn page_break_line(paragraph: &DocParagraph) -> Option<DocParagraph> {
     // A frame may come from the paragraph style, which the source scan does
     // not see.
-    if paragraph.mark_vanish || paragraph.mark_spec_vanish || paragraph.frame_pr.is_some() {
+    // A resolved right-to-left paragraph (§17.3.1.6) is unmeasured: its mark
+    // may take the complex-script size, and no control measured one.
+    if paragraph.mark_vanish
+        || paragraph.mark_spec_vanish
+        || paragraph.frame_pr.is_some()
+        || paragraph.bidi == Some(true)
+    {
         return None;
     }
     // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured,
@@ -6803,6 +6809,7 @@ impl BodyParseCursor {
                 result.measured_text = self.break_line_source == BreakLineSource::Successor
                     && !result.mark_vanish
                     && !result.mark_spec_vanish
+                    && result.bidi != Some(true)
                     && !starts_in_field
                     && self.field.top().is_none();
                 let break_source = self.break_line_source == BreakLineSource::BreakParagraph;

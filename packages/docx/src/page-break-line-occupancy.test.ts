@@ -627,6 +627,19 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     expect(geometryAndBookmarks(body, options)).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
   };
 
+  it('keeps the earlier path where the break paragraph or the block after it resolves to right-to-left', () => {
+    // A 20 pt mark whose complex-script size is 6 pt, with 12 pt left: the
+    // left-to-right line does not fit; no control measured a bidi paragraph.
+    const mark = `<w:rPr><w:sz w:val="40"/><w:szCs w:val="12"/></w:rPr>`;
+    expect(layout(`${room12}${breakPara(`${AUTO(240)}${mark}`)}${para('TEXT')}`, { mode: 15 })).toEqual([R12, '', 'TEXT']);
+    const style = `<w:style w:type="paragraph" w:styleId="Rtl"><w:name w:val="Rtl"/><w:pPr><w:bidi/></w:pPr></w:style>`;
+    for (const mode of [{ mode: 15 }, {}] as const) {
+      same(`${room12}${breakPara(`<w:bidi/>${AUTO(240)}${mark}`)}${para('TEXT')}`, mode);
+      same(`${room12}${breakPara(`<w:pStyle w:val="Rtl"/>${AUTO(240)}${mark}`)}${para('TEXT')}`, { ...mode, styles: style });
+      same(`${lines('L', 10)}${BREAK}${para('TEXT', '<w:bidi/>')}`, mode);
+    }
+  });
+
   it('keeps the earlier path for every kind of provenance in the break paragraph or the block after it', () => {
     // Measured source covering the elements the raw source scan admits.
     const richBreak = '<w:p w:rsidR="00A1B2C3"><w:pPr><w:pStyle w:val="Normal"/><w:keepLines/><w:spacing w:after="0" w:line="200" w:lineRule="exact"/>'
