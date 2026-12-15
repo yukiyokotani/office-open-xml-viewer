@@ -740,6 +740,41 @@ mod tests {
     }
 
     #[test]
+    fn note_frames_without_sprmppc_stay_refused() {
+        // MS-DOC 2.6.2 sprmPDyaAbs 1440 twips without sprmPPc on the note
+        // paragraph (CPs 3..9). The note story places no margin frame, so
+        // the main-story projection does not apply.
+        let notes = ["\u{2} one\r"];
+        let references = [(1, true)];
+        let sections = [(3, 2, 12_240, 15_840, 1, 720)];
+        let slots = [None; 6];
+        let bytes = source_with_stories(
+            "A\u{2}\r",
+            &sections,
+            None,
+            None,
+            None,
+            Some(&slots),
+            Some(&fixture(&notes, &references)),
+        );
+        let bytes = passive_special_source(&bytes);
+        let end = super::super::table_tests::papx_end_cp(&bytes);
+        let frame = [0x19, 0x84, 0xa1, 0x05, 0x05, 0x24, 0];
+        let bytes = super::super::table_tests::with_papx(
+            &bytes,
+            &[
+                (0, 3, Vec::new()),
+                (3, 9, frame.to_vec()),
+                (9, end, Vec::new()),
+            ],
+        );
+        let error =
+            super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                .expect_err("note frame without sprmPPc stays refused");
+        assert!(error.contains("unsupported formatting"), "{error}");
+    }
+
+    #[test]
     fn footnotes_project_onto_the_docx_note_model() {
         let notes = ["\u{2} one\r", "\u{2} two\rsecond\r"];
         let references = [(1, true), (3, true)];
