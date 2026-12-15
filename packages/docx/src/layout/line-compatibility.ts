@@ -978,7 +978,7 @@ export const WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL = defineCompatibilityRul
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'Applies below compatibility mode 15, with an omitted mode, and to justified and distributed paragraphs in mode 15 (WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS covers the rest). In the observed Japanese compatibility matrix, 、。 ，． and the closing forms 」』】）］｝ on a full ideographic-cell advance retain at least half of that cell. U+3017 and full-width !/? remain full-cell. A fontTable w:pitch value classifies the authored face for font selection; it is not a switch for document-level characterSpacingControl. Punctuation that the selected face already exposes on a smaller proportional advance is retained as measured rather than compressed a second time. Tight adjacent glyph ink can require a larger retained extent to prevent collision. This is an Office-observed compression amount, not a normative interpretation of ST_CharacterSpacing. Windows Word 16.0 build 16.0.20430 retest: Enabled and disabled outputs have identical advances in these unconstrained lines. MS Mincho and Meiryo retain 12pt cells; MS PMincho retains natural 7.92pt comma/period and 6pt closing-bracket advances, with 12pt lenticular/exclamation/question cells. No line-fit pressure is authored and no exact-source Mac PDF exists. These are natural-width counterexamples, not a measurement of the compressed half-cell minimum; do not report a Windows/Mac compression difference.',
+  description: 'Applies below compatibility mode 15 and with an omitted mode (in mode 15, WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS covers unjustified paragraphs and WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND justified and distributed ones, where this half-cell retention bounds the compression that rule admits). In the observed Japanese compatibility matrix, 、。 ，． and the closing forms 」』】）］｝ on a full ideographic-cell advance retain at least half of that cell. U+3017 and full-width !/? remain full-cell. A fontTable w:pitch value classifies the authored face for font selection; it is not a switch for document-level characterSpacingControl. Punctuation that the selected face already exposes on a smaller proportional advance is retained as measured rather than compressed a second time. Tight adjacent glyph ink can require a larger retained extent to prevent collision. This is an Office-observed compression amount, not a normative interpretation of ST_CharacterSpacing. Windows Word 16.0 build 16.0.20430 retest: Enabled and disabled outputs have identical advances in these unconstrained lines. MS Mincho and Meiryo retain 12pt cells; MS PMincho retains natural 7.92pt comma/period and 6pt closing-bracket advances, with 12pt lenticular/exclamation/question cells. No line-fit pressure is authored and no exact-source Mac PDF exists. These are natural-width counterexamples, not a measurement of the compressed half-cell minimum; do not report a Windows/Mac compression difference.',
 });
 
 export const WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS = defineCompatibilityRule({
@@ -996,8 +996,8 @@ export const WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS = defineCompa
 /** Compatibility projection governed by
  * {@link WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS}: the document
  * gate (compatibility mode 15) and an unjustified paragraph alignment, the
- * measured class. Justified and distributed alignments keep
- * {@link WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL}. */
+ * measured class. Justified and distributed alignments compress on demand
+ * ({@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND}). */
 export function wordCharacterSpacingKeepsPunctuationCells(
   compat: Readonly<{ characterSpacingKeepsPunctuationCells: boolean }>,
   alignment: string | undefined,
@@ -1006,6 +1006,48 @@ export function wordCharacterSpacingKeepsPunctuationCells(
     && (alignment === undefined || alignment === 'left' || alignment === 'start'
       || alignment === 'center' || alignment === 'right' || alignment === 'end');
 }
+
+export const WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND = defineCompatibilityRule({
+  id: 'word-mode15-justified-punctuation-on-demand',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'justified-punctuation-compression-admission-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In compatibility mode 15 under characterSpacingControl compressPunctuation, a justified (both) or distributed paragraph sets full-width punctuation at its natural cell and compresses it only to fit a line that would otherwise overflow. Windows Word controls (MS Mincho 10 and 12 pt, no grid and a linesAndChars grid of charSpace 6752, run spacing -0.5, 0, +0.5 and +2.5 pt, balanceSingleByteDoubleByteWidth on and off, 10, 20 and 40 cells per line with one, two or four 、 or a （ ）pair inside the line; each paragraph narrows its first line by a swept overflow C below the natural width of its N cells) keep the N-th cell on the line exactly when (1) C does not exceed half the advance of every mark on the line, its run spacing included, summed, (2) C is less than the advance p of that cell, and (3) (C / k) x (N - 2) <= 32 x (p - C), k being the number of marks: the compression each mark takes against the expansion each of the N - 2 gaps of the shorter line would take, at a fixed ratio of 32 (1890 of 1890 observations; the grid adds its pitch to p and to the marks alike, and distribute matches both). Every line that fits without compression keeps every mark whole; an admitted line takes C from its marks in proportion to their capacity, opening brackets from their leading side, which Word shows as equal shares per mark. A positive w:spacing keeps the marks compressible in these paragraphs (WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY was observed on unjustified Mac lines). A closing mark that ends the line is outside this rule: it hangs (WORD_JUSTIFICATION_PUNCTUATION_HANG). Vertical text, snapToChars grids and the kashida and Thai alignments are not measured and keep the previous unconditional compression; table cells, not measured either, follow the body rule.',
+});
+
+/** Paragraphs governed by {@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND}:
+ * the mode-15 document gate and a justified or distributed alignment. */
+export function wordJustifiedPunctuationOnDemand(
+  compat: Readonly<{ characterSpacingKeepsPunctuationCells: boolean }>,
+  alignment: string | undefined,
+): boolean {
+  return compat.characterSpacingKeepsPunctuationCells
+    && (alignment === 'both' || alignment === 'justify' || alignment === 'distribute');
+}
+
+/** The admission of {@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND}: may a
+ * line whose natural width overflows by `overflow` keep its last cell (of
+ * advance `cell`), given `marks` compressible marks of total `capacity` and
+ * `cells` cells, that last one included? All widths in one unit. */
+export function wordJustifiedPunctuationCompressionAdmits(input: Readonly<{
+  overflow: number;
+  capacity: number;
+  marks: number;
+  cells: number;
+  cell: number;
+}>): boolean {
+  const { overflow, capacity, marks, cells, cell } = input;
+  if (!(overflow > 0)) return true;
+  if (marks <= 0 || overflow > capacity + 1e-9 || !(overflow < cell)) return false;
+  return (overflow / marks) * Math.max(0, cells - 2)
+    <= WORD_JUSTIFIED_PUNCTUATION_EXPANSION_RATIO * (cell - overflow) + 1e-9;
+}
+
+const WORD_JUSTIFIED_PUNCTUATION_EXPANSION_RATIO = 32;
 
 export const WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY = defineCompatibilityRule({
   id: 'word-authored-character-spacing-pitch-priority',
@@ -1016,7 +1058,7 @@ export const WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY = defineCompatibilit
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'When a run authors a positive w:spacing character pitch, Word preserves that expanded pitch instead of additionally applying the document-level punctuation whitespace compression. Omitted, zero, or overlapping run spacing leaves characterSpacingControl active.',
+  description: 'When a run authors a positive w:spacing character pitch, Word preserves that expanded pitch instead of additionally applying the document-level punctuation whitespace compression. Omitted, zero, or overlapping run spacing leaves characterSpacingControl active. Mode-15 justified and distributed paragraphs are outside this rule (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: Windows Word compresses marks of runs with +0.5 and +2.5 pt spacing there).',
 });
 
 export const WORD_SOURCE_RUN_SPACE_SEQUENCE = defineCompatibilityRule({

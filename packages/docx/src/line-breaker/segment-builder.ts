@@ -52,6 +52,7 @@ import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './adva
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
+  COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
   nearbyFontSizeLookup,
   formatNoteNumber,
@@ -296,8 +297,11 @@ export function appendTextPiece(
   // document-level §17.15.1.18 punctuation whitespace compression for the
   // run. Combining both adjustments collapses consecutive Japanese closing
   // punctuation even though Word preserves the authored spacing.
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND paragraphs compress marks of
+  // runs with positive spacing too.
   const documentCharacterCompressionApplies =
-    wordDocumentCharacterCompressionApplies(effectiveCharacterSpacing);
+    wordDocumentCharacterCompressionApplies(effectiveCharacterSpacing)
+    || environment.punctuationCompressionOnDemand === true;
   const effectiveCharacterScale = acquiredTypography?.characterScale ?? r.charScale;
   // WORD_KERN_THRESHOLD_AUTHORITY: keep the resolved value, including zero,
   // so every measurement/paint consumer uses the same threshold decision.
@@ -1719,7 +1723,7 @@ function pushSegmentPiece(
       .map((start, index) => text.slice(start, boundaries[index + 1]));
     if (
       graphemes.some((grapheme) =>
-        characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
+        characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true, environment.punctuationCompressionOnDemand === true),
       )
     ) {
       pushSegmentPiece(
@@ -1749,11 +1753,11 @@ function pushSegmentPiece(
     && (shaped.spans.length === 1
       || (emissionState.crossesLanguageRanges && languageSpanUnits(shaped.spans).length === 1))
     ? withPieceFace(withAcquiredRouteLanguage(unpinnedTextShapeRequest, shaped.spans)) : unpinnedTextShapeRequest;
-  const punctuationCompressions =
+  const punctuationCompressionAmounts =
     compressCharacterWhitespace && documentCharacterCompressionApplies
       ? (() => {
           const boundaries = [0, ...graphemeClusterOffsets(text), text.length];
-          const compressions: Array<{ end: number; adjustmentPt: number }> = [];
+          const compressions: Array<{ end: number; adjustmentPt: number; leading?: true }> = [];
           for (let index = 0; index < boundaries.length - 1; index += 1) {
             const start = boundaries[index]!;
             const end = boundaries[index + 1]!;
@@ -1763,6 +1767,7 @@ function pushSegmentPiece(
                 compressedGrapheme,
                 environment.characterSpacingControl,
                 environment.characterSpacingKeepsPunctuationCells === true,
+                environment.punctuationCompressionOnDemand === true,
               )
             )
               continue;
@@ -1783,11 +1788,17 @@ function pushSegmentPiece(
             const removableUnscaledPt =
               measured?.inkBounds && measured.horizontalInkBoundsAreTight === true
                 ? (() => {
+                    // An opening bracket's blank leads its ink: mirror it so the
+                    // same retained-extent rule reads it as a trailing blank.
+                    const leading = COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION.has(compressedGrapheme);
+                    const inkEndPt = leading
+                      ? measured.advancePt - measured.inkBounds.xMinPt
+                      : measured.inkBounds.xMaxPt;
                     const trailingWhitespacePt = Math.max(
                       0,
-                      Math.min(measured.advancePt, measured.advancePt - measured.inkBounds.xMaxPt),
+                      Math.min(measured.advancePt, measured.advancePt - inkEndPt),
                     );
-                    if (!COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(compressedGrapheme)) {
+                    if (!leading && !COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(compressedGrapheme)) {
                       return trailingWhitespacePt;
                     }
                     const punctuationRoute = measured.spans[0]?.fontRoute.fingerprint;
@@ -1822,7 +1833,7 @@ function pushSegmentPiece(
                     }
                     const retainedExtentPt = wordJapanesePunctuationRetainedExtentPt({
                       punctuationAdvancePt: measured.advancePt,
-                      punctuationInkEndPt: measured.inkBounds.xMaxPt,
+                      punctuationInkEndPt: inkEndPt,
                       ideographicCellAdvancePt: cellAdvancePt,
                     });
                     return Math.max(
@@ -1835,7 +1846,11 @@ function pushSegmentPiece(
             // trim in the same post-scale coordinate space as segAdvanceWidth.
             const removablePt = removableUnscaledPt * (effectiveCharacterScale ?? 1);
             if (removablePt > 0) {
-              compressions.push({ end, adjustmentPt: -removablePt });
+              compressions.push({
+                end,
+                adjustmentPt: -removablePt,
+                ...(COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION.has(compressedGrapheme) ? { leading: true as const } : {}),
+              });
             }
           }
           return compressions.length === 0
@@ -1843,6 +1858,12 @@ function pushSegmentPiece(
             : Object.freeze(compressions.map((compression) => Object.freeze(compression)));
         })()
       : undefined;
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells
+  // and the amounts become capacities the line breaker draws on.
+  const onDemandCapacities = environment.punctuationCompressionOnDemand === true
+    ? punctuationCompressionAmounts : undefined;
+  const punctuationCompressions = environment.punctuationCompressionOnDemand === true
+    ? undefined : punctuationCompressionAmounts;
   emitResolvedTextSegment(emissionState, {
     text,
     cs,
@@ -1857,6 +1878,7 @@ function pushSegmentPiece(
     textShapeRequest,
     shaped,
     punctuationCompressions,
+    punctuationCompressionCapacities: onDemandCapacities,
   }); // glue applies only to a piece's FIRST segment
 }
 
@@ -2013,6 +2035,7 @@ interface ResolvedSegmentFrame {
   readonly textShapeRequest: TextShapeRequest;
   readonly shaped: Readonly<{ spans: readonly TextShapeSpan[] }> | undefined;
   readonly punctuationCompressions: LayoutTextSeg['punctuationCompressions'];
+  readonly punctuationCompressionCapacities?: LayoutTextSeg['punctuationCompressionCapacities'];
 }
 
 function emitResolvedTextSegment(
@@ -2062,6 +2085,7 @@ function emitResolvedTextSegment(
     textShapeRequest: initialTextShapeRequest,
     shaped: initialShape,
     punctuationCompressions,
+    punctuationCompressionCapacities,
   } = frame;
   let textShapeRequest = initialTextShapeRequest;
   let shaped = initialShape;
@@ -2178,7 +2202,7 @@ function emitResolvedTextSegment(
         documentCharacterCompressionApplies &&
         compressCharacterWhitespace &&
         [...unitText].some((grapheme) =>
-          characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
+          characterSpacingControlCompresses(grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true, environment.punctuationCompressionOnDemand === true),
         );
       // A unit of several spans (applied languages alone differ) is shaped
       // again as its own piece, which is then that one unit; it keeps its
@@ -2405,6 +2429,7 @@ function emitResolvedTextSegment(
       ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
       : effectiveCharacterSpacing,
     punctuationCompressions,
+    ...(punctuationCompressionCapacities ? { punctuationCompressionCapacities } : {}),
     eastAsiaLanguage: r.langEastAsia,
     overflowPunctuationEastAsianRun,
     overflowPunctuationBidiLanguage: r.langBidi,

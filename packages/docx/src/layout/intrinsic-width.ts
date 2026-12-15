@@ -32,7 +32,7 @@ import type {
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
 import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordJustifiedPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
@@ -849,6 +849,12 @@ export function measureParagraphIntrinsicWidths(
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
+    // Vertical lines and snapToChars grids are not measured; they keep the
+    // unconditional compression.
+    punctuationCompressionOnDemand:
+      wordJustifiedPunctuationOnDemand(compatOf(environment), paragraph.alignment)
+      && environment.verticalCJK !== true
+      && !(context.characterGrid.active && context.characterGrid.kind === 'snapToChars'),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,

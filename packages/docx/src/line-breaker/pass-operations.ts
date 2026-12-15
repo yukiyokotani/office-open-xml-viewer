@@ -1,4 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
+import { materializeOnDemandCompression } from './punctuation-on-demand.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -1194,6 +1195,14 @@ export function performFlush(
   }
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
+  // more than the closed line's own (a retraction may have shortened it, and
+  // a mark hanging past the end takes none), moves into the marks.
+  if (breakerState.punctuationCompressionPx > 0) {
+    const overflow = Math.min(breakerState.punctuationCompressionPx,
+      Math.max(0, breakerState.currentWidth - operationState.availW()));
+    breakerState.currentWidth -= materializeOnDemandCompression(breakerState.currentLine, overflow, scale);
+  }
   // The line's content and widths are decided. A segment holding several
   // applied §17.3.2.20 languages (a language seam is never a segment
   // boundary while lines are broken) becomes one segment per language here,
@@ -1464,6 +1473,7 @@ export function performFlush(
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
   breakerState.justifiedCompressionPx = 0;
+  breakerState.punctuationCompressionPx = 0;
   breakerState.justifiedUnitEnd = undefined;
   breakerState.latinLineFace = undefined;
   breakerState.latinLineHomogeneous = true;

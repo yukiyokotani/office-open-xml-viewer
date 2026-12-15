@@ -346,6 +346,11 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     currentWidth: 0,
     justifiedGapModel: undefined as LineGapModel | undefined,
     justifiedCompressionPx: 0,
+    /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND overflow the current line
+     * was admitted with (px); its marks take it when the line closes. */
+    punctuationCompressionPx: 0,
+    /** Whether the paragraph has met a segment with on-demand capacities. */
+    punctuationMarksSeen: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
     latinLineFace: undefined as LayoutTextSeg | undefined,
     latinLineHomogeneous: true,

@@ -318,13 +318,22 @@ export function isFullWidthJapaneseKana(character: string): boolean {
 // (`keepsPunctuationCells`, wordCharacterSpacingKeepsPunctuationCells) the
 // punctuation keeps its natural cell, so only kana of
 // `compressPunctuationAndJapaneseKana` remain eligible.
+/** The opening counterparts of the closing brackets above, whose blank leads
+ * their ink. Compressible only in WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND
+ * paragraphs (the controls measure （; the others mirror the closing set). */
+export const COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION = new Set([
+  '「', '『', '【', '（', '［', '｛',
+]);
+
 export function characterSpacingControlCompresses(
   grapheme: string,
   setting: string | undefined,
   keepsPunctuationCells: boolean,
+  onDemand = false,
 ): boolean {
   const punctuation = !keepsPunctuationCells
-    && COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(grapheme);
+    && (COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION.has(grapheme)
+      || (onDemand && COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION.has(grapheme)));
   switch (setting) {
     case 'compressPunctuation':
       return punctuation;
