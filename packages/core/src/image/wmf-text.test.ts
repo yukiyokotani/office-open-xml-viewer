@@ -704,6 +704,23 @@ describe('WMF text: DEFAULT_CHARSET', () => {
     },
   );
 
+  // Accepted differences from main (#2627): a CharSet 1 record main dropped
+  // now draws, so it takes part in the DC text state as any drawn record does.
+  it('lets a drawn CharSet 1 record consume the shared justification remainder, as GDI does', () => {
+    // BreakExtra 1 over BreakCount 2: the first break character drawn, in
+    // whichever output, takes the extra unit (same as CharSet 0).
+    const run = play(picture(font({ charset: 1 }), record(0x020a, [...u16(2), ...u16(1)]),
+      extText(0, 50, ascii(' A')), extText(0, 60, ascii(' A'))));
+    expect(run.texts().map((op) => op.args)).toEqual([[' ', 0, 50], ['A', 11, 50], [' A', 0, 60]]);
+  });
+
+  it('lets a drawn CharSet 1 record advance TA_UPDATECP, so a later undefined record reports only its CharSet', () => {
+    const run = play(picture(font({ charset: 1 }), moveTo(10, 50), textAlign(0x19),
+      textOut(0, 0, ascii('A')), textOut(0, 0, [0x82, 0xa0])));
+    expect(run.texts().map((op) => op.args)).toEqual([['A', 10, 50]]);
+    expect(run.unsupported).toEqual(['META_TEXTOUT (undefined character set)']);
+  });
+
   it('resolves only a face with a published symbol encoding to the symbol encoding', () => {
     expect(defaultCharsetIsSymbol('Test Face')).toBe(false);
     expect(defaultCharsetIsSymbol('Wingdings')).toBe(true);

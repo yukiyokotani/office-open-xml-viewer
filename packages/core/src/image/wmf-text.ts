@@ -222,7 +222,7 @@ export type Decoded = { units: TextUnit[]; incomplete?: string } | { problem: st
  *  set (LOGFONT asks callers to make lfCharSet match the typeface's, and
  *  DEFAULT_CHARSET is how they decline to state it). A symbol-encoded font
  *  (OpenType cmap platform 3 encoding 0) therefore plays its text as symbol
- *  codes whatever the record's CharSet says, exactly as SYMBOL_CHARSET does.
+ *  codes under CharSet 1 exactly as under CharSet 2 (SYMBOL_CHARSET).
  *
  *  The evidence that a face is symbol-encoded is the published symbol
  *  encoding SYMBOL_CHARSET playback already converts it with
