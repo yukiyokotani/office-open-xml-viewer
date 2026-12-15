@@ -1496,27 +1496,6 @@ type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sect
 type PageBreakLineFacts = Readonly<{ line: DocParagraph; splitMark: boolean }>;
 const pageBreakLines = new WeakMap<BodyElement, PageBreakLineFacts>();
 
-/** The break line a page break or section start carries, if any. */
-export function pageBreakLineOf(element: BodyElement): DocParagraph | undefined {
-  return element.type === 'pageBreak' || element.type === 'sectionBreak'
-    ? pageBreakLine(element)?.line
-    : undefined;
-}
-
-/** The break line of `body[index]` when the static facts leave it possible:
- * the element the layout reaches next (past a flagged split mark) is a
- * paragraph of measured text (WORD_PAGE_BREAK_LINE_OCCUPANCY). Anything else
- * (a table, a content control, no classified successor) is declined by the
- * paginator in every case, so its mark font is never demanded. */
-export function admissibleBreakLineAt(body: readonly BodyElement[], index: number): DocParagraph | undefined {
-  const element = body[index];
-  if (element?.type !== 'pageBreak' && element?.type !== 'sectionBreak') return undefined;
-  const facts = pageBreakLine(element);
-  if (!facts) return undefined;
-  const next = body[index + (facts.splitMark ? 2 : 1)];
-  return next?.type === 'paragraph' && isMeasuredTextParagraph(next) ? facts.line : undefined;
-}
-
 function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
   return pageBreakLines.get(element)
     ?? (element.__breakLine
@@ -1538,7 +1517,22 @@ function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: Sou
     },
     ...(line.pageBreakBefore === true ? { breakLineStartsPage: true as const } : {}),
     ...(facts.splitMark ? { breakLineSplitMark: true as const } : {}),
+    breakLineFamilies: breakLineFamilies(line),
   };
+}
+
+/** The authored families the break line is measured with: the empty
+ * paragraph's own families and its mark's font slots (a slot left to the
+ * theme names none: the theme faces are always demanded). Break lines take
+ * no part in font demand, so layout places a line only where every one of
+ * these is a family visible text already demands (body-paginator.ts). */
+function breakLineFamilies(line: DocParagraph): readonly string[] {
+  const fonts = paragraphMarkShapeInput(line)?.fonts;
+  const names = [
+    line.defaultFontFamily, line.defaultFontFamilyEastAsia,
+    fonts?.ascii, fonts?.highAnsi, fonts?.eastAsia, fonts?.complexScript,
+  ].map((name) => name?.trim()).filter((name): name is string => !!name);
+  return Object.freeze([...new Set(names)]);
 }
 
 /** Detach the private break line of `element`, returning the element

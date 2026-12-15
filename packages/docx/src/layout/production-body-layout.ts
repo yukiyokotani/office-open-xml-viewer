@@ -4225,6 +4225,14 @@ function openConcreteBodyLayoutSession(
     effectiveTablePositioning,
   } = dependencies;
   if (!measureContext) throw new Error('Body layout acquisition requires a measurement context');
+  // WORD_PAGE_BREAK_LINE_OCCUPANCY: the families visible content demands
+  // (rendered families, the theme faces), built on the first break line.
+  let demandedFamilyKeys: ReadonlySet<string> | undefined;
+  const demandedFamilies = () => demandedFamilyKeys ??= new Set(
+    [...source.fonts.renderedFamilies, source.fonts.majorFamily, source.fonts.minorFamily]
+      .map((family) => family?.trim().toLowerCase())
+      .filter((family): family is string => !!family),
+  );
   const physicalSection: SectionProps = {
     ...source.section,
     ...input.section.geometry,
@@ -4373,6 +4381,10 @@ function openConcreteBodyLayoutSession(
       request: Parameters<NonNullable<BodyLayoutSession['measureParagraph']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['measureParagraph']>> {
       return measureBodyParagraphEntry(sessionDependencies, request);
+    },
+    breakLineFamiliesDemanded(families) {
+      const demanded = demandedFamilies();
+      return families.every((family) => demanded.has(family.trim().toLowerCase()));
     },
     measureLeadingColumnBreakLine(line, sourceRef, location) {
       const candidate = { ...state };

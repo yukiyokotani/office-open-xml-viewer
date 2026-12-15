@@ -3943,8 +3943,13 @@ function* paginateBodyPassSteps(
         line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'],
         startsPage: boolean,
         source: SourceRef,
+        families: readonly string[] | undefined,
       ): Generator<number, boolean, void> {
         if (!line || keptHostFloatEndsPage || entryIndex === breakLineDeclinedEntryIndex
+          // Break lines take no part in font demand: a line is measured only
+          // with faces visible content already demands, so its face is one
+          // the earlier path loads too; otherwise the earlier path.
+          || !session.breakLineFamiliesDemanded?.(families ?? [])
           || state.flow.pageIndex === severalPageOverflowEndPage
           || !session.measureLeadingColumnBreakLine
           || activeRegion(state).writingMode !== 'horizontal-tb'
@@ -4023,7 +4028,7 @@ function* paginateBodyPassSteps(
         ? effectiveBreakLineSuccessor(input.sequence, entryIndex, splitMark)
         : 'decline';
       const lineApplies = successor !== 'decline'
-        && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source));
+        && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source, entry.breakLineFamilies));
       // Compatibility mode 15 ignores the split mark where the line applies
       // (#2505 r9); elsewhere the mark is laid out as before.
       skippedSplitMarkEntryIndex = splitMark && lineApplies ? entryIndex + 1 : -1;
@@ -4088,7 +4093,8 @@ function* paginateBodyPassSteps(
         if (incomingSection.columns.length <= 1
           && sectionWritingMode(incomingSection) === 'horizontal-tb'
           && effectiveBreakLineSuccessor(input.sequence, entryIndex, false) !== 'decline') {
-          yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
+          yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source,
+            entry.breakLineFamilies);
         }
       }
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);

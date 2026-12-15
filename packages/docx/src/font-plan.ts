@@ -44,18 +44,12 @@ export function docxFontPresenceFamilies(
   // particular authored run does not repeat its font name.
   add(doc.majorFont);
   add(doc.minorFont);
-  // word-page-break-line-occupancy: families a break line's mark measures
-  // are probed after the painted ones and their alternates, and add no
-  // alternates of their own (font-demand-plan.ts markOnly).
-  const marks: (string | null | undefined)[] = [];
   for (const usage of docxRenderedTextUsages(doc, options.fontDemand ? 'font-demand' : 'native-preflight')) {
-    if (usage.breakLineMark) marks.push(...usage.fontFamilies);
-    else for (const family of usage.fontFamilies) add(family);
+    for (const family of usage.fontFamilies) add(family);
   }
   // §17.8.3.1: an alternate name of a rendered family may be the installed
   // one, so it is probed with it.
   for (const alternate of docxAlternateFontFamilies(doc, [...families.values()])) add(alternate);
-  for (const family of marks) add(family);
   return [...families.values()];
 }
 

@@ -2,14 +2,11 @@ import { readFileSync } from 'node:fs';
 import { storedZip } from '@silurus/ooxml-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
-import { createLayoutServices } from './layout-runtime.js';
+import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { normalizeInternalDocumentModel, normalizeOwnedInternalDocumentModel } from './parser-model.js';
-import { docxRenderedFontFamilies } from './document-content.js';
-import { docxFontFamilyPlan } from './font-demand-plan.js';
-import { loadDocxFontSources } from './font-source-load.js';
-import { fontResolver as publicFontResolver, fontSourceDescriptors, HARD_MAX_FONT_SOURCE_FAMILIES } from '@silurus/ooxml-core/internal/font-sources';
-
-const fontResolver = (...args: Parameters<typeof publicFontResolver>) => fontSourceDescriptors([publicFontResolver(...args)])[0]!;
+import { docxRenderedFontFamilies, docxRenderedTextUsages } from './document-content.js';
+import { docxFontDemandCandidates, docxFontFamilyPlan } from './font-demand-plan.js';
+import { docxFontDemandScalars } from './font-source-load.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 // WORD_PAGE_BREAK_LINE_OCCUPANCY: a paragraph holding only a page break
@@ -632,7 +629,7 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       + '<w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:b/><w:sz w:val="16"/><w:lang w:val="en-US"/></w:rPr></w:pPr>'
       + '<w:r w:rsidR="00A1B2C3"><w:rPr><w:i/><w:color w:val="000000"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
     const richText = '<w:p><w:pPr><w:spacing w:before="0"/><w:rPr><w:sz w:val="16"/></w:rPr></w:pPr>'
-      + '<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">TEXT</w:t><w:t>MORE</w:t></w:r></w:p>';
+      + '<w:r><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">TEXT</w:t><w:t>MORE</w:t></w:r></w:p>';
     const richTable = '<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/></w:tblBorders>'
       + '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>'
       + '<w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="200"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/>'
@@ -1038,92 +1035,40 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
 });
 
 describe('font demand of the break line', () => {
-  it('asks for the mark font of a break line only', () => {
-    const mark = '<w:rPr><w:rFonts w:ascii="MarkFace" w:hAnsi="MarkFace"/></w:rPr>';
-    const run = '<w:rFonts w:ascii="RunFace" w:hAnsi="RunFace"/>';
-    const families = (pPr: string, options: Options = {}) => docxRenderedFontFamilies(
-      documentFor(`${para('A')}${breakPara(pPr, run)}${para('B')}`, options),
-    );
-    expect(families(mark)).toContain('MarkFace');
-    expect(families(mark)).not.toContain('RunFace');
-    // No line, no demand: a hidden mark, and the earlier model.
-    expect(families(mark.replace('</w:rPr>', '<w:vanish/></w:rPr>'))).not.toContain('MarkFace');
-    expect(families(mark, { withoutBreakLines: true })).not.toContain('MarkFace');
-    // No demand where the static facts decline the line: a table after the
-    // break, or a content control around the break paragraph.
-    const table = '<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>'
-      + '<w:tr><w:tc><w:p><w:r><w:t>T</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
-    expect(docxRenderedFontFamilies(documentFor(`${para('A')}${breakPara(mark)}${table}${para('B')}`)))
-      .not.toContain('MarkFace');
-    expect(docxRenderedFontFamilies(documentFor(
-      `${para('A')}<w:sdt><w:sdtPr><w:id w:val="1"/></w:sdtPr><w:sdtContent>${breakPara(mark)}</w:sdtContent></w:sdt>${para('B')}`,
-    ))).not.toContain('MarkFace');
+  // Sol round 21: break lines take no part in font demand. Every demand
+  // input is the earlier model's, and a line is placed only where its mark
+  // families are ones visible content demands.
+  const symbolMark = '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr>';
+  const columns = '<w:cols w:num="2" w:space="0"/>';
+  const same = (body: string, options: Options) => {
+    expect(geometryAndBookmarks(body, options)).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
+  };
+
+  it('leaves every font demand input as without break lines', () => {
+    const body = `${para('Hello')}${breakPara(symbolMark)}${para('Hello')}`
+      + `${breakPara('<w:rPr><w:rFonts w:ascii="MarkOnlyFace" w:hAnsi="MarkOnlyFace" w:eastAsia="MarkOnlyFace" w:cs="MarkOnlyFace"/></w:rPr>')}${para('B')}`;
+    for (const options of [{ mode: 15 }, { mode: 15, section: columns }] as const) {
+      const doc = documentFor(body, options);
+      const earlier = documentFor(body, { ...options, withoutBreakLines: true });
+      expect(docxFontDemandCandidates(doc, [])).toEqual(docxFontDemandCandidates(earlier, []));
+      expect(docxFontFamilyPlan(doc, [], undefined, {})).toEqual(docxFontFamilyPlan(earlier, [], undefined, {}));
+      expect(docxFontDemandScalars(doc)).toEqual(docxFontDemandScalars(earlier));
+      // The native preflight walks the same usages.
+      expect([...docxRenderedTextUsages(doc, 'font-demand')]).toEqual([...docxRenderedTextUsages(earlier, 'font-demand')]);
+      expect([...docxRenderedTextUsages(doc)]).toEqual([...docxRenderedTextUsages(earlier)]);
+      expect(nativeRouteLineRequests(doc, doc)).toEqual(nativeRouteLineRequests(earlier, earlier));
+      expect(docxRenderedFontFamilies(doc)).not.toContain('MarkOnlyFace');
+    }
   });
 
-  it('admits break-line mark faces only in the room the painted demand leaves', async () => {
-    // Sol rounds 19-20: faces only break-line marks name must never take a
-    // slot of the painted demand (authored families, script fallbacks,
-    // §17.8.3.1 alternates), which stays exactly as without break lines.
-    const asked = async (doc: ReturnType<typeof documentFor>) => {
-      const requests: { authored: string[]; fallback: string[] }[] = [];
-      const source = fontResolver((request) => {
-        requests.push({ authored: [...request.authoredFamilies], fallback: [...request.fallbackFamilies] });
-        return [];
-      });
-      const plan = docxFontFamilyPlan(doc, [source], undefined, {});
-      const fontSet = { add: () => undefined, delete: () => true } as unknown as FontFaceSet;
-      // The session registers faces only where FontFace exists.
-      const global = globalThis as { FontFace?: unknown };
-      const original = global.FontFace;
-      global.FontFace ??= class { status = 'unloaded'; load() { return Promise.resolve(this); } };
-      try {
-        const loaded = await loadDocxFontSources(doc, plan, [source], { fontSet });
-        loaded.session.release();
-      } finally {
-        global.FontFace = original;
-      }
-      return { plan, requests };
-    };
-    const marks = Array.from({ length: 4 }, (_, i) => `MarkOnly${i}`);
-    const body = (painted: number, text: string, withMarks: boolean) => {
-      const runs = Array.from({ length: painted }, (_, i) =>
-        `<w:r><w:rPr><w:rFonts w:ascii="Painted${i}" w:hAnsi="Painted${i}" w:eastAsia="Painted${i}"/></w:rPr><w:t>${text}</w:t></w:r>`).join('');
-      const visible = `<w:p><w:r><w:rPr><w:rFonts w:ascii="VisibleFace" w:hAnsi="VisibleFace"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`;
-      const breaks = withMarks
-        ? marks.map((face) => `${breakPara(`<w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}"/></w:rPr>`)}${para('T')}`).join('')
-        : '';
-      return `${breaks}<w:p>${runs}</w:p>${visible}`;
-    };
-    const total = (plan: Awaited<ReturnType<typeof asked>>['plan']) =>
-      plan.families.length + plan.fallbackFamilies.length + plan.alternateFamilies.length;
-    const withAlternate = (doc: ReturnType<typeof documentFor>) => {
-      (doc as unknown as { fontFamilyAltNames: Record<string, string[]> }).fontFamilyAltNames = { 'visibleface': ['Visible Alt'] };
-      return doc;
-    };
-    // (A) script fallbacks for Japanese text; (B) the only alternate of a
-    // painted family. The painted demand exactly fills the family limit.
-    for (const [text, prepare] of [['日本', (doc: ReturnType<typeof documentFor>) => doc], ['a', withAlternate]] as const) {
-      const base = total((await asked(prepare(documentFor(body(0, text, false))))).plan);
-      const painted = HARD_MAX_FONT_SOURCE_FAMILIES - base;
-      const without = await asked(prepare(documentFor(body(painted, text, true), { withoutBreakLines: true })));
-      const withLines = await asked(prepare(documentFor(body(painted, text, true))));
-      expect(total(without.plan)).toBe(HARD_MAX_FONT_SOURCE_FAMILIES);
-      if (text === '日本') expect(without.plan.fallbackFamilies.length).toBeGreaterThan(0);
-      else expect(without.plan.alternateFamilies).toEqual(['Visible Alt']);
-      // The painted demand and what the session admits are those of the
-      // document without break lines; no mark-only face fits.
-      for (const key of ['families', 'fallbackFamilies', 'alternateFamilies', 'substituteScripts'] as const) {
-        expect(withLines.plan[key]).toEqual(without.plan[key]);
-      }
-      expect(withLines.plan.markOnlyFamilies).toEqual([]);
-      expect(without.requests.length).toBeGreaterThan(0);
-      expect(withLines.requests).toEqual(without.requests);
+  it('declines a break line whose mark names a family no visible content demands', () => {
+    const markOnly = '<w:rPr><w:rFonts w:ascii="MarkOnlyFace" w:hAnsi="MarkOnlyFace"/></w:rPr>';
+    for (const mark of [markOnly, symbolMark]) {
+      for (const k of [9, 10]) same(`${lines('L', k)}${breakPara(mark)}${para('TEXT')}`, { mode: 15 });
     }
-    // With room left, the mark-only faces are admitted last, by themselves.
-    const roomy = await asked(documentFor(body(2, 'a', true)));
-    expect(roomy.requests.length).toBeGreaterThan(1);
-    expect(roomy.plan.markOnlyFamilies).toEqual(marks);
-    expect(roomy.requests.at(-1)).toEqual({ authored: marks, fallback: [] });
-    expect(roomy.requests.slice(0, -1).flatMap((request) => request.authored)).not.toContain('MarkOnly0');
-  }, 120_000);
+    expect(layout(`${lines('L', 10)}${breakPara(markOnly)}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), 'TEXT']);
+    // The same family painted by visible text: the line applies.
+    const visible = '<w:p><w:r><w:rPr><w:rFonts w:ascii="MarkOnlyFace" w:hAnsi="MarkOnlyFace"/></w:rPr><w:t>V</w:t></w:r></w:p>';
+    expect(layout(`${lines('L', 9)}${visible}${breakPara(markOnly)}${para('TEXT')}`, { mode: 15 })[1]).toBe('');
+  });
 });

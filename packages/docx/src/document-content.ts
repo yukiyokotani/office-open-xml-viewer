@@ -12,7 +12,6 @@ import type {
 } from './types.js';
 import {
   leadingColumnBreakLine,
-  admissibleBreakLineAt,
   numberingMarkerShapeInput,
   paragraphMarkShapeInput,
   inlineObjectShapeInput,
@@ -115,10 +114,6 @@ export interface DocxRenderedTextUsage {
   /** ECMA-376 §17.13.5: the final view omits the run this usage comes from
    * (deleted or moved away, revision-visibility.ts); its neighbours join. */
   finalViewOmitted?: true;
-  /** word-page-break-line-occupancy: the usage of a break line's paragraph
-   * mark only, never painted. Yielded after every painted usage, so a font
-   * demand that reaches its family limit loses only such faces. */
-  breakLineMark?: true;
 }
 
 function* shapeTextUsages(shape: ShapeRun, collection: FontCollection): Generator<DocxRenderedTextUsage> {
@@ -355,26 +350,8 @@ function* headerFooterUsages(
   }
 }
 
-function* bodyUsages(
-  body: readonly BodyElement[],
-  collection: FontCollection,
-  breakLineMarks?: DocxRenderedTextUsage[],
-): Generator<DocxRenderedTextUsage> {
-  // word-page-break-line-occupancy: the line a page break (or the section
-  // start standing for it) shares with its mark is measured with the mark
-  // font, where the static facts admit it. Those usages are only measured,
-  // never painted: they go to `breakLineMarks`, which the caller yields after
-  // every painted usage.
-  function* breakLineUsages(index: number): Generator<DocxRenderedTextUsage> {
-    const line = admissibleBreakLineAt(body, index);
-    if (!line) return;
-    for (const usage of paragraphUsages(line, collection)) {
-      const marked = { ...usage, breakLineMark: true as const };
-      if (breakLineMarks) breakLineMarks.push(marked);
-      else yield marked;
-    }
-  }
-  for (const [index, element] of body.entries()) {
+function* bodyUsages(body: readonly BodyElement[], collection: FontCollection): Generator<DocxRenderedTextUsage> {
+  for (const element of body) {
     if (element.type === 'paragraph') {
       yield* paragraphUsages(element, collection);
     } else if (element.type === 'table') {
@@ -382,10 +359,7 @@ function* bodyUsages(
     } else if (element.type === 'columnBreak') {
       const line = leadingColumnBreakLine(element);
       if (line) yield* paragraphUsages(line, collection);
-    } else if (element.type === 'pageBreak') {
-      yield* breakLineUsages(index);
     } else if (element.type === 'sectionBreak') {
-      yield* breakLineUsages(index);
       // Non-final sections keep their resolved header/footer stories on the
       // marker; the top-level sets represent only the final section.
       yield* headerFooterUsages(element.headers, collection);
@@ -445,8 +419,7 @@ export function* docxRenderedTextUsages(
   doc: DocxDocumentModel,
   collection: FontCollection = 'native-preflight',
 ): Generator<DocxRenderedTextUsage> {
-  const breakLineMarks: DocxRenderedTextUsage[] = [];
-  yield* bodyUsages(doc.body ?? [], collection, breakLineMarks);
+  yield* bodyUsages(doc.body ?? [], collection);
   yield* headerFooterUsages(doc.headers, collection);
   yield* headerFooterUsages(doc.footers, collection);
   for (const object of documentPageObjects(doc)) yield* bodyUsages(object.body, collection);
@@ -456,8 +429,6 @@ export function* docxRenderedTextUsages(
   }
   yield* reservedSeparatorUsages(doc, collection);
   yield* selectedSeparatorUsages(doc, collection);
-  // Measured-only break-line marks come last (see bodyUsages).
-  yield* breakLineMarks;
 }
 
 /** Unique authored families in first-rendered-use order. */

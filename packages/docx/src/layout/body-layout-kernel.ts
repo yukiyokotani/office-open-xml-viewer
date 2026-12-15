@@ -482,6 +482,10 @@ export interface BodyLayoutSession {
     source: SourceRef,
     location: BodyAcquisitionLocation,
   ): number;
+  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: every family is one the font demand of
+   * visible content names (rendered or theme families), so the break line is
+   * measured with a face main also loads. */
+  breakLineFamiliesDemanded?(families: readonly string[]): boolean;
   measureTable(request: BodyTableAcquisitionInput): AcquiredTableBlock;
   /** B1 story acquisition. Optional only for synthetic body-only kernels. */
   layoutStory?(request: StoryLayoutAcquisitionInput): StoryLayout;

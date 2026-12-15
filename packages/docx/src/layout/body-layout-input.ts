@@ -243,6 +243,9 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       breakLine?: LayoutParagraphBlock;
       /** The break paragraph has pageBreakBefore, applied with the line. */
       breakLineStartsPage?: true;
+      /** The authored families the break line is measured with (parser-model
+       * breakLineFamilies). */
+      breakLineFamilies?: readonly string[];
       /** The next entry is the §14.8.3.38 split mark that the line replaces
        * where layout places it (compatibility mode 15). */
       breakLineSplitMark?: true;
@@ -256,6 +259,9 @@ export type BodyLayoutSequenceEntryFor<TSection> =
        * this page-advancing start stands for the break. */
       breakLine?: LayoutParagraphBlock;
       breakLineStartsPage?: true;
+      /** The authored families the break line is measured with (parser-model
+       * breakLineFamilies). */
+      breakLineFamilies?: readonly string[];
     }>
   | Readonly<{
       kind: 'consume-source';
