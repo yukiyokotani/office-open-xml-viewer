@@ -471,8 +471,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
-  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION applies to this run: a
-   * measured opening mark that starts a line loses the leading half of its cell. */
+  /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION may apply to this run: a
+   * measured opening mark of a Chinese, Japanese or Korean left-to-right
+   * range that starts a line loses the leading half of its cell. */
   topLinePunct?: true;
   /** The originating parent run contains East Asian-script content. When that
    * run has no effective East-Asian language, this provides the bounded union

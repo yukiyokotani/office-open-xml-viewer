@@ -5,13 +5,23 @@
 // that much earlier (LayoutLine.lineStartCompressionPx).
 
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION } from '../layout/line-compatibility.js';
+import {
+  WORD_TOP_LINE_COMPRESSED_PUNCTUATION,
+  wordTopLinePunctuationLanguage,
+} from '../layout/line-compatibility.js';
 import { isInklessLineItem } from './break-queue.js';
+import { segmentPunctuationRange } from './language-parts.js';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 
-/** The opening mark `seg` starts with, when its run is in the rule's scope. */
+/** The opening mark `seg` starts with, when the mark is in the scope of
+ * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a left-to-right run whose East Asian
+ * language, read at the mark's own language range, is one the rule names. */
 export function topLineMark(seg: LayoutTextSeg): string | undefined {
-  if (seg.topLinePunct !== true || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(seg.text.charAt(0))) return undefined;
+  if (seg.topLinePunct !== true || seg.rtl === true
+    || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(seg.text.charAt(0))) return undefined;
+  const range = seg.languageRanges === undefined ? undefined : segmentPunctuationRange(seg, 0);
+  const language = range ? range.langEastAsia : seg.eastAsiaLanguage;
+  if (!wordTopLinePunctuationLanguage(language)) return undefined;
   // Every mark is one BMP unit; a combining sequence on it is another cluster.
   // Only the head is segmented, so a long segment costs nothing per line.
   const head = seg.text.slice(0, 8);

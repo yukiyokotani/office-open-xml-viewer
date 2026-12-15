@@ -284,10 +284,14 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   } = context;
   const s = seg as LayoutTextSeg;
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the segment that starts the line
-  // decides its extra room before it is fitted.
-  if (s.topLinePunct === true && breakerState.currentLine.every(isInklessLineItem)) {
+  // decides its extra room before it is fitted. Only a physical line no float
+  // narrowed, offset or split was measured; a later fragment of a line beside
+  // a float, and a line a float moved, keep their start.
+  if (s.topLinePunct === true && !breakerState.lineWrapAffected) {
     const mark = topLineMark(s);
-    breakerState.lineStartCompressionPx = mark === undefined ? 0 : strAdvance(s, mark) / 2;
+    if (mark !== undefined && breakerState.currentLine.every(isInklessLineItem)) {
+      breakerState.lineStartCompressionPx = strAdvance(s, mark) / 2;
+    }
   }
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
   // its gap; one that starts the line does not.

@@ -1550,8 +1550,23 @@ pub struct DocParagraph {
     pub overflow_punct: bool,
     /// ECMA-376 §17.3.1.43 `w:topLinePunct` resolved through the style
     /// cascade: present (`true`) only when on; omission means off.
-    #[serde(rename = "topLinePunct", skip_serializing_if = "std::ops::Not::not", default)]
+    #[serde(
+        rename = "topLinePunct",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
     pub top_line_punct: bool,
+    /// The source paragraph of this piece holds a tab (`w:tab` or `w:ptab`)
+    /// while topLinePunct is on. Normalization splits a paragraph at page and
+    /// column breaks (`split_para_on_page_breaks`); the layout scope of
+    /// topLinePunct is a fact of the whole source paragraph, which a piece
+    /// without the tab must still carry.
+    #[serde(
+        rename = "topLinePunctSourceTab",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub top_line_punct_source_tab: bool,
     /// ECMA-376 §17.3.1.2 `w:autoSpaceDE` resolved through the style cascade:
     /// `Some(false)` when disabled; omitted (`None`) means the spec default, on.
     #[serde(

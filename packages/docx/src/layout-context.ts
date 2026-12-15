@@ -541,7 +541,7 @@ export function resolveParagraphLayoutContext(
       rtl: baseRtl,
       horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined,
       grid: section.grid.kind,
-      tabs: paragraph.runs.some((run) => run.type === 'ptab'
+      tabs: paragraph.topLinePunctSourceTab === true || paragraph.runs.some((run) => run.type === 'ptab'
         || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))),
     }) ? { topLinePunct: true as const } : {}),
     ...(paragraph.wordWrap === false ? { wordWrap: false as const } : {}),

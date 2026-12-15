@@ -1,0 +1,160 @@
+/// <reference types="node" />
+
+import { readFile } from 'node:fs/promises';
+import { beforeAll, describe, expect, it } from 'vitest';
+import init, { DocxArchive } from './wasm/docx_parser.js';
+import type { DocxDocumentModel } from './types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { createLayoutServices } from './layout-runtime.js';
+import { layoutDocument } from './document-layout.js';
+import { storeZip } from './conformance/generate.js';
+
+// WORD_TOP_LINE_PUNCTUATION_COMPRESSION through the parser and the production
+// layout, with a measurer giving every character half an em: 20pt text has
+// 10pt cells, so a compressed opening mark starts 5pt before its line start.
+// Each case reports where the first opening mark of the document is drawn.
+
+const EMU = 12700;
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+  0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+  0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+const encoder = new TextEncoder();
+const xml = (body: string) => encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`);
+
+/** A text run of 20pt text in East Asian language `lang`. */
+const run = (text: string, lang = 'ja-JP', extra = '') =>
+  `<w:r><w:rPr><w:rFonts w:ascii="Face" w:eastAsia="Face" w:hAnsi="Face" w:cs="Face"/>${extra}<w:sz w:val="40"/><w:lang w:val="en-US" w:eastAsia="${lang}"/></w:rPr>`
+  + `<w:t xml:space="preserve">${text}</w:t></w:r>`;
+const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+const tab = '<w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:tab/></w:r>';
+
+/** A square-wrapped picture `widthPt` wide, `offsetPt` from the left margin. */
+function picture(offsetPt: number, widthPt: number): string {
+  const size = widthPt * EMU;
+  return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+    + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
+    + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+    + `<wp:extent cx="${size}" cy="${size}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + '<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Picture 1"/>'
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${size}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:anchor></w:drawing></w:r>';
+}
+
+/** One paragraph of `runs`; `bandPt` narrows it with a right indent. */
+function paragraph(runs: string, { top = true, bandPt, pPr = '' }: { top?: boolean; bandPt?: number; pPr?: string } = {}) {
+  const indent = bandPt === undefined ? '' : `<w:ind w:right="${(468 - bandPt) * 20}"/>`;
+  return `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}${pPr}${indent}</w:pPr>${runs}</w:p>`;
+}
+
+function layout(body: string) {
+  const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
+    + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
+    + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    + '</w:sectPr></w:body></w:document>';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const archive = new DocxArchive(storeZip(new Map([
+    ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '</Types>')],
+    ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)],
+    ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/></Relationships>`)],
+    ['word/document.xml', xml(document)],
+    ['word/media/p.png', PNG],
+  ])));
+  let model: DocxDocumentModel;
+  try {
+    model = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
+  } finally {
+    archive.free();
+  }
+  return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages;
+}
+
+function measureContext(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  return {
+    get font() { return font; },
+    set font(value: string) { font = value; },
+    letterSpacing: '0px',
+    fontKerning: 'normal',
+    measureText: (text: string) => {
+      const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+      return {
+        width: [...text].length * px * 0.5,
+        fontBoundingBoxAscent: px * 0.8,
+        fontBoundingBoxDescent: px * 0.2,
+        actualBoundingBoxAscent: px * 0.8,
+        actualBoundingBoxDescent: px * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+/** Start (pt from the left margin) of the first text piece on page
+ * `pageIndex` that starts with `mark`, and its line in its paragraph. */
+function markStart(body: string, mark = '（', pageIndex = 0): { xPt: number; line: number } {
+  const page = layout(body)[pageIndex]!;
+  for (const node of page.layers.body) {
+    if (node.kind !== 'paragraph') continue;
+    for (const [line, placed] of node.lines.entries()) {
+      for (const piece of placed.placements) {
+        if (piece.kind !== 'text' || !piece.text.startsWith(mark)) continue;
+        return { xPt: piece.origin.xPt + (piece.clusters[0]?.offset.xPt ?? 0) - 72, line };
+      }
+    }
+  }
+  throw new Error(`no ${mark}`);
+}
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+describe('topLinePunct through the parser and layout', () => {
+  it('starts a paragraph-leading Japanese bracket half a cell early', () => {
+    expect(markStart(paragraph(run('（乙乙')))).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(paragraph(run('（乙乙'), { top: false }))).toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('reads the language of a wrapped line at its own first character', () => {
+    // Three cells fit the 35pt band; the bracket starts the second line.
+    expect(markStart(paragraph(run('甲甲甲') + run('（乙乙'), { bandPt: 35 }))).toEqual({ xPt: -5, line: 1 });
+    expect(markStart(paragraph(run('甲甲甲') + run('（乙乙', 'en-US'), { bandPt: 35 }))).toEqual({ xPt: 0, line: 1 });
+    expect(markStart(paragraph(run('甲甲甲', 'en-US') + run('（乙乙'), { bandPt: 35 }))).toEqual({ xPt: -5, line: 1 });
+  });
+
+  it('leaves a right-to-left run alone in a left-to-right paragraph', () => {
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:rtl/>')))).toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('keeps the tab exclusion of the source paragraph across a page break', () => {
+    expect(markStart(paragraph(run('甲') + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(paragraph(run('甲') + tab + run('甲') + pageBreak + run('（乙乙')), '（', 1))
+      .toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('leaves a line beside a float alone', () => {
+    // A 100pt picture 100pt from the margin: ten cells fill the left gap and
+    // the bracket starts the right one, at the picture's right edge.
+    expect(markStart(paragraph(picture(100, 100) + run('甲'.repeat(10) + '（乙乙')))).toEqual({ xPt: 200, line: 0 });
+    // A picture at the margin moves the paragraph's first line start.
+    expect(markStart(paragraph(picture(0, 100) + run('（乙乙')))).toEqual({ xPt: 100, line: 0 });
+  });
+});

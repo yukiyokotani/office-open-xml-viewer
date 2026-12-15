@@ -227,6 +227,33 @@ mod private_typography_wire_tests {
     }
 
     #[test]
+    fn top_line_punct_inherits_through_based_on_and_yields_to_explicit_off() {
+        // ECMA-376 §17.3.1.43 through the §17.7.2 style hierarchy.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:topLinePunct/></w:pPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Off"><w:basedOn w:val="Base"/><w:pPr><w:topLinePunct w:val="0"/></w:pPr></w:style>
+        </w:styles>"#
+        ));
+        for (ppr, expected) in [
+            (r#"<w:pStyle w:val="Child"/>"#, true),
+            (r#"<w:pStyle w:val="Off"/>"#, false),
+            (
+                r#"<w:pStyle w:val="Child"/><w:topLinePunct w:val="0"/>"#,
+                false,
+            ),
+            (r#"<w:pStyle w:val="Off"/><w:topLinePunct/>"#, true),
+        ] {
+            let p = parse_p(
+                &format!(r#"<w:pPr>{ppr}</w:pPr><w:r><w:t>a</w:t></w:r>"#),
+                &styles,
+            );
+            assert_eq!(p.top_line_punct, expected, "{ppr}");
+        }
+    }
+
+    #[test]
     fn kern_threshold_resolves_cascade_and_preserves_explicit_zero() {
         // ECMA-376 §§17.3.2.19, 17.7: resolved values, never a renderer guess.
         let styles = StyleMap::parse(&format!(
@@ -9112,6 +9139,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         overflow_punct: base_para.overflow_punct.unwrap_or(true),
         // ECMA-376 §17.3.1.43: never specified in the hierarchy means off.
         top_line_punct: base_para.top_line_punct.unwrap_or(false),
+        top_line_punct_source_tab: false,
         // ECMA-376 §17.3.1.2-3: omission means automatic spacing is on; only a
         // resolved `false` is carried so default paragraphs serialize unchanged.
         auto_space_de: base_para.auto_space_de.filter(|enabled| !enabled),
