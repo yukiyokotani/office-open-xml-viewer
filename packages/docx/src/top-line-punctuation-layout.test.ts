@@ -191,4 +191,13 @@ describe('topLinePunct through the parser and layout', () => {
   it('leaves a run with any authored character spacing alone', () => {
     expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="0"/>')))).toEqual({ xPt: 0, line: 0 });
   });
+
+  it('gives kinsoku retraction no half cell beside a float', () => {
+    // A 100pt picture at the margin leaves a 36pt gap beside it. The opener
+    // after 甲甲 moves down with ABC as on main; no line holds it alone.
+    const texts = lineTexts(paragraph(picture(0, 100) + run('甲甲（') + run('ABC') + run(' 甲'), { bandPt: 136 }));
+    expect(texts).not.toContain('（');
+    expect(texts).toEqual(lineTexts(paragraph(picture(0, 100) + run('甲甲（') + run('ABC') + run(' 甲'),
+      { bandPt: 136, top: false })));
+  });
 });

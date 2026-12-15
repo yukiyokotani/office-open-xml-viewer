@@ -11,7 +11,7 @@ import {
 } from '../layout/line-compatibility.js';
 import { isInklessLineItem } from './break-queue.js';
 import { segmentPunctuationRange } from './language-parts.js';
-import type { LayoutSeg, LayoutTextSeg } from './model.js';
+import type { LayoutSeg, LayoutTextSeg, WrapLayoutCtx } from './model.js';
 
 /** The opening mark `seg` starts with, when the mark is in the scope of
  * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a left-to-right run whose East Asian
@@ -34,12 +34,27 @@ export function lineStartsWithTopLineMark(line: readonly LayoutSeg[]): boolean {
   return first !== undefined && 'text' in first && topLineMark(first) !== undefined;
 }
 
-/** The half cell a line led by `head` gains: half the advance of its mark. */
+/** Whether a line of this paragraph pass may take the half cell at all.
+ * Only lines no float touches were measured, and whether a float narrows,
+ * offsets, splits or moves a line is known only once that line is placed,
+ * after kinsoku has chosen what leads it. So the line breaker (at a line
+ * start) and kinsoku retraction (for the line it fills next) both read this
+ * one paragraph-wide fact: no exclusion can reach any of its lines. */
+export function topLineAllowanceAvailable(wrapCtx: WrapLayoutCtx | undefined): boolean {
+  if (wrapCtx === undefined) return true;
+  return wrapCtx.hasExclusions === undefined
+    ? wrapCtx.floats.length === 0 && wrapCtx.lineWindow === undefined
+    : !wrapCtx.hasExclusions;
+}
+
+/** The half cell a line led by `head` gains: half the advance of its mark,
+ * or 0 where {@link topLineAllowanceAvailable} refuses it. */
 export function topLineAllowance(
   head: LayoutSeg,
+  wrapCtx: WrapLayoutCtx | undefined,
   strAdvance: (segment: LayoutTextSeg, text: string) => number,
 ): number {
-  if (!('text' in head)) return 0;
+  if (!('text' in head) || !topLineAllowanceAvailable(wrapCtx)) return 0;
   const mark = topLineMark(head);
   return mark === undefined ? 0 : strAdvance(head, mark) / 2;
 }

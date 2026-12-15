@@ -1,5 +1,5 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
-import { topLineAllowance, topLineMark } from './top-line-punctuation.js';
+import { topLineAllowance } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
@@ -284,14 +284,11 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   } = context;
   const s = seg as LayoutTextSeg;
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the segment that starts the line
-  // decides its extra room before it is fitted. Only a physical line no float
-  // narrowed, offset or split was measured; a later fragment of a line beside
-  // a float, and a line a float moved, keep their start.
-  if (s.topLinePunct === true && !breakerState.lineWrapAffected) {
-    const mark = topLineMark(s);
-    if (mark !== undefined && !breakerState.lineHasInk) {
-      breakerState.lineStartCompressionPx = strAdvance(s, mark) / 2;
-    }
+  // decides its extra room before it is fitted (topLineAllowance, which
+  // kinsoku retraction reads for the line it fills next).
+  if (s.topLinePunct === true && !breakerState.lineHasInk) {
+    const allowance = topLineAllowance(s, context.wrapCtx, strAdvance);
+    if (allowance > 0) breakerState.lineStartCompressionPx = allowance;
   }
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
   // its gap; one that starts the line does not.
@@ -1685,7 +1682,7 @@ function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSe
   // the next line gives that line its half cell, as it gave this one.
   const retraction = context.retractLineEndForbidden(s, (retractedPx, head) => context.fitsMeasuredWidth(
     retractedPx + unitWidth,
-    lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context.strAdvance)));
+    lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context.wrapCtx, context.strAdvance)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') return false;
   breakerState.queue.unshift(s);

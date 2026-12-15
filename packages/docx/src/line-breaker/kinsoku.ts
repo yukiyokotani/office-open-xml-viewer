@@ -283,23 +283,17 @@ function requeued(
   };
 }
 
-/** The item that would lead the next line after retracting at `point`. */
-function retractionHead(context: KinsokuLine, point: LinePoint): LineItem {
-  const item = context.breakerState.currentLine[point.index]!;
-  return point.offset > 0 && isText(item) ? requeued(context, item, point.offset, true) : item;
-}
-
-/** The advance of the line from `point` on, as it would lead the next line. */
-function retractedAdvance(context: KinsokuLine, point: LinePoint): number {
+/** The advance of the line from `point` on, as it would lead the next line,
+ * and the item that would lead it (measured once, for both). */
+function retractedAdvance(context: KinsokuLine, point: LinePoint): { advancePx: number; head: LineItem } {
   const line = context.breakerState.currentLine;
-  let total = 0;
-  for (let index = point.index; index < line.length; index += 1) {
-    const item = line[index] as LayoutTextSeg;
-    total += index === point.index && point.offset > 0
-      ? requeued(context, item, point.offset, true).measuredWidth
-      : item.measuredWidth;
+  const first = line[point.index]!;
+  const head = point.offset > 0 && isText(first) ? requeued(context, first, point.offset, true) : first;
+  let total = (head as LayoutTextSeg).measuredWidth;
+  for (let index = point.index + 1; index < line.length; index += 1) {
+    total += (line[index] as LayoutTextSeg).measuredWidth;
   }
-  return total;
+  return { advancePx: total, head };
 }
 
 /** End the current line at `point`: everything after it is taken back, in
@@ -384,8 +378,9 @@ export function retractLineEndForbidden(
   if (!kinsoku.enabled && !cutsCluster) return { kind: 'none' };
   const point = lineRetractionPoint(context.breakerState, kinsoku, next.text, false);
   if (typeof point === 'string') return { kind: 'none' };
-  if (!cutsCluster && !admits(retractedAdvance(context, point), retractionHead(context, point))) {
-    return { kind: 'none' };
+  if (!cutsCluster) {
+    const { advancePx, head } = retractedAdvance(context, point);
+    if (!admits(advancePx, head)) return { kind: 'none' };
   }
   const retraction = retractLineFrom(context, point);
   return retraction.kind === 'retracted' ? retraction : { kind: 'none' };
