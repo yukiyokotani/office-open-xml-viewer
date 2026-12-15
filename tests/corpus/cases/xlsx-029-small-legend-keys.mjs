@@ -76,7 +76,7 @@ export default {
     const s = sheet({
       id: SHEET,
       title: 'Filled legend keys under 3 pt text',
-      verify: 'Verify: three legend rows below the plot; their 7 pt keys do not overlap and stay inside the chart.',
+      verify: 'Verify: three legend rows below the plot; their filled keys do not overlap and stay inside the chart.',
       cols: [['A', MARGIN_COL], ['B', MODULE / 2], ['C', MODULE / 2], ['D', MODULE / 2], ['E', MODULE / 2], ['F', MARGIN_COL], ['G', MODULE], ['H', MODULE]],
     });
     s.set(`B${FIRST_ROW}`, 'Size', { font: 'captionBold' });
@@ -87,8 +87,8 @@ export default {
     }
     const notes = [
       'Sheet widths in mm, sizes 0 to 4.',
-      'The legend text is 3 pt; each filled',
-      'legend key stays 7 pt square.',
+      'The legend text is 3 pt, below the',
+      'height of a 7 pt filled legend key.',
     ];
     notes.forEach((text, i) => s.set(`B${last + 3 + i}`, text, { font: 'caption' }));
     s.after('<drawing r:id="rId1"/>');
