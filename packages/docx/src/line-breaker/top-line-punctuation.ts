@@ -61,20 +61,6 @@ export function topLineMark(seg: LayoutTextSeg, following: Iterable<LayoutSeg>):
   return first?.segment.length === 1 ? text.charAt(0) : undefined;
 }
 
-/** Whether the first inked item of `line` is text starting with such a mark;
- * `after` gives what follows the line. */
-export function lineStartsWithTopLineMark(line: readonly LayoutSeg[], after: Iterable<LayoutSeg>): boolean {
-  const index = line.findIndex((item) => !isInklessLineItem(item));
-  const first = line[index];
-  return first !== undefined && 'text' in first
-    && topLineMark(first, concat(line.slice(index + 1), after)) !== undefined;
-}
-
-function* concat(head: Iterable<LayoutSeg>, tail: Iterable<LayoutSeg>): IterableIterator<LayoutSeg> {
-  yield* head;
-  yield* tail;
-}
-
 /** Whether a line of this paragraph pass may take the half cell at all.
  * Only lines no float touches were measured, and whether a float narrows,
  * offsets, splits or moves a line is known only once that line is placed,

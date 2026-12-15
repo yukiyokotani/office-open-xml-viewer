@@ -547,6 +547,8 @@ export function resolveParagraphLayoutContext(
       fields: (paragraph.complexFieldBoundaries?.length ?? 0) > 0
         || paragraph.runs.some((run) => run.type === 'field'),
       sourceExcluded: paragraph.topLinePunctSourceExcluded === true,
+      kashida: paragraph.alignment === 'lowKashida' || paragraph.alignment === 'mediumKashida'
+        || paragraph.alignment === 'highKashida',
     }) ? { topLinePunct: true as const } : {}),
     ...(paragraph.wordWrap === false ? { wordWrap: false as const } : {}),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),

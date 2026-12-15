@@ -1,5 +1,4 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { lineStartsWithTopLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -1388,7 +1387,10 @@ export function performFlush(
       ? { listLabelFirstIndent: true as const } : {}),
     ...(breakerState.lineLabelShiftPx !== 0
       ? { listLabelShiftPx: breakerState.lineLabelShiftPx } : {}),
-    ...(breakerState.lineStartCompressionPx > 0 && lineStartsWithTopLineMark(breakerState.currentLine, breakerState.queue)
+    // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: drawn as decided when the line's
+    // measure was chosen (decideLineStartCompression); a line that took no
+    // ink took no mark.
+    ...(breakerState.lineStartCompressionPx > 0 && breakerState.lineHasInk
       ? { lineStartCompressionPx: breakerState.lineStartCompressionPx } : {}),
     physicalLineIndex: breakerState.physicalLineIndex,
     ...(justifiedGapPlan

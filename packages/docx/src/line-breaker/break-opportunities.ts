@@ -283,13 +283,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     sameLatinSpaceFace,
   } = context;
   const s = seg as LayoutTextSeg;
-  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the segment that starts the line
-  // decides, before it is fitted, how much wider the measure of the line is
-  // (topLineAllowance; performAvailW, wholeLineMeasure).
-  if (!breakerState.lineHasInk) {
-    breakerState.lineStartCompressionPx = s.topLinePunct === true
-      ? topLineAllowance(s, breakerState.queue, context) : 0;
-  }
+  decideLineStartCompression(context, s);
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment fitted after text on this line owes
   // its gap; one that starts the line does not.
   if (s.autoSpaceBeforePt !== undefined) {
@@ -1671,6 +1665,18 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   }
 }
 
+/** WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the text segment `s` about to be
+ * fitted to a line that holds no ink yet decides, before it is fitted, how
+ * much wider the measure of that line is (topLineAllowance; performAvailW,
+ * wholeLineMeasure). The decision is kept for the line and drawn as decided
+ * (performFlush). */
+function decideLineStartCompression(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): void {
+  const { breakerState } = context;
+  if (breakerState.lineHasInk) return;
+  breakerState.lineStartCompressionPx = s.topLinePunct === true
+    ? topLineAllowance(s, breakerState.queue, context) : 0;
+}
+
 /** The measure of a whole line, as the current line's decisions see it.
  * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line led by a compressed mark is
  * laid out as in a measure wider by its half cell, and nothing else changes,
@@ -1690,7 +1696,11 @@ function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSe
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
     retractedPx + unitWidth, wholeLineMeasure(context)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
-  if (retraction.kind !== 'retracted') return false;
+  if (retraction.kind !== 'retracted') {
+    // `s` goes on to lead the fresh line without being processed again.
+    decideLineStartCompression(context, s);
+    return false;
+  }
   breakerState.queue.unshift(s);
   queueRetraction(breakerState.queue, retraction);
   return true;

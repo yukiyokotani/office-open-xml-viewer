@@ -250,6 +250,24 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(smaller), '（')).toEqual({ xPt: -3.75, line: 0 });
   });
 
+  it.each(['lowKashida', 'mediumKashida', 'highKashida'])('leaves a %s paragraph alone', (jc) => {
+    // Kashida justification reserves room in the line fit; it was not
+    // measured with topLinePunct, so the paragraph keeps its cells.
+    const pPr = `<w:jc w:val="${jc}"/>`;
+    expect(markStart(paragraph(run('（乙乙'), { pPr }))).toEqual({ xPt: 0, line: 0 });
+    const body = run('（甲甲（') + run('ABCD') + run(' 甲') + '<w:r><w:br/></w:r>' + run('（甲甲甲');
+    expect(lineContents(paragraph(body, { bandPt: 36, pPr })))
+      .toEqual(lineContents(paragraph(body, { bandPt: 36, pPr, top: false })));
+  });
+
+  it('draws a mark that leads a line ended by a manual break as its measure was decided', () => {
+    const br = '<w:r><w:br/></w:r>';
+    const bold = (text: string) => run(text, 'ja-JP', '<w:b/>');
+    expect(markStart(paragraph(run('甲') + br + run('（') + br + run('乙')))).toEqual({ xPt: -5, line: 1 });
+    expect(markStart(paragraph(run('甲') + br + run('（') + br + bold('︀乙')))).toEqual({ xPt: -5, line: 1 });
+    expect(markStart(paragraph(run('（') + br + bold('\u{1f3fb}')))).toEqual({ xPt: -5, line: 0 });
+  });
+
   it('compresses only a mark that is a grapheme cluster of its own', () => {
     // A variation selector or modifier after the mark extends its cluster,
     // whether a segment or run boundary lies between them or not.
@@ -290,6 +308,7 @@ describe('topLinePunct through the parser and layout', () => {
     ['a regional-indicator pair (wider than without the rule)', [text('（甲甲甲'), mark('\u{1f1ef}\u{1f1f5}')], 39],
     ['a zero-width space after an opener (wider than without the rule)', [opener4, mark('​'), text('甲')], 39],
     ['seventeen regional indicators in their own run', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
+    ['an opener in its own run before a Latin word (wider than without the rule)', [text('甲甲甲'), text('（', 40, '<w:b/>'), text('ABC'), text(' 甲')], 36],
   ])('breaks a line led by a compressed mark as the paragraph without the rule breaks it a half cell wider: %s', (_path, tokens, bandPt, pPr = '') => {
     const on = lineContents(paragraph(tokensXml(tokens), { bandPt, pPr }));
     expect(on).toEqual(expectedLines(tokens, bandPt, pPr));
