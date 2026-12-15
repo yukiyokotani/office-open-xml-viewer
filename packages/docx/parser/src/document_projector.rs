@@ -50,6 +50,12 @@ pub(crate) struct ProjectedBodyBlock {
     pub(crate) source_offset: usize,
     pub(crate) local_name: String,
     pub(crate) xml: Vec<u8>,
+    /// The source block held markup that Part 3 (Markup Compatibility)
+    /// processing removed or rewrote before `xml` was captured: an ignored or
+    /// unwrapped element of an Ignorable namespace, or AlternateContent.
+    /// word-page-break-line-occupancy reads it: `xml` then no longer shows
+    /// everything that was authored.
+    pub(crate) compatibility_markup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +144,7 @@ struct Capture {
     source_offset: usize,
     local_name: String,
     xml: Vec<u8>,
+    compatibility_markup: bool,
 }
 
 /// Streaming body projector. `next_block` retains at most one complete logical
@@ -245,6 +252,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     }
                     let (kind, mce_scope) =
                         self.classify_processed_element(namespace, &start, &context, visible)?;
+                    self.note_compatibility_markup(&kind);
                     if self.capture.is_some() {
                         if let ProcessedElementKind::Retained { opaque, .. } = &kind {
                             if visible {
@@ -295,6 +303,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let (kind, mce_scope) =
                         self.classify_processed_element(namespace, &empty, &context, visible)?;
                     self.reject_empty_provisional_choice(&kind);
+                    self.note_compatibility_markup(&kind);
                     if self.capture.is_some() {
                         match kind {
                             ProcessedElementKind::Retained { opaque, .. } if visible => {
@@ -1132,6 +1141,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
+                compatibility_markup: self.inside_compatibility_markup(),
             });
             return Ok(true);
         }
@@ -1149,10 +1159,30 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
+                compatibility_markup: self.inside_compatibility_markup(),
             });
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Record, for the block being captured, markup that Part 3 processing
+    /// removes or rewrites instead of retaining.
+    fn note_compatibility_markup(&mut self, kind: &ProcessedElementKind) {
+        if let Some(capture) = self.capture.as_mut() {
+            if !matches!(kind, ProcessedElementKind::Retained { .. }) {
+                capture.compatibility_markup = true;
+            }
+        }
+    }
+
+    /// A block captured here sits inside markup that Part 3 processing
+    /// removed or rewrote (a selected AlternateContent branch, an unwrapped
+    /// ProcessContent element).
+    fn inside_compatibility_markup(&self) -> bool {
+        self.frames
+            .iter()
+            .any(|frame| !matches!(frame.kind, ProcessedElementKind::Retained { .. }))
     }
 
     fn handle_empty(
@@ -1179,6 +1209,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset,
             local_name,
             xml: Vec::new(),
+            compatibility_markup: self.inside_compatibility_markup(),
         });
         Ok(true)
     }
@@ -1385,6 +1416,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset: capture.source_offset,
             local_name: capture.local_name,
             xml: capture.xml,
+            compatibility_markup: capture.compatibility_markup,
         }))
     }
 
@@ -1681,6 +1713,31 @@ mod tests {
         let (blocks, _) = project(&xml);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].local_name, "p");
+    }
+
+    #[test]
+    fn records_compatibility_markup_removed_from_a_block() {
+        let xml = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:wps="{WPS}" xmlns:x="urn:x" mc:Ignorable="x"><w:body>
+              <w:p><w:r><w:t>plain</w:t></w:r></w:p>
+              <w:p><w:r><w:rPr><x:extra/></w:rPr><w:t>ignored</w:t></w:r></w:p>
+              <w:p><mc:AlternateContent><mc:Choice Requires="wps"><w:r><w:t>choice</w:t></w:r></mc:Choice><mc:Fallback/></mc:AlternateContent></w:p>
+              <mc:AlternateContent><mc:Choice Requires="wps"><w:p><w:r><w:t>block choice</w:t></w:r></w:p></mc:Choice></mc:AlternateContent>
+              <w:sectPr/>
+            </w:body></w:document>"#,
+        );
+        let (blocks, _) = project(&xml);
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|block| block.compatibility_markup)
+                .collect::<Vec<_>>(),
+            [false, true, true, true, false]
+        );
+        // The removed markup is gone from the projected XML itself.
+        assert!(!String::from_utf8(blocks[1].xml.clone())
+            .unwrap()
+            .contains("extra"));
     }
 
     #[test]

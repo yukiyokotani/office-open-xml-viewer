@@ -2266,6 +2266,7 @@ impl DocxBodyCursor {
                 .as_mut()
                 .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
+            semantic.compatibility_markup = block.compatibility_markup;
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
@@ -6829,6 +6830,12 @@ struct BodyParseCursor {
     /// by `section_ordinal` (`section_character_grid_delta_pt`). Empty for a
     /// nested or fixed story, which keeps its host's scope.
     section_character_deltas: Vec<f64>,
+    /// The block being parsed held markup that Markup Compatibility (Part 3)
+    /// processing removed or rewrote before projection
+    /// (`ProjectedBodyBlock::compatibility_markup`): its XML here no longer
+    /// shows all that was authored, so word-page-break-line-occupancy gives
+    /// it neither a break line nor the measured-text fact.
+    compatibility_markup: bool,
 }
 
 impl BodyParseCursor {
@@ -6970,7 +6977,8 @@ impl BodyParseCursor {
                 // is one of the text paragraphs measured after a break line:
                 // only measured content, and no part of a field (§17.16) open
                 // around it.
-                result.measured_text = !starts_in_field
+                result.measured_text = !self.compatibility_markup
+                    && !starts_in_field
                     && self.field.top().is_none()
                     && measured_content::text_paragraph(child);
                 // word-page-break-line-occupancy: a page break inside a field
@@ -7058,11 +7066,13 @@ impl BodyParseCursor {
                         // kept as before: a frame, and a break inside a field.
                         // The elements stay as before; the line is a fact
                         // layout may decline (it then keeps the earlier path).
-                        let mut break_line = if break_in_field || lone_break_split_mark {
-                            None
-                        } else {
-                            page_break_line(child, &mut result).map(Box::new)
-                        };
+                        let mut break_line =
+                            if break_in_field || lone_break_split_mark || self.compatibility_markup
+                            {
+                                None
+                            } else {
+                                page_break_line(child, &mut result).map(Box::new)
+                            };
                         if !section_subsumes_page_break {
                             // Mode 15 retains the split mark in the model;
                             // layout drops it only where it places the line.
@@ -7096,12 +7106,15 @@ impl BodyParseCursor {
                                 .map(Box::new)
                         };
                         let mut result = result;
-                        let mut break_line =
-                            if hinted_lone_break && !break_in_field && !lone_break_split_mark {
-                                page_break_line(child, &mut result).map(Box::new)
-                            } else {
-                                None
-                            };
+                        let mut break_line = if hinted_lone_break
+                            && !break_in_field
+                            && !lone_break_split_mark
+                            && !self.compatibility_markup
+                        {
+                            page_break_line(child, &mut result).map(Box::new)
+                        } else {
+                            None
+                        };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
                         let pieces =

@@ -80,6 +80,8 @@ type Options = Readonly<{
   footnotes?: string;
   /** Lay out the markup view (tracked changes shown). */
   markup?: boolean;
+  /** Extra attributes (namespaces, mc:Ignorable) of w:document. */
+  rootAttributes?: string;
 }>;
 
 /** The wire without the parser-private break-line facts. */
@@ -149,7 +151,7 @@ function layoutPages(body: string, options: Options = {}) {
 
 function documentFor(body: string, {
   mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
-  footnotes,
+  footnotes, rootAttributes = '',
 }: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
@@ -167,7 +169,7 @@ function documentFor(body: string, {
       <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
       ${footnotes}</w:footnotes>`] as [string, string]] : []),
     ...(header !== undefined ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${header}</w:hdr>`] as [string, string]] : []),
-    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:pic="${pic}"><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:pic="${pic}" ${rootAttributes}><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr>${sz(16)}</w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
@@ -370,14 +372,14 @@ describe('parser facts that layout may decline', () => {
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
     'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
-    'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext'] as const)(
+    'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext', 'compatibilityMarkup'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
       // leave the pages and their geometry unchanged.
       for (let seed = 1; seed <= 60; seed += 1) {
-        const { body, mode, split, footnotes, markup } = randomBreakDocument(seed, context);
-        const options = { mode, splitMark: split, ownSection: true, footnotes, markup } as const;
+        const { body, mode, split, footnotes, markup, rootAttributes } = randomBreakDocument(seed, context);
+        const options = { mode, splitMark: split, ownSection: true, footnotes, markup, rootAttributes } as const;
         // A generated document the paginator rejects must be rejected alike.
         const outcome = (variant: Options) => {
           try { return geometryAndBookmarks(body, variant); } catch (error) { return `throws ${(error as Error).message}`; }
@@ -402,12 +404,13 @@ describe('parser facts that layout may decline', () => {
  * note shapes carried by the last paragraph after a break (markup view),
  * a successor holding a tab, and a break paragraph holding a revision
  * range or an element outside the measured content (also in the break
- * run properties), and a successor holding a note reference or another
- * special run.
+ * run properties), a successor holding a note reference or another
+ * special run, and a break paragraph whose authored markup Markup
+ * Compatibility processing removed (an Ignorable element, AlternateContent).
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
   | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
-  | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext';
+  | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext' | 'compatibilityMarkup';
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -471,7 +474,10 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         `<w:r><w:t>Y${i}</w:t><w:br w:type="page"/></w:r>`,
         `<w:r><w:br w:type="column"/></w:r>`,
       ]);
-      const revised = (runs: string) => wrapRevision === null ? runs
+      const compatible = (runs: string) => context !== 'compatibilityMarkup' ? runs
+        : rnd() < 0.5 ? runs.replace(/<w:r>/g, '<w:r><w:rPr><x:extra/></w:rPr>')
+        : `<mc:AlternateContent><mc:Choice Requires="wps">${runs}</mc:Choice><mc:Fallback>${runs}</mc:Fallback></mc:AlternateContent>`;
+      const revised = (runs: string) => wrapRevision === null ? compatible(runs)
         : wrapRevision === 'w:rPrChange' ? runs.replace(/<w:r>/g, `<w:r><w:rPr><w:rPrChange ${REVISION}><w:rPr/></w:rPrChange></w:rPr>`)
         : `<${wrapRevision} ${REVISION}>${runs}</${wrapRevision}>`;
       const marker = context === 'foreignMarker' ? pick([
@@ -522,7 +528,11 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       + `<w:footnote w:id="2"><w:p><w:r><w:t>${'M '.repeat(300)}</w:t></w:r></w:p></w:footnote>`
     : undefined;
   const markup = context === 'carriedAnchors' || (context === 'revisedBreak' && rnd() < 0.5);
-  return { body: `${blocks.join('')}${finalSection}`, mode, split, footnotes, markup };
+  const rootAttributes = context === 'compatibilityMarkup'
+    ? 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:x" '
+      + 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="x"'
+    : '';
+  return { body: `${blocks.join('')}${finalSection}`, mode, split, footnotes, markup, rootAttributes };
 }
 
 describe('the earlier path where the rule does not apply (Sol round 3)', () => {
@@ -571,6 +581,45 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       // the break, so the space before stays (30pt below the band top).
       expect(geometry(body, options)[1]).toMatch(/^TEXT1@50( |$)/);
     }
+  });
+
+  it('keeps the applied rule through the page replays of a later footnote', () => {
+    // The successor is measured text, so the line applies; a later
+    // paragraph on the destination page holds a note reference, whose note
+    // lays that page out again. The replay keeps the standalone start (space
+    // before dropped at the top) and the line's move.
+    const note = '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
+    const text = '<w:p><w:pPr><w:spacing w:before="600"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>';
+    const noted = `<w:p><w:r><w:t>NOTED</w:t></w:r>${NOTE_REF}</w:p>`;
+    const fits = geometry(`${lines('L', 9)}${BREAK}${text}${noted}`, { mode: 15, footnotes: note });
+    expect(fits[1]).toMatch(/^TEXT@20 \| NOTED1@30( |$)/);
+    const moves = layout(`${lines('L', 10)}${BREAK}${text}${noted}`, { mode: 15, footnotes: note });
+    expect(moves.slice(0, 2)).toEqual([range('L', 10), '']);
+    expect(geometry(`${lines('L', 10)}${BREAK}${text}${noted}`, { mode: 15, footnotes: note })[2])
+      .toMatch(/^TEXT@20 \| NOTED1@30( |$)/);
+  });
+
+  it('keeps the earlier path where markup compatibility processing removed authored markup', () => {
+    // mc:Ignorable content and AlternateContent are resolved before parsing,
+    // so the parsed paragraph no longer shows what was authored.
+    const root = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:x" mc:Ignorable="x"';
+    const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+    const extraBreak = '<w:p><w:r><w:rPr><x:extra/></w:rPr><w:br w:type="page"/></w:r></w:p>';
+    const extraNext = '<w:p><w:r><w:rPr><x:extra/></w:rPr><w:t>NEXT</w:t></w:r></w:p>';
+    const alternate = (run: string) => `<mc:AlternateContent xmlns:wps="${wps}"><mc:Choice Requires="wps">${run}</mc:Choice><mc:Fallback>${run}</mc:Fallback></mc:AlternateContent>`;
+    const cases = [
+      `${extraBreak}${para('NEXT')}`,
+      `${BREAK}${extraNext}`,
+      `<w:p>${alternate('<w:r><w:br w:type="page"/></w:r>')}</w:p>${para('NEXT')}`,
+      `${BREAK}<w:p>${alternate('<w:r><w:t>NEXT</w:t></w:r>')}</w:p>`,
+    ];
+    for (const view of [false, true]) {
+      for (const k of [9, 10]) {
+        for (const tail of cases) same(`${lines('L', k)}${tail}`, { mode: 15, markup: view, rootAttributes: root });
+      }
+    }
+    // Main: NEXT on page 2.
+    expect(layout(`${lines('L', 10)}${extraBreak}${para('NEXT')}`, { mode: 15, rootAttributes: root })).toEqual([range('L', 10), 'NEXT']);
   });
 
   it('keeps the earlier path before a collapsed section mark', () => {
