@@ -41,9 +41,26 @@ type Options = Readonly<{
   header?: string;
   /** Normalize through the destructive builder-owned path. */
   owned?: boolean;
+  /** `body` already ends with its final sectPr. */
+  ownSection?: boolean;
+  /** Remove the parser's break-line facts, which leaves the earlier model. */
+  withoutBreakLines?: boolean;
 }>;
 
-function layout(body: string, { mode, splitMark = false, section = '', styles = '', header, owned = false }: Options = {}) {
+/** The wire without the parser-private break-line facts. */
+const withoutBreakLineFacts = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutBreakLineFacts);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark')
+      .map(([key, entry]) => [key, withoutBreakLineFacts(entry)]));
+  }
+  return value;
+};
+
+function layout(body: string, {
+  mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
+}: Options = {}) {
   const settings = mode !== undefined || splitMark;
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
@@ -53,7 +70,7 @@ function layout(body: string, { mode, splitMark = false, section = '', styles = 
       ${header !== undefined ? `<Relationship Id="hdr" Type="${rel}/header" Target="header1.xml"/>` : ''}
     </Relationships>`],
     ...(header !== undefined ? [['word/header1.xml', `<w:hdr xmlns:w="${w}">${header}</w:hdr>`] as [string, string]] : []),
-    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}${sectPr(section)}</w:body></w:document>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}${ownSection ? '' : sectPr(section)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr>${sz(16)}</w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
@@ -63,7 +80,8 @@ function layout(body: string, { mode, splitMark = false, section = '', styles = 
       ${mode !== undefined ? `<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>` : ''}
     </w:compat></w:settings>`] as [string, string]] : []),
   ]);
-  const wire = JSON.parse(new TextDecoder().decode(parse_docx(bytes)));
+  const parsed = JSON.parse(new TextDecoder().decode(parse_docx(bytes)));
+  const wire = withoutBreakLines ? withoutBreakLineFacts(parsed) as typeof parsed : parsed;
   const document = (owned ? normalizeOwnedInternalDocumentModel : normalizeInternalDocumentModel)(wire).document;
   const measureContext = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
@@ -244,3 +262,80 @@ describe('normalization ownership', () => {
     expect(layout(body, { mode: 15, header, owned: true })).toEqual(expected);
   });
 });
+
+describe('parser facts that layout may decline', () => {
+  it('keeps a lone break before a continuous section when only a lastRenderedPageBreak joins it', () => {
+    // The paragraph ends a section of omitted type (nextPage); the next
+    // section is continuous, so the page break itself must still apply.
+    const ending = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>`;
+    expect(layout(`${para('A')}${ending}${para('B')}`, { mode: 15, section: '<w:type w:val="continuous"/>' }))
+      .toEqual(['A', 'B']);
+  });
+
+  it('keeps the split mark in mode 15 where the break line does not apply', () => {
+    // A 150pt mark line: in a vertical section (160pt band) the mark is laid
+    // out after the break as before; horizontally mode 15 ignores the split
+    // mark and the line moves on from page 1.
+    const body = `${para('A')}${breakPara('<w:spacing w:line="3000" w:lineRule="exact"/>')}${para('B')}${para('C')}`;
+    expect(layout(body, { mode: 15, splitMark: true, section: '<w:textDirection w:val="tbRl"/>' })).toEqual(['A', 'B', 'C']);
+    expect(layout(body, { mode: 15, splitMark: true })).toEqual(['A', '', 'B,C']);
+  });
+
+  it('lays out random documents in vertical sections as without the break-line facts', () => {
+    // Vertical sections are excluded from the rule, so the facts the parser
+    // adds must leave their pages unchanged.
+    for (let seed = 1; seed <= 120; seed += 1) {
+      const { body, mode, split } = randomBreakDocument(seed, true);
+      const options = { mode, splitMark: split, ownSection: true } as const;
+      expect(layout(body, options), `seed ${seed}`).toEqual(layout(body, { ...options, withoutBreakLines: true }));
+    }
+  });
+});
+
+/** Seeded random documents around lone page breaks (word-page-break-line-occupancy). */
+function randomBreakDocument(seed: number, vertical: boolean) {
+  let s = seed * 2654435761 % 4294967296 || 1;
+  const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)]!;
+  const textDirection = vertical ? '<w:textDirection w:val="tbRl"/>' : '';
+  const sect = (type: string) => `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ''}<w:pgSz w:w="4000" w:h="2800"/>
+    <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${textDirection}</w:sectPr>`;
+  const types = ['', 'nextPage', 'continuous', 'nextColumn', 'evenPage', 'oddPage'] as const;
+  const blocks: string[] = [];
+  const count = 4 + Math.floor(rnd() * 10);
+  for (let i = 0; i < count; i += 1) {
+    const kind = rnd();
+    if (kind < 0.35) {
+      const lines = 1 + Math.floor(rnd() * 6);
+      for (let l = 0; l < lines; l += 1) blocks.push(`<w:p><w:r><w:t>T${i}.${l}</w:t></w:r></w:p>`);
+    } else if (kind < 0.8) {
+      const pPr = [
+        rnd() < 0.2 ? '<w:keepNext/>' : '',
+        rnd() < 0.25 ? '<w:pageBreakBefore/>' : '',
+        rnd() < 0.15 ? '<w:framePr w:w="1000" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>' : '',
+        pick(['', '<w:spacing w:line="1800" w:lineRule="exact"/>', '<w:spacing w:line="3000" w:lineRule="exact"/>',
+          '<w:spacing w:line="480" w:lineRule="auto"/>', '<w:spacing w:before="200" w:line="300" w:lineRule="atLeast"/>']),
+        pick(['', '<w:rPr><w:sz w:val="40"/></w:rPr>', '<w:rPr><w:vanish/></w:rPr>',
+          '<w:rPr><w:del w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr>']),
+        rnd() < 0.3 ? sect(pick(types)) : '',
+      ].join('');
+      const hint = rnd() < 0.3 ? '<w:lastRenderedPageBreak/>' : '';
+      const runs = pick([
+        `<w:r>${hint}<w:br w:type="page"/></w:r>`,
+        `<w:r><w:br w:type="page"/>${hint}</w:r>`,
+        `<w:r><w:br w:type="page"/><w:t>X${i}</w:t></w:r>`,
+        `<w:r><w:t>Y${i}</w:t><w:br w:type="page"/></w:r>`,
+        `<w:r><w:br w:type="column"/></w:r>`,
+      ]);
+      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${runs}</w:p>`);
+    } else if (kind < 0.9) {
+      blocks.push('<w:p/>');
+    } else {
+      blocks.push(`<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="${pick([400, 1500, 1900])}" w:hRule="exact"/></w:trPr><w:tc><w:p><w:r><w:t>R${i}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`);
+    }
+  }
+  const mode = pick([undefined, 12, 14, 15] as const);
+  const split = rnd() < 0.4;
+  const finalSection = sect(pick(types)).replace('<w:pgSz', rnd() < 0.3 ? '<w:cols w:num="2" w:space="0"/><w:pgSz' : '<w:pgSz');
+  return { body: `${blocks.join('')}${finalSection}`, mode, split };
+}

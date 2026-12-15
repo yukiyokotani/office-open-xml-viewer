@@ -230,6 +230,9 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       breakLine?: LayoutParagraphBlock;
       /** The break paragraph has pageBreakBefore, applied with the line. */
       breakLineStartsPage?: true;
+      /** The next entry is the §14.8.3.38 split mark that the line replaces
+       * where layout places it (compatibility mode 15). */
+      breakLineSplitMark?: true;
     }>
   | Readonly<{
       kind: 'begin-section';

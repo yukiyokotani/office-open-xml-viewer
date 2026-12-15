@@ -2224,6 +2224,7 @@ impl DocxBodyCursor {
                             same_paragraph_as_previous: None,
                             page_break_before: None,
                             break_line: None,
+                            break_line_split_mark: None,
                         }],
                     });
                 }
@@ -2301,6 +2302,7 @@ impl DocxBodyCursor {
                             same_paragraph_as_previous: None,
                             page_break_before: None,
                             break_line: None,
+                            break_line_split_mark: None,
                         },
                     );
                     for diagnostic in &mut self.diagnostics[diagnostics_start..] {
@@ -6503,21 +6505,35 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// paragraph's pageBreakBefore, is kept. None where the mark is not shown on that line:
 /// hidden (§17.3.2.41) or deleted (§17.13.5.15), which joins the paragraph
 /// to the next one, and in a frame (§17.3.1.11, unmeasured).
-fn page_break_line(node: roxmltree::Node, paragraph: &DocParagraph) -> Option<DocParagraph> {
+fn page_break_line(node: roxmltree::Node, paragraph: &mut DocParagraph) -> Option<DocParagraph> {
     let mark_deleted = child_w(node, "pPr")
         .and_then(|ppr| child_w(ppr, "rPr"))
         .is_some_and(|rpr| child_w(rpr, "del").is_some());
     if paragraph.mark_vanish || mark_deleted || paragraph.frame_pr.is_some() {
         return None;
     }
+    // Copy the paragraph without the content and identity the line does not
+    // measure: the dropped parts are moved out and back, so the line holds no
+    // copy of them.
+    let runs = std::mem::take(&mut paragraph.runs);
+    let run_revisions = std::mem::take(&mut paragraph.run_revisions);
+    let complex_field_boundaries = std::mem::take(&mut paragraph.complex_field_boundaries);
+    let bookmarks = std::mem::take(&mut paragraph.bookmarks);
+    let comment_marks = std::mem::take(&mut paragraph.comment_marks);
+    let tab_stops = std::mem::take(&mut paragraph.tab_stops);
+    let numbering = paragraph.numbering.take();
+    let borders = paragraph.borders.take();
+    let paragraph_id = paragraph.paragraph_id.take();
     let mut line = paragraph.clone();
-    line.runs.clear();
-    line.run_revisions.clear();
-    line.complex_field_boundaries.clear();
-    line.bookmarks.clear();
-    line.comment_marks.clear();
-    line.paragraph_id = None;
-    line.tab_stops.clear();
+    paragraph.runs = runs;
+    paragraph.run_revisions = run_revisions;
+    paragraph.complex_field_boundaries = complex_field_boundaries;
+    paragraph.bookmarks = bookmarks;
+    paragraph.comment_marks = comment_marks;
+    paragraph.tab_stops = tab_stops;
+    paragraph.numbering = numbering;
+    paragraph.borders = borders;
+    paragraph.paragraph_id = paragraph_id;
     line.ends_at_hard_break = None;
     line.continues_paragraph = None;
     line.space_before = 0.0;
@@ -6525,9 +6541,7 @@ fn page_break_line(node: roxmltree::Node, paragraph: &DocParagraph) -> Option<Do
     line.before_autospacing = None;
     line.after_autospacing = None;
     line.contextual_spacing = false;
-    line.borders = None;
     line.shading = None;
-    line.numbering = None;
     // page_break_before stays: §17.3.1.23 starts a page for the paragraph
     // before its line is placed (#2505 r12), applied by layout together with
     // the line.
@@ -6768,27 +6782,42 @@ impl BodyParseCursor {
                         );
                     }
                 };
-                // §17.3.1.20 lastRenderedPageBreak is Word's layout cache, not
-                // content: it does not stop a paragraph from holding only a
-                // page break.
-                let mut authored_runs = result.runs.iter().filter(|run| {
-                    !matches!(
-                        run,
+                let lone_break = if result.runs.len() == 1 {
+                    match &result.runs[0] {
                         DocRun::Break {
-                            break_type: BreakType::RenderedPage,
-                            ..
-                        }
-                    )
-                });
-                let lone_break = match (authored_runs.next(), authored_runs.next()) {
-                    (
-                        Some(DocRun::Break {
                             break_type: BreakType::Page,
                             ..
-                        }),
-                        None,
-                    ) => Some(BreakType::Page),
-                    _ => None,
+                        } => Some(BreakType::Page),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                // word-page-break-line-occupancy: §17.3.1.20
+                // lastRenderedPageBreak is Word's layout cache, not content,
+                // so a paragraph holding a page break and such hints only
+                // holds only the break for its line. Its elements stay those
+                // of the general path below; only the line is added.
+                let hinted_lone_break = lone_break.is_none() && {
+                    let mut authored_runs = result.runs.iter().filter(|run| {
+                        !matches!(
+                            run,
+                            DocRun::Break {
+                                break_type: BreakType::RenderedPage,
+                                ..
+                            }
+                        )
+                    });
+                    matches!(
+                        (authored_runs.next(), authored_runs.next()),
+                        (
+                            Some(DocRun::Break {
+                                break_type: BreakType::Page,
+                                ..
+                            }),
+                            None
+                        )
+                    )
                 };
                 let paragraph_sect_pr = body_block_section_properties(child);
                 let mut push_section_break =
@@ -6829,22 +6858,30 @@ impl BodyParseCursor {
                         // joins the next one) or goes to a paragraph of its
                         // own (§14.8.3.38 before mode 15). Unmeasured and
                         // kept as before: a frame, and a break inside a field.
+                        // The elements stay as before; the line is a fact
+                        // layout may decline (it then keeps the earlier path).
                         let mut break_line = if starts_in_field || lone_break_split_mark {
                             None
                         } else {
-                            page_break_line(child, &result).map(Box::new)
+                            page_break_line(child, &mut result).map(Box::new)
                         };
                         if !section_subsumes_page_break {
+                            // Mode 15 retains the split mark in the model;
+                            // layout drops it only where it places the line.
+                            let break_line_split_mark = (split_pg_break_and_para_mark
+                                && break_line.is_some())
+                            .then_some(true);
                             output.push(BodyElement::PageBreak {
                                 origin: Some(PageBreakOrigin::Authored),
                                 parity: None,
                                 same_paragraph_as_previous: None,
                                 page_break_before: None,
                                 break_line: break_line.take(),
+                                break_line_split_mark,
                             });
                             // §14.8.3.38: retain the mark only when the page
                             // break is not subsumed by the section transition.
-                            if lone_break_split_mark {
+                            if split_pg_break_and_para_mark {
                                 result.runs.clear();
                                 output.push(BodyElement::Paragraph(Box::new(result)));
                             }
@@ -6860,30 +6897,56 @@ impl BodyParseCursor {
                             leading_column_break_line(child, &result, style_map, theme)
                                 .map(Box::new)
                         };
+                        let mut result = result;
+                        let mut break_line =
+                            if hinted_lone_break && !starts_in_field && !lone_break_split_mark {
+                                page_break_line(child, &mut result).map(Box::new)
+                            } else {
+                                None
+                            };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
-                        for piece in split_para_on_page_breaks(result, split_pg_break_and_para_mark)
-                        {
+                        let pieces =
+                            split_para_on_page_breaks(result, split_pg_break_and_para_mark);
+                        if let Some(line) = break_line.as_mut() {
+                            // pageBreakBefore keeps its own transition here.
+                            if pieces
+                                .iter()
+                                .any(|piece| matches!(piece, ParaPiece::PageBreakBefore))
+                            {
+                                line.page_break_before = false;
+                            }
+                        }
+                        let mut pieces = pieces.into_iter().peekable();
+                        while let Some(piece) = pieces.next() {
                             match piece {
                                 ParaPiece::Para(paragraph) => {
                                     output.push(BodyElement::Paragraph(Box::new(paragraph)))
                                 }
                                 ParaPiece::PageBreak {
                                     same_paragraph_as_previous,
-                                } => output.push(BodyElement::PageBreak {
-                                    origin: Some(PageBreakOrigin::Authored),
-                                    parity: None,
-                                    same_paragraph_as_previous: same_paragraph_as_previous
-                                        .then_some(true),
-                                    page_break_before: None,
-                                    break_line: None,
-                                }),
+                                } => {
+                                    let break_line = break_line.take();
+                                    let break_line_split_mark = (break_line.is_some()
+                                        && matches!(pieces.peek(), Some(ParaPiece::Para(_))))
+                                    .then_some(true);
+                                    output.push(BodyElement::PageBreak {
+                                        origin: Some(PageBreakOrigin::Authored),
+                                        parity: None,
+                                        same_paragraph_as_previous: same_paragraph_as_previous
+                                            .then_some(true),
+                                        page_break_before: None,
+                                        break_line,
+                                        break_line_split_mark,
+                                    })
+                                }
                                 ParaPiece::PageBreakBefore => output.push(BodyElement::PageBreak {
                                     origin: Some(PageBreakOrigin::Authored),
                                     parity: None,
                                     same_paragraph_as_previous: None,
                                     page_break_before: Some(true),
                                     break_line: None,
+                                    break_line_split_mark: None,
                                 }),
                                 ParaPiece::ColumnBreak => output.push(BodyElement::ColumnBreak {
                                     leading_line: leading_line.take(),
@@ -7078,6 +7141,7 @@ fn parse_story_body_elements(
                 same_paragraph_as_previous: None,
                 page_break_before: None,
                 break_line: None,
+                break_line_split_mark: None,
             });
         }
     }
@@ -24185,13 +24249,13 @@ mod split_page_break_mark_tests {
             ("", "", "", 2),
             ("<w:splitPgBreakAndParaMark/>", "<w:t>after</w:t>", "", 3),
             ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 2),
-            // Mode 15 ignores the setting for a paragraph holding only a
-            // break (#2505 r9), but not where text shares the paragraph.
+            // Mode 15 keeps the mark in the model too; the break line flags
+            // it for layout, which drops it only where it places the line.
             (
                 r#"<w:splitPgBreakAndParaMark/><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"#,
                 "",
                 "",
-                2,
+                3,
             ),
             (
                 r#"<w:splitPgBreakAndParaMark/><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"#,
@@ -24202,11 +24266,6 @@ mod split_page_break_mark_tests {
         ] {
             for prefix in ["", "<w:t>before</w:t>"] {
                 if !section.is_empty() && !prefix.is_empty() {
-                    continue;
-                }
-                // Text before the break is not a lone break; mode 15 keeps the
-                // split there (covered by the case with text after).
-                if setting.contains("compatibilityMode") && !prefix.is_empty() {
                     continue;
                 }
                 let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -24253,6 +24312,27 @@ mod split_page_break_mark_tests {
                     document.body[offset],
                     BodyElement::PageBreak { .. }
                 ));
+                if let BodyElement::PageBreak {
+                    break_line,
+                    break_line_split_mark,
+                    ..
+                } = &document.body[offset]
+                {
+                    // Only a paragraph holding just the break gets a line,
+                    // and in mode 15 only (pre-15 the mark takes the line).
+                    let lone_mode_15 = setting.contains("compatibilityMode")
+                        && prefix.is_empty()
+                        && tail.is_empty();
+                    assert_eq!(
+                        break_line.is_some(),
+                        lone_mode_15
+                            || (setting.is_empty() || setting.contains("w:val=\"0\""))
+                                && prefix.is_empty()
+                                && tail.is_empty(),
+                        "{setting} / {prefix} / {tail}"
+                    );
+                    assert_eq!(*break_line_split_mark == Some(true), lone_mode_15);
+                }
                 if expected == 3 {
                     let BodyElement::Paragraph(mark) = &document.body[offset + 1] else {
                         panic!("paragraph after break")

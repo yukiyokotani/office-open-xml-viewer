@@ -1310,6 +1310,14 @@ pub enum BodyElement {
         /// where the mark does not follow the break on its line.
         #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
         break_line: Option<Box<DocParagraph>>,
+        /// Parser-private (word-page-break-line-occupancy): the next body
+        /// element is the paragraph mark that §14.8.3.38
+        /// splitPgBreakAndParaMark retains after this break, which Word
+        /// ignores (compatibility mode 15) where the break line applies.
+        /// Layout decides: it drops that mark where it places the line and
+        /// lays it out as before elsewhere.
+        #[serde(rename = "__breakLineSplitMark", skip_serializing_if = "Option::is_none")]
+        break_line_split_mark: Option<bool>,
     },
     /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
     /// content into the next newspaper column of the current section (or the

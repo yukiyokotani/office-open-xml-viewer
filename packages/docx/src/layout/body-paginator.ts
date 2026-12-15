@@ -3854,6 +3854,9 @@ function* paginateBodyPassSteps(
   // row placed whole past a story-narrowed band, which ends its page; the
   // document-end notes start the next one.
   let wholeRowEndsLastBodyPage = false;
+  // WORD_PAGE_BREAK_LINE_OCCUPANCY: per split-mark entry, whether the break
+  // line before it applied (the mark is then not laid out).
+  const splitMarkSkips = new Map<number, boolean>();
   for (;;) {
     try {
       wholeRowEndsLastBodyPage = false;
@@ -3887,20 +3890,24 @@ function* paginateBodyPassSteps(
         line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'],
         startsPage: boolean,
         source: SourceRef,
-      ) {
+      ): Generator<number, boolean, void> {
         if (!line || keptHostFloatEndsPage
           || state.flow.pageIndex === severalPageOverflowEndPage
           || !session.measureLeadingColumnBreakLine
-          || activeRegion(state).writingMode !== 'horizontal-tb') return;
+          || activeRegion(state).writingMode !== 'horizontal-tb') return false;
         // §17.3.1.23: the paragraph starts its page, then holds the line
         // there (#2505 r12).
-        if (startsPage) yield* commitTransition(applyAuthoredBreak(state.flow, 'pageBreakBefore'), entryIndex);
-        if (!state.flow.pageHasContent) return;
+        if (startsPage) {
+          const pageStart = applyAuthoredBreak(state.flow, 'pageBreakBefore');
+          if (pageStart.events.length > 0) yield* commitTransition(pageStart, entryIndex);
+        }
+        if (!state.flow.pageHasContent) return true;
         const location = acquisitionLocation(state);
         const extent = session.measureLeadingColumnBreakLine(line, source, location);
         if (!atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt)) {
           yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
         }
+        return true;
       };
       if (replayIncomingNotes) {
         replayIncomingNotes = false;
@@ -3937,13 +3944,21 @@ function* paginateBodyPassSteps(
     if (entry.kind === 'consume-source') {
       continue;
     }
+    // WORD_PAGE_BREAK_LINE_OCCUPANCY: a split mark the break line replaces.
+    if (splitMarkSkips.get(entryIndex) === true) continue;
     if (entry.kind === 'authored-break') {
       previousParagraph = null;
-      const incoming = input.sequence[entryIndex + 1];
-      if (entry.break === 'page'
-        && !(incoming?.kind === 'begin-section' && incoming.section.startType !== 'continuous')) {
-        yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source);
-      }
+      // A split mark retained in the model (§14.8.3.38) follows the break;
+      // the transition after them both decides whether the line applies.
+      const splitMark = entry.breakLineSplitMark === true;
+      const incoming = input.sequence[entryIndex + (splitMark ? 2 : 1)];
+      const lineApplies = entry.break === 'page'
+        && !(incoming?.kind === 'begin-section' && incoming.section.startType !== 'continuous')
+        && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source));
+      // Compatibility mode 15 ignores the split mark where the line applies
+      // (#2505 r9); elsewhere the mark is laid out as before. The decision is
+      // kept by entry so a page replay that starts at the mark reads it.
+      if (splitMark) splitMarkSkips.set(entryIndex + 1, lineApplies);
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
@@ -3981,7 +3996,7 @@ function* paginateBodyPassSteps(
         && entry.parity === undefined
         && entry.sameSourceParagraphAsPrevious !== true
         && state.flow.pageIndex !== pageIndexBeforeBreak
-        ? entryIndex + 1
+        ? entryIndex + (splitMark && lineApplies ? 2 : 1)
         : null;
       continue;
     }

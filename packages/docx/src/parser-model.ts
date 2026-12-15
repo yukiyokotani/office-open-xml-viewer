@@ -1453,25 +1453,33 @@ export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagra
  * so the public BodyElement carries no private field. */
 type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sectionBreak' }> & {
   __breakLine?: DocParagraph;
+  /** The next element is a split mark that layout drops where it places the line. */
+  __breakLineSplitMark?: boolean;
 };
-const pageBreakLines = new WeakMap<BodyElement, DocParagraph>();
+type PageBreakLineFacts = Readonly<{ line: DocParagraph; splitMark: boolean }>;
+const pageBreakLines = new WeakMap<BodyElement, PageBreakLineFacts>();
 
-function pageBreakLine(element: InternalBreakLineCarrier): DocParagraph | undefined {
-  return pageBreakLines.get(element) ?? element.__breakLine;
+function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
+  return pageBreakLines.get(element)
+    ?? (element.__breakLine
+      ? { line: element.__breakLine, splitMark: element.__breakLineSplitMark === true }
+      : undefined);
 }
 
 /** Layout input of a break line: the line to measure, and whether the
  * paragraph's pageBreakBefore (§17.3.1.23) starts a page before it. Layout
  * applies both together or neither, so a context that keeps the earlier path
  * also keeps the earlier single transition. */
-function breakLineEntryFields(line: DocParagraph | undefined, source: SourceRef) {
-  if (!line) return {};
+function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: SourceRef) {
+  if (!facts) return {};
+  const { line } = facts;
   return {
     breakLine: {
       ...paragraphAcquisitionInput({ ...line, pageBreakBefore: false }, source),
       type: 'paragraph' as const,
     },
     ...(line.pageBreakBefore === true ? { breakLineStartsPage: true as const } : {}),
+    ...(facts.splitMark ? { breakLineSplitMark: true as const } : {}),
   };
 }
 
@@ -1482,19 +1490,21 @@ function breakLineEntryFields(line: DocParagraph | undefined, source: SourceRef)
 function detachPageBreakLine<T extends InternalBreakLineCarrier>(
   element: T,
   consumeOwned: boolean,
-): [T, DocParagraph | undefined] {
+): [T, PageBreakLineFacts | undefined] {
   const line = element.__breakLine;
-  if (!line) return [element, undefined];
+  if (!line && element.__breakLineSplitMark === undefined) return [element, undefined];
+  const facts = line ? { line, splitMark: element.__breakLineSplitMark === true } : undefined;
   if (consumeOwned) {
     delete element.__breakLine;
-    return [element, line];
+    delete element.__breakLineSplitMark;
+    return [element, facts];
   }
-  const { __breakLine: _privateLine, ...rest } = element;
-  return [rest as T, line];
+  const { __breakLine: _privateLine, __breakLineSplitMark: _privateSplitMark, ...rest } = element;
+  return [rest as T, facts];
 }
 
-function attachPageBreakLine<T extends BodyElement>(element: T, line: DocParagraph | undefined): T {
-  if (line) pageBreakLines.set(element, line);
+function attachPageBreakLine<T extends BodyElement>(element: T, facts: PageBreakLineFacts | undefined): T {
+  if (facts) pageBreakLines.set(element, facts);
   return element;
 }
 
