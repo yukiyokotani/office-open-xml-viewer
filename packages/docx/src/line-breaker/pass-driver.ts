@@ -411,7 +411,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performRetractCurrentLineForLeadingKinsoku(operationState, next);
   const retractLineEndForbidden = (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number) => boolean,
+    admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
   ): CrossRunKinsokuRetraction => performRetractLineEndForbidden(operationState, next, admits);
 
   /** Keep one otherwise-forbidden line-start grapheme with the current line.

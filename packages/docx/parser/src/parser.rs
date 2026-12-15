@@ -8792,6 +8792,25 @@ fn resolve_numbering_marker(
     })
 }
 
+/// Whether the paragraph's own content holds a tab (`w:tab` or `w:ptab`,
+/// §17.3.3.32 / §17.3.3.23), wherever it sits among the paragraph's runs: in a
+/// field result, a hyperlink, a content control or a revision. Tab stops
+/// (`w:pPr/w:tabs/w:tab`) and the paragraphs of text boxes, drawings and
+/// embedded objects are not the paragraph's content. Read for the topLinePunct
+/// layout scope, which is a fact of the whole source paragraph
+/// (`DocParagraph::top_line_punct_source_tab`).
+fn paragraph_source_has_tab(node: roxmltree::Node) -> bool {
+    let mut stack: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
+    while let Some(item) = stack.pop() {
+        match item.tag_name().name() {
+            "tab" | "ptab" => return true,
+            "pPr" | "rPr" | "drawing" | "pict" | "object" | "AlternateContent" | "txbxContent" => {}
+            _ => stack.extend(item.children().filter(|n| n.is_element())),
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_paragraph_cond_at_depth_with_diagnostics(
     node: roxmltree::Node,
@@ -9139,7 +9158,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         overflow_punct: base_para.overflow_punct.unwrap_or(true),
         // ECMA-376 §17.3.1.43: never specified in the hierarchy means off.
         top_line_punct: base_para.top_line_punct.unwrap_or(false),
-        top_line_punct_source_tab: false,
+        top_line_punct_source_tab: base_para.top_line_punct.unwrap_or(false)
+            && paragraph_source_has_tab(node),
         // ECMA-376 §17.3.1.2-3: omission means automatic spacing is on; only a
         // resolved `false` is carried so default paragraphs serialize unchanged.
         auto_space_de: base_para.auto_space_de.filter(|enabled| !enabled),
@@ -25542,6 +25562,28 @@ mod rtl_tests {
 
     /// ECMA-376 §17.3.1.43: topLinePunct is off unless the hierarchy sets it;
     /// a direct value overrides the style's.
+    #[test]
+    fn top_line_punct_source_tab_reads_the_whole_paragraph() {
+        let flags = |xml: &str| -> Vec<bool> {
+            body_from(xml)
+                .iter()
+                .filter_map(|e| match e {
+                    BodyElement::Paragraph(p) => Some(p.top_line_punct_source_tab),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            flags(
+                r#"<w:p><w:pPr><w:topLinePunct/></w:pPr><w:fldSimple w:instr=" SEQ x "><w:r><w:t>1</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2</w:t></w:r></w:fldSimple></w:p>
+                <w:p><w:pPr><w:topLinePunct/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r></w:p>
+                <w:p><w:r><w:tab/></w:r></w:p>"#
+            ),
+            vec![true, false, true, false]
+        );
+    }
+
     #[test]
     fn top_line_punct_follows_the_style_cascade() {
         let paragraphs = |xml: &str| -> Vec<bool> {

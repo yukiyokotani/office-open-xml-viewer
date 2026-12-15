@@ -33,3 +33,13 @@ export function lineStartsWithTopLineMark(line: readonly LayoutSeg[]): boolean {
   const first = line.find((item) => !isInklessLineItem(item));
   return first !== undefined && 'text' in first && topLineMark(first) !== undefined;
 }
+
+/** The half cell a line led by `head` gains: half the advance of its mark. */
+export function topLineAllowance(
+  head: LayoutSeg,
+  strAdvance: (segment: LayoutTextSeg, text: string) => number,
+): number {
+  if (!('text' in head)) return 0;
+  const mark = topLineMark(head);
+  return mark === undefined ? 0 : strAdvance(head, mark) / 2;
+}

@@ -283,6 +283,12 @@ function requeued(
   };
 }
 
+/** The item that would lead the next line after retracting at `point`. */
+function retractionHead(context: KinsokuLine, point: LinePoint): LineItem {
+  const item = context.breakerState.currentLine[point.index]!;
+  return point.offset > 0 && isText(item) ? requeued(context, item, point.offset, true) : item;
+}
+
 /** The advance of the line from `point` on, as it would lead the next line. */
 function retractedAdvance(context: KinsokuLine, point: LinePoint): number {
   const line = context.breakerState.currentLine;
@@ -367,7 +373,7 @@ export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg)
 export function retractLineEndForbidden(
   context: KinsokuLine,
   next: LayoutTextSeg,
-  admits: (retractedAdvancePx: number) => boolean,
+  admits: (retractedAdvancePx: number, head: LineItem) => boolean,
 ): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
   const line = context.breakerState.currentLine;
@@ -378,7 +384,9 @@ export function retractLineEndForbidden(
   if (!kinsoku.enabled && !cutsCluster) return { kind: 'none' };
   const point = lineRetractionPoint(context.breakerState, kinsoku, next.text, false);
   if (typeof point === 'string') return { kind: 'none' };
-  if (!cutsCluster && !admits(retractedAdvance(context, point))) return { kind: 'none' };
+  if (!cutsCluster && !admits(retractedAdvance(context, point), retractionHead(context, point))) {
+    return { kind: 'none' };
+  }
   const retraction = retractLineFrom(context, point);
   return retraction.kind === 'retracted' ? retraction : { kind: 'none' };
 }

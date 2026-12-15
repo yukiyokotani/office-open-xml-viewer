@@ -1556,11 +1556,11 @@ pub struct DocParagraph {
         default
     )]
     pub top_line_punct: bool,
-    /// The source paragraph of this piece holds a tab (`w:tab` or `w:ptab`)
-    /// while topLinePunct is on. Normalization splits a paragraph at page and
-    /// column breaks (`split_para_on_page_breaks`); the layout scope of
-    /// topLinePunct is a fact of the whole source paragraph, which a piece
-    /// without the tab must still carry.
+    /// topLinePunct is on and the source paragraph holds a tab (`w:tab` or
+    /// `w:ptab`) anywhere in its content, a field result included, even where
+    /// the runs do not keep it. Normalization splits a paragraph at page and
+    /// column breaks (`split_para_on_page_breaks`) and every piece carries
+    /// this fact of the whole source paragraph.
     #[serde(
         rename = "topLinePunctSourceTab",
         skip_serializing_if = "std::ops::Not::not",

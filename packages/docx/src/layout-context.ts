@@ -542,7 +542,8 @@ export function resolveParagraphLayoutContext(
       horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined,
       grid: section.grid.kind,
       tabs: paragraph.topLinePunctSourceTab === true || paragraph.runs.some((run) => run.type === 'ptab'
-        || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))),
+        || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))
+        || (run.type === 'field' && run.fallbackText.includes('\t'))),
     }) ? { topLinePunct: true as const } : {}),
     ...(paragraph.wordWrap === false ? { wordWrap: false as const } : {}),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),

@@ -414,6 +414,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      *  opening mark that starts this line (px); the line has that much more
      *  room and starts that much earlier. */
     lineStartCompressionPx: 0,
+    /** The current line holds an item that is not inkless
+     *  (isInklessLineItem); restored with the line's admissions. */
+    lineHasInk: false,
     lineMaxWidth: maxWidth,
     lineXOffset: 0,
     /** Absolute physical edges of the wrap window the current line fragment

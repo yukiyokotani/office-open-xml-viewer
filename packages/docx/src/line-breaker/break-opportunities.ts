@@ -1,5 +1,5 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
-import { topLineMark } from './top-line-punctuation.js';
+import { topLineAllowance, topLineMark } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
@@ -289,7 +289,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // a float, and a line a float moved, keep their start.
   if (s.topLinePunct === true && !breakerState.lineWrapAffected) {
     const mark = topLineMark(s);
-    if (mark !== undefined && breakerState.currentLine.every(isInklessLineItem)) {
+    if (mark !== undefined && !breakerState.lineHasInk) {
       breakerState.lineStartCompressionPx = strAdvance(s, mark) / 2;
     }
   }
@@ -1681,8 +1681,11 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
  * retracted: `s` is then queued again behind it, and the caller is done. */
 function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
   const { breakerState } = context;
-  const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, lineFitWidth(context, breakerState.lineMaxWidth)));
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a retracted opener that will lead
+  // the next line gives that line its half cell, as it gave this one.
+  const retraction = context.retractLineEndForbidden(s, (retractedPx, head) => context.fitsMeasuredWidth(
+    retractedPx + unitWidth,
+    lineFitWidth(context, breakerState.lineMaxWidth) + topLineAllowance(head, context.strAdvance)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') return false;
   breakerState.queue.unshift(s);

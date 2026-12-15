@@ -182,7 +182,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number) => boolean,
+    admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
   ) => CrossRunKinsokuRetraction;
   readonly keepLeadingKinsokuWithCurrentLine: (
     segment: LayoutTextSeg,
@@ -981,6 +981,7 @@ export function performRejectGap(
   breakerState.queue.restore(snapshot.queue);
   breakerState.currentLine = [];
   breakerState.admissions = [];
+  breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.latinLineGaps = [];
   breakerState.mixedSpace = createMixedSpaceState();
@@ -1465,6 +1466,7 @@ export function performFlush(
   }
   breakerState.currentLine = [];
   breakerState.admissions = [];
+  breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
@@ -1475,6 +1477,7 @@ export function performFlush(
   breakerState.latinLineGaps = [];
   breakerState.latinUniformGapCapacity = undefined;
   breakerState.lineLabelShiftPx = 0;
+  breakerState.lineHasInk = false;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
   startLine(lineHeadRequirement(nextStart));
 }
@@ -1735,6 +1738,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   commitMixedLineItem(breakerState, s, scale);
+  if (!breakerState.lineHasInk && !isInklessLineItem(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += committedWidth;
   // An end- or centre-aligned list label starts its width (or half of it)
   // before the label position, so the pen advances only by the rest.
@@ -3289,7 +3293,7 @@ export function performRetractCurrentLineForLeadingKinsoku(
 export function performRetractLineEndForbidden(
   operationState: PassOperationState,
   next: LayoutTextSeg,
-  admits: (retractedAdvancePx: number) => boolean,
+  admits: (retractedAdvancePx: number, head: LayoutSeg) => boolean,
 ): CrossRunKinsokuRetraction {
   return operationState.breakerState.mayRetractLine
     ? retractLineEndForbidden(kinsokuLine(operationState), next, admits) : { kind: 'none' };

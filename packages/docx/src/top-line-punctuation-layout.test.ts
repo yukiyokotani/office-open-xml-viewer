@@ -123,6 +123,16 @@ function markStart(body: string, mark = '（', pageIndex = 0): { xPt: number; li
   throw new Error(`no ${mark}`);
 }
 
+/** The text of each line of the first paragraph on the first page. */
+function lineTexts(body: string): string[] {
+  const node = layout(body)[0]!.layers.body.find((item) => item.kind === 'paragraph');
+  if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+  return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+}
+
+/** A simple field whose cached result is `runs`. */
+const simpleField = (instr: string, runs: string) => `<w:fldSimple w:instr="${instr}">${runs}</w:fldSimple>`;
+
 beforeAll(async () => {
   await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
 });
@@ -156,5 +166,29 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(picture(100, 100) + run('甲'.repeat(10) + '（乙乙')))).toEqual({ xPt: 200, line: 0 });
     // A picture at the margin moves the paragraph's first line start.
     expect(markStart(paragraph(picture(0, 100) + run('（乙乙')))).toEqual({ xPt: 100, line: 0 });
+  });
+
+  it('keeps an opener its allowance admitted off the line end (kinsoku)', () => {
+    // Four cells fit the 36pt band only with the half cell; the Latin word
+    // after the last opener does not fit, and the opener moves down with it.
+    const texts = lineTexts(paragraph(run('（甲甲（') + run('ABC') + run(' 甲'), { bandPt: 36 }));
+    expect(texts[0]).toBe('（甲甲');
+    expect(texts[1]?.startsWith('（ABC')).toBe(true);
+  });
+
+  it('counts a tab in a field result', () => {
+    const field = simpleField(' SEQ Figure ', run('1') + tab + run('2'));
+    expect(markStart(paragraph(run('甲') + '<w:r><w:br/></w:r>' + run('（乙乙')))).toEqual({ xPt: -5, line: 1 });
+    expect(markStart(paragraph(field + '<w:r><w:br/></w:r>' + run('（乙乙')))).toEqual({ xPt: 0, line: 1 });
+    expect(markStart(paragraph(field + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('leaves a fitText field result alone', () => {
+    const fitted = simpleField(' SEQ Figure ', run('（乙乙', 'ja-JP', '<w:fitText w:val="1200"/>'));
+    expect(markStart(paragraph(fitted))).toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('leaves a run with any authored character spacing alone', () => {
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="0"/>')))).toEqual({ xPt: 0, line: 0 });
   });
 });

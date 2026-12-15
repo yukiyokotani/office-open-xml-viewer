@@ -106,15 +106,6 @@ pub fn visit_para_on_page_breaks<E>(
         emit(ParaPiece::Para(para))?;
         return Ok(());
     }
-    // Each piece below clones `para`, so a source-paragraph fact set here
-    // reaches every piece.
-    if para.top_line_punct {
-        para.top_line_punct_source_tab = para.runs.iter().any(|run| match run {
-            DocRun::PTab { .. } => true,
-            DocRun::Text(text) => text.text.contains('\t'),
-            _ => false,
-        });
-    }
 
     // ECMA-376 Part 4 §14.8.3.38: only a terminal page break moves the
     // paragraph mark to a new line on the next page. Keep that final empty
@@ -579,11 +570,12 @@ mod tests {
                 ..Default::default()
             }))
         };
-        let pieces = |top_line_punct: bool, first: &str| {
+        let pieces = |source_tab: bool| {
             let para = DocParagraph {
-                top_line_punct,
+                top_line_punct: true,
+                top_line_punct_source_tab: source_tab,
                 runs: vec![
-                    text(first),
+                    text("a"),
                     DocRun::Break {
                         break_type: BreakType::Page,
                         clear: None,
@@ -602,9 +594,8 @@ mod tests {
             .unwrap();
             flags
         };
-        assert_eq!(pieces(true, "a\tb"), vec![true, true]);
-        assert_eq!(pieces(true, "ab"), vec![false, false]);
-        assert_eq!(pieces(false, "a\tb"), vec![false, false]);
+        assert_eq!(pieces(true), vec![true, true]);
+        assert_eq!(pieces(false), vec![false, false]);
     }
 
     #[test]
