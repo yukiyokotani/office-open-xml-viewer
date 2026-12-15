@@ -10,7 +10,6 @@ import {
   beginSection,
   createPageFlowState,
   placeFlowNode,
-  UnsupportedPageFlowTransitionError,
 } from './paginator.js';
 import type { DrawingLayout } from './types.js';
 
@@ -565,7 +564,7 @@ describe('immutable DOCX page-flow transitions', () => {
   it.each([
     { name: 'LTR to RTL', outgoingBidi: false, incomingBidi: true, columnIndex: 0 },
     { name: 'RTL to LTR', outgoingBidi: true, incomingBidi: false, columnIndex: 2 },
-  ])('rejects $name nextColumn when the incoming suffix overlaps outgoing ownership', ({
+  ])('starts $name nextColumn on the next page when the incoming suffix overlaps outgoing ownership', ({
     outgoingBidi,
     incomingBidi,
     columnIndex,
@@ -583,18 +582,10 @@ describe('immutable DOCX page-flow transitions', () => {
       deepestColumnBlockPt: 400,
     });
 
-    let error: unknown;
-    try {
-      beginSection(initial, incoming, 'nextColumn');
-    } catch (caught) {
-      error = caught;
-    }
+    const result = beginSection(initial, incoming, 'nextColumn');
 
-    expect(error).toBeInstanceOf(UnsupportedPageFlowTransitionError);
-    expect(error).toMatchObject({
-      code: 'NEXT_COLUMN_DESTINATION_UNAVAILABLE',
-      reason: 'physical-overlap',
-    });
+    expect(result.state).toMatchObject({ pageIndex: 1, columnIndex: incomingBidi ? 2 : 0, section: incoming });
+    expect(result.events.map(({ type }) => type)).toEqual(['next-page', 'begin-section']);
     expect(initial).toMatchObject({
       columnIndex,
       section: outgoing,
@@ -706,7 +697,6 @@ describe('immutable DOCX page-flow transitions', () => {
       incoming: section('section-in-gap', {
         columns: [{ xPt: 72, wPt: 142 }, { xPt: 236, wPt: 141 }],
       }),
-      reason: 'physical-column',
     },
     {
       name: 'changed page extent',
@@ -717,7 +707,6 @@ describe('immutable DOCX page-flow transitions', () => {
         pageWidth: 620,
         columns: [{ xPt: 72, wPt: 224 }, { xPt: 316, wPt: 224 }],
       }),
-      reason: 'page-extent',
     },
     {
       name: 'changed writing mode',
@@ -728,7 +717,6 @@ describe('immutable DOCX page-flow transitions', () => {
         columns: [{ xPt: 72, wPt: 224 }, { xPt: 316, wPt: 224 }],
         textDirection: 'tbRl',
       }),
-      reason: 'writing-mode',
     },
     {
       name: 'changed block band',
@@ -739,7 +727,6 @@ describe('immutable DOCX page-flow transitions', () => {
         marginBottom: 80,
         columns: [{ xPt: 72, wPt: 224 }, { xPt: 316, wPt: 224 }],
       }),
-      reason: 'block-band',
     },
     {
       name: 'changed document grid',
@@ -750,24 +737,18 @@ describe('immutable DOCX page-flow transitions', () => {
         columns: [{ xPt: 72, wPt: 224 }, { xPt: 316, wPt: 224 }],
         grid: { kind: 'lines', linePitchPt: 12, charSpacePt: null },
       }),
-      reason: 'grid',
     },
-  ])('rejects nextColumn before state mutation for $name', ({ outgoing, incoming, reason }) => {
+  ])('starts nextColumn on the next page, leaving the state, for $name', ({ outgoing, incoming }) => {
     const initial = createPageFlowState(outgoing, {
       columnIndex: 0,
       cursorBlockPt: 360,
       deepestColumnBlockPt: 400,
     });
 
-    try {
-      beginSection(initial, incoming, 'nextColumn');
-      throw new Error('expected unsupported nextColumn');
-    } catch (error) {
-      expect(error).toMatchObject({
-        code: 'NEXT_COLUMN_DESTINATION_UNAVAILABLE',
-        reason,
-      });
-    }
+    const result = beginSection(initial, incoming, 'nextColumn');
+
+    expect(result.state).toMatchObject({ pageIndex: 1, columnIndex: 0, section: incoming });
+    expect(result.events.map(({ type }) => type)).toEqual(['next-page', 'begin-section']);
     expect(initial).toMatchObject({
       section: outgoing,
       columnIndex: 0,
@@ -842,7 +823,7 @@ describe('immutable DOCX page-flow transitions', () => {
     ]);
   });
 
-  it('rejects nextColumn when the incoming section lacks the same-page successor index', () => {
+  it('starts nextColumn into fewer columns on the next page when none continues the successor band (#2620)', () => {
     const outgoing = section('section-0', {
       columns: [
         { xPt: 72, wPt: 142 },
@@ -858,18 +839,10 @@ describe('immutable DOCX page-flow transitions', () => {
       deepestColumnBlockPt: 400,
     });
 
-    expect(() => beginSection(initial, incoming, 'nextColumn'))
-      .toThrowError(UnsupportedPageFlowTransitionError);
-    try {
-      beginSection(initial, incoming, 'nextColumn');
-    } catch (error) {
-      expect(error).toMatchObject({
-        code: 'NEXT_COLUMN_DESTINATION_UNAVAILABLE',
-        outgoingColumnIndex: 0,
-        outgoingColumnCount: 3,
-        incomingColumnCount: 1,
-      });
-    }
+    const result = beginSection(initial, incoming, 'nextColumn');
+
+    expect(result.state).toMatchObject({ pageIndex: 3, columnIndex: 0, section: incoming });
+    expect(result.events.map(({ type }) => type)).toEqual(['next-page', 'begin-section']);
   });
 
   it('rejects invalid page, column, and cursor state at construction', () => {
