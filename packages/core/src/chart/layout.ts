@@ -38,6 +38,23 @@ export interface ChartLegendReserve {
   side: ChartLegendSide;
   reserveW: number;
   reserveH: number;
+  /** Top/bottom legends: the number of packed rows the reserved band shows.
+   * Paint takes this count rather than re-deriving it from `reserveH`, so the
+   * reserve and the paint cannot disagree (8 pt at 4/3 px/pt once gave
+   * (reserveH - padding) / rowHeight = 0.9999999999999999, and no row). */
+  rowCount?: number;
+}
+
+/** Canvas metrics are fractional, and a reserve built as
+ * `rows * rowHeight + padding` does not divide back to exactly `rows` (one ULP
+ * short floors to one row fewer). A hundredth of a CSS pixel is far below a
+ * visible overflow and absorbs that roundoff in every legend fit test. */
+export const LEGEND_MEASUREMENT_EPSILON_PX = 0.01;
+
+/** Whole legend rows of `rowHeight` that fit in `height` after `padding`. */
+export function legendRowsFitting(height: number, rowHeight: number, padding: number): number {
+  if (!(rowHeight > 0)) return 0;
+  return Math.max(0, Math.floor((height - padding + LEGEND_MEASUREMENT_EPSILON_PX) / rowHeight));
 }
 
 /** Canvas-measured legend entry widths used by automatic packing. The renderer
@@ -257,10 +274,14 @@ export function chartLegendReserve(
     metrics.itemGap,
   ).length;
   const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
+  const reserveH = Math.min(h * 0.3, desiredHeight);
   return {
     side,
     reserveW: 0,
-    reserveH: Math.min(h * 0.3, desiredHeight),
+    reserveH,
+    rowCount: reserveH === desiredHeight
+      ? rowCount
+      : Math.min(rowCount, legendRowsFitting(reserveH, metrics.rowHeight, metrics.verticalPadding)),
   };
 }
 

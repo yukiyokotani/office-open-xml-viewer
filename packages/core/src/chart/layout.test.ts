@@ -231,7 +231,7 @@ describe('chartLegendReserve + bands', () => {
         verticalPadding: 4,
       },
     );
-    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 52 });
+    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 52, rowCount: 3 });
   });
   it('packs top entries against the exact content width after horizontal padding', () => {
     const leg = chartLegendReserve(
@@ -247,7 +247,7 @@ describe('chartLegendReserve + bands', () => {
       },
     );
     // 300 + 12 + 322 = 634: it fits W - 4 but not the painted W - 8.
-    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 36 });
+    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 36, rowCount: 2 });
   });
   it('lets a measured side reserve grow to the 30% plot-safety bound', () => {
     const leg = chartLegendReserve(

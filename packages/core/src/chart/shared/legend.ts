@@ -13,7 +13,10 @@ import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
-import { chartLegendReserve, chartTextFontSizePx, packLegendRows, resolveManualLayoutRect } from '../layout.js';
+import {
+  chartLegendReserve, chartTextFontSizePx, LEGEND_MEASUREMENT_EPSILON_PX, legendRowsFitting, packLegendRows,
+  resolveManualLayoutRect,
+} from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { paintLegendFrame } from '../legend-frame.js';
@@ -864,10 +867,8 @@ const LEGEND_SIDE_PADDING = 8;
 // The item width is measured as key + gap + text, then split back into those
 // components for paint. Fractional Canvas metrics can lose one ULP in that
 // subtraction (e.g. 24.453475952148438 becomes 24.453475952148434), falsely
-// eliding a label that was already proven to fit. A hundredth of a CSS pixel is
-// safely below a visible/device-pixel overflow while absorbing that arithmetic
-// roundoff.
-const LEGEND_MEASUREMENT_EPSILON_PX = 0.01;
+// eliding a label that was already proven to fit; LEGEND_MEASUREMENT_EPSILON_PX
+// (layout.ts, shared with the row-count fit) absorbs that roundoff.
 
 // Office vector output keeps a filled legend key at roughly 7pt square even
 // when the legend text is larger (for example, a 15pt legend still has a 7pt
@@ -1069,9 +1070,14 @@ export function drawLegend(
       });
   if (orient === 'horizontal') {
     const rows = packLegendRows(itemWidths, lw, LEGEND_ITEM_GAP);
+    // The automatic band shows exactly the rows its reserve counted; any
+    // other box (manual layout, re-measured labels) fits rows with the same
+    // roundoff-tolerant test the reserve uses.
+    const reservedRows = canReuseMeasure && measured.rowCount != null
+      && lh === measured.reserveH ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
-      Math.max(0, Math.floor((lh - LEGEND_VERTICAL_PADDING) / rowH)),
+      reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
     );
     const top = ly + LEGEND_VERTICAL_PADDING / 2;
     for (let rowIndex = 0; rowIndex < visibleRows.length; rowIndex++) {
@@ -1119,7 +1125,8 @@ export function drawLegend(
   // edge of the reserved legend column. Long series names wrap to at most two
   // measured lines; use those same lines to plan row heights and to paint, so
   // reserve and draw cannot disagree about which words fit.
-  const maxTextPx = lw - Math.max(...swatches, 0) - gap;
+  // Same key + gap + text roundoff as the horizontal path above.
+  const maxTextPx = lw - Math.max(...swatches, 0) - gap + LEGEND_MEASUREMENT_EPSILON_PX;
   // Point/category legends can contain dozens of independent keys; keep their
   // historical one-line/elided rows so wrapping one category cannot starve
   // later entries. Series-driven legends are the bounded multi-line case.
