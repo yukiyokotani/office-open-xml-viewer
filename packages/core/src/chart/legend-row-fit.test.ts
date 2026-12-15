@@ -58,11 +58,11 @@ function textRecorder(widths: Record<string, number> = {}): {
   ctx: CanvasRenderingContext2D;
   texts: string[];
   textYs: Map<string, number>;
-  rects: Array<{ x: number; y: number; w: number; h: number }>;
+  rects: Array<{ x: number; y: number; w: number; h: number; fill: string }>;
 } {
   const texts: string[] = [];
   const textYs = new Map<string, number>();
-  const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const rects: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif',
     fillStyle: '#000',
@@ -84,7 +84,9 @@ function textRecorder(widths: Record<string, number> = {}): {
             textYs.set(String(t), y);
           };
         case 'fillRect':
-          return (x: number, y: number, w: number, h: number) => { rects.push({ x, y, w, h }); };
+          return (x: number, y: number, w: number, h: number) => {
+            rects.push({ x, y, w, h, fill: String(state.fillStyle) });
+          };
         case 'createLinearGradient':
         case 'createRadialGradient':
           return () => ({ addColorStop() {} });
@@ -201,12 +203,11 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     expect(rec.rects.every(rect => rect.y + rect.h <= h + 1e-9)).toBe(true);
   });
 
-  it('admits the roundoff row even where tall filled keys then overlap', () => {
+  it('admits the roundoff row under tall filled keys', () => {
     // 1.03 pt at 2.5 px/pt: 2.575 px text, 6.575 px rows, two rows reserved
     // in 17.15 px. The text layout floored this to one row; the second row
-    // is the roundoff case this change restores. Its 17.5 px filled key
-    // overlaps the first: tall filled keys under small text are a separate
-    // spacing question (follow-up), not part of the row count.
+    // is the roundoff case this change restores. Its 17.5 px filled keys are
+    // painted smaller to fit the rows (#2632); the row count is unaffected.
     const rec = textRecorder({ Alpha: 65, Bravo: 65 });
     renderChart(
       rec.ctx,
@@ -408,5 +409,259 @@ describe('side legend text fit at fractional px/pt', () => {
       PT_TO_PX,
     );
     expect(rec.texts).toContain(label);
+  });
+});
+
+describe('filled legend keys under small legend text (#2632)', () => {
+  // Paint only: layout is main's; a filled key taller than its painted row is
+  // drawn as a smaller square so stacked keys never overlap or leave the band.
+  type Box = { x: number; y: number; w: number; h: number; fill: string };
+  const KEY = FILLED_LEGEND_KEY_PT * PT_TO_PX;
+  /** Legend keys: squares no larger than the 7 pt key. Bars are never square here. */
+  const keysOf = (rects: Box[]): Box[] =>
+    rects.filter(rect => Math.abs(rect.w - rect.h) < 1e-9 && rect.w <= KEY + 1e-9 && rect.w > 0);
+  const overlaps = (keys: Box[]): boolean =>
+    keys.some((a, i) => keys.some((b, j) => j > i
+      && a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6
+      && a.y < b.y + b.h - 1e-6 && b.y < a.y + a.h - 1e-6));
+  const names = ['Alpha', 'Bravo', 'Charlie'];
+  const equalWidths = { Alpha: 100, Bravo: 100, Charlie: 100 };
+
+  for (const hpt of [100, 200, 300]) {
+    it(`${hpt / 100} pt bottom legend: stacked keys do not overlap and stay in the band`, () => {
+      const rec = textRecorder(equalWidths);
+      const rect = { x: 0, y: 0, w: 150, h: 300 };
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names), rect, PT_TO_PX);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(3);
+      expect(overlaps(keys)).toBe(false);
+      for (const key of keys) expect(key.y + key.h).toBeLessThanOrEqual(rect.h + 1e-9);
+    });
+
+    it(`${hpt / 100} pt right legend: stacked keys do not overlap`, () => {
+      const rec = textRecorder();
+      renderChart(rec.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: hpt }, names),
+        { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(3);
+      expect(overlaps(keys)).toBe(false);
+    });
+  }
+
+  it('3 pt keys in a manual box and in capped bands do not overlap', () => {
+    const manual = textRecorder();
+    renderChart(manual.ctx, barModel({
+      legendPos: 'r', legendFontSizeHpt: 300,
+      legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
+    }, names), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    expect(keysOf(manual.rects)).toHaveLength(3);
+    expect(overlaps(keysOf(manual.rects))).toBe(false);
+    for (const h of [60, 68, 80, 93.33333333333333, 100, 120]) {
+      const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120 });
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, names),
+        { x: 0, y: 0, w: 150, h }, PT_TO_PX);
+      const keys = keysOf(rec.rects);
+      expect(overlaps(keys)).toBe(false);
+      for (const key of keys) expect(key.y + key.h).toBeLessThanOrEqual(h + 1e-9);
+    }
+  });
+
+  it('a 1 pt single-row key that fits its band exactly keeps its full size (r3)', () => {
+    // 1 pt at 4/3: rows of 5.33 px, a band of 9.333333333333332 px and a
+    // 9.33 px key. The band room comes out a few ulps short in absolute
+    // coordinates; the key must still be main's.
+    for (const y of [0, 0.1, 17.3, 123.45]) {
+      const rec = textRecorder();
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 100 }, ['Alpha']),
+        { x: 0, y, w: 300, h: 200 }, PT_TO_PX);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(1);
+      expect(keys[0].w).toBe(KEY);
+    }
+  });
+
+  it('a shrunk outline-only key keeps a drawable outline (r3)', () => {
+    // 3 pt right legend, no fill and a 6 pt (8 px) outline: the shrunk key
+    // caps the outline so its inset stroke path keeps a positive size.
+    const strokes: Array<{ w: number; h: number }> = [];
+    const rec = textRecorder();
+    const ctx = new Proxy(rec.ctx as unknown as Record<string, unknown>, {
+      get(target, prop: string) {
+        if (prop === 'strokeRect') {
+          return (_x: number, _y: number, w: number, h: number) => { strokes.push({ w, h }); };
+        }
+        return target[prop];
+      },
+      set(target, prop: string, value) { target[prop] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const model = barModel({ legendPos: 'r', legendFontSizeHpt: 300 }, names);
+    model.series = model.series.map(s => ({ ...s, color: '00000000', lineColor: '000000', lineWidthEmu: 76200 }));
+    renderChart(ctx, model, { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    const keyStrokes = strokes.filter(stroke => stroke.w <= KEY && stroke.h <= KEY);
+    expect(keyStrokes).toHaveLength(3);
+    for (const stroke of keyStrokes) {
+      expect(stroke.w).toBeGreaterThan(0);
+      expect(stroke.h).toBeGreaterThan(0);
+    }
+  });
+
+  it('a shrunk outline-only key keeps its outline past the 0.5 pt minimum (r4)', () => {
+    // 6 px/pt: a 44 x 80 px manual side box holds the 42 px key slot but no
+    // text, so each entry is 4 px tall and its key is painted 3 px square.
+    // The cap applies to the resolved stroke (after the 0.5 pt = 3 px
+    // minimum), so the inset path stays 1.5 px rather than 0.
+    const strokes: Array<{ w: number; h: number }> = [];
+    const rec = textRecorder();
+    const ctx = new Proxy(rec.ctx as unknown as Record<string, unknown>, {
+      get(target, prop: string) {
+        if (prop === 'strokeRect') {
+          return (_x: number, _y: number, w: number, h: number) => { strokes.push({ w, h }); };
+        }
+        return target[prop];
+      },
+      set(target, prop: string, value) { target[prop] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const model = barModel({
+      legendPos: 'r',
+      legendFontSizeHpt: 100,
+      legendManualLayout: {
+        xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+        x: 0.8, y: 0.1, w: 44 / RECT.w, h: 80 / RECT.h,
+      },
+    }, ['Alpha', 'Bravo']);
+    model.series = model.series.map(s => ({ ...s, color: '00000000', lineColor: '000000', lineWidthEmu: 76200 }));
+    renderChart(ctx, model, RECT, 6);
+    const keyStrokes = strokes.filter(stroke => stroke.w <= 42 && stroke.h <= 42);
+    expect(keyStrokes).toHaveLength(2);
+    for (const stroke of keyStrokes) {
+      expect(stroke.w).toBeGreaterThan(0);
+      expect(stroke.h).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps main\'s full-size keys and text rows whenever the keys fit', () => {
+    // 4 pt and larger: the 7 pt key fits the text pitch, so nothing changes.
+    for (const hpt of [400, 800, 1200]) {
+      const rec = textRecorder(equalWidths);
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names),
+        { x: 0, y: 0, w: 150, h: 300 }, PT_TO_PX);
+      const keys = keysOf(rec.rects);
+      expect(keys).toHaveLength(3);
+      for (const key of keys) expect(key.w).toBeCloseTo(KEY, 9);
+    }
+  });
+
+  it('a single 3 pt row keeps its full-size key inside the band (review r1)', () => {
+    const rec = textRecorder();
+    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
+      { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    const keys = keysOf(rec.rects);
+    expect(keys).toHaveLength(1);
+    expect(keys[0].w).toBeCloseTo(KEY, 9);
+    expect(keys[0].y + keys[0].h).toBeLessThanOrEqual(200 + 1e-9);
+  });
+});
+
+describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
+  // Paint only: the reservation, row count, band and row positions are main's.
+  // The expected text baselines are main's output, so every case passes there.
+  type Box = { x: number; y: number; w: number; h: number; fill: string };
+  const KEY = FILLED_LEGEND_KEY_PT * PT_TO_PX;
+  const keysOf = (rects: Box[]): Box[] =>
+    rects.filter(rect => Math.abs(rect.w - rect.h) < 1e-9 && rect.w <= KEY + 1e-9 && rect.w > 0);
+  const ys = (rec: ReturnType<typeof textRecorder>, labels: string[]) =>
+    labels.map(label => rec.textYs.get(label) ?? null);
+
+  it('a 150 x 92 chart with a 14 pt title and 3 pt legend keeps its plot (r2)', () => {
+    const rec = textRecorder({ 'Long series label': 120, Short: 45 });
+    renderChart(rec.ctx, barModel({
+      title: 'Title', titleFontSizeHpt: 1400, legendPos: 'b', legendFontSizeHpt: 300,
+    }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h: 92 }, PT_TO_PX);
+    expect(rec.texts).toEqual(expect.arrayContaining(['A', 'B', 'C']));
+    expect(ys(rec, ['Long series label', 'Short'])).toEqual([78, 86]);
+  });
+
+  it('a manual legend without h keeps main\'s box, rows and keys (r2)', () => {
+    const rec = textRecorder();
+    renderChart(rec.ctx, barModel({
+      legendPos: 'r', legendFontSizeHpt: 300,
+      legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
+    }, ['Alpha', 'Bravo', 'Charlie']), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([94.375, 102.375, 110.375]);
+    expect(keysOf(rec.rects)).toHaveLength(3);
+  });
+
+  it('a capped legend keeps main\'s line-key rows beside a filled key (r2)', () => {
+    const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120, Delta: 120 });
+    const model = barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+    model.series = model.series.map((s, i) => (i === 0 ? s : { ...s, seriesType: 'line' }));
+    renderChart(rec.ctx, model, { x: 0, y: 0, w: 150, h: 80 }, PT_TO_PX);
+    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie', 'Delta'])).toEqual([62, 70, null, null]);
+  });
+
+  it('keeps main\'s rows at and around the 30% cap (r1)', () => {
+    const expected: Array<[number, Array<number | null>]> = [
+      [60, [48, null, null]],
+      [68, [53.6, 61.6, null]],
+      [80, [62, 70, null]],
+      [93.33333333333333, [71.33333333333333, 79.33333333333333, null]],
+      [100, [78, 86, 94]],
+      [120, [98, 106, 114]],
+    ];
+    for (const [h, rows] of expected) {
+      const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120 });
+      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo', 'Charlie']),
+        { x: 0, y: 0, w: 150, h }, PT_TO_PX);
+      expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual(rows);
+    }
+  });
+
+  it('a single-row legend whose key fits takes nothing more from the plot (r1)', () => {
+    const rec = textRecorder();
+    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
+      { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    expect(ys(rec, ['Alpha', 'A'])).toEqual([194, 166.25]);
+  });
+
+  it('keeps marker-only keys of a narrow side legend at full size (r1)', () => {
+    // 8 pt at 4/3: the marker key is 17.07 px wide; a 19 px column holds it
+    // but no text, so each entry is 4 px tall. Marker keys keep their size.
+    const radii = (boxW: number, boxH: number): number[] => {
+      const arcs: number[] = [];
+      const state: Record<string, unknown> = {
+        font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
+        textAlign: 'start', textBaseline: 'alphabetic', globalAlpha: 1,
+      };
+      const ctx = new Proxy(state, {
+        get(_t, prop: string) {
+          if (prop in state && typeof state[prop] !== 'function') return state[prop];
+          if (prop === 'measureText') return (t: string) => ({ width: String(t).length * 6 });
+          if (prop === 'arc') return (_x: number, _y: number, r: number) => { arcs.push(r); };
+          if (prop === 'getLineDash') return () => [];
+          if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} });
+          return () => undefined;
+        },
+        set(_t, prop: string, value) { state[prop] = value; return true; },
+      }) as unknown as CanvasRenderingContext2D;
+      renderChart(ctx, barModel({
+        chartType: 'scatter',
+        scatterStyle: 'marker',
+        legendPos: 'r',
+        legendFontSizeHpt: 800,
+        series: ['Revenue', 'Costs', 'Margin', 'Volume', 'Price'].map(name => ({
+          name, color: '4f81bd', values: [], categories: [],
+          markerSymbol: 'circle', showMarker: true,
+        })),
+        legendManualLayout: {
+          xMode: 'edge', yMode: 'edge', wMode: 'factor', hMode: 'factor',
+          x: 0.8, y: 0.1, w: boxW / RECT.w, h: boxH / RECT.h,
+        },
+      }, []), RECT, PT_TO_PX);
+      return arcs;
+    };
+    const narrow = radii(19, 30);
+    const wide = radii(120, 0.5 * RECT.h);
+    expect(narrow.length).toBeGreaterThan(0);
+    expect(narrow[narrow.length - 1]).toBeCloseTo(wide[wide.length - 1], 9);
   });
 });

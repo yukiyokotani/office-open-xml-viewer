@@ -366,6 +366,9 @@ export function drawLegendSwatch(
   fallbackEffect?: ChartExElementStyle | null,
   directEffectIndex = 0,
   fallbackEffectIndex = directEffectIndex,
+  /** Upper bound on a filled key's resolved outline width in px, applied
+   *  after every default and minimum; set only for keys painted smaller. */
+  maxOutlinePx = Infinity,
 ): void {
   if (style === 'none') return;
   // A line/scatter series with markers shows the same compound key as Excel:
@@ -389,7 +392,7 @@ export function drawLegendSwatch(
   const body = (target: CanvasRenderingContext2D): void => drawLegendSwatchBody(
     target, style, color, x, y, w, h, fillPaint,
     outlinePaint, outlineColor, outlineWidthEmu, outlineDash,
-    outlineCustomDash, outlineCap, outlineJoin, ptToPx, shapeRotationDeg,
+    outlineCustomDash, outlineCap, outlineJoin, ptToPx, shapeRotationDeg, maxOutlinePx,
   );
   paintChartStyleEffects(
     ctx, directEffect, fallbackEffect, directEffectIndex,
@@ -425,6 +428,7 @@ function drawLegendSwatchBody(
   outlineJoin: string | null,
   ptToPx: number,
   shapeRotationDeg: number,
+  maxOutlinePx = Infinity,
 ): void {
   ctx.fillStyle = color;
   if (style === 'line') {
@@ -485,7 +489,7 @@ function drawLegendSwatchBody(
         ? resolveFill(outlinePaint, ctx, x, y, w, h, shapeRotationDeg)
         : outlineColor ? `#${outlineColor}` : null;
     if (resolvedOutline) {
-      const outlineWidth = axisLineWidthPx(outlineWidthEmu, ptToPx);
+      const outlineWidth = Math.min(axisLineWidthPx(outlineWidthEmu, ptToPx), maxOutlinePx);
       ctx.save();
       ctx.strokeStyle = resolvedOutline;
       ctx.lineWidth = outlineWidth;
@@ -920,6 +924,37 @@ export function legendSwatchHeight(entry: LegendEntry, fontSize: number, ptToPx:
   return entry.swatchStyle === 'fill' ? FILLED_LEGEND_KEY_PT * ptToPx : fontSize;
 }
 
+/** Gap left between stacked filled keys that had to shrink. */
+const SHRUNK_LEGEND_KEY_GAP_PX = 1;
+
+/** Shrunk paint box of a legend key whose slot is `sw` wide and centred at
+ *  `cy`, or null when the key keeps its size. A filled key is a fixed 7 pt
+ *  square, which under legend text smaller than about 4 pt is taller than
+ *  the row it is painted in, so stacked keys would overlap or leave the
+ *  legend. Only then is it drawn as a smaller square, `room` (the height its
+ *  painted row may use) less a 1 px gap, centred in the same slot so the text
+ *  does not move. Line and marker keys, and a filled key that fits, keep
+ *  their size. Paint only: the reservation, row count and row positions are
+ *  never changed for a key. `room` comes from absolute coordinates, so a key
+ *  that fits exactly may compare a few ulps over it; the measurement epsilon
+ *  keeps such a key at full size. A shrunk key's resolved outline width (after
+ *  the 0.5 pt minimum) is capped at half the side, so its inset stroke path
+ *  never collapses to nothing (an outline-only key would otherwise vanish). */
+function legendKeyBox(
+  entry: LegendEntry,
+  fontSize: number,
+  ptToPx: number,
+  x: number,
+  cy: number,
+  sw: number,
+  room: number,
+): { x: number; y: number; w: number; h: number; maxOutlinePx: number } | null {
+  if (entry.swatchStyle !== 'fill'
+    || legendSwatchHeight(entry, fontSize, ptToPx) <= room + LEGEND_MEASUREMENT_EPSILON_PX) return null;
+  const side = Math.max(0, Math.min(sw, room - SHRUNK_LEGEND_KEY_GAP_PX));
+  return { x: x + (sw - side) / 2, y: cy - side / 2, w: side, h: side, maxOutlinePx: side / 2 };
+}
+
 
 /** Resolve side-legend text into the same bounded lines that paint consumes.
  * Office wraps a long series name at word boundaries in a left/right legend
@@ -1088,6 +1123,11 @@ export function drawLegend(
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
     );
     const top = ly + LEGEND_VERTICAL_PADDING / 2;
+    // Height a key may use without reaching a neighbouring painted row or
+    // leaving the band: the row pitch, or for a single row the band around it.
+    const keyRoom = visibleRows.length > 1
+      ? rowH
+      : 2 * Math.min(top + rowH / 2 - ly, ly + lh - (top + rowH / 2));
     for (let rowIndex = 0; rowIndex < visibleRows.length; rowIndex++) {
       const row = visibleRows[rowIndex];
       const widths = row.map(index => Math.min(lw, itemWidths[index]));
@@ -1109,9 +1149,11 @@ export function drawLegend(
         );
         setLegendFont(ctx, entryStyles[index], ptToPx);
         const swatchH = legendSwatchHeight(entries[index], fontSizes[index], ptToPx);
+        const key = legendKeyBox(entries[index], fontSizes[index], ptToPx, rx, ry, sw, keyRoom)
+          ?? { x: rx, y: ry - swatchH / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
         drawLegendSwatch(
           ctx, entries[index].swatchStyle, entries[index].color,
-          rx, ry - swatchH / 2, sw, swatchH,
+          key.x, key.y, key.w, key.h,
           entries[index].marker, entries[index].fillPaint,
           entries[index].outlinePaint,
           entries[index].outlineColor, entries[index].outlineWidthEmu,
@@ -1120,6 +1162,7 @@ export function drawLegend(
           ptToPx, shapeRotationDeg,
           entries[index].directEffect, entries[index].fallbackEffect,
           entries[index].directEffectIndex, entries[index].fallbackEffectIndex,
+          key.maxOutlinePx,
         );
         ctx.fillStyle = entryStyles[index].color;
         ctx.textAlign = 'left';
@@ -1177,10 +1220,16 @@ export function drawLegend(
       ry += entryH;
       continue;
     }
+    // A key may use its own entry, or the whole box when it is the only one.
+    const keyRoom = visibleCount > 1
+      ? entryH
+      : 2 * Math.min(ry + entryH / 2 - ly, ly + lh - (ry + entryH / 2));
     const swatchH = legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
+    const key = legendKeyBox(entries[i], fontSizes[i], ptToPx, lx, ry + entryH / 2, sw, keyRoom)
+      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
     drawLegendSwatch(
       ctx, entries[i].swatchStyle, entries[i].color,
-      lx, ry + (entryH - swatchH) / 2, sw, swatchH,
+      key.x, key.y, key.w, key.h,
       entries[i].marker, entries[i].fillPaint,
       entries[i].outlinePaint,
       entries[i].outlineColor, entries[i].outlineWidthEmu,
@@ -1189,6 +1238,7 @@ export function drawLegend(
       ptToPx, shapeRotationDeg,
       entries[i].directEffect, entries[i].fallbackEffect,
       entries[i].directEffectIndex, entries[i].fallbackEffectIndex,
+      key.maxOutlinePx,
     );
     setLegendFont(ctx, entryStyles[i], ptToPx);
     ctx.fillStyle = entryStyles[i].color; ctx.textAlign = 'left';
