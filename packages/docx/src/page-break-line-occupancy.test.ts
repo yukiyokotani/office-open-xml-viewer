@@ -5,6 +5,8 @@ import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { normalizeInternalDocumentModel, normalizeOwnedInternalDocumentModel } from './parser-model.js';
 import { docxRenderedFontFamilies } from './document-content.js';
+import { docxFontDemandCandidates } from './font-demand-plan.js';
+import { HARD_MAX_FONT_SOURCE_FAMILIES } from '@silurus/ooxml-core/internal/font-sources';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
 // WORD_PAGE_BREAK_LINE_OCCUPANCY: a paragraph holding only a page break
@@ -1044,5 +1046,34 @@ describe('font demand of the break line', () => {
     // No line, no demand: a hidden mark, and the earlier model.
     expect(families(mark.replace('</w:rPr>', '<w:vanish/></w:rPr>'))).not.toContain('MarkFace');
     expect(families(mark, { withoutBreakLines: true })).not.toContain('MarkFace');
+    // No demand where the static facts decline the line: a table after the
+    // break, or a content control around the break paragraph.
+    const table = '<w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>'
+      + '<w:tr><w:tc><w:p><w:r><w:t>T</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+    expect(docxRenderedFontFamilies(documentFor(`${para('A')}${breakPara(mark)}${table}${para('B')}`)))
+      .not.toContain('MarkFace');
+    expect(docxRenderedFontFamilies(documentFor(
+      `${para('A')}<w:sdt><w:sdtPr><w:id w:val="1"/></w:sdtPr><w:sdtContent>${breakPara(mark)}</w:sdtContent></w:sdt>${para('B')}`,
+    ))).not.toContain('MarkFace');
   });
+
+  it('demands break-line mark faces after every painted face, so the family limit never drops a painted one', () => {
+    // Sol round 19: more mark-only faces than the loader admits, each on a
+    // break line the static facts admit, then one painted face.
+    const count = HARD_MAX_FONT_SOURCE_FAMILIES + 4;
+    const blocks = Array.from({ length: count }, (_, i) => {
+      const face = `MarkOnly${i}`;
+      return `${breakPara(`<w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}"/></w:rPr>`)}${para(`T${i}`)}`;
+    }).join('');
+    const visible = '<w:p><w:r><w:rPr><w:rFonts w:ascii="VisibleFace" w:hAnsi="VisibleFace"/></w:rPr><w:t>V</w:t></w:r></w:p>';
+    const doc = documentFor(`${blocks}${visible}`);
+    const authored = docxFontDemandCandidates(doc, []).authored;
+    expect(authored.filter((name) => name.startsWith('MarkOnly'))).toHaveLength(count);
+    const admitted = authored.slice(0, HARD_MAX_FONT_SOURCE_FAMILIES);
+    expect(admitted).toContain('VisibleFace');
+    const firstMark = authored.findIndex((name) => name.startsWith('MarkOnly'));
+    expect(authored.slice(firstMark).every((name) => name.startsWith('MarkOnly'))).toBe(true);
+    expect(docxRenderedFontFamilies(doc).indexOf('VisibleFace'))
+      .toBeLessThan(docxRenderedFontFamilies(doc).indexOf('MarkOnly0'));
+  }, 120_000);
 });

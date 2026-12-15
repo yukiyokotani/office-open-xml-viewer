@@ -154,7 +154,18 @@ export function docxFontDemandCandidates(
     addAuthored(name);
     for (const script of scopedScripts.get(fontFamilyKey(name)) ?? []) prove(fontFamilyKey(name), script);
   }
+  // word-page-break-line-occupancy: families only a break line's mark
+  // measures, demanded after every painted family (chart faces included),
+  // so a demand that reaches its family limit loses only these.
+  const breakLineMarkFamilies: string[] = [];
   for (const usage of docxRenderedTextUsages(doc, 'font-demand')) {
+    if (usage.breakLineMark) {
+      for (const family of usage.fontFamilies) {
+        const name = family?.trim();
+        if (name) breakLineMarkFamilies.push(name);
+      }
+      continue;
+    }
     // The usage's effective CJK route is resolved first, in the paint
     // stack's precedence (line-breaker/font-routes.ts): a face's fontTable
     // charset (§17.8.3.2), else the run's East Asian language, and only
@@ -203,8 +214,15 @@ export function docxFontDemandCandidates(
   // its alternate names. Chart text resolves its own faces by the authored
   // name alone (core chart-font-sources.ts), so a face only a chart names
   // contributes none.
-  const alternates = docxFontFamilyAlternates(doc, [...authored.values()]);
+  const painted = [...authored.values()];
   for (const chart of docxChartModels(doc)) for (const family of chartFontFamilies(chart)) addAuthored(family);
+  const beforeMarks = new Set(authored.keys());
+  for (const name of breakLineMarkFamilies) addAuthored(name);
+  // Break-line mark faces resolve like body text, so their alternates count.
+  const alternates = docxFontFamilyAlternates(doc, [
+    ...painted,
+    ...[...authored].filter(([key]) => !beforeMarks.has(key)).map(([, name]) => name),
+  ]);
   return {
     alternates,
     authored: [...authored.values()],

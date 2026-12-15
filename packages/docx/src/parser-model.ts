@@ -1503,6 +1503,20 @@ export function pageBreakLineOf(element: BodyElement): DocParagraph | undefined 
     : undefined;
 }
 
+/** The break line of `body[index]` when the static facts leave it possible:
+ * the element the layout reaches next (past a flagged split mark) is a
+ * paragraph of measured text (WORD_PAGE_BREAK_LINE_OCCUPANCY). Anything else
+ * (a table, a content control, no classified successor) is declined by the
+ * paginator in every case, so its mark font is never demanded. */
+export function admissibleBreakLineAt(body: readonly BodyElement[], index: number): DocParagraph | undefined {
+  const element = body[index];
+  if (element?.type !== 'pageBreak' && element?.type !== 'sectionBreak') return undefined;
+  const facts = pageBreakLine(element);
+  if (!facts) return undefined;
+  const next = body[index + (facts.splitMark ? 2 : 1)];
+  return next?.type === 'paragraph' && isMeasuredTextParagraph(next) ? facts.line : undefined;
+}
+
 function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
   return pageBreakLines.get(element)
     ?? (element.__breakLine
