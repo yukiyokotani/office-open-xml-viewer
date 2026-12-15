@@ -79,6 +79,12 @@ it('drops a frame whose only position is a zero offset or a margin anchor', () =
   // A page anchor or an x offset has no control and keeps the frame.
   expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0" w:vAnchor="page"/>')).toBeDefined();
   expect(subtitleFrame('<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:y="0" w:x="720"/>')).toBeDefined();
+  // Raw attribute presence decides: a padded lines=" 2 " (which the typed
+  // parse drops) and a padded nonzero distance keep the frame.
+  for (const extra of ['w:lines=" 2 "', 'w:hSpace=" 180 "']) {
+    expect(subtitleFrame(`<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" ${extra}/>`, true), extra)
+      .toBeDefined();
+  }
   // xAlign="left" does not supersede an authored x, x="0" included.
   for (const x of ['0', '720']) {
     expect(subtitleFrame(`<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:x="${x}" w:xAlign="left"/>`, true), x)

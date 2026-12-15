@@ -439,6 +439,13 @@ pub struct ParaFmt {
     /// Recorded apart from the typed `num_id`, so an unparseable or padded
     /// value still counts; frame cancellation skips such paragraphs (#2618).
     num_pr_authored: bool,
+    /// A framePr layer of this cascade authors an attribute outside the
+    /// measured cancellable shape (`x`, `lines`, any unknown or foreign
+    /// attribute), or a numeric attribute of that shape whose raw value does
+    /// not parse. Recorded from the raw element, independent of the typed
+    /// facts (which drop an unparseable value), and OR-merged through the
+    /// cascade; such a frame is never cancelled (#2618).
+    frame_raw_keeps: bool,
 }
 
 impl ParaFmt {
@@ -467,6 +474,7 @@ impl ParaFmt {
     /// every Word default. The parser checks this before any numbering test.
     pub fn frame_cancels(&self) -> bool {
         self.frame_above_defaults
+            && !self.frame_raw_keeps
             && self
                 .frame_pr
                 .as_deref()
@@ -1810,6 +1818,7 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     }
     if let Some(src_frame) = &src.frame_pr {
         dst.frame_above_defaults |= src.frame_above_defaults;
+        dst.frame_raw_keeps |= src.frame_raw_keeps;
         dst.frame_pr
             .get_or_insert_with(|| {
                 Box::new(
@@ -1821,6 +1830,37 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
             })
             .layer(src_frame);
     }
+}
+
+/// The `w:`-namespace children named `name`, scanned without collecting.
+fn w_children<'a, 'input: 'a>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &'static str,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
+    node.children().filter(move |child| {
+        child.tag_name().name() == name && ooxml_common::ns::is_w_ns(child.tag_name().namespace())
+    })
+}
+
+/// Whether a raw `<w:framePr>` keeps its frame from cancellation whatever
+/// its values: an attribute outside the shape the Word controls measured
+/// (`FramePrFacts::restores_word_defaults`; `x`, `lines` and any other or
+/// foreign attribute are outside), or a numeric attribute of that shape
+/// whose raw value does not parse (the typed facts would drop or zero it).
+fn frame_raw_keeps(fp: roxmltree::Node) -> bool {
+    fp.attributes().any(|attr| {
+        if !ooxml_common::ns::is_w_ns(attr.namespace()) {
+            return true;
+        }
+        match attr.name() {
+            "w" | "h" | "y" | "hSpace" | "vSpace" => {
+                parse_measure_to_pt(attr.value(), 20.0).is_none()
+            }
+            "hRule" | "wrap" | "hAnchor" | "vAnchor" | "xAlign" | "yAlign" | "dropCap"
+            | "anchorLock" => false,
+            _ => true,
+        }
+    })
 }
 
 /// The bare `<w:framePr w:w="0" w:h="0"/>` document default, judged on the
@@ -2223,8 +2263,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     // Every raw numPr/numId, not only the one selected above, counts: any
     // value other than "0" after XML whitespace trimming (padded, unparseable
     // or a missing val included) marks the paragraph numbered (#2618).
-    fmt.num_pr_authored = children_w(ppr, "numPr").into_iter().any(|pnpr| {
-        children_w(pnpr, "numId").into_iter().any(|nid| {
+    fmt.num_pr_authored = w_children(ppr, "numPr").any(|pnpr| {
+        w_children(pnpr, "numId").any(|nid| {
             attr_w(nid, "val")
                 .as_deref()
                 .map(|v| v.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')))
@@ -2427,6 +2467,7 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
     if let Some(fp) = child_w(ppr, "framePr") {
         let twips = |name: &str| attr_w(fp, name).map(|s| twips_to_pt(&s));
         fmt.frame_above_defaults = true;
+        fmt.frame_raw_keeps = frame_raw_keeps(fp);
         fmt.frame_pr = Some(Box::new(FramePrFacts {
             anchor_lock: on_off_attr(fp, "anchorLock"),
             drop_cap: attr_w(fp, "dropCap"),
@@ -3974,6 +4015,12 @@ mod tests {
             r#"w:vSpace="180""#,
             r#"w:dropCap="drop""#,
             r#"w:lines="2""#,
+            // Raw presence decides: padded or unparseable values and
+            // attributes outside the measured shape keep the frame.
+            r#"w:lines=" 2 ""#,
+            r#"w:hSpace=" 180 ""#,
+            r#"w:y="x""#,
+            r#"w:unknown="1""#,
         ] {
             let xml = format!(
                 r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" {kept}/>"#
@@ -3997,6 +4044,15 @@ mod tests {
         )
         .resolved_frame_pr(false)
         .is_none());
+        // A padded value the measure parser reads is judged on its value:
+        // under hRule="auto" any h is automatic height, as for h="300".
+        for cancelled in [
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:h=" 300 "/>"#,
+            r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:h="300"/>"#,
+            r#"<w:framePr w:w=" 0 " w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
+        ] {
+            assert!(frame(cancelled).is_none(), "{cancelled}");
+        }
         // Spelled-out defaults that position nothing still cancel.
         assert!(frame(
             r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline" w:xAlign="left" w:hAnchor="text" w:hSpace="0" w:vSpace="0" w:dropCap="none"/>"#
