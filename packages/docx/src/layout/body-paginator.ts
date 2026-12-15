@@ -958,11 +958,12 @@ function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boo
  * after a page break (past its retained split mark and the hidden
  * paragraphs it consumes, as the body loop skips them), when it is one of
  * the successors #2505 r10/r12 measured; otherwise 'decline', which keeps
- * the earlier path. Admitted, and nothing else: a body paragraph whose runs
- * are text and line breaks only (an empty paragraph included; no inline or
- * anchored object, tab character or other run, nor carried note shapes) and that
- * holds no part of a field,
- * without a frame, pageBreakBefore or a section-mark collapse; and a table,
+ * the earlier path. Admitted, and nothing else: a body paragraph of measured
+ * text (the parser's positive list of its source: text, line breaks and
+ * hints, an empty paragraph included; no field in or around it, tab,
+ * symbol, note reference, ruby, object, container, revision or unknown
+ * element) whose runs are text and line breaks only, carrying no note
+ * shapes, without a frame, pageBreakBefore or a section-mark collapse; and a table,
  * or a group of adjacent tables, without tblpPr. A retained split mark is
  * passed over only when it is nothing but its mark (#2505 r9): one that
  * carries an anchor (a bookmark or comment range, which resolve where the
@@ -989,9 +990,8 @@ function effectiveBreakLineSuccessor(
   const block = entry.block;
   if (block.kind === 'table') return block.authoredFloatingTable !== true ? index : 'decline';
   return block.onlyTextualContent === true
-    && block.authoredField !== true
+    && block.measuredText === true
     && block.carriedAnchorRuns !== true
-    && block.tabbedText !== true
     && block.framed === undefined
     && block.textFrameMember !== true
     && !block.pageBreakBefore

@@ -87,7 +87,7 @@ const withoutBreakLineFacts = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutBreakLineFacts);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__touchesField')
+      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__measuredText')
       .map(([key, entry]) => [key, withoutBreakLineFacts(entry)]));
   }
   return value;
@@ -370,7 +370,7 @@ describe('parser facts that layout may decline', () => {
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
     'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
-    'carriedAnchors', 'tabNext', 'foreignMarker'] as const)(
+    'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
     (context) => {
       // The rule does not apply there, so the facts the parser adds must
@@ -401,11 +401,13 @@ describe('parser facts that layout may decline', () => {
  * carries a bookmark, a break or mark under revision (both views), and
  * note shapes carried by the last paragraph after a break (markup view),
  * a successor holding a tab, and a break paragraph holding a revision
- * range or an element outside the measured content.
+ * range or an element outside the measured content (also in the break
+ * run properties), and a successor holding a note reference or another
+ * special run.
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
   | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
-  | 'carriedAnchors' | 'tabNext' | 'foreignMarker';
+  | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext';
 
 /** Paragraphs that hold a field in each form the parser reads (§17.16). */
 const FIELD_PARAGRAPHS = [
@@ -477,6 +479,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         `<w:customXmlMoveFromRangeStart ${REVISION}/>`, '<w:customXmlMoveToRangeEnd w:id="9"/>',
         `<w:moveFromRangeStart ${REVISION} w:name="m"/>`, '<w:moveFromRangeEnd w:id="9"/>', '<w:moveToRangeEnd w:id="9"/>',
         '<w:unknownMark/>', '<w:permStart w:id="1"/>',
+        '<w:r><w:rPr><x:unknown xmlns:x="urn:x"/></w:rPr></w:r>',
       ]) : '';
       const anchor = context === 'bookmarkedSplitMark' ? `<w:bookmarkStart w:id="${i}" w:name="B${i}"/>` : '';
       blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${revised(field(runs))}${marker}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
@@ -490,6 +493,12 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
           IMAGE_ONLY, FLOATING_TABLE(`T${i}`), pick(FIELD_PARAGRAPHS)(`Q${i}`)]));
       }
       if (context === 'fieldNext') blocks.push(pick(FIELD_PARAGRAPHS)(`Q${i}`));
+      if (context === 'specialRunNext') {
+        blocks.push(pick([`<w:p><w:r><w:t>S${i}</w:t></w:r>${NOTE_REF}</w:p>`,
+          `<w:p><w:r><w:t>S${i}</w:t><w:sym w:font="Symbol" w:char="F041"/></w:r></w:p>`,
+          `<w:p><w:r><w:t>S${i}</w:t><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r></w:p>`,
+          `<w:p><w:hyperlink w:anchor="a"><w:r><w:t>S${i}</w:t></w:r></w:hyperlink></w:p>`]));
+      }
       if (context === 'tabNext') blocks.push(`<w:p><w:r><w:t>A${i}</w:t>${pick(['<w:tab/>', '<w:tab/><w:t>B</w:t>'])}</w:r></w:p>`);
     } else if (kind < 0.9) {
       blocks.push('<w:p/>');
@@ -506,7 +515,9 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       split && mode === 15 && rnd() < 0.5 ? CELLLESS_TABLE : para('Z'));
   }
   const finalSection = sect(pick(types));
-  const footnotes = context === 'carriedAnchors' ? DELETED_RECT_NOTE : vertical
+  const footnotes = context === 'carriedAnchors' ? DELETED_RECT_NOTE
+    : context === 'specialRunNext' ? '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>'
+    : vertical
     ? `<w:footnote w:id="1"><w:p><w:r><w:t>${'N '.repeat(30)}</w:t></w:r></w:p></w:footnote>`
       + `<w:footnote w:id="2"><w:p><w:r><w:t>${'M '.repeat(300)}</w:t></w:r></w:p></w:footnote>`
     : undefined;
@@ -644,10 +655,10 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
-  it('keeps the parser field fact out of the public paragraphs', () => {
+  it('keeps the parser measured-text fact out of the public paragraphs', () => {
     for (const owned of [false, true]) {
-      const document = documentFor(`${BREAK}${FIELD_PARAGRAPHS[0]('TEXT')}`, { mode: 15, owned });
-      expect(JSON.stringify(document.body)).not.toContain('__touchesField');
+      const document = documentFor(`${BREAK}${para('TEXT')}`, { mode: 15, owned });
+      expect(JSON.stringify(document.body)).not.toContain('__measuredText');
     }
   });
 
@@ -663,6 +674,25 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
         for (const paragraph of paragraphs) same(`${lines('L', k)}${paragraph}${para('NEXT')}`, { mode: 15, markup: view });
       }
     }
+  });
+
+  it('keeps the earlier path before a successor holding a note reference or other special run', () => {
+    const footnotes = '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
+    const successors = [
+      `<w:p><w:r><w:t>NEXT</w:t></w:r>${NOTE_REF}</w:p>`,
+      '<w:p><w:r><w:t>NEXT</w:t></w:r><w:r><w:sym w:font="Symbol" w:char="F041"/></w:r></w:p>',
+      '<w:p><w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>r</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>NEXT</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>',
+      '<w:p><w:r><w:t>NEXT</w:t><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r></w:p>',
+      '<w:p><w:hyperlink w:anchor="a"><w:r><w:t>NEXT</w:t></w:r></w:hyperlink></w:p>',
+    ];
+    for (const k of [9, 10]) {
+      for (const next of successors) same(`${lines('L', k)}${BREAK}${next}`, { mode: 15, footnotes });
+    }
+  });
+
+  it('keeps the earlier path for an unknown element in the break run properties', () => {
+    const body = (k: number) => `${lines('L', k)}<w:p><w:r><w:rPr><x:unknown xmlns:x="urn:x"/></w:rPr><w:br w:type="page"/></w:r></w:p>${para('NEXT')}`;
+    for (const k of [9, 10]) same(body(k), { mode: 15 });
   });
 
   it('keeps the earlier path before a successor holding a tab', () => {

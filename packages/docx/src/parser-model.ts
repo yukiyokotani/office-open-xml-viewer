@@ -225,8 +225,8 @@ export interface InternalDocParagraph extends DocParagraph {
   paragraphMarkFontFacts?: InternalRunFontFacts;
   readonly __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
   __runRevisions?: readonly (DocRun['revision'] | null)[];
-  /** Parser-private: the paragraph holds any part of a field (§17.16). */
-  readonly __touchesField?: true;
+  /** Parser-private: the paragraph is of measured text content. */
+  readonly __measuredText?: true;
 }
 
 type UnavailableDrawingRunWire = Omit<
@@ -255,9 +255,9 @@ const inlineObjectPositions = new WeakMap<object, number>();
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
 
-/** Body paragraphs holding any part of a field (§17.16), from the parser's
- * private `__touchesField` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
-const fieldParagraphs = new WeakSet<object>();
+/** Body paragraphs of measured text content, from the parser's private
+ * `__measuredText` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
+const measuredTextParagraphs = new WeakSet<object>();
 const unavailableDrawingSidecars = new WeakMap<
   DocParagraph,
   readonly UnavailableDrawingSidecarEntry[]
@@ -1353,19 +1353,18 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
-    // WORD_PAGE_BREAK_LINE_OCCUPANCY facts. Any part of a field (§17.16): a
-    // simple or locally computed field run, a complex field's cached result,
-    // or field code and result the parser saw around or in the paragraph.
-    ...(fieldParagraphs.has(paragraph)
-      || (paragraph as InternalDocParagraph).__touchesField === true
-      || paragraph.runs.some((run) => run.type === 'field')
-      || ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) > 0
-      ? { authoredField: true as const }
-      : {}),
-    // A tab (§17.3.3.32, read as a tab character in a text run): unmeasured
-    // after a break line.
-    ...(paragraph.runs.some((run) => run.type === 'text' && run.text.includes('\t'))
-      ? { tabbedText: true as const }
+    // WORD_PAGE_BREAK_LINE_OCCUPANCY facts. A text paragraph of the content
+    // measured after a break line: the parser's positive list of its source
+    // (text, line breaks and hints; no field in or around it, no tab, symbol,
+    // note reference, ruby, container, revision or unknown element), and
+    // runs that agree: no field run, complex field result, note reference or
+    // tab character.
+    ...((measuredTextParagraphs.has(paragraph)
+      || (paragraph as InternalDocParagraph).__measuredText === true)
+      && !paragraph.runs.some((run) => run.type === 'field'
+        || (run.type === 'text' && (run.noteRef !== undefined || run.text.includes('\t'))))
+      && ((paragraph as InternalDocParagraph).__complexFieldBoundaries?.length ?? 0) === 0
+      ? { measuredText: true as const }
       : {}),
     // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
     // after its own content: drawings and anchors, never text.
@@ -2234,14 +2233,14 @@ export function paragraphAcquisitionInput(
     __paragraphTypographyAcquisition: _privateParagraphTypography,
     __complexFieldBoundaries: _privateComplexFieldBoundaries,
     __runRevisions: _privateRunRevisions,
-    __touchesField: _privateTouchesField,
+    __measuredText: _privateMeasuredText,
     __carriedAnchorRuns: carriedRuns,
     ...semanticParagraph
   } = paragraph as DocParagraph & Record<string, unknown> & {
     __paragraphTypographyAcquisition?: InternalParagraphTypographyWire;
     __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
     __runRevisions?: readonly (DocRun['revision'] | null)[];
-    __touchesField?: true;
+    __measuredText?: true;
     __carriedAnchorRuns?: readonly DocRun[];
   };
   const typographyInput = paragraphTypographyAcquisitionInput(parserParagraph);
@@ -2939,26 +2938,26 @@ function normalizeInternalDocumentModelWithOwnership(
       );
       const spacingChanged = spacing.spaceBefore !== element.spaceBefore
         || spacing.spaceAfter !== element.spaceAfter;
-      const touchesField = internalParagraph.__touchesField === true;
+      const measuredText = internalParagraph.__measuredText === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {
         if (runsChanged) Object.assign(element, { runs });
         if (spacingChanged) Object.assign(element, spacing);
         delete (element as InternalDocParagraph).__runRevisions;
-        delete (element as { __touchesField?: true }).__touchesField;
+        delete (element as { __measuredText?: true }).__measuredText;
         paragraph = element;
-      } else if (runsChanged || spacingChanged || touchesField) {
+      } else if (runsChanged || spacingChanged || measuredText) {
         const {
           __runRevisions: _privateRunRevisions,
-          __touchesField: _privateTouchesField,
+          __measuredText: _privateMeasuredText,
           ...publicParagraph
         } = internalParagraph;
         paragraph = { ...publicParagraph, ...spacing, runs } as Extract<BodyElement, { type: 'paragraph' }>;
       } else {
         paragraph = element;
       }
-      // The parser's field fact leaves the public paragraph for a side table.
-      if (touchesField) fieldParagraphs.add(paragraph);
+      // The parser's measured-text fact leaves the public paragraph for a side table.
+      if (measuredText) measuredTextParagraphs.add(paragraph);
       if (unavailableDrawings.length > 0) {
         unavailableDrawingSidecars.set(
           paragraph,
