@@ -227,6 +227,33 @@ mod private_typography_wire_tests {
     }
 
     #[test]
+    fn top_line_punct_inherits_through_based_on_and_yields_to_explicit_off() {
+        // ECMA-376 §17.3.1.43 through the §17.7.2 style hierarchy.
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:topLinePunct/></w:pPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Off"><w:basedOn w:val="Base"/><w:pPr><w:topLinePunct w:val="0"/></w:pPr></w:style>
+        </w:styles>"#
+        ));
+        for (ppr, expected) in [
+            (r#"<w:pStyle w:val="Child"/>"#, true),
+            (r#"<w:pStyle w:val="Off"/>"#, false),
+            (
+                r#"<w:pStyle w:val="Child"/><w:topLinePunct w:val="0"/>"#,
+                false,
+            ),
+            (r#"<w:pStyle w:val="Off"/><w:topLinePunct/>"#, true),
+        ] {
+            let p = parse_p(
+                &format!(r#"<w:pPr>{ppr}</w:pPr><w:r><w:t>a</w:t></w:r>"#),
+                &styles,
+            );
+            assert_eq!(p.top_line_punct, expected, "{ppr}");
+        }
+    }
+
+    #[test]
     fn kern_threshold_resolves_cascade_and_preserves_explicit_zero() {
         // ECMA-376 §§17.3.2.19, 17.7: resolved values, never a renderer guess.
         let styles = StyleMap::parse(&format!(
@@ -8765,6 +8792,36 @@ fn resolve_numbering_marker(
     })
 }
 
+/// Whether the paragraph's own content holds what the topLinePunct layout
+/// scope leaves out (`DocParagraph::top_line_punct_source_excluded`), wherever
+/// it sits among the paragraph's runs (a field result, a hyperlink, a content
+/// control, a revision):
+/// - a tab the renderer can lay out: `w:tab` or `w:ptab` (§17.3.3.32,
+///   §17.3.3.23), or a U+0009 in `w:t` or `w:delText` (deleted text is laid
+///   out when tracked changes are shown);
+/// - field result text: a simple field (`w:fldSimple`, §17.16.19) or any part
+///   of a complex field (`w:fldChar`, §17.16.18), whose cached result runs the
+///   layout does not keep apart from ordinary runs.
+///
+/// Tab stops (`w:pPr/w:tabs/w:tab`) and the paragraphs of text boxes, drawings
+/// and embedded objects are not the paragraph's content.
+fn paragraph_source_excludes_top_line_punct(node: roxmltree::Node) -> bool {
+    let mut stack: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
+    while let Some(item) = stack.pop() {
+        match item.tag_name().name() {
+            "tab" | "ptab" | "fldSimple" | "fldChar" => return true,
+            "t" | "delText" => {
+                if item.text().is_some_and(|text| text.contains('\t')) {
+                    return true;
+                }
+            }
+            "pPr" | "rPr" | "drawing" | "pict" | "object" | "AlternateContent" | "txbxContent" => {}
+            _ => stack.extend(item.children().filter(|n| n.is_element())),
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_paragraph_cond_at_depth_with_diagnostics(
     node: roxmltree::Node,
@@ -8784,6 +8841,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // the one context where `shading_over_auto_fill` is measured.
     auto_fill_shading_surface: bool,
 ) -> DocParagraph {
+    let field_open_at_start = !field.stack.is_empty();
     // Get style ID from pPr/pStyle. When absent, resolve_para falls back to the
     // paragraph style marked w:default="1" via StyleMap::default_para_style_id.
     let ppr_node = child_w(node, "pPr");
@@ -9110,6 +9168,12 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         widow_control: base_para.widow_control.unwrap_or(true),
         // ECMA-376 §17.3.1.21: omission is explicitly equivalent to true.
         overflow_punct: base_para.overflow_punct.unwrap_or(true),
+        // ECMA-376 §17.3.1.43: never specified in the hierarchy means off.
+        top_line_punct: base_para.top_line_punct.unwrap_or(false),
+        // A paragraph that starts inside a complex field carried over from an
+        // earlier paragraph holds that field's result text too.
+        top_line_punct_source_excluded: base_para.top_line_punct.unwrap_or(false)
+            && (field_open_at_start || paragraph_source_excludes_top_line_punct(node)),
         // ECMA-376 §17.3.1.2-3: omission means automatic spacing is on; only a
         // resolved `false` is carried so default paragraphs serialize unchanged.
         auto_space_de: base_para.auto_space_de.filter(|enabled| !enabled),
@@ -25508,6 +25572,58 @@ mod rtl_tests {
             })
             .expect("paragraph present");
         assert!(para.overflow_punct);
+    }
+
+    /// ECMA-376 §17.3.1.43: topLinePunct is off unless the hierarchy sets it;
+    /// a direct value overrides the style's.
+    #[test]
+    fn top_line_punct_source_excluded_reads_the_whole_paragraph() {
+        let flags = |xml: &str| -> Vec<bool> {
+            body_from(xml)
+                .iter()
+                .filter_map(|e| match e {
+                    BodyElement::Paragraph(p) => Some(p.top_line_punct_source_excluded),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            flags(
+                r#"<w:p><w:pPr><w:topLinePunct/></w:pPr><w:fldSimple w:instr=" SEQ x "><w:r><w:t>1</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2</w:t></w:r></w:fldSimple></w:p>
+                <w:p><w:pPr><w:topLinePunct/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r></w:p>
+                <w:p><w:r><w:tab/></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t xml:space="preserve">a&#9;b</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:del w:id="1" w:author="a"><w:r><w:delText xml:space="preserve">a&#9;b</w:delText></w:r></w:del></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:fldSimple w:instr=" SEQ x "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> SEQ x </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#
+            ),
+            vec![true, false, true, false, true, true, true, true, true, true, false]
+        );
+    }
+
+    #[test]
+    fn top_line_punct_follows_the_style_cascade() {
+        let paragraphs = |xml: &str| -> Vec<bool> {
+            body_from(xml)
+                .iter()
+                .filter_map(|e| match e {
+                    BodyElement::Paragraph(p) => Some(p.top_line_punct),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            paragraphs(
+                r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>
+                <w:p><w:pPr><w:topLinePunct w:val="0"/></w:pPr><w:r><w:t>c</w:t></w:r></w:p>"#
+            ),
+            vec![false, true, false]
+        );
     }
 
     /// ECMA-376 §17.3.1.7 — a `between` border is a first-class pBdr edge: a

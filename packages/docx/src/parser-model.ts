@@ -225,6 +225,11 @@ export interface InternalDocParagraph extends DocParagraph {
   paragraphMarkFontFacts?: InternalRunFontFacts;
   readonly __complexFieldBoundaries?: readonly InternalComplexFieldBoundaryWire[];
   __runRevisions?: readonly (DocRun['revision'] | null)[];
+  /** topLinePunct is on and the source paragraph of this piece (which may
+   *  be split at a page or column break) holds a tab or field result text,
+   *  which the topLinePunct layout scope leaves out. A parser fact, not
+   *  part of the public paragraph. */
+  readonly __topLinePunctSourceExcluded?: boolean;
 }
 
 type UnavailableDrawingRunWire = Omit<

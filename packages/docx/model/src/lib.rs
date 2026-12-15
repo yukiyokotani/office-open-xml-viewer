@@ -1548,6 +1548,28 @@ pub struct DocParagraph {
     /// ECMA-376 §17.3.1.21 `w:overflowPunct` — permit one punctuation
     /// character beyond paragraph extents. Omission defaults to true.
     pub overflow_punct: bool,
+    /// ECMA-376 §17.3.1.43 `w:topLinePunct` resolved through the style
+    /// cascade: present (`true`) only when on; omission means off.
+    #[serde(
+        rename = "topLinePunct",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub top_line_punct: bool,
+    /// topLinePunct is on and the source paragraph holds content the
+    /// topLinePunct layout scope leaves out: a tab the renderer lays out
+    /// (`w:tab`, `w:ptab`, or U+0009 in run or deleted text), or field result
+    /// text (a simple field, any part of a complex field, or a complex field
+    /// carried over from an earlier paragraph), even where the runs do not keep
+    /// it. Normalization splits a paragraph at page and column breaks
+    /// (`split_para_on_page_breaks`) and every piece carries this fact of the
+    /// whole source paragraph.
+    #[serde(
+        rename = "__topLinePunctSourceExcluded",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub top_line_punct_source_excluded: bool,
     /// ECMA-376 §17.3.1.2 `w:autoSpaceDE` resolved through the style cascade:
     /// `Some(false)` when disabled; omitted (`None`) means the spec default, on.
     #[serde(
