@@ -226,6 +226,16 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         self
     }
 
+    /// `with_break_line_classification`, skipped where break lines are
+    /// already off for the whole document.
+    pub(crate) fn with_break_line_classification_unless(self, off: bool) -> Self {
+        if off {
+            self
+        } else {
+            self.with_break_line_classification()
+        }
+    }
+
     pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
         if self.finished {
             return Ok(None);

@@ -2117,20 +2117,22 @@ impl DocxBodyCursor {
             );
         }
 
+        // Classification is skipped where preflight already turned break
+        // lines off for the whole document.
+        let break_lines_off = preflight.columns_seen || environment.style_map.defaults_hide_marks();
         let projector =
             open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))
                 .map_err(|error| DocumentCursorFailure {
                     error,
                     theme: Box::new(degraded_theme.clone()),
                 })?
-                .with_break_line_classification();
+                .with_break_line_classification_unless(break_lines_off);
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
             .and_then(|settings| settings.split_pg_break_and_para_mark)
             == Some(true);
         let lone_break_split_mark = lone_break_split_mark(environment.document_settings.as_ref());
-        let break_lines_off = preflight.columns_seen || environment.style_map.defaults_hide_marks();
         Ok(Self {
             environment: Some(environment),
             plan: preflight.plan,
