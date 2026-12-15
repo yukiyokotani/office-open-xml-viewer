@@ -3083,17 +3083,20 @@ mod tests {
             ("primary".to_string(), "secondary".to_string()),
         ];
         let cat_b = cat.replace(r#"axPos val="l""#, r#"axPos val="b""#);
-        for axes in [
-            format!("{cat_b}{primary}{secondary}"),
-            // Either XML order of the value axes.
-            format!("{cat_b}{secondary}{primary}"),
-        ] {
-            let (groups, secondary_flags, secondary_max, secondary_cat) = parse(&axes, line_ids);
-            assert_eq!(groups, shared);
-            assert_eq!(secondary_flags, vec![None, Some(true)]);
-            assert_eq!(secondary_max, Some(Some(0.5)));
-            assert!(!secondary_cat);
-        }
+        let (groups, secondary_flags, secondary_max, secondary_cat) =
+            parse(&format!("{cat_b}{primary}{secondary}"), line_ids);
+        assert_eq!(groups, shared);
+        assert_eq!(secondary_flags, vec![None, Some(true)]);
+        assert_eq!(secondary_max, Some(Some(0.5)));
+        assert!(!secondary_cat);
+        // Review round 8: the max-crossing axis first in XML order would make
+        // it the parse's positional primary, so that order keeps main's
+        // ambiguity.
+        let (groups, secondary_flags, secondary_max, _) =
+            parse(&format!("{cat_b}{secondary}{primary}"), line_ids);
+        assert_eq!(groups[1].1, "unresolved");
+        assert_eq!(secondary_flags, vec![None, None]);
+        assert_eq!(secondary_max, None);
 
         // A four-axis form (the line on its own deleted category axis) is
         // outside the rule's one-shared-category-axis shape and keeps main's
@@ -3214,8 +3217,8 @@ mod tests {
             )
         };
         const AXES: &str = r#"<c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx>
-                  <c:valAx><c:axId val="200"/><c:scaling><c:max val="100"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx>
-                  <c:valAx><c:axId val="100"/><c:scaling><c:max val="1000"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>"#;
+                  <c:valAx><c:axId val="100"/><c:scaling><c:max val="1000"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+                  <c:valAx><c:axId val="200"/><c:scaling><c:max val="100"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="max"/></c:valAx>"#;
         let parse_body = |body: &str| {
             let xml = format!(
                 r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{body}</c:plotArea></c:chart></c:chartSpace>"#,
@@ -3257,7 +3260,7 @@ mod tests {
                 line(line_series)
             ))
         };
-        let positional = (Some(100.0), false, vec!["unresolved".to_string(); 2]);
+        let positional = (Some(1000.0), false, vec!["unresolved".to_string(); 2]);
         // An empty line group: only the bar value axis carries series.
         assert_eq!(parse("col", &ser("50"), ""), positional);
         // Horizontal bars: the line pass has no horizontal geometry.
@@ -3280,7 +3283,7 @@ mod tests {
                 bar("col", &ser("50")),
                 line(&ser("5")),
             )),
-            (Some(100.0), false, vec!["unresolved".to_string()]),
+            (Some(1000.0), false, vec!["unresolved".to_string()]),
         );
         // An empty scatter group binds the two value axes by its own axId
         // order; the rule declines (main's scatter-axis lookup stays in
@@ -3292,7 +3295,7 @@ mod tests {
         ));
         assert_eq!(
             with_scatter,
-            (Some(100.0), true, vec!["unresolved".to_string(); 3]),
+            (Some(1000.0), true, vec!["unresolved".to_string(); 3]),
         );
         // Review round 4: only a column group and a line group sharing one
         // category axis are resolved. Every other combination keeps main's
@@ -3301,7 +3304,7 @@ mod tests {
         let declined = |body: String, groups: usize| {
             assert_eq!(
                 parse_body(&body),
-                (Some(100.0), false, vec!["unresolved".to_string(); groups]),
+                (Some(1000.0), false, vec!["unresolved".to_string(); groups]),
                 "{body}"
             );
         };
@@ -3443,14 +3446,16 @@ mod tests {
             ),
             2,
         );
-        // Categories on one series only.
-        declined(
-            format!(
+        // Categories on the first series only: the line reads the shared
+        // list, which has its count (round 8 compares the parsed counts).
+        assert_eq!(
+            parse_body(&format!(
                 "{}{}{AXES}",
                 bar("col", &points(&["50", "40"], true)),
                 line(&points(&["1", "2"], false)),
-            ),
-            2,
+            ))
+            .1,
+            true,
         );
         // Equal counts everywhere resolve.
         assert_eq!(
@@ -3617,6 +3622,80 @@ mod tests {
         ] {
             assert_eq!(parse_body(&body), main_combo, "{body}");
         }
+        // Review round 8: a stacked or percentStacked line group (the
+        // painter stacks it, so the raw-value bound does not hold), a line
+        // label with custom text or a legend key, a source-linked value-axis
+        // number format, and a title only on the max-crossing axis.
+        for grouping in ["stacked", "percentStacked"] {
+            declined(
+                format!(
+                    "{}{}{AXES}",
+                    bar("col", &ser("50")),
+                    line(&format!("{}{}", ser("8"), ser("8")))
+                        .replace(r#"val="standard""#, &format!(r#"val="{grouping}""#)),
+                ),
+                2,
+            );
+        }
+        for (series_extra, group_extra) in [
+            (
+                r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Note</a:t></a:r></a:p></c:rich></c:tx><c:showVal val="0"/></c:dLbl><c:showVal val="0"/></c:dLbls>"#,
+                "",
+            ),
+            (r#"<c:dLbls><c:showLegendKey val="1"/></c:dLbls>"#, ""),
+            ("", r#"<c:dLbls><c:showLegendKey val="1"/></c:dLbls>"#),
+        ] {
+            declined(
+                format!(
+                    "{}{}{AXES}",
+                    bar("col", &ser("50")),
+                    line_extra(series_extra, group_extra)
+                ),
+                2,
+            );
+        }
+        for (axis, linked) in [
+            ("100", r#"<c:numFmt formatCode="0.0"/>"#),
+            ("200", r#"<c:numFmt formatCode="0.0" sourceLinked="1"/>"#),
+        ] {
+            declined(
+                format!(
+                    "{}{}{}",
+                    bar("col", &ser("50")),
+                    line(&ser("5")),
+                    AXES.replace(
+                        &format!(r#"<c:valAx><c:axId val="{axis}"/>"#),
+                        &format!(r#"<c:valAx><c:axId val="{axis}"/>{linked}"#),
+                    ),
+                ),
+                2,
+            );
+        }
+        assert_eq!(
+            parse_body(&format!(
+                "{}{}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                AXES.replace(
+                    r#"<c:valAx><c:axId val="200"/>"#,
+                    r#"<c:valAx><c:axId val="200"/><c:numFmt formatCode="0.0" sourceLinked="0"/>"#,
+                ),
+            ))
+            .1,
+            true,
+        );
+        declined(
+            format!(
+                "{}{}{}",
+                bar("col", &ser("50")),
+                line(&ser("5")),
+                AXES.replace(
+                    r#"<c:valAx><c:axId val="200"/>"#,
+                    r#"<c:valAx><c:axId val="200"/><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Line</a:t></a:r></a:p></c:rich></c:tx></c:title>"#,
+                ),
+            ),
+            2,
+        );
         // Labels that show nothing (Excel writes all-zero dLbls) stay admitted.
         assert_eq!(
             parse_body(&format!(
@@ -3633,18 +3712,15 @@ mod tests {
             .1,
             true,
         );
-        // The admitted shape in either XML order of the two groups.
+        // Review round 8: the line group first would own the shared
+        // categories in the parse, so that order keeps main's ambiguity.
         assert_eq!(
             parse_body(&format!(
                 "{}{}{AXES}",
                 line(&ser("5")),
                 bar("col", &ser("50"))
             )),
-            (
-                Some(1000.0),
-                true,
-                vec!["secondary".to_string(), "primary".to_string()]
-            ),
+            (Some(1000.0), false, vec!["unresolved".to_string(); 2]),
         );
         // A line group naming a third axis ID, or more than two IDs, declines.
         assert_eq!(
@@ -3819,26 +3895,24 @@ mod tests {
             (None, Some("Bars".to_string()), unresolved.clone())
         );
         assert_eq!(parse(on, "Bars", false).2, unresolved);
-        // The primary title follows the resolved primary axis in either XML
-        // order; the max-crossing axis' title is the secondary one.
-        for secondary_first in [false, true] {
-            let (secondary_title, title, groups) = parse(on, "None", secondary_first);
-            assert_eq!(secondary_title, Some(Some("Line".to_string())));
-            assert_eq!(
-                title.as_deref(),
-                Some("Bars"),
-                "secondary first: {secondary_first}"
-            );
-            assert_eq!(groups, resolved);
-        }
+        // The primary title is the left axis' own and the max-crossing
+        // axis' title the secondary one. With the max-crossing axis first in
+        // XML order the rule declines (round 8), as it does when only that
+        // axis has a title (the parse would take it for the primary).
+        let (secondary_title, title, groups) = parse(on, "None", false);
+        assert_eq!(secondary_title, Some(Some("Line".to_string())));
+        assert_eq!(title.as_deref(), Some("Bars"));
+        assert_eq!(groups, resolved);
+        assert_eq!(parse(on, "None", true).2, unresolved);
     }
 
     #[test]
-    fn crossing_at_max_counts_points_from_caches_without_resolving_ranges() {
-        // Review round 7 of #2616: the rule reads point counts from authored
-        // caches only. A cacheless series declines it without a worksheet
-        // lookup, so the normal parse resolves each range once, as on main
-        // (a second resolution would charge the reference budget twice).
+    fn crossing_at_max_counts_parsed_points_without_resolving_ranges_again() {
+        // Review rounds 7 and 8 of #2616: the rule makes no worksheet lookup.
+        // Point counts come from what the parse collected, so each range is
+        // resolved once, as on main (a second resolution would charge the
+        // reference budget twice), and a cacheless series is counted from
+        // its resolved range.
         #[derive(Default)]
         struct Counting {
             numbers: std::collections::BTreeMap<String, usize>,
@@ -3851,7 +3925,7 @@ mod tests {
             }
             fn resolve_numbers(&mut self, formula: &str) -> Option<Vec<Option<f64>>> {
                 *self.numbers.entry(formula.to_string()).or_default() += 1;
-                Some(vec![Some(1.0); 7])
+                Some(vec![Some(1.0); if formula == "LineOne" { 1 } else { 7 }])
             }
         }
         let cached = r#"<c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Bars</c:f><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>50</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#;
@@ -3882,7 +3956,8 @@ mod tests {
             (axes, references.numbers, references.strings)
         };
         // The cacheless line (seven worksheet points against a one-point
-        // cached column series) declines, and its range is resolved once.
+        // cached column series) declines on the count, and its range is
+        // resolved once.
         let (axes, numbers, strings) = parse(cacheless);
         assert_eq!(axes, vec!["unresolved".to_string(); 2]);
         assert_eq!(numbers.get("Line"), Some(&1));
@@ -3893,5 +3968,115 @@ mod tests {
         assert_eq!(axes, vec!["primary".to_string(), "secondary".to_string()]);
         assert!(numbers.is_empty());
         assert_eq!(strings, 0);
+        // A cacheless line whose range has the columns' count resolves (the
+        // form openpyxl writes), still with one lookup of its range.
+        let (axes, numbers, _) = parse(&cacheless.replace("Line", "LineOne"));
+        assert_eq!(axes, vec!["primary".to_string(), "secondary".to_string()]);
+        assert_eq!(numbers.get("LineOne"), Some(&1));
+    }
+
+    #[test]
+    fn crossing_at_max_makes_main_resolver_calls_in_main_order() {
+        // Review round 8 of #2616: the rule makes no worksheet lookup of its
+        // own. The parse runs as on main and the rule reads what it
+        // collected, so the host sees main's calls (kind and range, in
+        // order) whether the rule accepts or declines. The control chart
+        // drops `crosses="max"`, which only the rule reads, so it takes
+        // main's path.
+        struct Recording {
+            calls: Vec<(&'static str, String)>,
+            hidden: &'static str,
+        }
+        impl Recording {
+            fn log(&mut self, kind: &'static str, formula: &str) {
+                self.calls.push((kind, formula.to_string()));
+            }
+        }
+        impl ChartReferenceResolver for Recording {
+            fn resolve_strings(&mut self, formula: &str) -> Option<Vec<String>> {
+                self.log("strings", formula);
+                Some(vec!["Name".to_string()])
+            }
+            fn resolve_numbers(&mut self, formula: &str) -> Option<Vec<Option<f64>>> {
+                self.log("numbers", formula);
+                None
+            }
+            fn resolve_hidden(&mut self, formula: &str) -> Option<Vec<bool>> {
+                self.log("hidden", formula);
+                Some(vec![formula == self.hidden, false])
+            }
+            fn resolve_number_format(&mut self, formula: &str) -> Option<String> {
+                self.log("number_format", formula);
+                None
+            }
+            fn resolve_number_format_id(&mut self, formula: &str) -> Option<u32> {
+                self.log("number_format_id", formula);
+                None
+            }
+            fn resolve_strings_with_kind(&mut self, formula: &str) -> Option<(Vec<String>, bool)> {
+                self.log("strings_with_kind", formula);
+                Some((vec!["Name".to_string()], false))
+            }
+            fn resolve_string_levels(&mut self, formula: &str) -> Option<Vec<Vec<String>>> {
+                self.log("string_levels", formula);
+                None
+            }
+            fn resolve_string_levels_with_kind(
+                &mut self,
+                formula: &str,
+            ) -> Option<(Vec<Vec<String>>, bool)> {
+                self.log("string_levels_with_kind", formula);
+                None
+            }
+        }
+        // The column series' name is a cacheless reference (resolved by the
+        // parse); values and categories carry caches.
+        let ser = |idx: u32, name: &str, values: &str, a: &str, b: &str| {
+            format!(
+                r#"<c:ser><c:idx val="{idx}"/><c:tx><c:strRef><c:f>{name}</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>Cats</c:f><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>{values}</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>{a}</c:v></c:pt><c:pt idx="1"><c:v>{b}</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#
+            )
+        };
+        let run = |crosses: &str, hidden: &'static str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:axId val="10"/><c:axId val="100"/></c:barChart><c:lineChart><c:grouping val="standard"/>{}<c:axId val="10"/><c:axId val="200"/></c:lineChart><c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx><c:valAx><c:axId val="100"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx><c:valAx><c:axId val="200"/><c:scaling><c:max val="100"/></c:scaling><c:axPos val="l"/><c:crossAx val="10"/>{crosses}</c:valAx></c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>"#,
+                ser(0, "C7", "Bars", "50", "40"),
+                ser(1, "D7", "Line", "5", "6"),
+            );
+            let doc = chart_space_of(&xml);
+            let mut references = Recording {
+                calls: Vec::new(),
+                hidden,
+            };
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    references: std::cell::Cell::new(Some(&mut references)),
+                    ..Default::default()
+                },
+            )
+            .expect("combo parses");
+            let axes = model
+                .plot_groups
+                .expect("plot groups")
+                .iter()
+                .map(|group| group.value_axis.clone())
+                .collect::<Vec<_>>();
+            (axes, references.calls)
+        };
+        let max = r#"<c:crosses val="max"/>"#;
+        for (hidden, expected) in [
+            // Accepted.
+            ("None", vec!["primary".to_string(), "secondary".to_string()]),
+            // Declined after the parse: a hidden line cell under plotVisOnly.
+            ("Line", vec!["unresolved".to_string(); 2]),
+        ] {
+            let (axes, calls) = run(max, hidden);
+            let (control_axes, control_calls) = run("", hidden);
+            assert_eq!(axes, expected, "hidden: {hidden}");
+            assert_eq!(control_axes, vec!["unresolved".to_string(); 2]);
+            assert!(!calls.is_empty());
+            assert_eq!(calls, control_calls, "hidden: {hidden}");
+        }
     }
 }
