@@ -794,65 +794,6 @@ pub(super) fn parse_classic_impl(
             (true, false) => (second, first),
             _ => return None,
         };
-        // One lexical scan of the whole part, after the cheap axis checks: every
-        // `val` attribute must be unpadded, and the ones this rule (or the
-        // parse it relies on) reads as CT_Boolean or as a number must be in
-        // that type's plain lexical form. Lenient readers elsewhere treat a
-        // padded or malformed value as absent or false, which this rule
-        // would then misjudge; Office does not write such values.
-        const BOOLEAN_VALS: [&str; 12] = [
-            "delete",
-            "smooth",
-            "showLegendKey",
-            "showVal",
-            "showCatName",
-            "showSerName",
-            "showPercent",
-            "showBubbleSize",
-            "showLeaderLines",
-            "showDataLabelsRange",
-            "plotVisOnly",
-            "varyColors",
-        ];
-        const NUMBER_VALS: [&str; 7] = [
-            "axId",
-            "crossAx",
-            "min",
-            "max",
-            "crossesAt",
-            "logBase",
-            "idx",
-        ];
-        let malformed_val = root.descendants().any(|node| {
-            let Some(value) = node.attribute("val") else {
-                return false;
-            };
-            let name = node.tag_name().name();
-            value != value.trim()
-                || (BOOLEAN_VALS.contains(&name) && !matches!(value, "0" | "1" | "true" | "false"))
-                || (NUMBER_VALS.contains(&name)
-                    && !value.parse::<f64>().is_ok_and(|number| number.is_finite()))
-        });
-        if malformed_val {
-            return None;
-        }
-        // Axis IDs unique across every axis element in the part.
-        let mut axis_ids = Vec::new();
-        for axis in root.descendants().filter(|node| {
-            node.is_element()
-                && matches!(
-                    node.tag_name().name(),
-                    "catAx" | "valAx" | "dateAx" | "serAx"
-                )
-        }) {
-            axis_ids.push(ax_id_of(&axis)?);
-        }
-        let axis_count = axis_ids.len();
-        axis_ids.sort();
-        axis_ids.dedup();
-        if axis_ids.len() != axis_count {
-            return None;
-        }
         // The one category axis `axis` crosses, when its orientation is
         // absent or minMax (the painters' left-to-right category order).
         let crosses_forward_category_axis = |axis: &roxmltree::Node| {
@@ -1155,6 +1096,68 @@ pub(super) fn parse_classic_impl(
         }
         let secondary_scaling = child(secondary, "scaling");
         if secondary_scaling.is_some_and(|scaling| child(scaling, "logBase").is_some()) {
+            return None;
+        }
+        // Last, once every structural check above has passed (so any other
+        // chart, the supported l/r combos included, pays nothing): one
+        // lexical scan of the whole part. Every check above only declines,
+        // so running this last declines the same charts. Every
+        // `val` attribute must be unpadded, and the ones this rule (or the
+        // parse it relies on) reads as CT_Boolean or as a number must be in
+        // that type's plain lexical form. Lenient readers elsewhere treat a
+        // padded or malformed value as absent or false, which this rule
+        // would then misjudge; Office does not write such values.
+        const BOOLEAN_VALS: [&str; 12] = [
+            "delete",
+            "smooth",
+            "showLegendKey",
+            "showVal",
+            "showCatName",
+            "showSerName",
+            "showPercent",
+            "showBubbleSize",
+            "showLeaderLines",
+            "showDataLabelsRange",
+            "plotVisOnly",
+            "varyColors",
+        ];
+        const NUMBER_VALS: [&str; 7] = [
+            "axId",
+            "crossAx",
+            "min",
+            "max",
+            "crossesAt",
+            "logBase",
+            "idx",
+        ];
+        let malformed_val = root.descendants().any(|node| {
+            let Some(value) = node.attribute("val") else {
+                return false;
+            };
+            let name = node.tag_name().name();
+            value != value.trim()
+                || (BOOLEAN_VALS.contains(&name) && !matches!(value, "0" | "1" | "true" | "false"))
+                || (NUMBER_VALS.contains(&name)
+                    && !value.parse::<f64>().is_ok_and(|number| number.is_finite()))
+        });
+        if malformed_val {
+            return None;
+        }
+        // Axis IDs unique across every axis element in the part.
+        let mut axis_ids = Vec::new();
+        for axis in root.descendants().filter(|node| {
+            node.is_element()
+                && matches!(
+                    node.tag_name().name(),
+                    "catAx" | "valAx" | "dateAx" | "serAx"
+                )
+        }) {
+            axis_ids.push(ax_id_of(&axis)?);
+        }
+        let axis_count = axis_ids.len();
+        axis_ids.sort();
+        axis_ids.dedup();
+        if axis_ids.len() != axis_count {
             return None;
         }
         Some((primary, secondary))
