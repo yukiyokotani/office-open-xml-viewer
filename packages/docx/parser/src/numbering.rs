@@ -352,10 +352,10 @@ pub struct LevelDef {
     /// both parts are parsed (see `StyleMap::resolve_numbering_level_backlinks`).
     /// `None` ⇒ no style association on this level.
     pub p_style: Option<String>,
-    /// §17.9.6 level pPr `w:framePr` (§17.3.1.11) as a frame-only cascade
-    /// layer. It joins the paragraph's frame cascade at the level's layer
-    /// (parser.rs), like the level's indents and tabs.
-    pub frame_layer: Option<Box<crate::styles::ParaFmt>>,
+    /// §17.9.6 level pPr `w:framePr` (§17.3.1.11). It joins the paragraph's
+    /// frame cascade at the level's layer (`level_frame_cascade` in
+    /// parser.rs), like the level's indents and tabs.
+    pub frame_pr: Option<Box<crate::styles::FramePrFacts>>,
 }
 
 /// ECMA-376 §17.9.20 `<w:numPicBullet>` — an image used as a list marker. The
@@ -406,7 +406,7 @@ impl Default for LevelDef {
             rpr: RunFmt::default(),
             pic_bullet: None,
             p_style: None,
-            frame_layer: None,
+            frame_pr: None,
         }
     }
 }
@@ -537,10 +537,10 @@ fn parse_level_def(
         .and_then(|id| pic_bullets.get(&id).cloned());
     // §17.9.23 — the paragraph style this level is associated with.
     let p_style = child_w(lvl_node, "pStyle").and_then(|n| attr_w(n, "val"));
-    let level_para = child_w(lvl_node, "pPr")
+    let mut level_para = child_w(lvl_node, "pPr")
         .map(crate::styles::parse_para_fmt)
         .unwrap_or_default();
-    let frame_layer = level_para.frame_layer().map(Box::new);
+    let frame_pr = level_para.frame_pr.take();
     LevelDef {
         format,
         text,
@@ -562,7 +562,7 @@ fn parse_level_def(
         rpr,
         pic_bullet,
         p_style,
-        frame_layer,
+        frame_pr,
     }
 }
 

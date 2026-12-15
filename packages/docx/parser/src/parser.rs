@@ -8832,6 +8832,38 @@ fn paragraph_source_excludes_top_line_punct(node: roxmltree::Node) -> bool {
     false
 }
 
+/// The frame cascade of a paragraph whose numbering level carries a framePr:
+/// the level sits below the paragraph style for style-origin numbering and
+/// above it for directly selected numbering; direct pPr is applied last. Kept
+/// out of line so its `ParaFmt` temporaries stay off the paragraph parser's
+/// stack frame.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn level_frame_cascade(
+    style_map: &StyleMap,
+    style_id: Option<&str>,
+    paragraph_style: &ParaFmt,
+    table_style_id: Option<&str>,
+    cond: Option<&CondFmt>,
+    level_frame: &crate::styles::FramePrFacts,
+    direct_numbering: bool,
+    direct_para: &ParaFmt,
+) -> Option<Box<crate::styles::FramePrFacts>> {
+    let level = ParaFmt::frame_only(level_frame);
+    let mut cascade = if direct_numbering {
+        let (mut styled, _) = style_map.resolve_para_cond(style_id, table_style_id, cond);
+        apply_para(&mut styled, &level);
+        styled
+    } else {
+        let mut lower = style_map.resolve_para_below_style(table_style_id, cond);
+        apply_para(&mut lower, &level);
+        apply_para(&mut lower, paragraph_style);
+        lower
+    };
+    apply_direct_para(&mut cascade, direct_para);
+    cascade.frame_pr
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_paragraph_cond_at_depth_with_diagnostics(
     node: roxmltree::Node,
@@ -8957,22 +8989,17 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // Word 16.0 frames every paragraph of a level whose pPr has
     // `<w:framePr w:hAnchor="page" w:x="720"/>`, with or without its own
     // framePr (#2626 control C8). Only paragraphs of such a level re-resolve.
-    if let Some(level_frame) = level.and_then(|l| l.frame_layer.as_deref()) {
-        base_para.frame_pr = {
-            let mut cascade = if direct_numbering {
-                let (mut styled, _) =
-                    style_map.resolve_para_cond(explicit_style_id.as_deref(), table_style_id, cond);
-                apply_para(&mut styled, level_frame);
-                styled
-            } else {
-                let mut lower = style_map.resolve_para_below_style(table_style_id, cond);
-                apply_para(&mut lower, level_frame);
-                apply_para(&mut lower, &paragraph_style);
-                lower
-            };
-            apply_direct_para(&mut cascade, &direct_para);
-            cascade.frame_pr
-        };
+    if let Some(level_frame) = level.and_then(|l| l.frame_pr.as_deref()) {
+        base_para.frame_pr = level_frame_cascade(
+            style_map,
+            explicit_style_id.as_deref(),
+            &paragraph_style,
+            table_style_id,
+            cond,
+            level_frame,
+            direct_numbering,
+            &direct_para,
+        );
     }
     // Frame cancellation skips every numbered paragraph (a non-zero numId
     // from any layer, or a resolved marker): no Word control measured a
