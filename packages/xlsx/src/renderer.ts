@@ -2020,46 +2020,54 @@ function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddi
  *
  * With `counted`, the marks the width test counted are laid out in its
  * span after `reservedW` (indent, icon) and narrowed into it where Canvas
- * paints them wider; a count of none leaves the cell empty. Their count,
- * origin and spacing do not depend on the canvas, which only bounds the
- * marks that are drawn: `canvasW` is its width in the pixels of `x` (CSS
- * pixels, not the backing store's `ctx.canvas.width`).
+ * paints them wider; a count of none leaves the cell empty.
  *
  * Without it (a cell the width test does not cover: shrink-to-fit, rotated,
- * fill, justify or distributed), as many marks as the visible width of the
- * cell holds, as before the width test: in the cell's own `cx` and `cellW`
- * and against `ctx.canvas.width`.
+ * fill, justify or distributed), as many marks as the cell's own `cellW`
+ * holds inside its padding, from `cx` plus the padding, as before the width
+ * test.
+ *
+ * Either way the count, origin and spacing of the marks do not depend on the
+ * canvas, which only bounds the marks that are drawn: `canvasW` is its width
+ * in the pixels of `x` (CSS pixels, not the backing store's
+ * `ctx.canvas.width`, which is narrower below a device pixel ratio of 1;
+ * issue #2613).
  */
 function drawHashFill(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number, cellW: number, cellH: number,
-  alignV: string, font: CellFont, cs: number, cjkFallback?: CjkLang,
-  counted?: { count: number; x: number; width: number; reservedW: number; canvasW: number },
+  alignV: string, font: CellFont, cs: number, canvasW: number, cjkFallback?: CjkLang,
+  counted?: { count: number; x: number; width: number; reservedW: number },
 ): void {
   if (counted?.count === 0) return;
   const padding = 3;
-  let left = Math.max(0, cx) + padding;
-  const available = Math.min(cx + cellW, ctx.canvas.width) - padding - left;
-  if (!counted && available <= 0) return;
+  if (!counted && !(cellW - 2 * padding > 0)) return;
   // The marker is text in the cell font like any value (symbol-paint.ts).
   const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
   if (painted.font !== font) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
   const hashWidth = ctx.measureText(painted.text).width;
-  let marks = hashWidth > 0 ? Math.max(1, Math.floor(available / hashWidth)) : 1;
+  if (!(hashWidth > 0)) return;
+  let count: number;
+  let origin: number;
+  let step = hashWidth;
   if (counted) {
-    const { count, reservedW } = counted;
-    if (!(counted.width > reservedW) || !(hashWidth > 0)) return;
+    const { reservedW } = counted;
+    count = counted.count;
+    if (!(counted.width > reservedW)) return;
     // From the inset the span has room for to one pixel from its right edge.
     const inset = Math.min(padding, (counted.width - reservedW) / 4);
-    const origin = counted.x + reservedW + inset;
+    origin = counted.x + reservedW + inset;
     const room = counted.width - reservedW - inset - Math.min(1, inset);
-    const step = Math.min(hashWidth, room / count);
-    const first = Math.max(0, Math.floor(-origin / step));
-    marks = Math.min(count, Math.ceil((counted.canvasW - origin) / step)) - first;
-    if (!(marks > 0)) return;
+    step = Math.min(hashWidth, room / count);
     condenseToCell(ctx, count * hashWidth, room, origin);
-    left = origin + first * hashWidth;
+  } else {
+    count = Math.max(1, Math.floor((cellW - 2 * padding) / hashWidth));
+    origin = cx + padding;
   }
+  const first = Math.max(0, Math.floor(-origin / step));
+  const marks = Math.min(count, Math.ceil((canvasW - origin) / step)) - first;
+  if (!(marks > 0)) return;
+  const left = origin + first * hashWidth;
   ctx.textAlign = 'left';
   const { baseline, textY } = singleLineVerticalAnchor({
     alignH: 'left', alignV, cx, cy, cellW, cellH,
@@ -2676,8 +2684,8 @@ function renderQuadrant(
     ctx.clip();
 
     if (formatted.fill) {
-      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount === undefined ? undefined
-        : { count: fit.hashCount, x: aCx, width: cW, reservedW: leftPad - paddingX, canvasW: rc.canvasW });
+      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
+        ? undefined : { count: fit.hashCount, x: aCx, width: cW, reservedW: leftPad - paddingX });
       ctx.restore();
       continue;
     }
@@ -3286,8 +3294,8 @@ function renderQuadrant(
       ctx.clip();
 
       if (formatted.fill) {
-        drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, cjkFallback, fit.hashCount === undefined ? undefined
-          : { count: fit.hashCount, x: drawX, width: drawW, reservedW: leftPad - paddingX, canvasW: rc.canvasW });
+        drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
+          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, reservedW: leftPad - paddingX });
         ctx.restore();
         // A number too wide for its cell is still the cell's text.
         if (!unfitted.fill) reportTextRun();
