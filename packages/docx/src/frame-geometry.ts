@@ -13,6 +13,7 @@
 // single source of exclusion-rect construction).
 
 import type { FramePr } from './types.js';
+import { wordFrameAuthoredWidthPt } from './layout/anchor-compatibility.js';
 import type {
   AnchorGeometryContext,
   FloatRegistrationState,
@@ -210,19 +211,6 @@ export function clampAbsBoxIntoContainer(
 }
 
 /**
- * The authored width a paragraph frame is sized to, or `undefined` for an
- * automatic width. [MS-DOC] 2.6.2 sprmPDxaWidth: a frame width of 0 means
- * automatic width (the frame is as wide as its content), and Word lays the
- * text of a `w:w="0"` frame out on its longest line (#2618 Word exports).
- * The authored 0 stays on the FramePr so adjacent frames keep separate
- * §17.3.1.11 identities (`effectiveFrameIdentity`); only sizing reads it as
- * automatic. Table cell-owner hosts keep their own handling of `w`.
- */
-export function frameAuthoredWidthPt(fp: FramePr): number | undefined {
-  return fp.w != null && fp.w !== 0 ? fp.w : undefined;
-}
-
-/**
  * Resolve a frame's box in points. `paraTop` is the in-flow top of the frame
  * paragraph (post-spaceBefore). `contentW`/`contentH` are the frame content's
  * measured natural size (points); `anchorLineHPt` is one line height of the
@@ -250,8 +238,8 @@ export function computeFrameBox(
   const vBand = frameYContainer(fp.vAnchor, paraTop, contentH, state);
 
   // Frame width: explicit `w` (exact) else natural content width (§17.3.1.11 w;
-  // w 0 is automatic, see frameAuthoredWidthPt).
-  const frameW = frameAuthoredWidthPt(fp) ?? contentW;
+  // an authored 0 is automatic, WORD_FRAME_ZERO_WIDTH_AUTOMATIC).
+  const frameW = wordFrameAuthoredWidthPt(fp) ?? contentW;
 
   // Frame height. For a drop cap the height is `lines` × the anchor paragraph's
   // line height (§17.3.1.11 lines: "the height of the drop cap is the first N

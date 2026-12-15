@@ -27,7 +27,6 @@ import {
   type CondensedAdvanceUnits,
 } from '../line-breaker/advance.js';
 import { shadowInkBounds } from './vml-shadow.js';
-import { frameAuthoredWidthPt } from '../frame-geometry.js';
 import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js';
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
 import { revisionIsOmitted } from './revision-visibility.js';
@@ -177,6 +176,7 @@ import {
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
+  wordFrameAuthoredWidthPt,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -8751,7 +8751,7 @@ export function acquireRetainedFrameGroup(
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const fp = group.framePr;
-  const authoredWidthPt = frameAuthoredWidthPt(fp);
+  const authoredWidthPt = wordFrameAuthoredWidthPt(fp);
   const finalWidthPt = authoredWidthPt != null
     ? Math.max(0, authoredWidthPt)
     : Math.max(0, ...group.members.map((paragraph, index) =>

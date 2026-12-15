@@ -85,7 +85,7 @@ it('keeps a frame for each variant Word keeps, and sizes a zero width to its con
     '<w:framePr w:w="0"/>',
   ]) {
     // The authored zero stays on the frame for its identity; layout sizes
-    // it to its content (frameAuthoredWidthPt).
+    // it to its content (wordFrameAuthoredWidthPt).
     expect(subtitleFrame(variant)?.w, variant).toBe(0);
   }
   expect(subtitleFrame('<w:framePr w:yAlign="inline"/>')?.w).toBeCloseTo(467.8);
