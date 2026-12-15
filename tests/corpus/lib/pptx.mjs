@@ -141,7 +141,8 @@ const PML = 'application/vnd.openxmlformats-officedocument.presentationml';
 /** extra: { parts?: { path: xml|bytes }, rels?: [[id, type, target]] from the
  * slide (rId1 is the layout), overrides?: { part: contentType }, defaults?:
  * { ext: contentType }, master?: { shapes, txStyles }, layout?: { shapes,
- * type, name }, slideBg?: '<p:bg>…', clrMapOvr?: '<a:overrideClrMapping …/>',
+ * type, name, rels?: [[id, type, target]] from the layout (rId1 is the
+ * master) }, slideBg?: '<p:bg>…', clrMapOvr?: '<a:overrideClrMapping …/>',
  * slides?: shape lists of slides 2.. (a deck; they share the layout, carry no
  * extra relationships and use the slide's background and colour map) } */
 export function pptxPackage(shapes, extra = {}) {
@@ -176,7 +177,7 @@ export function pptxPackage(shapes, extra = {}) {
       ['rId2', 'theme', '../theme/theme1.xml'],
     ]),
     'ppt/slideLayouts/slideLayout1.xml': layoutXml(extra.layout),
-    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': relationships([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': relationships([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml'], ...(extra.layout?.rels ?? [])]),
     'ppt/slides/slide1.xml': slide,
     'ppt/slides/_rels/slide1.xml.rels': relationships([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ...(extra.rels ?? [])]),
     ...Object.fromEntries(further.flatMap((list, i) => [

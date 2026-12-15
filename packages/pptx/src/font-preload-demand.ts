@@ -152,7 +152,7 @@ export function collectSlideFontDemand(
     switch (el.type) {
       case 'shape': return body(el.textBody);
       case 'table': return el.rows.every((row) => row.cells.every((cell) => body(cell.textBody)));
-      case 'picture':
+      case 'picture': return !el.textShape || element(el.textShape);
       case 'media': return true;
       case 'chart': {
         const texts = chartPaintTexts(el.chart, locale);

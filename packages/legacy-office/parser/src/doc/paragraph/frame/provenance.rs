@@ -112,6 +112,16 @@ impl NativeFrameFacts {
         self.frame.table_paragraph_facts()
     }
 
+    /// See `Frame::lacks_anchor`.
+    pub(in crate::doc) fn lacks_anchor(&self) -> bool {
+        self.frame.lacks_anchor()
+    }
+
+    /// See `Frame::is_anchorless_offset_only`.
+    pub(in crate::doc) fn is_anchorless_offset_only(&self) -> bool {
+        self.frame.is_anchorless_offset_only()
+    }
+
     /// [MS-DOC] 2.4.3 row-identity key; `None` facts are the unframed default.
     pub(in crate::doc) fn table_row_key(
         facts: Option<&Self>,

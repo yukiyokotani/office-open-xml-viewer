@@ -125,8 +125,18 @@ pub(crate) fn render_slide_md(slide: &Slide, out: &mut MarkdownWriter) {
 }
 
 pub(crate) fn slide_title_md(slide: &Slide) -> Option<String> {
-    for el in &slide.elements {
-        if let SlideElement::Shape(s) = el {
+    elements_title_md(&slide.elements)
+}
+
+pub(crate) fn elements_title_md(elements: &[SlideElement]) -> Option<String> {
+    for el in elements {
+        // A picture-filled p:sp keeps its text on its text shape.
+        let shape = match el {
+            SlideElement::Shape(s) => Some(s),
+            SlideElement::Picture(p) => p.text_shape.as_deref(),
+            _ => None,
+        };
+        if let Some(s) = shape {
             let ph = s.placeholder_type.as_deref().unwrap_or("");
             if ph == "title" || ph == "ctrTitle" {
                 let txt = shape_text_plain(s);
@@ -162,28 +172,36 @@ pub(crate) fn shape_text_plain(s: &ShapeElement) -> Option<String> {
 
 pub(crate) fn render_element_md(el: &SlideElement, out: &mut MarkdownWriter) {
     match el {
-        SlideElement::Shape(s) => {
-            let ph = s.placeholder_type.as_deref().unwrap_or("");
-            // The slide-level # heading already used the title placeholder's
-            // text — skip it here to avoid duplicating it inside the body.
-            if ph == "title" || ph == "ctrTitle" {
-                return;
-            }
-            // Drop auto-generated metadata placeholders (slide number, date,
-            // footer, header). Their text is always a single token like "3" or
-            // "2026-05-11" that's pure noise for an agent reading the content.
-            if matches!(ph, "sldNum" | "dt" | "ftr" | "hdr") {
-                return;
-            }
-            render_shape_md(s, out);
-        }
+        SlideElement::Shape(s) => render_slide_shape_md(s, out),
         SlideElement::Table(t) => render_table_md(t, out),
         SlideElement::Chart(c) => render_chart_md(c, out),
-        // Pictures / media / connectors carry no readable text; intentionally
-        // dropped in the markdown projection. Use `pptx_get_pictures` or the
-        // raw JSON path when you need to inspect them.
-        SlideElement::Picture(_) | SlideElement::Media(_) => {}
+        // A picture-filled p:sp keeps its text on its text shape.
+        SlideElement::Picture(p) => {
+            if let Some(text) = &p.text_shape {
+                render_slide_shape_md(text, out);
+            }
+        }
+        // Pictures / media / connectors carry no other readable text;
+        // intentionally dropped in the markdown projection. Use
+        // `pptx_get_pictures` or the raw JSON path when you need to inspect them.
+        SlideElement::Media(_) => {}
     }
+}
+
+fn render_slide_shape_md(s: &ShapeElement, out: &mut MarkdownWriter) {
+    let ph = s.placeholder_type.as_deref().unwrap_or("");
+    // The slide-level # heading already used the title placeholder's
+    // text — skip it here to avoid duplicating it inside the body.
+    if ph == "title" || ph == "ctrTitle" {
+        return;
+    }
+    // Drop auto-generated metadata placeholders (slide number, date,
+    // footer, header). Their text is always a single token like "3" or
+    // "2026-05-11" that's pure noise for an agent reading the content.
+    if matches!(ph, "sldNum" | "dt" | "ftr" | "hdr") {
+        return;
+    }
+    render_shape_md(s, out);
 }
 
 pub(crate) fn render_shape_md(s: &ShapeElement, out: &mut MarkdownWriter) {

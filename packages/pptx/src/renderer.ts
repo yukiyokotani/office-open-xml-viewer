@@ -10097,6 +10097,15 @@ async function renderSlideLeased(
         withPatternCoordinateSpace(ctx, slidePatternFrame, () => step.paint(ctx));
         if (step.failure) throw step.failure.error;
       }
+      // A picture-filled p:sp: the picture painted the image, its outline and
+      // effects; the text goes on top in the p:sp's own text frame. The parser
+      // admits only text with no equation, picture bullet or 3-D camera
+      // (picture_filled_shape_text), so this is plain 2-D shape text.
+      const textShape = el.type === 'picture' ? el.textShape : undefined;
+      if (textShape) {
+        withPatternCoordinateSpace(ctx, slidePatternFrame, () =>
+          renderShape(ctx, textShape, scale, hardDefaultTextColor, slideNumber, rc, elementTextRun, opts.fetchImage));
+      }
     } else if (el.type === 'table') {
       withPatternCoordinateSpace(ctx, slidePatternFrame, () => {
         const extent = renderTable(ctx, el, scale, slideNumber, rc, elementTextRun);
