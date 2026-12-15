@@ -33,31 +33,6 @@ export type AuthoredBreak =
 
 export type PhysicalPageParity = 'odd' | 'even';
 
-export class UnsupportedPageFlowTransitionError extends Error {
-  readonly code = 'NEXT_COLUMN_DESTINATION_UNAVAILABLE' as const;
-
-  constructor(
-    readonly outgoingColumnIndex: number,
-    readonly outgoingColumnCount: number,
-    readonly incomingColumnCount: number,
-    readonly reason:
-      | 'page-extent'
-      | 'writing-mode'
-      | 'block-band'
-      | 'grid'
-      | 'physical-overlap'
-      | 'physical-column',
-  ) {
-    super(
-      'nextColumn requires a following column on the current page, '
-      + `but column ${outgoingColumnIndex + 1} is unavailable `
-      + `(outgoing columns: ${outgoingColumnCount}, incoming columns: ${incomingColumnCount}, `
-      + `reason: ${reason})`,
-    );
-    this.name = 'UnsupportedPageFlowTransitionError';
-  }
-}
-
 export interface SectionBoundaryOptions {
   readonly hasFootnoteReferenceOnCurrentPage?: boolean;
   readonly incomingPageContentStartBlockPt?: number;
@@ -305,25 +280,19 @@ function rectsOverlap(
 
 /** Resolve §17.18.77 against retained physical bands. Column indexes are not
  * transferable between section occurrences because §17.6.4 permits each
- * occurrence to author a different grid. */
+ * occurrence to author a different grid. Null when the incoming section has
+ * no column on this page that continues the outgoing successor band: another
+ * page extent, writing mode, body band or document grid, a column of another
+ * position or width (a changed column count, #2620), or one that overlaps a
+ * column the outgoing section owns. */
 function resolveNextColumnDestination(
   state: PageFlowState,
   section: PageFlowSectionContext,
   options: SectionBoundaryOptions,
-): NextColumnDestination {
-  const reject = (
-    reason: UnsupportedPageFlowTransitionError['reason'],
-  ): never => {
-    throw new UnsupportedPageFlowTransitionError(
-      state.columnIndex,
-      state.section.columns.length,
-      section.columns.length,
-      reason,
-    );
-  };
+): NextColumnDestination | null {
   const outgoingWritingMode = sectionWritingMode(state.section);
   const incomingWritingMode = sectionWritingMode(section);
-  if (outgoingWritingMode !== incomingWritingMode) reject('writing-mode');
+  if (outgoingWritingMode !== incomingWritingMode) return null;
   const outgoingPage = uprightPhysicalExtent({
     widthPt: state.section.geometry.pageWidth,
     heightPt: state.section.geometry.pageHeight,
@@ -335,7 +304,7 @@ function resolveNextColumnDestination(
   if (
     outgoingPage.widthPt !== incomingPage.widthPt
     || outgoingPage.heightPt !== incomingPage.heightPt
-  ) reject('page-extent');
+  ) return null;
   const incomingContentStart = options.incomingPageContentStartBlockPt
     ?? sectionContentStartBlockPt(section);
   const incomingContentEnd = options.incomingPageContentEndBlockPt
@@ -343,8 +312,8 @@ function resolveNextColumnDestination(
   if (
     incomingContentStart !== state.pageContentStartBlockPt
     || incomingContentEnd !== state.pageContentEndBlockPt
-  ) reject('block-band');
-  if (!sameGrid(state.section.grid, section.grid)) reject('grid');
+  ) return null;
+  if (!sameGrid(state.section.grid, section.grid)) return null;
 
   const outgoingPopulation = columnPopulationOrder(state.section, state.columnSubset);
   const currentOrdinal = outgoingPopulation.indexOf(state.columnIndex);
@@ -371,13 +340,13 @@ function resolveNextColumnDestination(
       heightPt: state.regionEndBlockPt - state.regionStartBlockPt,
     }))
   ));
-  if (targetColumnIndex < 0) reject('physical-column');
+  if (targetColumnIndex < 0) return null;
   const incomingPopulation = columnPopulationOrder(
     section,
     section.columns.map((_, index) => index),
   );
   const targetColumnOrdinal = incomingPopulation.indexOf(targetColumnIndex);
-  if (targetColumnOrdinal < 0) reject('physical-column');
+  if (targetColumnOrdinal < 0) return null;
   const columnSubset = Object.freeze(
     incomingPopulation.slice(targetColumnOrdinal).sort((left, right) => left - right),
   );
@@ -401,9 +370,7 @@ function resolveNextColumnDestination(
   if (columnSubset.some((columnIndex) => {
     const incomingBand = physicalBand(section, columnIndex);
     return outgoingOwnedBands.some((outgoingBand) => rectsOverlap(outgoingBand, incomingBand));
-  })) {
-    reject('physical-overlap');
-  }
+  })) return null;
   return Object.freeze({
     targetColumnIndex,
     targetColumnOrdinal,
@@ -525,19 +492,24 @@ export function beginSection(
   }
 
   if (startType === 'nextColumn') {
-    if (followingColumnIndex(state) === undefined) {
-      // §17.18.77 defines nextColumn as the following column on the page. Once
-      // the active region has no such column (including a one-column section),
-      // the next flow destination is the incoming section's first column on the
-      // following page. This is the retained solver's total transition policy
-      // for a valid break whose same-page destination does not exist.
+    // §17.18.77 defines nextColumn as the following column on the page. Once
+    // the active region has no such column (including a one-column section),
+    // or the incoming section has none that continues it on this page (a
+    // changed column count or page geometry, #2620), the next flow
+    // destination is the incoming section's first column on the following
+    // page. This is the retained solver's total transition policy for a valid
+    // break whose same-page destination does not exist (library policy; the
+    // docx-126 specimen awaits its Office references).
+    const destination = followingColumnIndex(state) === undefined
+      ? null
+      : resolveNextColumnDestination(state, section, options);
+    if (destination === null) {
       const nextPage = advanceToPage(state, section, 'section-break');
       return transition(nextPage.state, [
         ...nextPage.events,
         { type: 'begin-section', section },
       ]);
     }
-    const destination = resolveNextColumnDestination(state, section, options);
     return transition(Object.freeze({
       ...state,
       columnIndex: destination.targetColumnIndex,
