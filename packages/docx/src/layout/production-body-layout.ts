@@ -1864,6 +1864,30 @@ function paragraphSourceBoundaries(measured: ReturnType<typeof acquireParagraphR
   }));
 }
 
+// Each member of a retained frame group is looked up directly rather than by
+// scanning the group's members (O(n^2) for a group of n members).
+const retainedFrameMembers = new WeakMap<
+  ReturnType<typeof acquireRetainedFrameGroup>,
+  ReadonlyMap<unknown, ReturnType<typeof acquireRetainedFrameGroup>['members'][number]>
+>();
+
+function retainedFrameMember(
+  acquired: ReturnType<typeof acquireRetainedFrameGroup>,
+  paragraph: unknown,
+): ReturnType<typeof acquireRetainedFrameGroup>['members'][number] | undefined {
+  let members = retainedFrameMembers.get(acquired);
+  if (!members) {
+    const byParagraph = new Map<unknown, ReturnType<typeof acquireRetainedFrameGroup>['members'][number]>();
+    // The first entry wins, as `Array.prototype.find` did.
+    for (const member of acquired.members) {
+      if (!byParagraph.has(member.paragraph)) byParagraph.set(member.paragraph, member);
+    }
+    members = byParagraph;
+    retainedFrameMembers.set(acquired, members);
+  }
+  return members.get(paragraph);
+}
+
 function measureBodyParagraphEntry(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureParagraph']>>[0],
@@ -1906,7 +1930,7 @@ function measureBodyParagraphEntry(
       },
     );
     if (!acquiredGroup) throw new Error('Body frame acquisition omitted its retained group');
-    const member = acquiredGroup.members.find((candidate) => candidate.paragraph === paragraph);
+    const member = retainedFrameMember(acquiredGroup, paragraph);
     if (!member) throw new Error('Body frame acquisition omitted its retained member');
     const dropCapAnchorLeadingPt =
       paragraph === frameGroup.members.at(-1) && frameGroup.framePr.dropCap !== 'none'
@@ -4924,6 +4948,43 @@ function frameRunStartIndex(
   return start;
 }
 
+// The first unframed paragraph after a run of framed ones. Every member of a
+// frame group finds the same one, so it is found once per group (keyed by its
+// last member); scanning for it per member made a group of n members cost
+// O(n^2).
+const frameAnchorParagraphs = new WeakMap<
+  readonly LayoutStoryBlock[],
+  WeakMap<LayoutParagraphBlock, LayoutParagraphBlock | null>
+>();
+
+function frameAnchorParagraph(
+  elements: readonly LayoutStoryBlock[],
+  frameEl: LayoutParagraphBlock,
+): LayoutParagraphBlock | null {
+  let byLast = frameAnchorParagraphs.get(elements);
+  if (!byLast) {
+    byLast = new WeakMap();
+    frameAnchorParagraphs.set(elements, byLast);
+  }
+  // Members are adjacent framed paragraphs, so the scan from the last one
+  // reaches the same paragraph as the scan from any member.
+  const last = bodyFrameGroupFor(frameEl)?.members.at(-1) ?? frameEl;
+  const known = byLast.get(last);
+  if (known !== undefined) return known;
+  const lastIndex = elements.indexOf(last);
+  const start = lastIndex >= 0 ? lastIndex : elements.indexOf(frameEl);
+  let anchor: LayoutParagraphBlock | null = null;
+  for (let j = start + 1; j < elements.length; j++) {
+    const e = elements[j];
+    if (e.type !== 'paragraph') continue;
+    if (e.framePr) continue; // adjacent frame paragraphs are part of the frame
+    anchor = e;
+    break;
+  }
+  if (lastIndex >= 0) byLast.set(last, anchor);
+  return anchor;
+}
+
 // Historical name retained while this renderer helper remains on the C3
 // migration inventory; the returned value is now canonical points.
 function frameAnchorLineHeightPx(
@@ -4931,12 +4992,8 @@ function frameAnchorLineHeightPx(
   frameEl: LayoutParagraphBlock,
   state: BodyMeasurementContext,
 ): number {
-  const start = elements.indexOf(frameEl);
-  for (let j = start + 1; j < elements.length; j++) {
-    const e = elements[j];
-    if (e.type !== 'paragraph') continue;
-    const p = e;
-    if (p.framePr) continue; // adjacent frame paragraphs are part of the frame
+  const p = frameAnchorParagraph(elements, frameEl);
+  if (p) {
     return paragraphMarkLineHeight(
       p,
       1,
@@ -4983,6 +5040,54 @@ function storyFrameBorderEdges(
   );
 }
 
+type FrameMemberInputs = Readonly<{
+  contexts: readonly ReturnType<typeof resolveBodyParagraphLayoutContext>[];
+  borderEdges: readonly (ParagraphBorderEdges | undefined)[];
+  borderExtentsPt: readonly number[];
+}>;
+
+// The member-derived acquisition inputs of a frame group, kept while every
+// state fact they read is unchanged. Each member of a group resolves the
+// same group; rebuilding these per member made a group of n members cost
+// O(n^2). Equal facts give equal arrays, so the acquisition is unchanged.
+const frameMemberInputsCache = new WeakMap<BodyAcquisitionState, WeakMap<object, Readonly<{
+  facts: readonly unknown[];
+  inputs: FrameMemberInputs;
+}>>>();
+
+function frameMemberInputs(
+  group: BodyFrameGroup<LayoutParagraphBlock>,
+  state: BodyAcquisitionState,
+  borderEdgesFor: (paragraph: LayoutParagraphBlock) => ParagraphBorderEdges | undefined,
+): FrameMemberInputs {
+  // Everything `resolveBodyParagraphLayoutContext` and the border callbacks read.
+  const facts = [
+    state.layoutSettings,
+    state.sectionLayout,
+    state.storyContext,
+    state.acquisitionInputs,
+    state.layoutServices,
+    state.defaultTabPt,
+    borderEdgesFor,
+  ];
+  let byGroup = frameMemberInputsCache.get(state);
+  if (!byGroup) {
+    byGroup = new WeakMap();
+    frameMemberInputsCache.set(state, byGroup);
+  }
+  const cached = byGroup.get(group);
+  if (cached && cached.facts.every((fact, index) => fact === facts[index])) return cached.inputs;
+  const borderEdges = group.members.map(borderEdgesFor);
+  const inputs = Object.freeze({
+    contexts: group.members.map((paragraph) => resolveBodyParagraphLayoutContext(state, paragraph)),
+    borderEdges,
+    borderExtentsPt: group.members.map((paragraph, index) =>
+      borderEdges[index]?.bottom === 'none' ? 0 : frameBottomBorderExtentPt(paragraph.borders)),
+  });
+  byGroup.set(group, Object.freeze({ facts, inputs }));
+  return inputs;
+}
+
 /** Resolve a prepared body frame group and attach its retained member layouts. */
 /** How a frame box reports its retained group, and the story context when
  * the frame lives in a header/footer story rather than the body. */
@@ -5012,7 +5117,7 @@ function resolveFrameBox(
   const { onAcquired, story, borderEdgesFor = bodyParagraphBorderEdgesFor } = acquisition;
   const measurer = { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses };
   const environment = paragraphMeasurementEnvironment(state);
-  const borderEdges = group.members.map(borderEdgesFor);
+  const { contexts, borderEdges, borderExtentsPt } = frameMemberInputs(group, state, borderEdgesFor);
   const horizontalBand = frameXContainer(group.framePr.hAnchor, state);
   const pointPlacement = {
     contentXPt: state.contentX,
@@ -5022,12 +5127,10 @@ function resolveFrameBox(
     anchorLineHeightPt: anchorLineHPt,
   };
   const acquired = acquireRetainedFrameGroup(group, {
-    contexts: group.members.map((paragraph) =>
-      resolveBodyParagraphLayoutContext(state, paragraph)),
+    contexts,
     inputs: group.members,
     borderEdges,
-    borderExtentsPt: group.members.map((paragraph, index) =>
-      borderEdges[index]?.bottom === 'none' ? 0 : frameBottomBorderExtentPt(paragraph.borders)),
+    borderExtentsPt,
     measurer,
     environment,
     containerShading: state.containerShading,

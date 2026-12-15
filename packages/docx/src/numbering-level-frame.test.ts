@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { beforeAll, expect, it } from 'vitest';
 import { storeZip } from './conformance/generate.js';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
+import { measureContext } from './test-support/tab-fitting.test-support.js';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 
 // §17.9.6: a numbering level's pPr framePr joins the paragraph's frame
@@ -20,9 +23,13 @@ beforeAll(async () => {
   await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
 });
 
-function loadBody(body: string, styles: string, levelFrame: string) {
+function loadBody(...args: Parameters<typeof loadDocument>) {
+  return loadDocument(...args).body;
+}
+
+function loadDocument(body: string, styles: string, levelFrame: string, moreLevels = '') {
   const numbering = `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>`
-    + `<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr>${levelFrame}</w:pPr></w:lvl></w:abstractNum>`
+    + `<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr>${levelFrame}</w:pPr></w:lvl>${moreLevels}</w:abstractNum>`
     + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
   const parts = [
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>'],
@@ -35,7 +42,7 @@ function loadBody(body: string, styles: string, levelFrame: string) {
   const encoder = new TextEncoder();
   const archive = new DocxArchive(storeZip(new Map(parts.map(([name, value]) => [name, encoder.encode(value)]))));
   try {
-    return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document.body;
+    return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
   } finally {
     archive.free();
   }
@@ -73,3 +80,40 @@ it('orders the level between the paragraph style and direct formatting by numPr 
   expect(directOrigin).toMatchObject({ framePr: { hAnchor: 'page', x: 36, xAlign: 'right' } });
   expect(directLast).toMatchObject({ framePr: { hAnchor: 'page', x: 144 } });
 });
+
+it('takes the framePr of the level a style is associated with (§17.9.23)', () => {
+  // The style names only the numId; its level is the one whose w:pStyle
+  // names the style, here level 1, so that level's framePr applies.
+  const styles = '<w:style w:type="paragraph" w:styleId="Sub"><w:name w:val="Sub"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>';
+  const [sub] = loadBody(
+    '<w:p><w:pPr><w:pStyle w:val="Sub"/></w:pPr><w:r><w:t>Associated level</w:t></w:r></w:p>',
+    styles,
+    '',
+    '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:pStyle w:val="Sub"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/>'
+      + '<w:pPr><w:framePr w:hAnchor="page" w:x="1440"/></w:pPr></w:lvl>',
+  );
+  expect(sub).toMatchObject({ framePr: { hAnchor: 'page', x: 72 } });
+});
+
+// Every item of a list whose level carries a framePr joins one frame group.
+// Each member must reuse the group's acquisition: re-resolving the whole
+// group per member made a list of n items cost O(n^2).
+it('lays out a long list framed by its level in linear time', () => {
+  const time = (count: number) => {
+    const document = loadDocument(
+      Array.from({ length: count }, (_, index) =>
+        `<w:p><w:pPr>${NUM_PR}</w:pPr><w:r><w:t>Item ${index + 1}</w:t></w:r></w:p>`).join(''),
+      '',
+      '<w:framePr w:hAnchor="page" w:x="720"/>',
+    );
+    const services = createLayoutServices(document, { measureContext: measureContext() });
+    const start = performance.now();
+    layoutDocument(document, services, { currentDateMs: 0 });
+    return performance.now() - start;
+  };
+  time(100);
+  const small = Math.max(time(100), 1);
+  const large = time(400);
+  // Quadrupling the items costs about 4x when linear and 16x when quadratic.
+  expect(large / small).toBeLessThan(10);
+}, 60_000);
