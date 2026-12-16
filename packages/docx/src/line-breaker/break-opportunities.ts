@@ -59,7 +59,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
+import { onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
@@ -158,12 +158,16 @@ function placedAdvanceExceeds(
   context: BreakOpportunityIteratorContext,
   segment: LayoutTextSeg,
   placedText: string,
+  admittedCompressionPx = 0,
 ): boolean {
   const { breakerState, strAdvance, availW, fitsMeasuredWidth } = context;
   // A line-end U+3000 run hangs as whitespace (word-ideographic-space hang).
   const visible = (lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, ''))
     .replace(/\u3000+$/u, '');
-  return !fitsMeasuredWidth(visibleLineWidth(context, visible) + strAdvance(segment, visible), availW());
+  // A head admitted by WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND is placed
+  // at its compressed advance.
+  return !fitsMeasuredWidth(
+    visibleLineWidth(context, visible) + strAdvance(segment, visible) - admittedCompressionPx, availW());
 }
 
 /** The current line's advance as the head unit's visible-prefix fit sees it:
@@ -1461,13 +1465,13 @@ function onDemandUnitOverflow(
   const overflow = breakerState.currentWidth + unitWidth - availW();
   if (!(overflow > 0)) return 0;
   // The candidate cell is the unit's last grapheme, or the whole Latin word
-  // that ends it (punctuation-on-demand.ts, latinWordContinuations).
-  const lastStart = trailingLatinWordStart(last.text) ?? graphemeClusterOffsets(last.text).at(-1) ?? 0;
+  // that ends it, across formatting seams within the unit and back into the
+  // line (punctuation-on-demand.ts).
   const facts = onDemandLineFacts(items, scale, context.characterGrid);
   return wordJustifiedPunctuationCompressionAdmits({
     overflow,
     ...facts,
-    cell: strAdvance(last, last.text) - strAdvance(last, last.text.slice(0, lastStart)),
+    cell: onDemandCandidateCellPx(items, strAdvance),
   }) ? overflow : undefined;
 }
 
@@ -2200,12 +2204,22 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   let punctuationExtendedTo: number | undefined;
   let punctuationHeadAdmitted: ((head: string) => boolean) | undefined;
   let punctuationOverflowOf: ((head: string) => number) | undefined;
-  if (!mixedSpaceExtended && !justifiedExtended && context.widthPolicy === 'bounded'
-    && breakerState.punctuationMarksSeen) {
+  // The rule admits nothing without a mark: a line holding none, continued by
+  // a segment holding none, skips the per-prefix setup.
+  const lineFacts = !mixedSpaceExtended && !justifiedExtended && context.widthPolicy === 'bounded'
+    && breakerState.punctuationMarksSeen
+    ? onDemandLineFacts(breakerState.currentLine, scale, characterGrid) : undefined;
+  if (lineFacts !== undefined
+    && (lineFacts.marks > 0 || (s.punctuationCompressionCapacities?.length ?? 0) > 0)) {
     const characters = [...s.text];
-    const lineFacts = onDemandLineFacts(breakerState.currentLine, scale, characterGrid);
     const lastItem = breakerState.currentLine.at(-1);
-    const prefixFacts = onDemandPrefixFacts(s, scale, lastItem !== undefined && 'text' in lastItem && lastItem.text.length > 0, characterGrid);
+    const lastText = lastItem !== undefined && 'text' in lastItem ? lastItem.text : '';
+    const afterLatinWord = trailingLatinWordStart(lastText) !== undefined;
+    const prefixFacts = onDemandPrefixFacts(s, scale, lastText.length > 0, characterGrid, afterLatinWord);
+    // A head that only continues the line's last Latin word extends that word
+    // as the candidate cell, across the formatting seam.
+    const lineWordPx = afterLatinWord
+      ? onDemandCandidateCellPx(breakerState.currentLine as Parameters<typeof onDemandLineFacts>[0], strAdvance) : 0;
     const overflowOf = (head: string): number => breakerState.currentWidth + strAdvance(s, head) - availW();
     const admittedHead = (head: string): boolean => {
       if (head.length === 0) return true;
@@ -2218,7 +2232,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         capacity: lineFacts.capacity + facts.capacity,
         marks: lineFacts.marks + facts.marks,
         cells: lineFacts.cells + facts.cells,
-        cell: strAdvance(s, head) - strAdvance(s, head.slice(0, lastStart)),
+        cell: strAdvance(s, head) - strAdvance(s, head.slice(0, lastStart))
+          + (lastStart === 0 && trailingLatinWordStart(head) === 0 ? lineWordPx : 0),
       });
     };
     const admitted = (count: number): boolean => admittedHead(characters.slice(0, count).join(''));
@@ -2325,7 +2340,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     // fits; that retained prefix is forced unless a legal one exists.
     const legalSplit = kinsokuSplit(rawSplit, 0);
     const legalUtf16 = allChars.slice(0, legalSplit).join('').length;
-    if (legalTextSplitAtOrBefore(s, legalUtf16, 1) === 0 || placedAdvanceExceeds(context, s, prefix)) {
+    if (legalTextSplitAtOrBefore(s, legalUtf16, 1) === 0 || placedAdvanceExceeds(context, s, prefix, punctuationOverflow)) {
       context.forcedPlacement(context.minimalLegalTextWidth(s));
     }
   }

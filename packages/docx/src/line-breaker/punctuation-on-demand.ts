@@ -55,6 +55,31 @@ export function trailingLatinWordStart(text: string): number | undefined {
   return start < text.length ? start : undefined;
 }
 
+/** The candidate cell p (px) of a unit of `pieces`: the Latin word that ends
+ * it, across formatting seams (a word split into runs is still one word), or
+ * else its last grapheme. `advance` measures a prefix of a piece. */
+export function onDemandCandidateCellPx(
+  pieces: readonly LineItem[],
+  advance: (seg: LayoutTextSeg, text: string) => number,
+): number {
+  let cell = 0;
+  for (let index = pieces.length - 1; index >= 0; index -= 1) {
+    const piece = pieces[index]!;
+    if (!('text' in piece) || piece.text.length === 0) break;
+    const start = trailingLatinWordStart(piece.text);
+    if (start === undefined) {
+      if (index === pieces.length - 1) {
+        const lastStart = graphemeClusterOffsets(piece.text).at(-1) ?? 0;
+        cell = advance(piece, piece.text) - advance(piece, piece.text.slice(0, lastStart));
+      }
+      break;
+    }
+    cell += advance(piece, piece.text) - (start > 0 ? advance(piece, piece.text.slice(0, start)) : 0);
+    if (start > 0) break;
+  }
+  return cell;
+}
+
 function isLatinWordUnit(code: number): boolean {
   return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
 }
@@ -76,13 +101,18 @@ function leadingHasPredecessor(entry: Capacity, hasEarlierText: boolean): boolea
 export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid: DocGridCtx | undefined): OnDemandFacts {
   let capacity = 0, marks = 0, cells = 0;
   let earlierText = false;
+  let endsLatinWord = false;
   for (const item of line) {
     if (!('text' in item)) {
       cells += 1;
       earlierText = false;
+      endsLatinWord = false;
       continue;
     }
     if (item.text.length === 0) continue;
+    // A word split by a formatting seam continues across it.
+    if (endsLatinWord && isLatinWordUnit(item.text.charCodeAt(0))) cells -= 1;
+    endsLatinWord = isLatinWordUnit(item.text.charCodeAt(item.text.length - 1));
     for (const entry of item.punctuationCompressionCapacities ?? []) {
       if (entry.leading && !leadingHasPredecessor(entry, earlierText)) continue;
       capacity += capacityPx(item, entry, scale, grid);
@@ -101,8 +131,13 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
 
 /** Facts of each prefix of `seg` placed after a line whose last item is text
  * (`afterText`); linear setup, constant-time lookups by UTF-16 prefix length. */
-export function onDemandPrefixFacts(seg: LayoutTextSeg, scale: number, afterText: boolean, grid: DocGridCtx | undefined):
-  (prefixLength: number) => OnDemandFacts {
+export function onDemandPrefixFacts(
+  seg: LayoutTextSeg,
+  scale: number,
+  afterText: boolean,
+  grid: DocGridCtx | undefined,
+  afterLatinWord = false,
+): (prefixLength: number) => OnDemandFacts {
   const entries = (seg.punctuationCompressionCapacities ?? [])
     .filter((entry) => !entry.leading || leadingHasPredecessor(entry, afterText));
   const boundaries = [...graphemeClusterOffsets(seg.text), seg.text.length];
@@ -120,7 +155,8 @@ export function onDemandPrefixFacts(seg: LayoutTextSeg, scale: number, afterText
       capacity += capacityPx(seg, entry, scale, grid);
       marks += 1;
     }
-    let cells = gap > 0 ? 1 : 0;
+    let cells = (gap > 0 ? 1 : 0)
+      - (afterLatinWord && prefixLength > 0 && isLatinWordUnit(seg.text.charCodeAt(0)) ? 1 : 0);
     for (const boundary of boundaries) {
       if (boundary > prefixLength) break;
       cells += 1;

@@ -42,7 +42,7 @@ import {
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
-  wordJustifiedPunctuationOnDemand,
+  wordJustifiedPunctuationOnDemandApplies,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
@@ -420,12 +420,11 @@ export function measureParagraph(
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
-    // Vertical lines and snapToChars grids are not measured; they keep the
-    // unconditional compression.
-    punctuationCompressionOnDemand:
-      wordJustifiedPunctuationOnDemand(compatOf(environment), paragraph.alignment)
-      && environment.verticalCJK !== true
-      && !(context.characterGrid.active && context.characterGrid.kind === 'snapToChars'),
+    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+      { ...environment, compat: compatOf(environment) },
+      paragraph.alignment,
+      context.characterGrid.active && context.characterGrid.kind === 'snapToChars',
+    ),
     ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
