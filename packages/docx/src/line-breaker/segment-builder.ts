@@ -1,3 +1,4 @@
+import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -1156,6 +1157,9 @@ export function finalizeBuiltSegments(
 
   retainHorizontalPunctuationInkClearance(segs);
   retainClosingPairAdvances(runs, environment, segs);
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells;
+  // the settled compressions become the capacities the line breaker draws on.
+  if (environment.punctuationCompressionOnDemand === true) deferPunctuationCompressions(segs);
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as
@@ -1771,7 +1775,7 @@ function pushSegmentPiece(
     compressCharacterWhitespace && documentCharacterCompressionApplies
       ? (() => {
           const boundaries = [0, ...graphemeClusterOffsets(text), text.length];
-          const compressions: Array<{ end: number; adjustmentPt: number; leading?: true }> = [];
+          const compressions: Array<{ end: number; adjustmentPt: number }> = [];
           for (let index = 0; index < boundaries.length - 1; index += 1) {
             const start = boundaries[index]!;
             const end = boundaries[index + 1]!;
@@ -1863,7 +1867,6 @@ function pushSegmentPiece(
               compressions.push({
                 end,
                 adjustmentPt: -removablePt,
-                ...(COMPRESSIBLE_LEADING_FULL_WIDTH_PUNCTUATION.has(compressedGrapheme) ? { leading: true as const } : {}),
               });
             }
           }
@@ -1872,12 +1875,7 @@ function pushSegmentPiece(
             : Object.freeze(compressions.map((compression) => Object.freeze(compression)));
         })()
       : undefined;
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells
-  // and the amounts become capacities the line breaker draws on.
-  const onDemandCapacities = environment.punctuationCompressionOnDemand === true
-    ? punctuationCompressionAmounts : undefined;
-  const punctuationCompressions = environment.punctuationCompressionOnDemand === true
-    ? undefined : punctuationCompressionAmounts;
+  const punctuationCompressions = punctuationCompressionAmounts;
   emitResolvedTextSegment(emissionState, {
     text,
     cs,
@@ -1892,7 +1890,6 @@ function pushSegmentPiece(
     textShapeRequest,
     shaped,
     punctuationCompressions,
-    punctuationCompressionCapacities: onDemandCapacities,
   }); // glue applies only to a piece's FIRST segment
 }
 
@@ -2049,7 +2046,6 @@ interface ResolvedSegmentFrame {
   readonly textShapeRequest: TextShapeRequest;
   readonly shaped: Readonly<{ spans: readonly TextShapeSpan[] }> | undefined;
   readonly punctuationCompressions: LayoutTextSeg['punctuationCompressions'];
-  readonly punctuationCompressionCapacities?: LayoutTextSeg['punctuationCompressionCapacities'];
 }
 
 function emitResolvedTextSegment(
@@ -2100,7 +2096,6 @@ function emitResolvedTextSegment(
     textShapeRequest: initialTextShapeRequest,
     shaped: initialShape,
     punctuationCompressions,
-    punctuationCompressionCapacities,
   } = frame;
   let textShapeRequest = initialTextShapeRequest;
   let shaped = initialShape;
@@ -2444,7 +2439,6 @@ function emitResolvedTextSegment(
       ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
       : effectiveCharacterSpacing,
     punctuationCompressions,
-    ...(punctuationCompressionCapacities ? { punctuationCompressionCapacities } : {}),
     eastAsiaLanguage: r.langEastAsia,
     // WORD_TOP_LINE_PUNCTUATION_COMPRESSION (topLinePunctRun above).
     ...(topLinePunctRun ? { topLinePunct: true as const } : {}),

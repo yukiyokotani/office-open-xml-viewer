@@ -276,6 +276,41 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     if (bracket.y === before.y) expect(bracket.x + FONT_PX / 2).toBeGreaterThanOrEqual(before.x + FONT_PX - 1e-6);
   });
 
+  it('keeps adjacent on-demand marks from spending one clearance twice', async () => {
+    // ） condensed by 6 pt, then （, in a band that admits the line with
+    // more than the room between their inks: each mark may take only what
+    // the unconditional path would paint for it, so no ink overlaps.
+    const { canvas, fills } = makeRecordingCanvas();
+    const context = canvas.getContext('2d') as unknown as { measureText: (text: string) => TextMetrics };
+    const measure = context.measureText;
+    // The ink of a lone （ starts half an em into its cell; ） ends half an em in.
+    context.measureText = (text: string) => {
+      const metrics = measure(text);
+      return text === '（' ? { ...metrics, actualBoundingBoxLeft: -metrics.width / 2 } as TextMetrics : metrics;
+    };
+    const model = {
+      ...doc([para([textRun('甲甲甲甲'), textRun('）', { charSpacing: -6 }), textRun('（丙丁戊己')], 'both')], section({ pageWidth: 179 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 179 });
+
+    const ink: Array<{ y: number; left: number; right: number }> = [];
+    for (const fill of fills) {
+      let pen = fill.x + fill.translateX;
+      for (const glyph of fill.text) {
+        const left = glyph === '（' ? FONT_PX / 2 : 0;
+        const right = glyph === '）' ? FONT_PX / 2 : FONT_PX;
+        ink.push({ y: fill.y + fill.translateY, left: pen + left, right: pen + right });
+        pen += FONT_PX + parseFloat(fill.letterSpacing);
+      }
+    }
+    for (let index = 1; index < ink.length; index += 1) {
+      if (ink[index]!.y !== ink[index - 1]!.y) continue;
+      expect(ink[index]!.left).toBeGreaterThanOrEqual(ink[index - 1]!.right - 1e-6);
+    }
+  });
+
   it('preserves authored run spacing instead of layering punctuation compression over it', async () => {
     const { canvas, fills } = makeRecordingCanvas();
     const authoredText = '独自文面の配置を確認します）。';

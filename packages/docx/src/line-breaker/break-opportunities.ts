@@ -2275,7 +2275,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       if (head.length === 0) return true;
       const overflow = overflowOf(head);
       if (fitsLineWidth(breakerState.currentWidth + strAdvance(s, head), availW())) return true;
-      const lastStart = trailingLatinWordStart(head) ?? head.length - [...head].at(-1)!.length;
+      const lastStart = trailingLatinWordStart(head) ?? graphemeClusterOffsets(head).at(-1) ?? 0;
       const facts = prefixFacts(head.length);
       return wordJustifiedPunctuationCompressionAdmits({
         overflow,
