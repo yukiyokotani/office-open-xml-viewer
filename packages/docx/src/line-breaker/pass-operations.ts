@@ -1,5 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { materializeOnDemandCompression } from './punctuation-on-demand.js';
+import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
 import { isTopLineInkless } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
@@ -1200,13 +1200,14 @@ export function performFlush(
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
   // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
-  // more than the closed line's own (a retraction may have shortened it, and
-  // a mark hanging past the end takes none), moves into the marks.
+  // more than the closed line's own without a mark hanging past its end (a
+  // retraction may have shortened it), moves into the marks inside it.
   if (breakerState.punctuationCompressionPx > 0) {
+    const hanging = onDemandHangingMark(breakerState.currentLine, breakerState.currentWidth, operationState.availW(), strAdvance);
     const overflow = Math.min(breakerState.punctuationCompressionPx,
-      Math.max(0, breakerState.currentWidth - operationState.availW()));
+      Math.max(0, breakerState.currentWidth - (hanging?.advancePx ?? 0) - operationState.availW()));
     breakerState.currentWidth -= materializeOnDemandCompression(breakerState.currentLine, overflow, scale, operationState.characterGrid,
-      breakerState.punctuationVisibleEnd);
+      hanging);
   }
   // The line's content and widths are decided. A segment holding several
   // applied §17.3.2.20 languages (a language seam is never a segment
@@ -1485,7 +1486,6 @@ export function performFlush(
   breakerState.justifiedGapModel = undefined;
   breakerState.justifiedCompressionPx = 0;
   breakerState.punctuationCompressionPx = 0;
-  breakerState.punctuationVisibleEnd = undefined;
   breakerState.justifiedUnitEnd = undefined;
   breakerState.latinLineFace = undefined;
   breakerState.latinLineHomogeneous = true;

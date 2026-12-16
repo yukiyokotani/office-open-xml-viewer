@@ -29,7 +29,9 @@ export function deferPunctuationCompressions(
   eligible: (grapheme: string) => boolean,
 ): void {
   for (const seg of segs) {
-    if (!('text' in seg)) continue;
+    // A §17.3.2.14 fitText region keeps its fixed width (its spacing and
+    // marks are inside it) and lends nothing; it keeps the unconditional path.
+    if (!('text' in seg) || fixedWidth(seg)) continue;
     if (seg.punctuationCompressions !== undefined) {
       const capacities = seg.punctuationCompressions.filter((entry) => entry.adjustmentPt <= 0);
       seg.punctuationCompressionCapacities = capacities.length > 0
@@ -49,6 +51,11 @@ export function deferPunctuationCompressions(
     }
   }
 }
+/** Text in a §17.3.2.14 fitText region, whose advance is fixed. */
+function fixedWidth(seg: LayoutTextSeg): boolean {
+  return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined;
+}
+
 type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
 
 /** The capacity of one mark (px): what the selected face lets it lose, and
@@ -69,7 +76,7 @@ function capacityPx(seg: LayoutTextSeg, entry: Capacity, scale: number, grid: Do
  * (a gap on each side) or last on the line moves each threshold by exactly
  * that, to within one 5-twip step. */
 function autoSpaceGapPx(seg: LayoutTextSeg, scale: number, afterText: boolean): number {
-  return afterText ? autoSpaceLeadingAdvancePx(seg, scale) : 0;
+  return afterText && !fixedWidth(seg) ? autoSpaceLeadingAdvancePx(seg, scale) : 0;
 }
 
 /** Graphemes of `text` that continue a Latin word (an ASCII letter or digit
@@ -203,9 +210,29 @@ export function onDemandPrefixFacts(
   };
 }
 
-/** The part of a segment the admission read, when a mark of it hangs past
+/** The part of a segment inside the line, when its last mark hangs past
  * the line end: marks ending after `end` take no share. */
 export type OnDemandVisibleEnd = Readonly<{ segment: LayoutTextSeg; end: number }>;
+
+/** The mark that ends a closed line and hangs past it, however the line was
+ * built (a whole segment, a joined unit, a split head or a later run after
+ * an admitted one): the line without it still overflows `availablePx`, so
+ * the mark starts at or after the admitted end. A mark inside an admitted
+ * line ends it only as its candidate cell, whose advance exceeds the
+ * overflow. */
+export function onDemandHangingMark(
+  line: readonly LineItem[],
+  lineWidthPx: number,
+  availablePx: number,
+  advance: (seg: LayoutTextSeg, text: string) => number,
+): (OnDemandVisibleEnd & Readonly<{ advancePx: number }>) | undefined {
+  const last = line.at(-1);
+  if (last === undefined || !('text' in last)) return undefined;
+  if (last.punctuationCompressionCapacities?.at(-1)?.end !== last.text.length) return undefined;
+  const start = graphemeClusterOffsets(last.text).at(-1) ?? 0;
+  const advancePx = advance(last, last.text) - advance(last, last.text.slice(0, start));
+  return lineWidthPx - advancePx > availablePx + 1e-6 ? { segment: last, end: start, advancePx } : undefined;
+}
 
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
  * its segments, in proportion to each mark's capacity, at the place the
