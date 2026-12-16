@@ -437,7 +437,6 @@ export function contextualHorizontalGraphemeAdvances(
  * operation in which the platform kerns the first mark once more.
  */
 export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void {
-  boundOnDemandCapacityClearance(segs);
   let pending: Readonly<{
     segment: LayoutTextSeg;
     compressionIndex: number;
@@ -874,90 +873,4 @@ export function isGridLineRule(ctx: DocGridCtx | undefined): boolean {
   return ctx.type === 'lines'
     || ctx.type === 'linesAndChars'
     || ctx.type === 'snapToChars';
-}
-
-
-type OnDemandCapacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
-type GraphemeInk = Readonly<{ advancePt: number; xMinPt: number; xMaxPt: number }>;
-
-/**
- * WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: bound each capacity by what
- * paint can remove without ink overlap, on the side the removal comes from.
- *
- * - Every capacity keeps the contextual floor of
- *   {@link retainHorizontalPunctuationInkClearance}: a pair the platform
- *   already kerned keeps the reduction it took.
- * - A trailing capacity closes the room between the mark's ink and the next
- *   glyph's ink: its contextual advance and run spacing past its ink, plus the
- *   next glyph's left bearing.
- * - An opening bracket's capacity is taken from the advance of the grapheme
- *   before it (materializeOnDemandCompression), so its ink moves toward that
- *   grapheme: the room is the bracket's left bearing plus the part of the
- *   preceding advance (spacing included) past that grapheme's ink.
- *
- * The room is recorded as `clearancePt`; the capacity the line breaker
- * admits and materializes (punctuation-on-demand.ts) never exceeds it.
- * Paragraphs without capacities pay nothing.
- */
-function boundOnDemandCapacityClearance(segs: LayoutSeg[]): void {
-  if (!segs.some((seg) => 'text' in seg && seg.punctuationCompressionCapacities !== undefined)) return;
-  const bounded = new Map<LayoutTextSeg, OnDemandCapacity[]>();
-  const bound = (segment: LayoutTextSeg, index: number, patch: Partial<OnDemandCapacity>): void => {
-    let entries = bounded.get(segment);
-    if (!entries) bounded.set(segment, entries = segment.punctuationCompressionCapacities!.map((entry) => ({ ...entry })));
-    entries[index] = { ...entries[index]!, ...patch };
-  };
-  let trailing: Readonly<{ segment: LayoutTextSeg; index: number; ink: GraphemeInk; advancePt: number }> | undefined;
-  let previous: Readonly<{ segment: LayoutTextSeg; start: number; end: number; advances?: ReadonlyMap<number, number> }> | undefined;
-  for (const candidate of segs) {
-    if (!('text' in candidate) || candidate.verticalRun) {
-      trailing = undefined;
-      previous = undefined;
-      continue;
-    }
-    const segment = candidate;
-    const entries = segment.punctuationCompressionCapacities ?? [];
-    const indexByEnd = new Map(entries.map((entry, index) => [entry.end, index]));
-    const advances = entries.length > 0 ? contextualHorizontalGraphemeAdvances(segment) : undefined;
-    const boundaries = [0, ...graphemeClusterOffsets(segment.text), segment.text.length];
-    for (let at = 0; at < boundaries.length - 1; at += 1) {
-      const start = boundaries[at]!;
-      const end = boundaries[at + 1]!;
-      if (end <= start) continue;
-      const index = indexByEnd.get(end);
-      const ink = trailing || index !== undefined
-        ? tightHorizontalGraphemeInk(segment, segment.text.slice(start, end), start)
-        : undefined;
-      if (trailing) {
-        if (ink) {
-          bound(trailing.segment, trailing.index, {
-            clearancePt: trailing.advancePt + (trailing.segment.charSpacing ?? 0) - trailing.ink.xMaxPt + ink.xMinPt,
-          });
-        }
-        trailing = undefined;
-      }
-      if (index !== undefined && ink) {
-        const entry = entries[index]!;
-        const advancePt = advances?.get(end) ?? ink.advancePt;
-        const floorPt = Math.min(0, ink.advancePt + entry.adjustmentPt - advancePt);
-        if (floorPt > entry.adjustmentPt) bound(segment, index, { adjustmentPt: floorPt });
-        if (!entry.leading) {
-          trailing = { segment, index, ink, advancePt };
-        } else if (previous) {
-          const before = previous;
-          const beforeInk = tightHorizontalGraphemeInk(before.segment, before.segment.text.slice(before.start, before.end), before.start);
-          if (beforeInk) {
-            const beforeAdvancePt = before.advances?.get(before.end) ?? beforeInk.advancePt;
-            bound(segment, index, {
-              clearancePt: ink.xMinPt + beforeAdvancePt + (before.segment.charSpacing ?? 0) - beforeInk.xMaxPt,
-            });
-          }
-        }
-      }
-      previous = { segment, start, end, advances };
-    }
-  }
-  for (const [segment, entries] of bounded) {
-    segment.punctuationCompressionCapacities = Object.freeze(entries.map((entry) => Object.freeze(entry)));
-  }
 }

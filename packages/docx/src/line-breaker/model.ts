@@ -469,18 +469,13 @@ export interface LayoutTextSeg extends LayoutSegSource {
     adjustmentPt: number;
   }>[];
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
-   * may take (negative, as {@link punctuationCompressions}), which applies
-   * only when a line is admitted with overflow; the line breaker then moves
-   * its share into {@link punctuationCompressions}. `leading` marks an opening
-   * bracket, whose blank precedes its ink. Ascending by `end`. */
+   * may take (negative, as {@link punctuationCompressions}): exactly what the
+   * unconditional path settled for it, deferred until a line is admitted with
+   * overflow; the line breaker then moves its share into
+   * {@link punctuationCompressions}. Ascending by `end`. */
   punctuationCompressionCapacities?: readonly Readonly<{
     end: number;
     adjustmentPt: number;
-    leading?: true;
-    /** The room (pt, before grid pitch) paint can close without ink overlap
-     * on the side the compression comes from; the capacity never exceeds it
-     * (retainHorizontalPunctuationInkClearance). Absent when no ink bounds it. */
-    clearancePt?: number;
   }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */

@@ -104,6 +104,23 @@ describe('first-owner closing-pair allocation', () => {
   });
 
 
+  it.each([['fixed', 100, 12], ['fixed', 40, 6], ['native-pair', 100, 12], ['native-pair', 40, 6], ['admitting', 40, 6], ['admitting', 100, 12]] as const)('defers the settled pair compression (%s face) in a mode-15 justified %spt band', (variant, band, periodPt) => {
+    // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: a roomy line keeps 。 at
+    // its cell; an admitted line takes at most what the pair retention left
+    // (its ink spans half the cell), never that and the capacity again.
+    const p = { ...paragraph([run('あ。」い')]), alignment: 'justify' } as DocParagraph;
+    const doc = model(p);
+    doc.settings = { compatibilityMode: 15, characterSpacingControl: 'compressPunctuation' } as DocxDocumentModel['settings'];
+    doc.section.pageWidth = band;
+    const { canvas } = makeRecordingCanvas();
+    const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }), { text: service(variant) });
+    const published = layoutDocument(doc, services).pages[0].layers.body.find(node => node.kind === 'paragraph');
+    if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+    const clusters = published.lines[0].placements.filter(piece => piece.kind === 'text').flatMap(piece => piece.clusters);
+    expect(clusters.map(c => c.advancePt)[1]).toBeGreaterThanOrEqual(periodPt - 1e-9);
+    if (band === 100) expect(clusters.map(c => c.advancePt)[1]).toBe(12);
+  });
+
   it('keeps root eligibility owned through exact and reusable line cache hits', () => {
     const p = paragraph([run('。」')]), doc = model(p);
     const { canvas } = makeRecordingCanvas();

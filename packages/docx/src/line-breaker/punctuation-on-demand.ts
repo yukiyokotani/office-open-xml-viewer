@@ -3,12 +3,33 @@
 // mark carries a compression capacity (LayoutTextSeg.punctuationCompressionCapacities);
 // a line that overflows is admitted by the rule's arithmetic and then takes its
 // overflow from the marks on it, in proportion to their capacity.
+//
+// One invariant keeps paint safe: the glyph part of a capacity is exactly the
+// compression the unconditional path computes for that mark, after all of its
+// passes (ink clearance, closing-pair retention, contextual floors), and an
+// admitted line applies at most that amount at the same place. Only blank
+// space is added: half the run spacing, half the grid delta and the
+// automatic East Asian/Latin gap.
 
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { autoSpaceLeadingAdvancePx, segmentCharacterGridDeltaPx } from './advance.js';
-import type { DocGridCtx, LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+import type { DocGridCtx, LayoutImageSeg, LayoutMathSeg, LayoutSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
 
 type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
+
+/** Turn the compressions the unconditional path settled for a gated
+ * paragraph into deferred capacities: nothing is applied until a line is
+ * admitted (segment-builder.ts, after every compression pass). */
+export function deferPunctuationCompressions(segs: readonly LayoutSeg[]): void {
+  for (const seg of segs) {
+    if (!('text' in seg) || seg.punctuationCompressions === undefined) continue;
+    const capacities = seg.punctuationCompressions.filter((entry) => entry.adjustmentPt < 0);
+    seg.punctuationCompressionCapacities = capacities.length > 0
+      ? Object.freeze(capacities.map((entry) => Object.freeze({ end: entry.end, adjustmentPt: entry.adjustmentPt })))
+      : undefined;
+    seg.punctuationCompressions = undefined;
+  }
+}
 type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
 
 /** The capacity of one mark (px): what the selected face lets it lose, and
@@ -18,11 +39,8 @@ type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[n
  * grid controls with a trailing digit unit, whose admission only the marks
  * bound, pin it from charSpace -3426 to 6752). */
 function capacityPx(seg: LayoutTextSeg, entry: Capacity, scale: number, grid: DocGridCtx | undefined): number {
-  const gridPx = segmentCharacterGridDeltaPx(seg, grid, scale);
-  const capacity = (-entry.adjustmentPt + (seg.charSpacing ?? 0) / 2) * scale + gridPx / 2;
-  // Never more than paint can remove without ink overlap; the grid pitch
-  // widens (or narrows) that room by its whole delta.
-  return Math.max(0, entry.clearancePt === undefined ? capacity : Math.min(capacity, entry.clearancePt * scale + gridPx));
+  return Math.max(0, (-entry.adjustmentPt + (seg.charSpacing ?? 0) / 2) * scale
+    + segmentCharacterGridDeltaPx(seg, grid, scale) / 2);
 }
 
 /** The WORD_EAST_ASIAN_AUTO_SPACE gap (px) before `seg` when text precedes it
@@ -100,12 +118,6 @@ export interface OnDemandFacts {
   readonly cells: number;
 }
 
-/** An opening bracket compresses its leading blank, which needs a preceding
- * grapheme on the line to take the reduction. */
-function leadingHasPredecessor(entry: Capacity, hasEarlierText: boolean): boolean {
-  return entry.end - 1 > 0 || hasEarlierText;
-}
-
 /** Facts of the line placed so far. */
 export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid: DocGridCtx | undefined): OnDemandFacts {
   let capacity = 0, marks = 0, cells = 0;
@@ -123,7 +135,6 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
     if (endsLatinWord && isLatinWordUnit(item.text.charCodeAt(0))) cells -= 1;
     endsLatinWord = isLatinWordUnit(item.text.charCodeAt(item.text.length - 1));
     for (const entry of item.punctuationCompressionCapacities ?? []) {
-      if (entry.leading && !leadingHasPredecessor(entry, earlierText)) continue;
       capacity += capacityPx(item, entry, scale, grid);
       marks += 1;
     }
@@ -147,8 +158,7 @@ export function onDemandPrefixFacts(
   grid: DocGridCtx | undefined,
   afterLatinWord = false,
 ): (prefixLength: number) => OnDemandFacts {
-  const entries = (seg.punctuationCompressionCapacities ?? [])
-    .filter((entry) => !entry.leading || leadingHasPredecessor(entry, afterText));
+  const entries = seg.punctuationCompressionCapacities ?? [];
   const boundaries = [...graphemeClusterOffsets(seg.text), seg.text.length];
   const gap = autoSpaceGapPx(seg, scale, afterText);
   // Latin-word continuations before each UTF-16 offset.
@@ -175,10 +185,9 @@ export function onDemandPrefixFacts(
 }
 
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
- * its segments, in proportion to each mark's capacity: a closing mark loses its
- * trailing blank, an opening bracket its leading one (taken from the advance
- * of the grapheme before it), and an automatic East Asian/Latin gap its own
- * width. Returns the width removed (px). */
+ * its segments, in proportion to each mark's capacity, at the place the
+ * unconditional path compresses it (the end of the mark), and an automatic
+ * East Asian/Latin gap its own width. Returns the width removed (px). */
 export function materializeOnDemandCompression(
   line: readonly LineItem[],
   overflowPx: number,
@@ -211,9 +220,7 @@ export function materializeOnDemandCompression(
     for (const entry of item.punctuationCompressionCapacities ?? []) {
       const share = capacityPx(item, entry, scale, grid) * factor;
       if (!(share > 0)) continue;
-      if (!entry.leading) add(item, entry.end, share);
-      else if (entry.end - 1 > 0) add(item, entry.end - 1, share);
-      else if (previousText) add(previousText, previousText.text.length, share);
+      add(item, entry.end, share);
     }
     previousText = item;
   }
