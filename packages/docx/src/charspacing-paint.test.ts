@@ -299,6 +299,22 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
   });
 
+  it.each([[' ', 'U+0020'], ['\u3000', 'U+3000']])('finds a hanging mark behind line-end whitespace %j (%s)', async (space) => {
+    // The 、 before the hanging space still hangs and lends nothing.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun(`甲甲甲甲、丙丁、${space}戊己`)], 'both')], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2], ' ': [0, 0], '\u3000': [0, 0] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y && glyph.text.trim().length > 0);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲甲甲、丙丁、');
+    for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
+  });
+
   it('lends no on-demand capacity from a fitText region', async () => {
     // 甲） fitted to 40 pt with +4.8 pt spacing keeps its 40 pt: the spacing
     // its fixed width excludes is no blank to take, so 乙 wraps.
