@@ -3259,6 +3259,13 @@ function numberingAlignedLeadingEdgePt(
     : line.bounds.xPt - plan.bodyOffsetPt;
 }
 
+/** A hidden label with a space or nothing suffix is exactly an empty label: no
+ * placement and no line metrics (a tab suffix keeps the visible label's geometry
+ * with a hidden placement). Matches the zero width of numbering-marker.ts. */
+function hiddenZeroWidthLabel(paragraph: Pick<ParagraphAcquisitionInput, 'numbering' | 'numberingMarkerShapeInput'>): boolean {
+  return paragraph.numberingMarkerShapeInput?.hidden === true && (paragraph.numbering?.suff || 'tab') !== 'tab';
+}
+
 function numberingMarkerPlacements(
   plan: RetainedNumberingPlan,
   paragraph: ParagraphAcquisitionInput,
@@ -8382,7 +8389,7 @@ export function acquireParagraphResult(
       ...(numberingPlan?.markerText && numberingPlan.lineBox ? {
         markOnlyTextMarkerAscentPt: numberingPlan.lineBox.ascentPt,
       } : {}),
-      ...(paragraph.numbering?.picBulletImagePath ? {
+      ...(paragraph.numbering?.picBulletImagePath && !hiddenZeroWidthLabel(paragraph) ? {
         // The same display height the marker placement below paints.
         firstLinePictureMarkerHeightPt: paragraph.numbering.picBulletHeightPt
           ?? paragraph.numberingMarkerShapeInput?.fontSizePt,
@@ -9003,7 +9010,8 @@ function projectAcquiredParagraphLines(
     numberingPlan
     && measured.markOnly
     && lines.length === 0
-    && (numberingPlan.markerText !== '' || paragraph.numbering?.picBulletImagePath)
+    && (numberingPlan.markerText !== ''
+      || (paragraph.numbering?.picBulletImagePath && !hiddenZeroWidthLabel(paragraph)))
   ) {
     lines = [numberingMarkerHostLine(
       measured,
@@ -9272,7 +9280,8 @@ function projectAcquiredParagraph(
         ?? paragraph.numberingMarkerShapeInput?.fontSizePt ?? 0,
     },
   });
-  if (paragraph.numbering?.picBulletImagePath && lines[0] && !options.continuesFromPrevious) {
+  if (paragraph.numbering?.picBulletImagePath && lines[0] && !options.continuesFromPrevious
+    && !hiddenZeroWidthLabel(paragraph)) {
     if (!numberingPlan) {
       throw new Error('Picture-bullet acquisition requires resolved marker font geometry');
     }
