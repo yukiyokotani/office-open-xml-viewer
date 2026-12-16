@@ -209,6 +209,8 @@ interface InternalNoBreakHyphenWire {
 /** Effective parser-owned run facts used by non-content glyphs such as list
  * markers and paragraph marks. Kept off the stable public document model. */
 export interface InternalRunFontFacts extends InternalRunSlotMetadata {
+  /** Numbering-level facts: the level rPr is `w:vanish` (§17.9.6 + §17.3.2.41). */
+  vanish?: boolean;
   fontFamily?: string | null;
   fontSize?: number;
   bold?: boolean;
@@ -2122,6 +2124,8 @@ export function numberingMarkerShapeInput(
     // previous size comparison; the content-run zero-disables extension is
     // not evidence for generated numbering glyphs.
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
+    // §17.9.6 + §17.3.2.41: the label is hidden, its suffix is not.
+    ...(facts?.vanish === true ? { hidden: true as const } : {}),
   };
   // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
   if (facts && (facts.lang !== undefined || facts.langBidi !== undefined

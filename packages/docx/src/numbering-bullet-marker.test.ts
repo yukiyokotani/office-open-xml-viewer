@@ -84,19 +84,19 @@ function run(text: string, fontFamily = 'Times New Roman'): DocxTextRun {
   } as DocxTextRun;
 }
 
-function bulletDoc(num: NumberingInfo, indentFirst = -18): DocxDocumentModel {
+function bulletDoc(num: NumberingInfo, indentFirst = -18, tabStops: unknown[] = [], pageWidth = 400): DocxDocumentModel {
   const p: DocParagraph = {
     alignment: 'left',
     indentLeft: 36, indentRight: 0, indentFirst, // hanging indent (marker in the margin)
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
-    numbering: num, tabStops: [],
+    numbering: num, tabStops: tabStops as DocParagraph['tabStops'],
     runs: [{ type: 'text', ...run('body') } as DocParagraph['runs'][number]],
     defaultFontSize: 16, defaultFontFamily: 'Times New Roman',
     widowControl: false,
   } as unknown as DocParagraph;
   return {
     section: {
-      pageWidth: 400, pageHeight: 400,
+      pageWidth, pageHeight: 400,
       marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0,
       headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
     } as SectionProps,
@@ -111,12 +111,14 @@ async function render(
   num: NumberingInfo,
   fetchImage?: (path: string, mime: string) => Promise<Blob>,
   indentFirst?: number,
+  tabStops?: unknown[],
+  pageWidth = 400,
 ) {
   const { canvas, fillTextCalls, drawImageCalls } = makeRecordingCanvas();
   const runs: DocxTextRunInfo[] = [];
-  await renderDocumentToCanvas(bulletDoc(num, indentFirst), canvas, 0, {
+  await renderDocumentToCanvas(bulletDoc(num, indentFirst, tabStops, pageWidth), canvas, 0, {
     dpr: 1,
-    width: 400, // scale = 1 (px per pt)
+    width: pageWidth, // scale = 1 (px per pt)
     onTextRun: (r) => runs.push(r),
     fetchImage,
   });
@@ -157,6 +159,85 @@ describe('symbol/wingdings glyph bullet markers (§17.9.6 rPr + §17.3.2.26 rFon
     const sq = fillTextCalls.find((c) => c.text === '▪\uFE0E');
     expect(sq, 'Wingdings U+F0A7 normalized to the Unicode square').toBeDefined();
     expect(fillTextCalls.some((c) => c.text === '\uF0A7')).toBe(false);
+  });
+});
+
+describe('hidden marker (level rPr w:vanish, §17.9.24 + §17.3.2.41)', () => {
+  // Nothing of a hidden label is painted. With a tab suffix it keeps its
+  // measured geometry (body exactly where a visible label puts it); with a
+  // space or nothing suffix it is zero-width and the suffix follows. Paragraph indentLeft is 36pt.
+  const numFor = (suff: string, hidden: boolean): NumberingInfo => ({
+    numId: 4, level: 0, format: 'decimal', text: '1',
+    indentLeft: 36, tab: 0, suff,
+    ...(hidden ? { fontFacts: { vanish: true } } : {}),
+  } as NumberingInfo);
+  const bodyX = async (suff: string, hidden: boolean, indentFirst: number, tabStops?: unknown[], pageWidth = 400) => {
+    const { fillTextCalls } = await render(numFor(suff, hidden), undefined, indentFirst, tabStops, pageWidth);
+    // No marker glyph is painted for a hidden label (the visible one draws '1').
+    if (hidden) expect(fillTextCalls.some((c) => c.text === '1')).toBe(false);
+    return fillTextCalls.find((c) => c.text !== '1')!.x;
+  };
+  const numStop = [{ pos: 84, alignment: 'num', leader: 'none' }];
+  const atIndent = [{ pos: 36, alignment: 'num', leader: 'none' }, ...numStop];
+  it.each([
+    ['num tab stop', 0, numStop, 400],
+    ['num stop at the indent (coincident)', 0, atIndent, 400],
+    ['no custom stop', 0, undefined, 400],
+    ['hanging indent', -18, numStop, 400],
+    ['60pt column', 0, [{ pos: 36, alignment: 'num', leader: 'none' }], 60],
+  ] as const)('suff=tab, %s: body where a visible label puts it', async (_name, indentFirst, stops, width) => {
+    expect(await bodyX('tab', true, indentFirst, stops as unknown[] | undefined, width))
+      .toBeCloseTo(await bodyX('tab', false, indentFirst, stops as unknown[] | undefined, width), 5);
+  });
+  it('suff=tab with a num stop: body at the stop', async () => {
+    expect(await bodyX('tab', true, 0, numStop)).toBeCloseTo(84, 5);
+  });
+  // The parser projects a hidden space/nothing label to exactly an empty label
+  // (text '', no picture; the vanish fact stays), so layout must equal the
+  // empty-label control.
+  it.each(['space', 'nothing'] as const)('suff=%s: the parsed empty label lays out as an empty label', async (suff) => {
+    const parsed = { ...numFor(suff, true), text: '' } as NumberingInfo;
+    const control = { ...numFor(suff, false), text: '' } as NumberingInfo;
+    const a = (await render(parsed)).fillTextCalls.map((c) => [c.text, c.x]);
+    const b = (await render(control)).fillTextCalls.map((c) => [c.text, c.x]);
+    expect(a).toEqual(b);
+  });
+});
+
+describe('hidden picture bullet (level rPr w:vanish)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('createImageBitmap',
+      vi.fn(async (_src: unknown) => ({ width: 1, height: 1, close: () => {} }) as unknown as ImageBitmap));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  // Glyph fallback "•" is wider than the 2.25pt picture; with suff=tab the label
+  // keeps its picture geometry, so the stops at 38.5 and 72pt resolve as visible.
+  const pic = (suff: string, hidden = false): NumberingInfo => ({
+    numId: 5, level: 0, format: 'bullet', text: '•', indentLeft: 36, tab: 0, suff,
+    picBulletImagePath: 'word/media/image1.gif', picBulletMimeType: 'image/gif',
+    picBulletWidthPt: 2.25, picBulletHeightPt: 2.25,
+    ...(hidden ? { fontFacts: { vanish: true } } : {}),
+  } as NumberingInfo);
+  const stops = [{ pos: 38.5, alignment: 'num', leader: 'none' }, { pos: 72, alignment: 'num', leader: 'none' }];
+  const bodyX = async (suff: string, hidden: boolean) => {
+    const fetchImage = async (_p: string, mime: string) => new Blob([ONE_BY_ONE_GIF], { type: mime });
+    const { fillTextCalls, drawImageCalls } = await render(pic(suff, hidden), fetchImage, 0, stops);
+    if (hidden) expect(drawImageCalls).toHaveLength(0);
+    return fillTextCalls.find((c) => c.text === 'body')!.x;
+  };
+  it('suff=tab: body where a visible picture label puts it', async () => {
+    expect(await bodyX('tab', true)).toBeCloseTo(await bodyX('tab', false), 5);
+  });
+  it.each(['space', 'nothing'] as const)('suff=%s: the parsed empty label lays out as an empty label', async (suff) => {
+    const fetchImage = async (_p: string, mime: string) => new Blob([ONE_BY_ONE_GIF], { type: mime });
+    const parsed = { ...pic(suff), text: '', fontFacts: { vanish: true } } as NumberingInfo;
+    delete (parsed as { picBulletImagePath?: string }).picBulletImagePath;
+    const control = { ...parsed } as NumberingInfo;
+    delete (control as { fontFacts?: unknown }).fontFacts;
+    const a = await render(parsed, fetchImage, 0, stops);
+    const b = await render(control, fetchImage, 0, stops);
+    expect(a.drawImageCalls).toHaveLength(0);
+    expect(a.fillTextCalls.map((c) => [c.text, c.x])).toEqual(b.fillTextCalls.map((c) => [c.text, c.x]));
   });
 });
 

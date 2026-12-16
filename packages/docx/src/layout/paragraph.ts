@@ -3269,6 +3269,9 @@ function numberingMarkerPlacements(
   movedLeadingEdgePx?: number,
 ): readonly TextPlacement[] {
   if (!plan.shape || plan.markerText === '') return [];
+  // A hidden label (level rPr w:vanish) keeps its placement and geometry for
+  // every consumer (borders, shading, line boxes); paint and the text layer skip it.
+  const hidden = paragraph.numberingMarkerShapeInput?.hidden === true;
   const shape = plan.shape;
   const markerLeftPt = numberingMarkerPhysicalLeft({
     baseRtl: context.baseRtl,
@@ -3312,6 +3315,7 @@ function numberingMarkerPlacements(
     const xPt = markerLeftPt + offsetPt;
     return {
       kind: 'text', role: 'numbering-marker', text: span.text,
+      ...(hidden ? { hidden: true as const } : {}),
       range: { start: rangeBase + span.start, end: rangeBase + span.end },
       origin: { xPt, yPt: line.baselinePt },
       bounds: {
@@ -9297,6 +9301,7 @@ function projectAcquiredParagraph(
       ...lines[0],
       placements: [{
       kind: 'resource', resourceKind: 'picture-bullet',
+      ...(paragraph.numberingMarkerShapeInput?.hidden === true ? { hidden: true as const } : {}),
       range: { start: -1, end: 0 },
       resourceKey: imageResourceKey(options.source, paragraph.numbering.picBulletImagePath),
       bounds: {

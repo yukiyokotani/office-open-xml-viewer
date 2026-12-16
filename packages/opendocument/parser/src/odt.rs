@@ -1966,6 +1966,7 @@ fn hex_color(value: &str) -> Result<String, String> {
 /// Facts of a run's font for an object placed in its line.
 fn font_facts_of(run: &TextRun) -> RunFontFacts {
     RunFontFacts {
+        vanish: None,
         font_family: run.font_family.clone(),
         font_family_high_ansi: run.font_family_high_ansi.clone(),
         font_family_east_asia: run.font_family_east_asia.clone(),
