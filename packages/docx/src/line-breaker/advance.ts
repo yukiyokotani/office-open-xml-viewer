@@ -437,23 +437,31 @@ export function contextualHorizontalGraphemeAdvances(
  * operation in which the platform kerns the first mark once more.
  */
 export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void {
+  retainInkClearance(segs, 'punctuationCompressions');
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: a capacity is the reduction
+  // the unconditional path would paint, so it takes the same bound.
+  retainInkClearance(segs, 'punctuationCompressionCapacities');
+}
+
+function retainInkClearance(
+  segs: LayoutSeg[],
+  field: 'punctuationCompressions' | 'punctuationCompressionCapacities',
+): void {
+  type Compression = NonNullable<LayoutTextSeg[typeof field]>[number];
   let pending: Readonly<{
     segment: LayoutTextSeg;
     compressionIndex: number;
     ink: Readonly<{ advancePt: number; xMinPt: number; xMaxPt: number }>;
     contextualAdvancePt: number;
   }> | undefined;
-  const adjustedBySegment = new Map<
-    LayoutTextSeg,
-    Array<{ end: number; adjustmentPt: number }>
-  >();
+  const adjustedBySegment = new Map<LayoutTextSeg, Compression[]>();
   const settle = (
     settled: NonNullable<typeof pending>,
     // Undefined when no measurable glyph follows.
     followingInk: Readonly<{ xMinPt: number }> | undefined,
   ): void => {
     const adjustments = adjustedBySegment.get(settled.segment)
-      ?? settled.segment.punctuationCompressions!.map((compression) => ({
+      ?? settled.segment[field]!.map((compression) => ({
         ...compression,
       }));
     const compression = adjustments[settled.compressionIndex]!;
@@ -465,7 +473,11 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
       0,
       retainedExtentPt - settled.contextualAdvancePt,
     );
-    const collisionSafeAdjustmentPt = followingInk
+    // An opening bracket's capacity removes the blank before its ink, so
+    // the following glyph moves with that ink and cannot collide with it.
+    const leadingCapacity = field === 'punctuationCompressionCapacities'
+      && 'leading' in compression && compression.leading === true;
+    const collisionSafeAdjustmentPt = followingInk && !leadingCapacity
       ? Math.min(
           0,
           settled.ink.xMaxPt
@@ -479,10 +491,9 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
       collisionSafeAdjustmentPt,
     );
     if (adjustmentPt !== compression.adjustmentPt) {
-      adjustments[settled.compressionIndex] = {
-        end: compression.end,
-        adjustmentPt,
-      };
+      adjustments[settled.compressionIndex] = field === 'punctuationCompressions'
+        ? { end: compression.end, adjustmentPt }
+        : { ...compression, adjustmentPt };
       adjustedBySegment.set(settled.segment, adjustments);
     }
   };
@@ -493,7 +504,7 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
       continue;
     }
     const segment = candidate;
-    const compressions = segment.punctuationCompressions ?? [];
+    const compressions = segment[field] ?? [];
     const compressionIndexByEnd = new Map(
       compressions.map((compression, index) => [compression.end, index]),
     );
@@ -523,7 +534,7 @@ export function retainHorizontalPunctuationInkClearance(segs: LayoutSeg[]): void
   }
   if (pending) settle(pending, undefined);
   for (const [segment, adjusted] of adjustedBySegment) {
-    segment.punctuationCompressions = Object.freeze(
+    segment[field] = Object.freeze(
       adjusted.map((compression) => Object.freeze(compression)),
     );
   }

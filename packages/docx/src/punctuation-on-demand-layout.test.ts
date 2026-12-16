@@ -105,8 +105,8 @@ function layout(body: string, sectPr = '', settings?: string) {
   return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages;
 }
 
-/** Ideographs and 、 a full em, ASCII half an em; the ink of a trailing 、
- * ends a quarter em into its cell. */
+/** Ideographs and marks a full em, ASCII half an em; the ink of a trailing 、
+ * or ） ends a quarter em into its cell. */
 function measureContext(): CanvasRenderingContext2D {
   let font = '10px serif';
   return {
@@ -121,7 +121,7 @@ function measureContext(): CanvasRenderingContext2D {
       return {
         width,
         actualBoundingBoxLeft: 0,
-        actualBoundingBoxRight: text.endsWith('、') ? width - 0.75 * px : width,
+        actualBoundingBoxRight: /[、）]$/u.test(text) ? width - 0.75 * px : width,
         fontBoundingBoxAscent: px * 0.8,
         fontBoundingBoxDescent: px * 0.2,
         actualBoundingBoxAscent: px * 0.8,
@@ -234,6 +234,16 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     };
     expect(texts(run10(`${cjk}1111 乙乙`))[0]).toMatch(/1111 ?$/);
     expect(texts(run10(cjk) + run10('11') + run10('11 ', '<w:kern w:val="2"/>') + run10('乙乙'))[0]).toMatch(/1111 ?$/);
+  });
+
+  it('admits a unit holding the first compressible mark of the paragraph', () => {
+    // 19 cells, then the unit 1111） (the paragraph's only mark) overflow a
+    // 218pt band by less than its room: the unit stays on line 1.
+    const node = layout(paragraph(run10(`${'甲'.repeat(19)}1111）乙乙`), { bandPt: 218 }), '', settings())[0]!
+      .layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+    expect(texts[0]).toBe(`${'甲'.repeat(19)}1111）`);
   });
 
   it('sets up prefix facts only where a mark can compress', () => {
