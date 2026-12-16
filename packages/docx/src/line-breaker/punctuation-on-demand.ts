@@ -59,6 +59,27 @@ export function isTabBoundary(item: LayoutSeg): boolean {
   return 'isTab' in item;
 }
 
+/** The width (px) the unconditional path's compression takes from the
+ * marks of `items` (the glyph part of each capacity, nothing blank): after
+ * the last tab of a placed line, or up to the next tab or line break of the
+ * content that follows a tab (`following`). */
+export function settledCompressionPx(items: Iterable<LayoutSeg>, scale: number, following = false): number {
+  let px = 0;
+  for (const item of items) {
+    if ('isTab' in item) {
+      if (following) break;
+      px = 0;
+      continue;
+    }
+    if ('lineBreak' in item) break;
+    if (!('text' in item)) continue;
+    for (const entry of item.punctuationCompressionCapacities ?? []) {
+      if (entry.adjustmentPt < 0) px -= entry.adjustmentPt * scale;
+    }
+  }
+  return px;
+}
+
 /** Text in a §17.3.2.14 fitText region, whose advance is fixed. */
 function fixedWidth(seg: LayoutTextSeg): boolean {
   return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined;
@@ -220,32 +241,6 @@ export function onDemandPrefixFacts(
     }
     return { capacity, marks, cells: cells - continuations[Math.min(prefixLength, seg.text.length)]! };
   };
-}
-
-/** Before a tab or positional tab is resolved, every mark already on the
- * line takes the compression the unconditional path settled for it (the
- * glyph part of its capacity, nothing blank), so tab resolution reads
- * exactly that path's pen; the deferral applies only after the line's last
- * tab. Returns the width removed (px). */
-export function settleOnDemandCompression(line: readonly LineItem[], scale: number): number {
-  let removed = 0;
-  for (const item of line) {
-    if (!('text' in item) || item.punctuationCompressionCapacities === undefined) continue;
-    const settled = item.punctuationCompressionCapacities.filter((entry) => entry.adjustmentPt < 0);
-    item.punctuationCompressionCapacities = undefined;
-    if (settled.length === 0) continue;
-    const byEnd = new Map<number, number>();
-    for (const entry of [...(item.punctuationCompressions ?? []), ...settled]) {
-      byEnd.set(entry.end, (byEnd.get(entry.end) ?? 0) + entry.adjustmentPt);
-    }
-    item.punctuationCompressions = Object.freeze([...byEnd.entries()]
-      .sort((left, right) => left[0] - right[0])
-      .map(([end, adjustmentPt]) => Object.freeze({ end, adjustmentPt })));
-    const px = settled.reduce((sum, entry) => sum - entry.adjustmentPt * scale, 0);
-    item.measuredWidth = (item.measuredWidth ?? 0) - px;
-    removed += px;
-  }
-  return removed;
 }
 
 /** The part of a segment inside the line, when its last mark hangs past
