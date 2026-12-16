@@ -315,6 +315,48 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
   });
 
+  it.each([
+    ['left', 80, 80],
+    ['right', 120, 60],
+    ['center', 100, 60],
+    ['decimal', 120, 60],
+  ] as const)('lends nothing across a %s tab at %ipx', async (alignment, pos, x) => {
+    // 、 before the stop never buys room after it: 丙 keeps its place after
+    // the tab and the overflow wraps.
+    const { canvas, fills } = makeRecordingCanvas();
+    const text = alignment === 'left' ? '甲、乙\t丙丁戊' : '甲、乙\t丙丁戊己';
+    const body = para([textRun(text)], 'both') as BodyElement & { tabStops: unknown };
+    body.tabStops = [{ pos, alignment, leader: 'none' }];
+    const model = {
+      ...doc([body], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    expect(ink.find((entry) => entry.text === '丙')!.left).toBeGreaterThanOrEqual(x - 1e-6);
+    for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(136 + 1e-6);
+    // As on main: the last character wraps.
+    const last = ink.find((entry) => entry.text === [...text].at(-1))!;
+    expect(last.y).toBeGreaterThan(ink[0]!.y);
+  });
+
+  it('lends nothing across a default-grid tab', async () => {
+    // No custom stop: the tab goes to the 36 pt default grid (72 px here).
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲、乙\t丙丁戊')], 'both')], section({ pageWidth: 128 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 128 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    expect(ink.find((entry) => entry.text === '丙')!.left).toBeGreaterThanOrEqual(72 - 1e-6);
+    for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(128 + 1e-6);
+  });
+
   it('lends no on-demand capacity from a fitText region', async () => {
     // 甲） fitted to 40 pt with +4.8 pt spacing keeps its 40 pt: the spacing
     // its fixed width excludes is no blank to take, so 乙 wraps.

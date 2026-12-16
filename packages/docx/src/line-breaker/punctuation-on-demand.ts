@@ -51,6 +51,14 @@ export function deferPunctuationCompressions(
     }
   }
 }
+/** A resolved tab is a hard boundary: compression before its stop never
+ * buys room after it, so only what follows the line's last tab lends
+ * capacity, whatever the tab's alignment (an aligned cell that overflows
+ * has already been fitted back to the pen). */
+export function isTabBoundary(item: LayoutSeg): boolean {
+  return 'isTab' in item;
+}
+
 /** Text in a §17.3.2.14 fitText region, whose advance is fixed. */
 function fixedWidth(seg: LayoutTextSeg): boolean {
   return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined;
@@ -151,6 +159,10 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
   let endsLatinWord = false;
   for (const item of line) {
     if (!('text' in item)) {
+      if (isTabBoundary(item)) {
+        capacity = 0;
+        marks = 0;
+      }
       cells += 1;
       earlierText = false;
       endsLatinWord = false;
@@ -253,7 +265,8 @@ export function onDemandHangingMark(
  * unconditional path compresses it (the end of the mark), and an automatic
  * East Asian/Latin gap its own width. A mark past `visibleEnd`, and anything
  * after its segment (hanging whitespace), hangs and, as at admission, takes
- * none. Returns the width removed (px). */
+ * none; nothing before the line's last tab takes any. Returns the width
+ * removed (px). */
 export function materializeOnDemandCompression(
   line: readonly LineItem[],
   overflowPx: number,
@@ -267,6 +280,8 @@ export function materializeOnDemandCompression(
   let previousText: LayoutTextSeg | undefined;
   for (const item of line) {
     if (!('text' in item)) {
+      // Only what follows the last tab lends (isTabBoundary).
+      if (isTabBoundary(item)) shares.length = 0;
       previousText = undefined;
       continue;
     }
