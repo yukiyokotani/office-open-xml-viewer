@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { wordJustifiedPunctuationCompressionAdmits, wordJustifiedPunctuationOnDemand } from './layout/line-compatibility.js';
+import type { DocGridCtx, LayoutTextSeg } from './line-breaker/model.js';
+import {
+  latinWordContinuations,
+  materializeOnDemandCompression,
+  onDemandLineFacts,
+  trailingLatinWordStart,
+} from './line-breaker/punctuation-on-demand.js';
 import { layoutStubParagraph } from './test-support/word-space-fit.test-support.js';
 
 describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
@@ -58,8 +65,54 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(width(lines[0]!)).toBeLessThanOrEqual(212 + 1e-6);
     });
 
+    it('takes a trailing Latin word as one candidate cell', () => {
+      // 15 cells of 10pt with one 、 (capacity 5pt), then the half-em digit
+      // word 1111 (20pt). C = 4pt: N counts the word once, p is the whole
+      // word: (4)(14) = 56 <= 32 (20 - 4). Per digit (N 19, p 5pt) the rule
+      // would refuse: (4)(17) = 68 > 32 (5 - 4).
+      const digits = `${'甲'.repeat(4)}、${'甲'.repeat(10)}1111${'甲'.repeat(6)}`;
+      const lines = layoutStubParagraph({ runs: [{ ...run, text: digits }], environment, bandPt: 166, justification: 'both' });
+      expect(lines[0]!.map((segment) => segment.text).join('')).toMatch(/1111$/);
+      expect(width(lines[0]!)).toBeCloseTo(166, 3);
+    });
+
     it('leaves left-aligned paragraphs to their full cells', () => {
       expect(layout(219, 'left').length).toBeGreaterThan(1);
+    });
+  });
+
+  describe('line facts', () => {
+    const seg = (text: string, extra: Partial<LayoutTextSeg> = {}) =>
+      ({ text, measuredWidth: 0, ...extra }) as unknown as LayoutTextSeg;
+    const mark = (extra: Partial<LayoutTextSeg> = {}) =>
+      seg('、', { punctuationCompressionCapacities: [{ end: 1, adjustmentPt: -5 }], ...extra });
+
+    it('counts a Latin word as one cell and makes it the candidate cell', () => {
+      expect(latinWordContinuations('甲1000×1414ab')).toBe(3 + 5);
+      expect(trailingLatinWordStart('甲甲1000')).toBe(2);
+      expect(trailingLatinWordStart('甲1000甲')).toBeUndefined();
+      // 甲, 、 and the four-digit word: three cells.
+      expect(onDemandLineFacts([seg('甲'), mark(), seg('1000')], 1, undefined).cells).toBe(3);
+    });
+
+    it('adds half of the linesAndChars delta to each mark', () => {
+      const narrowed = { type: 'linesAndChars', charSpacePt: -0.8 } as DocGridCtx;
+      const widened = { type: 'linesAndChars', charSpacePt: 1.6 } as DocGridCtx;
+      expect(onDemandLineFacts([seg('甲'), mark()], 1, undefined).capacity).toBeCloseTo(5, 9);
+      expect(onDemandLineFacts([seg('甲'), mark()], 1, narrowed).capacity).toBeCloseTo(4.6, 9);
+      expect(onDemandLineFacts([seg('甲'), mark()], 1, widened).capacity).toBeCloseTo(5.8, 9);
+    });
+
+    it('counts an automatic East Asian/Latin gap as a cell the overflow may close', () => {
+      const line = () => [seg('甲'), mark(), seg('1000', { autoSpaceBeforePt: 2.5, measuredWidth: 22.5 })];
+      expect(onDemandLineFacts(line(), 1, undefined)).toEqual({ capacity: 7.5, marks: 1, cells: 4 });
+      // At a line start the gap does not exist.
+      expect(onDemandLineFacts([seg('1000', { autoSpaceBeforePt: 2.5 })], 1, undefined).capacity).toBe(0);
+      const items = line();
+      expect(materializeOnDemandCompression(items, 3, 1, undefined)).toBeCloseTo(3, 9);
+      expect(items[2]!.autoSpaceLeadingPx).toBeCloseTo(1.5, 9);
+      expect(items[2]!.measuredWidth).toBeCloseTo(21.5, 9);
+      expect(items[1]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2 }]);
     });
   });
 });
