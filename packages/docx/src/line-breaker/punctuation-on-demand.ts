@@ -214,31 +214,46 @@ export function onDemandPrefixFacts(
  * the line end: marks ending after `end` take no share. */
 export type OnDemandVisibleEnd = Readonly<{ segment: LayoutTextSeg; end: number }>;
 
+/** Whitespace that hangs at a line end (U+0020, U+3000). */
+const HANGING_LINE_END_SPACE = /[ \u3000]+$/u;
+
 /** The mark that ends a closed line and hangs past it, however the line was
  * built (a whole segment, a joined unit, a split head or a later run after
- * an admitted one): the line without it still overflows `availablePx`, so
- * the mark starts at or after the admitted end. A mark inside an admitted
- * line ends it only as its candidate cell, whose advance exceeds the
- * overflow. */
+ * an admitted one), behind any hanging line-end whitespace: the line without
+ * the mark and that whitespace still overflows `availablePx`, so the mark
+ * starts at or after the admitted end. A mark inside an admitted line ends
+ * its visible part only as its candidate cell, whose advance exceeds the
+ * overflow. `advancePx` is the width of the mark and the whitespace. */
 export function onDemandHangingMark(
   line: readonly LineItem[],
   lineWidthPx: number,
   availablePx: number,
   advance: (seg: LayoutTextSeg, text: string) => number,
 ): (OnDemandVisibleEnd & Readonly<{ advancePx: number }>) | undefined {
-  const last = line.at(-1);
-  if (last === undefined || !('text' in last)) return undefined;
-  if (last.punctuationCompressionCapacities?.at(-1)?.end !== last.text.length) return undefined;
-  const start = graphemeClusterOffsets(last.text).at(-1) ?? 0;
-  const advancePx = advance(last, last.text) - advance(last, last.text.slice(0, start));
-  return lineWidthPx - advancePx > availablePx + 1e-6 ? { segment: last, end: start, advancePx } : undefined;
+  let spacePx = 0;
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item)) return undefined;
+    const visible = item.text.replace(HANGING_LINE_END_SPACE, '');
+    if (visible.length === 0) {
+      spacePx += advance(item, item.text);
+      continue;
+    }
+    spacePx += advance(item, item.text) - advance(item, visible);
+    if (!item.punctuationCompressionCapacities?.some((entry) => entry.end === visible.length)) return undefined;
+    const start = graphemeClusterOffsets(visible).at(-1) ?? 0;
+    const advancePx = spacePx + advance(item, visible) - advance(item, visible.slice(0, start));
+    return lineWidthPx - advancePx > availablePx + 1e-6 ? { segment: item, end: start, advancePx } : undefined;
+  }
+  return undefined;
 }
 
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
  * its segments, in proportion to each mark's capacity, at the place the
  * unconditional path compresses it (the end of the mark), and an automatic
- * East Asian/Latin gap its own width. A mark past `visibleEnd` hangs and,
- * as at admission, takes none. Returns the width removed (px). */
+ * East Asian/Latin gap its own width. A mark past `visibleEnd`, and anything
+ * after its segment (hanging whitespace), hangs and, as at admission, takes
+ * none. Returns the width removed (px). */
 export function materializeOnDemandCompression(
   line: readonly LineItem[],
   overflowPx: number,
@@ -246,21 +261,9 @@ export function materializeOnDemandCompression(
   grid: DocGridCtx | undefined,
   visibleEnd?: OnDemandVisibleEnd,
 ): number {
-  const hangs = (item: LayoutTextSeg, entry: Capacity): boolean =>
-    visibleEnd !== undefined && item === visibleEnd.segment && entry.end > visibleEnd.end;
-  const hanging = visibleEnd?.segment.punctuationCompressionCapacities
-    ?.filter((entry) => hangs(visibleEnd.segment, entry))
-    .reduce((sum, entry) => sum + capacityPx(visibleEnd.segment, entry, scale, grid), 0) ?? 0;
-  const total = onDemandLineFacts(line, scale, grid).capacity - hanging;
-  if (!(overflowPx > 0) || !(total > 0)) return 0;
-  const factor = Math.min(1, overflowPx / total);
-  const added = new Map<LayoutTextSeg, Array<{ end: number; adjustmentPt: number }>>();
-  const add = (seg: LayoutTextSeg, end: number, px: number) => {
-    let list = added.get(seg);
-    if (!list) added.set(seg, list = []);
-    list.push({ end, adjustmentPt: -px / scale });
-  };
-  let removed = 0;
+  if (!(overflowPx > 0)) return 0;
+  // The shares the visible line holds: a gap (`end` undefined) or a mark.
+  const shares: Array<{ item: LayoutTextSeg; end?: number; px: number }> = [];
   let previousText: LayoutTextSeg | undefined;
   for (const item of line) {
     if (!('text' in item)) {
@@ -268,19 +271,32 @@ export function materializeOnDemandCompression(
       continue;
     }
     if (item.text.length === 0) continue;
-    const gapShare = autoSpaceGapPx(item, scale, previousText !== undefined) * factor;
-    if (gapShare > 0) {
-      item.autoSpaceLeadingPx = autoSpaceLeadingAdvancePx(item, scale) - gapShare;
-      item.measuredWidth = (item.measuredWidth ?? 0) - gapShare;
-      removed += gapShare;
-    }
+    const gap = autoSpaceGapPx(item, scale, previousText !== undefined);
+    if (gap > 0) shares.push({ item, px: gap });
     for (const entry of item.punctuationCompressionCapacities ?? []) {
-      if (hangs(item, entry)) continue;
-      const share = capacityPx(item, entry, scale, grid) * factor;
-      if (!(share > 0)) continue;
-      add(item, entry.end, share);
+      if (item === visibleEnd?.segment && entry.end > visibleEnd.end) continue;
+      const px = capacityPx(item, entry, scale, grid);
+      if (px > 0) shares.push({ item, end: entry.end, px });
     }
+    if (item === visibleEnd?.segment) break;
     previousText = item;
+  }
+  const total = shares.reduce((sum, share) => sum + share.px, 0);
+  if (!(total > 0)) return 0;
+  const factor = Math.min(1, overflowPx / total);
+  const added = new Map<LayoutTextSeg, Array<{ end: number; adjustmentPt: number }>>();
+  let removed = 0;
+  for (const { item, end, px } of shares) {
+    const share = px * factor;
+    if (end === undefined) {
+      item.autoSpaceLeadingPx = autoSpaceLeadingAdvancePx(item, scale) - share;
+      item.measuredWidth = (item.measuredWidth ?? 0) - share;
+      removed += share;
+      continue;
+    }
+    let list = added.get(item);
+    if (!list) added.set(item, list = []);
+    list.push({ end, adjustmentPt: -share / scale });
   }
   for (const [seg, list] of added) {
     const byEnd = new Map<number, number>();
