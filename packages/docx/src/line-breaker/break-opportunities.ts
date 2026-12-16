@@ -59,7 +59,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { onDemandLineFacts, onDemandPrefixFacts } from './punctuation-on-demand.js';
+import { onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
@@ -1460,8 +1460,10 @@ function onDemandUnitOverflow(
   if (!items.some((item) => 'text' in item && item.punctuationCompressionCapacities !== undefined)) return undefined;
   const overflow = breakerState.currentWidth + unitWidth - availW();
   if (!(overflow > 0)) return 0;
-  const lastStart = graphemeClusterOffsets(last.text).at(-1) ?? 0;
-  const facts = onDemandLineFacts(items, scale);
+  // The candidate cell is the unit's last grapheme, or the whole Latin word
+  // that ends it (punctuation-on-demand.ts, latinWordContinuations).
+  const lastStart = trailingLatinWordStart(last.text) ?? graphemeClusterOffsets(last.text).at(-1) ?? 0;
+  const facts = onDemandLineFacts(items, scale, context.characterGrid);
   return wordJustifiedPunctuationCompressionAdmits({
     overflow,
     ...facts,
@@ -2201,22 +2203,22 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   if (!mixedSpaceExtended && !justifiedExtended && context.widthPolicy === 'bounded'
     && breakerState.punctuationMarksSeen) {
     const characters = [...s.text];
-    const lineFacts = onDemandLineFacts(breakerState.currentLine, scale);
+    const lineFacts = onDemandLineFacts(breakerState.currentLine, scale, characterGrid);
     const lastItem = breakerState.currentLine.at(-1);
-    const prefixFacts = onDemandPrefixFacts(s, scale, lastItem !== undefined && 'text' in lastItem && lastItem.text.length > 0);
+    const prefixFacts = onDemandPrefixFacts(s, scale, lastItem !== undefined && 'text' in lastItem && lastItem.text.length > 0, characterGrid);
     const overflowOf = (head: string): number => breakerState.currentWidth + strAdvance(s, head) - availW();
     const admittedHead = (head: string): boolean => {
       if (head.length === 0) return true;
       const overflow = overflowOf(head);
       if (fitsLineWidth(breakerState.currentWidth + strAdvance(s, head), availW())) return true;
-      const lastLength = [...head].at(-1)!.length;
+      const lastStart = trailingLatinWordStart(head) ?? head.length - [...head].at(-1)!.length;
       const facts = prefixFacts(head.length);
       return wordJustifiedPunctuationCompressionAdmits({
         overflow,
         capacity: lineFacts.capacity + facts.capacity,
         marks: lineFacts.marks + facts.marks,
         cells: lineFacts.cells + facts.cells,
-        cell: strAdvance(s, head) - strAdvance(s, head.slice(0, head.length - lastLength)),
+        cell: strAdvance(s, head) - strAdvance(s, head.slice(0, lastStart)),
       });
     };
     const admitted = (count: number): boolean => admittedHead(characters.slice(0, count).join(''));
