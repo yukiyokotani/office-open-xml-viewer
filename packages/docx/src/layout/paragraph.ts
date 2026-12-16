@@ -9269,7 +9269,8 @@ function projectAcquiredParagraph(
         ?? paragraph.numberingMarkerShapeInput?.fontSizePt ?? 0,
     },
   });
-  if (paragraph.numbering?.picBulletImagePath && lines[0] && !options.continuesFromPrevious) {
+  if (paragraph.numbering?.picBulletImagePath && lines[0] && !options.continuesFromPrevious
+    && paragraph.numberingMarkerShapeInput?.hidden !== true) {
     if (!numberingPlan) {
       throw new Error('Picture-bullet acquisition requires resolved marker font geometry');
     }

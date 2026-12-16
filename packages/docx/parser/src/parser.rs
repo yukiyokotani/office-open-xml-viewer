@@ -8970,10 +8970,9 @@ fn resolve_numbering_marker(
     } else {
         font_facts
     };
-    // The label keeps its text so every marker-presence check still sees a
-    // marker; layout hides it (`RunFontFacts::vanish`) and gives it no width
-    // under a space/nothing suffix. A hidden picture bullet is a zero-width label.
-    let picture_bullet = if marker_hidden { None } else { picture_bullet };
+    // The label keeps its text and picture so layout measures it exactly as for
+    // a visible label; layout hides it (`RunFontFacts::vanish`) and, under a
+    // space/nothing suffix, gives it no width.
     let (pic_bullet_image_path, pic_bullet_mime_type, pic_bullet_width_pt, pic_bullet_height_pt) =
         match picture_bullet {
             Some(picture) => {
@@ -38014,8 +38013,10 @@ mod numbering_marker_color_tests {
         assert_eq!(vanish(&bullet_para("", "", "", "")), None);
         let off = bullet_para(r#"<w:rPr><w:vanish w:val="0"/></w:rPr>"#, "", "", "");
         assert_eq!(off.numbering.as_ref().unwrap().text, "•");
+        assert_eq!(vanish(&off), None);
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");
         assert_eq!(mark.numbering.as_ref().unwrap().text, "•");
+        assert_eq!(vanish(&mark), None);
     }
 
     /// §17.9.24 + ST_HexColorAuto (§17.18.39) — `val="auto"` names no concrete

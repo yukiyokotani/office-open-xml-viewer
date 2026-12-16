@@ -289,7 +289,7 @@ export function resolveNumberingMarkerGeometry(
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
-  const markerWidthPt = numbering.picBulletImagePath
+  const markerWidthPt = zeroWidthLabel ? 0 : numbering.picBulletImagePath
     ? numbering.picBulletWidthPt ?? markerInput.fontSizePt
     : markerShape?.advancePt ?? 0;
   const markerShiftPt = numbering.jc === 'right'

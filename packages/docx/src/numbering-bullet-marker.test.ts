@@ -201,6 +201,36 @@ describe('hidden marker (level rPr w:vanish, §17.9.24 + §17.3.2.41)', () => {
   });
 });
 
+describe('hidden picture bullet (level rPr w:vanish)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('createImageBitmap',
+      vi.fn(async (_src: unknown) => ({ width: 1, height: 1, close: () => {} }) as unknown as ImageBitmap));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  // Glyph fallback "•" is wider than the 2.25pt picture; with suff=tab the label
+  // keeps its picture geometry, so the stops at 38.5 and 72pt resolve as visible.
+  const pic = (suff: string, hidden: boolean): NumberingInfo => ({
+    numId: 5, level: 0, format: 'bullet', text: '•', indentLeft: 36, tab: 0, suff,
+    picBulletImagePath: 'word/media/image1.gif', picBulletMimeType: 'image/gif',
+    picBulletWidthPt: 2.25, picBulletHeightPt: 2.25,
+    ...(hidden ? { fontFacts: { vanish: true } } : {}),
+  } as NumberingInfo);
+  const stops = [{ pos: 38.5, alignment: 'num', leader: 'none' }, { pos: 72, alignment: 'num', leader: 'none' }];
+  const bodyX = async (suff: string, hidden: boolean) => {
+    const fetchImage = async (_p: string, mime: string) => new Blob([ONE_BY_ONE_GIF], { type: mime });
+    const { fillTextCalls, drawImageCalls } = await render(pic(suff, hidden), fetchImage, 0, stops);
+    if (hidden) expect(drawImageCalls).toHaveLength(0);
+    return fillTextCalls.find((c) => c.text === 'body')!.x;
+  };
+  it('suff=tab: body where a visible picture label puts it', async () => {
+    expect(await bodyX('tab', true)).toBeCloseTo(await bodyX('tab', false), 5);
+  });
+  it('suff=space and suff=nothing: zero-width label', async () => {
+    expect(await bodyX('nothing', true)).toBeCloseTo(36, 5);
+    expect(await bodyX('space', true)).toBeCloseTo(36 + 16, 5);
+  });
+});
+
 describe('picture bullet marker (§17.9.9 lvlPicBulletId → §17.9.20 numPicBullet)', () => {
   beforeEach(() => {
     // createImageBitmap doesn't exist in node; stub the GIF's inspected 1×1
