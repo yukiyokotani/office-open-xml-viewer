@@ -8966,7 +8966,10 @@ fn resolve_numbering_marker(
         num_map.resolve_text(num_id, marker_level, counter)
     };
     let font_facts = if marker_hidden {
-        font_facts.map(|facts| RunFontFacts { vanish: Some(true), ..facts })
+        font_facts.map(|facts| RunFontFacts {
+            vanish: Some(true),
+            ..facts
+        })
     } else {
         font_facts
     };
@@ -38009,7 +38012,12 @@ mod numbering_marker_color_tests {
         // A tab suffix keeps the label text for its geometry (layout hides it).
         assert_eq!(hidden_num.text, "•");
         let vanish = |p: &DocParagraph| {
-            p.numbering.as_ref().unwrap().font_facts.as_ref().and_then(|facts| facts.vanish)
+            p.numbering
+                .as_ref()
+                .unwrap()
+                .font_facts
+                .as_ref()
+                .and_then(|facts| facts.vanish)
         };
         assert_eq!(vanish(&hidden), Some(true));
         // The flag lives in the private font facts: the public numbering object
@@ -38031,10 +38039,13 @@ mod numbering_marker_color_tests {
     /// suffix geometry. Numbering object, suffix and font facts always stay.
     #[test]
     fn hidden_label_projection_follows_the_suffix() {
-        const R: &str = "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+        const R: &str =
+            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
         const V: &str = "xmlns:v=\"urn:schemas-microsoft-com:vml\"";
         let media: HashMap<String, String> =
-            [("rId1".to_string(), "word/media/image1.gif".to_string())].into_iter().collect();
+            [("rId1".to_string(), "word/media/image1.gif".to_string())]
+                .into_iter()
+                .collect();
         let project = |suff: &str, vanish: bool, picture: bool| {
             let numbering = format!(
                 r#"<w:numbering{NS} {R} {V}>
@@ -38047,8 +38058,16 @@ mod numbering_marker_color_tests {
                   </w:lvl></w:abstractNum>
                   <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
                 </w:numbering>"#,
-                pic = if picture { r#"<w:lvlPicBulletId w:val="0"/>"# } else { "" },
-                rpr = if vanish { "<w:rPr><w:vanish/></w:rPr>" } else { "" },
+                pic = if picture {
+                    r#"<w:lvlPicBulletId w:val="0"/>"#
+                } else {
+                    ""
+                },
+                rpr = if vanish {
+                    "<w:rPr><w:vanish/></w:rPr>"
+                } else {
+                    ""
+                },
             );
             let body_xml = format!(
                 r#"<w:document{NS}><w:body><w:p><w:pPr>
@@ -38056,14 +38075,27 @@ mod numbering_marker_color_tests {
                 </w:pPr><w:r><w:t>item</w:t></w:r></w:p></w:body></w:document>"#
             );
             let doc = roxmltree::Document::parse(&body_xml).unwrap();
-            let body = doc.root_element().descendants().find(|n| n.tag_name().name() == "body").unwrap();
+            let body = doc
+                .root_element()
+                .descendants()
+                .find(|n| n.tag_name().name() == "body")
+                .unwrap();
             let mut num_map = NumberingMap::parse(&numbering, &media);
             parse_body_elements(
-                body, &StyleMap::parse(""), &mut num_map, &HashMap::new(), &ChartMap::default(),
-                &HashMap::new(), &ThemeColors::default(), &HashMap::new(),
+                body,
+                &StyleMap::parse(""),
+                &mut num_map,
+                &HashMap::new(),
+                &ChartMap::default(),
+                &HashMap::new(),
+                &ThemeColors::default(),
+                &HashMap::new(),
             )
             .into_iter()
-            .find_map(|e| match e { BodyElement::Paragraph(p) => Some(*p), _ => None })
+            .find_map(|e| match e {
+                BodyElement::Paragraph(p) => Some(*p),
+                _ => None,
+            })
             .unwrap()
             .numbering
             .unwrap()
@@ -38072,13 +38104,24 @@ mod numbering_marker_color_tests {
             for suff in [r#"<w:suff w:val="space"/>"#, r#"<w:suff w:val="nothing"/>"#] {
                 let hidden = project(suff, true, picture);
                 assert_eq!(hidden.text, "", "{suff} picture={picture}");
-                assert!(hidden.pic_bullet_image_path.is_none() && hidden.pic_bullet_mime_type.is_none());
-                assert!(hidden.pic_bullet_width_pt.is_none() && hidden.pic_bullet_height_pt.is_none());
+                assert!(
+                    hidden.pic_bullet_image_path.is_none() && hidden.pic_bullet_mime_type.is_none()
+                );
+                assert!(
+                    hidden.pic_bullet_width_pt.is_none() && hidden.pic_bullet_height_pt.is_none()
+                );
                 assert!(!hidden.suff.is_empty());
-                assert_eq!(hidden.font_facts.as_ref().and_then(|f| f.vanish), Some(true));
+                assert_eq!(
+                    hidden.font_facts.as_ref().and_then(|f| f.vanish),
+                    Some(true)
+                );
             }
             // A visible label is untouched; a tab suffix (explicit or default) keeps it.
-            for (suff, vanish) in [("", true), (r#"<w:suff w:val="tab"/>"#, true), (r#"<w:suff w:val="space"/>"#, false)] {
+            for (suff, vanish) in [
+                ("", true),
+                (r#"<w:suff w:val="tab"/>"#, true),
+                (r#"<w:suff w:val="space"/>"#, false),
+            ] {
                 let kept = project(suff, vanish, picture);
                 assert_eq!(kept.text, "•", "{suff} vanish={vanish} picture={picture}");
                 assert_eq!(kept.pic_bullet_image_path.is_some(), picture);

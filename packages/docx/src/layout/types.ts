@@ -1532,8 +1532,10 @@ export interface NumberingMarkerShapeInput {
   /** TextShapeRequest.scriptClassLanguage of those run properties. */
   readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
-  /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41): the label has no glyph
-   * and no width, while the suffix (§17.9.28) and indents still apply. */
+  /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41) on a tab-suffix label:
+   * the label keeps its measured width and placement, but paint and the text
+   * index skip it. Space/nothing suffixes never reach layout hidden — the
+   * parser emits them as an empty label. */
   readonly hidden?: true;
 }
 
