@@ -282,6 +282,41 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     }
   });
 
+  it('gives a hanging mark of a later run no share of an earlier admission', async () => {
+    // The line is admitted with 丙丁 in the first run; the 、 of the next run
+    // (a formatting seam) hangs past the end and lends nothing.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲甲甲甲、丙丁'), textRun('、戊己', { kerning: 10 })], 'both')], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲甲甲、丙丁、');
+    for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
+  });
+
+  it('lends no on-demand capacity from a fitText region', async () => {
+    // 甲） fitted to 40 pt with +4.8 pt spacing keeps its 40 pt: the spacing
+    // its fixed width excludes is no blank to take, so 乙 wraps.
+    const { canvas, fills } = makeRecordingCanvas();
+    const fit = { fitTextVal: 800, fitTextId: 7, charSpacing: 4.8 };
+    const model = {
+      ...doc([para([textRun('甲）', fit), textRun('乙丙、丁')], 'both')], section({ pageWidth: 58 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 58 });
+
+    const ink = glyphInk(fills, {});
+    const fitted = ink.find((glyph) => glyph.text === '甲')!;
+    const next = ink.find((glyph) => glyph.text === '乙')!;
+    if (next.y === fitted.y) expect(next.left - fitted.left).toBeGreaterThanOrEqual(40 - 1e-6);
+  });
+
   it('counts only the blank of a positive run spacing as on-demand capacity', async () => {
     // Positive spacing suppresses the glyph compression of ） (as on the
     // unconditional path); half of its 4 px spacing is all an admitted line

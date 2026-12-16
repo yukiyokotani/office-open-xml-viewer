@@ -2371,7 +2371,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     justifiedOverflow = overflow ?? 0;
   }
   let punctuationOverflow = 0;
-  let punctuationVisibleLength: number | undefined;
   if (punctuationExtendedTo !== undefined) {
     // The final head (after kinsoku and hanging) is admitted by its part
     // inside the line: a closing mark hanging past the end takes no
@@ -2384,7 +2383,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     }
     if ([...prefix].length > naturalRawSplit) {
       punctuationOverflow = Math.max(0, punctuationOverflowOf!(inside(prefix)));
-      if (inside(prefix).length < prefix.length) punctuationVisibleLength = inside(prefix).length;
     }
   }
   if (breakerState.currentLine.length === 0) {
@@ -2413,9 +2411,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       ...slicedTextMetadata(s, 0, prefix.length),
     };
     addToLine(headSeg, pw, h, asc, desc);
-    if (punctuationOverflow > 0 && punctuationVisibleLength !== undefined) {
-      breakerState.punctuationVisibleEnd = { segment: headSeg, end: punctuationVisibleLength };
-    }
     const tail = s.text.slice(prefix.length);
     if (tail) {
       breakerState.queue.unshift({
