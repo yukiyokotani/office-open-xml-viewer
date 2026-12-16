@@ -5472,11 +5472,19 @@ function drawShape(
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
   if (!hitStroke && shape.text) {
-    const stacked = shape.text.vert === 'wordArtVert' || shape.text.vert === 'wordArtVertRtl';
-    if (stacked && (shape.flipH || shape.flipV)) {
-      // Issue #1668 Excel controls: WordArt stays readable under flipH;
-      // flipV turns its unmirrored frame 180 degrees. Cancel the shape mirror
-      // first, keeping the authored rotation and physical text insets.
+    if (shape.flipH || shape.flipV) {
+      // ECMA-376 §20.1.7.6 flips the geometry; it says nothing of the text.
+      // Excel never mirrors a text body: flipH leaves it as unflipped, and
+      // flipV turns it 180 degrees about the frame centre (anchor and insets
+      // turn with it), so both flips equal flipV. Observed in Excel for Mac
+      // exports of the stacked WordArt controls (#1668) and of the public
+      // specimen xlsx-030 (#2533: horz, vert, vert270 and eaVert, each with
+      // flipH, flipV, both, and rot 30 with flipH). The angle rot + 180·flipV
+      // is the same for both decompositions of one reflected matrix
+      // (rot θ + flipH equals rot θ+180 + flipV), so the parser's flattened
+      // group flips apply as they are. This differs from PowerPoint's
+      // readable-half-plane rule (pptx shapeTextRotation). Cancel the shape
+      // mirror, keeping the authored rotation, then turn for flipV.
       ctx.save();
       ctx.translate(sw / 2, sh / 2);
       ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
