@@ -211,40 +211,29 @@ function anchoredParagraphLines(floats: string, text: string | readonly string[]
   });
 }
 
-describe('hidden numbering label beside a float window (§17.9.6, §17.3.2.41)', () => {
-  // 504pt column at x=54, 480x60pt square float at the paragraph's top-left, no
-  // wrap distances: the first line's only window is [534, 558]. The hidden
-  // label's suffix stop (558, the window's trailing edge) is not inside it, so
-  // the tab adds no gap and the body stays at the wrap edge on line 1.
-  it('adds no gap when the suffix stop is the window trailing edge', () => {
-    const tabs = '<w:tabs><w:tab w:val="num" w:pos="9600"/></w:tabs>';
-    const input = bytes('<w:ind w:left="0" w:firstLine="0"/>', tabs, undefined,
-      { own: true, hidden: true, jcRight: true, wide: true, text: 'X' });
-    const line = firstItemLine(input);
-    expect(line.marker).toBeUndefined();
-    expect(line.body).toBe(534);
-    // On the float's own rows (top at 64pt), not dropped 60pt below it.
-    expect(line.bodyY).toBeLessThan(100);
+describe('hidden numbering label beside a float window (§17.9.24, §17.3.2.41)', () => {
+  // A hidden label with a tab suffix keeps its measured geometry: the body sits
+  // exactly where a visible label puts it, and only the glyphs go (no marker).
+  const same = (ind: string, tabs: string, variant: Parameters<typeof bytes>[3]) => {
+    const visible = firstItemLine(bytes(ind, tabs, undefined, { ...variant, hidden: false }));
+    const hidden = firstItemLine(bytes(ind, tabs, undefined, { ...variant, hidden: true }));
+    expect(hidden.marker).toBeUndefined();
+    expect(hidden.body).toBe(visible.body);
+    expect(hidden.bodyY).toBe(visible.bodyY);
+    return hidden;
+  };
+  const wide = { own: true, jcRight: true, wide: true, text: 'X' };
+  it('window trailing edge', () => {
+    same('<w:ind w:left="0" w:firstLine="0"/>', '<w:tabs><w:tab w:val="num" w:pos="9600"/></w:tabs>', wide);
   });
-
-  it('measures the window edge past a hanging indent', () => {
-    // left 36pt hanging 18pt, num tab at 492pt: the window is [534, 558] and the
-    // stop (546) is inside it, so the body goes there.
-    const tabs = '<w:tabs><w:tab w:val="num" w:pos="9840"/></w:tabs>';
-    const line = firstItemLine(bytes('<w:ind w:left="720" w:hanging="360"/>', tabs, undefined,
-      { own: true, hidden: true, jcRight: true, wide: true, text: 'X' }));
-    expect(line.body).toBe(546);
-    expect(line.bodyY).toBeLessThan(100);
+  it('hanging indent', () => {
+    same('<w:ind w:left="720" w:hanging="360"/>', '<w:tabs><w:tab w:val="num" w:pos="9840"/></w:tabs>', wide);
   });
-
-  it('fits the stop to a float on the trailing side that leaves the leading edge unchanged', () => {
-    // Right float: the window is [54, 78]; the num stop at 1200tw (60pt) is
-    // beyond the label end, the next default stop (114) is outside the window.
-    const tabs = '<w:tabs><w:tab w:val="num" w:pos="1200"/></w:tabs>';
-    const line = firstItemLine(bytes('<w:ind w:left="0" w:firstLine="0"/>', tabs, undefined,
-      { own: true, rightFloat: true, hidden: true, jcRight: true, wide: true, text: 'X' }));
-    expect(line.body).toBe(54);
-    expect(line.bodyY).toBeLessThan(100);
+  it('float on the trailing side', () => {
+    same('<w:ind w:left="0" w:firstLine="0"/>', '<w:tabs><w:tab w:val="num" w:pos="1200"/></w:tabs>', { ...wide, rightFloat: true });
+  });
+  it('RTL paragraph', () => {
+    same('<w:ind w:left="0" w:firstLine="0"/>', '', { ...wide, rtl: true });
   });
 });
 

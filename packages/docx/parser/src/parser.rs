@@ -8970,7 +8970,9 @@ fn resolve_numbering_marker(
     } else {
         font_facts
     };
-    let text = if marker_hidden { String::new() } else { text };
+    // The label keeps its text so every marker-presence check still sees a
+    // marker; layout hides it (`RunFontFacts::vanish`) and gives it no width
+    // under a space/nothing suffix. A hidden picture bullet is a zero-width label.
     let picture_bullet = if marker_hidden { None } else { picture_bullet };
     let (pic_bullet_image_path, pic_bullet_mime_type, pic_bullet_width_pt, pic_bullet_height_pt) =
         match picture_bullet {
@@ -37999,7 +38001,8 @@ mod numbering_marker_color_tests {
     fn lvl_rpr_vanish_hides_marker_text() {
         let hidden = bullet_para("<w:rPr><w:vanish/></w:rPr>", "", "", "");
         let hidden_num = hidden.numbering.as_ref().expect("numbering kept");
-        assert_eq!(hidden_num.text, "");
+        // A tab suffix keeps the label text for its geometry (layout hides it).
+        assert_eq!(hidden_num.text, "•");
         let vanish = |p: &DocParagraph| {
             p.numbering.as_ref().unwrap().font_facts.as_ref().and_then(|facts| facts.vanish)
         };

@@ -162,50 +162,42 @@ describe('symbol/wingdings glyph bullet markers (§17.9.6 rPr + §17.3.2.26 rFon
   });
 });
 
-describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
-  // §17.9.6 scopes the level rPr to the label; the suffix (§17.9.28) is
-  // specified separately. A hidden label is a zero-width label followed by the
-  // authored suffix at the authored indents; nothing of the label is painted.
-  // Paragraph indentLeft is 36pt; the body x is the "body" fillText x.
-  const hiddenNum = (suff: string): NumberingInfo => ({
-    numId: 4, level: 0, format: 'decimal', text: '',
+describe('hidden marker (level rPr w:vanish, §17.9.24 + §17.3.2.41)', () => {
+  // Nothing of a hidden label is painted. With a tab suffix it keeps its
+  // measured geometry (body exactly where a visible label puts it); with a
+  // space or nothing suffix it is zero-width and the suffix follows. Paragraph indentLeft is 36pt.
+  const numFor = (suff: string, hidden: boolean): NumberingInfo => ({
+    numId: 4, level: 0, format: 'decimal', text: '1',
     indentLeft: 36, tab: 0, suff,
-    fontFacts: { vanish: true },
+    ...(hidden ? { fontFacts: { vanish: true } } : {}),
   } as NumberingInfo);
-  const bodyX = async (suff: string, indentFirst: number, tabStops?: unknown[], pageWidth = 400) => {
-    const { fillTextCalls, drawImageCalls } = await render(hiddenNum(suff), undefined, indentFirst, tabStops, pageWidth);
-    expect(drawImageCalls).toHaveLength(0);
-    expect(fillTextCalls.map((c) => c.text).join('')).toBe('body');
-    return fillTextCalls[0]!.x;
+  const bodyX = async (suff: string, hidden: boolean, indentFirst: number, tabStops?: unknown[], pageWidth = 400) => {
+    const { fillTextCalls } = await render(numFor(suff, hidden), undefined, indentFirst, tabStops, pageWidth);
+    // No marker glyph is painted for a hidden label (the visible one draws '1').
+    if (hidden) expect(fillTextCalls.some((c) => c.text === '1')).toBe(false);
+    return fillTextCalls.find((c) => c.text !== '1')!.x;
   };
   const numStop = [{ pos: 84, alignment: 'num', leader: 'none' }];
-
-  it('suff=tab with firstLine 0 and a num tab stop: body at the stop', async () => {
-    expect(await bodyX('tab', 0, numStop)).toBeCloseTo(84, 5);
+  const atIndent = [{ pos: 36, alignment: 'num', leader: 'none' }, ...numStop];
+  it.each([
+    ['num tab stop', 0, numStop, 400],
+    ['num stop at the indent (coincident)', 0, atIndent, 400],
+    ['no custom stop', 0, undefined, 400],
+    ['hanging indent', -18, numStop, 400],
+    ['60pt column', 0, [{ pos: 36, alignment: 'num', leader: 'none' }], 60],
+  ] as const)('suff=tab, %s: body where a visible label puts it', async (_name, indentFirst, stops, width) => {
+    expect(await bodyX('tab', true, indentFirst, stops as unknown[] | undefined, width))
+      .toBeCloseTo(await bodyX('tab', false, indentFirst, stops as unknown[] | undefined, width), 5);
   });
-  it('suff=tab: a num stop at the indent is not consumed by the hidden label', async () => {
-    const stops = [{ pos: 36, alignment: 'num', leader: 'none' }, ...numStop];
-    expect(await bodyX('tab', 0, stops)).toBeCloseTo(84, 5);
-  });
-  it('suff=tab: a stop beyond the line band adds no gap (as an ordinary tab at an empty line start)', async () => {
-    // 60pt column, indentLeft 36 => 24pt band; the next stop after the label is
-    // the 72pt default tab, outside it: body stays at the label end.
-    const stops = [{ pos: 36, alignment: 'num', leader: 'none' }];
-    expect(await bodyX('tab', 0, stops, 60)).toBeCloseTo(36, 5);
-  });
-  it('suff=tab with firstLine 0 and no custom stop: body at the next default stop', async () => {
-    expect(await bodyX('tab', 0)).toBeGreaterThan(36);
-  });
-  it('suff=tab with a hanging indent: body at the indent', async () => {
-    expect(await bodyX('tab', -18, numStop)).toBeCloseTo(36, 5);
+  it('suff=tab with a num stop: body at the stop', async () => {
+    expect(await bodyX('tab', true, 0, numStop)).toBeCloseTo(84, 5);
   });
   it('suff=space adds only the space advance after the zero-width label', async () => {
-    const x = await bodyX('space', 0);
     // The recording canvas measures every character at the 16pt font size.
-    expect(x).toBeCloseTo(36 + 16, 5);
+    expect(await bodyX('space', true, 0)).toBeCloseTo(36 + 16, 5);
   });
   it('suff=nothing leaves no gap', async () => {
-    expect(await bodyX('nothing', 0)).toBeCloseTo(36, 5);
+    expect(await bodyX('nothing', true, 0)).toBeCloseTo(36, 5);
   });
 });
 

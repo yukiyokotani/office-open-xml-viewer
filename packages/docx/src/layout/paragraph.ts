@@ -116,7 +116,6 @@ import {
 import {
   numberingMarkerPhysicalLeft,
   resolveNumberingMarkerGeometry,
-  fitHiddenSuffixOffsetPt,
   shapeNumberingMarkerText,
 } from './numbering-marker.js';
 import {
@@ -3131,7 +3130,6 @@ interface RetainedNumberingPlan {
   readonly markerShiftPt: number;
   readonly shape: NonNullable<ReturnType<typeof shapeNumberingMarkerText>>['shape'] | null;
   readonly lineBox?: import('./numbering-marker.js').NumberingMarkerLineBox;
-  readonly hiddenLabelEndPt?: number;
 }
 
 function retainedNumberingPlan(
@@ -3193,7 +3191,7 @@ function numberingFirstLineWindow(
   const usesResolvedBodyOffset = !context.baseRtl
     || ((numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0);
   if (!numbering || !markerInput || !service || !usesResolvedBodyOffset
-    || (numbering.text === '' && numbering.picBulletImagePath == null && markerInput.hidden !== true)) return undefined;
+    || (numbering.text === '' && numbering.picBulletImagePath == null)) return undefined;
   // `word-numbered-window-frame` (modes absent/12/14): marker,
   // custom stops and automatic grid follow each actual column float window;
   // the implicit hanging stop remains at max(indent, window). This is NOT
@@ -3221,10 +3219,8 @@ function numberingFirstLineWindow(
     && paragraph.runs.some(run => run.type === 'text' && run.text.trim().length > 0);
   return {
     authoredFirstIndentPx: paragraph.indentFirst,
-    ...(markerInput.hidden === true && (numbering.suff || 'tab') === 'tab' ? { hidden: true as const } : {}),
     ...(numberedWindowFrameApplies ? { columnOriginInsetPx: context.physicalIndentLeftPt } : {}),
-    bodyIndentAt: (markerLeadingEdgePx, windowTrailingEdgePx) => {
-      const geometry = resolveNumberingMarkerGeometry(numbering, markerInput, {
+    bodyIndentAt: (markerLeadingEdgePx) => resolveNumberingMarkerGeometry(numbering, markerInput, {
       authoredFirstIndentPt: markerLeadingEdgePx,
       ...(numberedWindowFrameApplies ? { suffixFrameOriginPt: markerLeadingEdgePx - paragraph.indentFirst } : {}),
       // Tab stops are measured from the leading margin: the right one in RTL.
@@ -3233,11 +3229,7 @@ function numberingFirstLineWindow(
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
       baseRtl: context.baseRtl,
-      }, service);
-      // A hidden label's suffix stop outside the window adds no gap: the same
-      // rule as the static path (fitHiddenSuffixOffsetPt), in window coordinates.
-      return fitHiddenSuffixOffsetPt(geometry, geometry.bodyOffsetPt, windowTrailingEdgePx);
-    },
+    }, service).bodyOffsetPt,
   };
 }
 
@@ -3276,7 +3268,8 @@ function numberingMarkerPlacements(
   line: LineLayout,
   movedLeadingEdgePx?: number,
 ): readonly TextPlacement[] {
-  if (!plan.shape || plan.markerText === '') return [];
+  // A hidden label (level rPr w:vanish) is not painted; its geometry is kept.
+  if (!plan.shape || plan.markerText === '' || paragraph.numberingMarkerShapeInput?.hidden === true) return [];
   const shape = plan.shape;
   const markerLeftPt = numberingMarkerPhysicalLeft({
     baseRtl: context.baseRtl,
@@ -4839,8 +4832,7 @@ function planMeasuredLines(
       ...(context.wordWrap === false ? { wordWrap: false } : {}),
       firstLineIndentPt: context.firstIndentPt,
       ...(lineIndex === 0 && numberingPlan
-        ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx
-          ?? fitHiddenSuffixOffsetPt(numberingPlan, numberingPlan.bodyOffsetPt, availableWidthPt) } }
+        ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
       ...(decimalAutoTabPt === undefined ? {} : { decimalAutoTabPt }),
       ...(onlyMath?.display ? {
@@ -8355,8 +8347,7 @@ export function acquireParagraphResult(
   // first line at the same resolved body offset it is placed at, with the
   // admission of applyNumberingBodyOffset (numbering-marker.ts).
   const resolvesBodyOffset = numberingPlan !== undefined && !options.context.numberingMarkerGeometry
-    && (paragraph.numbering?.text !== '' || paragraph.numbering?.picBulletImagePath != null
-      || paragraph.numberingMarkerShapeInput?.hidden === true)
+    && (paragraph.numbering?.text !== '' || paragraph.numbering?.picBulletImagePath != null)
     && (!options.context.baseRtl
       || ((paragraph.numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0));
   const acquisitionOptions = numberingPlan && !options.context.numberingMarkerGeometry

@@ -28,24 +28,6 @@ export interface NumberingMarkerGeometry {
   readonly markerShiftPt: number;
   readonly shape: TextShapeResult | null;
   readonly lineBox?: NumberingMarkerLineBox;
-  /** Hidden label (§17.9.6 + §17.3.2.41) with a tab suffix only: where the body
-   * starts when the suffix stop is out of the line band (no gap, as an ordinary
-   * tab that does not fit an empty line, §17.3.1.37). See {@link fitHiddenSuffixOffsetPt}. */
-  readonly hiddenLabelEndPt?: number;
-}
-
-/** The first-line body offset of a numbered paragraph given its line band. A
- * hidden label's suffix tab goes to the next stop only when that stop is inside
- * the band; otherwise it contributes no gap, like every tab at an empty line
- * start. Everything else keeps the offset unchanged. */
-export function fitHiddenSuffixOffsetPt(
-  plan: Readonly<{ bodyOffsetPt: number; hiddenLabelEndPt?: number }> | undefined,
-  offsetPt: number,
-  bandWidthPt: number,
-): number {
-  return plan?.hiddenLabelEndPt !== undefined
-    && offsetPt === plan.bodyOffsetPt && offsetPt >= bandWidthPt
-    ? plan.hiddenLabelEndPt : offsetPt;
 }
 
 /** Marker interval in the paragraph's logical-leading coordinate system. */
@@ -98,7 +80,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
 ): Context {
   const { numbering, markerInput, service } = input;
   const hasMarker = numbering != null
-    && (numbering.text !== '' || numbering.picBulletImagePath != null || markerInput?.hidden === true);
+    && (numbering.text !== '' || numbering.picBulletImagePath != null);
   const usesResolvedBodyOffset = hasMarker
     && (!context.baseRtl
       || ((numbering?.suff || 'tab') === 'tab' && input.authoredFirstIndentPt < 0));
@@ -282,7 +264,16 @@ export function resolveNumberingMarkerGeometry(
     const parts = service.symbolText?.({ ...keptSlots, text: character });
     return parts?.length === 1 && !parts[0]!.mapped ? parts[0]!.text : character;
   }).join('');
-  const markerText = numbering.picBulletImagePath ? ''
+  // Hidden label (§17.9.24 applies the level rPr to the label, §17.3.2.41
+  // vanish): nothing of it is painted (numberingMarkerPlacements). The suffix
+  // (§17.9.28) is specified separately from the label. With a tab suffix the
+  // label keeps its measured width, so the suffix stop resolves exactly as for a
+  // visible label on every layout path; the one approximation is a hidden label
+  // wide enough to pass a stop, which no producer relies on. A space or nothing
+  // suffix has no stop to resolve, so the hidden label is zero-width there (as an
+  // empty lvlText) and the suffix follows it.
+  const zeroWidthLabel = markerInput.hidden === true && (numbering.suff || 'tab') !== 'tab';
+  const markerText = zeroWidthLabel || numbering.picBulletImagePath ? ''
     : converted || !anyConverted ? judgedText : authoredKept();
   const markerLayout = markerText
     ? shapeNumberingMarkerText(
@@ -321,19 +312,11 @@ export function resolveNumberingMarkerGeometry(
   } else if (suffix === 'tab') {
     bodyOffsetPt = 0;
     // `word-numbering-marker-overflow-tab-advance`
-    // A hidden label (§17.9.6 + §17.3.2.41) has no width: its suffix tab is an
-    // ordinary tab from the label end, to the next stop strictly after it
-    // (§17.9.28), even when the label ends exactly at the indent; a list stop
-    // coincident with the indent is not consumed as it is for a visible label.
-    const hidden = markerInput.hidden === true;
-    const suffixStop = hidden
-      ? (margin: number, stops: readonly TabStop[], dflt: number) => nextTabStop(margin, [...stops], dflt)
-      : numberingSuffixTabStop;
-    if (markerEndPt > 0 || (hidden && markerEndPt === 0)) {
+    if (markerEndPt > 0) {
       const origin = input.suffixFrameOriginPt;
       const stop = origin === undefined
-        ? suffixStop(input.physicalIndentLeftPt + markerEndPt, input.tabStops, input.defaultTabPt)
-        : suffixStop(input.physicalIndentLeftPt + markerEndPt - origin,
+        ? numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt, input.tabStops, input.defaultTabPt)
+        : numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt - origin,
           [...input.tabStops, { pos: Math.max(input.physicalIndentLeftPt, origin) - origin, alignment: 'num', leader: 'none' }],
           input.defaultTabPt);
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.physicalIndentLeftPt : markerEndPt;
@@ -342,14 +325,14 @@ export function resolveNumberingMarkerGeometry(
   // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix
   // body may start inside the hanging region (§17.9.28), never before the
   // paragraph frame edge; right-to-left keeps the clamp at the start indent.
-  const bodyFloorPt = wordNumberingSuffixBodyFloorPt({
-    baseRtl: input.baseRtl === true,
-    physicalIndentLeftPt: input.physicalIndentLeftPt,
-  });
-  bodyOffsetPt = Math.max(bodyFloorPt, bodyOffsetPt);
+  bodyOffsetPt = Math.max(
+    wordNumberingSuffixBodyFloorPt({
+      baseRtl: input.baseRtl === true,
+      physicalIndentLeftPt: input.physicalIndentLeftPt,
+    }),
+    bodyOffsetPt,
+  );
   return {
-    ...(markerInput.hidden === true && suffix === 'tab'
-      ? { hiddenLabelEndPt: Math.max(bodyFloorPt, markerEndPt) } : {}),
     bodyOffsetPt,
     markerText,
     markerWidthPt,
