@@ -567,8 +567,17 @@ function numberedFirstLineBody(
   const leadingEdge = numbering.columnOriginInsetPx === undefined
     ? Math.max(Math.max(0, windowEdge) + authored, windowEdge)
     : windowEdge + numbering.columnOriginInsetPx + authored;
-  if (numbering.columnOriginInsetPx === undefined && leadingEdge <= authored) return null;
-  return { windowEdge, leadingEdge, bodyIndent: Math.max(leadingEdge, numbering.bodyIndentAt(leadingEdge, windowEdge + lineMaxWidth)) };
+  // A hidden label has a suffix stop to fit to this window even where the
+  // window leaves its leading edge unchanged (a float on the trailing side).
+  if (numbering.columnOriginInsetPx === undefined && leadingEdge <= authored
+    && numbering.hidden !== true) return null;
+  // The window's trailing edge in the same coordinates as the body start: the
+  // window runs from `base + hangingOffset` to `base + lineMaxWidth`, because
+  // lineMaxWidth already carries the hanging adjustment (see placeNumberingFirstLine).
+  return {
+    windowEdge, leadingEdge,
+    bodyIndent: Math.max(leadingEdge, numbering.bodyIndentAt(leadingEdge, base + lineMaxWidth)),
+  };
 }
 
 /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: the width a numbered first line's text

@@ -17,19 +17,22 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 // A 144pt square-wrapped picture at the 54pt margin, distR 9pt: wrap edge 207pt.
 const float = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="F"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="F"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdMissing"/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
 
-function bytes(ind: string, levelTabs = '', styleOrigin?: string, variant: { own?: boolean; hidden?: boolean; jcRight?: boolean; wide?: boolean; text?: string; empty?: boolean; rtl?: boolean; defaultsPPr?: string; compatFlags?: string; suff?: string } = {}): Uint8Array {
+function bytes(ind: string, levelTabs = '', styleOrigin?: string, variant: { rightFloat?: boolean; own?: boolean; hidden?: boolean; jcRight?: boolean; wide?: boolean; text?: string; empty?: boolean; rtl?: boolean; defaultsPPr?: string; compatFlags?: string; suff?: string } = {}): Uint8Array {
   const enc = new TextEncoder();
   const p = (body: string, ppr = '') => `<w:p><w:pPr>${ppr}<w:spacing w:before="0" w:after="0"/></w:pPr>${body}</w:p>`;
   const floatBase = variant.wide
     // A 480x60pt square float with no wrap distances (the hidden-label repro).
     ? float.replaceAll('cx="1828800" cy="914400"', 'cx="6096000" cy="762000"').replace('distL="114300" distR="114300"', 'distL="0" distR="0"')
     : float;
-  const item = p(variant.empty ? '' : `${variant.own ? floatBase : ''}<w:r><w:t>${variant.text ?? 'word'}</w:t></w:r>`, (styleOrigin === undefined
+  const sideFloat = variant.rightFloat
+    ? floatBase.replace('<wp:posOffset>0</wp:posOffset></wp:positionH>', '<wp:align>right</wp:align></wp:positionH>')
+    : floatBase;
+  const item = p(variant.empty ? '' : `${variant.own ? sideFloat : ''}<w:r><w:t>${variant.text ?? 'word'}</w:t></w:r>`, (styleOrigin === undefined
     ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : '<w:pStyle w:val="ListItem"/>')
     + (variant.rtl ? '<w:bidi/>' : ''));
   const floatXml = variant.rtl
     ? floatBase.replace('<wp:posOffset>0</wp:posOffset></wp:positionH>', '<wp:align>right</wp:align></wp:positionH>')
-    : floatBase;
+    : sideFloat;
   const styles = `<w:styles ${W}><w:docDefaults><w:pPrDefault><w:pPr>${variant.defaultsPPr ?? ''}</w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:styleId="ListItem"><w:name w:val="List Item"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>${styleOrigin ?? ''}</w:pPr></w:style></w:styles>`;
   const doc = `<w:document ${W}><w:body>${p(`${variant.own ? '' : floatXml}<w:r><w:t>host</w:t></w:r>`)}${item}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   const numbering = `<w:numbering ${W}><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>${variant.suff ? `<w:suff w:val="${variant.suff}"/>` : ''}<w:lvlText w:val="%1."/><w:lvlJc w:val="${variant.jcRight ? 'right' : 'left'}"/><w:pPr>${levelTabs}${ind}</w:pPr>${variant.hidden ? '<w:rPr><w:vanish/></w:rPr>' : ''}</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`;
@@ -221,6 +224,26 @@ describe('hidden numbering label beside a float window (§17.9.6, §17.3.2.41)',
     expect(line.marker).toBeUndefined();
     expect(line.body).toBe(534);
     // On the float's own rows (top at 64pt), not dropped 60pt below it.
+    expect(line.bodyY).toBeLessThan(100);
+  });
+
+  it('measures the window edge past a hanging indent', () => {
+    // left 36pt hanging 18pt, num tab at 492pt: the window is [534, 558] and the
+    // stop (546) is inside it, so the body goes there.
+    const tabs = '<w:tabs><w:tab w:val="num" w:pos="9840"/></w:tabs>';
+    const line = firstItemLine(bytes('<w:ind w:left="720" w:hanging="360"/>', tabs, undefined,
+      { own: true, hidden: true, jcRight: true, wide: true, text: 'X' }));
+    expect(line.body).toBe(546);
+    expect(line.bodyY).toBeLessThan(100);
+  });
+
+  it('fits the stop to a float on the trailing side that leaves the leading edge unchanged', () => {
+    // Right float: the window is [54, 78]; the num stop at 1200tw (60pt) is
+    // beyond the label end, the next default stop (114) is outside the window.
+    const tabs = '<w:tabs><w:tab w:val="num" w:pos="1200"/></w:tabs>';
+    const line = firstItemLine(bytes('<w:ind w:left="0" w:firstLine="0"/>', tabs, undefined,
+      { own: true, rightFloat: true, hidden: true, jcRight: true, wide: true, text: 'X' }));
+    expect(line.body).toBe(54);
     expect(line.bodyY).toBeLessThan(100);
   });
 });

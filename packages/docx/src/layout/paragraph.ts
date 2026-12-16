@@ -3221,6 +3221,7 @@ function numberingFirstLineWindow(
     && paragraph.runs.some(run => run.type === 'text' && run.text.trim().length > 0);
   return {
     authoredFirstIndentPx: paragraph.indentFirst,
+    ...(markerInput.hidden === true && (numbering.suff || 'tab') === 'tab' ? { hidden: true as const } : {}),
     ...(numberedWindowFrameApplies ? { columnOriginInsetPx: context.physicalIndentLeftPt } : {}),
     bodyIndentAt: (markerLeadingEdgePx, windowTrailingEdgePx) => {
       const geometry = resolveNumberingMarkerGeometry(numbering, markerInput, {

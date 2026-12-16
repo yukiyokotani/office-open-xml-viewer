@@ -910,6 +910,9 @@ export interface WrapLayoutCtx {
     /** Approved legacy frame queries the raw column, including exclusions
      * before/equal to the authored first-line edge. Distance from body origin. */
     columnOriginInsetPx?: number;
+    /** The label is hidden (§17.9.6 + §17.3.2.41): its suffix stop is fitted to
+     * every window, including one that leaves the leading edge unchanged. */
+    hidden?: true;
     bodyIndentAt: (markerLeadingEdgePx: number, windowTrailingEdgePx: number) => number;
   }>;
 }
