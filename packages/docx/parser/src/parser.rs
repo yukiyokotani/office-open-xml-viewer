@@ -8965,6 +8965,11 @@ fn resolve_numbering_marker(
     } else {
         num_map.resolve_text(num_id, marker_level, counter)
     };
+    let font_facts = if marker_hidden {
+        font_facts.map(|facts| RunFontFacts { vanish: Some(true), ..facts })
+    } else {
+        font_facts
+    };
     let text = if marker_hidden { String::new() } else { text };
     let picture_bullet = if marker_hidden { None } else { picture_bullet };
     let (pic_bullet_image_path, pic_bullet_mime_type, pic_bullet_width_pt, pic_bullet_height_pt) =
@@ -9023,7 +9028,6 @@ fn resolve_numbering_marker(
         font_facts,
         color,
         color_auto,
-        marker_hidden,
         pic_bullet_image_path,
         pic_bullet_mime_type,
         pic_bullet_width_pt,
@@ -10515,6 +10519,7 @@ fn language_axis_automatic(regional: &Option<String>, empty: bool) -> bool {
 fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
     let font_family_east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
     RunFontFacts {
+        vanish: None,
         font_family: theme
             .resolve_font_ref(fmt.font_family_ascii.clone())
             .or_else(|| font_family_east_asia.clone()),
@@ -37995,8 +38000,15 @@ mod numbering_marker_color_tests {
         let hidden = bullet_para("<w:rPr><w:vanish/></w:rPr>", "", "", "");
         let hidden_num = hidden.numbering.as_ref().expect("numbering kept");
         assert_eq!(hidden_num.text, "");
-        assert!(hidden_num.marker_hidden);
-        assert!(!bullet_para("", "", "", "").numbering.unwrap().marker_hidden);
+        let vanish = |p: &DocParagraph| {
+            p.numbering.as_ref().unwrap().font_facts.as_ref().and_then(|facts| facts.vanish)
+        };
+        assert_eq!(vanish(&hidden), Some(true));
+        // The flag lives in the private font facts: the public numbering object
+        // gains no key of its own.
+        let wire = serde_json::to_value(hidden_num).unwrap();
+        assert!(wire.get("markerHidden").is_none());
+        assert_eq!(vanish(&bullet_para("", "", "", "")), None);
         let off = bullet_para(r#"<w:rPr><w:vanish w:val="0"/></w:rPr>"#, "", "", "");
         assert_eq!(off.numbering.as_ref().unwrap().text, "•");
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");

@@ -80,7 +80,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
 ): Context {
   const { numbering, markerInput, service } = input;
   const hasMarker = numbering != null
-    && (numbering.text !== '' || numbering.picBulletImagePath != null || numbering.markerHidden === true);
+    && (numbering.text !== '' || numbering.picBulletImagePath != null || markerInput?.hidden === true);
   const usesResolvedBodyOffset = hasMarker
     && (!context.baseRtl
       || ((numbering?.suff || 'tab') === 'tab' && input.authoredFirstIndentPt < 0));
@@ -303,13 +303,19 @@ export function resolveNumberingMarkerGeometry(
   } else if (suffix === 'tab') {
     bodyOffsetPt = 0;
     // `word-numbering-marker-overflow-tab-advance`
-    // A zero-width (hidden) label ending exactly at the paragraph indent still
-    // takes the suffix tab to the next stop strictly after it (§17.9.28).
-    if (markerEndPt > 0 || (numbering.markerHidden === true && markerEndPt === 0)) {
+    // A hidden label (§17.9.6 + §17.3.2.41) has no width: its suffix tab is an
+    // ordinary tab from the label end, to the next stop strictly after it
+    // (§17.9.28), even when the label ends exactly at the indent; a list stop
+    // coincident with the indent is not consumed as it is for a visible label.
+    const hidden = markerInput.hidden === true;
+    const suffixStop = hidden
+      ? (margin: number, stops: readonly TabStop[], dflt: number) => nextTabStop(margin, [...stops], dflt)
+      : numberingSuffixTabStop;
+    if (markerEndPt > 0 || (hidden && markerEndPt === 0)) {
       const origin = input.suffixFrameOriginPt;
       const stop = origin === undefined
-        ? numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt, input.tabStops, input.defaultTabPt)
-        : numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt - origin,
+        ? suffixStop(input.physicalIndentLeftPt + markerEndPt, input.tabStops, input.defaultTabPt)
+        : suffixStop(input.physicalIndentLeftPt + markerEndPt - origin,
           [...input.tabStops, { pos: Math.max(input.physicalIndentLeftPt, origin) - origin, alignment: 'num', leader: 'none' }],
           input.defaultTabPt);
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.physicalIndentLeftPt : markerEndPt;

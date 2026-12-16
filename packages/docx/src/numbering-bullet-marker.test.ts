@@ -168,8 +168,9 @@ describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
   // Paragraph indentLeft is 36pt; the body x is the "body" fillText x.
   const hiddenNum = (suff: string): NumberingInfo => ({
     numId: 4, level: 0, format: 'decimal', text: '',
-    indentLeft: 36, tab: 0, suff, markerHidden: true,
-  });
+    indentLeft: 36, tab: 0, suff,
+    fontFacts: { vanish: true },
+  } as NumberingInfo);
   const bodyX = async (suff: string, indentFirst: number, tabStops?: unknown[]) => {
     const { fillTextCalls, drawImageCalls } = await render(hiddenNum(suff), undefined, indentFirst, tabStops);
     expect(drawImageCalls).toHaveLength(0);
@@ -180,6 +181,10 @@ describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
 
   it('suff=tab with firstLine 0 and a num tab stop: body at the stop', async () => {
     expect(await bodyX('tab', 0, numStop)).toBeCloseTo(84, 5);
+  });
+  it('suff=tab: a num stop at the indent is not consumed by the hidden label', async () => {
+    const stops = [{ pos: 36, alignment: 'num', leader: 'none' }, ...numStop];
+    expect(await bodyX('tab', 0, stops)).toBeCloseTo(84, 5);
   });
   it('suff=tab with firstLine 0 and no custom stop: body at the next default stop', async () => {
     expect(await bodyX('tab', 0)).toBeGreaterThan(36);

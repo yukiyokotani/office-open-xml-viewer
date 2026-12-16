@@ -234,6 +234,7 @@ impl Properties {
         let lang_east_asia = languages.east_asia.map(str::to_ascii_lowercase);
         let lang_bidi = languages.bidi.map(str::to_ascii_lowercase);
         Ok(RunFontFacts {
+            vanish: None,
             font_family: axes[0].clone().or_else(|| axes[1].clone()),
             font_family_high_ansi: axes[2].clone(),
             font_slots: font_slots(&axes),

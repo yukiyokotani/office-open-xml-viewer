@@ -1526,6 +1526,9 @@ export interface NumberingMarkerShapeInput {
   /** TextShapeRequest.scriptClassLanguage of those run properties. */
   readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
+  /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41): the label has no glyph
+   * and no width, while the suffix (§17.9.28) and indents still apply. */
+  readonly hidden?: true;
 }
 
 export interface ParagraphLayoutInput {

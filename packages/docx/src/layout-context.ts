@@ -448,7 +448,8 @@ export function resolveParagraphLayoutContext(
   const numbering = paragraph.numbering;
   const hasNumberingMarker =
     numbering != null
-    && (numbering.text !== '' || numbering.picBulletImagePath != null || numbering.markerHidden === true);
+    && (numbering.text !== '' || numbering.picBulletImagePath != null
+      || paragraph.numberingMarkerShapeInput?.hidden === true);
   const rtlHangingSuffTabMarker =
     baseRtl
     && hasNumberingMarker

@@ -796,10 +796,6 @@ export interface NumberingInfo {
    *  marker draws the automatic (default) ink instead of
    *  {@link DocParagraph.paragraphMarkColor}. */
   colorAuto?: boolean;
-  /** @internal ECMA-376 §17.9.6 + §17.3.2.41 — the level rPr is `w:vanish`: the
-   *  label ({@link NumberingInfo.text} is then empty, no picture) is not painted
-   *  and has zero width, but the suffix (§17.9.28) and indents still apply. */
-  markerHidden?: boolean;
   /** ECMA-376 §17.9.9/§17.9.20 — when the level uses a `<w:lvlPicBulletId>`,
    *  the marker is this image (zip path, e.g. `word/media/image1.gif`), drawn in
    *  place of {@link NumberingInfo.text}. Absent ⇒ ordinary text/glyph marker. */
