@@ -61,20 +61,24 @@ export function trailingLatinWordStart(text: string): number | undefined {
 export function onDemandCandidateCellPx(
   pieces: readonly LineItem[],
   advance: (seg: LayoutTextSeg, text: string) => number,
+  lastVisibleEnd?: number,
 ): number {
   let cell = 0;
   for (let index = pieces.length - 1; index >= 0; index -= 1) {
     const piece = pieces[index]!;
     if (!('text' in piece) || piece.text.length === 0) break;
-    const start = trailingLatinWordStart(piece.text);
+    // The last piece ends at its visible end (a hanging space suffix left out).
+    const text = index === pieces.length - 1 && lastVisibleEnd !== undefined
+      ? piece.text.slice(0, lastVisibleEnd) : piece.text;
+    const start = trailingLatinWordStart(text);
     if (start === undefined) {
       if (index === pieces.length - 1) {
-        const lastStart = graphemeClusterOffsets(piece.text).at(-1) ?? 0;
-        cell = advance(piece, piece.text) - advance(piece, piece.text.slice(0, lastStart));
+        const lastStart = graphemeClusterOffsets(text).at(-1) ?? 0;
+        cell = advance(piece, text) - advance(piece, text.slice(0, lastStart));
       }
       break;
     }
-    cell += advance(piece, piece.text) - (start > 0 ? advance(piece, piece.text.slice(0, start)) : 0);
+    cell += advance(piece, text) - (start > 0 ? advance(piece, text.slice(0, start)) : 0);
     if (start > 0) break;
   }
   return cell;
