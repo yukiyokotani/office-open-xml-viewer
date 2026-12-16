@@ -8930,6 +8930,7 @@ fn resolve_numbering_marker(
         color,
         color_auto,
         picture_bullet,
+        marker_hidden,
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
         apply_direct_run(&mut marker_run, &level.rpr);
@@ -8945,6 +8946,17 @@ fn resolve_numbering_marker(
             level.rpr.color.clone(),
             level.rpr.color_auto,
             level.pic_bullet.clone(),
+            // ECMA-376 §17.9.6 applies the level rPr to the numbering symbol, so
+            // §17.3.2.41 `w:vanish` there hides the marker. Only the level's own
+            // rPr decides (a vanished paragraph mark is not a measured source).
+            // A hidden marker is projected exactly like an empty `w:lvlText`
+            // (no glyph, no picture): layout and paint already treat that as a
+            // marker-less list paragraph, so the suffix adds no gap and the body
+            // starts at the paragraph's first-line indent. The counter above has
+            // already advanced, so a hidden level still counts (§17.9.6 numbering
+            // sequence is independent of visibility). `w:specVanish` only affects
+            // the paragraph mark's joining and is not read here.
+            level.rpr.vanish == Some(true),
         )
     })?;
     let counter = action.fixed_counter.or(running_counter).unwrap_or(0);
@@ -8953,6 +8965,8 @@ fn resolve_numbering_marker(
     } else {
         num_map.resolve_text(num_id, marker_level, counter)
     };
+    let text = if marker_hidden { String::new() } else { text };
+    let picture_bullet = if marker_hidden { None } else { picture_bullet };
     let (pic_bullet_image_path, pic_bullet_mime_type, pic_bullet_width_pt, pic_bullet_height_pt) =
         match picture_bullet {
             Some(picture) => {
@@ -37970,6 +37984,19 @@ mod numbering_marker_color_tests {
         assert_eq!(num.color.as_deref(), Some("ff0000"));
         // No mark rPr anywhere ⇒ no paragraph-mark color.
         assert_eq!(p.paragraph_mark_color, None);
+    }
+
+    /// §17.9.6 + §17.3.2.41 — `w:vanish` in the level rPr hides the marker: the
+    /// numbering info stays (counters, suffix) but carries no glyph; an explicit
+    /// `w:vanish w:val="0"` and a vanished paragraph mark alone do not hide it.
+    #[test]
+    fn lvl_rpr_vanish_hides_marker_text() {
+        let hidden = bullet_para("<w:rPr><w:vanish/></w:rPr>", "", "", "");
+        assert_eq!(hidden.numbering.as_ref().expect("numbering kept").text, "");
+        let off = bullet_para(r#"<w:rPr><w:vanish w:val="0"/></w:rPr>"#, "", "", "");
+        assert_eq!(off.numbering.as_ref().unwrap().text, "•");
+        let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");
+        assert_eq!(mark.numbering.as_ref().unwrap().text, "•");
     }
 
     /// §17.9.24 + ST_HexColorAuto (§17.18.39) — `val="auto"` names no concrete

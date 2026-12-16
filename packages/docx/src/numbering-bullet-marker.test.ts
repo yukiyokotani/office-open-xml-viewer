@@ -160,6 +160,22 @@ describe('symbol/wingdings glyph bullet markers (§17.9.6 rPr + §17.3.2.26 rFon
   });
 });
 
+describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
+  // The parser projects a vanished level marker as an empty marker; nothing but
+  // the body may be painted, and with suff=nothing the body takes the first-line
+  // origin with no gap.
+  it('paints no marker glyph and leaves no suffix gap', async () => {
+    const num: NumberingInfo = {
+      numId: 4, level: 0, format: 'decimal', text: '',
+      indentLeft: 0, tab: 0, suff: 'nothing',
+    };
+    const { fillTextCalls, drawImageCalls } = await render(num, undefined, 0);
+    expect(drawImageCalls).toHaveLength(0);
+    expect(fillTextCalls.map((c) => c.text).join('')).toBe('body');
+    expect(fillTextCalls[0].x).toBeCloseTo(36, 5); // indentLeft 36 + first-line 0
+  });
+});
+
 describe('picture bullet marker (§17.9.9 lvlPicBulletId → §17.9.20 numPicBullet)', () => {
   beforeEach(() => {
     // createImageBitmap doesn't exist in node; stub the GIF's inspected 1×1
