@@ -19,15 +19,34 @@ type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
 
 /** Turn the compressions the unconditional path settled for a gated
  * paragraph into deferred capacities: nothing is applied until a line is
- * admitted (segment-builder.ts, after every compression pass). */
-export function deferPunctuationCompressions(segs: readonly LayoutSeg[]): void {
+ * admitted (segment-builder.ts, after every compression pass). A mark has an
+ * entry only where that path has one, except a mark `eligible` would compress
+ * in a run whose positive spacing suppresses the compression
+ * (wordDocumentCharacterCompressionApplies): its entry has no glyph part, so
+ * only the blank its spacing adds counts. */
+export function deferPunctuationCompressions(
+  segs: readonly LayoutSeg[],
+  eligible: (grapheme: string) => boolean,
+): void {
   for (const seg of segs) {
-    if (!('text' in seg) || seg.punctuationCompressions === undefined) continue;
-    const capacities = seg.punctuationCompressions.filter((entry) => entry.adjustmentPt < 0);
-    seg.punctuationCompressionCapacities = capacities.length > 0
-      ? Object.freeze(capacities.map((entry) => Object.freeze({ end: entry.end, adjustmentPt: entry.adjustmentPt })))
-      : undefined;
-    seg.punctuationCompressions = undefined;
+    if (!('text' in seg)) continue;
+    if (seg.punctuationCompressions !== undefined) {
+      const capacities = seg.punctuationCompressions.filter((entry) => entry.adjustmentPt <= 0);
+      seg.punctuationCompressionCapacities = capacities.length > 0
+        ? Object.freeze(capacities.map((entry) => Object.freeze({ end: entry.end, adjustmentPt: entry.adjustmentPt })))
+        : undefined;
+      seg.punctuationCompressions = undefined;
+    } else if ((seg.charSpacing ?? 0) > 0) {
+      const boundaries = [0, ...graphemeClusterOffsets(seg.text), seg.text.length];
+      const capacities: Array<Readonly<{ end: number; adjustmentPt: number }>> = [];
+      for (let index = 0; index < boundaries.length - 1; index += 1) {
+        const end = boundaries[index + 1]!;
+        if (end > boundaries[index]! && eligible(seg.text.slice(boundaries[index], end))) {
+          capacities.push(Object.freeze({ end, adjustmentPt: 0 }));
+        }
+      }
+      if (capacities.length > 0) seg.punctuationCompressionCapacities = Object.freeze(capacities);
+    }
   }
 }
 type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
@@ -184,17 +203,28 @@ export function onDemandPrefixFacts(
   };
 }
 
+/** The part of a segment the admission read, when a mark of it hangs past
+ * the line end: marks ending after `end` take no share. */
+export type OnDemandVisibleEnd = Readonly<{ segment: LayoutTextSeg; end: number }>;
+
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
  * its segments, in proportion to each mark's capacity, at the place the
  * unconditional path compresses it (the end of the mark), and an automatic
- * East Asian/Latin gap its own width. Returns the width removed (px). */
+ * East Asian/Latin gap its own width. A mark past `visibleEnd` hangs and,
+ * as at admission, takes none. Returns the width removed (px). */
 export function materializeOnDemandCompression(
   line: readonly LineItem[],
   overflowPx: number,
   scale: number,
   grid: DocGridCtx | undefined,
+  visibleEnd?: OnDemandVisibleEnd,
 ): number {
-  const total = onDemandLineFacts(line, scale, grid).capacity;
+  const hangs = (item: LayoutTextSeg, entry: Capacity): boolean =>
+    visibleEnd !== undefined && item === visibleEnd.segment && entry.end > visibleEnd.end;
+  const hanging = visibleEnd?.segment.punctuationCompressionCapacities
+    ?.filter((entry) => hangs(visibleEnd.segment, entry))
+    .reduce((sum, entry) => sum + capacityPx(visibleEnd.segment, entry, scale, grid), 0) ?? 0;
+  const total = onDemandLineFacts(line, scale, grid).capacity - hanging;
   if (!(overflowPx > 0) || !(total > 0)) return 0;
   const factor = Math.min(1, overflowPx / total);
   const added = new Map<LayoutTextSeg, Array<{ end: number; adjustmentPt: number }>>();
@@ -218,6 +248,7 @@ export function materializeOnDemandCompression(
       removed += gapShare;
     }
     for (const entry of item.punctuationCompressionCapacities ?? []) {
+      if (hangs(item, entry)) continue;
       const share = capacityPx(item, entry, scale, grid) * factor;
       if (!(share > 0)) continue;
       add(item, entry.end, share);

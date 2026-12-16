@@ -1,3 +1,4 @@
+import type { OnDemandVisibleEnd } from './punctuation-on-demand.js';
 import { remapSourceBoundary } from './source-cursor.js';
 import { rubyCellOf } from './ruby-cell.js';
 import { createMixedSpaceState } from './mixed-space-fit.js';
@@ -349,6 +350,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND overflow the current line
      * was admitted with (px); its marks take it when the line closes. */
     punctuationCompressionPx: 0,
+    /** The admitted part of the line's last segment when a mark of it hangs
+     * past the line end (materializeOnDemandCompression). */
+    punctuationVisibleEnd: undefined as OnDemandVisibleEnd | undefined,
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
