@@ -2507,3 +2507,47 @@ it('records the first page of each header row in an empty body band with bounded
   const large = cursorSizes(128);
   expect(Math.max(...large)).toBe(Math.max(...small));
 });
+
+describe('word-over-band-cell-unit work', () => {
+  // Mode 15: a row whose cell holds a page-dependent paragraph is acquired
+  // again for every page (rowForOccurrence), a new cell object each time.
+  // The unit minimum of its other paragraphs is read once per immutable
+  // layout, so line reads grow linearly with the lines.
+  it('reads the unit minimum of a re-acquired cell once per paragraph layout', () => {
+    const readsFor = (count: number) => {
+      let reads = 0;
+      const tall = paragraph('tall', Array.from({ length: count }, () => 150));
+      const advances = tall.lines.map((line) => line.advancePt);
+      const lines = tall.lines.map((line, index) => Object.defineProperty({ ...line }, 'advancePt', {
+        // Only the unit-minimum scan is counted (other reads, a plain-data
+        // copy of the layout among them, are not this rule's).
+        enumerable: true, get: () => {
+          if ((new Error().stack ?? '').includes('UnitMinimumPt')) reads += 1;
+          return advances[index]!;
+        },
+      }));
+      const template = cellsRow(0, [[paragraph('field', [10]), { ...tall, lines } as ParagraphLayout]]);
+      const body = {
+        ...template,
+        cells: template.cells.map((cell) => ({
+          ...cell,
+          blocks: cell.blocks.map((block, index) => (index === 0 ? { ...block, pageDependent: true } : block)),
+        })),
+      } as TableRowLayoutInput;
+      const source = acquisition([body]);
+      let cursor = startTableFragmentCursor();
+      for (let page = 0; page <= count + 2; page += 1) {
+        const result = take(source, 100, cursor, {
+          overBandCellUnit: 'unclipped',
+          reacquirePageDependentBlock: (request) => request.acquired,
+        } as Partial<TableFragmentContext>);
+        if (result.nextCursor === null) break;
+        cursor = result.nextCursor;
+      }
+      return reads;
+    };
+    const [at32, at128] = [32, 128].map(readsFor) as [number, number];
+    expect(at128).toBeLessThan(6 * at32);
+    expect(at128).toBeLessThanOrEqual(2 * 128);
+  });
+});

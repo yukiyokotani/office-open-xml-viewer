@@ -81,7 +81,7 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -948,7 +948,6 @@ export function renderBarChart(
         wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, label));
       }
       valLabelTextW = wmax;
-      valLabelBandW = valLabelTextW + 16; // ~12px tick+gap to the axis + ~4px to the title
     }
     // Secondary value-axis label band (right edge). Measure with the SAME font
     // and number format the axis is drawn with (`secFontPx` / `sec.formatCode`),
@@ -956,6 +955,7 @@ export function renderBarChart(
     // reserved gutter disagree with the painted labels.
     const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
     let secLabelBandW = 0;
+    let secLabelTextW = 0;
     if (sec && !sec.hidden) {
       ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
       let wmax = 0;
@@ -969,9 +969,26 @@ export function renderBarChart(
           chart.regionalFormat,
         )));
       }
-      secLabelBandW = wmax + 18;
+      secLabelTextW = wmax;
     }
     ctx.font = prevFont;
+    const secTitleBandW = sec && sec.title
+      ? secondaryAxisTitleBandW(sec, ptToPx)
+      : 0;
+    // Primary band: ~12px tick+gap to the axis + ~4px to the title.
+    const valLabelGapW = !isH && !chart.valAxisHidden ? 16 : 0;
+    const secLabelGapW = sec && !sec.hidden ? 18 : 0;
+    const measuredValLabelW = valLabelTextW;
+    const measuredSecLabelW = secLabelTextW;
+    const setLabelWidths = (valW: number, secW: number): void => {
+      valLabelTextW = valW;
+      valLabelBandW = valLabelGapW > 0 ? valW + valLabelGapW : 0;
+      secLabelBandW = secLabelGapW > 0 ? secW + secLabelGapW : 0;
+    };
+    setLabelWidths(measuredValLabelW, measuredSecLabelW);
+    // Set only by the overflow fallback below; labels are then elided to them.
+    let valLabelMaxW: number | undefined;
+    let secLabelMaxW: number | undefined;
     // A value-axis tick label with authored breaks (a number format containing a
     // line feed) is a block of lines. On a vertical axis the block is centred on
     // its tick, so the top label rises half the extra lines above the single-line
@@ -1001,69 +1018,70 @@ export function renderBarChart(
       : Math.max(primaryValueLabelExtraH, secondaryValueLabelExtraH) / 2;
     const horizontalValueLabelExtraH = isH ? primaryValueLabelExtraH : 0;
     padT += valueLabelTopExtraH;
-    const secTitleBandW = sec && sec.title
-      ? secondaryAxisTitleBandW(sec, ptToPx)
-      : 0;
 
-    // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
-    const pad = {
-      t: padT,
-      r: legRightW + w * 0.03 + (primaryAxisRight
-        ? valLabelBandW + valTitleW : secLabelBandW + secTitleBandW),
-      b: padB + secondaryBottomBandH + horizontalValueLabelExtraH,
-      // Column charts: title band + measured label band, tight to the axis.
-      // Horizontal bars: keep the wider left band for the category labels
-      // (`c:catAx/c:delete val="1"` → no category labels, so tighten).
-      l: isH
-        ? legLeftW + Math.max(
-          (chart.catAxisHidden ? w * 0.03 : automaticHorizontalCategoryLabelBandW) + valTitleW,
-          dataTableHeaderW,
-        )
-        : legLeftW + Math.max(primaryAxisRight
-          ? secLabelBandW + secTitleBandW : valTitleW + valLabelBandW,
-        dataTableHeaderW),
-    };
-    pad.t = manualHorizontalLegendPlotInset(
-      chart, leg, 't', x, y, w, h, titleBand.bandH, pad.t, secondaryTopBandH > 0,
-    );
-    if (secondaryBottomBandH > 0) {
-      pad.b = manualHorizontalLegendPlotInset(
-        chart, leg, 'b', x, y, w, h, titleBand.bandH, pad.b, true,
+    const plotPads = () => {
+      // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
+      const pad = {
+        t: padT,
+        r: legRightW + w * 0.03 + (primaryAxisRight
+          ? valLabelBandW + valTitleW : secLabelBandW + secTitleBandW),
+        b: padB + secondaryBottomBandH + horizontalValueLabelExtraH,
+        // Column charts: title band + measured label band, tight to the axis.
+        // Horizontal bars: keep the wider left band for the category labels
+        // (`c:catAx/c:delete val="1"` → no category labels, so tighten).
+        l: isH
+          ? legLeftW + Math.max(
+            (chart.catAxisHidden ? w * 0.03 : automaticHorizontalCategoryLabelBandW) + valTitleW,
+            dataTableHeaderW,
+          )
+          : legLeftW + Math.max(primaryAxisRight
+            ? secLabelBandW + secTitleBandW : valTitleW + valLabelBandW,
+          dataTableHeaderW),
+      };
+      pad.t = manualHorizontalLegendPlotInset(
+        chart, leg, 't', x, y, w, h, titleBand.bandH, pad.t, secondaryTopBandH > 0,
       );
-    }
+      if (secondaryBottomBandH > 0) {
+        pad.b = manualHorizontalLegendPlotInset(
+          chart, leg, 'b', x, y, w, h, titleBand.bandH, pad.b, true,
+        );
+      }
 
-    // `layoutTarget="outer"` includes tick labels and axis titles, but not the
-    // chart title or legend. Convert only those measured axis bands to the inner
-    // bar/column plot rectangle; an explicit `inner` target ignores the insets in
-    // `computeChartFrame`.
-    const manualOuterInsets = isH
-      ? {
-          t: 0,
-          r: chart.valAxisHidden ? 0 : measuredValTickFontPx / 2,
-          b: chart.valAxisHidden ? 0 : measuredValTickFontPx + horizontalValueLabelExtraH + catTitleH,
-          l: chart.catAxisHidden ? 0 : horizontalCategoryLabelBandW + valTitleW,
-        }
-      : chartManualOuterAxisInsets({
-          valAxisHidden: chart.valAxisHidden,
-          catAxisHidden: chart.catAxisHidden,
-          valLabelWidth: valLabelTextW,
-          valLabelFontPx: measuredValTickFontPx,
-          catLabelFontPx: catAxFontPx,
-          valLabelGapPx: chart.valAxisFontSizeHpt != null
-            ? valueTickLabelGapPx(measuredValTickFontPx)
-            : 12,
-          catLabelGapPx: chart.catAxisFontSizeHpt != null
-            ? categoryLabelOffsetPx(
-              categoryTickLabelGapPx(catAxFontPx),
-              chart.catAxisLabelOffsetPercent,
-            )
-            : categoryLabelOffsetPx(3, chart.catAxisLabelOffsetPercent),
-          outerTextMarginPx: AXIS_OUTER_TEXT_MARGIN_PT * ptToPx,
-          valTitleBandW: valTitleW,
-          catTitleBandH: catTitleH,
-          secondaryBandW: secLabelBandW + secTitleBandW,
-          valLabelExtraTopPx: valueLabelTopExtraH,
-        });
+      // `layoutTarget="outer"` includes tick labels and axis titles, but not the
+      // chart title or legend. Convert only those measured axis bands to the inner
+      // bar/column plot rectangle; an explicit `inner` target ignores the insets in
+      // `computeChartFrame`.
+      const manualOuterInsets = isH
+        ? {
+            t: 0,
+            r: chart.valAxisHidden ? 0 : measuredValTickFontPx / 2,
+            b: chart.valAxisHidden ? 0 : measuredValTickFontPx + horizontalValueLabelExtraH + catTitleH,
+            l: chart.catAxisHidden ? 0 : horizontalCategoryLabelBandW + valTitleW,
+          }
+        : chartManualOuterAxisInsets({
+            valAxisHidden: chart.valAxisHidden,
+            catAxisHidden: chart.catAxisHidden,
+            valLabelWidth: valLabelTextW,
+            valLabelFontPx: measuredValTickFontPx,
+            catLabelFontPx: catAxFontPx,
+            valLabelGapPx: chart.valAxisFontSizeHpt != null
+              ? valueTickLabelGapPx(measuredValTickFontPx)
+              : 12,
+            catLabelGapPx: chart.catAxisFontSizeHpt != null
+              ? categoryLabelOffsetPx(
+                categoryTickLabelGapPx(catAxFontPx),
+                chart.catAxisLabelOffsetPercent,
+              )
+              : categoryLabelOffsetPx(3, chart.catAxisLabelOffsetPercent),
+            outerTextMarginPx: AXIS_OUTER_TEXT_MARGIN_PT * ptToPx,
+            valTitleBandW: valTitleW,
+            catTitleBandH: catTitleH,
+            secondaryBandW: secLabelBandW + secTitleBandW,
+            valLabelExtraTopPx: valueLabelTopExtraH,
+          });
+      return { pad, manualOuterInsets };
+    };
+    let { pad, manualOuterInsets } = plotPads();
 
     // Plot-area placement: honor `<c:plotArea><c:layout><c:manualLayout>` when
     // present (ECMA-376 §21.2.2.32). Templates use this to keep bars from
@@ -1080,6 +1098,33 @@ export function renderBarChart(
       honorPlotAreaManualLayout: true,
       manualOuterInsets,
     });
+    // Overflow fallback: only when the measured tick labels leave no plot at
+    // all (an authored or automatic layout that fits keeps main's geometry
+    // exactly). The plot width with no label text is the room the labels and
+    // the plot share; see `fitValueLabelWidths`.
+    if (frame.plotRect.pw <= 0 && measuredValLabelW + measuredSecLabelW > 0) {
+      setLabelWidths(0, 0);
+      const bare = plotPads();
+      const room = computeChartFrame(chart, x, y, w, h, ptToPx, {
+        titleBand,
+        legendReserve: leg,
+        pad: bare.pad,
+        honorPlotAreaManualLayout: true,
+        manualOuterInsets: bare.manualOuterInsets,
+      }).plotRect.pw;
+      const [fittedValW, fittedSecW] = fitValueLabelWidths([measuredValLabelW, measuredSecLabelW], room);
+      setLabelWidths(fittedValW, fittedSecW);
+      if (fittedValW < measuredValLabelW) valLabelMaxW = fittedValW;
+      if (fittedSecW < measuredSecLabelW) secLabelMaxW = fittedSecW;
+      ({ pad, manualOuterInsets } = plotPads());
+      frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+        titleBand,
+        legendReserve: leg,
+        pad,
+        honorPlotAreaManualLayout: true,
+        manualOuterInsets,
+      });
+    }
     const plotWidthTitleBand = measuredCartesianTitleBand(
       ctx,
       chart,
@@ -1217,6 +1262,7 @@ export function renderBarChart(
       plan, secScale, bands, titleBand, frame, px0, py0, pw, ph,
       catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
       dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
+      valLabelMaxW, secLabelMaxW,
     };
   };
 
@@ -1244,6 +1290,7 @@ export function renderBarChart(
     plan, secScale, bands, titleBand, frame, px0, py0, pw, ph,
     catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
     dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
+    valLabelMaxW, secLabelMaxW,
   } = layout;
   const {
     secondaryCrossing, secondaryCrossingSide, secondaryAxisSide, secondaryStacked,
@@ -1340,7 +1387,7 @@ export function renderBarChart(
               : 12;
           fillAuthoredText(
             ctx, label, primaryAxisRight ? px0 + pw + gap : px0 - gap, gy,
-            axisLabelLineHeightPx(drawnValTickFontPx),
+            axisLabelLineHeightPx(drawnValTickFontPx), valLabelMaxW,
           );
         }
       } else {
@@ -2812,7 +2859,7 @@ export function renderBarChart(
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
       secFontPx, secLabelBandW, valLabelColor, chart.date1904, secondaryPercentAxis,
-      primaryAxisRight ? 'left' : 'right',
+      primaryAxisRight ? 'left' : 'right', secLabelMaxW,
     );
   }
 

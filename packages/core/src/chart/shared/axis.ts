@@ -591,6 +591,37 @@ export function axisLabelPx(sizeHpt: number | null | undefined, h: number, ptToP
   return chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, h * 0.045);
 }
 
+/** Overflow fallback for the measured tick-label text widths of the vertical
+ *  value axes beside the plot (primary and secondary). Callers lay out with
+ *  the full measured widths first and call this only when that layout leaves
+ *  no plot (width <= 0), so every chart that fits, automatic or authored,
+ *  keeps its exact geometry. `roomW` is the plot width the same layout has
+ *  with no label text: the width the labels and the plot share.
+ *
+ *  Library policy: ECMA-376 defines no automatic plot-area geometry (see
+ *  ChartPad in layout.ts). Without a fallback, a long number format (literal
+ *  text in `formatCode`) made the reserved bands wider than the chart, and the
+ *  painter drew nothing but the background. The label texts then keep at
+ *  most half of `roomW`, so the plot gets the other half, as the horizontal
+ *  bar category band already does in families/bar.ts. Only the widest bands
+ *  are narrowed, to one common width that spends that budget exactly (a short
+ *  axis keeps its complete labels beside a long one), and the painter elides
+ *  each label to its fitted width. */
+export function fitValueLabelWidths(widths: readonly number[], roomW: number): number[] {
+  let budget = Math.max(0, roomW) / 2;
+  if (widths.reduce((sum, width) => sum + width, 0) <= budget) return [...widths];
+  // Water-fill: settle the narrow bands in ascending order while each still
+  // fits an equal share of the remaining budget; the rest share the cap.
+  const order = widths.map((_, index) => index).sort((a, b) => widths[a] - widths[b]);
+  let cap = 0;
+  for (let k = 0; k < order.length; k++) {
+    const share = budget / (order.length - k);
+    if (widths[order[k]] > share) { cap = share; break; }
+    budget -= widths[order[k]];
+  }
+  return widths.map(width => Math.min(width, cap));
+}
+
 
 /** Wrap text against the active canvas font without discarding characters.
  * Authored line breaks (e.g. a category cell "FY2024\n1Q") always start a new

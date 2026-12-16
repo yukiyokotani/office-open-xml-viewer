@@ -176,6 +176,7 @@ import {
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
+  wordFrameAuthoredWidthPt,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -8683,6 +8684,53 @@ export interface RetainedFrameGroupOptions {
 // provider. Changing the provider requires a fresh pagination/layout session;
 // local paragraph/memo invalidation does not revise retained frame groups.
 const retainedFrameGroupCache = new WeakMap<object, Map<string, RetainedFrameGroupAcquisition>>();
+// The member-derived part of a frame acquisition key, fingerprinted once per
+// set of member arrays and interned per session: every member of a long
+// frame group asks for the same group, and re-serialising all members on
+// each ask made a group of n members cost O(n^2).
+const retainedFrameMemberKeys = new WeakMap<object, Readonly<{
+  session: object;
+  inputs: RetainedFrameGroupOptions['inputs'];
+  borderEdges: RetainedFrameGroupOptions['borderEdges'];
+  borderExtentsPt: RetainedFrameGroupOptions['borderExtentsPt'];
+  key: number;
+}>>();
+const retainedFrameMemberKeyIds = new WeakMap<object, Map<string, number>>();
+
+function retainedFrameMemberKey(options: RetainedFrameGroupOptions): number {
+  const known = retainedFrameMemberKeys.get(options.contexts);
+  if (
+    known
+    && known.session === options.acquisitionSession
+    && known.inputs === options.inputs
+    && known.borderEdges === options.borderEdges
+    && known.borderExtentsPt === options.borderExtentsPt
+  ) return known.key;
+  const fingerprint = stableFingerprint('w:frame-members', [
+    frameFingerprintValue(options.contexts),
+    frameFingerprintValue(options.inputs),
+    frameFingerprintValue(options.borderEdges),
+    frameFingerprintValue(options.borderExtentsPt),
+  ]);
+  let ids = retainedFrameMemberKeyIds.get(options.acquisitionSession);
+  if (!ids) {
+    ids = new Map();
+    retainedFrameMemberKeyIds.set(options.acquisitionSession, ids);
+  }
+  let key = ids.get(fingerprint);
+  if (key === undefined) {
+    key = ids.size;
+    ids.set(fingerprint, key);
+  }
+  retainedFrameMemberKeys.set(options.contexts, Object.freeze({
+    session: options.acquisitionSession,
+    inputs: options.inputs,
+    borderEdges: options.borderEdges,
+    borderExtentsPt: options.borderExtentsPt,
+    key,
+  }));
+  return key;
+}
 
 function frameFingerprintValue(value: unknown): unknown {
   if (value === undefined) return null;
@@ -8746,18 +8794,17 @@ export function acquireRetainedFrameGroup(
     options.environment.layoutServices?.images.fingerprint ?? null,
     options.environment.layoutServices?.math.fingerprint ?? null,
     options.environment.layoutServices?.verticalGlyphFingerprint ?? null,
-    frameFingerprintValue(options.contexts),
-    frameFingerprintValue(options.inputs),
-    frameFingerprintValue(options.borderEdges),
-    frameFingerprintValue(options.borderExtentsPt),
+    retainedFrameMemberKey(options),
     options.containerShading ?? null,
     frameFingerprintValue(options.anchorFrames),
   ]);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const fp = group.framePr;
-  const finalWidthPt = fp.w != null
-    ? Math.max(0, fp.w)
+  // WORD_FRAME_ZERO_WIDTH_AUTOMATIC: an authored w="0" is automatic width.
+  const authoredWidthPt = wordFrameAuthoredWidthPt(fp);
+  const finalWidthPt = authoredWidthPt != null
+    ? Math.max(0, authoredWidthPt)
     : Math.max(0, ...group.members.map((paragraph, index) =>
         measureParagraphIntrinsicWidth(
           paragraph,

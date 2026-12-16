@@ -6,7 +6,8 @@ const { MARGIN_COL, MODULE, FIRST_ROW, ROW_PT } = XLSX;
 // A number, date or time whose text is wider than its cell shows "#" across
 // the cell, and a General number takes a shorter form first (ECMA-376
 // §18.8.30). The width is the column's (§18.3.1.13 col@width), measured in
-// the cell's own font; a text and a shrink-to-fit cell never show "#".
+// the cell's own font; a text and a shrink-to-fit cell never show "#" for
+// width, but a value that is no date (a negative serial) shows it anyway.
 // [label, value, style]
 const ROWS = [
   ['0: six digits', 123456, { numFmt: '0' }],
@@ -18,6 +19,9 @@ const ROWS = [
   ['0, left aligned', 123456, { numFmt: '0', align: { horizontal: 'left' } }],
   ['0, centered', 123456, { numFmt: '0', align: { horizontal: 'center' } }],
   ['0, shrink to fit: never #', 123456, { numFmt: '0', align: { shrinkToFit: 1 } }],
+  // A negative serial is no date: # across the cell at any width, also where
+  // the cell shrinks to fit and takes no width test.
+  ['yyyy-mm-dd -1, shrink to fit: #', -1, { numFmt: 'yyyy-mm-dd', align: { shrinkToFit: 1 } }],
   ['text: never #', '123456', { align: { horizontal: 'right' } }],
 ];
 // A font larger than the normal font has wider digits: fewer fit.

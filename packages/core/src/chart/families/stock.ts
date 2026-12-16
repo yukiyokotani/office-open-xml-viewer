@@ -31,7 +31,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -175,7 +175,7 @@ export function renderStockChart(
   );
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelBandW = 0;
+  let secLabelTextW = 0;
   if (sec && secScale && !sec.hidden) {
     const previousFont = ctx.font;
     ctx.font = chartFontCss(
@@ -191,12 +191,16 @@ export function renderStockChart(
         chart.regionalFormat,
       )));
     }
-    secLabelBandW = maxLabelWidth + 18;
+    secLabelTextW = maxLabelWidth;
     ctx.font = previousFont;
   }
   const secTitleBandW = sec?.title
     ? secondaryAxisTitleBandW(sec, ptToPx)
     : 0;
+  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
+  let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
+  // Set only by the overflow fallback below; labels are then elided to it.
+  let secLabelMaxW: number | undefined;
 
   // ── Value-axis extent: across every series' plotted values (the hi-lo line
   // needs both the low and high extremes). Authored bounds are retained and
@@ -266,12 +270,29 @@ export function renderStockChart(
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
 
-  const stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+  let stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
     legendReserve: leg,
     pad,
     honorPlotAreaManualLayout: true,
   });
+  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
+  // secondary tick labels leave no plot. The band enters the right pad
+  // linearly, so without label text the plot would be `pw + secLabelTextW`
+  // wide.
+  if (stockFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
+    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], stockFrame.plotRect.pw + secLabelTextW);
+    const narrowedW = secLabelTextW - fittedSecLabelW;
+    secLabelMaxW = fittedSecLabelW;
+    secLabelBandW -= narrowedW;
+    pad.r -= narrowedW;
+    stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
+      titleBand,
+      legendReserve: leg,
+      pad,
+      honorPlotAreaManualLayout: true,
+    });
+  }
   const { px0, py0, pw } = stockFrame.plotRect;
   let { ph } = stockFrame.plotRect;
   if (pw <= 0 || ph <= 0) return;
@@ -786,6 +807,7 @@ export function renderStockChart(
       ctx, chart, sec, secScale, toYSecondary, r,
       px0, py0, pw, ph, ptToPx,
       secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      undefined, undefined, secLabelMaxW,
     );
   }
 

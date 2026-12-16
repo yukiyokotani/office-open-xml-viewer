@@ -79,6 +79,10 @@ type Paragraph = Readonly<{
   /** Ends this section and specifies how the section after it starts. */
   sectionAfter?: 'continuous' | 'nextColumn';
   columnBreakAfter?: boolean;
+  /** A paragraph holding only a page break follows, with this exact line (pt). */
+  pageBreakParagraphAfterPt?: number;
+  /** That paragraph has pageBreakBefore. */
+  pageBreakParagraphStartsPage?: boolean;
   /** An automatic single line (§17.3.1.33) instead of the exact 24pt line. */
   auto?: boolean;
 }>;
@@ -154,7 +158,10 @@ function docx(
         : '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>')
       + `${sectionEnd}</w:pPr>${runs}`
       + (spec.columnBreakAfter ? '<w:r><w:br w:type="column"/></w:r>' : '')
-      + '</w:p>';
+      + '</w:p>'
+      + (spec.pageBreakParagraphAfterPt === undefined ? ''
+        : `<w:p><w:pPr>${spec.pageBreakParagraphStartsPage ? '<w:pageBreakBefore/>' : ''}<w:spacing w:before="0" w:after="0" w:line="${spec.pageBreakParagraphAfterPt * 20}" w:lineRule="exact"/></w:pPr>`
+          + '<w:r><w:br w:type="page"/></w:r></w:p>');
   }).join('');
   const document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -746,6 +753,20 @@ describe('WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL', () => {
       expect(placed.get('P002')?.page).toBe(2);
       expect(placed.get('P003')?.page).toBe(2);
     });
+  it('keeps a page break after a line that keeps a crossing float on its earlier path', () => {
+    // word-page-break-line-occupancy declines the break line there: the
+    // float ends the page, and the break opens the next one as before, even
+    // with a 640pt line that the 624pt left on the page would not hold.
+    // So does its pageBreakBefore, which folds into the break as before.
+    for (const startsPage of [false, true]) {
+      const result = layout(docx(2, {
+        0: { pageBreakParagraphAfterPt: 640, pageBreakParagraphStartsPage: startsPage, anchors: [
+          { wrap: 'square', relativeFrom: 'paragraph', yPt: 1, widthPt: 100, heightPt: 680 },
+        ] },
+      }, 1, 15, 24));
+      expect(lines(result).get('P001')).toMatchObject({ page: 2, yPt: 72 });
+    }
+  });
   it('starts the next page at a column break after a line that keeps a crossing float', () => {
     const result = layout(docx(2, {
       0: { columnBreakAfter: true, anchors: [

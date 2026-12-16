@@ -587,6 +587,13 @@ pub struct ShapeElement {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     pub cust_geom_paint: Option<Vec<PathPaint>>,
+    /// Text rectangle of `cust_geom` (ECMA-376 §20.1.9.22 `a:rect`) as
+    /// `[left, top, right, bottom]` fractions of the shape frame, its guide
+    /// references resolved against the shape's guides. Absent when the rect
+    /// is the whole frame, so ordinary custom geometry serializes unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
+    pub cust_geom_text_rect: Option<[f64; 4]>,
     /// First adjustment value from prstGeom avLst (e.g. trapezoid inset).
     /// Value is in OOXML units (0–100000 range).
     pub adj: Option<f64>,

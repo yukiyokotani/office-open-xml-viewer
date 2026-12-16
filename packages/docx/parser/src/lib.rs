@@ -10,6 +10,7 @@ use ooxml_common::resource::{
 };
 use wasm_bindgen::prelude::*;
 
+mod break_line_source;
 mod chart_compatibility;
 mod chartex_choice;
 mod document_projector;
