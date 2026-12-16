@@ -1460,10 +1460,32 @@ function onDemandUnitOverflow(
   if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen) return undefined;
   const last = pieces.at(-1);
   if (last === undefined || !('text' in last) || last.text.length === 0) return undefined;
-  const items = [...breakerState.currentLine, ...pieces] as Parameters<typeof onDemandLineFacts>[0];
+  type Item = Parameters<typeof onDemandLineFacts>[0][number];
+  const items = [...breakerState.currentLine, ...pieces] as Item[];
   if (!items.some((item) => 'text' in item && item.punctuationCompressionCapacities !== undefined)) return undefined;
   const overflow = breakerState.currentWidth + unitWidth - availW();
   if (!(overflow > 0)) return 0;
+  // Admission sees the text the fit sees: when the fit width leaves out a
+  // hanging U+0020 suffix, the facts and the candidate cell leave it out too.
+  let visibleEnd: number | undefined;
+  let hangingSpaces = 0;
+  const fullWidth = pieces.reduce((sum, piece) => sum + ('text' in piece ? strAdvance(piece, piece.text) : 0), 0);
+  if (unitWidth < fullWidth - 1e-6) {
+    while (items.length > breakerState.currentLine.length) {
+      const piece = items.at(-1)!;
+      if (!('text' in piece)) break;
+      const end = piece.text.replace(/ +$/u, '').length;
+      if (end === 0) {
+        items.pop();
+        continue;
+      }
+      if (end < piece.text.length) {
+        visibleEnd = end;
+        hangingSpaces = piece.text.length - end;
+      }
+      break;
+    }
+  }
   // The candidate cell is the unit's last grapheme, or the whole Latin word
   // that ends it, across formatting seams within the unit and back into the
   // line (punctuation-on-demand.ts).
@@ -1471,7 +1493,8 @@ function onDemandUnitOverflow(
   return wordJustifiedPunctuationCompressionAdmits({
     overflow,
     ...facts,
-    cell: onDemandCandidateCellPx(items, strAdvance),
+    cells: facts.cells - hangingSpaces,
+    cell: onDemandCandidateCellPx(items, strAdvance, visibleEnd),
   }) ? overflow : undefined;
 }
 

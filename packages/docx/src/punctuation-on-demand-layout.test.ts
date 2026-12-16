@@ -222,6 +222,20 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts(run10(cjk) + run10('11') + run10('11', '<w:kern w:val="2"/>') + run10('乙乙'))).toEqual(expected);
   });
 
+  it('admits a Latin word by its visible text before a hanging space', () => {
+    // The space after 1111 hangs at the line end: neither the fit nor the
+    // admission (its cells and candidate cell) sees it.
+    const cjk = `${'甲'.repeat(20)}、${'甲'.repeat(19)}`;
+    const texts = (runs: string) => {
+      const node = layout(paragraph(runs, { bandPt: 418 }), '', settings())[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+    };
+    expect(texts(run10(`${cjk}1111 乙乙`))[0]).toMatch(/1111 ?$/);
+    expect(texts(run10(cjk) + run10('11') + run10('11 ', '<w:kern w:val="2"/>') + run10('乙乙'))[0]).toMatch(/1111 ?$/);
+  });
+
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
     // after the first hold no mark, so their splits skip the setup.
