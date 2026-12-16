@@ -357,6 +357,44 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(128 + 1e-6);
   });
 
+  // Windows Word controls, 20-unit cells, a 72-unit default tab interval:
+  // every tab and positional tab is resolved from the pen at the marks'
+  // natural cell, and a fitText region or an inline object is a unit the
+  // marks may compress to keep. Each entry: id, band, stops, runs, expected
+  // [glyph, left, line] triples (line 1-based).
+  const ptab = (relativeTo: string) => ({ type: 'ptab', alignment: 'center', relativeTo, leader: 'none', fontSize: FONT_PX } as unknown as DocxTextRun);
+  const picture = { type: 'image', imagePath: 'word/media/p.png', mimeType: 'image/png', widthPt: 40, heightPt: 10 } as unknown as DocxTextRun;
+  it.each([
+    ['default stop after the natural pen', 180, [], () => [textRun('甲甲、乙\t丙丁')], [['丙', 144, 1], ['丁', 0, 2]]],
+    ['right then left stop', 165, [['right', 120], ['left', 144]], () => [textRun('甲、乙\t丙、丁\t戊')], [['丙', 60, 1], ['戊', 144, 1]]],
+    ['text overflowing before a left stop', 238, [['left', 214]], () => [textRun('甲、乙、丙、丁、戊、己、庚\t辛')], [['庚', 0, 2], ['辛', 214, 2]]],
+    ['a left stop the compressed line would reach', 250, [['left', 214]], () => [textRun('甲、乙、丙、丁、戊、己、庚\t辛')], [['庚', 230, 1], ['辛', 214, 2]]],
+    ['a left stop with an overflowing cell', 136, [['left', 80]], () => [textRun('甲、乙\t丙丁戊')], [['丙', 80, 1], ['戊', 0, 2]]],
+    ['a margin-centered ptab past the natural pen', 150, [], () => [textRun('甲、乙'), ptab('margin'), textRun('丙丁')], [['乙', 40, 1], ['丙', 60, 1]]],
+    ['a margin-centered ptab before a mark', 155, [], () => [textRun('甲、乙'), ptab('margin'), textRun('丙、丁')], [['丙', 60, 1], ['丁', 100, 1]]],
+    ['an indent-centered ptab before a mark', 155, [], () => [textRun('甲、乙'), ptab('indent'), textRun('丙、丁')], [['丙', 60, 1], ['丁', 100, 1]]],
+    ['a margin-centered ptab with room', 170, [], () => [textRun('甲、乙'), ptab('margin'), textRun('丙丁')], [['丙', 65, 1]]],
+    ['a fitText region', 95, [], () => [textRun('甲、乙'), textRun('丙丁', { fitTextVal: 800, fitTextId: 9 } as Partial<DocxTextRun>)], [['乙', 35, 1], ['丙', 55, 1]]],
+    ['an inline picture', 95, [], () => [textRun('甲、乙'), picture], [['乙', 35, 1]]],
+  ] as const)('resolves %s as Word does', async (_name, band, stops, runs, expected) => {
+    const { canvas, fills } = makeRecordingCanvas();
+    const body = para([...runs()], 'both') as BodyElement & { tabStops: unknown };
+    body.tabStops = stops.map(([alignment, pos]) => ({ pos, alignment, leader: 'none' }));
+    const model = {
+      ...doc([body], section({ pageWidth: band })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15, defaultTabStop: 72 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: band });
+
+    const ink = glyphInk(fills, {});
+    const lines = [...new Set(ink.map((glyph) => glyph.y))];
+    for (const [text, left, line] of expected) {
+      const glyph = ink.find((entry) => entry.text === text)!;
+      expect([glyph.left, lines.indexOf(glyph.y) + 1]).toEqual([expect.closeTo(left, 6), line]);
+    }
+  });
+
   it('lends no on-demand capacity from a fitText region', async () => {
     // 甲） fitted to 40 pt with +4.8 pt spacing keeps its 40 pt: the spacing
     // its fixed width excludes is no blank to take, so 乙 wraps.

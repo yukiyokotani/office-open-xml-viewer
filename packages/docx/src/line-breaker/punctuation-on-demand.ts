@@ -59,6 +59,27 @@ export function isTabBoundary(item: LayoutSeg): boolean {
   return 'isTab' in item;
 }
 
+/** The width (px) the unconditional path's compression takes from the
+ * marks of `items` (the glyph part of each capacity, nothing blank): after
+ * the last tab of a placed line, or up to the next tab or line break of the
+ * content that follows a tab (`following`). */
+export function settledCompressionPx(items: Iterable<LayoutSeg>, scale: number, following = false): number {
+  let px = 0;
+  for (const item of items) {
+    if ('isTab' in item) {
+      if (following) break;
+      px = 0;
+      continue;
+    }
+    if ('lineBreak' in item) break;
+    if (!('text' in item)) continue;
+    for (const entry of item.punctuationCompressionCapacities ?? []) {
+      if (entry.adjustmentPt < 0) px -= entry.adjustmentPt * scale;
+    }
+  }
+  return px;
+}
+
 /** Text in a §17.3.2.14 fitText region, whose advance is fixed. */
 function fixedWidth(seg: LayoutTextSeg): boolean {
   return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined;

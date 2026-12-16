@@ -59,7 +59,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
+import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
@@ -427,7 +427,8 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       const regionWidth = measureFitTextUnit(s, breakerState.queue, context);
       if (
         breakerState.currentLine.length > 0 &&
-        !fitsLineWidth(breakerState.currentWidth + regionWidth, availW())
+        !fitsLineWidth(breakerState.currentWidth + regionWidth, availW()) &&
+        !recordOnDemandFixedUnit(context, regionWidth)
       ) {
         if (endLineBefore(context, s, regionWidth)) return;
       }
@@ -745,7 +746,8 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
     seg.heightPt * scale, (seg.positionPt ?? 0) * scale,
   );
   seg.measuredWidth = w;
-  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())) {
+  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+    && !recordOnDemandFixedUnit(context, w)) {
     flush(undefined, false, seg.src);
   }
   if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
@@ -987,7 +989,9 @@ function processTabSegment(
       oversizedMarginLeading = !frame.narrowed && seg.ptab.alignment === 'left'
         && seg.ptab.relativeTo === 'margin' && followingWidth > box.end - box.start;
       const target = positionalTabTarget(seg.ptab.alignment, box.start, box.end, followingWidth);
-      if (target < startPen + breakerState.currentWidth && breakerState.currentLine.length > 0) {
+      if (target < startPen + breakerState.currentWidth && breakerState.currentLine.length > 0
+        && !positionalTabReachableOnDemand(context, seg.ptab.alignment, box.start, box.end,
+          followingWidth, startPen + breakerState.currentWidth)) {
         breakBeforeTab();
         return;
       }
@@ -1133,12 +1137,14 @@ function processTabSegment(
     // pen already sits past the target, wrap the ptab (and its trailing
     // content) to a fresh line — unless the line is empty (nowhere to wrap).
     if (tabW < 0) {
-      if (breakerState.currentLine.length > 0) {
+      if (breakerState.currentLine.length > 0
+        && !positionalTabReachableOnDemand(context, seg.ptab.alignment, box.start, box.end, followW, absFromParaX)) {
         breakBeforeTab();
         return;
       }
-      // Empty line: cannot advance backwards; contribute no width but keep the
-      // segment so the line-height reflects the ptab's font.
+      // Empty line, or a target the marks could still reach: cannot advance
+      // backwards; contribute no width but keep the segment so the
+      // line-height reflects the ptab's font.
       tabW = 0;
     }
     // WORD_KASHIDA_LINE_FIT reserves nothing for an aligned cell: a right or
@@ -1534,6 +1540,42 @@ function recordOnDemandUnit(
   if (overflow === undefined) return false;
   context.breakerState.punctuationCompressionPx = Math.max(context.breakerState.punctuationCompressionPx, overflow);
   return true;
+}
+
+/** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for a fixed-width unit that
+ * overflows the line, a fitText region or an inline object: one more cell,
+ * and itself the candidate cell p; it lends nothing. Records the admitted
+ * overflow. */
+function recordOnDemandFixedUnit(context: BreakOpportunityIteratorContext, unitWidth: number): boolean {
+  const { breakerState, availW, scale } = context;
+  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen) return false;
+  const overflow = breakerState.currentWidth + unitWidth - availW();
+  const { capacity, marks, cells } = onDemandLineFacts(breakerState.currentLine, scale, context.characterGrid);
+  if (!(overflow > 0) || !wordJustifiedPunctuationCompressionAdmits({
+    overflow, capacity, marks, cells: cells + 1, cell: unitWidth,
+  })) return false;
+  breakerState.punctuationCompressionPx = Math.max(breakerState.punctuationCompressionPx, overflow);
+  return true;
+}
+
+/** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: a positional tab whose target
+ * the pen has passed is still found on this line (§17.3.3.23) when the pen,
+ * and the cell after the tab, at their unconditional compression would
+ * reach it. The tab then takes no width; the marks keep their natural cell
+ * unless the line overflows. */
+function positionalTabReachableOnDemand(
+  context: BreakOpportunityIteratorContext,
+  alignment: NonNullable<LayoutTabSeg['ptab']>['alignment'],
+  start: number,
+  end: number,
+  followingWidth: number,
+  pen: number,
+): boolean {
+  const { breakerState, scale } = context;
+  const lineSettled = settledCompressionPx(breakerState.currentLine, scale);
+  const followingSettled = settledCompressionPx(breakerState.queue, scale, true);
+  if (lineSettled === 0 && followingSettled === 0) return false;
+  return positionalTabTarget(alignment, start, end, followingWidth - followingSettled) >= pen - lineSettled - 1e-6;
 }
 
 function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: TextFitFrame): void {
