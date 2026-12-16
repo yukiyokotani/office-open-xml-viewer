@@ -77,6 +77,20 @@ async function render(
   return fills;
 }
 
+/** Ink extent of every drawn glyph (a full cell unless `inks` names it). */
+function glyphInk(fills: FillCall[], inks: Record<string, [number, number]>) {
+  const ink: Array<{ text: string; y: number; left: number; right: number }> = [];
+  for (const fill of fills) {
+    let pen = fill.x + fill.translateX;
+    for (const glyph of fill.text) {
+      const [left, right] = inks[glyph] ?? [0, FONT_PX];
+      ink.push({ text: glyph, y: fill.y + fill.translateY, left: pen + left, right: pen + right });
+      pen += FONT_PX + parseFloat(fill.letterSpacing);
+    }
+  }
+  return ink;
+}
+
 function drawOf(fills: FillCall[], text: string): FillCall {
   const f = fills.find((c) => c.text === text);
   expect(f, `a fillText drew ${JSON.stringify(text)}`).toBeDefined();
@@ -244,36 +258,62 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     }
   });
 
-  it('keeps on-demand opening-bracket compression clear of the preceding glyph', async () => {
-    // The capacity of （ comes out of the advance of 乙, condensed by 3 pt
-    // so that its ink already reaches past its advance: either （ wraps or
-    // its ink starts at or after the ink of 乙.
+  it('gives an opening bracket no on-demand compression where the unconditional path has none', async () => {
+    // （ condensed by 4 px, its ink ending 16 px into its cell: no capacity
+    // may come out of its leading blank and land after its ink.
     const { canvas, fills } = makeRecordingCanvas();
-    // The ink of a lone （ starts half an em into its cell.
     const context = canvas.getContext('2d') as unknown as { measureText: (text: string) => TextMetrics };
     const measure = context.measureText;
     context.measureText = (text: string) => {
       const metrics = measure(text);
-      return text === '（' ? { ...metrics, actualBoundingBoxLeft: -metrics.width / 2 } as TextMetrics : metrics;
+      return text === '（' ? { ...metrics, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 16 } as TextMetrics : metrics;
     };
     const model = {
-      ...doc([para([textRun('甲'), textRun('乙', { charSpacing: -3 }), textRun('（丙丁')], 'both')], section({ pageWidth: 87 })),
+      ...doc([para([textRun('甲甲甲甲'), textRun('（', { charSpacing: -4 }), textRun('丙丁戊己')], 'both')], section({ pageWidth: 115 })),
       settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
     } as DocxDocumentModel;
 
-    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 87 });
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 115 });
 
-    const pens = new Map<string, { x: number; y: number }>();
-    for (const fill of fills) {
-      let pen = fill.x + fill.translateX;
-      for (const glyph of fill.text) {
-        pens.set(glyph, { x: pen, y: fill.y + fill.translateY });
-        pen += FONT_PX + parseFloat(fill.letterSpacing);
-      }
+    const ink = glyphInk(fills, { '（': [4, 16] });
+    for (let index = 1; index < ink.length; index += 1) {
+      if (ink[index]!.y !== ink[index - 1]!.y) continue;
+      expect(ink[index]!.left).toBeGreaterThanOrEqual(ink[index - 1]!.right - 1e-6);
     }
-    const before = pens.get('乙')!;
-    const bracket = pens.get('（')!;
-    if (bracket.y === before.y) expect(bracket.x + FONT_PX / 2).toBeGreaterThanOrEqual(before.x + FONT_PX - 1e-6);
+  });
+
+  it('counts only the blank of a positive run spacing as on-demand capacity', async () => {
+    // Positive spacing suppresses the glyph compression of ） (as on the
+    // unconditional path); half of its 4 px spacing is all an admitted line
+    // may take from it.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲甲甲甲'), textRun('）', { charSpacing: 4 }), textRun('丙丁')], 'both')], section({ pageWidth: 119 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 119 });
+
+    const ink = glyphInk(fills, {});
+    const mark = ink.findIndex((glyph) => glyph.text === '）');
+    const next = ink[mark + 1]!;
+    if (next.y === ink[mark]!.y) expect(next.left - ink[mark]!.left).toBeGreaterThanOrEqual(FONT_PX + 4 - 2 - 1e-6);
+  });
+
+  it('gives a mark hanging past the line end no share of the admitted compression', async () => {
+    // 4 px of overflow before the hanging 、 come from the 、 inside the line.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲甲甲甲、丙丁、戊己')], 'both')], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲甲甲、丙丁、');
+    for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
   });
 
   it('keeps adjacent on-demand marks from spending one clearance twice', async () => {
@@ -295,16 +335,7 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
 
     await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 179 });
 
-    const ink: Array<{ y: number; left: number; right: number }> = [];
-    for (const fill of fills) {
-      let pen = fill.x + fill.translateX;
-      for (const glyph of fill.text) {
-        const left = glyph === '（' ? FONT_PX / 2 : 0;
-        const right = glyph === '）' ? FONT_PX / 2 : FONT_PX;
-        ink.push({ y: fill.y + fill.translateY, left: pen + left, right: pen + right });
-        pen += FONT_PX + parseFloat(fill.letterSpacing);
-      }
-    }
+    const ink = glyphInk(fills, { '（': [FONT_PX / 2, FONT_PX], '）': [0, FONT_PX / 2] });
     for (let index = 1; index < ink.length; index += 1) {
       if (ink[index]!.y !== ink[index - 1]!.y) continue;
       expect(ink[index]!.left).toBeGreaterThanOrEqual(ink[index - 1]!.right - 1e-6);
