@@ -18,8 +18,11 @@ type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[n
  * grid controls with a trailing digit unit, whose admission only the marks
  * bound, pin it from charSpace -3426 to 6752). */
 function capacityPx(seg: LayoutTextSeg, entry: Capacity, scale: number, grid: DocGridCtx | undefined): number {
-  return Math.max(0, (-entry.adjustmentPt + (seg.charSpacing ?? 0) / 2) * scale
-    + segmentCharacterGridDeltaPx(seg, grid, scale) / 2);
+  const gridPx = segmentCharacterGridDeltaPx(seg, grid, scale);
+  const capacity = (-entry.adjustmentPt + (seg.charSpacing ?? 0) / 2) * scale + gridPx / 2;
+  // Never more than paint can remove without ink overlap; the grid pitch
+  // widens (or narrows) that room by its whole delta.
+  return Math.max(0, entry.clearancePt === undefined ? capacity : Math.min(capacity, entry.clearancePt * scale + gridPx));
 }
 
 /** The WORD_EAST_ASIAN_AUTO_SPACE gap (px) before `seg` when text precedes it
@@ -57,19 +60,21 @@ export function trailingLatinWordStart(text: string): number | undefined {
 
 /** The candidate cell p (px) of a unit of `pieces`: the Latin word that ends
  * it, across formatting seams (a word split into runs is still one word), or
- * else its last grapheme. `advance` measures a prefix of a piece. */
+ * else its last grapheme. `advance` measures a prefix of a piece; `measuredTexts`
+ * gives the measured text of each piece (a prefix of its text). */
 export function onDemandCandidateCellPx(
   pieces: readonly LineItem[],
   advance: (seg: LayoutTextSeg, text: string) => number,
-  lastVisibleEnd?: number,
+  measuredTexts?: readonly (string | undefined)[],
 ): number {
   let cell = 0;
   for (let index = pieces.length - 1; index >= 0; index -= 1) {
     const piece = pieces[index]!;
-    if (!('text' in piece) || piece.text.length === 0) break;
-    // The last piece ends at its visible end (a hanging space suffix left out).
-    const text = index === pieces.length - 1 && lastVisibleEnd !== undefined
-      ? piece.text.slice(0, lastVisibleEnd) : piece.text;
+    if (!('text' in piece)) break;
+    // A piece is read at its measured text (a prefix of its segment, less a
+    // hanging space suffix) where the caller gives one.
+    const text = measuredTexts?.[index] ?? piece.text;
+    if (text.length === 0) break;
     const start = trailingLatinWordStart(text);
     if (start === undefined) {
       if (index === pieces.length - 1) {

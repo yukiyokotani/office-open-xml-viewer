@@ -246,14 +246,27 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe(`${'甲'.repeat(19)}1111）`);
   });
 
+  it('admits a joined unit by the pieces it measured, not their whole segments', () => {
+    // 1111 and ） (joined across a kerning seam) overflow a 216pt band by
+    // more than the room of the one mark inside the unit; the 、 later in
+    // the segment of ） are not on the candidate line.
+    const node = layout(paragraph(run10(`${'甲'.repeat(19)}1111`)
+      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216 }), '', settings())[0]!
+      .layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+    expect(texts[0]).toBe('甲'.repeat(19));
+  });
+
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
-    // after the first hold no mark, so their splits skip the setup.
+    // after the first hold no mark, so their unit and split checks skip the
+    // setup; only the first line pays it, a constant number of times.
     prefixSetups.count = 0;
     const node = layout(paragraph(run10(`甲、${'甲'.repeat(2000)}`), { bandPt: 200 }), '', settings())[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     expect(node.lines.length).toBeGreaterThan(10);
-    expect(prefixSetups.count).toBeLessThanOrEqual(2);
+    expect(prefixSetups.count).toBeLessThanOrEqual(4);
   });
 });
