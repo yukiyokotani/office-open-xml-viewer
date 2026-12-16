@@ -46,6 +46,9 @@ interface CellFlowGeometry {
   /** Row height floor from an over-limit layoutInCell interval (recovery
    * only). Row materialization applies it; admission measures never do. */
   readonly overLimitFloorPt: number;
+  /** A layoutInCell containment interval was over the limit and left out of
+   * the flow (it neither charges admission nor moves the text). */
+  readonly discardedContainment: boolean;
 }
 
 interface CellOwner {
@@ -92,6 +95,7 @@ function resolveCellFlow(
   let cellContainmentTopPt: number | null = null;
   let cellContainmentBottomPt: number | null = null;
   let overLimitFloorPt = 0;
+  let discardedContainment = false;
 
   for (const block of blocks) {
     const layout = block.layout;
@@ -118,6 +122,7 @@ function resolveCellFlow(
         && Math.max(0, ownContainmentTopPt + layout.cellContainmentBounds.heightPt)
           - Math.min(0, ownContainmentTopPt) > containmentLimitPt + 1e-6;
       if (overLimit) {
+        discardedContainment = true;
         // Word grows a row to the band for a layoutInCell object taller than
         // the page and clips the object there (docx-085 Windows and Mac
         // PDFs). The object neither charges admission nor moves the text;
@@ -171,6 +176,7 @@ function resolveCellFlow(
     cellContainmentTopPt,
     cellContainmentBottomPt,
     overLimitFloorPt,
+    discardedContainment,
   };
 }
 
@@ -211,6 +217,15 @@ export function measureTableCellBlockFlowHeightPt(
   containmentLimitPt = Number.POSITIVE_INFINITY,
 ): number {
   return cellContentRequiredHeightPt(resolveCellFlow(blocks, containmentLimitPt));
+}
+
+/** Whether the cell flow under `containmentLimitPt` leaves a layoutInCell
+ * containment interval out (resolveCellFlow), which the row then clips. */
+export function tableCellFlowDiscardsContainment(
+  blocks: readonly TableCellBlockInput[],
+  containmentLimitPt: number,
+): boolean {
+  return resolveCellFlow(blocks, containmentLimitPt).discardedContainment;
 }
 
 interface RowSpacingInsets {

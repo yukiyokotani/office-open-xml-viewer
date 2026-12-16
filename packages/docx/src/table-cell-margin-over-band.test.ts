@@ -112,28 +112,31 @@ const textOf = (page: ReturnType<typeof layout>[number]) => JSON.stringify(page.
 const top = (pt: number) => `<w:top w:w="${pt * 20}" w:type="dxa"/>`;
 const bottom = (pt: number) => `<w:bottom w:w="${pt * 20}" w:type="dxa"/>`;
 
+// Mode 15 paints the nested row past its band (WORD_OVER_BAND_CELL_UNIT), and
+// the paragraph that ends the cell after it starts the next page, a fragment
+// of the row that repeats its margins, as the Windows Word controls of a 5pt
+// top margin over a nested row in a 4pt band show.
 it.each([
-  ['before mode 15', undefined, top(101)],
-  ['mode 15', 15 as const, top(101)],
-  ['mode 15, top and bottom margins together', 15 as const, top(60) + bottom(41)],
-])('places a nested table under cell margins taller than the band (%s)', (_name, mode, margins) => {
+  ['before mode 15', undefined, top(101), [1, 0]],
+  ['mode 15', 15 as const, top(101), [1, 1, 0]],
+  ['mode 15, top and bottom margins together', 15 as const, top(60) + bottom(41), [1, 1, 0]],
+])('places a nested table under cell margins taller than the band (%s)', (_name, mode, margins, perPage) => {
   const pages = layout(`${table(row(nested(1), margins))}${para('AFTER')}`, mode);
-  // The row is placed once, charging no more than the band, and the
+  // Each fragment of the row charges no more than the band, and the
   // paragraph after the table starts the next page.
   const tables = tablesOf(pages);
-  expect(tables[0]).toHaveLength(1);
-  expect(tables[0]![0]!.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
-  expect(tables.slice(1).flat()).toHaveLength(0);
-  expect(pages).toHaveLength(2);
-  expect(textOf(pages[1]!)).toContain('AFTER');
+  expect(tables.map((page) => page.length)).toEqual(perPage);
+  for (const fragment of tables.flat()) expect(fragment.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });
 
 it('continues a nested table under such margins one unit per page', () => {
   const pages = layout(`${table(row(nested(3), top(101)))}${para('AFTER')}`, 15);
   const tables = tablesOf(pages);
   // Every fragment repeats the cell margins, so each page takes one nested
-  // row; the pagination ends and the following paragraph is placed.
-  expect(tables.filter((page) => page.length > 0)).toHaveLength(3);
+  // row, and the paragraph that ends the cell one more; the pagination ends
+  // and the following paragraph is placed.
+  expect(tables.filter((page) => page.length > 0)).toHaveLength(4);
   for (const fragment of tables.flat()) expect(fragment.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
   expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });
@@ -146,17 +149,17 @@ it('keeps a row whose cell margins exactly fill the band unclipped', () => {
 });
 
 it.each([
-  ['before mode 15', undefined],
-  ['mode 15', 15 as const],
-])('moves such a row from a page that holds other content to a fresh page (%s)', (_name, mode) => {
+  ['before mode 15', undefined, [0, 1, 0]],
+  ['mode 15', 15 as const, [0, 1, 1, 0]],
+])('moves such a row from a page that holds other content to a fresh page (%s)', (_name, mode, perPage) => {
   const pages = layout(`${para('BEFORE')}${table(row(nested(1), top(101)))}${para('AFTER')}`, mode);
   // The row's box exceeds what is left below the paragraph and a fresh page
   // offers more room: the table starts page 2, clipped at its band end.
   const tables = tablesOf(pages);
-  expect(tables.map((page) => page.length)).toEqual([0, 1, 0]);
+  expect(tables.map((page) => page.length)).toEqual(perPage);
   expect(tables[1]![0]!.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
   expect(textOf(pages[0]!)).toContain('BEFORE');
-  expect(textOf(pages[2]!)).toContain('AFTER');
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });
 
 it('moves a row whose margins exceed only the rest of the page, unclipped', () => {
@@ -181,14 +184,14 @@ it('charges no hidden page for margins far taller than the band', () => {
 });
 
 it.each([
-  ['before mode 15', undefined],
-  ['mode 15', 15 as const],
-])('moves such a row below a paragraph with a footnote to a fresh page (%s)', (_name, mode) => {
+  ['before mode 15', undefined, [0, 1, 0]],
+  ['mode 15', 15 as const, [0, 1, 1, 0]],
+])('moves such a row below a paragraph with a footnote to a fresh page (%s)', (_name, mode, perPage) => {
   const noted = '<w:p><w:r><w:t>BEFORE</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>';
   const pages = layout(`${noted}${table(row(nested(1), top(101)))}${para('AFTER')}`, mode);
-  expect(tablesOf(pages).map((page) => page.length)).toEqual([0, 1, 0]);
+  expect(tablesOf(pages).map((page) => page.length)).toEqual(perPage);
   expect(pages[0]!.layers.notes.length).toBeGreaterThan(0);
-  expect(textOf(pages[2]!)).toContain('AFTER');
+  expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });
 
 // Rows of several cells, 160 pt wide in all.
@@ -378,14 +381,14 @@ it('keeps the page count within the units of the table for any row and cell geom
 }, 60_000);
 
 it.each([
-  ['before mode 15', undefined],
-  ['mode 15', 15 as const],
-])('bounds such a row in the second of two adjacent tables (%s)', (_name, mode) => {
+  ['before mode 15', undefined, 3],
+  ['mode 15', 15 as const, 4],
+])('bounds such a row in the second of two adjacent tables (%s)', (_name, mode, maxPages) => {
   // Tables of the same properties with no paragraph between them are laid
   // out as one group, through an acquisition of their own.
   const pages = layout(`${table(row(para('FIRST')), true)}${table(row(nested(1), top(101)), true)}${para('AFTER')}`, mode);
   for (const fragment of tablesOf(pages).flat()) expect(fragment.flowBounds.heightPt).toBeLessThanOrEqual(BAND_PT);
-  expect(pages.length).toBeLessThanOrEqual(3);
+  expect(pages.length).toBeLessThanOrEqual(maxPages);
   expect(textOf(pages.at(-1)!)).toContain('AFTER');
 });
 

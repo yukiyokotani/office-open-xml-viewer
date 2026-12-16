@@ -4,6 +4,11 @@ import type {
   WrapExclusion,
 } from './types.js';
 
+/** Whether the float takes part in paragraphWrapExclusions (one entry each). */
+export function floatWrapsText(float: FloatRect): boolean {
+  return !(float.kind === 'shape' && float.anchorOccurrenceId && float.authoredWrap === undefined);
+}
+
 /** Project the compatibility float registry into retained text-wrap authority.
  * A DrawingML wrapNone object remains absent here because §20.4.2.3 gives it
  * object-collision semantics without adding text exclusion geometry. */
@@ -12,11 +17,7 @@ export function paragraphWrapExclusions(
   flowDomainId: string,
 ): readonly WrapExclusion[] {
   return floats.flatMap((float, index): WrapExclusion[] => {
-    if (
-      float.kind === 'shape'
-      && float.anchorOccurrenceId
-      && float.authoredWrap === undefined
-    ) return [];
+    if (!floatWrapsText(float)) return [];
     return [{
       id: float.imageKey || `${flowDomainId}:float:${index}`,
       wrap: float.authoredWrap

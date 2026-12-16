@@ -38,6 +38,7 @@ use crate::{
 use ooxml_common::blip::{
     mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect, Duotone, SrcRect,
 };
+use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::rels::relationship_part_path;
 use std::collections::HashMap;
 
@@ -211,6 +212,11 @@ pub(crate) struct InheritedShapeGeometry {
     pub(crate) geometry: String,
     pub(crate) cust_geom: Option<Vec<Vec<PathCmd>>>,
     pub(crate) cust_geom_paint: Option<Vec<PathPaint>>,
+    /// `a:rect` (ECMA-376 §20.1.9.22) in guide form. It is resolved against
+    /// the extent the shape is drawn at, which for an inherited placeholder
+    /// geometry is the slide's own transform, not the layout's.
+    #[serde(skip)]
+    pub(crate) cust_geom_text_rect: Option<CustomTextRectangle>,
     pub(crate) adjustments: [Option<f64>; 8],
 }
 
@@ -226,11 +232,12 @@ impl InheritedShapeGeometry {
         let cust_geom_node = child(sp_pr, "custGeom");
         let prst_geom_node = child(sp_pr, "prstGeom");
         if let Some(cust_geom_node) = cust_geom_node {
-            let (paths, paint) = parse_cust_geom_with_paint(cust_geom_node, shape_w, shape_h);
+            let parsed = parse_cust_geom_with_paint(cust_geom_node, shape_w, shape_h);
             return Some(Self {
                 geometry: "custGeom".to_owned(),
-                cust_geom: Some(paths),
-                cust_geom_paint: paint,
+                cust_geom: Some(parsed.paths),
+                cust_geom_paint: parsed.paint,
+                cust_geom_text_rect: CustomTextRectangle::parse(cust_geom_node),
                 adjustments: [None; 8],
             });
         }
@@ -248,6 +255,7 @@ impl InheritedShapeGeometry {
             geometry,
             cust_geom: None,
             cust_geom_paint: None,
+            cust_geom_text_rect: None,
             adjustments: std::array::from_fn(|index| preset_adjustment(&gd_nodes, index)),
         })
     }

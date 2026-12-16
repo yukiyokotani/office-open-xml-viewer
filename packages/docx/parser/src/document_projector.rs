@@ -8,6 +8,7 @@
 //! pass can hand one complete paragraph/table/section block at a time to the
 //! existing semantic parser.
 
+use crate::break_line_source::{BreakLineSource, BreakLineSourceScan};
 use crate::chartex_choice::{self, Facts, Verdict, CHARTEX_NS, PATH};
 use std::collections::HashSet;
 use std::io::BufRead;
@@ -50,6 +51,9 @@ pub(crate) struct ProjectedBodyBlock {
     pub(crate) source_offset: usize,
     pub(crate) local_name: String,
     pub(crate) xml: Vec<u8>,
+    /// word-page-break-line-occupancy: the verdict of the raw source scan
+    /// (`break_line_source`), taken before any Part 3 processing.
+    pub(crate) break_line_source: BreakLineSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +142,8 @@ struct Capture {
     source_offset: usize,
     local_name: String,
     xml: Vec<u8>,
+    /// Raw source scan of a body paragraph (`break_line_source`).
+    scan: Option<BreakLineSourceScan>,
 }
 
 /// Streaming body projector. `next_block` retains at most one complete logical
@@ -163,6 +169,13 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     background: Option<Vec<u8>>,
     cover_break_after: Vec<bool>,
     discarded_provisional_choices: usize,
+    /// word-page-break-line-occupancy: the next body block is scanned as the
+    /// successor of a break paragraph (`BreakLineSourceScan::finish`).
+    break_line_successor: bool,
+    /// Classify body paragraphs for word-page-break-line-occupancy: set only
+    /// for the semantic body pass (`with_break_line_classification`), not
+    /// for preflight or the REF pass, which read no verdict.
+    classify_break_lines: bool,
     finished: bool,
 }
 
@@ -194,8 +207,16 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             background: None,
             cover_break_after: Vec::new(),
             discarded_provisional_choices: 0,
+            break_line_successor: false,
+            classify_break_lines: false,
             finished: false,
         }
+    }
+
+    /// Run the raw break-line scan (`break_line_source`) over this pass.
+    pub(crate) fn with_break_line_classification(mut self) -> Self {
+        self.classify_break_lines = true;
+        self
     }
 
     pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
@@ -236,6 +257,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         ));
                     }
 
+                    self.scan_raw_element(namespace, &start, &context, false);
                     let mut visible = self
                         .frames
                         .last()
@@ -257,6 +279,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         if visible
                             && self.handle_start(namespace, &start, next_depth, source_offset)?
                         {
+                            self.start_raw_scan(namespace, &start);
                             self.append_retained_element(
                                 &start, &context, &mce_scope, *opaque, false,
                             )?;
@@ -285,6 +308,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     .map_err(|error| {
                         self.map_bounded_error(error, HardResourceLimitKind::XmlContextBytes)
                     })?;
+                    self.scan_raw_element(namespace, &empty, &context, true);
                     let mut visible = self
                         .frames
                         .last()
@@ -316,6 +340,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         match kind {
                             ProcessedElementKind::Retained { opaque, .. } if visible => {
                                 if self.handle_empty(namespace, &empty, source_offset)? {
+                                    self.start_raw_scan(namespace, &empty);
                                     self.append_retained_element(
                                         &empty, &context, &mce_scope, opaque, true,
                                     )?;
@@ -337,6 +362,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     }
                 }
                 Event::End(end) => {
+                    if let Some(scan) = self.raw_scan() {
+                        scan.end();
+                    }
                     self.observe_choice_end()?;
                     if let Some(capture) = self.capture.as_ref() {
                         let closes_capture = self.depth == capture.root_depth;
@@ -378,6 +406,13 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     return Ok(None);
                 }
                 event => {
+                    if let Some(scan) = self.raw_scan() {
+                        match &event {
+                            Event::Text(text) => scan.text(text.as_ref()),
+                            Event::GeneralRef(_) | Event::CData(_) => scan.cdata(),
+                            _ => scan.other(),
+                        }
+                    }
                     let retained_content = self.frames.last().is_some_and(|frame| {
                         frame.visible
                             && matches!(
@@ -1132,6 +1167,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
+                scan: None,
             });
             return Ok(true);
         }
@@ -1149,10 +1185,67 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
+                scan: None,
             });
             return Ok(true);
         }
         Ok(false)
+    }
+
+    fn raw_scan(&mut self) -> Option<&mut BreakLineSourceScan> {
+        self.capture
+            .as_mut()
+            .and_then(|capture| capture.scan.as_mut())
+    }
+
+    /// Feed one raw start or empty tag, before Part 3 processing, to the scan
+    /// of the block being captured. Outside a block, any direct child of
+    /// `w:body` other than a paragraph or table (a content control, custom
+    /// XML, AlternateContent, a body-level bookmark, ...) ends the successor
+    /// mode: the block after it is no longer the one after the break.
+    fn scan_raw_element(
+        &mut self,
+        namespace: Option<&str>,
+        start: &BytesStart<'_>,
+        context: &NamespaceContext,
+        empty: bool,
+    ) {
+        if let Some(scan) = self.raw_scan() {
+            scan.element(namespace, start, context, empty);
+            return;
+        }
+        if self.break_line_successor
+            && self.capture.is_none()
+            && self.body_content_depth == Some(self.depth)
+        {
+            let local = start.local_name();
+            if !(is_w_ns(namespace) && matches!(local.as_ref(), b"p" | b"tbl")) {
+                self.break_line_successor = false;
+            }
+        }
+    }
+
+    /// Start the raw scan of a body paragraph whose capture `handle_start` /
+    /// `handle_empty` just opened. Every captured block takes the successor
+    /// mode, so only the block right after a break paragraph is a successor.
+    fn start_raw_scan(&mut self, namespace: Option<&str>, root: &BytesStart<'_>) {
+        if !self.classify_break_lines {
+            return;
+        }
+        let Some(body_depth) = self.body_content_depth else {
+            return;
+        };
+        let successor = std::mem::take(&mut self.break_line_successor);
+        let Some(capture) = self.capture.as_mut() else {
+            return;
+        };
+        if capture.local_name != "p" {
+            return;
+        }
+        let direct = capture.root_depth == body_depth.saturating_add(1);
+        capture.scan = Some(BreakLineSourceScan::start(
+            namespace, root, direct, successor,
+        ));
     }
 
     fn handle_empty(
@@ -1179,6 +1272,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset,
             local_name,
             xml: Vec::new(),
+            scan: None,
         });
         Ok(true)
     }
@@ -1367,7 +1461,12 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.background = Some(capture.xml);
             return Ok(None);
         }
+        let break_line_source = capture
+            .scan
+            .map_or(BreakLineSource::Unmeasured, BreakLineSourceScan::finish);
+        self.break_line_successor = break_line_source == BreakLineSource::BreakParagraph;
         if capture.local_name == "tbl" && !captured_table_has_rows(&capture.xml)? {
+            self.break_line_successor = false;
             return Ok(None);
         }
         let ordinal = self.cover_break_after.len();
@@ -1385,6 +1484,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset: capture.source_offset,
             local_name: capture.local_name,
             xml: capture.xml,
+            break_line_source,
         }))
     }
 
@@ -1552,7 +1652,8 @@ mod tests {
             BufReader::new(Cursor::new(xml.as_bytes().to_vec())),
             None,
             Rc::default(),
-        );
+        )
+        .with_break_line_classification();
         let mut blocks = Vec::new();
         while let Some(block) = projector.next_block().unwrap() {
             blocks.push(block);
@@ -1681,6 +1782,214 @@ mod tests {
         let (blocks, _) = project(&xml);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].local_name, "p");
+    }
+
+    /// word-page-break-line-occupancy: the raw source scan
+    /// (`break_line_source`) of each projected block.
+    fn sources(body: &str) -> Vec<BreakLineSource> {
+        let xml = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:wps="{WPS}" xmlns:x="urn:x" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="x w14"><w:body>{body}<w:sectPr/></w:body></w:document>"#,
+        );
+        let (blocks, _) = project(&xml);
+        blocks
+            .iter()
+            .filter(|block| block.local_name != "sectPr")
+            .map(|block| block.break_line_source)
+            .collect()
+    }
+
+    const BREAK: &str = r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#;
+    const TEXT: &str = r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>"#;
+    const TABLE: &str = r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+
+    /// Neighbouring kinds of provenance that a projection may hide, as
+    /// (name, wrapper of a run, run properties, run attributes).
+    fn provenance() -> Vec<(&'static str, String)> {
+        let revision = r#"w:id="9" w:author="a" w:date="2026-01-01T00:00:00Z""#;
+        let mut kinds = vec![
+            ("ignorable element", r#"<w:r><w:rPr><x:extra/></w:rPr>{RUN}</w:r>"#.to_string()),
+            ("alternate content", r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:r>{RUN}</w:r></mc:Choice><mc:Fallback><w:r>{RUN}</w:r></mc:Fallback></mc:AlternateContent>"#.to_string()),
+            ("content control", r#"<w:sdt><w:sdtContent><w:r>{RUN}</w:r></w:sdtContent></w:sdt>"#.to_string()),
+            ("custom XML", r#"<w:customXml w:element="e"><w:r>{RUN}</w:r></w:customXml>"#.to_string()),
+            ("smart tag", r#"<w:smartTag w:element="e"><w:r>{RUN}</w:r></w:smartTag>"#.to_string()),
+            ("simple field", r#"<w:fldSimple w:instr=" QUOTE x "><w:r>{RUN}</w:r></w:fldSimple>"#.to_string()),
+            ("hyperlink", r#"<w:hyperlink w:anchor="a"><w:r>{RUN}</w:r></w:hyperlink>"#.to_string()),
+            ("bookmark", r#"<w:bookmarkStart w:id="1" w:name="b"/><w:r>{RUN}</w:r><w:bookmarkEnd w:id="1"/>"#.to_string()),
+            ("permission range", r#"<w:permStart w:id="1" w:edGrp="everyone"/><w:r>{RUN}</w:r><w:permEnd w:id="1"/>"#.to_string()),
+            ("proofing mark", r#"<w:proofErr w:type="spellStart"/><w:r>{RUN}</w:r>"#.to_string()),
+            ("comment range", r#"<w:commentRangeStart w:id="1"/><w:r>{RUN}</w:r><w:commentRangeEnd w:id="1"/>"#.to_string()),
+            ("comment", r#"<!-- c --><w:r>{RUN}</w:r>"#.to_string()),
+            ("unknown element", r#"<w:r>{RUN}</w:r><w:unknownMark/>"#.to_string()),
+            ("mark revision", format!(r#"<w:r>{{RUN}}</w:r><!--MARK<w:del {revision}/>-->"#)),
+            ("run formatting revision", format!(r#"<w:r><w:rPr><w:rPrChange {revision}><w:rPr/></w:rPrChange></w:rPr>{{RUN}}</w:r>"#)),
+        ];
+        for tag in ["ins", "del", "moveFrom", "moveTo"] {
+            kinds.push((
+                tag,
+                format!(r#"<w:{tag} {revision}><w:r>{{RUN}}</w:r></w:{tag}>"#),
+            ));
+        }
+        kinds
+    }
+
+    /// A paragraph holding `run_content` in the provenance wrapper `kind`.
+    fn paragraph_with(kind: &str, run_content: &str) -> String {
+        let inner = kind.replace("{RUN}", run_content);
+        if let Some((rest, mark)) = inner.split_once("<!--MARK") {
+            let mark = mark.trim_end_matches("-->");
+            return format!(r#"<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{rest}</w:p>"#);
+        }
+        format!("<w:p>{inner}</w:p>")
+    }
+
+    #[test]
+    fn break_line_source_is_decided_from_raw_events() {
+        use BreakLineSource::{BreakParagraph as B, Successor as S, Unmeasured as U};
+        // Only a break paragraph and the paragraph right after it.
+        assert_eq!(sources(&format!("{TEXT}{BREAK}{TEXT}{TEXT}")), [U, B, S, U]);
+        assert_eq!(sources(&format!("{BREAK}<w:p/>")), [B, S]);
+        // A table successor, and anything after a table, is not admitted.
+        assert_eq!(sources(&format!("{BREAK}{TABLE}{TEXT}")), [B, U, U]);
+        // A hidden paragraph consumes the successor mode.
+        let hidden = r#"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
+        assert_eq!(sources(&format!("{BREAK}{hidden}{TEXT}")), [B, S, U]);
+        // Measured source: formatting, identifiers, hints and preserved text.
+        let measured_break = r#"<w:p w:rsidR="00AB1234" w:rsidRDefault="00AB1234" w14:paraId="1A2B3C4D" w14:textId="77777777"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr><w:rPr><w:rFonts w:ascii="A" w:hAnsi="A"/><w:sz w:val="20"/></w:rPr></w:pPr><w:r w:rsidR="00AB1234"><w:rPr><w:sz w:val="20"/></w:rPr><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>"#;
+        let measured_text =
+            r#"<w:p><w:r><w:t xml:space="preserve"> a </w:t><w:t>b</w:t></w:r></w:p>"#;
+        assert_eq!(sources(&format!("{measured_break}{measured_text}")), [B, S]);
+        // A break paragraph that ends a section keeps its verdict; a
+        // successor that ends a section is not admitted.
+        let sect = r#"<w:sectPr w:rsidR="00AB1234"><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>"#;
+        let sect_break =
+            format!(r#"<w:p><w:pPr>{sect}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#);
+        let sect_text = format!(r#"<w:p><w:pPr>{sect}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#);
+        assert_eq!(sources(&format!("{sect_break}{TEXT}")), [B, S]);
+        assert_eq!(sources(&format!("{BREAK}{sect_text}")), [B, U]);
+
+        // Attributes are not checked: a tracked change inside properties is.
+        let numbering_change = r#"<w:p><w:pPr><w:numPr><w:ins w:id="9" w:author="a"/></w:numPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#;
+        assert_eq!(sources(&format!("{numbering_change}{TEXT}")), [U, U]);
+        // Whitespace-only character data between elements is XML formatting
+        // (pretty-printed source); any other character data outside w:t
+        // declines.
+        let pretty_break = "<w:p>\n  <w:pPr>\n    <w:jc w:val=\"left\"/>\n  </w:pPr>\n  <w:r>\n    <w:br w:type=\"page\"/>\n  </w:r>\n</w:p>";
+        let pretty_text = "<w:p>\n  <w:r>\n    <w:t>a</w:t>\n  </w:r>\n</w:p>";
+        assert_eq!(sources(&format!("{pretty_break}\n{pretty_text}")), [B, S]);
+        assert_eq!(
+            sources(&format!(
+                r#"<w:p><w:r>x<w:br w:type="page"/></w:r></w:p>{TEXT}"#
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"<w:p>x<w:r><w:br w:type="page"/></w:r></w:p>{TEXT}"#
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(r#"{BREAK}<w:p><w:r>x<w:t>a</w:t></w:r></w:p>"#)),
+            [B, U]
+        );
+        // A character style on a paragraph mark is unmeasured, on either
+        // paragraph; on a run it is measured.
+        let mark_style = r#"<w:pPr><w:rPr><w:rStyle w:val="C"/></w:rPr></w:pPr>"#;
+        assert_eq!(
+            sources(&format!(
+                r#"<w:p>{mark_style}<w:r><w:br w:type="page"/></w:r></w:p>{TEXT}"#
+            )),
+            [U, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"{BREAK}<w:p>{mark_style}<w:r><w:t>a</w:t></w:r></w:p>"#
+            )),
+            [B, U]
+        );
+        assert_eq!(
+            sources(&format!(
+                r#"{BREAK}<w:p><w:r><w:rPr><w:rStyle w:val="C"/></w:rPr><w:t>a</w:t></w:r></w:p>"#
+            )),
+            [B, S]
+        );
+
+        // Exactly one authored page break, and no other break.
+        for (name, runs) in [
+            (
+                "two page breaks",
+                r#"<w:r><w:br w:type="page"/></w:r><w:r><w:br w:type="page"/></w:r>"#,
+            ),
+            (
+                "hidden column break",
+                r#"<w:r><w:br w:type="page"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="column"/></w:r>"#,
+            ),
+            ("line break", r#"<w:r><w:br w:type="page"/><w:br/></w:r>"#),
+            ("line break only", "<w:r><w:br/></w:r>"),
+            ("column break only", r#"<w:r><w:br w:type="column"/></w:r>"#),
+        ] {
+            assert_eq!(
+                sources(&format!("<w:p>{runs}</w:p>{TEXT}")),
+                [U, U],
+                "{name}"
+            );
+        }
+        // No break of any kind in a successor.
+        for runs in [
+            "<w:r><w:br/></w:r>",
+            "<w:r><w:t>a</w:t><w:br/><w:t>b</w:t></w:r>",
+            r#"<w:r><w:br w:type="textWrapping"/></w:r>"#,
+        ] {
+            assert_eq!(
+                sources(&format!("{BREAK}<w:p>{runs}</w:p>")),
+                [B, U],
+                "{runs}"
+            );
+        }
+
+        // Each kind of provenance in the break paragraph or the successor.
+        for (name, kind) in provenance() {
+            let broken = paragraph_with(&kind, r#"<w:br w:type="page"/>"#);
+            assert_eq!(sources(&format!("{broken}{TEXT}")), [U, U], "break: {name}");
+            let text = paragraph_with(&kind, "<w:t>a</w:t>");
+            assert_eq!(
+                sources(&format!("{BREAK}{text}")),
+                [B, U],
+                "successor: {name}"
+            );
+        }
+
+        // A paragraph that is not a direct child of w:body: AlternateContent,
+        // custom XML, a content control (with or without properties); a
+        // body-level element between the break and the next block.
+        for (open, close) in [
+            (
+                r#"<mc:AlternateContent><mc:Choice Requires="wps">"#,
+                "</mc:Choice></mc:AlternateContent>",
+            ),
+            (r#"<w:customXml w:element="e">"#, "</w:customXml>"),
+            (
+                "<w:sdt><w:sdtPr><w:id w:val=\"1\"/></w:sdtPr><w:sdtContent>",
+                "</w:sdtContent></w:sdt>",
+            ),
+            ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+        ] {
+            // (custom XML around a block is not projected at all.)
+            let found = sources(&format!("{BREAK}{open}{TEXT}{close}{TEXT}"));
+            assert_eq!(found[0], B, "{open}");
+            assert!(
+                found[1..].iter().all(|source| *source == U),
+                "{open}: {found:?}"
+            );
+            let found = sources(&format!("{open}{BREAK}{close}{TEXT}"));
+            assert!(found.iter().all(|source| *source == U), "{open}: {found:?}");
+        }
+        assert_eq!(
+            sources(&format!(
+                r#"{BREAK}<w:bookmarkStart w:id="1" w:name="b"/>{TEXT}"#
+            )),
+            [B, U]
+        );
     }
 
     #[test]

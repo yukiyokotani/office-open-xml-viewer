@@ -3903,8 +3903,10 @@ function renderWarpedText(
 }
 
 /**
- * Preset-geometry text rectangle (ECMA-376 §20.1.9.21 `<a:rect>` /
- * presetTextRectangle), as an absolute sub-rect of the shape bbox. PowerPoint
+ * Geometry text rectangle (ECMA-376 §20.1.9.22 `<a:rect>`; the presets'
+ * presetTextRectangle, §20.1.9.21), as an absolute sub-rect of the shape bbox.
+ * A custom geometry carries its own rect, resolved by the parser against the
+ * shape's guides into frame fractions (`custGeomTextRect`). PowerPoint
  * lays text out inside this rect (then applies the `lIns/tIns/rIns/bIns`
  * insets), NOT in the full bounding box. For arrows the text rect is the shaft
  * (left of the arrowhead), so centered text sits in the body — without this a
@@ -3917,9 +3919,15 @@ function presetTextRect(
   geom: string,
   x: number, y: number, w: number, h: number,
   adj1?: number | null, adj2?: number | null,
+  custTextRect?: readonly [number, number, number, number],
 ): { tx: number; ty: number; tw: number; th: number } | null {
   const ss = Math.min(w, h);
   switch (geom) {
+    case 'custgeom': {
+      if (!custTextRect) return null;
+      const [l, t, r, b] = custTextRect;
+      return { tx: x + w * l, ty: y + h * t, tw: w * (r - l), th: h * (b - t) };
+    }
     case 'rightarrow':
     case 'leftarrow': {
       const a1 = Math.min(Math.max(adj1 ?? 50000, 0), 100000); // shaft height fraction
@@ -4971,11 +4979,41 @@ function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, scale: num
     } else {
       // Preset text rectangle (ECMA-376 §20.1.9.21): e.g. an arrow's label sits
       // in the shaft, not the full bbox. Insets (lIns/…) apply within this rect.
-      const tr = presetTextRect(geom, x, y, w, h, el.adj, el.adj2);
-      if (tr) { tx = tr.tx; ty = tr.ty; tw = tr.tw; th = tr.th; }
+      const tr = presetTextRect(geom, x, y, w, h, el.adj, el.adj2, el.custGeomTextRect);
+      if (tr) {
+        tw = tr.tw; th = tr.th;
+        // The text rectangle is part of the geometry (§20.1.9.21/22), so the
+        // shape's flips (§20.1.7.6) move it with the outline: a flipped
+        // rightArrow keeps its label in the shaft. The text itself is drawn
+        // unmirrored and turned by `textRotation`, which differs from the
+        // shape rotation by a multiple of 180° (shapeTextRotation), so the
+        // rect's offset from the centre is mirrored by the flips and then
+        // negated for each odd half turn. Its size is unchanged.
+        let dx = tr.tx + tw / 2 - (x + w / 2);
+        let dy = tr.ty + th / 2 - (y + h / 2);
+        if (el.flipH) dx = -dx;
+        if (el.flipV) dy = -dy;
+        if (Math.round((el.rotation - textRotation) / 180) % 2 !== 0) { dx = -dx; dy = -dy; }
+        tx = x + w / 2 + dx - tw / 2;
+        ty = y + h / 2 + dy - th / 2;
+      }
     }
-    // Carry the same readable rotation into the selectable text overlay.
-    renderTextBody(ctx, el.textBody, tx, ty, tw, th, scale, defaultTextColor, textRotation, false, false, themeDefaultColor, slideNumber, rc, shapeTextRunCallback, false, fetchImage);
+    // Carry the same readable rotation into the selectable text overlay. The
+    // canvas turns the text frame about the shape centre; the overlay turns
+    // each run frame about its own centre, so an off-centre frame (a preset or
+    // custom text rectangle, a SmartArt txXfrm) moves its centre through that
+    // rotation first, as the table cells do.
+    let textRunCallback = shapeTextRunCallback;
+    const frameDx = tx + tw / 2 - (x + w / 2);
+    const frameDy = ty + th / 2 - (y + h / 2);
+    if (textRunCallback && textRotation % 360 !== 0 && (frameDx !== 0 || frameDy !== 0)) {
+      const radians = (textRotation * Math.PI) / 180;
+      const shiftX = Math.cos(radians) * frameDx - Math.sin(radians) * frameDy - frameDx;
+      const shiftY = Math.sin(radians) * frameDx + Math.cos(radians) * frameDy - frameDy;
+      const emit = textRunCallback;
+      textRunCallback = (run) => emit({ ...run, shapeX: run.shapeX + shiftX, shapeY: run.shapeY + shiftY });
+    }
+    renderTextBody(ctx, el.textBody, tx, ty, tw, th, scale, defaultTextColor, textRotation, false, false, themeDefaultColor, slideNumber, rc, textRunCallback, false, fetchImage);
     ctx.restore();
   }
 

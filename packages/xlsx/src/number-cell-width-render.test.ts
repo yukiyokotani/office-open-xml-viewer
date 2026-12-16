@@ -289,8 +289,8 @@ describe('the marks of a "#" fill', () => {
 
   // A cell outside the width test (here: shrink to fit) has no count. Its
   // marks are painted as before the test existed: floor((cell width - 6) /
-  // mark) of them, 3 px into the cell's own column, bounded by the backing
-  // store width.
+  // mark) of them, 3 px into the cell's own column; the viewport only bounds
+  // which of them are drawn.
   describe('without a count', () => {
     const invalidDate = { value: number(-1), formatCode: 'yyyy-mm-dd', size: 8, shrink: true, px: 31 };
 
@@ -305,6 +305,28 @@ describe('the marks of a "#" fill', () => {
       expect(cropped.texts).toEqual(['####']);
       expect(cropped.x).toEqual(whole.x);
       expect(cropped.scaleX).toEqual([1]);
+    });
+
+    // Issue #2613: the viewport bounds the marks in CSS px, never in the
+    // pixels of a backing store narrower than it.
+    it('keeps the count and the origin of the marks at any device pixel ratio', () => {
+      const whole = paint(invalidDate);
+      const cellX = whole.x[0] - 3;
+      for (const dpr of [0.5, 0.8, 1, 1.25, 2]) {
+        // A viewport that ends inside the trailing padding cuts no mark (the
+        // issue's 80 px viewport ends 1 px into it), one that ends inside the
+        // fourth mark (5.33 px each) leaves out none before it.
+        for (const cut of [1, 2, 3]) {
+          const cropped = paint({ ...invalidDate, canvasWidth: cellX + 31 - cut, dpr });
+          expect(cropped.texts, `${cut} px cut at ${dpr}`).toEqual(['####']);
+          expect(cropped.x).toEqual(whole.x);
+        }
+        const fourth = paint({ ...invalidDate, canvasWidth: cellX + 3 + 18, dpr });
+        expect(fourth.texts, `at ${dpr}`).toEqual(['####']);
+        const third = paint({ ...invalidDate, canvasWidth: cellX + 3 + 12, dpr });
+        expect(third.texts, `at ${dpr}`).toEqual(['###']);
+        expect(third.x).toEqual(whole.x);
+      }
     });
 
     it('stays in its own column under center across selection', () => {

@@ -1869,19 +1869,54 @@ type InFlowTableFragment =
       fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>;
     }>;
 
-/** WORD_OVER_PAGE_CANT_SPLIT_CLIP, WORD_REPEATED_HEADER_ROW_ADMISSION and
- * WORD_OVER_BAND_EXACT_ROW for an ordinary in-flow body table, a group of
- * adjacent tables (§17.4.37) included, by compatibility mode. The tables
- * nested in it take the first and the last and repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE).
- * Floating tables and tables in notes are placed by their own rules and
- * are given neither. */
+/** WORD_OVER_PAGE_CANT_SPLIT_CLIP, WORD_REPEATED_HEADER_ROW_ADMISSION,
+ * WORD_OVER_BAND_EXACT_ROW and WORD_OVER_BAND_CELL_UNIT for an ordinary
+ * in-flow body table, a group of adjacent tables (§17.4.37) included, by
+ * compatibility mode. The tables nested in it take all but the header-row
+ * admission and repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE).
+ * WORD_OVER_BAND_CELL_UNIT is measured on pages of one column only; a page
+ * that holds a section of several columns keeps the band-end clip. Floating tables and
+ * tables in notes are placed by their own rules and are given none. */
 function wordTableRowPolicies(
-  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow'>,
-): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow'> {
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
+  request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage'>,
+): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  // WORD_OVER_BAND_CELL_UNIT is measured on pages of one column without a
+  // footnote reserve; elsewhere the band-end clip is kept.
+  const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
     overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
     repeatedHeaderRowAdmission: compat.repeatedHeaderRowAdmission,
     overBandExactRow: compat.overBandExactRow === 'plain' ? undefined : compat.overBandExactRow,
+    overBandCellUnit: compat.overBandCellUnit === 'clip' || cellUnitOff ? undefined : compat.overBandCellUnit,
+  };
+}
+
+/** The row rules of an ordinary in-flow body table fragment, which a group
+ * of adjacent tables (§17.4.37) takes as one table: the Word row policies
+ * above, the band-end clip of over-band authored tracks and the page band
+ * bound of its repeated header rows. */
+function inFlowTableRowRules(
+  state: BodyTableMeasurementContext['state'],
+  request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt'>,
+): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt'
+  | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  return {
+    // A row whose authored exact or atLeast track exceeds a fresh band is
+    // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
+    clipsOverBandTrack: true,
+    // So does a table nested in its rows, on a page no story narrows at its
+    // start (TableFragmentContext.clipsNestedOverBandTrack).
+    clipsNestedOverBandTrack: true,
+    ...wordTableRowPolicies(state.layoutSettings.compat, request),
+    // No page of the section offers a body band taller than its margins
+    // give along the block axis (a header or footer only narrows it); in a
+    // vertical section, along either page axis.
+    pageBandBoundPt: Math.max(
+      request.freshPageBlockExtentPt,
+      state.pageH - state.marginTop - state.marginBottom,
+      state.verticalPhys === undefined ? 0 : state.pageWidth - state.marginLeft - state.marginRight,
+    ),
   };
 }
 
@@ -1910,21 +1945,7 @@ function takeInFlowTableFragment(
     availableHeightPt: request.availableBlockExtentPt,
     freshPageHeightPt: request.freshPageBlockExtentPt,
     ...emptyBodyBand(request),
-    // A row whose authored exact or atLeast track exceeds a fresh band is
-    // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
-    clipsOverBandTrack: true,
-    // So does a table nested in its rows, on a page no story narrows at its
-    // start (TableFragmentContext.clipsNestedOverBandTrack).
-    clipsNestedOverBandTrack: true,
-    ...wordTableRowPolicies(state.layoutSettings.compat),
-    // No page of the section offers a body band taller than its margins
-    // give along the block axis (a header or footer only narrows it); in a
-    // vertical section, along either page axis.
-    pageBandBoundPt: Math.max(
-      request.freshPageBlockExtentPt,
-      state.pageH - state.marginTop - state.marginBottom,
-      state.verticalPhys === undefined ? 0 : state.pageWidth - state.marginLeft - state.marginRight,
-    ),
+    ...inFlowTableRowRules(state, request),
     placement: {
       container: {
         id: request.location.flowDomainId,
@@ -2095,12 +2116,12 @@ function acquireAdjacentTableGroup(
   // During ordinary body pagination the immutable group owns these member
   // records. Keep-next probes acquire in a copy of the retained table map.
   // Like those records, the combined acquisition is local to the table.
-  // Only its width and fresh band affect its frame. Page-dependent members
-  // still go through acquisition on each request.
+  // Only its width and frame (adjacentGroupFrameHeightPt) affect it.
+  // Page-dependent members still go through acquisition on each request.
   if (request.cursor && !state.verticalPhys
     && cached?.reusableAcrossPages
     && cached.widthPt === request.availableInlineExtentPt
-    && cached.heightPt === request.freshPageBlockExtentPt) {
+    && cached.heightPt === adjacentGroupFrameHeightPt(state)) {
     return cached.combined;
   }
   const records = operations.computeAdjacentTablePtLayouts(state, request.input.tables.map((tableInput) => {
@@ -2127,7 +2148,19 @@ function adjacentGroupRowOffsets(tables: AdjacentBodyTableRequest['input']['tabl
   return offsets;
 }
 
-function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
+/** The block extent of the frame the group's combined acquisition is laid
+ * out in: the section's margin band, which no story or note reserve
+ * narrows. The fresh band of a request is not used: the paginator retries a
+ * fragment clipped for an authored track at the band its notes leave
+ * (body-paginator.ts authoredTrackRetry), and keying the acquisition on that
+ * band would rebuild the whole group on every such page. A single table's
+ * acquisition depends on no band either (table-acquisition.ts
+ * acquireRetainedTable); the fragment is selected in the request's band. */
+function adjacentGroupFrameHeightPt(state: BodyTableMeasurementContext['state']): number {
+  return Math.max(0, state.pageH - state.marginTop - state.marginBottom);
+}
+
+function adjacentGroupPlacement(request: AdjacentBodyTableRequest, heightPt = request.freshPageBlockExtentPt) {
   return {
     container: {
       id: request.location.flowDomainId,
@@ -2136,7 +2169,7 @@ function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
         xPt: 0,
         yPt: 0,
         widthPt: request.availableInlineExtentPt,
-        heightPt: request.freshPageBlockExtentPt,
+        heightPt,
       },
     },
     cursor: { xPt: 0, yPt: 0 },
@@ -2144,7 +2177,7 @@ function adjacentGroupPlacement(request: AdjacentBodyTableRequest) {
       xPt: 0,
       yPt: 0,
       widthPt: request.availableInlineExtentPt,
-      heightPt: request.freshPageBlockExtentPt,
+      heightPt,
     },
   };
 }
@@ -2178,9 +2211,10 @@ function combinedAdjacentGroupAcquisition(
     adjacentGroupAcquisitions.set(state, cache);
   }
   const cached = cache.get(request.input);
+  const frameHeightPt = adjacentGroupFrameHeightPt(state);
   if (cached
     && cached.widthPt === request.availableInlineExtentPt
-    && cached.heightPt === request.freshPageBlockExtentPt
+    && cached.heightPt === frameHeightPt
     && cached.records.length === records.length
     && cached.records.every((record, index) => record === records[index])) {
     return cached.combined;
@@ -2193,7 +2227,7 @@ function combinedAdjacentGroupAcquisition(
   );
   shareRotatedCellReacquisition(records.map((record) => record.input), combinedInput);
   const combinedLayout = layoutRetainedTableInput(
-    combinedInput, adjacentGroupPlacement(request), services,
+    combinedInput, adjacentGroupPlacement(request, frameHeightPt), services,
   ).layout;
   // ast-grep-ignore: no-plain-object-string-map -- keys are library-generated table flow ids.
   const nestedById: Record<string, RetainedTableAcquisition> = {};
@@ -2216,7 +2250,7 @@ function combinedAdjacentGroupAcquisition(
     reusableAcrossPages: request.input.tables.every(({ source }) =>
       retainedTableRecord(state, source.path[0]!).reusableAcrossPages),
     widthPt: request.availableInlineExtentPt,
-    heightPt: request.freshPageBlockExtentPt,
+    heightPt: frameHeightPt,
     combined,
   }));
   return combined;
@@ -2273,11 +2307,9 @@ function measureAdjacentGroupAt(
     services,
     compatibility: 'word',
     ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-    // §17.4.37: the group is one table and takes the measured row rules of
-    // one (takeInFlowTableFragment). Its other rows keep their authored
-    // tracks (TableFragmentContext.clipsSplitCantSplitRowTrack).
-    clipsSplitCantSplitRowTrack: true,
-    ...wordTableRowPolicies(context.state.layoutSettings.compat),
+    // §17.4.37: the group is one table and takes the row rules of one,
+    // over-band authored tracks included (#2610).
+    ...inFlowTableRowRules(context.state, request),
     page: {
       physicalPageIndex: request.location.pageIndex,
       displayPageNumber: request.location.pageIndex + 1,
@@ -2315,6 +2347,8 @@ function measureAdjacentGroupAt(
     // only where the group ends with it.
     ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
       ? { endsPhysicalPage: true as const } : {}),
+    // Clipped for an authored track as one table is (inFlowFragmentCharge).
+    ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
       : {}),

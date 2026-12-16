@@ -1378,6 +1378,7 @@ fn verify(
         shape.geometry = element.geometry.clone();
         shape.cust_geom = element.cust_geom.clone();
         shape.cust_geom_paint = element.cust_geom_paint.clone();
+        shape.cust_geom_text_rect = element.cust_geom_text_rect;
         shape.adj = element.adj;
         shape.adj2 = element.adj2;
         shape.adj3 = element.adj3;

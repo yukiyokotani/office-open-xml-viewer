@@ -903,13 +903,17 @@
     "source": "d86b68daac5c87cfc6a2411ed64ac2cb3cc2807b311958f952b8eaea9b3aea88",
     "pdf": "aa1c14ad8307936303bb02c72d81371072f4a59ec9d9be1279fa47dbe20125f4"
   },
-  "docx-121-justified-punctuation-on-demand.win.pdf": {
-    "source": "f286f5e9a1924059f33d584f4c4e0560080ade8d988f49e8af651ee2eb1dbaab",
-    "pdf": "f3c1f8c8c8df0a274e25306da02c8509bfaab705309df64c66484a22cacad52c"
+  "docx-119-style-frame-cancel.win.pdf": {
+    "source": "ea4e246ca4129638f28998f604264775b4907313e0ccbd8f5c080e42b253aa5a",
+    "pdf": "afadf2b26014f2b5bc51f48c0802aa78f54a48a05471105aba8f1afca1d7178a"
   },
   "docx-120-wmf-default-charset.win.pdf": {
     "source": "b69f75ec28b5c008d72598584e84b920fac0a81c54a227276090417a46c9bddc",
     "pdf": "c61521c1c1d86bc4cd91fae27b2cf5bdc25321e08c71602721e871baaaf4d9af"
+  },
+  "docx-121-justified-punctuation-on-demand.win.pdf": {
+    "source": "f286f5e9a1924059f33d584f4c4e0560080ade8d988f49e8af651ee2eb1dbaab",
+    "pdf": "f3c1f8c8c8df0a274e25306da02c8509bfaab705309df64c66484a22cacad52c"
   },
   "docx-123-top-line-punctuation.win.pdf": {
     "source": "cb978c05a71241fb2b8a6f2bf360e12145e9f6b604a36bd54e024828f8306950",
@@ -1150,5 +1154,9 @@
   "xlsx-020-line-secondary-category-axis.win.pdf": {
     "source": "567b584d58fbb0e0e3d70499f52f3cba853d61e1c83324c7146142fb027d201d",
     "pdf": "654aef389b2d3122a33a441f38bde1e849847b4c0423ea5e2002afa356bfdf95"
+  },
+  "xlsx-027-shared-category-secondary-value.win.pdf": {
+    "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
+    "pdf": "0fff61dfd1a1c4dd55f00a84efdca11cf09ac0fe5ac2b20031df94c390eb9ed7"
   }
 }

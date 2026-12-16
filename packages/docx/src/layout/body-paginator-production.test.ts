@@ -1015,7 +1015,7 @@ describe('canonical body producer', () => {
   it.each([
     { name: 'LTR to RTL', outgoingBidi: false, incomingBidi: true },
     { name: 'RTL to LTR', outgoingBidi: true, incomingBidi: false },
-  ])('rejects an overlapping $name nextColumn ownership cutover before page mutation', ({
+  ])('begins an overlapping $name nextColumn ownership cutover on the next page', ({
     outgoingBidi,
     incomingBidi,
   }) => {
@@ -1088,59 +1088,30 @@ describe('canonical body producer', () => {
     };
     const outgoing = owner('section:outgoing', 'nextPage', outgoingBidi);
     const incoming = owner('section:incoming', 'nextColumn', incomingBidi);
-
-    expect(() => paginateBody({
-      source: { story: 'body', storyInstance: 'body', path: [] },
-      initialSection: outgoing,
-      sequence: [
-        {
-          kind: 'body-block',
-          block: {
-            kind: 'paragraph', source: source(0), pageBreakBefore: false,
-            keepLines: false, keepNext: false, widowControl: true,
-            spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          },
-        },
-        { kind: 'begin-section', source: source(9), section: incoming },
-      ],
-    }, services, { currentDateMs: 0 })).toThrow(expect.objectContaining({
-      code: 'NEXT_COLUMN_DESTINATION_UNAVAILABLE',
-      reason: 'physical-overlap',
-    }));
-
-    const recovered = paginateBody({
-      source: { story: 'body', storyInstance: 'body', path: [] },
-      initialSection: outgoing,
-      sequence: [
-        {
-          kind: 'body-block',
-          block: {
-            kind: 'paragraph', source: source(0), pageBreakBefore: false,
-            keepLines: false, keepNext: false, widowControl: true,
-            spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          },
-        },
-        { kind: 'authored-break', source: source(1), break: 'page' },
-        {
-          kind: 'body-block',
-          block: {
-            kind: 'paragraph', source: source(2), pageBreakBefore: false,
-            keepLines: false, keepNext: false, widowControl: true,
-            spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          },
-        },
-        { kind: 'begin-section', source: source(9), section: incoming },
-      ],
-    }, services, { currentDateMs: 0 });
-
-    expect(recovered.pages).toHaveLength(1);
-    expect(recovered.pages[0]!.pageIndex).toBe(0);
-    expect(recovered.pages[0]!.layers.body.map((node) => node.source.path)).toEqual([[0]]);
-    expect(recovered.diagnostics).toContainEqual(expect.objectContaining({
-      code: 'UNSUPPORTED_FEATURE',
-      severity: 'error',
-      source: source(9),
-    }));
+    const block = (index: number) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: false, widowControl: true,
+        spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+      },
+    });
+    // No incoming column continues the outgoing successor band on this page
+    // (#2620): the section starts on the next page, on the first page as on
+    // a later one, and nothing after it is left out.
+    for (const [sequence, pathsByPage] of [
+      [[block(0), { kind: 'begin-section' as const, source: source(9), section: incoming }, block(2)], [[[0]], [[2]]]],
+      [[block(0), { kind: 'authored-break' as const, source: source(1), break: 'page' as const }, block(2),
+        { kind: 'begin-section' as const, source: source(9), section: incoming }, block(3)], [[[0]], [[2]], [[3]]]],
+    ] as const) {
+      const layout = paginateBody({
+        source: { story: 'body', storyInstance: 'body', path: [] },
+        initialSection: outgoing,
+        sequence,
+      }, services, { currentDateMs: 0 });
+      expect(layout.pages.map((page) => page.layers.body.map((node) => node.source.path))).toEqual(pathsByPage);
+      expect(layout.diagnostics).not.toContainEqual(expect.objectContaining({ code: 'UNSUPPORTED_FEATURE' }));
+    }
   });
 
   it('keeps pageBreakBefore on the first RTL population column of an empty page', () => {

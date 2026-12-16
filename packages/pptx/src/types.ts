@@ -379,6 +379,12 @@ export interface ShapeElement {
    * `darken` or `darkenLess`; `null` means `norm`.
    */
   custGeomPaint?: { fill: string | null; stroke: boolean; fillRule?: 'nonzero' | 'evenodd' }[];
+  /**
+   * Text rectangle of `custGeom` (ECMA-376 §20.1.9.22 `a:rect`) as
+   * `[left, top, right, bottom]` fractions of the shape frame. Absent when
+   * the rect is the whole frame.
+   */
+  custGeomTextRect?: [number, number, number, number];
   /** First adjustment value from prstGeom avLst (e.g. trapezoid inset). Range 0–100000. */
   adj: number | null;
   /** Second adjustment value from prstGeom avLst (e.g. arrow head width). Range 0–100000. */
