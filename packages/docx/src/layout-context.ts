@@ -447,7 +447,8 @@ export function resolveParagraphLayoutContext(
   // is far closer than the raw −hanging it replaces.
   const numbering = paragraph.numbering;
   const hasNumberingMarker =
-    numbering != null && (numbering.text !== '' || numbering.picBulletImagePath != null);
+    numbering != null
+    && (numbering.text !== '' || numbering.picBulletImagePath != null || numbering.markerHidden === true);
   const rtlHangingSuffTabMarker =
     baseRtl
     && hasNumberingMarker

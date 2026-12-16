@@ -80,7 +80,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
 ): Context {
   const { numbering, markerInput, service } = input;
   const hasMarker = numbering != null
-    && (numbering.text !== '' || numbering.picBulletImagePath != null);
+    && (numbering.text !== '' || numbering.picBulletImagePath != null || numbering.markerHidden === true);
   const usesResolvedBodyOffset = hasMarker
     && (!context.baseRtl
       || ((numbering?.suff || 'tab') === 'tab' && input.authoredFirstIndentPt < 0));
@@ -303,7 +303,9 @@ export function resolveNumberingMarkerGeometry(
   } else if (suffix === 'tab') {
     bodyOffsetPt = 0;
     // `word-numbering-marker-overflow-tab-advance`
-    if (markerEndPt > 0) {
+    // A zero-width (hidden) label ending exactly at the paragraph indent still
+    // takes the suffix tab to the next stop strictly after it (§17.9.28).
+    if (markerEndPt > 0 || (numbering.markerHidden === true && markerEndPt === 0)) {
       const origin = input.suffixFrameOriginPt;
       const stop = origin === undefined
         ? numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt, input.tabStops, input.defaultTabPt)

@@ -3853,6 +3853,7 @@ mod tests {
                     font_facts: None,
                     color: None,
                     color_auto: false,
+                    marker_hidden: false,
                     pic_bullet_image_path: None,
                     pic_bullet_mime_type: None,
                     pic_bullet_width_pt: None,

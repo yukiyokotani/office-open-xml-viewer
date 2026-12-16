@@ -8949,13 +8949,13 @@ fn resolve_numbering_marker(
             // ECMA-376 §17.9.6 applies the level rPr to the numbering symbol, so
             // §17.3.2.41 `w:vanish` there hides the marker. Only the level's own
             // rPr decides (a vanished paragraph mark is not a measured source).
-            // A hidden marker is projected exactly like an empty `w:lvlText`
-            // (no glyph, no picture): layout and paint already treat that as a
-            // marker-less list paragraph, so the suffix adds no gap and the body
-            // starts at the paragraph's first-line indent. The counter above has
-            // already advanced, so a hidden level still counts (§17.9.6 numbering
-            // sequence is independent of visibility). `w:specVanish` only affects
-            // the paragraph mark's joining and is not read here.
+            // Only the label (glyph / picture) is hidden: §17.9.28 specifies the
+            // suffix separately from the level rPr, so a hidden label is a
+            // zero-width label followed by the authored suffix (tab / space /
+            // nothing) at the authored indents (layout: numbering-marker.ts).
+            // The counter above has already advanced, so a hidden level still
+            // counts. `w:specVanish` only affects the paragraph mark's joining
+            // and is not read here.
             level.rpr.vanish == Some(true),
         )
     })?;
@@ -9023,6 +9023,7 @@ fn resolve_numbering_marker(
         font_facts,
         color,
         color_auto,
+        marker_hidden,
         pic_bullet_image_path,
         pic_bullet_mime_type,
         pic_bullet_width_pt,
@@ -37987,12 +37988,15 @@ mod numbering_marker_color_tests {
     }
 
     /// §17.9.6 + §17.3.2.41 — `w:vanish` in the level rPr hides the marker: the
-    /// numbering info stays (counters, suffix) but carries no glyph; an explicit
+    /// numbering info stays (counters, suffix) as a hidden empty label; an explicit
     /// `w:vanish w:val="0"` and a vanished paragraph mark alone do not hide it.
     #[test]
     fn lvl_rpr_vanish_hides_marker_text() {
         let hidden = bullet_para("<w:rPr><w:vanish/></w:rPr>", "", "", "");
-        assert_eq!(hidden.numbering.as_ref().expect("numbering kept").text, "");
+        let hidden_num = hidden.numbering.as_ref().expect("numbering kept");
+        assert_eq!(hidden_num.text, "");
+        assert!(hidden_num.marker_hidden);
+        assert!(!bullet_para("", "", "", "").numbering.unwrap().marker_hidden);
         let off = bullet_para(r#"<w:rPr><w:vanish w:val="0"/></w:rPr>"#, "", "", "");
         assert_eq!(off.numbering.as_ref().unwrap().text, "•");
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");

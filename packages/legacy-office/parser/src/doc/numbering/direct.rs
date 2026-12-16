@@ -299,6 +299,7 @@ impl Store {
             font_facts: Some(facts),
             color: marker.direct_color(),
             color_auto: marker.direct_color_auto(),
+            marker_hidden: false,
             pic_bullet_image_path: None,
             pic_bullet_mime_type: None,
             pic_bullet_width_pt: None,

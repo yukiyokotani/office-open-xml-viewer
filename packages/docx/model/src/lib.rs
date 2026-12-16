@@ -1950,6 +1950,11 @@ pub struct NumberingInfo {
     /// ink instead.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub color_auto: bool,
+    /// ECMA-376 §17.9.6 + §17.3.2.41 — the level rPr carries `w:vanish`: the
+    /// label (`text`, picture) is hidden and has no width, while the level's
+    /// suffix (§17.9.28) and indents still apply. Internal layout fact.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub marker_hidden: bool,
     /// ECMA-376 §17.9.9/§17.9.20 — when the level uses a `<w:lvlPicBulletId>`,
     /// the marker is this image (zip path, e.g. `word/media/image1.gif`) drawn in
     /// place of `text`. `None` ⇒ ordinary text/glyph marker.

@@ -3191,7 +3191,7 @@ function numberingFirstLineWindow(
   const usesResolvedBodyOffset = !context.baseRtl
     || ((numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0);
   if (!numbering || !markerInput || !service || !usesResolvedBodyOffset
-    || (numbering.text === '' && numbering.picBulletImagePath == null)) return undefined;
+    || (numbering.text === '' && numbering.picBulletImagePath == null && numbering.markerHidden !== true)) return undefined;
   // `word-numbered-window-frame` (modes absent/12/14): marker,
   // custom stops and automatic grid follow each actual column float window;
   // the implicit hanging stop remains at max(indent, window). This is NOT
@@ -8346,7 +8346,8 @@ export function acquireParagraphResult(
   // first line at the same resolved body offset it is placed at, with the
   // admission of applyNumberingBodyOffset (numbering-marker.ts).
   const resolvesBodyOffset = numberingPlan !== undefined && !options.context.numberingMarkerGeometry
-    && (paragraph.numbering?.text !== '' || paragraph.numbering?.picBulletImagePath != null)
+    && (paragraph.numbering?.text !== '' || paragraph.numbering?.picBulletImagePath != null
+      || paragraph.numbering?.markerHidden === true)
     && (!options.context.baseRtl
       || ((paragraph.numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0));
   const acquisitionOptions = numberingPlan && !options.context.numberingMarkerGeometry

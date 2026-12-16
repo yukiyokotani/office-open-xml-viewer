@@ -84,12 +84,12 @@ function run(text: string, fontFamily = 'Times New Roman'): DocxTextRun {
   } as DocxTextRun;
 }
 
-function bulletDoc(num: NumberingInfo, indentFirst = -18): DocxDocumentModel {
+function bulletDoc(num: NumberingInfo, indentFirst = -18, tabStops: unknown[] = []): DocxDocumentModel {
   const p: DocParagraph = {
     alignment: 'left',
     indentLeft: 36, indentRight: 0, indentFirst, // hanging indent (marker in the margin)
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
-    numbering: num, tabStops: [],
+    numbering: num, tabStops: tabStops as DocParagraph['tabStops'],
     runs: [{ type: 'text', ...run('body') } as DocParagraph['runs'][number]],
     defaultFontSize: 16, defaultFontFamily: 'Times New Roman',
     widowControl: false,
@@ -111,10 +111,11 @@ async function render(
   num: NumberingInfo,
   fetchImage?: (path: string, mime: string) => Promise<Blob>,
   indentFirst?: number,
+  tabStops?: unknown[],
 ) {
   const { canvas, fillTextCalls, drawImageCalls } = makeRecordingCanvas();
   const runs: DocxTextRunInfo[] = [];
-  await renderDocumentToCanvas(bulletDoc(num, indentFirst), canvas, 0, {
+  await renderDocumentToCanvas(bulletDoc(num, indentFirst, tabStops), canvas, 0, {
     dpr: 1,
     width: 400, // scale = 1 (px per pt)
     onTextRun: (r) => runs.push(r),
@@ -161,18 +162,38 @@ describe('symbol/wingdings glyph bullet markers (§17.9.6 rPr + §17.3.2.26 rFon
 });
 
 describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
-  // The parser projects a vanished level marker as an empty marker; nothing but
-  // the body may be painted, and with suff=nothing the body takes the first-line
-  // origin with no gap.
-  it('paints no marker glyph and leaves no suffix gap', async () => {
-    const num: NumberingInfo = {
-      numId: 4, level: 0, format: 'decimal', text: '',
-      indentLeft: 0, tab: 0, suff: 'nothing',
-    };
-    const { fillTextCalls, drawImageCalls } = await render(num, undefined, 0);
+  // §17.9.6 scopes the level rPr to the label; the suffix (§17.9.28) is
+  // specified separately. A hidden label is a zero-width label followed by the
+  // authored suffix at the authored indents; nothing of the label is painted.
+  // Paragraph indentLeft is 36pt; the body x is the "body" fillText x.
+  const hiddenNum = (suff: string): NumberingInfo => ({
+    numId: 4, level: 0, format: 'decimal', text: '',
+    indentLeft: 36, tab: 0, suff, markerHidden: true,
+  });
+  const bodyX = async (suff: string, indentFirst: number, tabStops?: unknown[]) => {
+    const { fillTextCalls, drawImageCalls } = await render(hiddenNum(suff), undefined, indentFirst, tabStops);
     expect(drawImageCalls).toHaveLength(0);
     expect(fillTextCalls.map((c) => c.text).join('')).toBe('body');
-    expect(fillTextCalls[0].x).toBeCloseTo(36, 5); // indentLeft 36 + first-line 0
+    return fillTextCalls[0]!.x;
+  };
+  const numStop = [{ pos: 84, alignment: 'num', leader: 'none' }];
+
+  it('suff=tab with firstLine 0 and a num tab stop: body at the stop', async () => {
+    expect(await bodyX('tab', 0, numStop)).toBeCloseTo(84, 5);
+  });
+  it('suff=tab with firstLine 0 and no custom stop: body at the next default stop', async () => {
+    expect(await bodyX('tab', 0)).toBeGreaterThan(36);
+  });
+  it('suff=tab with a hanging indent: body at the indent', async () => {
+    expect(await bodyX('tab', -18, numStop)).toBeCloseTo(36, 5);
+  });
+  it('suff=space adds only the space advance after the zero-width label', async () => {
+    const x = await bodyX('space', 0);
+    // The recording canvas measures every character at the 16pt font size.
+    expect(x).toBeCloseTo(36 + 16, 5);
+  });
+  it('suff=nothing leaves no gap', async () => {
+    expect(await bodyX('nothing', 0)).toBeCloseTo(36, 5);
   });
 });
 
