@@ -59,7 +59,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settleOnDemandCompression, trailingLatinWordStart } from './punctuation-on-demand.js';
+import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
@@ -935,13 +935,6 @@ function processTabSegment(
     tabFollowingMetrics,
     availW,
   } = context;
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the stop is chosen from
-  // the unconditional path's pen (settleOnDemandCompression).
-  if (breakerState.punctuationMarksSeen) {
-    breakerState.currentWidth -= settleOnDemandCompression(breakerState.currentLine, scale);
-    breakerState.punctuationCompressionPx = Math.min(breakerState.punctuationCompressionPx,
-      Math.max(0, breakerState.currentWidth - availW()));
-  }
   seg.marginAllocation = false;
   seg.alignedGapLimit = undefined;
   seg.alignedFitBack = undefined;

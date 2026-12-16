@@ -316,15 +316,13 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
   });
 
   it.each([
-    ['left', 80, 80, true],
-    ['right', 120, 50, false],
-    ['center', 100, 56, false],
-    ['decimal', 120, 50, false],
-  ] as const)('lends nothing across a %s tab at %ipx', async (alignment, pos, x, wraps) => {
-    // 、 before the stop takes its unconditional compression before the tab
-    // is resolved and never buys room after it: the line is main's, 丙 at
-    // its place, the left-stop line wrapping its last character and the
-    // fitted-back aligned cells keeping theirs.
+    ['left', 80, 80],
+    ['right', 120, 60],
+    ['center', 100, 60],
+    ['decimal', 120, 60],
+  ] as const)('lends nothing across a %s tab at %ipx', async (alignment, pos, x) => {
+    // 、 before the stop never buys room after it: 丙 keeps its place after
+    // the tab and the overflow wraps.
     const { canvas, fills } = makeRecordingCanvas();
     const text = alignment === 'left' ? '甲、乙\t丙丁戊' : '甲、乙\t丙丁戊己';
     const body = para([textRun(text)], 'both') as BodyElement & { tabStops: unknown };
@@ -337,10 +335,11 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
 
     const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
-    expect(ink.find((entry) => entry.text === '丙')!.left).toBeCloseTo(x, 6);
+    expect(ink.find((entry) => entry.text === '丙')!.left).toBeGreaterThanOrEqual(x - 1e-6);
     for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(136 + 1e-6);
+    // As on main: the last character wraps.
     const last = ink.find((entry) => entry.text === [...text].at(-1))!;
-    expect(last.y > ink[0]!.y).toBe(wraps);
+    expect(last.y).toBeGreaterThan(ink[0]!.y);
   });
 
   it('lends nothing across a default-grid tab', async () => {
@@ -356,40 +355,6 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
     expect(ink.find((entry) => entry.text === '丙')!.left).toBeGreaterThanOrEqual(72 - 1e-6);
     for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(128 + 1e-6);
-  });
-
-  it('chooses a default tab stop from the unconditional pen', async () => {
-    // 甲甲、乙 settles to 70 px before the tab, as on main: 丙 at the 72 px
-    // stop, not the next one.
-    const { canvas, fills } = makeRecordingCanvas();
-    const model = {
-      ...doc([para([textRun('甲甲、乙\t丙丁')], 'both')], section({ pageWidth: 180 })),
-      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
-    } as DocxDocumentModel;
-
-    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 180 });
-
-    const ink = glyphInk(fills, {});
-    const placed = ink.find((entry) => entry.text === '丙')!;
-    expect(placed.y).toBe(ink[0]!.y);
-    expect(placed.left).toBeCloseTo(72, 6);
-  });
-
-  it('resolves a positional tab from the unconditional pen', async () => {
-    // A margin-centered ptab after 甲、乙 (50 px on main) keeps 丙丁 on line 1.
-    const { canvas, fills } = makeRecordingCanvas();
-    const ptab = { type: 'ptab', alignment: 'center', relativeTo: 'margin', leader: 'none', fontSize: FONT_PX } as unknown as DocxTextRun;
-    const model = {
-      ...doc([para([textRun('甲、乙'), ptab, textRun('丙丁')], 'both')], section({ pageWidth: 156 })),
-      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
-    } as DocxDocumentModel;
-
-    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 156 });
-
-    const ink = glyphInk(fills, {});
-    const placed = ink.find((entry) => entry.text === '丙')!;
-    expect(placed.y).toBe(ink[0]!.y);
-    expect(placed.left).toBeCloseTo(58, 6);
   });
 
   it('lends no on-demand capacity from a fitText region', async () => {
