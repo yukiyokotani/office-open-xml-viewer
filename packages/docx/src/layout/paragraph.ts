@@ -116,6 +116,7 @@ import {
 import {
   numberingMarkerPhysicalLeft,
   resolveNumberingMarkerGeometry,
+  fitHiddenSuffixOffsetPt,
   shapeNumberingMarkerText,
 } from './numbering-marker.js';
 import {
@@ -3130,6 +3131,7 @@ interface RetainedNumberingPlan {
   readonly markerShiftPt: number;
   readonly shape: NonNullable<ReturnType<typeof shapeNumberingMarkerText>>['shape'] | null;
   readonly lineBox?: import('./numbering-marker.js').NumberingMarkerLineBox;
+  readonly hiddenLabelEndPt?: number;
 }
 
 function retainedNumberingPlan(
@@ -4831,7 +4833,8 @@ function planMeasuredLines(
       ...(context.wordWrap === false ? { wordWrap: false } : {}),
       firstLineIndentPt: context.firstIndentPt,
       ...(lineIndex === 0 && numberingPlan
-        ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
+        ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx
+          ?? fitHiddenSuffixOffsetPt(numberingPlan, numberingPlan.bodyOffsetPt, availableWidthPt) } }
         : {}),
       ...(decimalAutoTabPt === undefined ? {} : { decimalAutoTabPt }),
       ...(onlyMath?.display ? {

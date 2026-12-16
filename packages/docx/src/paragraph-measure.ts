@@ -31,6 +31,7 @@ import type { ClearBreakQuery } from './layout/float-wrap.js';
 import type { NumberingMarkerShapeInput, WritingMode } from './layout/types.js';
 import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
+import { fitHiddenSuffixOffsetPt } from './layout/numbering-marker.js';
 import {
   WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
@@ -758,7 +759,7 @@ export function measureParagraph(
     paragraphWidthPt,
     // ECMA-376 §17.3.1.12: first-line and hanging indents apply only to the
     // paragraph's first line, not to a continuation measured in another column.
-    continuation ? 0 : context.firstIndentPt,
+    continuation ? 0 : fitHiddenSuffixOffsetPt(context.numberingMarkerGeometry, context.firstIndentPt, paragraphWidthPt),
     1,
     [...context.tabStops],
     wrapContext,

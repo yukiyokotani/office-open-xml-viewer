@@ -84,7 +84,7 @@ function run(text: string, fontFamily = 'Times New Roman'): DocxTextRun {
   } as DocxTextRun;
 }
 
-function bulletDoc(num: NumberingInfo, indentFirst = -18, tabStops: unknown[] = []): DocxDocumentModel {
+function bulletDoc(num: NumberingInfo, indentFirst = -18, tabStops: unknown[] = [], pageWidth = 400): DocxDocumentModel {
   const p: DocParagraph = {
     alignment: 'left',
     indentLeft: 36, indentRight: 0, indentFirst, // hanging indent (marker in the margin)
@@ -96,7 +96,7 @@ function bulletDoc(num: NumberingInfo, indentFirst = -18, tabStops: unknown[] = 
   } as unknown as DocParagraph;
   return {
     section: {
-      pageWidth: 400, pageHeight: 400,
+      pageWidth, pageHeight: 400,
       marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0,
       headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
     } as SectionProps,
@@ -112,12 +112,13 @@ async function render(
   fetchImage?: (path: string, mime: string) => Promise<Blob>,
   indentFirst?: number,
   tabStops?: unknown[],
+  pageWidth = 400,
 ) {
   const { canvas, fillTextCalls, drawImageCalls } = makeRecordingCanvas();
   const runs: DocxTextRunInfo[] = [];
-  await renderDocumentToCanvas(bulletDoc(num, indentFirst, tabStops), canvas, 0, {
+  await renderDocumentToCanvas(bulletDoc(num, indentFirst, tabStops, pageWidth), canvas, 0, {
     dpr: 1,
-    width: 400, // scale = 1 (px per pt)
+    width: pageWidth, // scale = 1 (px per pt)
     onTextRun: (r) => runs.push(r),
     fetchImage,
   });
@@ -171,8 +172,8 @@ describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
     indentLeft: 36, tab: 0, suff,
     fontFacts: { vanish: true },
   } as NumberingInfo);
-  const bodyX = async (suff: string, indentFirst: number, tabStops?: unknown[]) => {
-    const { fillTextCalls, drawImageCalls } = await render(hiddenNum(suff), undefined, indentFirst, tabStops);
+  const bodyX = async (suff: string, indentFirst: number, tabStops?: unknown[], pageWidth = 400) => {
+    const { fillTextCalls, drawImageCalls } = await render(hiddenNum(suff), undefined, indentFirst, tabStops, pageWidth);
     expect(drawImageCalls).toHaveLength(0);
     expect(fillTextCalls.map((c) => c.text).join('')).toBe('body');
     return fillTextCalls[0]!.x;
@@ -185,6 +186,12 @@ describe('hidden marker (level rPr w:vanish, §17.9.6 + §17.3.2.41)', () => {
   it('suff=tab: a num stop at the indent is not consumed by the hidden label', async () => {
     const stops = [{ pos: 36, alignment: 'num', leader: 'none' }, ...numStop];
     expect(await bodyX('tab', 0, stops)).toBeCloseTo(84, 5);
+  });
+  it('suff=tab: a stop beyond the line band adds no gap (as an ordinary tab at an empty line start)', async () => {
+    // 60pt column, indentLeft 36 => 24pt band; the next stop after the label is
+    // the 72pt default tab, outside it: body stays at the label end.
+    const stops = [{ pos: 36, alignment: 'num', leader: 'none' }];
+    expect(await bodyX('tab', 0, stops, 60)).toBeCloseTo(36, 5);
   });
   it('suff=tab with firstLine 0 and no custom stop: body at the next default stop', async () => {
     expect(await bodyX('tab', 0)).toBeGreaterThan(36);

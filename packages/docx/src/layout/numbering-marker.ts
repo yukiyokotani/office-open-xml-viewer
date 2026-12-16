@@ -28,6 +28,24 @@ export interface NumberingMarkerGeometry {
   readonly markerShiftPt: number;
   readonly shape: TextShapeResult | null;
   readonly lineBox?: NumberingMarkerLineBox;
+  /** Hidden label (§17.9.6 + §17.3.2.41) with a tab suffix only: where the body
+   * starts when the suffix stop is out of the line band (no gap, as an ordinary
+   * tab that does not fit an empty line, §17.3.1.37). See {@link fitHiddenSuffixOffsetPt}. */
+  readonly hiddenLabelEndPt?: number;
+}
+
+/** The first-line body offset of a numbered paragraph given its line band. A
+ * hidden label's suffix tab goes to the next stop only when that stop is inside
+ * the band; otherwise it contributes no gap, like every tab at an empty line
+ * start. Everything else keeps the offset unchanged. */
+export function fitHiddenSuffixOffsetPt(
+  plan: Readonly<{ bodyOffsetPt: number; hiddenLabelEndPt?: number }> | undefined,
+  offsetPt: number,
+  bandWidthPt: number,
+): number {
+  return plan?.hiddenLabelEndPt !== undefined
+    && offsetPt === plan.bodyOffsetPt && offsetPt >= bandWidthPt
+    ? plan.hiddenLabelEndPt : offsetPt;
 }
 
 /** Marker interval in the paragraph's logical-leading coordinate system. */
@@ -324,14 +342,14 @@ export function resolveNumberingMarkerGeometry(
   // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix
   // body may start inside the hanging region (§17.9.28), never before the
   // paragraph frame edge; right-to-left keeps the clamp at the start indent.
-  bodyOffsetPt = Math.max(
-    wordNumberingSuffixBodyFloorPt({
-      baseRtl: input.baseRtl === true,
-      physicalIndentLeftPt: input.physicalIndentLeftPt,
-    }),
-    bodyOffsetPt,
-  );
+  const bodyFloorPt = wordNumberingSuffixBodyFloorPt({
+    baseRtl: input.baseRtl === true,
+    physicalIndentLeftPt: input.physicalIndentLeftPt,
+  });
+  bodyOffsetPt = Math.max(bodyFloorPt, bodyOffsetPt);
   return {
+    ...(markerInput.hidden === true && suffix === 'tab'
+      ? { hiddenLabelEndPt: Math.max(bodyFloorPt, markerEndPt) } : {}),
     bodyOffsetPt,
     markerText,
     markerWidthPt,
