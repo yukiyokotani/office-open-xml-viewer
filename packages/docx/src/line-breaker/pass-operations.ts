@@ -568,7 +568,7 @@ function numberedFirstLineBody(
     ? Math.max(Math.max(0, windowEdge) + authored, windowEdge)
     : windowEdge + numbering.columnOriginInsetPx + authored;
   if (numbering.columnOriginInsetPx === undefined && leadingEdge <= authored) return null;
-  return { windowEdge, leadingEdge, bodyIndent: Math.max(leadingEdge, numbering.bodyIndentAt(leadingEdge)) };
+  return { windowEdge, leadingEdge, bodyIndent: Math.max(leadingEdge, numbering.bodyIndentAt(leadingEdge, windowEdge + lineMaxWidth)) };
 }
 
 /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: the width a numbered first line's text

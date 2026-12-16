@@ -3222,7 +3222,8 @@ function numberingFirstLineWindow(
   return {
     authoredFirstIndentPx: paragraph.indentFirst,
     ...(numberedWindowFrameApplies ? { columnOriginInsetPx: context.physicalIndentLeftPt } : {}),
-    bodyIndentAt: (markerLeadingEdgePx) => resolveNumberingMarkerGeometry(numbering, markerInput, {
+    bodyIndentAt: (markerLeadingEdgePx, windowTrailingEdgePx) => {
+      const geometry = resolveNumberingMarkerGeometry(numbering, markerInput, {
       authoredFirstIndentPt: markerLeadingEdgePx,
       ...(numberedWindowFrameApplies ? { suffixFrameOriginPt: markerLeadingEdgePx - paragraph.indentFirst } : {}),
       // Tab stops are measured from the leading margin: the right one in RTL.
@@ -3231,7 +3232,11 @@ function numberingFirstLineWindow(
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
       baseRtl: context.baseRtl,
-    }, service).bodyOffsetPt,
+      }, service);
+      // A hidden label's suffix stop outside the window adds no gap: the same
+      // rule as the static path (fitHiddenSuffixOffsetPt), in window coordinates.
+      return fitHiddenSuffixOffsetPt(geometry, geometry.bodyOffsetPt, windowTrailingEdgePx);
+    },
   };
 }
 
