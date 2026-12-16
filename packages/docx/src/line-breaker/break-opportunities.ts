@@ -1450,57 +1450,82 @@ function overlongAnchorLineInScope(context: BreakOpportunityIteratorContext, uni
 /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for a whole candidate unit
  * (one segment, or a joined group of pieces): the overflow its admission
  * leaves for the line's marks, 0 when it fits, undefined when refused or
- * when no mark on the line can compress. */
+ * when no mark on the line can compress.
+ *
+ * Admission reads exactly the text the fit measured: each piece's measured
+ * text (a prefix of its segment for a joined group), less a hanging U+0020
+ * suffix the fit width left out. */
 function onDemandUnitOverflow(
   context: BreakOpportunityIteratorContext,
-  pieces: readonly LayoutSeg[],
+  pieces: readonly Readonly<{ segment: LayoutSeg; text: string }>[],
   unitWidth: number,
 ): number | undefined {
   const { breakerState, availW, strAdvance, scale } = context;
+  const holdsMark = (segment: LayoutSeg, length: number): boolean => 'text' in segment
+    && (segment.punctuationCompressionCapacities ?? []).some((entry) => entry.end <= length);
   // The unit's own pieces may hold the paragraph's first mark.
   if (context.widthPolicy !== 'bounded' || (!breakerState.punctuationMarksSeen
-    && !pieces.some((piece) => 'text' in piece && piece.punctuationCompressionCapacities !== undefined))) return undefined;
+    && !pieces.some((piece) => holdsMark(piece.segment, piece.text.length)))) return undefined;
   const last = pieces.at(-1);
-  if (last === undefined || !('text' in last) || last.text.length === 0) return undefined;
-  type Item = Parameters<typeof onDemandLineFacts>[0][number];
-  const items = [...breakerState.currentLine, ...pieces] as Item[];
-  if (!items.some((item) => 'text' in item && item.punctuationCompressionCapacities !== undefined)) return undefined;
+  if (last === undefined || !('text' in last.segment) || last.text.length === 0) return undefined;
+  if (!breakerState.currentLine.some((item) => holdsMark(item, 'text' in item ? item.text.length : 0))
+    && !pieces.some((piece) => holdsMark(piece.segment, piece.text.length))) return undefined;
   const overflow = breakerState.currentWidth + unitWidth - availW();
   if (!(overflow > 0)) return 0;
-  // Admission sees the text the fit sees: when the fit width leaves out a
-  // hanging U+0020 suffix, the facts and the candidate cell leave it out too.
-  let visibleEnd: number | undefined;
-  let hangingSpaces = 0;
-  const fullWidth = pieces.reduce((sum, piece) => sum + ('text' in piece ? strAdvance(piece, piece.text) : 0), 0);
+  const visible = pieces.map((piece) => ({ ...piece }));
+  const fullWidth = pieces.reduce((sum, piece) => sum + ('text' in piece.segment ? strAdvance(piece.segment, piece.text) : 0), 0);
   if (unitWidth < fullWidth - 1e-6) {
-    while (items.length > breakerState.currentLine.length) {
-      const piece = items.at(-1)!;
-      if (!('text' in piece)) break;
-      const end = piece.text.replace(/ +$/u, '').length;
-      if (end === 0) {
-        items.pop();
-        continue;
+    while (visible.length > 0) {
+      const piece = visible.at(-1)!;
+      const text = piece.text.replace(/ +$/u, '');
+      if (text.length > 0 || !('text' in piece.segment)) {
+        piece.text = text;
+        break;
       }
-      if (end < piece.text.length) {
-        visibleEnd = end;
-        hangingSpaces = piece.text.length - end;
-      }
-      break;
+      visible.pop();
     }
+  }
+  const lineFacts = onDemandLineFacts(breakerState.currentLine, scale, context.characterGrid);
+  let { capacity, marks, cells } = lineFacts;
+  const lastItem = breakerState.currentLine.at(-1);
+  let lastText = lastItem !== undefined && 'text' in lastItem ? lastItem.text : '';
+  let afterText = lastText.length > 0;
+  for (const piece of visible) {
+    if (!('text' in piece.segment)) {
+      cells += 1;
+      afterText = false;
+      lastText = '';
+      continue;
+    }
+    if (piece.text.length === 0) continue;
+    const facts = onDemandPrefixFacts(piece.segment, scale, afterText, context.characterGrid,
+      trailingLatinWordStart(lastText) !== undefined)(piece.text.length);
+    capacity += facts.capacity;
+    marks += facts.marks;
+    cells += facts.cells;
+    afterText = true;
+    lastText = piece.text;
   }
   // The candidate cell is the unit's last grapheme, or the whole Latin word
   // that ends it, across formatting seams within the unit and back into the
   // line (punctuation-on-demand.ts).
-  const facts = onDemandLineFacts(items, scale, context.characterGrid);
+  type Item = Parameters<typeof onDemandLineFacts>[0][number];
+  const items = [...breakerState.currentLine, ...visible.map((piece) => piece.segment)] as Item[];
+  const texts = [...breakerState.currentLine.map(() => undefined), ...visible.map((piece) => piece.text)];
   return wordJustifiedPunctuationCompressionAdmits({
     overflow,
-    ...facts,
-    cells: facts.cells - hangingSpaces,
-    cell: onDemandCandidateCellPx(items, strAdvance, visibleEnd),
+    capacity,
+    marks,
+    cells,
+    cell: onDemandCandidateCellPx(items, strAdvance, texts),
   }) ? overflow : undefined;
 }
 
-function recordOnDemandUnit(context: BreakOpportunityIteratorContext, pieces: readonly LayoutSeg[], unitWidth: number): boolean {
+function recordOnDemandUnit(
+  context: BreakOpportunityIteratorContext,
+  pieces: readonly Readonly<{ segment: LayoutSeg; text: string }>[],
+  unitWidth: number,
+): boolean {
   const overflow = onDemandUnitOverflow(context, pieces, unitWidth);
   if (overflow === undefined) return false;
   context.breakerState.punctuationCompressionPx = Math.max(context.breakerState.punctuationCompressionPx, overflow);
@@ -1541,7 +1566,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     fitHomogeneousLatinSpaces(s, wForFit) ||
     fitMixedSpaces(context, s, wForFit) ||
     fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) ||
-    recordOnDemandUnit(context, [s], wForFit)
+    recordOnDemandUnit(context, [{ segment: s, text: s.text }], wForFit)
   ) {
     // Fits on current line as-is
     s.measuredWidth = w;
@@ -1867,7 +1892,7 @@ function prepareAtomicTextFit(
     const whole = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'whole-leader');
     const wholeFitWidth = fitWidthFor(whole.width, whole.trailingSpace, whole.next, whole.pieces);
     if (!fitsLineWidth(breakerState.currentWidth + wholeFitWidth, availW())
-      && onDemandUnitOverflow(context, whole.pieces.map((piece) => piece.segment), wholeFitWidth) === undefined) {
+      && onDemandUnitOverflow(context, whole.pieces, wholeFitWidth) === undefined) {
       // The prefix keeps the leader's WORD_KERNED_SPACE_PAIRS seam pair.
       const split = context.explicitTextSplit(s,
         availW() - breakerState.currentWidth - (s.leadingWordBoundaryPx ?? 0));
@@ -1912,7 +1937,7 @@ function prepareAtomicTextFit(
     if (
       !anchorOnlyLine &&
       !fitsLineWidth(breakerState.currentWidth + groupFitWidth, availW()) &&
-      onDemandUnitOverflow(context, group.pieces.map((piece) => piece.segment), groupFitWidth) === undefined &&
+      onDemandUnitOverflow(context, group.pieces, groupFitWidth) === undefined &&
       // WORD_COMPRESSED_SPACE_LINE_FIT judges a joined unit as one candidate,
       // so a source-run seam inside it cannot change the decision.
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)

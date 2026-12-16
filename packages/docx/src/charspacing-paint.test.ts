@@ -244,6 +244,38 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     }
   });
 
+  it('keeps on-demand opening-bracket compression clear of the preceding glyph', async () => {
+    // The capacity of （ comes out of the advance of 乙, condensed by 3 pt
+    // so that its ink already reaches past its advance: either （ wraps or
+    // its ink starts at or after the ink of 乙.
+    const { canvas, fills } = makeRecordingCanvas();
+    // The ink of a lone （ starts half an em into its cell.
+    const context = canvas.getContext('2d') as unknown as { measureText: (text: string) => TextMetrics };
+    const measure = context.measureText;
+    context.measureText = (text: string) => {
+      const metrics = measure(text);
+      return text === '（' ? { ...metrics, actualBoundingBoxLeft: -metrics.width / 2 } as TextMetrics : metrics;
+    };
+    const model = {
+      ...doc([para([textRun('甲'), textRun('乙', { charSpacing: -3 }), textRun('（丙丁')], 'both')], section({ pageWidth: 87 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 87 });
+
+    const pens = new Map<string, { x: number; y: number }>();
+    for (const fill of fills) {
+      let pen = fill.x + fill.translateX;
+      for (const glyph of fill.text) {
+        pens.set(glyph, { x: pen, y: fill.y + fill.translateY });
+        pen += FONT_PX + parseFloat(fill.letterSpacing);
+      }
+    }
+    const before = pens.get('乙')!;
+    const bracket = pens.get('（')!;
+    if (bracket.y === before.y) expect(bracket.x + FONT_PX / 2).toBeGreaterThanOrEqual(before.x + FONT_PX - 1e-6);
+  });
+
   it('preserves authored run spacing instead of layering punctuation compression over it', async () => {
     const { canvas, fills } = makeRecordingCanvas();
     const authoredText = '独自文面の配置を確認します）。';
