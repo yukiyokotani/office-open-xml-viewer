@@ -216,6 +216,34 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     expect(pens.get('）')! - pens.get('。')!).toBeGreaterThanOrEqual(fullStopInkRightPx - 1e-6);
   });
 
+  it('keeps on-demand compression within the closing pair clearance', async () => {
+    // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND draws on the same reduction
+    // the unconditional path paints, bounded by the ink of the next glyph:
+    // either 次 wraps or it starts after the ink of ）.
+    const { canvas, fills } = makeRecordingCanvas({ closingPunctuationPairKerningPx: 10 });
+    const model = {
+      ...doc([para([textRun('本文。）次')], 'both')], section({ pageWidth: 82 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 82 });
+
+    const pens = new Map<string, { x: number; y: number }>();
+    for (const fill of fills) {
+      let pen = fill.x + fill.translateX;
+      const glyphs = [...fill.text];
+      glyphs.forEach((glyph, index) => {
+        pens.set(glyph, { x: pen, y: fill.y + fill.translateY });
+        pen += FONT_PX - (glyph === '。' && glyphs[index + 1] === '）' ? 10 : 0) + parseFloat(fill.letterSpacing);
+      });
+    }
+    const closing = pens.get('）')!;
+    const following = pens.get('次')!;
+    if (following.y === closing.y) {
+      expect(following.x).toBeGreaterThanOrEqual(closing.x + FONT_PX / 2 - 1e-6);
+    }
+  });
+
   it('preserves authored run spacing instead of layering punctuation compression over it', async () => {
     const { canvas, fills } = makeRecordingCanvas();
     const authoredText = '独自文面の配置を確認します）。';

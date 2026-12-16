@@ -1457,7 +1457,9 @@ function onDemandUnitOverflow(
   unitWidth: number,
 ): number | undefined {
   const { breakerState, availW, strAdvance, scale } = context;
-  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen) return undefined;
+  // The unit's own pieces may hold the paragraph's first mark.
+  if (context.widthPolicy !== 'bounded' || (!breakerState.punctuationMarksSeen
+    && !pieces.some((piece) => 'text' in piece && piece.punctuationCompressionCapacities !== undefined))) return undefined;
   const last = pieces.at(-1);
   if (last === undefined || !('text' in last) || last.text.length === 0) return undefined;
   type Item = Parameters<typeof onDemandLineFacts>[0][number];
