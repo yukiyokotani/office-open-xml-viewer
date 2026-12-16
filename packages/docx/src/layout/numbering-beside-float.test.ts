@@ -70,6 +70,7 @@ function firstItemLine(input: Uint8Array) {
   const body = texts.find((node) => node.role !== 'numbering-marker')?.bounds;
   return {
     marker: texts.find((node) => node.role === 'numbering-marker')?.bounds.xPt,
+    markerHidden: texts.find((node) => node.role === 'numbering-marker')?.hidden === true,
     body: body?.xPt,
     bodyY: body?.yPt,
     ...(body ? { bodyEnd: body.xPt + body.widthPt } : {}),
@@ -213,11 +214,14 @@ function anchoredParagraphLines(floats: string, text: string | readonly string[]
 
 describe('hidden numbering label beside a float window (§17.9.24, §17.3.2.41)', () => {
   // A hidden label with a tab suffix keeps its measured geometry: the body sits
-  // exactly where a visible label puts it, and only the glyphs go (no marker).
+  // exactly where a visible label puts it; the marker placement keeps its geometry
+  // and is flagged hidden (paint and the text layer skip it).
   const same = (ind: string, tabs: string, variant: Parameters<typeof bytes>[3]) => {
     const visible = firstItemLine(bytes(ind, tabs, undefined, { ...variant, hidden: false }));
     const hidden = firstItemLine(bytes(ind, tabs, undefined, { ...variant, hidden: true }));
-    expect(hidden.marker).toBeUndefined();
+    // The placement keeps the visible label's geometry and is flagged hidden.
+    expect(hidden.markerHidden).toBe(true);
+    expect(hidden.marker).toBe(visible.marker);
     expect(hidden.body).toBe(visible.body);
     expect(hidden.bodyY).toBe(visible.bodyY);
     return hidden;

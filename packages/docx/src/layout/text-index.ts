@@ -674,7 +674,7 @@ function visitParagraph(
             }
           }
         }
-        if (retained.kind === 'text') for (const placement of sourceOwnedTextPlacements(retained)) {
+        if (retained.kind === 'text' && retained.hidden !== true) for (const placement of sourceOwnedTextPlacements(retained)) {
           if (context.collectTextRuns) {
             context.runs.push(Object.freeze({
               placement,

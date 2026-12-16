@@ -500,6 +500,10 @@ export interface TextPlacement {
     dependency?: TextPlacement['dependency'];
   }>[];
   readonly role?: 'content' | 'numbering-marker' | 'field-result';
+  /** A numbering label hidden by its level rPr (§17.9.24 + §17.3.2.41 vanish):
+   * it keeps its geometry for every layout consumer and is never painted or
+   * exposed as text (canvas-text paint, text-index). */
+  readonly hidden?: true;
   readonly dependency?: 'page' | 'total-pages' | 'date' | 'time' | 'document';
   readonly noteReference?: Readonly<{ kind: 'footnote' | 'endnote'; id: string }>;
   readonly range: TextRange;
@@ -683,6 +687,8 @@ export interface ResourcePlacement {
   readonly sourceRunIndex?: number;
   readonly resourceKey: string;
   readonly resourceKind: InlineResourceKind;
+  /** A hidden numbering picture label: geometry only, never painted. */
+  readonly hidden?: true;
   /** Keep a non-text graphic upright after the enclosing section-logical frame
    * is rotated into a vertical physical page. Absent means flow-relative. */
   readonly orientation?: UprightResourceOrientation;
