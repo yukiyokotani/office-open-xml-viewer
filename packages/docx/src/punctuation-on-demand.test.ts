@@ -76,6 +76,21 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(width(lines[0]!)).toBeCloseTo(166, 3);
     });
 
+    it('keeps the automatic gap before a trailing digit word inside its candidate cell', () => {
+      // 62 cells, one 、 (capacity 5pt), the autoSpaceDN gap (2.5pt, a cell
+      // and capacity of its own) and the digit word 1111 (20pt): N = 65 and
+      // C = 7pt. With the gap in p the rule admits the word,
+      // (7)(63) = 441 <= 32 (22.5 - 7) = 496; without it, it would refuse,
+      // 441 > 32 (20 - 7) = 416. The grid controls with a digit unit and
+      // autoSpace on match Word with the gap in p (rule description).
+      const digits = `${'甲'.repeat(4)}、${'甲'.repeat(58)}1111${'甲'.repeat(6)}`;
+      const lines = layoutStubParagraph({
+        runs: [{ ...run, text: digits }], environment: { ...environment, autoSpaceDN: true }, bandPt: 645.5, justification: 'both',
+      });
+      expect(lines[0]!.map((segment) => segment.text).join('')).toMatch(/1111$/);
+      expect(width(lines[0]!)).toBeCloseTo(645.5, 3);
+    });
+
     it('leaves left-aligned paragraphs to their full cells', () => {
       expect(layout(219, 'left').length).toBeGreaterThan(1);
     });
