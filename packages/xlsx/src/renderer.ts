@@ -10,7 +10,7 @@ import type { CjkLang } from '@silurus/ooxml-core';
 import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import {
-  breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight, shapeTextRotation,
+  breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
@@ -5473,17 +5473,22 @@ function drawShape(
   // fill/stroke so it sits on top of the shape's background.
   if (!hitStroke && shape.text) {
     if (shape.flipH || shape.flipV) {
-      // The flips mirror the geometry only; the text stays readable (#2533),
-      // as in the PPTX shape painter. Cancel the mirror about the frame centre,
-      // then turn the body to the shared readable text rotation, so it keeps
-      // its physical insets and anchor. The body fills the whole frame, which
-      // is symmetric about that centre, so the flips do not move it. Excel's
-      // #1668 controls measured the stacked WordArt case (flipV turns it 180°).
-      const delta = shapeTextRotation(shape.text.vert, shape.rot, shape.flipH === true, shape.flipV === true) - shape.rot;
+      // ECMA-376 §20.1.7.6 flips the geometry; it says nothing of the text.
+      // Excel never mirrors a text body: flipH leaves it as unflipped, and
+      // flipV turns it 180 degrees about the frame centre (anchor and insets
+      // turn with it), so both flips equal flipV. Observed in Excel for Mac
+      // exports of the stacked WordArt controls (#1668) and of the public
+      // specimen xlsx-030 (#2533: horz, vert, vert270 and eaVert, each with
+      // flipH, flipV, both, and rot 30 with flipH). The angle rot + 180·flipV
+      // is the same for both decompositions of one reflected matrix
+      // (rot θ + flipH equals rot θ+180 + flipV), so the parser's flattened
+      // group flips apply as they are. This differs from PowerPoint's
+      // readable-half-plane rule (pptx shapeTextRotation). Cancel the shape
+      // mirror, keeping the authored rotation, then turn for flipV.
       ctx.save();
       ctx.translate(sw / 2, sh / 2);
       ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
-      if (delta % 360 !== 0) ctx.rotate((delta * Math.PI) / 180);
+      if (shape.flipV) ctx.rotate(Math.PI);
       ctx.translate(-sw / 2, -sh / 2);
       drawShapeText(ctx, shape.text, sw, sh, cs, cjkFallback);
       ctx.restore();

@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { rasterizeMathSvg } from '@silurus/ooxml-core';
 import type { HyperlinkTarget } from '@silurus/ooxml-core';
-import { layoutParagraph, prepareSlideMath, renderTextBody, type PptxTextRunInfo } from './renderer.js';
-import { shapeTextRotation } from '@silurus/ooxml-core/internal/drawingml-text';
+import { layoutParagraph, prepareSlideMath, renderTextBody, shapeTextRotation, type PptxTextRunInfo } from './renderer.js';
 import { buildPptxTextLayer } from './text-layer.js';
 import type { Paragraph, TextBody, TextRunData } from './types.js';
 import { hostDrawsVerticalForm, hostFontBox } from './test-support/host-font-boxes.js';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { reflectedShapeTextRotation } from './shape-text-rotation.js';
+import { reflectedShapeTextRotation } from './renderer.js';
 
 describe('reflected shape text rotation', () => {
   it.each([
