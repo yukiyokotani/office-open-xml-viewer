@@ -59,7 +59,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
+import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
@@ -1492,6 +1492,10 @@ function onDemandUnitOverflow(
   let afterText = lastText.length > 0;
   for (const piece of visible) {
     if (!('text' in piece.segment)) {
+      if (isTabBoundary(piece.segment)) {
+        capacity = 0;
+        marks = 0;
+      }
       cells += 1;
       afterText = false;
       lastText = '';
