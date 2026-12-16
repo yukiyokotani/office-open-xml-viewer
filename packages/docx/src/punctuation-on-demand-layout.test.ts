@@ -1,0 +1,235 @@
+/// <reference types="node" />
+
+import { readFile } from 'node:fs/promises';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import init, { DocxArchive } from './wasm/docx_parser.js';
+import type { DocxDocumentModel } from './types.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { createLayoutServices } from './layout-runtime.js';
+import { layoutDocument } from './document-layout.js';
+import { storeZip } from './conformance/generate.js';
+
+const prefixSetups = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./line-breaker/punctuation-on-demand.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./line-breaker/punctuation-on-demand.js')>();
+  return {
+    ...actual,
+    onDemandPrefixFacts: (...args: Parameters<typeof actual.onDemandPrefixFacts>) => {
+      prefixSetups.count += 1;
+      return actual.onDemandPrefixFacts(...args);
+    },
+  };
+});
+
+// WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and the
+// production layout. The measurer gives ideographs and 、 a full em, ASCII
+// half an em, and 、 ink in the left quarter of its cell, so 20pt text has
+// 20pt cells and a compressible 、.
+
+const EMU = 12700;
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+const PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+  0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+  0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+const encoder = new TextEncoder();
+const xml = (body: string) => encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`);
+
+/** A text run of 20pt text in East Asian language `lang`. */
+const run = (text: string, lang = 'ja-JP', extra = '') =>
+  `<w:r><w:rPr><w:rFonts w:ascii="Face" w:eastAsia="Face" w:hAnsi="Face" w:cs="Face"/>${extra}<w:sz w:val="40"/><w:lang w:val="en-US" w:eastAsia="${lang}"/></w:rPr>`
+  + `<w:t xml:space="preserve">${text}</w:t></w:r>`;
+
+/** A square-wrapped picture `widthPt` wide, `offsetPt` from the left margin. */
+function picture(offsetPt: number, widthPt: number): string {
+  const size = widthPt * EMU;
+  return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+    + 'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>${offsetPt * EMU}</wp:posOffset></wp:positionH>`
+    + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+    + `<wp:extent cx="${size}" cy="${size}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
+    + '<wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Picture 1"/>'
+    + `<a:graphic><a:graphicData uri="${PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p.png"/>`
+    + '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>'
+    + `</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size}" cy="${size}"/></a:xfrm>`
+    + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+    + '</wp:anchor></w:drawing></w:r>';
+}
+
+/** One justified paragraph of `runs`; `bandPt` narrows it with a right indent. */
+function paragraph(runs: string, { bandPt, pPr = '' }: { bandPt?: number; pPr?: string } = {}) {
+  const indent = bandPt === undefined ? '' : `<w:ind w:right="${(468 - bandPt) * 20}"/>`;
+  return `<w:p><w:pPr>${pPr}${indent}<w:jc w:val="both"/></w:pPr>${runs}</w:p>`;
+}
+
+const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+const settings = (control = 'compressPunctuation') => `<w:characterSpacingControl w:val="${control}"/>${mode15}`;
+
+function layout(body: string, sectPr = '', settings?: string) {
+  const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
+    + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
+    + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+    + `${sectPr}</w:sectPr></w:body></w:document>`;
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const archive = new DocxArchive(storeZip(new Map([
+    ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + (settings === undefined ? '' : '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
+      + '</Types>')],
+    ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)],
+    ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/>`
+      + (settings === undefined ? '' : `<Relationship Id="rIdSet" Type="${rel}/settings" Target="settings.xml"/>`)
+      + '</Relationships>')],
+    ['word/document.xml', xml(document)],
+    ...(settings === undefined ? [] : [['word/settings.xml', xml(`<w:settings xmlns:w="${W}">${settings}</w:settings>`)] as [string, Uint8Array]]),
+    ['word/media/p.png', PNG],
+  ])));
+  let model: DocxDocumentModel;
+  try {
+    model = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
+  } finally {
+    archive.free();
+  }
+  return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages;
+}
+
+/** Ideographs and 、 a full em, ASCII half an em; the ink of a trailing 、
+ * ends a quarter em into its cell. */
+function measureContext(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  return {
+    get font() { return font; },
+    set font(value: string) { font = value; },
+    letterSpacing: '0px',
+    fontKerning: 'normal',
+    measureText: (text: string) => {
+      const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+      const width = [...text.replace(/[\u200b-\u200d\u2060\ufeff]/g, '')]
+        .reduce((sum, character) => sum + (character.charCodeAt(0) < 0x80 ? 0.5 : 1) * px, 0);
+      return {
+        width,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: text.endsWith('、') ? width - 0.75 * px : width,
+        fontBoundingBoxAscent: px * 0.8,
+        fontBoundingBoxDescent: px * 0.2,
+        actualBoundingBoxAscent: px * 0.8,
+        actualBoundingBoxDescent: px * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+beforeAll(async () => {
+  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+/** Advance (pt) of the first text placement holding 、 on the first page,
+ * in body paragraphs or table cells. */
+function markAdvance(body: string, control?: string): number | undefined {
+  const find = (value: unknown): number | undefined => {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = find(item);
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    }
+    if (!value || typeof value !== 'object') return undefined;
+    const record = value as Record<string, unknown>;
+    if (record.kind === 'text' && typeof record.text === 'string' && record.text.includes('、')) {
+      return record.advancePt as number;
+    }
+    for (const child of Object.values(record)) {
+      const found = find(child);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return find(layout(body, '', settings(control))[0]!.layers);
+}
+
+const cell = (text: string, tcPr = '', width = 4000) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(run(text))}</w:tc>`;
+const table = (cells: string, tblPr = '') => `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tr><w:trPr><w:trHeight w:val="4000"/></w:trPr>${cells}</w:tr></w:tbl><w:p/>`;
+
+const run10 = (text: string, extra = '') =>
+  `<w:r><w:rPr><w:rFonts w:ascii="Face" w:eastAsia="Face" w:hAnsi="Face" w:cs="Face"/>${extra}<w:sz w:val="20"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr>`
+  + `<w:t xml:space="preserve">${text}</w:t></w:r>`;
+
+describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and layout', () => {
+  it('keeps the previous compression outside compressPunctuation', () => {
+    // A 140pt line in a 200pt band: under compressPunctuation the mark keeps
+    // its cell; compressPunctuationAndJapaneseKana still trims its blank.
+    expect(markAdvance(paragraph(run('甲甲甲、甲甲甲'), { bandPt: 200 }))).toBe(140);
+    expect(markAdvance(paragraph(run('甲甲甲、甲甲甲'), { bandPt: 200 }), 'compressPunctuationAndJapaneseKana')).toBe(130);
+  });
+
+  it('sizes an autofit cell with the same gate', () => {
+    const columns = (control: string) => {
+      const page = layout(table(cell('甲甲甲、甲甲甲', '', 0), '<w:tblW w:w="0" w:type="auto"/>'), '', settings(control))[0]!;
+      const node = page.layers.body.find((item) => item.kind === 'table');
+      if (node?.kind !== 'table') throw new Error('no table');
+      return node.columnWidthsPt[0]!;
+    };
+    expect(columns('compressPunctuation') - columns('compressPunctuationAndJapaneseKana')).toBeCloseTo(10, 6);
+  });
+
+  it('leaves rotated table cells to the previous compression', () => {
+    for (const direction of ['tbRl', 'btLr']) {
+      const tcPr = `<w:textDirection w:val="${direction}"/>`;
+      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr)))).toBe(130);
+      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr, 0), '<w:tblW w:w="0" w:type="auto"/>'))).toBe(130);
+    }
+  });
+
+  it('places an admitted head in the gap beside a float', () => {
+    // 22 cells of 10pt (220pt) with two 、 in the 219pt gap a 81pt float
+    // leaves: admitted with 1pt of compression, beside the float.
+    const text = `${'甲'.repeat(4)}、${'甲'.repeat(4)}、${'甲'.repeat(12)}${'乙'.repeat(10)}`;
+    const node = layout(paragraph(run10(text) + picture(0, 81), { bandPt: 300 }), '', settings())[0]!
+      .layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    const first = node.lines[0]!.placements.find((piece) => piece.kind === 'text');
+    if (first?.kind !== 'text') throw new Error('no text');
+    expect(first.text).toBe(text.slice(0, 22));
+    expect(first.origin.xPt).toBeCloseTo(72 + 81, 6);
+    expect(first.advancePt).toBeCloseTo(219, 6);
+  });
+
+  it('takes a Latin word split by a formatting seam as one word', () => {
+    // 40 cells with one 、 and the word 1111 after its automatic gap overflow
+    // a 415pt band by the mark's and the gap's room: the word stays.
+    const cjk = `${'甲'.repeat(20)}、${'甲'.repeat(19)}`;
+    const texts = (runs: string) => {
+      const node = layout(paragraph(runs, { bandPt: 415 }), '', settings())[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+    };
+    const expected = [`${cjk}1111`, '乙乙'];
+    expect(texts(run10(`${cjk}1111乙乙`))).toEqual(expected);
+    expect(texts(run10(cjk) + run10('11') + run10('11', '<w:kern w:val="2"/>') + run10('乙乙'))).toEqual(expected);
+  });
+
+  it('sets up prefix facts only where a mark can compress', () => {
+    // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
+    // after the first hold no mark, so their splits skip the setup.
+    prefixSetups.count = 0;
+    const node = layout(paragraph(run10(`甲、${'甲'.repeat(2000)}`), { bandPt: 200 }), '', settings())[0]!
+      .layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    expect(node.lines.length).toBeGreaterThan(10);
+    expect(prefixSetups.count).toBeLessThanOrEqual(2);
+  });
+});
