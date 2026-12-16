@@ -192,12 +192,15 @@ describe('hidden marker (level rPr w:vanish, §17.9.24 + §17.3.2.41)', () => {
   it('suff=tab with a num stop: body at the stop', async () => {
     expect(await bodyX('tab', true, 0, numStop)).toBeCloseTo(84, 5);
   });
-  it('suff=space adds only the space advance after the zero-width label', async () => {
-    // The recording canvas measures every character at the 16pt font size.
-    expect(await bodyX('space', true, 0)).toBeCloseTo(36 + 16, 5);
-  });
-  it('suff=nothing leaves no gap', async () => {
-    expect(await bodyX('nothing', true, 0)).toBeCloseTo(36, 5);
+  // The parser projects a hidden space/nothing label to exactly an empty label
+  // (text '', no picture; the vanish fact stays), so layout must equal the
+  // empty-label control.
+  it.each(['space', 'nothing'] as const)('suff=%s: the parsed empty label lays out as an empty label', async (suff) => {
+    const parsed = { ...numFor(suff, true), text: '' } as NumberingInfo;
+    const control = { ...numFor(suff, false), text: '' } as NumberingInfo;
+    const a = (await render(parsed)).fillTextCalls.map((c) => [c.text, c.x]);
+    const b = (await render(control)).fillTextCalls.map((c) => [c.text, c.x]);
+    expect(a).toEqual(b);
   });
 });
 
@@ -209,7 +212,7 @@ describe('hidden picture bullet (level rPr w:vanish)', () => {
   afterEach(() => vi.unstubAllGlobals());
   // Glyph fallback "•" is wider than the 2.25pt picture; with suff=tab the label
   // keeps its picture geometry, so the stops at 38.5 and 72pt resolve as visible.
-  const pic = (suff: string, hidden: boolean): NumberingInfo => ({
+  const pic = (suff: string, hidden = false): NumberingInfo => ({
     numId: 5, level: 0, format: 'bullet', text: '•', indentLeft: 36, tab: 0, suff,
     picBulletImagePath: 'word/media/image1.gif', picBulletMimeType: 'image/gif',
     picBulletWidthPt: 2.25, picBulletHeightPt: 2.25,
@@ -225,9 +228,16 @@ describe('hidden picture bullet (level rPr w:vanish)', () => {
   it('suff=tab: body where a visible picture label puts it', async () => {
     expect(await bodyX('tab', true)).toBeCloseTo(await bodyX('tab', false), 5);
   });
-  it('suff=space and suff=nothing: zero-width label', async () => {
-    expect(await bodyX('nothing', true)).toBeCloseTo(36, 5);
-    expect(await bodyX('space', true)).toBeCloseTo(36 + 16, 5);
+  it.each(['space', 'nothing'] as const)('suff=%s: the parsed empty label lays out as an empty label', async (suff) => {
+    const fetchImage = async (_p: string, mime: string) => new Blob([ONE_BY_ONE_GIF], { type: mime });
+    const parsed = { ...pic(suff), text: '', fontFacts: { vanish: true } } as NumberingInfo;
+    delete (parsed as { picBulletImagePath?: string }).picBulletImagePath;
+    const control = { ...parsed } as NumberingInfo;
+    delete (control as { fontFacts?: unknown }).fontFacts;
+    const a = await render(parsed, fetchImage, 0, stops);
+    const b = await render(control, fetchImage, 0, stops);
+    expect(a.drawImageCalls).toHaveLength(0);
+    expect(a.fillTextCalls.map((c) => [c.text, c.x])).toEqual(b.fillTextCalls.map((c) => [c.text, c.x]));
   });
 });
 

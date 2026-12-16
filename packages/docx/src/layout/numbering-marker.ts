@@ -264,16 +264,7 @@ export function resolveNumberingMarkerGeometry(
     const parts = service.symbolText?.({ ...keptSlots, text: character });
     return parts?.length === 1 && !parts[0]!.mapped ? parts[0]!.text : character;
   }).join('');
-  // Hidden label (§17.9.24 applies the level rPr to the label, §17.3.2.41
-  // vanish): nothing of it is painted (numberingMarkerPlacements). The suffix
-  // (§17.9.28) is specified separately from the label. With a tab suffix the
-  // label keeps its measured width, so the suffix stop resolves exactly as for a
-  // visible label on every layout path; the one approximation is a hidden label
-  // wide enough to pass a stop, which no producer relies on. A space or nothing
-  // suffix has no stop to resolve, so the hidden label is zero-width there (as an
-  // empty lvlText) and the suffix follows it.
-  const zeroWidthLabel = markerInput.hidden === true && (numbering.suff || 'tab') !== 'tab';
-  const markerText = zeroWidthLabel || numbering.picBulletImagePath ? ''
+  const markerText = numbering.picBulletImagePath ? ''
     : converted || !anyConverted ? judgedText : authoredKept();
   const markerLayout = markerText
     ? shapeNumberingMarkerText(
@@ -289,7 +280,7 @@ export function resolveNumberingMarkerGeometry(
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
-  const markerWidthPt = zeroWidthLabel ? 0 : numbering.picBulletImagePath
+  const markerWidthPt = numbering.picBulletImagePath
     ? numbering.picBulletWidthPt ?? markerInput.fontSizePt
     : markerShape?.advancePt ?? 0;
   const markerShiftPt = numbering.jc === 'right'

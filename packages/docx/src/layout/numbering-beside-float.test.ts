@@ -17,7 +17,7 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 // A 144pt square-wrapped picture at the 54pt margin, distR 9pt: wrap edge 207pt.
 const float = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="F"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="F"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdMissing"/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
 
-function bytes(ind: string, levelTabs = '', styleOrigin?: string, variant: { rightFloat?: boolean; own?: boolean; hidden?: boolean; jcRight?: boolean; wide?: boolean; text?: string; empty?: boolean; rtl?: boolean; defaultsPPr?: string; compatFlags?: string; suff?: string } = {}): Uint8Array {
+function bytes(ind: string, levelTabs = '', styleOrigin?: string, variant: { rightFloat?: boolean; own?: boolean; hidden?: boolean; jcRight?: boolean; wide?: boolean; text?: string; empty?: boolean; rtl?: boolean; defaultsPPr?: string; compatFlags?: string; suff?: string; label?: string } = {}): Uint8Array {
   const enc = new TextEncoder();
   const p = (body: string, ppr = '') => `<w:p><w:pPr>${ppr}<w:spacing w:before="0" w:after="0"/></w:pPr>${body}</w:p>`;
   const floatBase = variant.wide
@@ -35,7 +35,7 @@ function bytes(ind: string, levelTabs = '', styleOrigin?: string, variant: { rig
     : sideFloat;
   const styles = `<w:styles ${W}><w:docDefaults><w:pPrDefault><w:pPr>${variant.defaultsPPr ?? ''}</w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:styleId="ListItem"><w:name w:val="List Item"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>${styleOrigin ?? ''}</w:pPr></w:style></w:styles>`;
   const doc = `<w:document ${W}><w:body>${p(`${variant.own ? '' : floatXml}<w:r><w:t>host</w:t></w:r>`)}${item}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
-  const numbering = `<w:numbering ${W}><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>${variant.suff ? `<w:suff w:val="${variant.suff}"/>` : ''}<w:lvlText w:val="%1."/><w:lvlJc w:val="${variant.jcRight ? 'right' : 'left'}"/><w:pPr>${levelTabs}${ind}</w:pPr>${variant.hidden ? '<w:rPr><w:vanish/></w:rPr>' : ''}</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`;
+  const numbering = `<w:numbering ${W}><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>${variant.suff ? `<w:suff w:val="${variant.suff}"/>` : ''}<w:lvlText w:val="${variant.label ?? '%1.'}"/><w:lvlJc w:val="${variant.jcRight ? 'right' : 'left'}"/><w:pPr>${levelTabs}${ind}</w:pPr>${variant.hidden ? '<w:rPr><w:vanish/></w:rPr>' : ''}</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`;
   const parts = new Map([
     ['[Content_Types].xml', enc.encode('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')],
     ['_rels/.rels', enc.encode('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')],
@@ -238,6 +238,16 @@ describe('hidden numbering label beside a float window (§17.9.24, §17.3.2.41)'
   });
   it('RTL paragraph', () => {
     same('<w:ind w:left="0" w:firstLine="0"/>', '', { ...wide, rtl: true });
+  });
+  // A hidden label with a space or nothing suffix parses to exactly an empty
+  // label, so it lays out as the empty-label control in a float window too.
+  it.each(['space', 'nothing'])('suff=%s: equals an empty label', (suff) => {
+    const ind = '<w:ind w:left="720" w:hanging="360"/>';
+    const hidden = firstItemLine(bytes(ind, '', undefined, { ...wide, suff, hidden: true }));
+    const control = firstItemLine(bytes(ind, '', undefined, { ...wide, suff, label: '' }));
+    expect(hidden.marker).toBe(control.marker);
+    expect(hidden.body).toBe(control.body);
+    expect(hidden.bodyY).toBe(control.bodyY);
   });
 });
 

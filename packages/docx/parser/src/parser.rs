@@ -8970,9 +8970,15 @@ fn resolve_numbering_marker(
     } else {
         font_facts
     };
-    // The label keeps its text and picture so layout measures it exactly as for
-    // a visible label; layout hides it (`RunFontFacts::vanish`) and, under a
-    // space/nothing suffix, gives it no width.
+    // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
+    // nothing suffix (§17.9.28) there is no stop to resolve, so it is exactly an
+    // empty label (no text, no picture); the numbering object, suffix, indents and
+    // font facts stay. With a tab suffix the label keeps its text and picture so
+    // the suffix stop resolves as for a visible label (`RunFontFacts::vanish`
+    // tells layout to skip its paint and text layer).
+    let hide_label = marker_hidden && suff != "tab";
+    let text = if hide_label { String::new() } else { text };
+    let picture_bullet = if hide_label { None } else { picture_bullet };
     let (pic_bullet_image_path, pic_bullet_mime_type, pic_bullet_width_pt, pic_bullet_height_pt) =
         match picture_bullet {
             Some(picture) => {
@@ -38017,6 +38023,67 @@ mod numbering_marker_color_tests {
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");
         assert_eq!(mark.numbering.as_ref().unwrap().text, "•");
         assert_eq!(vanish(&mark), None);
+    }
+
+    /// §17.9.6 + §17.3.2.41 + §17.9.28 — a hidden label with a space or nothing
+    /// suffix is exactly an empty label (no text, no picture); one with a tab
+    /// suffix (explicit or the default) keeps its text and picture for the
+    /// suffix geometry. Numbering object, suffix and font facts always stay.
+    #[test]
+    fn hidden_label_projection_follows_the_suffix() {
+        const R: &str = "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+        const V: &str = "xmlns:v=\"urn:schemas-microsoft-com:vml\"";
+        let media: HashMap<String, String> =
+            [("rId1".to_string(), "word/media/image1.gif".to_string())].into_iter().collect();
+        let project = |suff: &str, vanish: bool, picture: bool| {
+            let numbering = format!(
+                r#"<w:numbering{NS} {R} {V}>
+                  <w:numPicBullet w:numPicBulletId="0"><w:pict>
+                    <v:shape id="x" style="width:9pt;height:9pt"><v:imagedata r:id="rId1"/></v:shape>
+                  </w:pict></w:numPicBullet>
+                  <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">
+                    <w:start w:val="1"/><w:numFmt w:val="bullet"/>{suff}<w:lvlText w:val="•"/>
+                    {pic}{rpr}
+                  </w:lvl></w:abstractNum>
+                  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+                </w:numbering>"#,
+                pic = if picture { r#"<w:lvlPicBulletId w:val="0"/>"# } else { "" },
+                rpr = if vanish { "<w:rPr><w:vanish/></w:rPr>" } else { "" },
+            );
+            let body_xml = format!(
+                r#"<w:document{NS}><w:body><w:p><w:pPr>
+                  <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
+                </w:pPr><w:r><w:t>item</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let doc = roxmltree::Document::parse(&body_xml).unwrap();
+            let body = doc.root_element().descendants().find(|n| n.tag_name().name() == "body").unwrap();
+            let mut num_map = NumberingMap::parse(&numbering, &media);
+            parse_body_elements(
+                body, &StyleMap::parse(""), &mut num_map, &HashMap::new(), &ChartMap::default(),
+                &HashMap::new(), &ThemeColors::default(), &HashMap::new(),
+            )
+            .into_iter()
+            .find_map(|e| match e { BodyElement::Paragraph(p) => Some(*p), _ => None })
+            .unwrap()
+            .numbering
+            .unwrap()
+        };
+        for picture in [false, true] {
+            for suff in [r#"<w:suff w:val="space"/>"#, r#"<w:suff w:val="nothing"/>"#] {
+                let hidden = project(suff, true, picture);
+                assert_eq!(hidden.text, "", "{suff} picture={picture}");
+                assert!(hidden.pic_bullet_image_path.is_none() && hidden.pic_bullet_mime_type.is_none());
+                assert!(hidden.pic_bullet_width_pt.is_none() && hidden.pic_bullet_height_pt.is_none());
+                assert!(!hidden.suff.is_empty());
+                assert_eq!(hidden.font_facts.as_ref().and_then(|f| f.vanish), Some(true));
+            }
+            // A visible label is untouched; a tab suffix (explicit or default) keeps it.
+            for (suff, vanish) in [("", true), (r#"<w:suff w:val="tab"/>"#, true), (r#"<w:suff w:val="space"/>"#, false)] {
+                let kept = project(suff, vanish, picture);
+                assert_eq!(kept.text, "•", "{suff} vanish={vanish} picture={picture}");
+                assert_eq!(kept.pic_bullet_image_path.is_some(), picture);
+            }
+        }
     }
 
     /// §17.9.24 + ST_HexColorAuto (§17.18.39) — `val="auto"` names no concrete
