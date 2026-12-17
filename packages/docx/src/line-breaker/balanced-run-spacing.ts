@@ -35,29 +35,45 @@ export function balancedRunSpacingFlows(
     && environment.verticalPageFrame !== true;
 }
 
-/** Whether the face drawing through `span`'s route sets `text` one em wide
- * and sets every JIS kana one em wide. Both are measured through that route
- * itself (never through a request slot, which may select another face), as
- * glyph advances without spacing or kerning; the service keeps them in its
- * bounded measurement cache, so each distinct grapheme and face is measured
- * once. A face's kana are never wider than its em (they sit in the full-width
- * cell; proportional faces only narrow them), so the probe is one em per kana
- * exactly when every kana is. */
-function emGlyphInEmKanaFace(
+/** Judges em-glyph characters by the face that draws them. Every advance is
+ * measured through that face's own route (never through a request slot,
+ * which may select another face), as glyph advances without spacing or
+ * kerning; the service keeps them in its bounded measurement cache, and the
+ * judge remembers each face and grapheme for one run's text, so a run costs
+ * one judgement per distinct grapheme and face. A face's kana are never wider
+ * than its em (they sit in the full-width cell; proportional faces only
+ * narrow them), so the kana probe is one em per kana exactly when every kana
+ * is. */
+function emGlyphJudge(
   service: Pick<TextLayoutService, 'routeAdvancePt'>,
-  span: Readonly<TextShapeSpan>,
-  text: string,
   fontSizePt: number,
-): boolean {
-  if (!service.routeAdvancePt) return false;
-  const measure = (probe: string) => service.routeAdvancePt!({
-    text: probe, fontRoute: span.fontRoute, fontSizePt, weight: span.font.weight, style: span.font.style,
-  });
-  return wordBalancedRunSpacingEmWide(measure(text), fontSizePt)
-    && wordBalancedRunSpacingEmWide(
-      measure(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / WORD_BALANCED_RUN_SPACING_KANA_PROBE.length,
-      fontSizePt,
-    );
+): (span: Readonly<TextShapeSpan>, grapheme: string) => boolean {
+  const routeAdvancePt = service.routeAdvancePt?.bind(service);
+  if (!routeAdvancePt) return () => false;
+  const faces = new Map<string, boolean>();
+  const glyphs = new Map<string, boolean>();
+  let lastSpan: Readonly<TextShapeSpan> | undefined;
+  let face = '';
+  return (span, grapheme) => {
+    const { fontRoute, font: { weight, style } } = span;
+    if (span !== lastSpan) {
+      lastSpan = span;
+      face = JSON.stringify([fontRoute.fingerprint, fontRoute.lang ?? null, weight, style]);
+    }
+    const key = `${face}${grapheme}`;
+    const known = glyphs.get(key);
+    if (known !== undefined) return known;
+    const advancePt = (text: string) => routeAdvancePt({ text, fontRoute, fontSizePt, weight, style });
+    let kanaEmWide = faces.get(face);
+    if (kanaEmWide === undefined) {
+      kanaEmWide = wordBalancedRunSpacingEmWide(
+        advancePt(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / WORD_BALANCED_RUN_SPACING_KANA_PROBE.length, fontSizePt);
+      faces.set(face, kanaEmWide);
+    }
+    const double = kanaEmWide && wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt);
+    glyphs.set(key, double);
+    return double;
+  };
 }
 
 /**
@@ -84,11 +100,12 @@ export function balancedRunSpacingParts(
     const { spans } = measurement.service.shape({ ...request, measure: true, clusterGeometry: false });
     // Graphemes are visited in order: walk the spans with them.
     let spanIndex = 0;
+    const judge = emGlyphJudge(measurement.service, request.fontSizePt);
     emGlyphDouble = (start, end) => {
       while (spanIndex < spans.length && spans[spanIndex]!.end <= start) spanIndex += 1;
       const span = spans[spanIndex];
       return span !== undefined && span.start <= start && end <= span.end
-        && emGlyphInEmKanaFace(measurement.service, span, text.slice(start, end), request.fontSizePt);
+        && judge(span, text.slice(start, end));
     };
   }
   const parts: { text: string; factor: 1 | 2 }[] = [];
