@@ -5127,6 +5127,7 @@ function* paginateBodyPassSteps(
           unwrappedLocation = location;
         }
         const initialLocation = unwrappedLocation;
+        const emptyBodyInterval = state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt;
         const requestAt = (
           availableBlockExtentPt: number,
           freshPageBlockExtentPt = freshPageExtent(state),
@@ -5140,7 +5141,7 @@ function* paginateBodyPassSteps(
             pageHasContent: state.flow.pageHasContent,
             // The page's own interval, not the fresh page's: a later page's
             // reserve may not be measured yet in this reserve pass.
-            ...(state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+            ...(emptyBodyInterval
               ? { emptyBodyInterval: true as const }
               : atStoryNarrowedPageStart
                 ? { storyNarrowedPageStart: storyNarrowedBodyInterval() ? 'whole-row' as const : 'clipped' as const }
@@ -5251,10 +5252,22 @@ function* paginateBodyPassSteps(
                 location.availableBounds.widthPt,
                 uprightReferenceIds(acquired),
               );
+        // A zero-advance cell-owner host still occupies the host flow below the
+        // cursor; its footnotes are admitted against that extent, as for a
+        // placed paragraph frame. Other tables charge their block advance.
+        const flowChargePt = (block: typeof acquired): number =>
+          block.relocationBlockExtentPt ?? block.blockExtentPt;
         // #2505, Windows Word mode 15: the over-page line occupies
         // the band alone. Its reference stays here, its note starts on
         // the following page through the normal continuation queue.
-        const noteAlone = acquired.deferCellFootnote === true && notes.ids.length > 0;
+        // Apply the same queue policy to a covered page with no separate
+        // note controller. The row already charges zero. Subtracting
+        // a note reserve still offers zero, so retrying repeats the same
+        // fragment. Commit it once and drain its notes without body content.
+        // Even if every later page is covered, overflow recovery consumes
+        // at least one indivisible note unit per note-only page.
+        const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === true
+          || (emptyBodyInterval && !noteController && acquired.uprightBlockEndPt === undefined && flowChargePt(acquired) === 0));
         if (noteAlone) {
           notes = Object.freeze({ ids: notes.ids, layouts: Object.freeze([]), reservePt: 0,
             continuations: Object.freeze(notes.ids.map(id => ({ id, cursor: null }))) });
@@ -5311,11 +5324,6 @@ function* paginateBodyPassSteps(
             acquired.uprightBlocks?.exclusions.map((exclusion) => exclusion.bounds),
           );
         }
-        // A zero-advance cell-owner host still occupies the host flow below the
-        // cursor; its footnotes are admitted against that extent, as for a
-        // placed paragraph frame. Other tables charge their block advance.
-        const flowChargePt = (block: typeof acquired): number =>
-          block.relocationBlockExtentPt ?? block.blockExtentPt;
         let lastFootnoteAdmission = Object.freeze({
           ids: notes.ids,
           reservePt: notes.reservePt,
@@ -5588,8 +5596,7 @@ function* paginateBodyPassSteps(
           // story-narrowed band ends its page the same way
           // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
           yield* commitTransition(
-            rowEndsPhysicalPage
-              || state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt
+            rowEndsPhysicalPage || emptyBodyInterval
               ? advanceToPage(state.flow, state.flow.section, 'overflow')
               : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,

@@ -103,9 +103,9 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote = 
 }
 
 type Pages = ReturnType<typeof layout>;
-const textsOf = (pages: Pages) => pages.map((page) => {
+const textsOf = (pages: Pages, layer: 'body' | 'notes' = 'body') => pages.map((page) => {
   const texts: string[] = [];
-  JSON.stringify(page.layers.body, (_key, value) => {
+  JSON.stringify(page.layers[layer], (_key, value) => {
     if (value && typeof value === 'object' && value.kind === 'text' && typeof value.text === 'string') texts.push(value.text);
     return value;
   });
@@ -438,12 +438,35 @@ describe('Windows Word round 3 (#2505)', () => {
     expect(extentsOf(pages)[1]).toEqual([100, mode ? 110 : 194, false]);
   });
 
-  it('keeps a footnoted cantSplit row on the first page when later headers cover the band', () => {
-    const pages = layout(table(row(lines('L', 14) + para('N', true), '<w:cantSplit/>')) + para('AFTER'), {
-      mode: 15, headers: { first: para('First'), default: lines('H', 12) }, footnote: true,
+  describe.each([11, 12, 13, 14, 15])('a %i-line default header', height => {
+    const cantSplit = '<w:cantSplit/>';
+    const first = row(lines('L', 15), cantSplit);
+    const reference = para('N', true);
+    it.each([
+      ['same row', table(row(lines('L', 14) + reference, cantSplit))],
+      ['following row', table(first + row(reference))],
+      ['nested following row', table(first + nestedRow(row(reference)))],
+      ['adjacent table', table(first) + table(row(reference))],
+      ['following paragraph', table(first) + reference],
+    ])('keeps the footnote exactly once in the %s', (where, body) => {
+      const pages = layout(body + para('AFTER'), {
+        mode: 15, headers: { first: para('First'), default: lines('H', height) }, footnote: true,
+      });
+      const notes = textsOf(pages, 'notes');
+      const texts = textsOf(pages);
+      expect(notes.filter(Boolean)).toEqual(['NOTE']);
+      const labels = Array.from({ length: where === 'same row' ? 14 : 15 }, (_, i) => `L${String(i + 1).padStart(2, '0')}`);
+      expect(texts.flatMap(text => text.split(',')).filter(Boolean)).toEqual([...labels, 'N', '1', 'AFTER']);
+      // Eleven lines leave a positive band. From twelve on, a table
+      // reaching a covered page defers the note to its own next page.
+      if (height === 11) return;
+      if (where === 'same row') {
+        expect(textsOf(pages)).toEqual(['L01,L02,L03,L04,L05,L06,L07,L08,L09,L10,L11,L12,L13,L14,N,1', 'AFTER']);
+        expect(pages.map(page => page.layers.notes.length)).toEqual([1, 0]);
+      } else if (where !== 'following paragraph') {
+        expect(notes.indexOf('NOTE')).toBe(texts.findIndex(text => text.includes('N')) + 1);
+      }
     });
-    expect(textsOf(pages)).toEqual(['L01,L02,L03,L04,L05,L06,L07,L08,L09,L10,L11,L12,L13,L14,N,1', 'AFTER']);
-    expect(pages.map(page => page.layers.notes.length)).toEqual([1, 0]);
   });
 
   it('omits a band-filling header in the second column without compatibilityMode', () => {
