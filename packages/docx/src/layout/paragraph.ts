@@ -1232,13 +1232,56 @@ function balancedPaintSpacing(
   let at = 0;
   let uniformPt: number | undefined;
   for (const end of clusterEnds) {
-    while (at < entries.length && entries[at]!.end < end) at += 1;
-    const adjustmentPt = entries[at]?.end === end ? entries[at]!.adjustmentPt : 0;
+    // An entry that is no cluster's end cannot be painted by one spacing.
+    if (at < entries.length && entries[at]!.end < end) return 'varying';
+    const adjustmentPt = entries[at]?.end === end ? entries[at++]!.adjustmentPt : 0;
     if (uniformPt === undefined) uniformPt = adjustmentPt;
     else if (adjustmentPt !== uniformPt) return 'varying';
   }
-  // An entry that is no cluster's end cannot be painted by one spacing.
-  return entries.every((entry) => clusterEnds.includes(entry.end)) ? { uniformPt: uniformPt ?? 0 } : 'varying';
+  return at === entries.length ? { uniformPt: uniformPt ?? 0 } : 'varying';
+}
+
+/** Splits each operation where the resolved level of a cluster's first
+ * code unit differs from the previous cluster's. A part starts at its
+ * cluster's pen: the operation's origin plus the advances before it. */
+function splitAtLevelChanges(
+  operations: readonly TextPaintOp[],
+  clusters: readonly TextClusterLayout[],
+  levels: Uint8Array,
+  textStart: number,
+  visibleEnd: number,
+): readonly TextPaintOp[] {
+  const result: TextPaintOp[] = [];
+  let cursor = 0;
+  for (const operation of operations) {
+    while (cursor < clusters.length && clusters[cursor]!.range.start < operation.range.start) cursor += 1;
+    let start = operation.range.start;
+    let xPt = operation.offset.xPt;
+    let penPt = xPt;
+    for (; cursor < clusters.length && clusters[cursor]!.range.start < operation.range.end; cursor += 1) {
+      const cluster = clusters[cursor]!;
+      if (operation.naturalAdvancePt === undefined && cluster.range.start > start
+        && cluster.range.start < visibleEnd
+        && levels[cluster.range.start - textStart] !== levels[start - textStart]) {
+        result.push({
+          ...operation,
+          text: operation.text.slice(start - operation.range.start, cluster.range.start - operation.range.start),
+          range: { start, end: cluster.range.start },
+          offset: { ...operation.offset, xPt },
+        });
+        start = cluster.range.start;
+        xPt = penPt;
+      }
+      penPt += cluster.advancePt;
+    }
+    result.push(start === operation.range.start ? operation : {
+      ...operation,
+      text: operation.text.slice(start - operation.range.start),
+      range: { start, end: operation.range.end },
+      offset: { ...operation.offset, xPt },
+    });
+  }
+  return result;
 }
 
 /** Whether placing split operations in `direction` can differ from logical
@@ -1261,14 +1304,19 @@ function flooredVisualPaintOperations(
   visibleEnd: number,
   levelUniformSplit = false,
 ): readonly TextPaintOp[] {
-  if (!operations.some((operation) => operation.naturalAdvancePt !== undefined)
-    && !(levelUniformSplit && operations.length > 1)) return operations;
+  if (!levelUniformSplit
+    && !operations.some((operation) => operation.naturalAdvancePt !== undefined)) return operations;
   const visibleText = text.slice(0, visibleEnd - textStart);
   if (!splitPaintNeedsBidi(visibleText, direction)) return operations;
   const levels = resolvedBidiLevels(visibleText, direction);
-  // Placement needs level-uniform operations. Balanced cluster-origin
-  // operations are split at level changes; any other split of them
-  // (justification cuts of one unsplit operation) keeps its logical order.
+  // A balanced segment's operations are split further only where the
+  // segment's own levels change in the direction it paints, then placed
+  // in bidi order. Canvas shapes each level run apart anyway, so the
+  // split loses no context; elsewhere an operation keeps its context.
+  if (levelUniformSplit) operations = splitAtLevelChanges(operations, clusters, levels, textStart, visibleEnd);
+  if (levelUniformSplit && operations.length < 2) return operations;
+  // Placement needs level-uniform operations; any other split (inside a
+  // cluster) keeps its logical order.
   if (levelUniformSplit && operations.some((operation) => {
     const from = operation.range.start - textStart;
     const to = Math.min(operation.range.end, visibleEnd) - textStart;
@@ -4061,10 +4109,9 @@ function textPlanSegment(
     : undefined;
   const balancedVarying = balancedPaint === 'varying';
   const balancedUniformPt = typeof balancedPaint === 'object' ? balancedPaint.uniformPt : 0;
-  // A varying segment on a line that may reorder is split at bidi level
-  // changes and placed in bidi order at paint, as floored operations are;
-  // there its final cluster's second spacing becomes internal spacing once
-  // reordered.
+  // A varying segment on a line that may reorder is split where its own
+  // levels change in the direction it paints and placed in bidi order at
+  // paint (flooredVisualPaintOperations), as floored operations are.
   const balancedSplitAtLevels = balancedVarying && lineMayReorder;
   const clusterOriginPaintOps = !segment.verticalRun && !segment.tateChuYoko
     && (balancedVarying
@@ -4118,11 +4165,10 @@ function textPlanSegment(
         ? (() => {
             const template = paintOps[0]!;
             // Split operations are placed in bidi order at paint, so each
-            // stays level-uniform whichever direction the line resolves:
-            // floored ones, and a varying balanced segment's on a line that
-            // may reorder.
-            const levelChanges = hasFlooredClusters || balancedSplitAtLevels
-              ? bidiLevelChanges(segment.text) : undefined;
+            // floored one stays level-uniform whichever direction the line
+            // resolves. A varying balanced segment is split at its levels at
+            // paint, in the direction it paints (splitAtLevelChanges).
+            const levelChanges = hasFlooredClusters ? bidiLevelChanges(segment.text) : undefined;
             // A varying balanced segment (balancedPaintSpacing): its second
             // spacing is spacing, not compression. Clusters of equal
             // effective spacing paint as one contextual operation and the

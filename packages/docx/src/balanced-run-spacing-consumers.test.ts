@@ -262,6 +262,32 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing',
     },
   ];
 
+  it('splits varying spacing at bidi levels only where the segment\'s own levels change', () => {
+    // ｶ stays single and ア．（ doubles: two spacings. The segment resolves
+    // left to right as painted, so the Hebrew run elsewhere on the line
+    // splits nothing more: ア．（ stays one contextual operation.
+    const doc = parsed(`<w:p>${run('ｶア．（', spaced(1, '<w:kern w:val="2"/>'))}${run('説明）', spaced(1, '<w:color w:val="FF0000"/>'))}${hebrew('שלום')}</w:p>`);
+    const [first] = placements(doc, kerned(/．（/gu));
+    expect(first!.paintOps.map((op) => [op.text, op.letterSpacingPt, op.direction ?? 'ltr']))
+      .toEqual([['ｶ', 1, 'ltr'], ['ア．（', 2, 'ltr']]);
+  });
+
+  it('splits varying spacing where its levels change in the direction it paints', () => {
+    // ±（１２） between two right-to-left runs paints right to left: the
+    // full-width digits resolve to level 2 and the rest to level 1, so the
+    // doubled （１２） is split at both changes and the parts are placed in
+    // visual order.
+    const doc = parsed(`<w:p>${hebrew('אברהם')}${run('±（１２）', spaced(1))}${hebrew('שלום')}</w:p>`);
+    const middle = placements(doc, recording()).find((placement) => placement.text === '±（１２）');
+    if (!middle) throw new Error('Expected the middle placement');
+    const at = (text: string) => middle.paintOps.find((op) => op.text === text)!;
+    expect(middle.paintOps.map((op) => [op.text, op.direction])).toEqual([
+      ['±', 'rtl'], ['（', 'rtl'], ['１２', 'ltr'], ['）', 'rtl'],
+    ]);
+    // ± 10 + 1 pt, （ and ） 10 + 2 pt, １２ 2 x (10 + 2) pt, from the left.
+    expect([at('）'), at('１２'), at('（'), at('±')].map((op) => op.offset.xPt)).toEqual([0, 12, 36, 48]);
+  });
+
   it.each(cases)('leaves $name unadjusted with the setting off', ({ body, context, mode, settings }) => {
     // Setting off: the rule is absent and the paint is main's. Recorded from
     // origin/main's paragraph.ts.
