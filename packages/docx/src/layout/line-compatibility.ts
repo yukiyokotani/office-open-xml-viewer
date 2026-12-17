@@ -1026,7 +1026,7 @@ export const WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL = defineCompatibilityRul
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'Applies below compatibility mode 15, with an omitted mode, and to justified and distributed paragraphs in mode 15 (WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS covers the rest). In the observed Japanese compatibility matrix, 、。 ，． and the closing forms 」』】）］｝ on a full ideographic-cell advance retain at least half of that cell. U+3017 and full-width !/? remain full-cell. A fontTable w:pitch value classifies the authored face for font selection; it is not a switch for document-level characterSpacingControl. Punctuation that the selected face already exposes on a smaller proportional advance is retained as measured rather than compressed a second time. Tight adjacent glyph ink can require a larger retained extent to prevent collision. This is an Office-observed compression amount, not a normative interpretation of ST_CharacterSpacing. Windows Word 16.0 build 16.0.20430 retest: Enabled and disabled outputs have identical advances in these unconstrained lines. MS Mincho and Meiryo retain 12pt cells; MS PMincho retains natural 7.92pt comma/period and 6pt closing-bracket advances, with 12pt lenticular/exclamation/question cells. No line-fit pressure is authored and no exact-source Mac PDF exists. These are natural-width counterexamples, not a measurement of the compressed half-cell minimum; do not report a Windows/Mac compression difference.',
+  description: 'Applies below compatibility mode 15 and with an omitted mode (in mode 15, WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS covers unjustified paragraphs and WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND justified and distributed ones, where this half-cell retention bounds the compression that rule admits). In the observed Japanese compatibility matrix, 、。 ，． and the closing forms 」』】）］｝ on a full ideographic-cell advance retain at least half of that cell. U+3017 and full-width !/? remain full-cell. A fontTable w:pitch value classifies the authored face for font selection; it is not a switch for document-level characterSpacingControl. Punctuation that the selected face already exposes on a smaller proportional advance is retained as measured rather than compressed a second time. Tight adjacent glyph ink can require a larger retained extent to prevent collision. This is an Office-observed compression amount, not a normative interpretation of ST_CharacterSpacing. Windows Word 16.0 build 16.0.20430 retest: Enabled and disabled outputs have identical advances in these unconstrained lines. MS Mincho and Meiryo retain 12pt cells; MS PMincho retains natural 7.92pt comma/period and 6pt closing-bracket advances, with 12pt lenticular/exclamation/question cells. No line-fit pressure is authored and no exact-source Mac PDF exists. These are natural-width counterexamples, not a measurement of the compressed half-cell minimum; do not report a Windows/Mac compression difference.',
 });
 
 export const WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS = defineCompatibilityRule({
@@ -1044,8 +1044,8 @@ export const WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS = defineCompa
 /** Compatibility projection governed by
  * {@link WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS}: the document
  * gate (compatibility mode 15) and an unjustified paragraph alignment, the
- * measured class. Justified and distributed alignments keep
- * {@link WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL}. */
+ * measured class. Justified and distributed alignments compress on demand
+ * ({@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND}). */
 export function wordCharacterSpacingKeepsPunctuationCells(
   compat: Readonly<{ characterSpacingKeepsPunctuationCells: boolean }>,
   alignment: string | undefined,
@@ -1054,6 +1054,72 @@ export function wordCharacterSpacingKeepsPunctuationCells(
     && (alignment === undefined || alignment === 'left' || alignment === 'start'
       || alignment === 'center' || alignment === 'right' || alignment === 'end');
 }
+
+export const WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND = defineCompatibilityRule({
+  id: 'word-mode15-justified-punctuation-on-demand',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'justified-punctuation-compression-admission-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In compatibility mode 15 under characterSpacingControl compressPunctuation, a justified (both) or distributed paragraph sets full-width punctuation at its natural cell and compresses it only to fit a line that would otherwise overflow. Windows Word controls (MS Mincho 10 and 12 pt, no grid and a linesAndChars grid of charSpace 6752, run spacing -0.5, 0, +0.5 and +2.5 pt, balanceSingleByteDoubleByteWidth on and off, 10, 20 and 40 cells per line with one, two or four 、 or a （ ）pair inside the line; each paragraph narrows its first line by a swept overflow C below the natural width of its N cells) keep the N-th cell on the line exactly when (1) C does not exceed half the advance of every mark on the line, its run spacing included, summed, (2) C is less than the advance p of that cell, and (3) (C / k) x (N - 2) <= 32 x (p - C), k being the number of marks: the compression each mark takes against the expansion each of the N - 2 gaps of the shorter line would take, at a fixed ratio of 32 (1890 of 1890 observations; the grid adds its pitch to p and to the marks alike, and distribute matches both). A second Windows Word round (16.0.20625; MS Mincho 9 pt on linesAndChars grids of charSpace -3426, -1161, 0, 2000 and 6752, autoSpaceDE/DN off and on, balanceSingleByteDoubleByteWidth off and on, two 、 with or without a 3- to 8-digit unit mid-line or as the last unit) refines the terms: the capacity of a mark is half of its gridded cell (half the em plus half the grid delta, less on a narrowed grid); a grapheme that continues a Latin word (an ASCII letter or digit after another) is no cell, so a word counts once in N and a trailing word is the candidate cell p whole; and a WORD_EAST_ASIAN_AUTO_SPACE gap on the line is one more cell whose whole width joins the capacity and closes with the marks; the gap before a candidate cell also stays inside p (with it, 4421 of the 4456 rows match; taking it out of p loses 13 rows in the autoSpace blocks with a mid-line or trailing digit unit, 4408). With these terms 3341 of the 3342 rows without automatic spacing match (the miss is a line that fits without compression); with automatic spacing the thresholds match to within one 5-twip step, except on lines that hold a gap but no mark, which this rule does not admit (Word fits them with up to about one gap of overflow), and, with balanceSingleByteDoubleByteWidth on, on lines with a mid-line digit unit, where the renderer keeps one character more than Word. The glyph part of the capacity of a mark is exactly the compression the unconditional path settles for it after all of its passes (eligibility, ink clearance against the next glyph, closing-pair retention, contextual floors), deferred and applied at the same place, so an admitted line never paints more than that path would; only blank space is added (half the run spacing, half the grid delta, the automatic gap). That path compresses no opening bracket, although Word counts （ in the controls, so lines that need the bracket match fewer rows. A mark hanging past the line end, however the line was built, takes no share of the admitted compression, and a fitText region keeps its fixed width and lends no capacity, as does a ruby run, whose cell keeps the width of its guide (a shorter base would let the guides overlap); a tab is a hard boundary, so only what follows the last tab on the line lends capacity. A third Windows Word round (16.0.20625; 10 pt cells, a 36 pt default interval, 、 before default, right and left stops and before margin- and indent-centered positional tabs, 35 rows) resolves every stop from the pen at the natural cell of the marks: the default stop after 80 units of text with one 、 is the one past 80, and text before a left stop does not compress to reach it. A positional tab whose target that pen has passed stays on the line with no width when the pen and the cell after the tab at their unconditional compression would reach the target (every centered row kept one line, the cell at the natural pen). A fitText region, ruby cell, inline picture or inline equation that overflows the line is one more cell and itself the candidate cell p, so the marks before it compress to keep it; on the line it counts once in N, whatever its graphemes (a 40-unit region or picture after 甲、乙 in a 95-unit band stays on the line with the 、 five units narrower). A line kept by an admitted overflow ends before a tab of any kind, on the bidi path too, since the tab would take away the capacity the admission spent. Admission counts marks, capacity, cells and the candidate cell over exactly the text the fit measured. A Latin word split by a formatting seam is still one word, and a head admitted by this rule is placed at its compressed advance, also in a gap beside a float. Every line that fits without compression keeps every mark whole; an admitted line takes C from its marks in proportion to their capacity (Word shows equal shares per mark). A positive w:spacing suppresses the glyph compression of a mark as on the unconditional path (WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY), and half of that spacing, a blank, is its capacity. A closing mark that ends the line is outside this rule: it hangs (WORD_JUSTIFICATION_PUNCTUATION_HANG). Vertical lines (sections, frames and rotated table cells), snapToChars grids, characterSpacingControl compressPunctuationAndJapaneseKana and the kashida and Thai alignments are not measured and keep the previous unconditional compression; table cells, not measured either, follow the body rule.',
+});
+
+/** Paragraphs governed by {@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND}:
+ * the mode-15 document gate and a justified or distributed alignment. */
+export function wordJustifiedPunctuationOnDemand(
+  compat: Readonly<{ characterSpacingKeepsPunctuationCells: boolean }>,
+  alignment: string | undefined,
+): boolean {
+  return compat.characterSpacingKeepsPunctuationCells
+    && (alignment === 'both' || alignment === 'justify' || alignment === 'distribute');
+}
+
+/** The paragraphs {@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND} was
+ * measured on, shared by measurement and intrinsic sizing: the paragraph gate
+ * of {@link wordJustifiedPunctuationOnDemand} under characterSpacingControl
+ * compressPunctuation, on horizontal lines outside quarter-turned frames and
+ * cells, without a snapToChars grid. compressPunctuationAndJapaneseKana,
+ * vertical lines (sections, frames and rotated cells) and snapToChars grids
+ * keep the previous unconditional compression. */
+export function wordJustifiedPunctuationOnDemandApplies(
+  environment: Readonly<{
+    compat: Readonly<{ characterSpacingKeepsPunctuationCells: boolean }>;
+    characterSpacingControl?: string;
+    verticalCJK?: boolean;
+    verticalFrameLines?: 'rotated' | 'upright';
+  }>,
+  alignment: string | undefined,
+  snapToCharsGrid: boolean,
+): boolean {
+  return wordJustifiedPunctuationOnDemand(environment.compat, alignment)
+    && environment.characterSpacingControl === 'compressPunctuation'
+    && environment.verticalCJK !== true
+    && environment.verticalFrameLines === undefined
+    && !snapToCharsGrid;
+}
+
+/** The admission of {@link WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND}: may a
+ * line whose natural width overflows by `overflow` keep its last cell (of
+ * advance `cell`), given `marks` compressible marks of total `capacity` and
+ * `cells` cells, that last one included? All widths in one unit. */
+export function wordJustifiedPunctuationCompressionAdmits(input: Readonly<{
+  overflow: number;
+  capacity: number;
+  marks: number;
+  cells: number;
+  cell: number;
+}>): boolean {
+  const { overflow, capacity, marks, cells, cell } = input;
+  if (!(overflow > 0)) return true;
+  if (marks <= 0 || overflow > capacity + 1e-9 || !(overflow < cell)) return false;
+  return (overflow / marks) * Math.max(0, cells - 2)
+    <= WORD_JUSTIFIED_PUNCTUATION_EXPANSION_RATIO * (cell - overflow) + 1e-9;
+}
+
+const WORD_JUSTIFIED_PUNCTUATION_EXPANSION_RATIO = 32;
 
 export const WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY = defineCompatibilityRule({
   id: 'word-authored-character-spacing-pitch-priority',
@@ -1064,7 +1130,7 @@ export const WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY = defineCompatibilit
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'When a run authors a positive w:spacing character pitch, Word preserves that expanded pitch instead of additionally applying the document-level punctuation whitespace compression. Omitted, zero, or overlapping run spacing leaves characterSpacingControl active.',
+  description: 'When a run authors a positive w:spacing character pitch, Word preserves that expanded pitch instead of additionally applying the document-level punctuation whitespace compression. Omitted, zero, or overlapping run spacing leaves characterSpacingControl active. Mode-15 justified and distributed paragraphs are outside this rule (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: Windows Word compresses marks of runs with +0.5 and +2.5 pt spacing there).',
 });
 
 export const WORD_SOURCE_RUN_SPACE_SEQUENCE = defineCompatibilityRule({

@@ -190,6 +190,18 @@ export function widthBalanceSpaceAdjustmentForTextPt(
 }
 
 
+function slicedCapacities(
+  capacities: NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>,
+  start: number,
+  end: number,
+): LayoutTextSeg['punctuationCompressionCapacities'] {
+  const sliced = capacities
+    .filter((entry) => entry.end > start && entry.end <= end)
+    .map((entry) => Object.freeze({ ...entry, end: entry.end - start }));
+  return sliced.length > 0 ? Object.freeze(sliced) : undefined;
+}
+
+
 export function slicedPunctuationCompressions(
   seg: LayoutTextSeg,
   start: number,
@@ -315,7 +327,7 @@ export function slicedTextMetadata(
   start: number,
   end: number,
 ): Pick<LayoutTextSeg,
-  'punctuationCompressions' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'fontRoute' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
+  'punctuationCompressions' | 'punctuationCompressionCapacities' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'fontRoute' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
   | 'autoSpaceBeforePt' | 'autoSpaceLeadingPx' | 'nativeLevelUnit' | 'nativeVisiblePrefix'
 > {
   const slots = seg.semanticSlotSpans;
@@ -343,6 +355,8 @@ export function slicedTextMetadata(
         : { textShapeRequest: sliceTextShapeRequest(seg.textShapeRequest, start, end) }
       : {}),
     punctuationCompressions: slicedPunctuationCompressions(seg, start, end),
+    punctuationCompressionCapacities: seg.punctuationCompressionCapacities
+      ? slicedCapacities(seg.punctuationCompressionCapacities, start, end) : undefined,
     // WORD_EAST_ASIAN_AUTO_SPACE: the gap precedes the first character only.
     autoSpaceBeforePt: start === 0 ? seg.autoSpaceBeforePt : undefined,
     autoSpaceLeadingPx: start === 0 ? seg.autoSpaceLeadingPx : undefined,

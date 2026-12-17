@@ -1,3 +1,4 @@
+import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -1152,6 +1153,12 @@ export function finalizeBuiltSegments(
 
   retainHorizontalPunctuationInkClearance(segs);
   retainClosingPairAdvances(runs, environment, segs);
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells;
+  // the settled compressions become the capacities the line breaker draws on.
+  if (environment.punctuationCompressionOnDemand === true) {
+    deferPunctuationCompressions(segs, (grapheme) => characterSpacingControlCompresses(
+      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true));
+  }
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as

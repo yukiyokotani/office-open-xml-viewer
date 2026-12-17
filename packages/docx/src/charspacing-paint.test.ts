@@ -77,6 +77,20 @@ async function render(
   return fills;
 }
 
+/** Ink extent of every drawn glyph (a full cell unless `inks` names it). */
+function glyphInk(fills: FillCall[], inks: Record<string, [number, number]>) {
+  const ink: Array<{ text: string; y: number; left: number; right: number }> = [];
+  for (const fill of fills) {
+    let pen = fill.x + fill.translateX;
+    for (const glyph of fill.text) {
+      const [left, right] = inks[glyph] ?? [0, FONT_PX];
+      ink.push({ text: glyph, y: fill.y + fill.translateY, left: pen + left, right: pen + right });
+      pen += FONT_PX + parseFloat(fill.letterSpacing);
+    }
+  }
+  return ink;
+}
+
 function drawOf(fills: FillCall[], text: string): FillCall {
   const f = fills.find((c) => c.text === text);
   expect(f, `a fillText drew ${JSON.stringify(text)}`).toBeDefined();
@@ -214,6 +228,271 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     }
     // ） starts after 。's ink.
     expect(pens.get('）')! - pens.get('。')!).toBeGreaterThanOrEqual(fullStopInkRightPx - 1e-6);
+  });
+
+  it('keeps on-demand compression within the closing pair clearance', async () => {
+    // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND draws on the same reduction
+    // the unconditional path paints, bounded by the ink of the next glyph:
+    // either 次 wraps or it starts after the ink of ）.
+    const { canvas, fills } = makeRecordingCanvas({ closingPunctuationPairKerningPx: 10 });
+    const model = {
+      ...doc([para([textRun('本文。）次')], 'both')], section({ pageWidth: 82 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 82 });
+
+    const pens = new Map<string, { x: number; y: number }>();
+    for (const fill of fills) {
+      let pen = fill.x + fill.translateX;
+      const glyphs = [...fill.text];
+      glyphs.forEach((glyph, index) => {
+        pens.set(glyph, { x: pen, y: fill.y + fill.translateY });
+        pen += FONT_PX - (glyph === '。' && glyphs[index + 1] === '）' ? 10 : 0) + parseFloat(fill.letterSpacing);
+      });
+    }
+    const closing = pens.get('）')!;
+    const following = pens.get('次')!;
+    if (following.y === closing.y) {
+      expect(following.x).toBeGreaterThanOrEqual(closing.x + FONT_PX / 2 - 1e-6);
+    }
+  });
+
+  it('gives an opening bracket no on-demand compression where the unconditional path has none', async () => {
+    // （ condensed by 4 px, its ink ending 16 px into its cell: no capacity
+    // may come out of its leading blank and land after its ink.
+    const { canvas, fills } = makeRecordingCanvas();
+    const context = canvas.getContext('2d') as unknown as { measureText: (text: string) => TextMetrics };
+    const measure = context.measureText;
+    context.measureText = (text: string) => {
+      const metrics = measure(text);
+      return text === '（' ? { ...metrics, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 16 } as TextMetrics : metrics;
+    };
+    const model = {
+      ...doc([para([textRun('甲甲甲甲'), textRun('（', { charSpacing: -4 }), textRun('丙丁戊己')], 'both')], section({ pageWidth: 115 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 115 });
+
+    const ink = glyphInk(fills, { '（': [4, 16] });
+    for (let index = 1; index < ink.length; index += 1) {
+      if (ink[index]!.y !== ink[index - 1]!.y) continue;
+      expect(ink[index]!.left).toBeGreaterThanOrEqual(ink[index - 1]!.right - 1e-6);
+    }
+  });
+
+  it('gives a hanging mark of a later run no share of an earlier admission', async () => {
+    // The line is admitted with 丙丁 in the first run; the 、 of the next run
+    // (a formatting seam) hangs past the end and lends nothing.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲甲甲甲、丙丁'), textRun('、戊己', { kerning: 10 })], 'both')], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲甲甲、丙丁、');
+    for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
+  });
+
+  it.each([[' ', 'U+0020'], ['\u3000', 'U+3000']])('finds a hanging mark behind line-end whitespace %j (%s)', async (space) => {
+    // The 、 before the hanging space still hangs and lends nothing.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun(`甲甲甲甲、丙丁、${space}戊己`)], 'both')], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2], ' ': [0, 0], '\u3000': [0, 0] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y && glyph.text.trim().length > 0);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲甲甲、丙丁、');
+    for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
+  });
+
+  it.each([
+    ['left', 80, 80],
+    ['right', 120, 60],
+    ['center', 100, 60],
+    ['decimal', 120, 60],
+  ] as const)('lends nothing across a %s tab at %ipx', async (alignment, pos, x) => {
+    // 、 before the stop never buys room after it: 丙 keeps its place after
+    // the tab and the overflow wraps.
+    const { canvas, fills } = makeRecordingCanvas();
+    const text = alignment === 'left' ? '甲、乙\t丙丁戊' : '甲、乙\t丙丁戊己';
+    const body = para([textRun(text)], 'both') as BodyElement & { tabStops: unknown };
+    body.tabStops = [{ pos, alignment, leader: 'none' }];
+    const model = {
+      ...doc([body], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    expect(ink.find((entry) => entry.text === '丙')!.left).toBeGreaterThanOrEqual(x - 1e-6);
+    for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(136 + 1e-6);
+    // As on main: the last character wraps.
+    const last = ink.find((entry) => entry.text === [...text].at(-1))!;
+    expect(last.y).toBeGreaterThan(ink[0]!.y);
+  });
+
+  it('lends nothing across a default-grid tab', async () => {
+    // No custom stop: the tab goes to the 36 pt default grid (72 px here).
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲、乙\t丙丁戊')], 'both')], section({ pageWidth: 128 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 128 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    expect(ink.find((entry) => entry.text === '丙')!.left).toBeGreaterThanOrEqual(72 - 1e-6);
+    for (const entry of ink.filter((item) => item.y === ink[0]!.y)) expect(entry.right).toBeLessThanOrEqual(128 + 1e-6);
+  });
+
+  // Windows Word controls, 20-unit cells, a 72-unit default tab interval:
+  // every tab and positional tab is resolved from the pen at the marks'
+  // natural cell, and a fitText region or an inline object is a unit the
+  // marks may compress to keep. Each entry: id, band, stops, runs, expected
+  // [glyph, left, line] triples (line 1-based).
+  const ptab = (relativeTo: string) => ({ type: 'ptab', alignment: 'center', relativeTo, leader: 'none', fontSize: FONT_PX } as unknown as DocxTextRun);
+  const picture = { type: 'image', imagePath: 'word/media/p.png', mimeType: 'image/png', widthPt: 40, heightPt: 10 } as unknown as DocxTextRun;
+  it.each([
+    ['default stop after the natural pen', 180, [], () => [textRun('甲甲、乙\t丙丁')], [['丙', 144, 1], ['丁', 0, 2]]],
+    ['right then left stop', 165, [['right', 120], ['left', 144]], () => [textRun('甲、乙\t丙、丁\t戊')], [['丙', 60, 1], ['戊', 144, 1]]],
+    ['text overflowing before a left stop', 238, [['left', 214]], () => [textRun('甲、乙、丙、丁、戊、己、庚\t辛')], [['庚', 0, 2], ['辛', 214, 2]]],
+    ['a left stop the compressed line would reach', 250, [['left', 214]], () => [textRun('甲、乙、丙、丁、戊、己、庚\t辛')], [['庚', 230, 1], ['辛', 214, 2]]],
+    ['a left stop with an overflowing cell', 136, [['left', 80]], () => [textRun('甲、乙\t丙丁戊')], [['丙', 80, 1], ['戊', 0, 2]]],
+    ['a margin-centered ptab past the natural pen', 150, [], () => [textRun('甲、乙'), ptab('margin'), textRun('丙丁')], [['乙', 40, 1], ['丙', 60, 1]]],
+    ['a margin-centered ptab before a mark', 155, [], () => [textRun('甲、乙'), ptab('margin'), textRun('丙、丁')], [['丙', 60, 1], ['丁', 100, 1]]],
+    ['an indent-centered ptab before a mark', 155, [], () => [textRun('甲、乙'), ptab('indent'), textRun('丙、丁')], [['丙', 60, 1], ['丁', 100, 1]]],
+    ['a margin-centered ptab with room', 170, [], () => [textRun('甲、乙'), ptab('margin'), textRun('丙丁')], [['丙', 65, 1]]],
+    ['a fitText region', 95, [], () => [textRun('甲、乙'), textRun('丙丁', { fitTextVal: 800, fitTextId: 9 } as Partial<DocxTextRun>)], [['乙', 35, 1], ['丙', 55, 1]]],
+    ['an inline picture', 95, [], () => [textRun('甲、乙'), picture], [['乙', 35, 1]]],
+  ] as const)('resolves %s as Word does', async (_name, band, stops, runs, expected) => {
+    const { canvas, fills } = makeRecordingCanvas();
+    const body = para([...runs()], 'both') as BodyElement & { tabStops: unknown };
+    body.tabStops = stops.map(([alignment, pos]) => ({ pos, alignment, leader: 'none' }));
+    const model = {
+      ...doc([body], section({ pageWidth: band })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15, defaultTabStop: 72 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: band });
+
+    const ink = glyphInk(fills, {});
+    const lines = [...new Set(ink.map((glyph) => glyph.y))];
+    for (const [text, left, line] of expected) {
+      const glyph = ink.find((entry) => entry.text === text)!;
+      expect([glyph.left, lines.indexOf(glyph.y) + 1]).toEqual([expect.closeTo(left, 6), line]);
+    }
+  });
+
+  it.each([false, true])('keeps an admitted line before a tab (bidi %s)', async (bidi) => {
+    // 甲甲、乙 is kept in 76 by compressing 、; the tab cannot join that
+    // line without taking the capacity it spent, so it starts line 2.
+    const { canvas, fills } = makeRecordingCanvas();
+    const body = para([textRun('甲甲、乙\t丙丁')], 'both') as BodyElement & { bidi?: boolean };
+    body.bidi = bidi;
+    const model = {
+      ...doc([body], section({ pageWidth: 76 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15, defaultTabStop: 72 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 76 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲、乙');
+    for (const glyph of first) {
+      expect(glyph.left).toBeGreaterThanOrEqual(-1e-6);
+      expect(glyph.right).toBeLessThanOrEqual(76 + 1e-6);
+    }
+  });
+
+  it('lends no on-demand capacity from a fitText region', async () => {
+    // 甲） fitted to 40 pt with +4.8 pt spacing keeps its 40 pt: the spacing
+    // its fixed width excludes is no blank to take, so 乙 wraps.
+    const { canvas, fills } = makeRecordingCanvas();
+    const fit = { fitTextVal: 800, fitTextId: 7, charSpacing: 4.8 };
+    const model = {
+      ...doc([para([textRun('甲）', fit), textRun('乙丙、丁')], 'both')], section({ pageWidth: 58 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 58 });
+
+    const ink = glyphInk(fills, {});
+    const fitted = ink.find((glyph) => glyph.text === '甲')!;
+    const next = ink.find((glyph) => glyph.text === '乙')!;
+    if (next.y === fitted.y) expect(next.left - fitted.left).toBeGreaterThanOrEqual(40 - 1e-6);
+  });
+
+  it('counts only the blank of a positive run spacing as on-demand capacity', async () => {
+    // Positive spacing suppresses the glyph compression of ） (as on the
+    // unconditional path); half of its 4 px spacing is all an admitted line
+    // may take from it.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲甲甲甲'), textRun('）', { charSpacing: 4 }), textRun('丙丁')], 'both')], section({ pageWidth: 119 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 119 });
+
+    const ink = glyphInk(fills, {});
+    const mark = ink.findIndex((glyph) => glyph.text === '）');
+    const next = ink[mark + 1]!;
+    if (next.y === ink[mark]!.y) expect(next.left - ink[mark]!.left).toBeGreaterThanOrEqual(FONT_PX + 4 - 2 - 1e-6);
+  });
+
+  it('gives a mark hanging past the line end no share of the admitted compression', async () => {
+    // 4 px of overflow before the hanging 、 come from the 、 inside the line.
+    const { canvas, fills } = makeRecordingCanvas();
+    const model = {
+      ...doc([para([textRun('甲甲甲甲、丙丁、戊己')], 'both')], section({ pageWidth: 136 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 136 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲甲甲、丙丁、');
+    for (const glyph of first.slice(0, -1)) expect(glyph.right).toBeLessThanOrEqual(136 + 1e-6);
+  });
+
+  it('keeps adjacent on-demand marks from spending one clearance twice', async () => {
+    // ） condensed by 6 pt, then （, in a band that admits the line with
+    // more than the room between their inks: each mark may take only what
+    // the unconditional path would paint for it, so no ink overlaps.
+    const { canvas, fills } = makeRecordingCanvas();
+    const context = canvas.getContext('2d') as unknown as { measureText: (text: string) => TextMetrics };
+    const measure = context.measureText;
+    // The ink of a lone （ starts half an em into its cell; ） ends half an em in.
+    context.measureText = (text: string) => {
+      const metrics = measure(text);
+      return text === '（' ? { ...metrics, actualBoundingBoxLeft: -metrics.width / 2 } as TextMetrics : metrics;
+    };
+    const model = {
+      ...doc([para([textRun('甲甲甲甲'), textRun('）', { charSpacing: -6 }), textRun('（丙丁戊己')], 'both')], section({ pageWidth: 179 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 179 });
+
+    const ink = glyphInk(fills, { '（': [FONT_PX / 2, FONT_PX], '）': [0, FONT_PX / 2] });
+    for (let index = 1; index < ink.length; index += 1) {
+      if (ink[index]!.y !== ink[index - 1]!.y) continue;
+      expect(ink[index]!.left).toBeGreaterThanOrEqual(ink[index - 1]!.right - 1e-6);
+    }
   });
 
   it('preserves authored run spacing instead of layering punctuation compression over it', async () => {

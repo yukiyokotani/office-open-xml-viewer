@@ -468,6 +468,15 @@ export interface LayoutTextSeg extends LayoutSegSource {
     end: number;
     adjustmentPt: number;
   }>[];
+  /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
+   * may take (negative, as {@link punctuationCompressions}): exactly what the
+   * unconditional path settled for it, deferred until a line is admitted with
+   * overflow; the line breaker then moves its share into
+   * {@link punctuationCompressions}. Ascending by `end`. */
+  punctuationCompressionCapacities?: readonly Readonly<{
+    end: number;
+    adjustmentPt: number;
+  }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
@@ -949,6 +958,9 @@ export interface LineLayoutEnvironment {
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
   readonly characterSpacingKeepsPunctuationCells?: boolean;
+  /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for this paragraph: marks
+   * keep their natural cell and carry compression capacities instead. */
+  readonly punctuationCompressionOnDemand?: boolean;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;
