@@ -235,6 +235,11 @@ function describeSelfRegression(
       test.beforeAll(() => {
         prepareSelfVrtCorpus({ corpus, format: 'docx', files, snapshot: SNAPSHOT });
       });
+    } else if (SELF_VRT && corpus === 'corpus' && process.env.VRT_PRIVATE_CORPUS !== '1') {
+      // Let Playwright filter out this failure for demo-only runs.
+      test('public corpus is empty', () => {
+        throw new Error('docx public corpus is empty; zero-test self-VRT is not coverage');
+      });
     }
     for (const file of files) {
       test(file, async ({ page }) => {

@@ -67,7 +67,8 @@ reads the images from the baseline worktree named by `VRT_BASELINE_CHECKOUT`.
 A manifest without the locale, written by a harness that predates the field,
 is rejected: its capture locale is unknown. Regenerate that baseline through
 the [harness bootstrap](#harness-bootstrap).
-Use distinct ports so a candidate server can never satisfy the baseline run.
+Self-VRT starts its own Vite server and fails if the port is occupied.
+Use distinct ports for concurrent runs.
 
 The default commands include the public specimen corpus, so the baseline
 worktree is made by one command that also writes into it the specimens the
@@ -95,14 +96,13 @@ export VRT_ALLOW_CORPUS_INPUT_CHANGES=1
 # bootstrap below), after copying the harness files into the baseline worktree:
 # export VRT_ALLOW_HARNESS_CHANGES=1
 cd /tmp/ooxml-vrt-baseline
-pnpm install --frozen-lockfile && pnpm build:wasm
+pnpm install --frozen-lockfile
 # The private corpus is git-ignored, so a new worktree has none: copy the same
 # files into each packages/<fmt>/public/private/<fmt>/ here and in the candidate.
 VRT_BASELINE_REVISION=$base VRT_PORT=5190 pnpm vrt:snapshot
 VRT_BASELINE_REVISION=$base VRT_PORT=5190 pnpm vrt:private:snapshot
 
 cd "$candidate"
-pnpm build:wasm
 VRT_BASELINE_REVISION=$base VRT_BASELINE_CHECKOUT=/tmp/ooxml-vrt-baseline VRT_PORT=5191 pnpm vrt
 VRT_BASELINE_REVISION=$base VRT_BASELINE_CHECKOUT=/tmp/ooxml-vrt-baseline VRT_PORT=5191 pnpm vrt:private
 ```
@@ -226,8 +226,9 @@ UPDATE_REFS=1 pnpm vrt:fidelity
 
 ## Running alongside other sessions
 
-- Rebuild WASM in the worktree under test before the run; stale
-  `packages/*/src/wasm/` output can both hide and fabricate differences.
+- Every self-VRT snapshot and comparison rebuilds the package parser with
+  the package's `wasm` script before starting Vite. The build fails if
+  `src/wasm` resolves outside the current worktree. Rebuild WASM manually before fidelity runs.
 - Do not run a production build in a worktree while a VRT script is
   rebuilding its WASM; they race on `src/wasm/*`.
 - Other sessions run the same commands. Stop only your own VRT, Playwright or

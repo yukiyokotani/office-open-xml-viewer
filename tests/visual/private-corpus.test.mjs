@@ -98,30 +98,115 @@ test('harness bootstrap allows only test-renderer alias lines in Vite configs', 
   );
 });
 
-test('harness bootstrap allows only @fontsource additions in pnpm-lock.yaml', () => {
-  const addition = [
-    'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml',
-    '@@ -262,0 +263,3 @@ importers:',
-    "+      '@fontsource/roboto':",
-    '+        specifier: ^5.3.0',
-    '+        version: 5.3.0',
-    '@@ -1080,0 +1084,3 @@ packages:',
-    "+  '@fontsource/roboto@5.3.0':",
-    '+    resolution: {integrity: sha512-AAAA==}',
-    '+',
-    '@@ -5320,0 +5327,2 @@ snapshots:',
-    "+  '@fontsource/roboto@5.3.0': {}",
-    '+',
-  ];
-  assert.deepEqual(lockfileBootstrapDiffViolations(addition.join('\n')), []);
-  // A renderer dependency bump is its own hunk, without a font package.
-  const bump = ['@@ -300 +300 @@ importers:', '-        version: 0.18.5', '+        version: 0.18.6'];
-  assert.deepEqual(lockfileBootstrapDiffViolations([...addition, ...bump].join('\n')), bump.slice(1));
-  // Anything but the package's own structure inside a font hunk is rejected.
-  assert.deepEqual(
-    lockfileBootstrapDiffViolations(['@@ -1 +1 @@', "+  '@fontsource/roboto@5.3.0':", '+    dependencies:'].join('\n')),
-    ['+    dependencies:'],
-  );
+test('bootstrap compares complete lockfile entries even when a font follows a renderer bump', () => {
+  const before = `importers:
+  packages/docx:
+    devDependencies:
+      renderer:
+        specifier: ^0.18.5
+        version: 0.18.5
+packages:
+snapshots:`;
+  const after = before.replace('packages:\nsnapshots:', `      '@fontsource/roboto':
+        specifier: ^5.3.0
+        version: 5.3.0
+packages:
+  '@fontsource/roboto@5.3.0':
+    resolution: {integrity: sha512-AAAA==}
+
+snapshots:
+  '@fontsource/roboto@5.3.0': {}`);
+  assert.deepEqual(lockfileBootstrapDiffViolations(before, after), []);
+  assert.deepEqual(lockfileBootstrapDiffViolations(after, before), []);
+  const bump = after.replace('version: 0.18.5', 'version: 0.18.6');
+  assert.ok(lockfileBootstrapDiffViolations(before, bump).length);
+  assert.ok(lockfileBootstrapDiffViolations(before, after.replace('{}', '\n    dependencies:')).length);
+  const renderer = `packages:
+  renderer@1.0.0:
+    resolution: {integrity: sha512-BBBB==}
+    engines: {node: '>=18'}`;
+  const split = renderer.replace('    engines:', `  '@fontsource/roboto@5.3.0':
+    resolution: {integrity: sha512-AAAA==}
+    engines:`);
+  assert.ok(lockfileBootstrapDiffViolations(renderer, split).length);
+});
+
+test('self-VRT requires a fresh server in every format, including local snapshots', async () => {
+  for (const format of ['docx', 'xlsx', 'pptx']) {
+    for (const snapshot of [true, false]) {
+      await withEnvAsync({
+        CI: undefined, VRT_PRIVATE_CORPUS: undefined, VRT_SNAPSHOT: snapshot ? '1' : undefined,
+        VRT_MODE: snapshot ? undefined : 'regression',
+      }, async () => {
+        const { default: config } = await import(`../../packages/${format}/playwright.config.ts?${snapshot}`);
+        assert.equal(config.webServer.reuseExistingServer, false);
+        assert.equal(config.webServer.url, undefined);
+        assert.match(`  ➜  Local:   ${config.use.baseURL}/`, config.webServer.wait.stdout);
+      });
+    }
+  }
+});
+
+test('self-VRT rebuilds before every server start and refuses output outside the worktree', async () => {
+  const { root } = baselineRepository();
+  const outside = mkdtempSync(`${root}-other-`);
+  try {
+    const pkg = join(root, 'packages/pptx');
+    const output = join(pkg, 'src/wasm');
+    mkdirSync(join(pkg, 'src'), { recursive: true });
+    const pnpm = join(root, 'pnpm');
+    writeFileSync(pnpm, `#!/bin/sh
+set -e
+case "$1" in
+  wasm)
+    echo built >> builds
+    mkdir -p src/wasm
+    echo parser > src/wasm/pptx_parser_bg.wasm
+    echo glue > src/wasm/pptx_parser.js ;;
+  exec)
+    echo served >> builds ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const { default: config } = await withEnvAsync({ VRT_SNAPSHOT: '1' },
+      () => import('../../packages/pptx/playwright.config.ts?build'));
+    const run = () => execFileSync('sh', ['-ec', config.webServer.command], {
+      cwd: pkg, env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, stdio: 'pipe',
+    });
+    mkdirSync(join(root, 'tests/visual'), { recursive: true });
+    for (const name of ['private-corpus.mjs', 'checked-read.mjs']) {
+      symlinkSync(fileURLToPath(new URL(name, import.meta.url)), join(root, 'tests/visual', name));
+    }
+    run();
+    run();
+    renameSync(output, join(pkg, 'original'));
+    symlinkSync(outside, output);
+    assert.throws(run, /src\/wasm resolves outside this worktree/);
+    assert.equal(readFileSync(join(pkg, 'builds'), 'utf8'), 'built\nserved\nbuilt\nserved\n');
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an empty public corpus fails only when its suite is selected', () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ooxml-empty-public-'));
+  try {
+    mkdirSync(join(root, 'public/corpus'), { recursive: true });
+    writeFileSync(join(root, 'public/corpus/~$temp.pptx'), '');
+    mkdirSync(join(root, 'public/demo'));
+    writeFileSync(join(root, 'public/demo/sample-1.pptx'), '');
+    const list = (...args) => execFileSync(process.execPath, [
+      resolve('node_modules/@playwright/test/cli.js'), 'test', '--list', '--reporter=list',
+      '--config', resolve('packages/pptx/playwright.config.ts'), 'visual.spec.ts', ...args,
+    ], { cwd: root, encoding: 'utf8', env: { ...process.env, VRT_SNAPSHOT: '1', VRT_PRIVATE_CORPUS: '0' } });
+    assert.match(list(), /public corpus self regression.*public corpus is empty/);
+    const demo = list('--grep', 'demo corpus self regression');
+    assert.match(demo, /demo\/sample-1\.pptx/);
+    assert.doesNotMatch(demo, /public corpus is empty/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('self-VRT corpora keep public specimen and fast-tier stems in their own trees', () => {

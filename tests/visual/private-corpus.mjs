@@ -43,8 +43,8 @@
 // rendering (pages a previous run of that document left). Images of documents
 // this run does not render (a removed input, a fast-tier input without a
 // selected item) are reported, not removed, and so is a symlinked entry. Not covered: a local
-// process that replaces files while a run is in progress, and whatever the
-// renderer loads besides the input (dev server reuse, WASM provenance).
+// process that replaces files while a run is in progress. Self-VRT starts
+// its own Vite server after rebuilding the package parser.
 import {
   existsSync,
   lstatSync,
@@ -57,6 +57,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
 import {
   assertPosixHost, assertWritableLeaf, isCorpusInput, isCorpusInputPath, readRegularFile, writeRegularFile,
@@ -110,27 +111,53 @@ export function harnessBootstrapDiffViolations(diff) {
     && !TEST_RENDERER_ALIAS_LINE.test(line));
 }
 
-// A bootstrap lockfile change may only add or remove the fixtures' font
-// packages (`@fontsource/*`): every `-U0` hunk must name such a package, so a
-// renderer dependency bump (its own hunk) is rejected.
-const FIXTURE_FONT_PACKAGE = /@fontsource\//;
-const LOCKFILE_STRUCTURE_LINE =
-  /^[+-]\s*(?:'@fontsource\/[a-z0-9-]+(?:@[0-9.]+)?':(?: \{\})?|specifier: \S+|version: \S+|resolution: \{integrity: \S+\}|)$/;
-
-/** Changed lines of a `git diff -U0` for `pnpm-lock.yaml` that are not part of
- * an `@fontsource/*` addition/removal. */
-export function lockfileBootstrapDiffViolations(diff) {
-  const violations = [];
-  for (const hunk of diff.split(/^@@.*$/m).slice(1)) {
-    const lines = hunk.split('\n').filter((line) => line.startsWith('+') || line.startsWith('-'));
-    if (lines.length === 0) continue;
-    if (!lines.some((line) => FIXTURE_FONT_PACKAGE.test(line))) {
-      violations.push(...lines);
+// Parse complete entries in pnpm's emitted layout. Keep everything outside
+// the three fixture-font shapes verbatim, including adjacent dependency fields.
+// This also works in old baseline worktrees without adding a YAML dependency.
+function nonFixtureEntries(lockfile) {
+  const lines = lockfile.split(/\r?\n/).filter((line) => line.trim());
+  // A new font key must not take ownership of the preceding package's fields.
+  const endsEntry = (next, indent) => !lines[next]?.startsWith(' '.repeat(indent + 1));
+  const entries = [];
+  let section, importer, group;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\S/.test(line)) {
+      section = line;
+      importer = group = undefined;
+    } else if (/^  \S/.test(line)) {
+      importer = line;
+      group = undefined;
+    } else if (/^    \S/.test(line)) {
+      group = line;
+    }
+    if (section === 'importers:' && /^  packages\/(docx|xlsx|pptx):$/.test(importer)
+      && /^    (devDependencies|dependencies):$/.test(group)
+      && /^      '@fontsource\/[a-z0-9-]+':$/.test(line)
+      && /^        specifier: [~^]?[0-9.]+$/.test(lines[i + 1])
+      && /^        version: [0-9.]+$/.test(lines[i + 2]) && endsEntry(i + 3, 6)) {
+      i += 2;
       continue;
     }
-    violations.push(...lines.filter((line) => !LOCKFILE_STRUCTURE_LINE.test(line)));
+    if (section === 'packages:' && /^  '@fontsource\/[a-z0-9-]+@[0-9.]+':$/.test(line)
+      && /^    resolution: \{integrity: sha512-[A-Za-z0-9+/=]+\}$/.test(lines[i + 1]) && endsEntry(i + 2, 2)) {
+      i++;
+      continue;
+    }
+    if (section === 'snapshots:' && /^  '@fontsource\/[a-z0-9-]+@[0-9.]+': \{\}$/.test(line)
+      && endsEntry(i + 1, 2)) continue;
+    entries.push(line);
   }
-  return violations;
+  return entries;
+}
+
+export function lockfileBootstrapDiffViolations(before, after) {
+  const original = nonFixtureEntries(before);
+  const current = nonFixtureEntries(after);
+  for (let i = 0; i < Math.max(original.length, current.length); i++) {
+    if (original[i] !== current[i]) return [original[i], current[i]].filter(Boolean);
+  }
+  return [];
 }
 
 /** Environment for every harness Git command. GIT_DIR, GIT_WORK_TREE,
@@ -151,6 +178,37 @@ function git(cwd, args, { trim = true } = {}) {
   });
   // Strip only Git's line terminator: a path may end in whitespace.
   return trim ? output.replace(/\n$/, '') : output;
+}
+
+export function vrtWebServer(port, timeout) {
+  const vite = `pnpm exec vite --host 127.0.0.1 --port ${port} --strictPort`;
+  if (process.env.VRT_SNAPSHOT === '1' || process.env.VRT_MODE === 'regression') {
+    // A URL probe could succeed against another checkout while we build.
+    // Wait for this Vite process to bind the strict port and print its URL.
+    return {
+      command: `node ../../tests/visual/private-corpus.mjs && ${vite}`,
+      wait: { stdout: /Local.*http:\/\/127\.0\.0\.1:/ },
+      reuseExistingServer: false,
+      timeout: 300_000,
+    };
+  }
+  return {
+    command: vite,
+    url: `http://127.0.0.1:${port}/tests/visual/fixture.html`,
+    reuseExistingServer: process.env.VRT_PRIVATE_CORPUS !== '1' && !process.env.CI,
+    timeout,
+  };
+}
+
+// A fresh checkout may have no generated directory yet. Check its parent
+// in that case so even a linked src cannot redirect the build.
+function buildSelfVrtWasm() {
+  const output = lstatSync('src/wasm', { throwIfNoEntry: false })
+    ? realpathSync('src/wasm') : join(realpathSync('src'), 'wasm');
+  if (!isWithin(output, ownCheckout())) {
+    throw new Error(`refusing to build self-VRT parser: src/wasm resolves outside this worktree (${output})`);
+  }
+  execFileSync('pnpm', ['wasm'], { stdio: 'inherit' });
 }
 
 function gitRevision(revision, cwd = process.cwd()) {
@@ -237,7 +295,10 @@ function assertRendererCheckout({ root, revision, label }) {
     );
   }
   if (changed.includes('pnpm-lock.yaml')) {
-    const violations = lockfileBootstrapDiffViolations(git(root, ['diff', '-U0', 'HEAD', '--', 'pnpm-lock.yaml']));
+    const violations = lockfileBootstrapDiffViolations(
+      git(root, ['show', 'HEAD:pnpm-lock.yaml']),
+      readRegularFile(join(root, 'pnpm-lock.yaml')).toString('utf8'),
+    );
     if (violations.length > 0) {
       throw new Error(
         `${label} harness bootstrap may only add fixture font packages to pnpm-lock.yaml: `
@@ -1062,4 +1123,9 @@ export function pngPixelsEqual(leftBuffer, rightBuffer) {
   return left.width === right.width
     && left.height === right.height
     && left.data.equals(right.data);
+}
+
+if (process.argv[1] && existsSync(process.argv[1])
+  && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  buildSelfVrtWasm();
 }
