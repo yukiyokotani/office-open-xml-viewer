@@ -12,8 +12,8 @@ import type { LineLayoutEnvironment } from './model.js';
 export interface BalancedRunSpacingPart {
   readonly text: string;
   readonly factor: 1 | 2;
-  /** The face group of the whole text that draws this part, where the text
-   * was split: the part is drawn by the face resolved for that group. */
+  /** The face resolution of the whole text that draws this part, where the
+   * text was split: the part is drawn through the same faces. */
   readonly face?: BalancedRunSpacingFace;
 }
 
@@ -80,12 +80,11 @@ function emGlyphJudge(
   };
 }
 
-/** The face group of a part: the spans of the whole text's shape that one
- * face resolution covers (contiguous spans of one script slot and one scoped
- * substitute decision), with their offsets in the whole text. */
+/** The face resolution a part keeps from the whole text's shape: the Han
+ * fact the text service resolved its faces for (TextShapeSpan.faceHan) and
+ * the spans that draw it, whose route languages it retains. */
 export interface BalancedRunSpacingFace {
-  readonly start: number;
-  readonly end: number;
+  readonly han: boolean;
   readonly spans: readonly TextShapeSpan[];
 }
 
@@ -94,14 +93,17 @@ export interface BalancedRunSpacingFace {
  * times its characters take the run spacing. Grapheme clusters are never
  * cut: a cluster takes the factor of its first code point.
  *
- * Splitting must not change the face that draws a character: a face is
- * resolved from the text of its group (a regional fallback list, for
- * instance, follows the Han in it), so a part shaped on its own could take
- * another face than the one its factor was judged on. When the text splits,
- * it is shaped once (without cluster geometry, so linearly) and every part
- * is cut within one face group and carries that group ({@link
- * BalancedRunSpacingPart.face}), for its emission to resolve the group's
- * face. An `em-glyph` character is judged on that face: once per distinct
+ * Splitting must not change the face that draws a character. The text
+ * service resolves a face from facts of the text it resolves it for (a
+ * regional fallback list follows its Han), so a part shaped on its own could
+ * take another face than the one its factor was judged on. When the text
+ * splits, it is shaped once (without cluster geometry, so linearly) and the
+ * service reports the Han fact it resolved each span's face for
+ * (TextShapeSpan.faceHan): the one source of the faces. Parts are cut where
+ * the factor, the slot or that fact changes, and each carries the fact and
+ * its spans ({@link BalancedRunSpacingPart.face}), so its emission resolves
+ * the same faces (TextShapeRequest.faceHan) and keeps their route languages.
+ * An `em-glyph` character is judged on its span's face: once per distinct
  * grapheme and face.
  */
 export function balancedRunSpacingParts(
@@ -119,37 +121,49 @@ export function balancedRunSpacingParts(
   // Without a text service an em-glyph character keeps single spacing.
   if (!measurement) return unfacedParts(text, bounds, classes.map((kind) => kind === 'double' ? 2 : 1));
   const request = measurement.request();
-  const { spans } = measurement.service.shape({ ...request, measure: true, clusterGeometry: false });
+  // The service reports the Han fact it resolved each span's face for: the
+  // one source of the faces a part must keep.
+  const { spans } = measurement.service.shape({
+    ...request, measure: true, clusterGeometry: false, faceFacts: true,
+  });
   const judge = emGlyphJudge(measurement.service, request.fontSizePt);
-  const faces = faceGroups(spans);
   const factors: (1 | 2)[] = [];
-  const faceOf: (BalancedRunSpacingFace | undefined)[] = [];
-  // Graphemes are visited in order: walk the spans and groups with them.
+  const spanOf: (TextShapeSpan | undefined)[] = [];
+  // Graphemes are visited in order: walk the spans with them.
   let spanIndex = 0;
-  let faceIndex = 0;
   for (let index = 0; index < classes.length; index += 1) {
     const start = bounds[index]!;
     const end = bounds[index + 1]!;
     while (spanIndex < spans.length && spans[spanIndex]!.end <= start) spanIndex += 1;
-    while (faceIndex < faces.length && faces[faceIndex]!.end <= start) faceIndex += 1;
     const span = spans[spanIndex];
+    const within = span !== undefined && span.start <= start && end <= span.end ? span : undefined;
     const kind = classes[index]!;
-    factors.push(kind === 'double' || (kind === 'em-glyph' && span !== undefined && span.start <= start
-      && end <= span.end && judge(span, text.slice(start, end))) ? 2 : 1);
-    const face = faces[faceIndex];
-    faceOf.push(face !== undefined && face.start <= start ? face : undefined);
+    factors.push(kind === 'double' || (kind === 'em-glyph' && within !== undefined
+      && judge(within, text.slice(start, end))) ? 2 : 1);
+    spanOf.push(span !== undefined && span.start <= start ? span : undefined);
   }
   if (factors.every((factor) => factor === factors[0])) return [{ text, factor: factors[0]! }];
-  const parts: { text: string; factor: 1 | 2; face?: BalancedRunSpacingFace }[] = [];
-  let previousFace: BalancedRunSpacingFace | undefined;
+  // A part changes where the factor changes, and also where the face
+  // resolution does: a part keeps one Han fact and one slot (so its retained
+  // route language covers it).
+  const parts: { text: string; factor: 1 | 2; face?: { han: boolean; spans: TextShapeSpan[] } }[] = [];
   for (let index = 0; index < classes.length; index += 1) {
     const grapheme = text.slice(bounds[index]!, bounds[index + 1]!);
     const factor = factors[index]!;
-    const face = faceOf[index];
+    const span = spanOf[index];
     const last = parts.at(-1);
-    if (last?.factor === factor && (face === undefined || face === previousFace)) last.text += grapheme;
-    else parts.push(face ? { text: grapheme, factor, face } : { text: grapheme, factor });
-    if (face) previousFace = face;
+    const lastSpan = last?.face?.spans.at(-1);
+    const sameFace = last !== undefined && (span === undefined || span === lastSpan
+      || (lastSpan !== undefined && span.faceHan === last.face!.han && span.script === lastSpan.script
+        && span.substituteScope === lastSpan.substituteScope));
+    if (last?.factor === factor && sameFace) {
+      last.text += grapheme;
+      if (span !== undefined && span !== lastSpan) last.face!.spans.push(span);
+    } else {
+      parts.push(span !== undefined && span.faceHan !== undefined
+        ? { text: grapheme, factor, face: { han: span.faceHan, spans: [span] } }
+        : { text: grapheme, factor });
+    }
   }
   return parts;
 }
@@ -167,22 +181,4 @@ function unfacedParts(
     else parts.push({ text: grapheme, factor: factors[index]! });
   }
   return parts;
-}
-
-/** Contiguous spans of one script slot and one scoped substitute decision:
- * the text the shaper resolves one face for. */
-function faceGroups(spans: readonly TextShapeSpan[]): readonly BalancedRunSpacingFace[] {
-  const groups: { start: number; end: number; spans: TextShapeSpan[] }[] = [];
-  for (const span of spans) {
-    const last = groups.at(-1);
-    const previous = last?.spans.at(-1);
-    if (last && previous && previous.end === span.start && previous.script === span.script
-      && previous.substituteScope === span.substituteScope) {
-      last.end = span.end;
-      last.spans.push(span);
-    } else {
-      groups.push({ start: span.start, end: span.end, spans: [span] });
-    }
-  }
-  return groups;
 }

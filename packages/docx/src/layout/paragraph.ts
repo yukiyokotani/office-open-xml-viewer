@@ -3507,7 +3507,7 @@ function retainedGeometryPlan(
     // proved for the mark itself (named families must draw it), not taken
     // from the base piece's retained decision.
     const markShape = service.shape({
-      ...independentTextShapeRequest(request, glyph), canvasLanguagePin: undefined, measure: true,
+      ...independentTextShapeRequest(request, glyph), canvasLanguagePin: undefined, faceHan: undefined, measure: true,
     });
     const markSpan = markShape.spans[0];
     if (!markSpan) throw new Error('Emphasis shaping produced no selected-face span');

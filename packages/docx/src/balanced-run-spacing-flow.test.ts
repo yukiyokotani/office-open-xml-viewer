@@ -63,20 +63,28 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH and the face that draws a part'
   // list the run's zh-CN selects for text holding Han: SC first. Text
   // without Han takes the JP-first list. Here the SC face draws every kana
   // and Ω one em wide; the JP face draws kana narrower than the em.
-  function measureContext(): CanvasRenderingContext2D {
+  type Region = 'SC' | 'TC' | 'JP';
+  // The first regional Noto face of the Canvas font list draws the text.
+  const regionOf = (font: string): Region | undefined => (['SC', 'TC', 'JP'] as const)
+    .map((region) => [region, font.indexOf(`Noto Sans ${region}`)] as const)
+    .filter(([, at]) => at >= 0)
+    .sort((a, b) => a[1] - b[1])[0]?.[0];
+  function measureContext(
+    kanaEm: Readonly<Record<Region, boolean>> = { SC: true, TC: false, JP: false },
+    alphaEm: Readonly<Record<Region, number>> = { SC: 0.5, TC: 0.5, JP: 0.5 },
+  ): CanvasRenderingContext2D {
     const context = {
       font: '',
       letterSpacing: '0px',
       fontKerning: 'auto',
       measureText(text: string) {
         const em = Number(/([\d.]+)px/u.exec(context.font)?.[1] ?? 10);
-        const sc = context.font.indexOf('Noto Sans SC');
-        const jp = context.font.indexOf('Noto Sans JP');
-        const scFirst = sc >= 0 && (jp < 0 || sc < jp);
+        const region = regionOf(context.font) ?? 'JP';
         const width = [...text].reduce((sum, character) => {
           const codePoint = character.codePointAt(0)!;
-          if (codePoint >= 0x3041 && codePoint <= 0x30ff) return sum + (scFirst ? em : 0.7 * em);
+          if (codePoint >= 0x3041 && codePoint <= 0x30ff) return sum + (kanaEm[region] ? em : 0.7 * em);
           if (character === 'Ω' || (codePoint >= 0x4e00 && codePoint <= 0x9fff)) return sum + em;
+          if (character === 'α') return sum + alphaEm[region] * em;
           return sum + 0.5 * em;
         }, 0);
         return {
@@ -91,11 +99,11 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH and the face that draws a part'
     return context as unknown as CanvasRenderingContext2D;
   }
 
-  it('judges and draws each part through the face of the whole run text', () => {
-    const doc = parsed('<w:p><w:r><w:rPr><w:rFonts w:ascii="NotInMetrics" w:hAnsi="NotInMetrics" w:eastAsia="NotInMetrics" w:hint="eastAsia"/><w:lang w:eastAsia="zh-CN"/><w:spacing w:val="20"/></w:rPr><w:t>永αΩ</w:t></w:r></w:p>', true);
-    const services = createLayoutServices(doc, { measureContext: measureContext() });
+  const drawnParts = (body: string, context: CanvasRenderingContext2D) => {
+    const doc = parsed(body, true);
+    const services = createLayoutServices(doc, { measureContext: context });
     const runs = (doc.body[0] as unknown as { runs: DocRun[] }).runs;
-    const segments = buildSegments(runs, {
+    return buildSegments(runs, {
       pageIndex: 0,
       totalPages: 1,
       compat: compatProfile({ balanceSingleByteDoubleByteWidth: true }),
@@ -103,13 +111,39 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH and the face that draws a part'
       autoSpaceDE: false,
       autoSpaceDN: false,
       horizontalLineFlow: true,
-    }).filter((segment): segment is LayoutTextSeg => 'text' in segment);
-    const drawn = segments.map((segment) => {
-      const route = services.text.shape(segment.textShapeRequest!).spans[0]!.fontRoute.familyList;
-      return [segment.text, segment.charSpacing, route.indexOf('Noto Sans SC') < route.indexOf('Noto Sans JP')];
-    });
-    // Every part is drawn by the SC-first face 永 selects, so Ω, one em wide
-    // in a face whose kana are one em wide, takes the spacing twice.
-    expect(drawn).toEqual([['永', 2, true], ['α', 1, true], ['Ω', 2, true]]);
+    }).filter((segment): segment is LayoutTextSeg => 'text' in segment).map((segment) => [
+      segment.text,
+      segment.charSpacing,
+      regionOf(services.text.shape(segment.textShapeRequest!).spans[0]!.fontRoute.familyList),
+    ]);
+  };
+  const run = (text: string, eastAsia: string, extra = '') => `<w:r><w:rPr><w:rFonts w:ascii="NotInMetrics" w:hAnsi="NotInMetrics" w:eastAsia="NotInMetrics" w:hint="eastAsia"/>${extra}<w:lang w:eastAsia="${eastAsia}"/><w:spacing w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
+
+  it('draws a part through the regional face resolved for the whole text', () => {
+    // 永 makes the zh-CN text's face SC-first, whose kana and Ω are one em:
+    // every part, α and Ω included, is drawn SC-first, so Ω doubles.
+    expect(drawnParts(`<w:p>${run('永αΩ', 'zh-CN')}</w:p>`, measureContext()))
+      .toEqual([['永', 2, 'SC'], ['α', 1, 'SC'], ['Ω', 2, 'SC']]);
+  });
+
+  it('keeps the face of each East Asian language range', () => {
+    // 永 (zh-CN) and αΩ (zh-TW): the service resolves αΩ apart from 永, for
+    // its own text without Han (JP-first, em kana), not for 永's Han.
+    expect(drawnParts(`<w:p>${run('永', 'zh-CN')}${run('αΩ', 'zh-TW')}</w:p>`,
+      measureContext({ SC: false, TC: false, JP: true })))
+      .toEqual([['永', 2, 'SC'], ['α', 1, 'JP'], ['Ω', 2, 'JP']]);
+  });
+
+  it('sizes an AutoFit column through the faces its parts are drawn with', () => {
+    // 永α and α永 in differently coloured runs (en-US, zh-CN): each α is drawn
+    // SC-first at 5 pt, so the 36 pt line needs a 36 pt column.
+    const body = `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="autofit"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr><w:p>${run('永α', 'zh-CN', '<w:color w:val="FF0000"/><w:sz w:val="20"/>').replace('<w:lang w:eastAsia', '<w:lang w:val="en-US" w:eastAsia')}${run('α永', 'zh-CN', '<w:color w:val="0000FF"/><w:sz w:val="20"/>').replace('<w:lang w:eastAsia', '<w:lang w:val="en-US" w:eastAsia')}</w:p></w:tc></w:tr></w:tbl><w:p/>`;
+    const doc = parsed(body, true);
+    const layout = layoutDocument(doc, createLayoutServices(doc, {
+      measureContext: measureContext({ SC: true, TC: false, JP: false }, { SC: 0.5, TC: 0.5, JP: 0.8 }),
+    }), { currentDateMs: 0 });
+    const table = layout.pages[0]!.layers.body.find((entry) => entry.kind === 'table');
+    if (!table || table.kind !== 'table') throw new Error('Expected table');
+    expect(table.columnWidthsPt[0]).toBeCloseTo(36, 6);
   });
 });
