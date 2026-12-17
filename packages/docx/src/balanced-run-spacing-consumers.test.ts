@@ -101,4 +101,21 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
     expect(ops.some((text) => text.startsWith('）') && text.length > 1)).toBe(false);
   });
 
+
+  it('never paints the cluster after a context-dependent unadjusted cluster from its isolated advance', () => {
+    // ）｠ advance 15 pt together and 10 + 10 pt apart. ） takes a second
+    // spacing, ｠ and ｶ do not: the unadjusted group begins with ｠, which is
+    // drawn from its retained origin, and ｶ must not follow ｠'s isolated
+    // advance in one fillText.
+    const context = recording();
+    const measureText = context.measureText.bind(context);
+    context.measureText = (text: string) => {
+      const metrics = measureText(text);
+      const width = metrics.width - (text.match(/）｠/gu)?.length ?? 0) * metrics.width / Math.max(1, [...text].length) / 2;
+      return { ...metrics, width, actualBoundingBoxRight: width } as TextMetrics;
+    };
+    const doc = parsed(`<w:p>${run('本文）｠ｶ', '<w:spacing w:val="20"/><w:sz w:val="20"/>')}${run('後', '<w:color w:val="FF0000"/><w:spacing w:val="20"/><w:sz w:val="20"/>')}</w:p>`);
+    const ops = placements(doc, context).flatMap((placement) => placement.paintOps.map((op) => op.text));
+    expect(ops.some((text) => text.startsWith('｠') && text.length > 1)).toBe(false);
+  });
 });

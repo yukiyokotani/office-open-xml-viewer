@@ -313,4 +313,28 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     // Eight times the runs: linear work about eight times, quadratic 64.
     expect(large / small).toBeLessThan(24);
   }, 120_000);
+
+  it('judges no glyph for the automatic gap of a run without spacing', () => {
+    // The gap's spacing term is zero, so the kana probe is never measured.
+    const context = measureContext();
+    const measured: string[] = [];
+    const counting = {
+      get font() { return context.font; },
+      set font(value: string) { context.font = value; },
+      get letterSpacing() { return context.letterSpacing; },
+      set letterSpacing(value: string) { context.letterSpacing = value; },
+      get fontKerning() { return context.fontKerning; },
+      set fontKerning(value: CanvasFontKerning) { context.fontKerning = value; },
+      measureText(text: string) {
+        measured.push(text);
+        return context.measureText(text);
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const segments = buildSegments(
+      [textRun('あ', 0), textRun('A', 0, 'Em Face', { fontHint: undefined })],
+      environment(true, { autoSpaceDE: true, layoutServices: createLayoutServices(model(), { measureContext: counting }) }),
+    ).filter((segment): segment is LayoutTextSeg => 'text' in segment);
+    expect(segments.map((segment) => segment.autoSpaceBeforePt)).toEqual([undefined, 2.5]);
+    expect(measured.filter((text) => text.length > 20)).toEqual([]);
+  });
 });

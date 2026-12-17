@@ -182,7 +182,14 @@ export function assignEastAsianAutoSpace(
       // spacing its seam cluster takes (twice for a double-width one, read
       // from the judgement that spaced it).
       const balancedSpacingPt = balancedDoubles ? eastAsianSide.balancedRunSpacingPt : undefined;
-      if (balancedSpacingPt !== undefined) {
+      if (balancedSpacingPt === 0) {
+        // No run spacing: the factor multiplies nothing, so no judgement.
+        segment.autoSpaceBeforePt = wordBalancedEastAsianAutoSpacePt(
+          eastAsianSide.fontSize,
+          eastAsianSide.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0,
+          0,
+        );
+      } else if (balancedSpacingPt !== undefined) {
         const seamStart = eastAsianSide === previous
           ? graphemeClusterOffsets(previous.text).at(-1) ?? 0 : 0;
         const seamEnd = eastAsianSide === previous

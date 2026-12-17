@@ -4132,12 +4132,17 @@ function textPlanSegment(
                 // Both ends of the seam: a group that begins with a
                 // context-dependent cluster (the second of a kerned pair)
                 // would draw it at its isolated advance and move every
-                // cluster after it, so nothing joins such a group.
-                && (adjustmentPt === null || ((previous.neutral ??= joinsShapingNeutrally(
-                  previous.start - sourceOffset, previous.end - sourceOffset,
-                )) && joinsShapingNeutrally(
+                // cluster after it, so nothing joins such a group. That
+                // holds for an unadjusted group too, wherever it begins
+                // after another group (the segment's first group starts
+                // where its contextual measurement starts).
+                && (previous === groups[0] && adjustmentPt === null
+                  || (previous.neutral ??= joinsShapingNeutrally(
+                    previous.start - sourceOffset, previous.end - sourceOffset,
+                  )))
+                && (adjustmentPt === null || joinsShapingNeutrally(
                   cluster.range.start - sourceOffset, relativeEnd,
-                )))) {
+                ))) {
                 previous.end = cluster.range.end;
               } else {
                 groups.push({
