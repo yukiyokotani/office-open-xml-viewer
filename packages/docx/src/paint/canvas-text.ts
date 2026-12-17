@@ -286,6 +286,8 @@ function paintLineContents(
   }
   const placements = run ? line.placements.slice(run.start, run.end) : line.placements;
   for (const placement of placements) {
+    // A hidden numbering label keeps its geometry but paints nothing.
+    if ((placement.kind === 'text' || placement.kind === 'resource') && placement.hidden === true) continue;
     if (placement.kind === 'resource') {
       if (!context.resources) {
         throw new Error(`Missing retained resource painter for ${placement.resourceKey}`);

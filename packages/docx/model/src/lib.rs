@@ -3108,6 +3108,12 @@ pub struct RunFontSlots {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunFontFacts {
+    /// Numbering-level facts only (§17.9.6 + §17.3.2.41): the level rPr is
+    /// `w:vanish`, so the label is hidden and has no width while the suffix
+    /// (§17.9.28) and indents still apply. Internal layout fact; kept inside the
+    /// private font facts so the public numbering object gains no key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vanish: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

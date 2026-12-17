@@ -1977,6 +1977,7 @@ impl RunProperties {
     pub fn font_facts(&self) -> RunFontFacts {
         let family = Some(self.family.to_string());
         RunFontFacts {
+            vanish: None,
             font_family: family.clone(),
             font_family_high_ansi: family.clone(),
             font_family_east_asia: family.clone(),

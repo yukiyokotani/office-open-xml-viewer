@@ -15,7 +15,7 @@ import type {
 // must remain inside the paragraph border even when right/center lvlJc shifts the
 // marker left of the raw hanging-indent reference.
 
-interface FillCall { text: string; x: number; }
+interface FillCall { text: string; x: number; y: number; }
 interface VerticalStroke { x: number; width: number; color: string; }
 interface ImageCall { x: number; w: number; }
 
@@ -67,7 +67,7 @@ function makeRecordingCanvas(): {
     quadraticCurveTo() {}, bezierCurveTo() {},
     createLinearGradient() { return { addColorStop() {} }; },
     drawImage(_image: unknown, x: number, _y: number, w: number) { images.push({ x, w }); },
-    fillText(text: string, x: number) { fills.push({ text, x }); },
+    fillText(text: string, x: number, y: number) { fills.push({ text, x, y }); },
     strokeText() {},
     fillStyle: '#000',
     textAlign: 'left' as CanvasTextAlign,
@@ -249,5 +249,39 @@ describe('paragraph border contains justified numbering marker', () => {
 
     expect(images[0].x).toBeGreaterThanOrEqual(borderOuterLeft - 1e-9);
     expect(images[0].x + images[0].w).toBeLessThanOrEqual(borderOuterRight + 1e-9);
+  });
+  // A hidden label (level rPr w:vanish) keeps its geometry for every consumer:
+  // the border box is exactly the visible label's; only the ink is absent.
+  it.each(['text', 'picture'] as const)('a hidden %s label keeps the border box and paints nothing', async (kind) => {
+    const make = (hidden: boolean) => {
+      const paragraph = numberedParagraph('right');
+      if (kind === 'picture') {
+        paragraph.numbering = {
+          ...paragraph.numbering!,
+          text: '',
+          picBulletImagePath: 'word/media/border-picture-bullet.gif',
+          picBulletMimeType: 'image/gif',
+          picBulletWidthPt: 24,
+          picBulletHeightPt: 12,
+        };
+      }
+      if (hidden) (paragraph.numbering as { fontFacts?: unknown }).fontFacts = { vanish: true };
+      return paragraph;
+    };
+    const run = async (hidden: boolean) => {
+      const { canvas, fills, images, verticalStrokes } = makeRecordingCanvas();
+      await renderDocumentToCanvas(documentOf(make(hidden)), canvas, 0, {
+        dpr: 1, width: 400,
+        fetchImage: async (_path, mime) => new Blob([ONE_BY_ONE_GIF], { type: mime }),
+      });
+      const sides = verticalStrokes.filter(({ color }) => color === `#${BORDER_COLOR}`).map(({ x }) => x).sort();
+      return { fills, images, sides };
+    };
+    const visible = await run(false);
+    const hidden = await run(true);
+    expect(visible.sides).toHaveLength(2);
+    expect(hidden.sides).toEqual(visible.sides);
+    expect(hidden.fills.some(({ text }) => text === '1.')).toBe(false);
+    expect(hidden.images).toHaveLength(0);
   });
 });
