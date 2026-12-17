@@ -685,7 +685,8 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
     seg.measuredWidth = w;
     seg.mathAscent = asc;
     seg.mathDescent = desc;
-    if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())) {
+    if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+      && !recordOnDemandFixedUnit(context, w)) {
       flush(undefined, false, seg.src);
     }
     if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
@@ -709,7 +710,8 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // does (tall math — fractions, big operators — keeps its larger ink box).
   const lineAsc = Math.max(asc, emPx * SYNTHETIC_ASCENT_EM);
   const lineDesc = Math.max(desc, emPx * SYNTHETIC_DESCENT_EM);
-  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())) {
+  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+    && !recordOnDemandFixedUnit(context, w)) {
     flush(undefined, false, seg.src);
   }
   if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
@@ -1872,8 +1874,9 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
     addToLine(s, w, h, asc, desc);
   };
   if ((s.placedUnitIndex ?? 0) > 0) {
-    // A later member never starts a line: its unit's first member is placed.
-    if (!fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW())) {
+    // A later member never starts a line: its unit's first member is placed,
+    // within any overflow admitted for the whole unit.
+    if (!fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW() + breakerState.punctuationCompressionPx)) {
       const unitStart = joinedUnitStart(breakerState.currentLine);
       context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + wForFit, unitStart);
     }
@@ -1891,7 +1894,8 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
     { segment: s, naturalPx: w },
     ...followers.map((follower) => ({ segment: follower, naturalPx: context.segNaturalAdvance(follower) })),
   ]) - (context.prospectiveSnapAdvance(s, w) - wForFit);
-  if (fitsMeasuredWidth(breakerState.currentWidth + unitWidth, availW())) {
+  if (fitsMeasuredWidth(breakerState.currentWidth + unitWidth, availW())
+    || (breakerState.currentLine.length > 0 && recordOnDemandFixedUnit(context, unitWidth))) {
     admit();
     return;
   }
