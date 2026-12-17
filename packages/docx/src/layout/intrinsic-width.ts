@@ -345,10 +345,6 @@ function mergeCompatibleTextSegments(
         || (!segment.textShapeRequest?.languageRanges && !segment.textShapeRequest?.canvasLanguagePin?.parts))
       // A WORD_EAST_ASIAN_AUTO_SPACE seam owns its gap.
       && segment.autoSpaceBeforePt === undefined
-      // A piece whose faces were resolved for a larger text (TextShapeRequest
-      // faceHan: a part of balanced run spacing) joins only a piece resolved
-      // for the same Han: the merged probe keeps the first request's.
-      && previous.textShapeRequest?.faceHan === segment.textShapeRequest?.faceHan
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
       // of bounded lines, where the line breaker acquires it between pieces:
       // slot-by-slot shaping of a merged string would drop a font-slot seam

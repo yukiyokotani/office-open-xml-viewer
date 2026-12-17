@@ -462,16 +462,6 @@ export interface TextShapeRequest {
    * Shape caches key it by what a resolution reads from it, never by its
    * content. */
   readonly faceText?: string;
-  /** The Han fact every face of this text is resolved for, where the text is
-   * a part of a text whose faces were resolved as a whole (the service's
-   * own resolution of that text, read from its spans with
-   * {@link faceFacts}): a regional fallback list follows the Han of the text
-   * a face is resolved for, so a part alone could take another face than
-   * the whole text drew it with. Takes precedence over {@link faceText}. */
-  readonly faceHan?: boolean;
-  /** Report on each span the Han fact its face was resolved for
-   * (TextShapeSpan.faceHan). */
-  readonly faceFacts?: true;
   /** The text is set in a vertical CJK line (§17.6.20 tbRl), where layout
    * draws vertical presentation forms in place of some characters: a
    * language is admitted only when named families draw those forms too. */
@@ -611,12 +601,10 @@ export function sliceTextShapeRequest(
  * nor its explicit native base. A caller establishing a new directed probe
  * must request that authority independently.
  *
- * It keeps the piece's retained route language (canvasLanguagePin) and its
- * retained Han fact (faceHan): a metric probe stands in for the piece and is
- * measured in the piece's state, through the piece's faces. Generated text
- * that is painted on its own (a ruby guide, an emphasis mark) clears the
- * language, so it is proved for its own text; a ruby guide clears the Han
- * fact too. */
+ * It keeps the piece's retained route language (canvasLanguagePin): a metric
+ * probe stands in for the piece and is measured in the piece's state.
+ * Generated text that is painted on its own (a ruby guide, an emphasis mark)
+ * clears it, so its language is proved for its own text. */
 export function independentTextShapeRequest(
   source: Readonly<TextShapeRequest>,
   text: string,
@@ -639,9 +627,7 @@ export function rubyGuideShapeRequest(
   base: Readonly<TextShapeRequest>,
   text: string,
 ): TextShapeRequest {
-  const independent = independentTextShapeRequest(base, text);
-  // The guide's faces are resolved for its own text, not for its base's.
-  const guide = independent.faceHan === undefined ? independent : { ...independent, faceHan: undefined };
+  const guide = independentTextShapeRequest(base, text);
   // A base naming no language (all text without languages) keys and shapes
   // its guide exactly as before languages: no further copy.
   if (base.canvasLanguagePin === undefined && !textShapeRequestNamesLanguage(base)) return guide;
@@ -925,10 +911,6 @@ export interface TextShapeSpan extends GlyphMeasurement {
   readonly script: FontScriptSlot;
   /** False when this scalar span continues the preceding grapheme cluster. */
   readonly breakBefore: boolean;
-  /** The Han fact the span's face was resolved for (requested with
-   * TextShapeRequest.faceFacts); TextShapeRequest.faceHan resolves a part of
-   * the text through the same face. */
-  readonly faceHan?: boolean;
   readonly font: FontResolution;
   /** The route the span was measured through and is painted through. It
    * carries the span's language ({@link CanvasFontRoute.lang}) when a
@@ -2240,12 +2222,9 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // names what a resolution reads from that text (its face facts; see
     // pieceFaceFacts), never the text: its content would repeat in the key of
     // every fragment, quadratic in the piece's length.
-    if (request.faceHan !== undefined) {
-      shapeParts.push(['faceHan', request.faceHan]);
-    } else if (request.faceText !== undefined && request.faceText !== request.text) {
+    if (request.faceText !== undefined && request.faceText !== request.text) {
       shapeParts.push(['faceText', pieceFaceFacts(request.faceText).han ? 'H' : 'h']);
     }
-    if (request.faceFacts === true) shapeParts.push('faceFacts');
     // The text of one sequence (a run's context or a tagged piece) shares the
     // non-CJK scripts of the whole sequence, so its fragments, words and
     // native units share one route (slotFallbackScripts). A sequence is
@@ -2309,8 +2288,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // The Han fact is the only fact of that text a resolution reads besides
     // its slot and complex scripts; it is taken once per contiguous text. Other text
     // (all text of a document without languages) allocates no table.
-    const faceHanOf: boolean[] | undefined = crossing && request.faceText === undefined
-      && request.faceHan === undefined ? [] : undefined;
+    const faceHanOf: boolean[] | undefined = crossing && request.faceText === undefined ? [] : undefined;
     if (crossing && faceHanOf) {
       faceHanTables += 1;
       for (let first = 0; first < grouped.length;) {
@@ -2342,14 +2320,16 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
         // Carry the shared per-cluster scope; a fragment is never re-judged.
         ...(scopedBySlot.has(group.script) ? { substituteScope: group.substituteScript } : {}),
       };
-      // A part of a text resolved as a whole takes that resolution's Han; a
-      // tagged piece's fragments share its whole-text face facts; any other
-      // request resolves its own text directly.
-      const faceHan = request.faceHan
-        ?? (request.faceText !== undefined ? pieceFaceFacts(request.faceText).han : faceHanOf?.[index]);
-      if (request.faceFacts !== true) return { ...group, font: resolve(resolveRequest, faceHan, complexScripts) };
-      const han = faceHan ?? containsHanScript(group.text);
-      return { ...group, faceHan: han, font: resolve(resolveRequest, han, complexScripts) };
+      return {
+        ...group,
+        // A tagged piece's fragments share its whole-text face facts; any
+        // other request resolves its own text directly.
+        font: request.faceText !== undefined
+          ? resolve(resolveRequest, pieceFaceFacts(request.faceText).han, complexScripts)
+          : faceHanOf?.[index] !== undefined
+            ? resolve(resolveRequest, faceHanOf[index]!, complexScripts)
+            : resolve(resolveRequest, undefined, complexScripts),
+      };
     });
     // Whether any §17.3.2.20 language can reach this text. Text without one
     // (all text of a document without languages) takes no language work

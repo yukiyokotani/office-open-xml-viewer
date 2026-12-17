@@ -52,9 +52,9 @@ import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayou
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
 import {
+  balancedRunSpacingDoubles,
   balancedRunSpacingFlows,
-  balancedRunSpacingParts,
-  type BalancedRunSpacingFace,
+  retainBalancedRunSpacing,
 } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
@@ -396,6 +396,13 @@ export function appendTextPiece(
     && effectiveCharacterSpacing === undefined && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines
+  // outside fitText (a field result's too, which has no region index); a
+  // complex-script or mapped-symbol piece declines at emission.
+  const balancedRunSpacingPt = compatOf(environment).balanceSingleByteDoubleByteWidth
+    && balancedRunSpacingFlows(environment)
+    && fitTextRegionIndex === undefined && r.fitTextVal === undefined
+    && acquiredTypography?.fitText === undefined ? effectiveCharacterSpacing ?? 0 : undefined;
 
   // IX1 — resolve the run's hyperlink target ONCE (§17.16.22 external URL /
   // §17.16.23 internal anchor). An external URL (`r.hyperlink`) wins over the
@@ -479,6 +486,7 @@ export function appendTextPiece(
     rtl,
     overflowPunctuationEastAsianRun,
     topLinePunctRun,
+    balancedRunSpacingPt,
     reduced: false,
     firstSeg: true,
     gluePending: false,
@@ -1348,7 +1356,13 @@ export function buildSegments(
   appendRunsToSegments(runs, environment, segs, segmentBuildContext, selectedMetric);
 
   finalizeBuiltSegments(runs, environment, segs);
-  assignEastAsianAutoSpace(segs, environment);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
+  // finalizeBuiltSegments (deferPunctuationCompressions last): the automatic
+  // gap reads the same per-cluster judgement.
+  const balancedDoubles = compatOf(environment).balanceSingleByteDoubleByteWidth
+    && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
+  if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
+  assignEastAsianAutoSpace(segs, environment, balancedDoubles);
   withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
@@ -1472,6 +1486,9 @@ interface SegmentEmissionState {
   readonly overflowPunctuationEastAsianRun: true | undefined;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION may apply to the run's marks. */
   readonly topLinePunctRun: true | undefined;
+  /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to the run's pieces
+   * (LayoutTextSeg.balancedRunSpacingPt). */
+  readonly balancedRunSpacingPt: number | undefined;
   reduced: boolean;
   firstSeg: boolean;
   gluePending: boolean;
@@ -1480,15 +1497,6 @@ interface SegmentEmissionState {
    * extension, TextShapeSpan.breakBefore false): it keeps that protection,
    * as the span itself would. Consumed by that emission. */
   unitContinuesPrevious?: boolean;
-  /** How many times the piece being emitted takes the run's §17.3.2.35
-   * spacing (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH); set while the parts
-   * of balancedRunSpacingParts are emitted, so they are not split again. */
-  balancedRunSpacingFactor?: 1 | 2;
-  /** The face resolution of the whole run text that draws the part being
-   * emitted (balancedRunSpacingParts): every request of the part resolves
-   * its faces for that Han fact (TextShapeRequest.faceHan) and keeps that
-   * route language (canvasLanguagePin). */
-  balancedRunSpacingFace?: BalancedRunSpacingGroupFace;
   /** The run's display text around the emitted pieces, with a cursor. The
    * text service decides a script-scoped substitute's scope over this whole
    * contiguous context, not over one word (core fontSubstituteScriptScope). */
@@ -1739,57 +1747,6 @@ function pushSegmentPiece(
     }
     return;
   }
-  if (
-    emissionState.balancedRunSpacingFactor === undefined &&
-    compatOf(environment).balanceSingleByteDoubleByteWidth &&
-    !cs &&
-    !mappedSymbolUnicode &&
-    fitTextRegionIndex === undefined &&
-    balancedRunSpacingFlows(environment) &&
-    (emissionState.effectiveCharacterSpacing ?? 0) !== 0
-  ) {
-    // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 a double-width
-    // character takes the run spacing twice. Split where that changes, so
-    // each segment keeps one uniform spacing (measure == paint).
-    const service = environment.layoutServices?.text;
-    const pieceStyle = (cs ? csItalic : base.italic) ? ('italic' as const) : ('normal' as const);
-    const pieceWeight = (cs ? csBold : base.bold) ? 700 : 400;
-    let wholeRequest: TextShapeRequest | undefined;
-    const pieceRequest = () => wholeRequest ??= unpinnedPieceShapeRequest(
-      emissionState, text, cs, pieceWeight, pieceStyle, mappedSymbolUnicode, retainedContext);
-    const parts = balancedRunSpacingParts(text, service ? { service, request: pieceRequest } : undefined);
-    // Each part is drawn through the faces the text service resolved for
-    // the whole text (its Han fact and its route language), the faces its
-    // factor was judged on, never through faces resolved for the part alone.
-    const groupFace = (face: BalancedRunSpacingFace): BalancedRunSpacingGroupFace => {
-      const pin = withAcquiredRouteLanguage(pieceRequest(), face.spans).canvasLanguagePin;
-      return { han: face.han, ...(pin ? { pin } : {}) };
-    };
-    let partOffset = 0;
-    for (const part of parts) {
-      emissionState.balancedRunSpacingFactor = part.factor;
-      emissionState.balancedRunSpacingFace = part.face ? groupFace(part.face) : undefined;
-      try {
-        pushSegmentPiece(
-          emissionState,
-          part.text,
-          cs,
-          fontFamily,
-          parts.length === 1 ? authoritativeSpan : undefined,
-          compressCharacterWhitespace,
-          mappedSymbolUnicode,
-          retainedContext
-            ? { text: retainedContext.text, offset: retainedContext.offset + partOffset } : undefined,
-          rangeResolved,
-        );
-      } finally {
-        emissionState.balancedRunSpacingFactor = undefined;
-        emissionState.balancedRunSpacingFace = undefined;
-      }
-      partOffset += part.text.length;
-    }
-    return;
-  }
   // ECMA-376 §17.15.1.18 / §17.18.7 — dispatch the exact
   // ST_CharacterSpacing value and split each eligible full-width character
   // so its selected face's tight ink bounds can define the removable
@@ -1959,31 +1916,7 @@ function verticalGlyphFlow(environment: LineLayoutEnvironment): boolean {
   return environment.verticalCJK === true || environment.verticalFrameLines === 'upright';
 }
 
-interface BalancedRunSpacingGroupFace {
-  readonly han: boolean;
-  readonly pin?: NonNullable<TextShapeRequest['canvasLanguagePin']>;
-}
-
 function unpinnedPieceShapeRequest(
-  emissionState: SegmentEmissionState,
-  text: string,
-  cs: boolean,
-  weight: number,
-  style: 'italic' | 'normal',
-  mappedSymbolUnicode: boolean,
-  retainedContext: TextShapeRequest['substituteContext'],
-): TextShapeRequest {
-  const request = ownPieceShapeRequest(
-    emissionState, text, cs, weight, style, mappedSymbolUnicode, retainedContext);
-  const face = emissionState.balancedRunSpacingFace;
-  return face === undefined ? request : Object.freeze({
-    ...request,
-    faceHan: face.han,
-    ...(face.pin ? { canvasLanguagePin: face.pin } : {}),
-  });
-}
-
-function ownPieceShapeRequest(
   emissionState: SegmentEmissionState,
   text: string,
   cs: boolean,
@@ -2157,6 +2090,7 @@ function emitResolvedTextSegment(
     rtl,
     overflowPunctuationEastAsianRun,
     topLinePunctRun,
+    balancedRunSpacingPt,
     joinPreviousRun,
   } = emissionState;
   const {
@@ -2514,13 +2448,12 @@ function emitResolvedTextSegment(
     // base under a rightVertical guide; the cell gives the last one back.
     charSpacing: rubyGroup?.rightVerticalColumn === true
       ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
-      : effectiveCharacterSpacing !== undefined && emissionState.balancedRunSpacingFactor === 2
-        ? effectiveCharacterSpacing * 2
-        : effectiveCharacterSpacing,
+      : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,
     // WORD_TOP_LINE_PUNCTUATION_COMPRESSION (topLinePunctRun above).
     ...(topLinePunctRun ? { topLinePunct: true as const } : {}),
+    ...(balancedRunSpacingPt !== undefined && !cs && !mappedSymbolUnicode ? { balancedRunSpacingPt } : {}),
     overflowPunctuationEastAsianRun,
     overflowPunctuationBidiLanguage: r.langBidi,
     charScale: effectiveCharacterScale,

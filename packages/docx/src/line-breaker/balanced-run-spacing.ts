@@ -1,27 +1,18 @@
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import {
+  canvasFontRouteFaces,
+  canvasFontRouteWithLanguage,
+  graphemeClusterOffsets,
+  type CanvasFontRoute,
+} from '@silurus/ooxml-core';
 import {
   WORD_BALANCED_RUN_SPACING_KANA_PROBE,
   wordBalancedRunSpacingClass,
   wordBalancedRunSpacingEmWide,
 } from '../layout/line-compatibility.js';
-import type { TextLayoutService, TextShapeRequest, TextShapeSpan } from '../layout/text.js';
-import type { LineLayoutEnvironment } from './model.js';
-
-/** A piece of run text whose characters all take the authored §17.3.2.35
- * spacing `factor` times (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH). */
-export interface BalancedRunSpacingPart {
-  readonly text: string;
-  readonly factor: 1 | 2;
-  /** The face resolution of the whole text that draws this part, where the
-   * text was split: the part is drawn through the same faces. */
-  readonly face?: BalancedRunSpacingFace;
-}
-
-type Measurement = Readonly<{
-  service: Pick<TextLayoutService, 'shape' | 'routeAdvancePt'>;
-  /** The request the text is shaped with (its faces, size and languages). */
-  request: () => Readonly<TextShapeRequest>;
-}>;
+import type { FontStyle } from '../layout/font-service.js';
+import type { TextLayoutService } from '../layout/text.js';
+import { segmentLanguageParts } from './language-parts.js';
+import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /**
  * Whether WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to the lines being
@@ -37,27 +28,31 @@ export function balancedRunSpacingFlows(
   return environment.horizontalLineFlow === true;
 }
 
+type EmGlyphJudge = (fontRoute: CanvasFontRoute, weight: number, style: FontStyle, grapheme: string) => boolean;
+
 /** Judges em-glyph characters by the face that draws them. Every advance is
- * measured through that face's own route (never through a request slot,
- * which may select another face), as glyph advances without spacing or
- * kerning; the service keeps them in its bounded measurement cache, and the
- * judge remembers each face and grapheme for one run's text, so a run costs
- * one judgement per distinct grapheme and face. Every kana of the face must
- * be one em wide. */
+ * measured through that face's own route, as glyph advances without spacing
+ * or kerning; the service keeps them in its bounded measurement cache, and
+ * the judge remembers each face and grapheme, so a paragraph costs one
+ * judgement per distinct grapheme and face. Every kana of the face must be
+ * one em wide. */
 function emGlyphJudge(
   service: Pick<TextLayoutService, 'routeAdvancePt'>,
   fontSizePt: number,
-): (span: Readonly<TextShapeSpan>, grapheme: string) => boolean {
+): EmGlyphJudge {
   const routeAdvancePt = service.routeAdvancePt?.bind(service);
   if (!routeAdvancePt) return () => false;
   const faces = new Map<string, boolean>();
   const glyphs = new Map<string, boolean>();
-  let lastSpan: Readonly<TextShapeSpan> | undefined;
+  let lastRoute: CanvasFontRoute | undefined;
+  let lastWeight = 0;
+  let lastStyle: FontStyle | undefined;
   let face = '';
-  return (span, grapheme) => {
-    const { fontRoute, font: { weight, style } } = span;
-    if (span !== lastSpan) {
-      lastSpan = span;
+  return (fontRoute, weight, style, grapheme) => {
+    if (fontRoute !== lastRoute || weight !== lastWeight || style !== lastStyle) {
+      lastRoute = fontRoute;
+      lastWeight = weight;
+      lastStyle = style;
       face = JSON.stringify([fontRoute.fingerprint, fontRoute.lang ?? null, weight, style]);
     }
     const key = `${face}${grapheme}`;
@@ -80,105 +75,106 @@ function emGlyphJudge(
   };
 }
 
-/** The face resolution a part keeps from the whole text's shape: the Han
- * fact the text service resolved its faces for (TextShapeSpan.faceHan) and
- * the spans that draw it, whose route languages it retains. */
-export interface BalancedRunSpacingFace {
-  readonly han: boolean;
-  readonly spans: readonly TextShapeSpan[];
+/** Whether the grapheme cluster `[start, end)` of a segment takes its run
+ * spacing twice (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH). Shared by the
+ * spacing pass and the automatic gap, so both read one judgement. */
+export type BalancedRunSpacingDoubles = (segment: LayoutTextSeg, start: number, end: number) => boolean;
+
+/** One judge per paragraph build: its memo is shared by every segment. */
+export function balancedRunSpacingDoubles(): BalancedRunSpacingDoubles {
+  const judges = new Map<TextLayoutService, Map<number, EmGlyphJudge>>();
+  let lastSegment: LayoutTextSeg | undefined;
+  let parts: ReturnType<typeof segmentLanguageParts>;
+  let partIndex = 0;
+  const routes = new Map<string | undefined, CanvasFontRoute>();
+  return (segment, start, end) => {
+    if (segment.balancedRunSpacingPt === undefined || start >= end) return false;
+    const kind = wordBalancedRunSpacingClass(segment.text.codePointAt(start)!);
+    if (kind !== 'em-glyph') return kind === 'double';
+    const service = segment.textLayoutService;
+    const route = segment.fontRoute;
+    if (!service || !route) return false;
+    const request = segment.textShapeRequest;
+    const fontSizePt = request?.fontSizePt ?? segment.fontSize;
+    let bySize = judges.get(service);
+    if (!bySize) judges.set(service, bySize = new Map());
+    let judge = bySize.get(fontSizePt);
+    if (!judge) bySize.set(fontSizePt, judge = emGlyphJudge(service, fontSizePt));
+    // The cluster is drawn through the segment's route in the language of
+    // its stretch (language-parts.ts), as paint draws it. Clusters of one
+    // segment are visited in order: walk its stretches with them.
+    if (segment !== lastSegment) {
+      lastSegment = segment;
+      parts = segmentLanguageParts(segment);
+      partIndex = 0;
+      routes.clear();
+    }
+    let clusterRoute = route;
+    if (parts) {
+      if (start < parts[partIndex]!.start) partIndex = 0;
+      while (partIndex + 1 < parts.length && parts[partIndex]!.end <= start) partIndex += 1;
+      const lang = parts[partIndex]!.lang;
+      if (lang !== route.lang) {
+        clusterRoute = routes.get(lang)
+          ?? routes.set(lang, canvasFontRouteWithLanguage(canvasFontRouteFaces(route), lang)).get(lang)!;
+      }
+    }
+    return judge(
+      clusterRoute,
+      request?.weight ?? (segment.bold ? 700 : 400),
+      request?.style ?? (segment.italic ? 'italic' : 'normal'),
+      segment.text.slice(start, end),
+    );
+  };
 }
 
 /**
- * Split `text` where WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH changes how many
- * times its characters take the run spacing. Grapheme clusters are never
- * cut: a cluster takes the factor of its first code point.
+ * WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: a double-width character takes the
+ * run's §17.3.2.35 spacing twice. Each segment keeps its shape and its
+ * uniform `charSpacing`; the second spacing of each double-width cluster is
+ * a per-cluster advance adjustment ({@link LayoutTextSeg.punctuationCompressions},
+ * `{ end, adjustmentPt }`), which measurement, line fitting, intrinsic
+ * sizing, cluster geometry, justification and paint already honour. Like
+ * `charSpacing` it is not scaled by §17.3.2.43 w:w.
  *
- * Splitting must not change the face that draws a character. The text
- * service resolves a face from facts of the text it resolves it for (a
- * regional fallback list follows its Han), so a part shaped on its own could
- * take another face than the one its factor was judged on. When the text
- * splits, it is shaped once (without cluster geometry, so linearly) and the
- * service reports the Han fact it resolved each span's face for
- * (TextShapeSpan.faceHan): the one source of the faces. Parts are cut where
- * the factor, the slot or that fact changes, and each carries the fact and
- * its spans ({@link BalancedRunSpacingPart.face}), so its emission resolves
- * the same faces (TextShapeRequest.faceHan) and keeps their route languages.
- * An `em-glyph` character is judged on its span's face: once per distinct
- * grapheme and face.
+ * Runs after WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND has turned the
+ * settled compressions into capacities (deferPunctuationCompressions), so a
+ * negative spacing is never taken for a compression the line may withdraw;
+ * that rule's materialisation adds to these entries by `end`. Segment
+ * widths are not settled yet (measuredWidth is set by line layout), so
+ * nothing else needs updating here.
  */
-export function balancedRunSpacingParts(
-  text: string,
-  measurement: Measurement | undefined,
-): readonly BalancedRunSpacingPart[] {
-  const bounds = [0, ...graphemeClusterOffsets(text), text.length]
-    .filter((offset, index, all) => index === 0 || offset > all[index - 1]!);
-  const classes = bounds.slice(0, -1).map((start) => wordBalancedRunSpacingClass(text.codePointAt(start)!));
-  if (!classes.some((kind) => kind !== 'single')) return [{ text, factor: 1 }];
-  const hasEmGlyph = classes.includes('em-glyph');
-  // Without an em-glyph character the factors need no face: text of one
-  // factor is not split, and so is not shaped here.
-  if (!hasEmGlyph && classes.every((kind) => kind === 'double')) return [{ text, factor: 2 }];
-  // Without a text service an em-glyph character keeps single spacing.
-  if (!measurement) return unfacedParts(text, bounds, classes.map((kind) => kind === 'double' ? 2 : 1));
-  const request = measurement.request();
-  // The service reports the Han fact it resolved each span's face for: the
-  // one source of the faces a part must keep.
-  const { spans } = measurement.service.shape({
-    ...request, measure: true, clusterGeometry: false, faceFacts: true,
-  });
-  const judge = emGlyphJudge(measurement.service, request.fontSizePt);
-  const factors: (1 | 2)[] = [];
-  const spanOf: (TextShapeSpan | undefined)[] = [];
-  // Graphemes are visited in order: walk the spans with them.
-  let spanIndex = 0;
-  for (let index = 0; index < classes.length; index += 1) {
-    const start = bounds[index]!;
-    const end = bounds[index + 1]!;
-    while (spanIndex < spans.length && spans[spanIndex]!.end <= start) spanIndex += 1;
-    const span = spans[spanIndex];
-    const within = span !== undefined && span.start <= start && end <= span.end ? span : undefined;
-    const kind = classes[index]!;
-    factors.push(kind === 'double' || (kind === 'em-glyph' && within !== undefined
-      && judge(within, text.slice(start, end))) ? 2 : 1);
-    spanOf.push(span !== undefined && span.start <= start ? span : undefined);
-  }
-  if (factors.every((factor) => factor === factors[0])) return [{ text, factor: factors[0]! }];
-  // A part changes where the factor changes, and also where the face
-  // resolution does: a part keeps one Han fact and one slot (so its retained
-  // route language covers it).
-  const parts: { text: string; factor: 1 | 2; face?: { han: boolean; spans: TextShapeSpan[] } }[] = [];
-  for (let index = 0; index < classes.length; index += 1) {
-    const grapheme = text.slice(bounds[index]!, bounds[index + 1]!);
-    const factor = factors[index]!;
-    const span = spanOf[index];
-    const last = parts.at(-1);
-    const lastSpan = last?.face?.spans.at(-1);
-    const sameFace = last !== undefined && (span === undefined || span === lastSpan
-      || (lastSpan !== undefined && span.faceHan === last.face!.han && span.script === lastSpan.script
-        && span.substituteScope === lastSpan.substituteScope));
-    if (last?.factor === factor && sameFace) {
-      last.text += grapheme;
-      if (span !== undefined && span !== lastSpan) last.face!.spans.push(span);
-    } else {
-      parts.push(span !== undefined && span.faceHan !== undefined
-        ? { text: grapheme, factor, face: { han: span.faceHan, spans: [span] } }
-        : { text: grapheme, factor });
+export function retainBalancedRunSpacing(
+  segs: readonly LayoutSeg[],
+  doubles: BalancedRunSpacingDoubles,
+): void {
+  for (const seg of segs) {
+    if (!('text' in seg)) continue;
+    const spacingPt = seg.balancedRunSpacingPt;
+    if (spacingPt === undefined || spacingPt === 0 || seg.text.length === 0) continue;
+    const bounds = graphemeClusterOffsets(seg.text);
+    const adjustments: { end: number; adjustmentPt: number }[] = [];
+    for (let index = 0, start = 0; start < seg.text.length; index += 1) {
+      const end = bounds[index] ?? seg.text.length;
+      if (end <= start) continue;
+      if (doubles(seg, start, end)) adjustments.push({ end, adjustmentPt: spacingPt });
+      start = end;
     }
+    if (adjustments.length === 0) continue;
+    // Merge into the ascending list, one entry per end (paint reads one
+    // adjustment per cluster end).
+    const merged: { end: number; adjustmentPt: number }[] = [];
+    const existing = seg.punctuationCompressions ?? [];
+    let i = 0;
+    let j = 0;
+    while (i < existing.length || j < adjustments.length) {
+      const next = j >= adjustments.length || (i < existing.length && existing[i]!.end <= adjustments[j]!.end)
+        ? existing[i++]!
+        : adjustments[j++]!;
+      const last = merged.at(-1);
+      if (last && last.end === next.end) last.adjustmentPt += next.adjustmentPt;
+      else merged.push({ end: next.end, adjustmentPt: next.adjustmentPt });
+    }
+    seg.punctuationCompressions = Object.freeze(merged.map((entry) => Object.freeze(entry)));
   }
-  return parts;
-}
-
-function unfacedParts(
-  text: string,
-  bounds: readonly number[],
-  factors: readonly (1 | 2)[],
-): readonly BalancedRunSpacingPart[] {
-  const parts: { text: string; factor: 1 | 2 }[] = [];
-  for (let index = 0; index < factors.length; index += 1) {
-    const grapheme = text.slice(bounds[index]!, bounds[index + 1]!);
-    const last = parts.at(-1);
-    if (last?.factor === factors[index]) last.text += grapheme;
-    else parts.push({ text: grapheme, factor: factors[index]! });
-  }
-  return parts;
 }

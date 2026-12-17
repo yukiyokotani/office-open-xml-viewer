@@ -1,6 +1,6 @@
 import { compatOf } from '../layout/compat-profile.js';
 import { rubyCellOf } from './ruby-cell.js';
-import { balancedRunSpacingFlows } from './balanced-run-spacing.js';
+import type { BalancedRunSpacingDoubles } from './balanced-run-spacing.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
   wordBalancedEastAsianAutoSpacePt,
@@ -104,7 +104,8 @@ function segmentPiece(segment: LayoutTextSeg, start: number, end: number): Layou
 export function assignEastAsianAutoSpace(
   segs: LayoutSeg[],
   environment: Pick<LineLayoutEnvironment, 'autoSpaceDE' | 'autoSpaceDN' | 'compat'
-    | 'characterSpacingControl' | 'verticalCJK' | 'horizontalLineFlow' | 'linesAndCharsDeltaPt'>,
+    | 'characterSpacingControl' | 'verticalCJK' | 'linesAndCharsDeltaPt'>,
+  balancedDoubles?: BalancedRunSpacingDoubles,
 ): void {
   if (environment.autoSpaceDE === false && environment.autoSpaceDN === false) return;
   // WORD_COMPRESSED_SPACE_LINE_FIT shrinks the gap with the line's spaces
@@ -177,15 +178,24 @@ export function assignEastAsianAutoSpace(
     if (previous && applies(left, right)) {
       const eastAsianSide = eastAsianAutoSpaceClass(left!) === 'eastAsian' ? previous : segment;
       // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 the gap also
-      // takes a quarter of the East Asian side's grid delta and (doubled)
-      // run spacing.
-      segment.autoSpaceBeforePt = compat.balanceSingleByteDoubleByteWidth && balancedRunSpacingFlows(environment)
-        ? wordBalancedEastAsianAutoSpacePt(
+      // takes a quarter of the East Asian side's grid delta and of the
+      // spacing its seam cluster takes (twice for a double-width one, read
+      // from the judgement that spaced it).
+      const balancedSpacingPt = balancedDoubles ? eastAsianSide.balancedRunSpacingPt : undefined;
+      if (balancedSpacingPt !== undefined) {
+        const seamStart = eastAsianSide === previous
+          ? graphemeClusterOffsets(previous.text).at(-1) ?? 0 : 0;
+        const seamEnd = eastAsianSide === previous
+          ? previous.text.length : graphemeClusterOffsets(segment.text)[0] ?? segment.text.length;
+        const factor = balancedDoubles!(eastAsianSide, seamStart, seamEnd) ? 2 : 1;
+        segment.autoSpaceBeforePt = wordBalancedEastAsianAutoSpacePt(
           eastAsianSide.fontSize,
           eastAsianSide.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0,
-          eastAsianSide.charSpacing ?? 0,
-        )
-        : wordEastAsianAutoSpacePt(eastAsianSide.fontSize);
+          factor * balancedSpacingPt,
+        );
+      } else {
+        segment.autoSpaceBeforePt = wordEastAsianAutoSpacePt(eastAsianSide.fontSize);
+      }
       // A positive authored character pitch keeps its expanded spacing
       // (WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY) on either side.
       if (compressible && !((previous!.charSpacing ?? 0) > 0) && !((segment.charSpacing ?? 0) > 0)) {

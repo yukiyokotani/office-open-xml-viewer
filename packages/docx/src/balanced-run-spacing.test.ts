@@ -1,10 +1,11 @@
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
   buildSegments,
   layoutLines,
   segAdvanceWidth,
+  type LayoutSeg,
   type LayoutTextSeg,
   type LineLayoutEnvironment,
 } from './line-layout.js';
@@ -95,10 +96,31 @@ function environment(enabled: boolean, extra: Partial<LineLayoutEnvironment> = {
   };
 }
 
+/** Each grapheme cluster of the text segments with the spacing after it:
+ * the segment's uniform `charSpacing` plus its per-cluster adjustment
+ * (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH adds the second spacing there).
+ * Clusters of equal spacing in a row are joined, so a run reads as parts. */
+function clusterSpacing(segments: readonly LayoutSeg[]): [string, number | undefined][] {
+  const parts: [string, number | undefined][] = [];
+  for (const segment of segments) {
+    if (!('text' in segment)) continue;
+    const bounds = [0, ...graphemeClusterOffsets(segment.text), segment.text.length];
+    for (let index = 0; index + 1 < bounds.length; index += 1) {
+      const end = bounds[index + 1]!;
+      const extra = (segment.punctuationCompressions ?? [])
+        .filter((entry) => entry.end === end).reduce((sum, entry) => sum + entry.adjustmentPt, 0);
+      const pitch = segment.charSpacing === undefined && extra === 0 ? undefined : (segment.charSpacing ?? 0) + extra;
+      const grapheme = segment.text.slice(bounds[index], end);
+      const last = parts.at(-1);
+      if (last && last[1] === pitch && index > 0) last[0] += grapheme;
+      else parts.push([grapheme, pitch]);
+    }
+  }
+  return parts;
+}
+
 function spacing(runs: readonly DocRun[], enabled = true, extra: Partial<LineLayoutEnvironment> = {}): [string, number | undefined][] {
-  return buildSegments(runs, environment(enabled, extra))
-    .filter((segment): segment is LayoutTextSeg => 'text' in segment)
-    .map((segment) => [segment.text, segment.charSpacing]);
+  return clusterSpacing(buildSegments(runs, environment(enabled, extra)));
 }
 
 describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
@@ -221,7 +243,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
       [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
       environment(true, { autoSpaceDE: true, ...extra }),
     ).filter((segment): segment is LayoutTextSeg => 'text' in segment)
-      .map((segment) => [segment.text, segment.charSpacing, segment.autoSpaceBeforePt]);
+      .map((segment) => [segment.text, clusterSpacing([segment])[0]![1], segment.autoSpaceBeforePt]);
     // A vertical section, an upright and a rotated vertical frame.
     for (const extra of [
       { verticalCJK: true, horizontalLineFlow: undefined },

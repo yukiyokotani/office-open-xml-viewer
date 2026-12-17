@@ -3507,7 +3507,7 @@ function retainedGeometryPlan(
     // proved for the mark itself (named families must draw it), not taken
     // from the base piece's retained decision.
     const markShape = service.shape({
-      ...independentTextShapeRequest(request, glyph), canvasLanguagePin: undefined, faceHan: undefined, measure: true,
+      ...independentTextShapeRequest(request, glyph), canvasLanguagePin: undefined, measure: true,
     });
     const markSpan = markShape.spans[0];
     if (!markSpan) throw new Error('Emphasis shaping produced no selected-face span');
@@ -3609,6 +3609,14 @@ function textPlanSegment(
   }
   let precedingScalars = 0;
   let precedingPitchBearing = 0;
+  // The compressions (ascending by end) are read with a running cursor over
+  // the clusters (ascending, contiguous), not filtered per cluster: every
+  // cluster of a run may carry one (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH).
+  // The sums add the same entries in the same order as a filtered reduce.
+  const compressions = segment.punctuationCompressions;
+  let compressionCursor = 0;
+  let compressionBeforePt = 0;
+  let lastClusterStart = -1;
   let clusters: TextClusterLayout[] = (shapedClusters ?? []).map((cluster, index): TextClusterLayout => {
     const prefix = segment.text.slice(0, cluster.range.start);
     const text = segment.text.slice(cluster.range.start, cluster.range.end);
@@ -3622,18 +3630,25 @@ function textPlanSegment(
     const trailingFitPad = index === (shapedClusters?.length ?? 0) - 1
       ? segment.fitTextTrailingPadPx ?? 0
       : 0;
-    const precedingPunctuationCompression =
-      segment.punctuationCompressions
-        ?.filter((compression) => compression.end <= cluster.range.start)
-        .reduce((sum, compression) => sum + compression.adjustmentPt, 0)
-      ?? 0;
-    const clusterPunctuationCompression =
-      segment.punctuationCompressions
-        ?.filter((compression) =>
-          compression.end > cluster.range.start
-          && compression.end <= cluster.range.end)
-        .reduce((sum, compression) => sum + compression.adjustmentPt, 0)
-      ?? 0;
+    let precedingPunctuationCompression = 0;
+    let clusterPunctuationCompression = 0;
+    if (compressions) {
+      if (cluster.range.start < lastClusterStart) {
+        compressionCursor = 0;
+        compressionBeforePt = 0;
+      }
+      lastClusterStart = cluster.range.start;
+      while (compressionCursor < compressions.length
+        && compressions[compressionCursor]!.end <= cluster.range.start) {
+        compressionBeforePt += compressions[compressionCursor]!.adjustmentPt;
+        compressionCursor += 1;
+      }
+      precedingPunctuationCompression = compressionBeforePt;
+      for (let next = compressionCursor;
+        next < compressions.length && compressions[next]!.end <= cluster.range.end; next += 1) {
+        clusterPunctuationCompression += compressions[next]!.adjustmentPt;
+      }
+    }
     const precedingWidthBalanceAdjustment =
       widthBalanceSpaceAdjustmentForTextPt(segment, prefix, characterGrid) * scaleX;
     const clusterWidthBalanceAdjustment =
@@ -4081,11 +4096,18 @@ function textPlanSegment(
               return Number.isFinite(isolated)
                 && Math.abs(isolated - shaped.advancePt) <= 1e-6 * Math.max(1, Math.abs(isolated));
             };
+            // One adjustment per cluster end, read with a running cursor
+            // (both lists ascend) rather than a search per cluster.
+            const compressionList = segment.punctuationCompressions ?? [];
+            let compressionAt = 0;
             for (const cluster of clusters) {
               const relativeEnd = cluster.range.end - sourceOffset;
-              const adjustmentPt = segment.punctuationCompressions
-                ?.find((compression) => compression.end === relativeEnd)
-                ?.adjustmentPt ?? null;
+              if (compressionAt > 0 && compressionList[compressionAt - 1]!.end > relativeEnd) compressionAt = 0;
+              while (compressionAt < compressionList.length && compressionList[compressionAt]!.end < relativeEnd) {
+                compressionAt += 1;
+              }
+              const adjustmentPt = compressionList[compressionAt]?.end === relativeEnd
+                ? compressionList[compressionAt]!.adjustmentPt : null;
               const floored = splitFlooredStarts.has(cluster.range.start);
               const previous = groups.at(-1);
               if (previous && !floored && !previous.floored

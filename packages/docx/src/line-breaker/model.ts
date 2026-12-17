@@ -468,6 +468,13 @@ export interface LayoutTextSeg extends LayoutSegSource {
     end: number;
     adjustmentPt: number;
   }>[];
+  /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to this segment: the
+   * run's authored §17.3.2.35 spacing (pt) that a double-width cluster takes
+   * a second time, as an entry of {@link punctuationCompressions}
+   * (balanced-run-spacing.ts). 0 where the run has none: its automatic East
+   * Asian gap still follows the rule. Absent where the rule does not apply
+   * (setting off, lines not horizontal, fitText, complex script). */
+  balancedRunSpacingPt?: number;
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
    * may take (negative, as {@link punctuationCompressions}): exactly what the
    * unconditional path settled for it, deferred until a line is admitted with
