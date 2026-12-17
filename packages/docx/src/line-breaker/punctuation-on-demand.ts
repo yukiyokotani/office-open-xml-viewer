@@ -29,8 +29,8 @@ export function deferPunctuationCompressions(
   eligible: (grapheme: string) => boolean,
 ): void {
   for (const seg of segs) {
-    // A §17.3.2.14 fitText region keeps its fixed width (its spacing and
-    // marks are inside it) and lends nothing; it keeps the unconditional path.
+    // A fitText region or a ruby cell keeps its width (its spacing and marks
+    // are inside it) and lends nothing; it keeps the unconditional path.
     if (!('text' in seg) || fixedWidth(seg)) continue;
     if (seg.punctuationCompressions !== undefined) {
       const capacities = seg.punctuationCompressions.filter((entry) => entry.adjustmentPt <= 0);
@@ -80,9 +80,12 @@ export function settledCompressionPx(items: Iterable<LayoutSeg>, scale: number, 
   return px;
 }
 
-/** Text in a §17.3.2.14 fitText region, whose advance is fixed. */
+/** Text in an atomic cell whose advance the line cannot shorten: a
+ * §17.3.2.14 fitText region (its width is fixed), or a §17.3.3.25 ruby run
+ * (its cell keeps the width of its guide, ruby-cell.ts, so a shorter base
+ * would let the guides overlap). */
 function fixedWidth(seg: LayoutTextSeg): boolean {
-  return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined;
+  return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined || seg.rubyGroup !== undefined;
 }
 
 type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
