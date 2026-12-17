@@ -639,6 +639,11 @@ impl Context<'_> {
             ),
             None => local_geometry,
         };
+        // PowerPoint leaves these LibreOffice freeforms blank. With a
+        // header in the data, keep any decodable path and propagate errors.
+        if shape.kind == 4095 && shape.props.vertex_header == super::VertexHeader::Absent {
+            return Ok(());
+        }
         let custom = if shape.kind == 75 {
             None
         } else {
@@ -648,6 +653,12 @@ impl Context<'_> {
                 .map(|g| direct_geometry::project(g, self.model_budget))
                 .transpose()?
         };
+        if shape.kind == 4095
+            && shape.props.vertex_header == super::VertexHeader::ExcludedFromLength
+            && custom.is_none()
+        {
+            return Ok(());
+        }
         if shape.is_ole() && !self.admit_ole_picture(&shape)? {
             let scheme = self.presentation.schemes[self.index].as_ref();
             let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
@@ -809,9 +820,19 @@ impl Context<'_> {
                     shape.kind
                 ))
             })?;
+            // LibreOffice writes this fixed pair regardless of the source
+            // curve. Use curvedConnector3's default for that pair alone.
+            let values = match (shape.kind, &paint.adjust) {
+                (38, [Some(10800), Some(-10800), rest @ ..])
+                    if rest.iter().all(Option::is_none) =>
+                {
+                    &[None; 10]
+                }
+                (_, values) => values,
+            };
             let adjust = crate::officeart::preset::adjustments(
                 shape.kind,
-                &paint.adjust,
+                values,
                 local_extent.0,
                 local_extent.1,
             )?;
@@ -820,7 +841,7 @@ impl Context<'_> {
                 // was read from (rounded up to whole EMU).
                 adjust_bounds = crate::officeart::preset::adjustment_bounds(
                     shape.kind,
-                    &paint.adjust,
+                    values,
                     local_extent.0,
                     local_extent.1,
                     1588,

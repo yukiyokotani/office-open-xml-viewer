@@ -368,7 +368,18 @@ impl<R, C, S> ShapeStorage<R, C, S> {
     }
 }
 
+// MS-ODRAW 2.2.51: a POINT array has a six-byte header followed by
+// eight-byte points (four when compact). LibreOffice can exclude the
+// header from the declared length even when it is present in the data.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VertexHeader {
+    Included,
+    ExcludedFromLength,
+    Absent,
+}
+
 struct PropertiesStorage<T> {
+    vertex_header: VertexHeader,
     geometry: geometry::GeometryStorage<T>,
     gradient: crate::officeart::gradient::Storage<T>,
     hidden: bool,
@@ -417,6 +428,7 @@ type SpannedProperties = PropertiesStorage<ByteSpan>;
 impl<T> Default for PropertiesStorage<T> {
     fn default() -> Self {
         Self {
+            vertex_header: VertexHeader::Included,
             geometry: geometry::GeometryStorage::default(),
             gradient: crate::officeart::gradient::Storage::default(),
             hidden: false,
@@ -618,6 +630,17 @@ impl SpannedProperties {
         budget: &mut usize,
     ) -> Result<(), String> {
         crate::officeart::properties::visit_span(record, backing, budget, |property| {
+            if property.opid & 0x3fff == 0x145 {
+                self.vertex_header = match &property.complex {
+                    Some(span) if span.range().len() > property.value as usize => {
+                        VertexHeader::ExcludedFromLength
+                    }
+                    Some(_) if property.value != 0 && property.value.is_multiple_of(4) => {
+                        VertexHeader::Absent
+                    }
+                    _ => VertexHeader::Included,
+                };
+            }
             self.apply_primary(property.opid, property.value, property.complex)
         })
     }
@@ -1119,6 +1142,63 @@ mod tests {
                 .expect("invalid placeholder metadata must fail");
             assert!(error.contains("invalid PowerPoint placeholder metadata"));
         }
+    }
+
+    #[test]
+    fn libreoffice_curved_connector_uses_default_geometry() {
+        let connector = |second: i32| {
+            sp_kind(
+                38,
+                0x100,
+                vec![
+                    record(0, 0xf010, &ints(&[0, 0, 100, 100])),
+                    properties(&[(0x147, 10800), (0x148, second as u32)]),
+                ],
+            )
+        };
+        let slide = project(&drawing(vec![connector(-10800)])).unwrap();
+        assert!(matches!(shapes(&slide).as_slice(), [curve]
+            if curve.geometry == "curvedConnector3" && curve.adj.is_none() && curve.adj2.is_none()));
+        assert!(project(&drawing(vec![connector(5400)])).is_err());
+    }
+
+    #[test]
+    fn libreoffice_headerless_freeform_skips_only_that_shape() {
+        let anchor = record(0, 0xf010, &ints(&[0, 0, 100, 100]));
+        let points = ints(&[0, 0, 100, 100]);
+        let freeform = |kind, header: &[u8], size: u32| {
+            let vertices = record(
+                0x13,
+                0xf00b,
+                &[
+                    0xc145u16.to_le_bytes().as_slice(),
+                    &size.to_le_bytes(),
+                    header,
+                    &points,
+                ]
+                .concat(),
+            );
+            sp_kind(
+                kind,
+                0,
+                vec![
+                    anchor.clone(),
+                    properties(&[(0x142, 0), (0x143, 0)]),
+                    vertices,
+                ],
+            )
+        };
+        let header = [2, 0, 2, 0, 8, 0];
+        for prefix in [&[][..], &header[..]] {
+            let slide = project(&drawing(vec![
+                freeform(4095, prefix, 16),
+                sp_kind(1, 0, vec![anchor.clone()]),
+            ]))
+            .unwrap();
+            assert!(matches!(shapes(&slide).as_slice(), [rect] if rect.geometry == "rect"));
+        }
+        assert!(project(&drawing(vec![freeform(1, &[], 16)])).is_err());
+        assert!(project(&drawing(vec![freeform(4095, &header, 22)])).is_err());
     }
 
     #[test]
