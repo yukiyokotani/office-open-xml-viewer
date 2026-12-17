@@ -240,6 +240,11 @@ function describeSelfRegression(
           } : {}),
         });
       });
+    } else if (SELF_VRT && corpus === 'corpus' && process.env.VRT_PRIVATE_CORPUS !== '1') {
+      // Let Playwright filter out this failure for demo-only runs.
+      test('public corpus is empty', () => {
+        throw new Error('xlsx public corpus is empty; zero-test self-VRT is not coverage');
+      });
     }
     for (const file of files) {
       const selected = selection?.files.get(file);

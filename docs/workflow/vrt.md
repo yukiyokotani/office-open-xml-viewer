@@ -96,14 +96,13 @@ export VRT_ALLOW_CORPUS_INPUT_CHANGES=1
 # bootstrap below), after copying the harness files into the baseline worktree:
 # export VRT_ALLOW_HARNESS_CHANGES=1
 cd /tmp/ooxml-vrt-baseline
-pnpm install --frozen-lockfile && pnpm build:wasm
+pnpm install --frozen-lockfile
 # The private corpus is git-ignored, so a new worktree has none: copy the same
 # files into each packages/<fmt>/public/private/<fmt>/ here and in the candidate.
 VRT_BASELINE_REVISION=$base VRT_PORT=5190 pnpm vrt:snapshot
 VRT_BASELINE_REVISION=$base VRT_PORT=5190 pnpm vrt:private:snapshot
 
 cd "$candidate"
-pnpm build:wasm
 VRT_BASELINE_REVISION=$base VRT_BASELINE_CHECKOUT=/tmp/ooxml-vrt-baseline VRT_PORT=5191 pnpm vrt
 VRT_BASELINE_REVISION=$base VRT_BASELINE_CHECKOUT=/tmp/ooxml-vrt-baseline VRT_PORT=5191 pnpm vrt:private
 ```
@@ -227,9 +226,9 @@ UPDATE_REFS=1 pnpm vrt:fidelity
 
 ## Running alongside other sessions
 
-- Self-VRT rebuilds the package parser before starting Vite unless the
-  sources, generated JavaScript and WASM match a previous self-VRT build.
-  Rebuild WASM manually before fidelity runs.
+- Every self-VRT snapshot and comparison rebuilds the package parser with
+  `pnpm wasm` before starting Vite. The build fails if `src/wasm` resolves
+  outside the current worktree. Rebuild WASM manually before fidelity runs.
 - Do not run a production build in a worktree while a VRT script is
   rebuilding its WASM; they race on `src/wasm/*`.
 - Other sessions run the same commands. Stop only your own VRT, Playwright or

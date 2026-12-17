@@ -60,8 +60,9 @@ When a harness change is bootstrapped against an older baseline
 (`VRT_ALLOW_HARNESS_CHANGES=1`, with the allowlist in `private-corpus.mjs`),
 two more things are allowed:
 
-- `pnpm-lock.yaml`, but only hunks that add or remove the fixtures'
-  `@fontsource/*` packages. Any other hunk fails.
+- In `pnpm-lock.yaml`, the harness skips complete `@fontsource/*` entries
+  for the three format importers, packages and snapshots. All other
+  nonblank lines must match in order.
 - The inputs under `packages/<fmt>/public/corpus/`. Git ignores them before
   the corpus is tracked, so the bootstrap may copy them in. The manifests
   bind them by SHA-256 like every other input.

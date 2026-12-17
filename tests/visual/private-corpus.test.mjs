@@ -147,21 +147,21 @@ test('self-VRT requires a fresh server in every format, including local snapshot
   }
 });
 
-test('self-VRT builds before serving and reuses only matching parser sources and artifacts', async () => {
+test('self-VRT rebuilds before every server start and refuses output outside the worktree', async () => {
   const { root } = baselineRepository();
+  const outside = mkdtempSync(`${root}-other-`);
   try {
     const pkg = join(root, 'packages/pptx');
-    mkdirSync(join(pkg, 'src/wasm'), { recursive: true });
-    mkdirSync(join(root, 'packages/ooxml-common'), { recursive: true });
-    const source = join(root, 'packages/ooxml-common/lib.rs');
-    writeFileSync(source, 'first');
+    const output = join(pkg, 'src/wasm');
+    mkdirSync(join(pkg, 'src'), { recursive: true });
     const pnpm = join(root, 'pnpm');
     writeFileSync(pnpm, `#!/bin/sh
 set -e
 case "$1" in
   wasm)
     echo built >> builds
-    cp ../ooxml-common/lib.rs src/wasm/pptx_parser_bg.wasm
+    mkdir -p src/wasm
+    echo parser > src/wasm/pptx_parser_bg.wasm
     echo glue > src/wasm/pptx_parser.js ;;
   exec)
     echo served >> builds ;;
@@ -179,31 +179,31 @@ esac
     }
     run();
     run();
-    writeFileSync(source, 'second');
-    run();
-    writeFileSync(join(pkg, 'src/wasm/pptx_parser_bg.wasm'), 'stale');
-    run();
-    unlinkSync(source);
-    assert.throws(run);
-    assert.equal(readFileSync(join(pkg, 'builds'), 'utf8'),
-      'built\nserved\nserved\nbuilt\nserved\nbuilt\nserved\nbuilt\n');
+    renameSync(output, join(pkg, 'original'));
+    symlinkSync(outside, output);
+    assert.throws(run, /src\/wasm resolves outside this worktree/);
+    assert.equal(readFileSync(join(pkg, 'builds'), 'utf8'), 'built\nserved\nbuilt\nserved\n');
   } finally {
+    rmSync(outside, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('public corpus discovery fails before test registration when only non-inputs exist', async () => {
+test('an empty public corpus fails only when its suite is selected', () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'ooxml-empty-public-'));
   try {
-    const directory = join(root, 'packages/pptx/public/corpus');
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(join(directory, '~$temp.pptx'), '');
-    writeFileSync(join(directory, 'README.md'), '');
-    const discover = () => selfVrtCorpusFiles({ corpus: 'corpus', format: 'pptx' });
-    await inPackage(root, { VRT_PRIVATE_CORPUS: undefined }, () => {
-      assert.throws(discover, /pptx public corpus is empty/);
-    });
-    await inPackage(root, { VRT_PRIVATE_CORPUS: '1' }, () => assert.deepEqual(discover(), []));
+    mkdirSync(join(root, 'public/corpus'), { recursive: true });
+    writeFileSync(join(root, 'public/corpus/~$temp.pptx'), '');
+    mkdirSync(join(root, 'public/demo'));
+    writeFileSync(join(root, 'public/demo/sample-1.pptx'), '');
+    const list = (...args) => execFileSync(process.execPath, [
+      resolve('node_modules/@playwright/test/cli.js'), 'test', '--list', '--reporter=list',
+      '--config', resolve('packages/pptx/playwright.config.ts'), 'visual.spec.ts', ...args,
+    ], { cwd: root, encoding: 'utf8', env: { ...process.env, VRT_SNAPSHOT: '1', VRT_PRIVATE_CORPUS: '0' } });
+    assert.match(list(), /public corpus self regression.*public corpus is empty/);
+    const demo = list('--grep', 'demo corpus self regression');
+    assert.match(demo, /demo\/sample-1\.pptx/);
+    assert.doesNotMatch(demo, /public corpus is empty/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -44,7 +44,7 @@
 // this run does not render (a removed input, a fast-tier input without a
 // selected item) are reported, not removed, and so is a symlinked entry. Not covered: a local
 // process that replaces files while a run is in progress. Self-VRT starts
-// its own Vite server after checking the parser build below.
+// its own Vite server after rebuilding the package parser.
 import {
   existsSync,
   lstatSync,
@@ -56,7 +56,7 @@ import {
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
 import {
@@ -200,35 +200,15 @@ export function vrtWebServer(port, timeout) {
   };
 }
 
-// Run once before Vite starts. Bind the ignored browser artifacts to the
-// working sources (including uncommitted candidate changes), not just HEAD.
-// Keep the stamp outside src/wasm, which ships in the published package.
-function ensureSelfVrtWasm() {
-  const format = basename(process.cwd());
-  const root = resolve('../..');
-  const pkg = `packages/${format}`;
-  const inputs = git(root, [
-    'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-    'Cargo.toml', 'Cargo.lock', 'packages/ooxml-common', `${pkg}/parser`, `${pkg}/model`,
-    `${pkg}/package.json`, 'scripts/append-wasm-reinit.mjs',
-  ]).split('\0').filter(Boolean).filter((path) => existsSync(join(root, path)));
-  const sources = inputs.map((path) => [path, sha256(readRegularFile(join(root, path)))]);
-  const outputs = [`src/wasm/${format}_parser.js`, `src/wasm/${format}_parser_bg.wasm`];
-  const digest = () => {
-    const artifacts = outputs.map((path) => sha256(readRegularFile(resolve(path))));
-    return sha256(JSON.stringify([sources, artifacts]));
-  };
-  const stamp = join(root, 'target', `self-vrt-${format}.sha256`);
-  if (existsSync(stamp) && outputs.every(existsSync) && readRegularFile(stamp).toString() === digest()) return;
-
+// A fresh checkout may have no generated directory yet. Check its parent
+// in that case so even a linked src cannot redirect the build.
+function buildSelfVrtWasm() {
+  const output = lstatSync('src/wasm', { throwIfNoEntry: false })
+    ? realpathSync('src/wasm') : join(realpathSync('src'), 'wasm');
+  if (!isWithin(output, ownCheckout())) {
+    throw new Error(`refusing to build self-VRT parser: src/wasm resolves outside this worktree (${output})`);
+  }
   execFileSync('pnpm', ['wasm'], { stdio: 'inherit' });
-  mkdirSync(dirname(stamp), { recursive: true });
-  writeRegularFile(stamp, digest());
-}
-
-if (process.argv[1] && existsSync(process.argv[1])
-  && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  ensureSelfVrtWasm();
 }
 
 function gitRevision(revision, cwd = process.cwd()) {
@@ -470,15 +450,10 @@ function corpusConfig(corpus) {
 export function selfVrtCorpusFiles({ corpus, format }) {
   const { publicPrefix, directory: configured } = corpusConfig(corpus);
   const directory = configured ?? format;
-  const files = readdirSync(`public/${publicPrefix}${directory}`)
+  return readdirSync(`public/${publicPrefix}${directory}`)
     .filter((file) => isCorpusInput(file, format))
     .map((file) => `${directory}/${file}`)
     .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-  // Playwright never runs beforeAll for a suite with zero tests.
-  if (corpus === 'corpus' && process.env.VRT_PRIVATE_CORPUS !== '1' && files.length === 0) {
-    throw new Error(`${format} public corpus is empty; zero-test self-VRT is not coverage`);
-  }
-  return files;
 }
 
 /** Path of a corpus input below the package's `public/` directory. */
@@ -1148,4 +1123,9 @@ export function pngPixelsEqual(leftBuffer, rightBuffer) {
   return left.width === right.width
     && left.height === right.height
     && left.data.equals(right.data);
+}
+
+if (process.argv[1] && existsSync(process.argv[1])
+  && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  buildSelfVrtWasm();
 }
