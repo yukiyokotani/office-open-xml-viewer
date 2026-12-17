@@ -51,13 +51,30 @@ function namedFamilyRoutes(route: CanvasFontRoute): readonly CanvasFontRoute[] |
  * that face must draw every kana while no family before it draws any, so the
  * route draws every kana from it as well. Where coverage cannot be judged,
  * or a kana or the glyph falls to a generic or fallback face, no face is
- * established and the glyph keeps single spacing.
+ * established and the glyph keeps single spacing (as in a document that
+ * names no run language, whose text service has no coverage oracle:
+ * production-services.ts).
  *
  * Advances are then measured through the route (the face it draws them
  * with), as glyph advances without spacing or kerning; the service keeps
  * them in its bounded measurement cache, and the judge remembers each face
  * and grapheme, so a paragraph costs one judgement per distinct grapheme and
  * face. Every kana of the face must be one em wide. */
+/** Per family list and tuple: its named families, the index of the family
+ * that draws each judged grapheme, and per family index whether that family
+ * draws every kana while none before it draws any. Host coverage does not
+ * change for a service's life (its coverage oracle remembers its own
+ * judgements too), so it is kept per service across paragraphs; each table
+ * is bounded and starts afresh when full. */
+interface FamilyCoverage {
+  readonly routes: readonly CanvasFontRoute[] | null;
+  readonly glyphFace: Map<string, number>;
+  readonly kanaFace: Map<number, boolean>;
+}
+const COVERAGE_LISTS_PER_SERVICE = 256;
+const COVERAGE_GRAPHEMES_PER_LIST = 4096;
+const coverageByService = new WeakMap<object, Map<string, FamilyCoverage>>();
+
 function emGlyphJudge(
   service: Pick<TextLayoutService, 'routeAdvancePt' | 'namedFamilyDrawsCluster'>,
   fontSizePt: number,
@@ -67,9 +84,8 @@ function emGlyphJudge(
   if (!routeAdvancePt || !drawsCluster) return () => false;
   const faces = new Map<string, boolean>();
   const glyphs = new Map<string, boolean>();
-  /** Per family list and tuple: its named families, and per family index
-   * whether that family alone draws every kana of the probe. */
-  const families = new Map<string, { routes: readonly CanvasFontRoute[] | null; kanaFace: Map<number, boolean> }>();
+  let families = coverageByService.get(service);
+  if (!families) coverageByService.set(service, families = new Map());
   let lastRoute: CanvasFontRoute | undefined;
   let lastWeight = 0;
   let lastStyle: FontStyle | undefined;
@@ -100,11 +116,19 @@ function emGlyphJudge(
     let double = kanaEmWide && wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt);
     if (double) {
       let named = families.get(familyKey);
-      if (!named) families.set(familyKey, named = { routes: namedFamilyRoutes(fontRoute), kanaFace: new Map() });
+      if (!named) {
+        if (families.size >= COVERAGE_LISTS_PER_SERVICE) families.clear();
+        families.set(familyKey, named = { routes: namedFamilyRoutes(fontRoute), glyphFace: new Map(), kanaFace: new Map() });
+      }
       const draws = (route: CanvasFontRoute, cluster: string) =>
         drawsCluster({ text: cluster, fontRoute: route, weight, style });
       const routes = named.routes ?? [];
-      const index = routes.findIndex((route) => draws(route, grapheme));
+      let index = named.glyphFace.get(grapheme);
+      if (index === undefined) {
+        index = routes.findIndex((route) => draws(route, grapheme));
+        if (named.glyphFace.size >= COVERAGE_GRAPHEMES_PER_LIST) named.glyphFace.clear();
+        named.glyphFace.set(grapheme, index);
+      }
       let kanaFace = index < 0 ? false : named.kanaFace.get(index);
       if (kanaFace === undefined) {
         const own = routes[index]!;
