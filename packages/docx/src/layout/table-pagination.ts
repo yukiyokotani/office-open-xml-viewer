@@ -3342,8 +3342,10 @@ function takeTableFragmentOnPage(
     // #2505: a continued cantSplit row below a covering header takes
     // one line, not its entire remainder. Recover at zero capacity even
     // when the next page's stories have not yet been measured.
+    // Footnoted rows keep whole-row recovery so note admission can converge.
+    const row = source.input.rows[cursor.rowIndex];
     if (cursor.rowFragmentIndex > 0 && context.overBandCellUnit === 'unclipped'
-      && source.input.rows[cursor.rowIndex]?.cantSplit) {
+      && row?.cantSplit && !rowRefersToFootnote(source, row)) {
       return takeTableFragmentPasses(source, cursor, { ...rowContext, freshPageHeightPt: 0 });
     }
     return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, rowContext));
@@ -4279,6 +4281,7 @@ function takeTableFragmentPass(
       }
       // `word-over-page-cant-split-clip`: compatibility-owned over-page cantSplit admission.
       const overBand = wordOverPageCantSplitRow({
+        refersToFootnote: () => rowRefersToFootnote(source, row),
         hasSelectableUnit: () => tableRowHasSelectableUnits(source, row, context.chargeSourceScan),
         compatibility: context.compatibility,
         availableHeightPt: context.availableHeightPt,

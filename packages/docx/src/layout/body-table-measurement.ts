@@ -1886,7 +1886,9 @@ function wordTableRowPolicies(
   const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
     overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
-    repeatedHeaderRowAdmission: compat.repeatedHeaderRowAdmission,
+    // #2505 measured whole-row admission only on single-column pages.
+    repeatedHeaderRowAdmission: request.multiColumnPage && compat.repeatedHeaderRowAdmission === 'whole-row'
+      ? 'header-rows' : compat.repeatedHeaderRowAdmission,
     overBandExactRow: compat.overBandExactRow === 'plain' ? undefined : compat.overBandExactRow,
     overBandCellUnit: compat.overBandCellUnit === 'clip' || cellUnitOff ? undefined : compat.overBandCellUnit,
   };

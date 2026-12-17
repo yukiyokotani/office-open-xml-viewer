@@ -438,6 +438,21 @@ describe('Windows Word round 3 (#2505)', () => {
     expect(extentsOf(pages)[1]).toEqual([100, mode ? 110 : 194, false]);
   });
 
+  it('keeps a footnoted cantSplit row on the first page when later headers cover the band', () => {
+    const pages = layout(table(row(lines('L', 14) + para('N', true), '<w:cantSplit/>')) + para('AFTER'), {
+      mode: 15, headers: { first: para('First'), default: lines('H', 12) }, footnote: true,
+    });
+    expect(textsOf(pages)).toEqual(['L01,L02,L03,L04,L05,L06,L07,L08,L09,L10,L11,L12,L13,L14,N,1', 'AFTER']);
+    expect(pages.map(page => page.layers.notes.length)).toEqual([1, 0]);
+  });
+
+  it('omits a band-filling header in the second column without compatibilityMode', () => {
+    const header = row(para('H'), HEADER + '<w:trHeight w:val="2000" w:hRule="exact"/>');
+    const pages = layout(table(header + row(lines('L', 4)) + row(para('R'))) + para('AFTER'), { columns: 2 });
+    expect(textsOf(pages)).toEqual(['H,L01,L02,L03,L04,R,AFTER']);
+    expect(extentsOf(pages)).toEqual([[100, 100, false], [50, 50, false]]);
+  });
+
   it('continues cantSplit one line per covered page below the header story', () => {
     const pages = layout(table(row(lines('L', 15), '<w:cantSplit/>')), {
       mode: 15, headers: { first: para('First'), default: lines('H', 12) },

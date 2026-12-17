@@ -986,6 +986,7 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   /** Whether the row holds units a continuation can pass; asked only where
    * the answer decides. */
   hasSelectableUnit: () => boolean;
+  refersToFootnote: () => boolean;
 }>): 'continue' | 'whole' | 'clip' | null {
   if (input.compatibility !== 'word'
     || input.availableHeightPt + input.epsilonPt < input.freshPageHeightPt) return null;
@@ -994,7 +995,10 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   if (input.heightRule === 'exact') return 'clip';
   // Windows Word #2505, mode 15: even when later headers cover the
   // band, the 15-line row flows 10 + 1 + 1 + 1 + 1 + 1 (§17.4.6).
-  if (input.policy === 'continue' && !input.hasSelectableUnit()) return 'clip';
+  // A covered band cannot admit a footnote. Keep the previous clip
+  // for unmeasured footnoted rows before starting a continuation.
+  if (input.policy === 'continue'
+    && ((input.freshPageHeightPt <= input.epsilonPt && input.refersToFootnote()) || !input.hasSelectableUnit())) return 'clip';
   return input.policy ?? 'clip';
 }
 
