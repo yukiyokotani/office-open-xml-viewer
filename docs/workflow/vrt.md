@@ -67,7 +67,8 @@ reads the images from the baseline worktree named by `VRT_BASELINE_CHECKOUT`.
 A manifest without the locale, written by a harness that predates the field,
 is rejected: its capture locale is unknown. Regenerate that baseline through
 the [harness bootstrap](#harness-bootstrap).
-Use distinct ports so a candidate server can never satisfy the baseline run.
+Self-VRT starts its own Vite server and fails if the port is occupied.
+Use distinct ports for concurrent runs.
 
 The default commands include the public specimen corpus, so the baseline
 worktree is made by one command that also writes into it the specimens the
@@ -226,8 +227,9 @@ UPDATE_REFS=1 pnpm vrt:fidelity
 
 ## Running alongside other sessions
 
-- Rebuild WASM in the worktree under test before the run; stale
-  `packages/*/src/wasm/` output can both hide and fabricate differences.
+- Self-VRT rebuilds the package parser before starting Vite unless the
+  sources, generated JavaScript and WASM match a previous self-VRT build.
+  Rebuild WASM manually before fidelity runs.
 - Do not run a production build in a worktree while a VRT script is
   rebuilding its WASM; they race on `src/wasm/*`.
 - Other sessions run the same commands. Stop only your own VRT, Playwright or

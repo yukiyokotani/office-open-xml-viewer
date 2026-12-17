@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { vrtWebServer } from '../../tests/visual/private-corpus.mjs';
 
 const vrtPort = Number(process.env.VRT_PORT ?? 5180);
 if (!Number.isInteger(vrtPort) || vrtPort < 1 || vrtPort > 65_535) {
@@ -61,12 +62,5 @@ export default defineConfig({
       },
     },
   ],
-  // Start the Vite dev server separately before running tests:
-  //   pnpm exec vite --port 5180
-  webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${vrtPort} --strictPort`,
-    url: `http://127.0.0.1:${vrtPort}/tests/visual/fixture.html`,
-    reuseExistingServer: privateCorpus ? false : !process.env.CI,
-    timeout: 120_000,
-  },
+  webServer: vrtWebServer(vrtPort, 120_000),
 });
