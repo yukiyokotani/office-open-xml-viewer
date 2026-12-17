@@ -104,8 +104,7 @@ function segmentPiece(segment: LayoutTextSeg, start: number, end: number): Layou
 export function assignEastAsianAutoSpace(
   segs: LayoutSeg[],
   environment: Pick<LineLayoutEnvironment, 'autoSpaceDE' | 'autoSpaceDN' | 'compat'
-    | 'characterSpacingControl' | 'verticalCJK' | 'verticalFrameLines' | 'linesAndCharsDeltaPt'>
-    & Readonly<{ verticalPageFrame?: boolean }>,
+    | 'characterSpacingControl' | 'verticalCJK' | 'horizontalLineFlow' | 'linesAndCharsDeltaPt'>,
 ): void {
   if (environment.autoSpaceDE === false && environment.autoSpaceDN === false) return;
   // WORD_COMPRESSED_SPACE_LINE_FIT shrinks the gap with the line's spaces

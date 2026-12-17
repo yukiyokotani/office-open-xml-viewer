@@ -51,7 +51,11 @@ import {
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
-import { balancedRunSpacingFlows, balancedRunSpacingParts } from './balanced-run-spacing.js';
+import {
+  balancedRunSpacingFlows,
+  balancedRunSpacingParts,
+  type BalancedRunSpacingFace,
+} from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
@@ -1480,6 +1484,11 @@ interface SegmentEmissionState {
    * spacing (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH); set while the parts
    * of balancedRunSpacingParts are emitted, so they are not split again. */
   balancedRunSpacingFactor?: 1 | 2;
+  /** The face group of the whole run text that draws the part being
+   * emitted (balancedRunSpacingParts): every request of the part resolves
+   * that group's face, its Han (TextShapeRequest.faceText) and its route
+   * language (canvasLanguagePin). */
+  balancedRunSpacingFace?: BalancedRunSpacingGroupFace;
   /** The run's display text around the emitted pieces, with a cursor. The
    * text service decides a script-scoped substitute's scope over this whole
    * contiguous context, not over one word (core fontSubstituteScriptScope). */
@@ -1745,14 +1754,27 @@ function pushSegmentPiece(
     const service = environment.layoutServices?.text;
     const pieceStyle = (cs ? csItalic : base.italic) ? ('italic' as const) : ('normal' as const);
     const pieceWeight = (cs ? csBold : base.bold) ? 700 : 400;
-    const parts = balancedRunSpacingParts(text, service ? {
-      service,
-      request: () => unpinnedPieceShapeRequest(
-        emissionState, text, cs, pieceWeight, pieceStyle, mappedSymbolUnicode, retainedContext),
-    } : undefined);
+    let wholeRequest: TextShapeRequest | undefined;
+    const pieceRequest = () => wholeRequest ??= unpinnedPieceShapeRequest(
+      emissionState, text, cs, pieceWeight, pieceStyle, mappedSymbolUnicode, retainedContext);
+    const parts = balancedRunSpacingParts(text, service ? { service, request: pieceRequest } : undefined);
+    // Each part is drawn by the face resolved for its face group of the
+    // whole text (its Han and its route language), the face its factor was
+    // judged on, never by one resolved for the part alone.
+    const groupFaces = new Map<BalancedRunSpacingFace, BalancedRunSpacingGroupFace>();
+    const groupFace = (face: BalancedRunSpacingFace): BalancedRunSpacingGroupFace => {
+      let known = groupFaces.get(face);
+      if (!known) {
+        const pin = withAcquiredRouteLanguage(pieceRequest(), face.spans).canvasLanguagePin;
+        known = { text: text.slice(face.start, face.end), ...(pin ? { pin } : {}) };
+        groupFaces.set(face, known);
+      }
+      return known;
+    };
     let partOffset = 0;
     for (const part of parts) {
       emissionState.balancedRunSpacingFactor = part.factor;
+      emissionState.balancedRunSpacingFace = part.face ? groupFace(part.face) : undefined;
       try {
         pushSegmentPiece(
           emissionState,
@@ -1768,6 +1790,7 @@ function pushSegmentPiece(
         );
       } finally {
         emissionState.balancedRunSpacingFactor = undefined;
+        emissionState.balancedRunSpacingFace = undefined;
       }
       partOffset += part.text.length;
     }
@@ -1942,7 +1965,31 @@ function verticalGlyphFlow(environment: LineLayoutEnvironment): boolean {
   return environment.verticalCJK === true || environment.verticalFrameLines === 'upright';
 }
 
+interface BalancedRunSpacingGroupFace {
+  readonly text: string;
+  readonly pin?: NonNullable<TextShapeRequest['canvasLanguagePin']>;
+}
+
 function unpinnedPieceShapeRequest(
+  emissionState: SegmentEmissionState,
+  text: string,
+  cs: boolean,
+  weight: number,
+  style: 'italic' | 'normal',
+  mappedSymbolUnicode: boolean,
+  retainedContext: TextShapeRequest['substituteContext'],
+): TextShapeRequest {
+  const request = ownPieceShapeRequest(
+    emissionState, text, cs, weight, style, mappedSymbolUnicode, retainedContext);
+  const face = emissionState.balancedRunSpacingFace;
+  return face === undefined ? request : Object.freeze({
+    ...request,
+    ...(face.text !== text ? { faceText: face.text } : {}),
+    ...(face.pin ? { canvasLanguagePin: face.pin } : {}),
+  });
+}
+
+function ownPieceShapeRequest(
   emissionState: SegmentEmissionState,
   text: string,
   cs: boolean,

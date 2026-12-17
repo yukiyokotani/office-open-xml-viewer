@@ -90,6 +90,7 @@ function environment(enabled: boolean, extra: Partial<LineLayoutEnvironment> = {
     layoutServices: createLayoutServices(model(), { measureContext: measureContext() }),
     autoSpaceDE: false,
     autoSpaceDN: false,
+    horizontalLineFlow: true,
     ...extra,
   };
 }
@@ -168,7 +169,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
   it('changes nothing without the setting, without spacing or in vertical text', () => {
     expect(spacing([textRun('永あ', 1)], false)).toEqual([['永あ', 1]]);
     expect(spacing([textRun('永あ', 0)])).toEqual([['永あ', 0]]);
-    expect(spacing([textRun('永あ', 1)], true, { verticalCJK: true })).toEqual([['永あ', 1]]);
+    expect(spacing([textRun('永あ', 1)], true, { verticalCJK: true, horizontalLineFlow: undefined })).toEqual([['永あ', 1]]);
   });
 
   it('judges a symbol by the face that draws it, whatever was judged before', () => {
@@ -223,9 +224,9 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
       .map((segment) => [segment.text, segment.charSpacing, segment.autoSpaceBeforePt]);
     // A vertical section, an upright and a rotated vertical frame.
     for (const extra of [
-      { verticalCJK: true },
-      { verticalFrameLines: 'upright' as const },
-      { verticalFrameLines: 'rotated' as const },
+      { verticalCJK: true, horizontalLineFlow: undefined },
+      { verticalFrameLines: 'upright' as const, horizontalLineFlow: undefined },
+      { verticalFrameLines: 'rotated' as const, horizontalLineFlow: undefined },
     ]) {
       expect(gapAndSpacing(extra), JSON.stringify(extra)).toEqual([['永', 1, undefined], ['H', 1, 2.5]]);
     }
