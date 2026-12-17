@@ -219,6 +219,26 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     })).toEqual([['\u3042\u2014', 1]]);
   });
 
+  it('judges each face once per service, not once per paragraph', () => {
+    const base = coveredServices();
+    let measured = 0;
+    const services: LayoutServices = {
+      ...base,
+      text: {
+        ...base.text,
+        routeAdvancePt: (request) => {
+          measured += 1;
+          return base.text.routeAdvancePt!(request);
+        },
+      },
+    };
+    const paragraph = () => spacing([textRun('\u3042\u3089\u304b\u3058\u3081', 1)], true, { layoutServices: services });
+    expect(paragraph()).toEqual([['\u3042\u3089\u304b\u3058\u3081', 2]]);
+    const first = measured;
+    for (let index = 0; index < 50; index += 1) paragraph();
+    expect(measured).toBe(first);
+  });
+
   it('keeps U+2010, U+2020 and U+2021 at single spacing (issue #2621)', () => {
     expect(spacing([textRun('永‐†‡永', 1)])).toEqual([
       ['永', 2],

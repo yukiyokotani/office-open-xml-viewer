@@ -43,23 +43,6 @@ function namedFamilyRoutes(route: CanvasFontRoute): readonly CanvasFontRoute[] |
     .map((entry) => createCanvasFontRoute(entry.text, route.scope));
 }
 
-/** Judges em-glyph characters by the face that draws them. The rule's
- * criterion is one face: its kana and the judged glyph. That face is
- * identified from the host's font coverage (the service's
- * namedFamilyDrawsCluster, the route sentinels), for every font alike: the
- * glyph's face is the first named family of the route that draws it, and
- * that face must draw every kana while no family before it draws any, so the
- * route draws every kana from it as well. Where coverage cannot be judged,
- * or a kana or the glyph falls to a generic or fallback face, no face is
- * established and the glyph keeps single spacing (as in a document that
- * names no run language, whose text service has no coverage oracle:
- * production-services.ts).
- *
- * Advances are then measured through the route (the face it draws them
- * with), as glyph advances without spacing or kerning; the service keeps
- * them in its bounded measurement cache, and the judge remembers each face
- * and grapheme, so a paragraph costs one judgement per distinct grapheme and
- * face. Every kana of the face must be one em wide. */
 /** Per family list and tuple: its named families, the index of the family
  * that draws each judged grapheme, and per family index whether that family
  * draws every kana while none before it draws any. Host coverage does not
@@ -74,7 +57,29 @@ interface FamilyCoverage {
 const COVERAGE_LISTS_PER_SERVICE = 256;
 const COVERAGE_GRAPHEMES_PER_LIST = 4096;
 const coverageByService = new WeakMap<object, Map<string, FamilyCoverage>>();
+const JUDGED_FACES = 256;
+const JUDGED_GRAPHEMES = 4096;
+const JUDGED_SIZES_PER_SERVICE = 64;
+const judgesByService = new WeakMap<object, Map<number, EmGlyphJudge>>();
 
+/** Judges em-glyph characters by the face that draws them. The rule's
+ * criterion is one face: its kana and the judged glyph. That face is
+ * identified from the host's font coverage (the service's
+ * namedFamilyDrawsCluster, the route sentinels), for every font alike: the
+ * glyph's face is the first named family of the route that draws it, and
+ * that face must draw every kana while no family before it draws any, so the
+ * route draws every kana from it as well. Where coverage cannot be judged,
+ * or a kana or the glyph falls to a generic or fallback face, no face is
+ * established and the glyph keeps single spacing (as in a document that
+ * names no run language, whose text service has no coverage oracle:
+ * production-services.ts).
+ *
+ * Advances are then measured through the route (the face it draws them
+ * with), as glyph advances without spacing or kerning. Every kana of the
+ * face must be one em wide. Judgements are host facts for the service's
+ * life: one judge per service and size (judgesByService) remembers each
+ * face's kana verdict and each face and grapheme's verdict across
+ * paragraphs, in bounded tables that start afresh when full. */
 function emGlyphJudge(
   service: Pick<TextLayoutService, 'routeAdvancePt' | 'namedFamilyDrawsCluster'>,
   fontSizePt: number,
@@ -105,6 +110,7 @@ function emGlyphJudge(
     const advancePt = (text: string) => routeAdvancePt({ text, fontRoute, fontSizePt, weight, style });
     let kanaEmWide = faces.get(face);
     if (kanaEmWide === undefined) {
+      if (faces.size >= JUDGED_FACES) faces.clear();
       // The whole probe first: a face with proportional kana fails there
       // with one measurement. Only a face whose kana add up to one em each
       // has every kana measured on its own.
@@ -141,6 +147,7 @@ function emGlyphJudge(
       }
       double = kanaFace;
     }
+    if (glyphs.size >= JUDGED_GRAPHEMES) glyphs.clear();
     glyphs.set(key, double);
     return double;
   };
@@ -151,9 +158,9 @@ function emGlyphJudge(
  * spacing pass and the automatic gap, so both read one judgement. */
 export type BalancedRunSpacingDoubles = (segment: LayoutTextSeg, start: number, end: number) => boolean;
 
-/** One judge per paragraph build: its memo is shared by every segment. */
+/** One walker per paragraph build; the judges it consults are kept per
+ * service and size across paragraphs (judgesByService). */
 export function balancedRunSpacingDoubles(): BalancedRunSpacingDoubles {
-  const judges = new Map<TextLayoutService, Map<number, EmGlyphJudge>>();
   let lastSegment: LayoutTextSeg | undefined;
   let parts: ReturnType<typeof segmentLanguageParts>;
   let partIndex = 0;
@@ -167,10 +174,13 @@ export function balancedRunSpacingDoubles(): BalancedRunSpacingDoubles {
     if (!service || !route) return false;
     const request = segment.textShapeRequest;
     const fontSizePt = request?.fontSizePt ?? segment.fontSize;
-    let bySize = judges.get(service);
-    if (!bySize) judges.set(service, bySize = new Map());
+    let bySize = judgesByService.get(service);
+    if (!bySize) judgesByService.set(service, bySize = new Map());
     let judge = bySize.get(fontSizePt);
-    if (!judge) bySize.set(fontSizePt, judge = emGlyphJudge(service, fontSizePt));
+    if (!judge) {
+      if (bySize.size >= JUDGED_SIZES_PER_SERVICE) bySize.clear();
+      bySize.set(fontSizePt, judge = emGlyphJudge(service, fontSizePt));
+    }
     // The cluster is drawn through the segment's route in the language of
     // its stretch (language-parts.ts), as paint draws it. Clusters of one
     // segment are visited in order: walk its stretches with them.
