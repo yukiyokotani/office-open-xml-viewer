@@ -395,6 +395,28 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     }
   });
 
+  it.each([false, true])('keeps an admitted line before a tab (bidi %s)', async (bidi) => {
+    // 甲甲、乙 is kept in 76 by compressing 、; the tab cannot join that
+    // line without taking the capacity it spent, so it starts line 2.
+    const { canvas, fills } = makeRecordingCanvas();
+    const body = para([textRun('甲甲、乙\t丙丁')], 'both') as BodyElement & { bidi?: boolean };
+    body.bidi = bidi;
+    const model = {
+      ...doc([body], section({ pageWidth: 76 })),
+      settings: { characterSpacingControl: 'compressPunctuation', compatibilityMode: 15, defaultTabStop: 72 },
+    } as DocxDocumentModel;
+
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 76 });
+
+    const ink = glyphInk(fills, { '、': [0, FONT_PX / 2] });
+    const first = ink.filter((glyph) => glyph.y === ink[0]!.y);
+    expect(first.map((glyph) => glyph.text).join('')).toBe('甲甲、乙');
+    for (const glyph of first) {
+      expect(glyph.left).toBeGreaterThanOrEqual(-1e-6);
+      expect(glyph.right).toBeLessThanOrEqual(76 + 1e-6);
+    }
+  });
+
   it('lends no on-demand capacity from a fitText region', async () => {
     // 甲） fitted to 40 pt with +4.8 pt spacing keeps its 40 pt: the spacing
     // its fixed width excludes is no blank to take, so 乙 wraps.

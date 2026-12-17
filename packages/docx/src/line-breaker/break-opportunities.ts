@@ -968,6 +968,16 @@ function processTabSegment(
   const tabDescent = seg.fontSize * scale
     * (seg.textOwnedLineBox ? seg.lineBoxDescentRatio ?? 0 : SYNTHETIC_DESCENT_EM);
 
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: a line kept by an admitted
+  // overflow ends before a tab. The tab is a capacity boundary, so accepting
+  // it (a provisional bidi stop, or a positional tab of no width) would take
+  // away the capacity the admission spent and leave the line overflowing.
+  if (breakerState.punctuationCompressionPx > 0 && breakerState.currentLine.length > 0
+    && !context.fitsMeasuredWidth(breakerState.currentWidth, availW())) {
+    breakBeforeTab();
+    return;
+  }
+
   // Ordinary RTL stops still require the complete cell's visual order. A
   // positional tab additionally owns a normative next-line decision, which
   // must happen here, while the queue can still move (§17.3.3.23).
