@@ -629,7 +629,7 @@ describe('layout compatibility inventory', () => {
     )).toEqual({ xPt: -5, yPt: 30, widthPt: 110, heightPt: 50 });
     const overPage = { compatibility: 'word' as const, availableHeightPt: 99.99995, freshPageHeightPt: 100, epsilonPt: 0.0001, hasSelectableUnit: () => true };
     expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue', hasSelectableUnit: () => false })).toBe('clip');
-    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue', freshPageHeightPt: 0 })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue', freshPageHeightPt: 0 })).toBe('continue');
     expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'whole', hasSelectableUnit: () => { throw new Error('not asked'); } })).toBe('whole');
     expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: undefined })).toBe('clip');
     expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue' })).toBe('continue');

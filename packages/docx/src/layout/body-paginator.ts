@@ -5251,6 +5251,14 @@ function* paginateBodyPassSteps(
                 location.availableBounds.widthPt,
                 uprightReferenceIds(acquired),
               );
+        // #2505, Windows Word mode 15: the over-page line occupies
+        // the band alone. Its reference stays here, its note starts on
+        // the following page through the normal continuation queue.
+        const noteAlone = acquired.deferCellFootnote === true && notes.ids.length > 0;
+        if (noteAlone) {
+          notes = Object.freeze({ ids: notes.ids, layouts: Object.freeze([]), reservePt: 0,
+            continuations: Object.freeze(notes.ids.map(id => ({ id, cursor: null }))) });
+        }
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
         // footnotes, whose area starts at the band end: a row painted past
         // the band would lie over them. A fragment that admits notes is
@@ -5521,8 +5529,11 @@ function* paginateBodyPassSteps(
         // there, not after the invisible remainder. The 500pt/800pt controls
         // bracketed a 648pt body band; use retained overflow height rather
         // than a fixed extra-page allowance.
-        let hiddenOverflowPt = acquired.unpaintedOverflowPt ?? 0;
-        rowEndsPhysicalPage = acquired.endsPhysicalPage === true;
+        // The over-page line's continuation page belongs to its note
+        // alone. Drain it before scanning anchors for the next body unit.
+        if (noteAlone) yield* drainPendingFootnotes(entryIndex);
+        let hiddenOverflowPt = noteAlone ? 0 : acquired.unpaintedOverflowPt ?? 0;
+        rowEndsPhysicalPage = acquired.endsPhysicalPage === true || noteAlone;
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
           // A body's usable extent may differ on first/even/odd pages because

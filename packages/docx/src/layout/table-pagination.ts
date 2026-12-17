@@ -129,6 +129,9 @@ export interface TableFragmentCursor {
    * segments, only under TableFragmentContext.repeatedHeaderRowFields;
    * absent on the start cursor. */
   readonly headerPages?: HeaderRowPages;
+  /** #2505: no mode, the page after an overflowing footnoted line
+   * resumes the table without its header rows. */
+  readonly omitHeaderOnce?: true;
 }
 
 /**
@@ -276,7 +279,7 @@ export interface TableFragmentContext {
    * to nested tables (nestedTableFragmentContext): under the Word rules
    * they repeat no header rows (WORD_NESTED_TABLE_HEADER_ROWS_ONCE), so the
    * one table that repeats any decides. */
-  readonly repeatedHeaderRowAdmission?: 'next-unit' | 'header-rows';
+  readonly repeatedHeaderRowAdmission?: 'next-unit' | 'header-rows' | 'whole-row';
   /** An ordinary in-flow body table, a group of adjacent tables included,
    * and the tables nested in it (body-table-measurement.ts
    * wordTableRowPolicies, from DocxCompatProfile.overBandExactRow): a row of
@@ -3336,6 +3339,13 @@ function takeTableFragmentOnPage(
 ): TableFragmentResult {
   if (context.emptyBodyBand === true) {
     const { clipsNestedOverBandTrack: _ordinaryPagesOnly, ...rowContext } = context;
+    // #2505: a continued cantSplit row below a covering header takes
+    // one line, not its entire remainder. Recover at zero capacity even
+    // when the next page's stories have not yet been measured.
+    if (cursor.rowFragmentIndex > 0 && context.overBandCellUnit === 'unclipped'
+      && source.input.rows[cursor.rowIndex]?.cantSplit) {
+      return takeTableFragmentPasses(source, cursor, { ...rowContext, freshPageHeightPt: 0 });
+    }
     return takeTableFragmentPasses(source, cursor, emptyBodyBandRowContext(source, cursor, rowContext));
   }
   if (context.narrowedBodyBand === undefined) {
@@ -3407,7 +3417,7 @@ function takeStoryNarrowedPageStartFragment(
 ): TableFragmentResult {
   // Rows the band does not hold are decided by the whole-row rule below,
   // nested tables included: they keep their whole tracks here.
-  const { narrowedBodyBand: pageStart, clipsNestedOverBandTrack: _ordinaryPagesOnly, ...plainContext } = context;
+  const { narrowedBodyBand: pageStart, clipsNestedOverBandTrack: _ordinaryPagesOnly, repeatedHeaderRowAdmission: _ordinaryHeadersOnly, ...plainContext } = context;
   // Without the page-end clip, the trial is read as it is selected: whether
   // the band holds it decides the whole-row answer below
   // (TableFragmentContext.keepsOverBandFragment).
@@ -3723,10 +3733,23 @@ function exactRowSubtreeContext(
 ): TableFragmentContext {
   if (context.overBandExactRow === undefined && context.overBandCellUnit === undefined) return context;
   if (!rowRefersToFootnote(source, row)) return context;
+  // Windows Word #2505: a single over-page line with a reference
+  // below tblHeader follows normal mode-15 unit admission (84 + 110
+  // on 100pt). The body queues its note for the next page.
+  if (context.repeatedHeaderRowAdmission === 'next-unit' && source.input.rows[0]?.repeatedHeader
+    && !row.repeatedHeader && row.heightRule === 'auto' && overPageLine(source, row, context)) return context;
   const { overBandExactRow: _exactRuleOff, overBandCellUnit: _cellUnitRuleOff, ...rest } = context;
   return Object.freeze(rest);
 }
 
+
+function overPageLine(source: RetainedTableAcquisition, row: TableRowLayoutInput, context: TableFragmentContext): boolean {
+  const cell = row.cells[0];
+  const block = cell?.blocks[0]?.layout;
+  return cell !== undefined && row.cells.length === 1 && cell.blocks.length === 1 && block?.kind === 'paragraph'
+    && block.lines.length === 1 && cellOfMeasuredLines(cell)
+    && cellUnitMinimumPt(source, cell) > context.freshPageHeightPt + EPSILON_PT;
+}
 
 function headersCrowdOutSource(result: TableFragmentResult, context: TableFragmentContext): boolean {
   const fragment = result.fragment;
@@ -3969,7 +3992,7 @@ function takeTableFragmentPass(
   // the fresh-band prefix tracks are read: one row per fragment must not cost
   // a walk of a table whose rows are all headers.
   const emptyBand = context.emptyBodyBand === true;
-  const headerCount = emptyBand || context.omitsRepeatedHeaders === true
+  const headerCount = emptyBand || cursor.omitHeaderOnce || context.omitsRepeatedHeaders === true
     ? 0 : leadingHeaderCountOf(source.input);
   const freshHeaderRows = spacedAdmissionTracks ? source.input.rows.slice(0, headerCount) : [];
   const freshSpacedAdmissionTracks = spacedAdmissionTracks && !emptyBand
@@ -4213,6 +4236,29 @@ function takeTableFragmentPass(
           : null;
         break;
       }
+    }
+
+    // Windows Word #2505, no compatibilityMode: a band-filling
+    // header repeats with one whole row below it (2, 4, 1 lines).
+    // The 84pt header likewise stays above a footnoted 110pt line.
+    // Keep the earlier omission when the row starts off the page.
+    const belowHeader = context.repeatedHeaderRowAdmission === 'whole-row' && canTakeWhole
+      && row.heightRule === 'auto' && !row.cantSplit && repeatedHeaderHeightPt > 0
+      && rowIndex === cursor.rowIndex && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
+      && context.pagePlacement && context.pagePlacement.translationPt.yPt + repeatedHeaderHeightPt
+        < context.pagePlacement.frames.page.heightPt - EPSILON_PT
+      && row.cells.length === 1 && cellOfMeasuredLines(row.cells[0]!)
+      && cellUnitRowEligible(source, row, context.freshPageHeightPt, true);
+    const footnoted = belowHeader && rowRefersToFootnote(source, row);
+    if (belowHeader && (footnoted ? overPageLine(source, row, context) : availablePt <= EPSILON_PT)) {
+      selected.push({ ...selectedWholeRow(row, 'source', 0, false, preparedRow.resolved),
+        wholeSource: false, wholePastBand: true });
+      floatRegistry = preparedRow.registry;
+      floatParagraphId = preparedRow.nextParagraphId;
+      nextCursor = rowIndex + 1 < source.input.rows.length
+        ? Object.freeze({ rowIndex: rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]),
+            ...(footnoted ? { omitHeaderOnce: true as const } : {}) }) : null;
+      break;
     }
 
     // A cantSplit row that already continues from an earlier page (it

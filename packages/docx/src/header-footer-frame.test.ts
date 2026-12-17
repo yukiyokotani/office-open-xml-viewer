@@ -590,11 +590,9 @@ describe('body tables under headers and footers taller than the body area', () =
       fontFamilyClasses: {},
     };
     const pages = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages;
-    // The later body bands have no height: the cantSplit row keeps the
-    // band-end clip in mode 15 too (word-over-page-cant-split-clip fragments
-    // a row only where a later band has room; unmeasured here).
+    // Windows Word #2505: one continuation line below each covering header.
     expect(pages.map((page) => page.layers.body.map((node) => [node.kind, node.flowBounds.yPt, node.flowBounds.heightPt])))
-      .toEqual([[['table', 20, 100]], [['paragraph', 140, 0]]]);
+      .toEqual([[['table', 20, 100]], ...Array(cantSplit ? 5 : 0).fill([['table', 140, 0]]), [['paragraph', 140, 0]]]);
   });
 });
 
@@ -1241,17 +1239,15 @@ describe('headers and footers taller than the body area before compatibility mod
     }
   });
 
-  // An 84pt exact repeated header row, then a row of one 110pt line with a
-  // footnote reserving 16pt: page 2 repeats the header and paints the first
-  // 16pt of the row below it, with its footnote. A fragment that refers to
-  // footnotes is outside word-repeated-header-row-admission (unmeasured).
-  it('repeats the header above a clipped footnoted row on an ordinary page', () => {
+  it('keeps the footnoted line unclipped and resumes the table after it (#2505)', () => {
     for (const settings of bothModes) {
       const header = { ...row('hd', false, true), rowHeight: 84, rowHeightRule: 'exact' };
       const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], settings);
-      expect(bodyTops(pages)).toEqual([[['hd', 20]], [['hd', 20], ['r1', 104]], [['hd', 20], ['r3', 104]], [['p', 20]]]);
-      expect(bodyTables(pages).flat().map((node) => node.clipBounds?.heightPt)).toEqual([undefined, 100, undefined]);
-      expect(pages.map((page) => page.layers.notes.length)).toEqual([0, 1, 0, 0]);
+      expect(bodyTops(pages)).toEqual(settings
+        ? [[['hd', 20]], [['r1', 20]], [], [['hd', 20], ['r3', 104]], [['p', 20]]]
+        : [[['hd', 20]], [['hd', 20], ['r1', 104]], [['r3', 20], ['p', 30]]]);
+      expect(bodyTables(pages).flat().every(node => !node.clipBounds)).toBe(true);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual(settings ? [0, 0, 1, 0, 0] : [0, 1, 0]);
     }
   });
 
@@ -1460,15 +1456,12 @@ describe('headers and footers taller than the body area before compatibility mod
     expect(pageTexts(narrowPages({ ...noStories, section, body }, settings))).toEqual(expected);
   });
 
-  // A 100pt exact header row fills the 100pt band that every page offers:
-  // repeated, it would leave the source row recovered below it past the
-  // band end, consumed without being painted. It is left out of those
-  // fragments, as at a story-narrowed page start.
-  it('leaves out a repeated header row that fills a band no fresh page enlarges', () => {
+  it('repeats a band-filling header with one row per page only without a mode', () => {
     const header = { ...row('hd', false, true), rowHeight: 100, rowHeightRule: 'exact' };
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [tableOf([header, ...sourceRows(15)]), paragraph('p')] }, settings);
-      expect(pageTexts(pages)).toEqual(['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]);
+      expect(pageTexts(pages)).toEqual(settings ? ['hd', rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]
+        : ['hd', ...Array.from({ length: 15 }, (_, i) => `hd,r${i}`), 'p']);
     }
   });
 

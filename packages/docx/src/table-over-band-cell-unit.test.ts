@@ -186,7 +186,7 @@ describe('mode 15: a unit no band holds is retained alone, unclipped', () => {
 // modelled): every case here keeps the earlier pagination, each unit
 // clipped at the band end and its hidden part counting a page. These guard
 // that output until that rule replaces it.
-describe('before mode 15: the earlier pagination is kept', () => {
+describe('before mode 15: ordinary and band-filling headers', () => {
   it('a one-line row in a 4pt band', () => {
     const pages = layout(`${table(row(para('L01')) + row(para('R2')))}${para('AFTER')}`, { narrow: true });
     expect(textsOf(pages)).toEqual(['L01', '', 'R2', '', 'AFTER']);
@@ -233,12 +233,12 @@ describe('before mode 15: the earlier pagination is kept', () => {
   });
   // A 100pt auto header row above rows of 2, 4 and 1 lines (r3 control 006,
   // where Word repeats the header row with one row whole below it a page):
-  // here the header row is left out after page 1.
+  // also exercised by docx-117.
   it('rows below a header row as tall as the band', () => {
     const body = `${table(row(lines('H', 10), HEADER) + row(lines('A', 2)) + row(lines('B', 4)) + row(para('C')))}${para('AFTER')}`;
     const pages = layout(body);
     const header = lines('H', 10).replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join(',');
-    expect(textsOf(pages)).toEqual([header, 'A01,A02,B01,B02,B03,B04,C,AFTER']);
+    expect(textsOf(pages)).toEqual([header, `${header},A01,A02`, `${header},B01,B02,B03,B04`, `${header},C`, 'AFTER']);
   });
 });
 
@@ -351,12 +351,12 @@ describe('rows of mixed lines below repeated header rows (r6 controls)', () => {
   const mixed = row(sized('A', 10) + sized('B', 150) + sized('C', 10)) + row(para('R2'));
   // Without compatibilityMode (controls 018, 022 and 024: Word places what
   // is left of the row whole below the repeated header row) the earlier
-  // pagination is kept until the follow-up models that placement.
+  // pagination is kept except for the band-filling header (#2505).
   it.each([
     [95, ['H', 'H,A', 'H,B', '', 'H,C', 'H,R2', 'AFTER']],
-    [100, ['H', 'A', 'B', 'C,R2,AFTER']],
+    [100, ['H', 'H,A,B,C', 'H,R2', 'AFTER']],
     [60, ['H,A', 'H,B', '', 'H,C,R2,AFTER']],
-  ] as const)('a %ipt header row, no compatibilityMode: the earlier pagination', (heightPt, expected) => {
+  ] as const)('a %ipt header row, no compatibilityMode: only a band-filling header takes the row whole', (heightPt, expected) => {
     const pages = layout(`${table(header(heightPt) + mixed)}${para('AFTER')}`);
     expect(textsOf(pages)).toEqual(expected);
   });
@@ -425,5 +425,25 @@ describe('authored modes and page breaks', () => {
   ] as const)('a three-line row in a 4pt band, then %s (mode %s): TEXT on page %i', (kind, mode, page) => {
     const pages = layout(`${table(row(lines('U', 3)))}${text(kind)}`, { mode, narrow: true });
     expect(pageOfText(pages)).toBe(page);
+  });
+});
+
+describe('Windows Word round 3 (#2505)', () => {
+  it.each([15 as const, undefined])('places a footnoted over-page line in mode %s', mode => {
+    const header = row(para('H'), HEADER + '<w:trHeight w:val="1680" w:hRule="exact"/>');
+    const line = para('T', true).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>');
+    const pages = layout(table(header + row(line)), { mode, footnote: true });
+    expect(textsOf(pages)).toEqual(['H', mode ? 'T,1' : 'H,T,1', '']);
+    expect(pages.map(page => page.layers.notes.length)).toEqual(mode ? [0, 0, 1] : [0, 1, 0]);
+    expect(extentsOf(pages)[1]).toEqual([100, mode ? 110 : 194, false]);
+  });
+
+  it('continues cantSplit one line per covered page below the header story', () => {
+    const pages = layout(table(row(lines('L', 15), '<w:cantSplit/>')), {
+      mode: 15, headers: { first: para('First'), default: lines('H', 12) },
+    });
+    expect(tablesOf(pages).slice(1).map(t => [t.flowBounds.yPt, t.inkBounds.heightPt, t.clipBounds]))
+      .toEqual(Array(5).fill([120, 10, undefined]));
+    expect(textsOf(pages).slice(1)).toEqual(['L11', 'L12', 'L13', 'L14', 'L15']);
   });
 });
