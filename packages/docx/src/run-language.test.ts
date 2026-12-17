@@ -57,6 +57,9 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
       draws: (list: string, _w: number, _s: string, text: string) => !/[ж〓]/u.test(text)
         && !list.includes('Fallback Face')
         && (!text.includes('\u0640') || list.includes('Kashida Face')),
+      drawsCluster: (list: string, _w: number, _s: string, text: string) => !/[ж〓]/u.test(text)
+        && !list.includes('Fallback Face')
+        && (!text.includes('\u0640') || list.includes('Kashida Face')),
     }),
   };
 });

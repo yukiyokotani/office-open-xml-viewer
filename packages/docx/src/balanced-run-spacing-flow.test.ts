@@ -12,6 +12,16 @@ import { segmentLanguageParts } from './line-breaker/language-parts.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import type { DocRun, DocxDocumentModel } from './types.js';
+import type { NamedFamilyOracle } from '@silurus/ooxml-core';
+
+// Host font coverage (core NamedFamilyOracle.drawsCluster): every Noto face
+// draws every cluster; no other family of these routes is installed.
+const notoDrawsAll: NamedFamilyOracle = {
+  sentinelsApply: true,
+  available: false,
+  draws: () => false,
+  drawsCluster: (familyList) => familyList.includes('Noto Sans'),
+};
 
 // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to horizontal lines only:
 // a table cell whose text is turned keeps single spacing, in the intrinsic
@@ -111,7 +121,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH and the face that draws a part'
    * language of the cluster's stretch, as paint draws it). */
   const drawnParts = (body: string, context: CanvasRenderingContext2D) => {
     const doc = parsed(body, true);
-    const services = createLayoutServices(doc, { measureContext: context });
+    const services = createLayoutServices(doc, { measureContext: context, namedFamilyOracle: notoDrawsAll });
     const runs = (doc.body[0] as unknown as { runs: DocRun[] }).runs;
     return buildSegments(runs, {
       pageIndex: 0,
@@ -181,6 +191,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH and the Canvas language of each
     measurer: {
       fingerprint: 'balanced-run-spacing-language',
       namedFamiliesDraw: () => true,
+      namedFamilyDrawsCluster: () => true,
       measure: ({ text, fontRoute, fontSizePt }) => {
         const em = ems[fontRoute.lang ?? ''] ?? { kana: 0.5, omega: 0.5, alpha: 0.5 };
         return {

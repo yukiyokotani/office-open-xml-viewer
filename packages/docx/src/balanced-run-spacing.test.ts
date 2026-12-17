@@ -10,6 +10,7 @@ import {
   type LineLayoutEnvironment,
 } from './line-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
+import type { LayoutServices } from './layout/types.js';
 import { mergeCompatibleTextSegments } from './layout/intrinsic-width.js';
 import {
   WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH,
@@ -54,6 +55,28 @@ function measureContext(): CanvasRenderingContext2D {
   return context as unknown as CanvasRenderingContext2D;
 }
 
+// Host font coverage (TextLayoutService.namedFamilyDrawsCluster, core
+// NamedFamilyOracle.drawsCluster): the two East Asian faces draw every
+// cluster; "Test Latin" draws no kana or other East Asian character (code
+// points from U+3000), which then fall back to a face outside the route.
+const covers = (familyList: string, cluster: string) => /Em Face|Proportional Face/u.test(familyList)
+  || (familyList.includes('Test Latin') && cluster.codePointAt(0)! < 0x3000);
+
+/** Layout services whose text service judges coverage with `draws`. */
+function coveredServices(
+  context: CanvasRenderingContext2D = measureContext(),
+  draws: (familyList: string, cluster: string) => boolean = covers,
+): LayoutServices {
+  const base = createLayoutServices(model(), { measureContext: context });
+  return {
+    ...base,
+    text: {
+      ...base.text,
+      namedFamilyDrawsCluster: (request) => draws(request.fontRoute.familyList, request.text),
+    },
+  };
+}
+
 function model(): DocxDocumentModel {
   return {
     section: {},
@@ -89,7 +112,7 @@ function environment(enabled: boolean, extra: Partial<LineLayoutEnvironment> = {
     pageIndex: 0,
     totalPages: 1,
     compat: compatProfile({ balanceSingleByteDoubleByteWidth: enabled }),
-    layoutServices: createLayoutServices(model(), { measureContext: measureContext() }),
+    layoutServices: coveredServices(),
     autoSpaceDE: false,
     autoSpaceDN: false,
     horizontalLineFlow: true,
@@ -181,6 +204,21 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     ]);
   });
 
+  it('judges a glyph by its own face, not by kana another face draws', () => {
+    // "Test Latin" draws the em dash one em wide and no kana: the kana that
+    // the route measures one em wide are drawn by a fallback face, so the em
+    // dash's face has no em-wide kana and keeps one spacing.
+    const latin = (text: string) => textRun(text, 1, 'Test Latin', { fontHint: undefined });
+    expect(spacing([latin('Text\u2014text')])).toEqual([['Text', 1], ['\u2014', 1], ['text', 1]]);
+    expect(spacing([textRun('\u3042', 1, 'Test Latin')])).toEqual([['\u3042', 1]]);
+    // Drawn by an East Asian face whose kana are one em wide, it doubles.
+    expect(spacing([textRun('\u2014', 1)])).toEqual([['\u2014', 2]]);
+    // Without host coverage no face is established: single spacing.
+    expect(spacing([textRun('\u3042\u2014', 1)], true, {
+      layoutServices: coveredServices(measureContext(), () => false),
+    })).toEqual([['\u3042\u2014', 1]]);
+  });
+
   it('keeps U+2010, U+2020 and U+2021 at single spacing (issue #2621)', () => {
     expect(spacing([textRun('永‐†‡永', 1)])).toEqual([
       ['永', 2],
@@ -198,7 +236,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
   it('judges a symbol by the face that draws it, whatever was judged before', () => {
     // Ω takes the hAnsi face here (no eastAsia hint); the East Asian face
     // the run also names never draws it. One shared service sees both runs.
-    const services = createLayoutServices(model(), { measureContext: measureContext() });
+    const services = coveredServices();
     const shared = (eastAsia: string) => spacing(
       [textRun('Ω', 1, eastAsia, { fontFamily: 'Em Face', fontHint: undefined })],
       true, { layoutServices: services },
@@ -227,7 +265,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     } as unknown as CanvasRenderingContext2D;
     const units = (length: number) => {
       measured.length = 0;
-      const services = createLayoutServices(model(), { measureContext: counting });
+      const services = coveredServices(counting);
       expect(spacing([textRun('あい'.repeat(length / 2), 1)], true, { layoutServices: services }))
         .toEqual([['あい'.repeat(length / 2), 2]]);
       return measured.reduce((sum, count) => sum + count, 0);
@@ -332,7 +370,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     } as unknown as CanvasRenderingContext2D;
     const segments = buildSegments(
       [textRun('あ', 0), textRun('A', 0, 'Em Face', { fontHint: undefined })],
-      environment(true, { autoSpaceDE: true, layoutServices: createLayoutServices(model(), { measureContext: counting }) }),
+      environment(true, { autoSpaceDE: true, layoutServices: coveredServices(counting) }),
     ).filter((segment): segment is LayoutTextSeg => 'text' in segment);
     expect(segments.map((segment) => segment.autoSpaceBeforePt)).toEqual([undefined, 2.5]);
     expect(measured.filter((text) => text.length > 20)).toEqual([]);

@@ -1,9 +1,11 @@
 import {
   canvasFontRouteFaces,
   canvasFontRouteWithLanguage,
+  createCanvasFontRoute,
   graphemeClusterOffsets,
   type CanvasFontRoute,
 } from '@silurus/ooxml-core';
+import { parseFamilyList } from '@silurus/ooxml-core/internal/css-font-family';
 import {
   WORD_BALANCED_RUN_SPACING_KANA_PROBE,
   wordBalancedRunSpacingClass,
@@ -30,30 +32,56 @@ export function balancedRunSpacingFlows(
 
 type EmGlyphJudge = (fontRoute: CanvasFontRoute, weight: number, style: FontStyle, grapheme: string) => boolean;
 
-/** Judges em-glyph characters by the face that draws them. Every advance is
- * measured through that face's own route, as glyph advances without spacing
- * or kerning; the service keeps them in its bounded measurement cache, and
- * the judge remembers each face and grapheme, so a paragraph costs one
- * judgement per distinct grapheme and face. Every kana of the face must be
- * one em wide. */
+/** The named families of a route, before its first generic, each as a route
+ * of its own: the faces a cluster may be drawn by in list order (CSS Fonts 4
+ * §5). Null for an unparsable list. */
+function namedFamilyRoutes(route: CanvasFontRoute): readonly CanvasFontRoute[] | null {
+  const entries = parseFamilyList(route.familyList);
+  if (!entries) return null;
+  const firstGeneric = entries.findIndex((entry) => entry.generic);
+  return (firstGeneric < 0 ? entries : entries.slice(0, firstGeneric))
+    .map((entry) => createCanvasFontRoute(entry.text, route.scope));
+}
+
+/** Judges em-glyph characters by the face that draws them. The rule's
+ * criterion is one face: its kana and the judged glyph. That face is
+ * identified from the host's font coverage (the service's
+ * namedFamilyDrawsCluster, the route sentinels), for every font alike: the
+ * glyph's face is the first named family of the route that draws it, and
+ * that face must draw every kana while no family before it draws any, so the
+ * route draws every kana from it as well. Where coverage cannot be judged,
+ * or a kana or the glyph falls to a generic or fallback face, no face is
+ * established and the glyph keeps single spacing.
+ *
+ * Advances are then measured through the route (the face it draws them
+ * with), as glyph advances without spacing or kerning; the service keeps
+ * them in its bounded measurement cache, and the judge remembers each face
+ * and grapheme, so a paragraph costs one judgement per distinct grapheme and
+ * face. Every kana of the face must be one em wide. */
 function emGlyphJudge(
-  service: Pick<TextLayoutService, 'routeAdvancePt'>,
+  service: Pick<TextLayoutService, 'routeAdvancePt' | 'namedFamilyDrawsCluster'>,
   fontSizePt: number,
 ): EmGlyphJudge {
   const routeAdvancePt = service.routeAdvancePt?.bind(service);
-  if (!routeAdvancePt) return () => false;
+  const drawsCluster = service.namedFamilyDrawsCluster?.bind(service);
+  if (!routeAdvancePt || !drawsCluster) return () => false;
   const faces = new Map<string, boolean>();
   const glyphs = new Map<string, boolean>();
+  /** Per family list and tuple: its named families, and per family index
+   * whether that family alone draws every kana of the probe. */
+  const families = new Map<string, { routes: readonly CanvasFontRoute[] | null; kanaFace: Map<number, boolean> }>();
   let lastRoute: CanvasFontRoute | undefined;
   let lastWeight = 0;
   let lastStyle: FontStyle | undefined;
   let face = '';
+  let familyKey = '';
   return (fontRoute, weight, style, grapheme) => {
     if (fontRoute !== lastRoute || weight !== lastWeight || style !== lastStyle) {
       lastRoute = fontRoute;
       lastWeight = weight;
       lastStyle = style;
       face = JSON.stringify([fontRoute.fingerprint, fontRoute.lang ?? null, weight, style]);
+      familyKey = JSON.stringify([fontRoute.familyList, weight, style]);
     }
     const key = `${face}${grapheme}`;
     const known = glyphs.get(key);
@@ -69,7 +97,26 @@ function emGlyphJudge(
         && [...WORD_BALANCED_RUN_SPACING_KANA_PROBE].every((kana) => wordBalancedRunSpacingEmWide(advancePt(kana), fontSizePt));
       faces.set(face, kanaEmWide);
     }
-    const double = kanaEmWide && wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt);
+    let double = kanaEmWide && wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt);
+    if (double) {
+      let named = families.get(familyKey);
+      if (!named) families.set(familyKey, named = { routes: namedFamilyRoutes(fontRoute), kanaFace: new Map() });
+      const draws = (route: CanvasFontRoute, cluster: string) =>
+        drawsCluster({ text: cluster, fontRoute: route, weight, style });
+      const routes = named.routes ?? [];
+      const index = routes.findIndex((route) => draws(route, grapheme));
+      let kanaFace = index < 0 ? false : named.kanaFace.get(index);
+      if (kanaFace === undefined) {
+        const own = routes[index]!;
+        // The families before it, as one list: none may draw a kana.
+        const before = index === 0 ? undefined
+          : createCanvasFontRoute(routes.slice(0, index).map((route) => route.familyList).join(', '), own.scope);
+        kanaFace = [...WORD_BALANCED_RUN_SPACING_KANA_PROBE]
+          .every((kana) => draws(own, kana) && (before === undefined || !draws(before, kana)));
+        named.kanaFace.set(index, kanaFace);
+      }
+      double = kanaFace;
+    }
     glyphs.set(key, double);
     return double;
   };

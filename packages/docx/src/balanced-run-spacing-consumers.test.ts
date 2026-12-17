@@ -118,4 +118,19 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
     const ops = placements(doc, context).flatMap((placement) => placement.paintOps.map((op) => op.text));
     expect(ops.some((text) => text.startsWith('｠') && text.length > 1)).toBe(false);
   });
+
+  it('places the split operations of right-to-left resolved text in visual order', () => {
+    // （±） between two right-to-left runs resolves right-to-left. Its
+    // brackets take a second spacing and ± does not, so it paints as three
+    // operations; one fillText would have ordered them right to left.
+    const hebrew = (text: string) => `<w:r><w:rPr><w:rtl/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
+    const doc = parsed(`<w:p>${hebrew('אברהם')}${run('（±）', '<w:spacing w:val="20"/><w:sz w:val="20"/>')}${hebrew('שלום')}</w:p>`);
+    const middle = placements(doc, recording()).find((placement) => placement.text === '（±）');
+    if (!middle) throw new Error('Expected the bracketed placement');
+    const at = (text: string) => middle.paintOps.find((op) => op.text === text)!;
+    expect(middle.paintOps.map((op) => op.text)).toEqual(['（', '±', '）']);
+    expect(middle.paintOps.every((op) => op.direction === 'rtl')).toBe(true);
+    expect(at('（').offset.xPt).toBeGreaterThan(at('±').offset.xPt);
+    expect(at('±').offset.xPt).toBeGreaterThan(at('）').offset.xPt);
+  });
 });

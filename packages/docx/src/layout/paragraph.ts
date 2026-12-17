@@ -301,6 +301,10 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WORD_KERNED_SPACE_PAIRS pair with the preceding piece, already in
      * `measuredWidthPt` and in the cluster offsets. */
     leadingSeamPairPt?: number;
+    /** Its cluster-origin operations are split at bidi level changes
+     * (balancedRunSplitPaintIsLevelUniform), so paint places them in bidi
+     * order. Private to the plan. */
+    levelUniformSplitPaint?: true;
   }
 >;
 
@@ -1213,6 +1217,16 @@ function operationVisibleAdvancesPt(
   });
 }
 
+/** Whether a segment's cluster-origin paint operations are split at bidi
+ * level changes. A WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH segment's per-cluster
+ * adjustments split its paint wherever they differ, so its operations are
+ * split at level changes too and placed in bidi order like floored ones
+ * (flooredVisualPaintOperations): Canvas resolves bidirectional order only
+ * inside one `fillText`. */
+function balancedRunSplitPaintIsLevelUniform(segment: Readonly<{ balancedRunSpacingPt?: number }>): boolean {
+  return segment.balancedRunSpacingPt !== undefined;
+}
+
 /** Whether placing split operations in `direction` can differ from logical
  * order: right-to-left paint, or right-to-left text inside left-to-right. */
 function splitPaintNeedsBidi(text: string, direction: 'ltr' | 'rtl'): boolean {
@@ -1231,11 +1245,22 @@ function flooredVisualPaintOperations(
   textStart: number,
   direction: 'ltr' | 'rtl',
   visibleEnd: number,
+  levelUniformSplit = false,
 ): readonly TextPaintOp[] {
-  if (!operations.some((operation) => operation.naturalAdvancePt !== undefined)) return operations;
+  if (!operations.some((operation) => operation.naturalAdvancePt !== undefined)
+    && !(levelUniformSplit && operations.length > 1)) return operations;
   const visibleText = text.slice(0, visibleEnd - textStart);
   if (!splitPaintNeedsBidi(visibleText, direction)) return operations;
   const levels = resolvedBidiLevels(visibleText, direction);
+  // Placement needs level-uniform operations. Floored and balanced
+  // cluster-origin operations are split at level changes; any other split
+  // (justification cuts of one unsplit operation) keeps its logical order.
+  if (operations.some((operation) => {
+    const from = operation.range.start - textStart;
+    const to = Math.min(operation.range.end, visibleEnd) - textStart;
+    for (let index = from + 1; index < to; index += 1) if (levels[index] !== levels[from]) return true;
+    return false;
+  })) return operations;
   const advances = operationVisibleAdvancesPt(operations, clusters, visibleEnd);
   const visible = operations.flatMap((operation, index) => operation.range.start < visibleEnd ? [index] : []);
   const placed = bidiPlacedOffsets(visible.map((index) => {
@@ -2164,6 +2189,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         leadingSeamPairPt: _leadingSeamPairPt,
         selectedFaceFontBox,
         retainedGeometry,
+        levelUniformSplitPaint,
         direction: _direction,
         nativeBaseDirection: _nativeBaseDirection,
         nativeVisiblePrefix: _nativeVisiblePrefix,
@@ -2191,6 +2217,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         segment.range.start,
         direction,
         segment.range.start + trailingWhitespaceStart,
+        levelUniformSplitPaint === true,
       );
       const paintOps = direction === 'rtl'
         ? retainedRtlPaintOperations(placedPaintOps, textGeometry.clusters)
@@ -4056,8 +4083,11 @@ function textPlanSegment(
         ? (() => {
             const template = paintOps[0]!;
             // Split operations are placed in bidi order at paint, so each
-            // stays level-uniform whichever direction the line resolves.
-            const levelChanges = hasFlooredClusters ? bidiLevelChanges(segment.text) : undefined;
+            // stays level-uniform whichever direction the line resolves:
+            // floored ones, and a balanced-spacing segment's adjusted ones
+            // (balancedRunSplitPaintIsLevelUniform).
+            const levelChanges = hasFlooredClusters || balancedRunSplitPaintIsLevelUniform(segment)
+              ? bidiLevelChanges(segment.text) : undefined;
             const groups: Array<{
               start: number;
               end: number;
@@ -4264,6 +4294,7 @@ function textPlanSegment(
     ...(hasNativeUnitReceipt(segment) ? { nativeBaseDirection: segment.nativeLevelUnit!.baseDirection } : {}),
     ...(ownsNativePrefix ? { nativeVisiblePrefix: segment.nativeVisiblePrefix } : {}),
     ...(segment.leadingWordBoundaryPx ? { leadingSeamPairPt: segment.leadingWordBoundaryPx } : {}),
+    ...(clusterOriginPaintOps && balancedRunSplitPaintIsLevelUniform(segment) ? { levelUniformSplitPaint: true as const } : {}),
     characterGridDeltaPt: gridPt,
     ...(segment.latinSpaceCompressionPx ? {
       trailingSpaceCompressionPt: segment.latinSpaceCompressionPx,
