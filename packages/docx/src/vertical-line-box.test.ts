@@ -146,7 +146,7 @@ function layoutBody(
     createLayoutServices(document, {
       measureContext: makeCtx(),
       // With Canvas `lang`, every named family draws the stub's text.
-      ...(canvasLang ? { namedFamilyOracle: { sentinelsApply: true, available: true, draws: () => true } } : {}),
+      ...(canvasLang ? { namedFamilyOracle: { sentinelsApply: true, available: true, draws: () => true, drawsCluster: () => true } } : {}),
     }),
     { currentDateMs: 0 },
   ).pages[0]!;

@@ -52,6 +52,11 @@ import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayou
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
 import {
+  balancedRunSpacingDoubles,
+  balancedRunSpacingFlows,
+  retainBalancedRunSpacing,
+} from './balanced-run-spacing.js';
+import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
   nearbyFontSizeLookup,
@@ -391,6 +396,13 @@ export function appendTextPiece(
     && effectiveCharacterSpacing === undefined && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines
+  // outside fitText (a field result's too, which has no region index); a
+  // complex-script or mapped-symbol piece declines at emission.
+  const balancedRunSpacingPt = compatOf(environment).balanceSingleByteDoubleByteWidth
+    && balancedRunSpacingFlows(environment)
+    && fitTextRegionIndex === undefined && r.fitTextVal === undefined
+    && acquiredTypography?.fitText === undefined ? effectiveCharacterSpacing ?? 0 : undefined;
 
   // IX1 — resolve the run's hyperlink target ONCE (§17.16.22 external URL /
   // §17.16.23 internal anchor). An external URL (`r.hyperlink`) wins over the
@@ -474,6 +486,7 @@ export function appendTextPiece(
     rtl,
     overflowPunctuationEastAsianRun,
     topLinePunctRun,
+    balancedRunSpacingPt,
     reduced: false,
     firstSeg: true,
     gluePending: false,
@@ -1343,7 +1356,13 @@ export function buildSegments(
   appendRunsToSegments(runs, environment, segs, segmentBuildContext, selectedMetric);
 
   finalizeBuiltSegments(runs, environment, segs);
-  assignEastAsianAutoSpace(segs, environment);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
+  // finalizeBuiltSegments (deferPunctuationCompressions last): the automatic
+  // gap reads the same per-cluster judgement.
+  const balancedDoubles = compatOf(environment).balanceSingleByteDoubleByteWidth
+    && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
+  if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
+  assignEastAsianAutoSpace(segs, environment, balancedDoubles);
   withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
@@ -1467,6 +1486,9 @@ interface SegmentEmissionState {
   readonly overflowPunctuationEastAsianRun: true | undefined;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION may apply to the run's marks. */
   readonly topLinePunctRun: true | undefined;
+  /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to the run's pieces
+   * (LayoutTextSeg.balancedRunSpacingPt). */
+  readonly balancedRunSpacingPt: number | undefined;
   reduced: boolean;
   firstSeg: boolean;
   gluePending: boolean;
@@ -2068,6 +2090,7 @@ function emitResolvedTextSegment(
     rtl,
     overflowPunctuationEastAsianRun,
     topLinePunctRun,
+    balancedRunSpacingPt,
     joinPreviousRun,
   } = emissionState;
   const {
@@ -2430,6 +2453,7 @@ function emitResolvedTextSegment(
     eastAsiaLanguage: r.langEastAsia,
     // WORD_TOP_LINE_PUNCTUATION_COMPRESSION (topLinePunctRun above).
     ...(topLinePunctRun ? { topLinePunct: true as const } : {}),
+    ...(balancedRunSpacingPt !== undefined && !cs && !mappedSymbolUnicode ? { balancedRunSpacingPt } : {}),
     overflowPunctuationEastAsianRun,
     overflowPunctuationBidiLanguage: r.langBidi,
     charScale: effectiveCharacterScale,

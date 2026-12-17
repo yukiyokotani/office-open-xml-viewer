@@ -490,6 +490,12 @@ export interface NamedFamilyOracle {
   /** Whether a named family of `familyList` draws every grapheme cluster of
    * `text`; false when this font set cannot judge. */
   draws(familyList: string, weight: number, style: 'normal' | 'italic', text: string): boolean;
+  /** Whether a named family of `familyList` draws the one grapheme cluster
+   * `cluster`, judged as {@link draws} judges each cluster but needing only
+   * {@link sentinelsApply}: no run language is admitted, so neither Canvas
+   * `lang` nor a segmenter takes part. False when this font set cannot
+   * judge. */
+  drawsCluster(familyList: string, weight: number, style: 'normal' | 'italic', cluster: string): boolean;
 }
 
 /**
@@ -585,26 +591,52 @@ export function createNamedFamilyOracle(
     }
     return { fonts, listId };
   };
+  const preparedRoute = (familyList: string, weight: number, style: 'normal' | 'italic') => {
+    const preparedKey = `${style}\u0000${weight}\u0000${familyList}`;
+    let route = prepared.get(preparedKey);
+    if (route === undefined) {
+      route = prepare(familyList, weight, style);
+      if (preparedKey.length <= NAMED_FAMILY_LIST_UNITS) {
+        if (prepared.size >= NAMED_FAMILY_RESULT_LIMIT || preparedUnits + preparedKey.length > NAMED_FAMILY_LIST_UNITS) {
+          prepared.clear();
+          preparedUnits = 0;
+        }
+        prepared.set(preparedKey, route);
+        preparedUnits += preparedKey.length;
+      }
+    }
+    return route;
+  };
+  const clusterOwned = (
+    route: Readonly<{ fonts: readonly [string, string]; listId: number | undefined }>, cluster: string,
+  ): boolean | undefined => {
+    const key = route.listId !== undefined && cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS
+      ? `${route.listId}\u0000${cluster}` : undefined;
+    if (LANGUAGE_PROOF_EXCLUDED.test(cluster)) return false;
+    let owned = key !== undefined ? results.get(key) : undefined;
+    if (owned === undefined) {
+      const judged = languageClusterOwned(route.fonts, cluster, probe);
+      if (judged === undefined) return undefined;
+      owned = judged;
+      if (key !== undefined) {
+        if (results.size >= NAMED_FAMILY_RESULT_LIMIT) results.delete(results.keys().next().value!);
+        results.set(key, owned);
+      }
+    }
+    return owned;
+  };
   return {
     get sentinelsApply() { return sentinelsApply(); },
     get available() { return available(); },
+    drawsCluster(familyList, weight, style, cluster) {
+      if (cluster.length === 0 || !sentinelsApply()) return false;
+      const route = preparedRoute(familyList, weight, style);
+      return route !== null && clusterOwned(route, cluster) === true;
+    },
     draws(familyList, weight, style, text) {
       if (text.length === 0 || !available()) return false;
-      const preparedKey = `${style}\u0000${weight}\u0000${familyList}`;
-      let route = prepared.get(preparedKey);
-      if (route === undefined) {
-        route = prepare(familyList, weight, style);
-        if (preparedKey.length <= NAMED_FAMILY_LIST_UNITS) {
-          if (prepared.size >= NAMED_FAMILY_RESULT_LIMIT || preparedUnits + preparedKey.length > NAMED_FAMILY_LIST_UNITS) {
-            prepared.clear();
-            preparedUnits = 0;
-          }
-          prepared.set(preparedKey, route);
-          preparedUnits += preparedKey.length;
-        }
-      }
+      const route = preparedRoute(familyList, weight, style);
       if (!route) return false;
-      const { fonts, listId } = route;
       // CSS Fonts 4 §5.4 matches a face per grapheme cluster; scalar probes
       // cannot certify a cluster, so without a segmenter nothing is admitted.
       const segmenter = getGraphemeSegmenter();
@@ -614,20 +646,7 @@ export function createNamedFamilyOracle(
       const clusters: Iterable<string> = PRINTABLE_ASCII.test(text)
         ? text : (function* () { for (const part of segmenter.segment(text)) yield part.segment; })();
       for (const cluster of clusters) {
-        const key = listId !== undefined && cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS
-          ? `${listId}\u0000${cluster}` : undefined;
-        if (LANGUAGE_PROOF_EXCLUDED.test(cluster)) return false;
-        let owned = key !== undefined ? results.get(key) : undefined;
-        if (owned === undefined) {
-          const judged = languageClusterOwned(fonts, cluster, probe);
-          if (judged === undefined) return false;
-          owned = judged;
-          if (key !== undefined) {
-            if (results.size >= NAMED_FAMILY_RESULT_LIMIT) results.delete(results.keys().next().value!);
-            results.set(key, owned);
-          }
-        }
-        if (!owned) return false;
+        if (clusterOwned(route, cluster) !== true) return false;
       }
       return true;
     },

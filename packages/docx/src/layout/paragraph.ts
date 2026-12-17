@@ -301,6 +301,10 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WORD_KERNED_SPACE_PAIRS pair with the preceding piece, already in
      * `measuredWidthPt` and in the cluster offsets. */
     leadingSeamPairPt?: number;
+    /** Its cluster-origin operations are split at bidi level changes
+     * (balancedPaintSpacing, a varying segment on a line that may reorder),
+     * so paint places them in bidi order. Private to the plan. */
+    levelUniformSplitPaint?: true;
   }
 >;
 
@@ -1213,6 +1217,73 @@ function operationVisibleAdvancesPt(
   });
 }
 
+/** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint of a segment the rule
+ * adjusted (LayoutTextSeg.balancedRunSpacingAdjusted). Canvas gives one
+ * `fillText` one letterSpacing. Where every cluster's effective spacing is
+ * the same (every adjustment, the final one included, is `uniformPt`), the
+ * segment paints exactly as a uniformly spaced one does on main: its
+ * contextual operation, at that spacing. Otherwise its spacing varies and it
+ * paints in groups of equal spacing ({@link textPlanSegment}). */
+function balancedPaintSpacing(
+  segment: Readonly<Pick<LayoutTextSeg, 'punctuationCompressions'>>,
+  clusterEnds: readonly number[],
+): Readonly<{ uniformPt: number }> | 'varying' {
+  const entries = segment.punctuationCompressions ?? [];
+  let at = 0;
+  let uniformPt: number | undefined;
+  for (const end of clusterEnds) {
+    // An entry that is no cluster's end cannot be painted by one spacing.
+    if (at < entries.length && entries[at]!.end < end) return 'varying';
+    const adjustmentPt = entries[at]?.end === end ? entries[at++]!.adjustmentPt : 0;
+    if (uniformPt === undefined) uniformPt = adjustmentPt;
+    else if (adjustmentPt !== uniformPt) return 'varying';
+  }
+  return at === entries.length ? { uniformPt: uniformPt ?? 0 } : 'varying';
+}
+
+/** Splits each operation where the resolved level of a cluster's first
+ * code unit differs from the previous cluster's. A part starts at its
+ * cluster's pen: the operation's origin plus the advances before it. */
+function splitAtLevelChanges(
+  operations: readonly TextPaintOp[],
+  clusters: readonly TextClusterLayout[],
+  levels: Uint8Array,
+  textStart: number,
+  visibleEnd: number,
+): readonly TextPaintOp[] {
+  const result: TextPaintOp[] = [];
+  let cursor = 0;
+  for (const operation of operations) {
+    while (cursor < clusters.length && clusters[cursor]!.range.start < operation.range.start) cursor += 1;
+    let start = operation.range.start;
+    let xPt = operation.offset.xPt;
+    let penPt = xPt;
+    for (; cursor < clusters.length && clusters[cursor]!.range.start < operation.range.end; cursor += 1) {
+      const cluster = clusters[cursor]!;
+      if (operation.naturalAdvancePt === undefined && cluster.range.start > start
+        && cluster.range.start < visibleEnd
+        && levels[cluster.range.start - textStart] !== levels[start - textStart]) {
+        result.push({
+          ...operation,
+          text: operation.text.slice(start - operation.range.start, cluster.range.start - operation.range.start),
+          range: { start, end: cluster.range.start },
+          offset: { ...operation.offset, xPt },
+        });
+        start = cluster.range.start;
+        xPt = penPt;
+      }
+      penPt += cluster.advancePt;
+    }
+    result.push(start === operation.range.start ? operation : {
+      ...operation,
+      text: operation.text.slice(start - operation.range.start),
+      range: { start, end: operation.range.end },
+      offset: { ...operation.offset, xPt },
+    });
+  }
+  return result;
+}
+
 /** Whether placing split operations in `direction` can differ from logical
  * order: right-to-left paint, or right-to-left text inside left-to-right. */
 function splitPaintNeedsBidi(text: string, direction: 'ltr' | 'rtl'): boolean {
@@ -1231,11 +1302,27 @@ function flooredVisualPaintOperations(
   textStart: number,
   direction: 'ltr' | 'rtl',
   visibleEnd: number,
+  levelUniformSplit = false,
 ): readonly TextPaintOp[] {
-  if (!operations.some((operation) => operation.naturalAdvancePt !== undefined)) return operations;
+  if (!levelUniformSplit
+    && !operations.some((operation) => operation.naturalAdvancePt !== undefined)) return operations;
   const visibleText = text.slice(0, visibleEnd - textStart);
   if (!splitPaintNeedsBidi(visibleText, direction)) return operations;
   const levels = resolvedBidiLevels(visibleText, direction);
+  // A balanced segment's operations are split further only where the
+  // segment's own levels change in the direction it paints, then placed
+  // in bidi order. Canvas shapes each level run apart anyway, so the
+  // split loses no context; elsewhere an operation keeps its context.
+  if (levelUniformSplit) operations = splitAtLevelChanges(operations, clusters, levels, textStart, visibleEnd);
+  if (levelUniformSplit && operations.length < 2) return operations;
+  // Placement needs level-uniform operations; any other split (inside a
+  // cluster) keeps its logical order.
+  if (levelUniformSplit && operations.some((operation) => {
+    const from = operation.range.start - textStart;
+    const to = Math.min(operation.range.end, visibleEnd) - textStart;
+    for (let index = from + 1; index < to; index += 1) if (levels[index] !== levels[from]) return true;
+    return false;
+  })) return operations;
   const advances = operationVisibleAdvancesPt(operations, clusters, visibleEnd);
   const visible = operations.flatMap((operation, index) => operation.range.start < visibleEnd ? [index] : []);
   const placed = bidiPlacedOffsets(visible.map((index) => {
@@ -2164,6 +2251,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         leadingSeamPairPt: _leadingSeamPairPt,
         selectedFaceFontBox,
         retainedGeometry,
+        levelUniformSplitPaint,
         direction: _direction,
         nativeBaseDirection: _nativeBaseDirection,
         nativeVisiblePrefix: _nativeVisiblePrefix,
@@ -2191,6 +2279,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         segment.range.start,
         direction,
         segment.range.start + trailingWhitespaceStart,
+        levelUniformSplitPaint === true,
       );
       const paintOps = direction === 'rtl'
         ? retainedRtlPaintOperations(placedPaintOps, textGeometry.clusters)
@@ -3559,6 +3648,10 @@ function textPlanSegment(
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
   sourceRuns?: TextPlacement['sourceRuns'],
   rubyPieces?: readonly LayoutTextSeg[],
+  /** The line may be painted in bidi order (a right-to-left base or
+   * right-to-left text on it, segmentsHaveRtl). Read only for a balanced
+   * segment whose spacing varies. */
+  lineMayReorder = false,
 ): MeasuredTextPlanSegment | MeasuredAnchorHostPlanSegment {
   if (segment.metricOnly) {
     const sourceMetrics = selectedFaceSourceMetrics(segment);
@@ -3609,6 +3702,14 @@ function textPlanSegment(
   }
   let precedingScalars = 0;
   let precedingPitchBearing = 0;
+  // The compressions (ascending by end) are read with a running cursor over
+  // the clusters (ascending, contiguous), not filtered per cluster: every
+  // cluster of a run may carry one (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH).
+  // The sums add the same entries in the same order as a filtered reduce.
+  const compressions = segment.punctuationCompressions;
+  let compressionCursor = 0;
+  let compressionBeforePt = 0;
+  let lastClusterStart = -1;
   let clusters: TextClusterLayout[] = (shapedClusters ?? []).map((cluster, index): TextClusterLayout => {
     const prefix = segment.text.slice(0, cluster.range.start);
     const text = segment.text.slice(cluster.range.start, cluster.range.end);
@@ -3622,18 +3723,25 @@ function textPlanSegment(
     const trailingFitPad = index === (shapedClusters?.length ?? 0) - 1
       ? segment.fitTextTrailingPadPx ?? 0
       : 0;
-    const precedingPunctuationCompression =
-      segment.punctuationCompressions
-        ?.filter((compression) => compression.end <= cluster.range.start)
-        .reduce((sum, compression) => sum + compression.adjustmentPt, 0)
-      ?? 0;
-    const clusterPunctuationCompression =
-      segment.punctuationCompressions
-        ?.filter((compression) =>
-          compression.end > cluster.range.start
-          && compression.end <= cluster.range.end)
-        .reduce((sum, compression) => sum + compression.adjustmentPt, 0)
-      ?? 0;
+    let precedingPunctuationCompression = 0;
+    let clusterPunctuationCompression = 0;
+    if (compressions) {
+      if (cluster.range.start < lastClusterStart) {
+        compressionCursor = 0;
+        compressionBeforePt = 0;
+      }
+      lastClusterStart = cluster.range.start;
+      while (compressionCursor < compressions.length
+        && compressions[compressionCursor]!.end <= cluster.range.start) {
+        compressionBeforePt += compressions[compressionCursor]!.adjustmentPt;
+        compressionCursor += 1;
+      }
+      precedingPunctuationCompression = compressionBeforePt;
+      for (let next = compressionCursor;
+        next < compressions.length && compressions[next]!.end <= cluster.range.end; next += 1) {
+        clusterPunctuationCompression += compressions[next]!.adjustmentPt;
+      }
+    }
     const precedingWidthBalanceAdjustment =
       widthBalanceSpaceAdjustmentForTextPt(segment, prefix, characterGrid) * scaleX;
     const clusterWidthBalanceAdjustment =
@@ -3990,8 +4098,24 @@ function textPlanSegment(
     }
   }
   const hasFlooredClusters = splitFlooredStarts.size > 0;
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH (balancedPaintSpacing): a
+  // segment the rule did not adjust takes main's paint unchanged; one of
+  // uniform spacing paints as a uniformly spaced segment (no cluster-origin
+  // operations, letterSpacing pitch plus that spacing); only one whose
+  // spacing varies (or that has floored clusters) is grouped below.
+  const balancedPaint = segment.balancedRunSpacingAdjusted === true && !segment.verticalRun && !segment.tateChuYoko
+    ? hasFlooredClusters ? 'varying' as const
+      : balancedPaintSpacing(segment, clusters.map((cluster) => cluster.range.end - sourceOffset))
+    : undefined;
+  const balancedVarying = balancedPaint === 'varying';
+  const balancedUniformPt = typeof balancedPaint === 'object' ? balancedPaint.uniformPt : 0;
+  // A varying segment on a line that may reorder is split where its own
+  // levels change in the direction it paints and placed in bidi order at
+  // paint (flooredVisualPaintOperations), as floored operations are.
+  const balancedSplitAtLevels = balancedVarying && lineMayReorder;
   const clusterOriginPaintOps = !segment.verticalRun && !segment.tateChuYoko
-    && (hasInternalPunctuationCompression || hasFlooredClusters);
+    && (balancedVarying
+      || (typeof balancedPaint !== 'object' && (hasInternalPunctuationCompression || hasFlooredClusters)));
   const unpaddedPaintOps = segment.verticalRun
     ? (() => {
         if (!verticalGlyphMeasurement) {
@@ -4041,14 +4165,29 @@ function textPlanSegment(
         ? (() => {
             const template = paintOps[0]!;
             // Split operations are placed in bidi order at paint, so each
-            // stays level-uniform whichever direction the line resolves.
+            // floored one stays level-uniform whichever direction the line
+            // resolves. A varying balanced segment is split at its levels at
+            // paint, in the direction it paints (splitAtLevelChanges).
             const levelChanges = hasFlooredClusters ? bidiLevelChanges(segment.text) : undefined;
+            // A varying balanced segment (balancedPaintSpacing): its second
+            // spacing is spacing, not compression. Clusters of equal
+            // effective spacing paint as one contextual operation and the
+            // paint splits only where the spacing changes; a group that
+            // begins at such a change takes more clusters only if its first
+            // cluster paints at its contextual advance alone. A compressed
+            // cluster keeps main's check.
+            const balancedSpacingPt = segment.balancedRunSpacingPt;
+            const spacingOnly = (adjustment: number | null) => adjustment === null
+              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt);
             const groups: Array<{
               start: number;
               end: number;
               offset: typeof clusters[number]['offset'];
               adjustmentPt: number | null;
               floored: boolean;
+              /** The group's first cluster paints at its contextual advance
+               * alone (judged when a cluster would join it). */
+              neutral?: boolean;
             }> = [];
             // One fillText shapes a group's glyphs together, so a pair the
             // platform kerns (Chrome's text-spacing-trim kerns 。） for
@@ -4059,6 +4198,14 @@ function textPlanSegment(
             // contextual advance equals its isolated one; otherwise it paints
             // from its own retained origin. Only consecutive compressed
             // clusters with equal adjustments are probed.
+            // A segment is one span: one route and one substitute decision
+            // (LayoutTextSeg.substituteScope). Without language stretches a
+            // cluster's isolated shape then depends on its text alone, so it
+            // is shaped once per distinct text (a run whose every cluster is
+            // adjusted, WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, repeats few).
+            const isolatedByText = segment.textShapeRequest?.languageRanges === undefined
+              && segment.textShapeRequest?.canvasLanguagePin?.parts === undefined
+              ? new Map<string, number>() : undefined;
             const joinsShapingNeutrally = (start: number, end: number): boolean => {
               // Shaped clusters are contiguous and ascending: binary search.
               let low = 0;
@@ -4073,27 +4220,50 @@ function textPlanSegment(
               const service = segment.textLayoutService;
               const request = segment.textShapeRequest;
               if (!shaped || !service || !request) return false;
-              const isolated = service.shape({
-                ...sliceTextShapeRequest(request, shaped.range.start, shaped.range.end),
-                measure: true,
-                clusterGeometry: false,
-              }).advancePt;
+              const clusterText = request.text.slice(shaped.range.start, shaped.range.end);
+              let isolated = isolatedByText?.get(clusterText);
+              if (isolated === undefined) {
+                isolated = service.shape({
+                  ...sliceTextShapeRequest(request, shaped.range.start, shaped.range.end),
+                  measure: true,
+                  clusterGeometry: false,
+                }).advancePt;
+                isolatedByText?.set(clusterText, isolated);
+              }
               return Number.isFinite(isolated)
                 && Math.abs(isolated - shaped.advancePt) <= 1e-6 * Math.max(1, Math.abs(isolated));
             };
+            // One adjustment per cluster end, read with a running cursor
+            // (both lists ascend) rather than a search per cluster.
+            const compressionList = segment.punctuationCompressions ?? [];
+            let compressionAt = 0;
             for (const cluster of clusters) {
               const relativeEnd = cluster.range.end - sourceOffset;
-              const adjustmentPt = segment.punctuationCompressions
-                ?.find((compression) => compression.end === relativeEnd)
-                ?.adjustmentPt ?? null;
+              if (compressionAt > 0 && compressionList[compressionAt - 1]!.end > relativeEnd) compressionAt = 0;
+              while (compressionAt < compressionList.length && compressionList[compressionAt]!.end < relativeEnd) {
+                compressionAt += 1;
+              }
+              const adjustmentPt = compressionList[compressionAt]?.end === relativeEnd
+                ? compressionList[compressionAt]!.adjustmentPt : null;
               const floored = splitFlooredStarts.has(cluster.range.start);
               const previous = groups.at(-1);
               if (previous && !floored && !previous.floored
                 && previous.adjustmentPt === adjustmentPt
                 && !levelChanges?.(cluster.range.start - sourceOffset)
-                && (adjustmentPt === null || joinsShapingNeutrally(
-                  cluster.range.start - sourceOffset, relativeEnd,
-                ))) {
+                && (balancedVarying
+                  // A group that begins with a context-dependent cluster
+                  // (the second of a kerned pair) would draw it at its
+                  // isolated advance and move every cluster after it, so
+                  // nothing joins such a group; the segment's first group
+                  // starts where its contextual measurement starts.
+                  ? (previous === groups[0] || (previous.neutral ??= joinsShapingNeutrally(
+                    previous.start - sourceOffset, previous.end - sourceOffset,
+                  ))) && (spacingOnly(adjustmentPt) || joinsShapingNeutrally(
+                    cluster.range.start - sourceOffset, relativeEnd,
+                  ))
+                  : adjustmentPt === null || joinsShapingNeutrally(
+                    cluster.range.start - sourceOffset, relativeEnd,
+                  ))) {
                 previous.end = cluster.range.end;
               } else {
                 groups.push({
@@ -4215,6 +4385,7 @@ function textPlanSegment(
     ...(hasNativeUnitReceipt(segment) ? { nativeBaseDirection: segment.nativeLevelUnit!.baseDirection } : {}),
     ...(ownsNativePrefix ? { nativeVisiblePrefix: segment.nativeVisiblePrefix } : {}),
     ...(segment.leadingWordBoundaryPx ? { leadingSeamPairPt: segment.leadingWordBoundaryPx } : {}),
+    ...(clusterOriginPaintOps && balancedSplitAtLevels ? { levelUniformSplitPaint: true as const } : {}),
     characterGridDeltaPt: gridPt,
     ...(segment.latinSpaceCompressionPx ? {
       trailingSpaceCompressionPt: segment.latinSpaceCompressionPx,
@@ -4247,7 +4418,7 @@ function textPlanSegment(
           ? 0
           : clusterOriginPaintOps
             ? operation.letterSpacingPt
-            : pitchPt,
+            : pitchPt + balancedUniformPt,
       ...(!segment.verticalRun && segment.selectedFaceInkBounds
         ? { inkBounds: segment.selectedFaceInkBounds }
         : {}),
@@ -4565,6 +4736,8 @@ function planMeasuredLines(
     let lineStartOffset = Number.POSITIVE_INFINITY;
     let lineEndOffset = sourceOffset;
     const segments: MeasuredLinePlanSegment[] = [];
+    // Judged only for a balanced-spacing segment (textPlanSegment).
+    let lineMayReorder: boolean | undefined;
     for (const segment of raw.segments) {
       const runIndex = sourceRunIndex(segment);
       const sourceRun = runIndex === undefined ? undefined : paragraph.runs[runIndex];
@@ -4805,6 +4978,8 @@ function planMeasuredLines(
           verticalGlyphMeasurement,
           sourceRuns,
           rubyPieces,
+          textSegment.balancedRunSpacingAdjusted === true
+            && (lineMayReorder ??= context.baseRtl || segmentsHaveRtl(raw.segments)),
         ));
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);

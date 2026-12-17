@@ -54,6 +54,7 @@ vi.mock('@silurus/ooxml-core', async importOriginal => ({
     get available() { return workerMocks.oracleAvailable(); },
     sentinelsApply: true,
     draws: () => false,
+    drawsCluster: () => false,
   }),
 }));
 vi.mock('@silurus/ooxml-core/internal/model-source', async importOriginal => ({
