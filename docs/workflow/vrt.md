@@ -227,8 +227,8 @@ UPDATE_REFS=1 pnpm vrt:fidelity
 ## Running alongside other sessions
 
 - Every self-VRT snapshot and comparison rebuilds the package parser with
-  `pnpm wasm` before starting Vite. The build fails if `src/wasm` resolves
-  outside the current worktree. Rebuild WASM manually before fidelity runs.
+  the package's `wasm` script before starting Vite. The build fails if
+  `src/wasm` resolves outside the current worktree. Rebuild WASM manually before fidelity runs.
 - Do not run a production build in a worktree while a VRT script is
   rebuilding its WASM; they race on `src/wasm/*`.
 - Other sessions run the same commands. Stop only your own VRT, Playwright or
