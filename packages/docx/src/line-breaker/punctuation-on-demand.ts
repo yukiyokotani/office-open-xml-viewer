@@ -88,6 +88,15 @@ function fixedWidth(seg: LayoutTextSeg): boolean {
   return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined || seg.rubyGroup !== undefined;
 }
 
+/** The first segment of a fixed-width unit: a ruby cell's first member, or
+ * a fitText region's first segment. */
+function startsFixedUnit(seg: LayoutTextSeg): boolean {
+  if (seg.rubyGroup !== undefined || seg.placedUnit !== undefined) {
+    return (seg.placedUnitIndex ?? seg.rubyPieceIndex ?? 0) === 0;
+  }
+  return seg.fitTextRegionIndex === undefined || seg.fitTextRegionStart === true;
+}
+
 type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
 
 /** The capacity of one mark (px): what the selected face lets it lose, and
@@ -193,6 +202,14 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
       continue;
     }
     if (item.text.length === 0) continue;
+    // A fitText region or ruby cell is one cell, as a picture or equation is:
+    // it is admitted whole and its width does not grow with its graphemes.
+    if (fixedWidth(item)) {
+      if (startsFixedUnit(item)) cells += 1;
+      earlierText = true;
+      endsLatinWord = false;
+      continue;
+    }
     // A word split by a formatting seam continues across it.
     if (endsLatinWord && isLatinWordUnit(item.text.charCodeAt(0))) cells -= 1;
     endsLatinWord = isLatinWordUnit(item.text.charCodeAt(item.text.length - 1));
