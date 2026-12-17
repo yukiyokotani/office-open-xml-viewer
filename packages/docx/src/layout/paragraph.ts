@@ -4074,6 +4074,14 @@ function textPlanSegment(
             // contextual advance equals its isolated one; otherwise it paints
             // from its own retained origin. Only consecutive compressed
             // clusters with equal adjustments are probed.
+            // A segment is one span: one route and one substitute decision
+            // (LayoutTextSeg.substituteScope). Without language stretches a
+            // cluster's isolated shape then depends on its text alone, so it
+            // is shaped once per distinct text (a run whose every cluster is
+            // adjusted, WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, repeats few).
+            const isolatedByText = segment.textShapeRequest?.languageRanges === undefined
+              && segment.textShapeRequest?.canvasLanguagePin?.parts === undefined
+              ? new Map<string, number>() : undefined;
             const joinsShapingNeutrally = (start: number, end: number): boolean => {
               // Shaped clusters are contiguous and ascending: binary search.
               let low = 0;
@@ -4088,11 +4096,16 @@ function textPlanSegment(
               const service = segment.textLayoutService;
               const request = segment.textShapeRequest;
               if (!shaped || !service || !request) return false;
-              const isolated = service.shape({
-                ...sliceTextShapeRequest(request, shaped.range.start, shaped.range.end),
-                measure: true,
-                clusterGeometry: false,
-              }).advancePt;
+              const clusterText = request.text.slice(shaped.range.start, shaped.range.end);
+              let isolated = isolatedByText?.get(clusterText);
+              if (isolated === undefined) {
+                isolated = service.shape({
+                  ...sliceTextShapeRequest(request, shaped.range.start, shaped.range.end),
+                  measure: true,
+                  clusterGeometry: false,
+                }).advancePt;
+                isolatedByText?.set(clusterText, isolated);
+              }
               return Number.isFinite(isolated)
                 && Math.abs(isolated - shaped.advancePt) <= 1e-6 * Math.max(1, Math.abs(isolated));
             };
