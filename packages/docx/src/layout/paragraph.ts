@@ -4064,6 +4064,9 @@ function textPlanSegment(
               offset: typeof clusters[number]['offset'];
               adjustmentPt: number | null;
               floored: boolean;
+              /** The group's first cluster paints at its contextual advance
+               * alone (judged when a cluster would join it). */
+              neutral?: boolean;
             }> = [];
             // One fillText shapes a group's glyphs together, so a pair the
             // platform kerns (Chrome's text-spacing-trim kerns 。） for
@@ -4126,9 +4129,15 @@ function textPlanSegment(
               if (previous && !floored && !previous.floored
                 && previous.adjustmentPt === adjustmentPt
                 && !levelChanges?.(cluster.range.start - sourceOffset)
-                && (adjustmentPt === null || joinsShapingNeutrally(
+                // Both ends of the seam: a group that begins with a
+                // context-dependent cluster (the second of a kerned pair)
+                // would draw it at its isolated advance and move every
+                // cluster after it, so nothing joins such a group.
+                && (adjustmentPt === null || ((previous.neutral ??= joinsShapingNeutrally(
+                  previous.start - sourceOffset, previous.end - sourceOffset,
+                )) && joinsShapingNeutrally(
                   cluster.range.start - sourceOffset, relativeEnd,
-                ))) {
+                )))) {
                 previous.end = cluster.range.end;
               } else {
                 groups.push({

@@ -106,7 +106,9 @@ type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[n
  * grid controls with a trailing digit unit, whose admission only the marks
  * bound, pin it from charSpace -3426 to 6752). */
 function capacityPx(seg: LayoutTextSeg, entry: Capacity, scale: number, grid: DocGridCtx | undefined): number {
-  return Math.max(0, (-entry.adjustmentPt + (seg.charSpacing ?? 0) / 2) * scale
+  // The mark's effective run spacing: twice the authored spacing for a
+  // double-width mark (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH).
+  return Math.max(0, (-entry.adjustmentPt + ((seg.charSpacing ?? 0) + (entry.balancedSpacingPt ?? 0)) / 2) * scale
     + segmentCharacterGridDeltaPx(seg, grid, scale) / 2);
 }
 

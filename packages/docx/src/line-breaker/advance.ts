@@ -653,7 +653,12 @@ export function condensedSpacingMayFloor(
 ): boolean {
   if (seg.fitTextPerGapPx !== undefined || seg.tateChuYoko) return false;
   const gridPx = segmentCharacterGridDeltaPx(seg, grid, scale);
-  return gridPx + charSpacingDeltaPx(seg, scale) < 0 || gridPx < 0;
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: a double-width character takes a
+  // negative run spacing a second time (a per-cluster adjustment), which can
+  // take its advance below zero where the uniform pitch alone does not.
+  const balancedPx = (seg.balancedRunSpacingPt ?? 0) < 0 && seg.punctuationCompressions !== undefined
+    ? seg.balancedRunSpacingPt! * scale : 0;
+  return gridPx + charSpacingDeltaPx(seg, scale) + balancedPx < 0 || gridPx < 0;
 }
 
 

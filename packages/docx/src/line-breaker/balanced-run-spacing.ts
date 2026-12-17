@@ -154,12 +154,28 @@ export function retainBalancedRunSpacing(
     if (spacingPt === undefined || spacingPt === 0 || seg.text.length === 0) continue;
     const bounds = graphemeClusterOffsets(seg.text);
     const adjustments: { end: number; adjustmentPt: number }[] = [];
+    // A mark's on-demand capacity counts half its effective spacing
+    // (punctuation-on-demand.ts capacityPx): a doubled mark's capacity
+    // records its second spacing.
+    const capacities = seg.punctuationCompressionCapacities;
+    let capacityIndex = 0;
+    let markedCapacities: { end: number; adjustmentPt: number; balancedSpacingPt?: number }[] | undefined;
     for (let index = 0, start = 0; start < seg.text.length; index += 1) {
       const end = bounds[index] ?? seg.text.length;
       if (end <= start) continue;
-      if (doubles(seg, start, end)) adjustments.push({ end, adjustmentPt: spacingPt });
+      if (doubles(seg, start, end)) {
+        adjustments.push({ end, adjustmentPt: spacingPt });
+        if (capacities) {
+          while (capacityIndex < capacities.length && capacities[capacityIndex]!.end < end) capacityIndex += 1;
+          if (capacities[capacityIndex]?.end === end) {
+            markedCapacities ??= capacities.map((entry) => ({ ...entry }));
+            markedCapacities[capacityIndex]!.balancedSpacingPt = spacingPt;
+          }
+        }
+      }
       start = end;
     }
+    if (markedCapacities) seg.punctuationCompressionCapacities = Object.freeze(markedCapacities.map((entry) => Object.freeze(entry)));
     if (adjustments.length === 0) continue;
     // Merge into the ascending list, one entry per end (paint reads one
     // adjustment per cluster end).

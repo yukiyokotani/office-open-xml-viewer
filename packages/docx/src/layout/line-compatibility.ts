@@ -1281,13 +1281,16 @@ export function wordBalancedRunSpacingEmWide(advancePt: number, fontSizePt: numb
 /** WORD_EAST_ASIAN_AUTO_SPACE gap under
  * {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH}: a quarter of the East Asian
  * side's size plus its linesAndChars delta plus its (already doubled) run
- * spacing. */
+ * spacing, never below zero. */
 export function wordBalancedEastAsianAutoSpacePt(
   eastAsianFontSize: number,
   gridDeltaPt: number,
   eastAsianSpacingPt: number,
 ): number {
-  return (eastAsianFontSize + gridDeltaPt + eastAsianSpacingPt) / 4;
+  // Under extreme condensation the East Asian character itself floors at a
+  // zero advance (WORD_CONDENSED_SPACING_ADVANCE_FLOOR); the gap never moves
+  // the pen backwards either.
+  return Math.max(0, (eastAsianFontSize + gridDeltaPt + eastAsianSpacingPt) / 4);
 }
 
 export const WORD_LATIN_INTERWORD_XAVG_FLOOR = defineCompatibilityRule({

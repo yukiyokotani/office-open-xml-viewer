@@ -483,6 +483,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
   punctuationCompressionCapacities?: readonly Readonly<{
     end: number;
     adjustmentPt: number;
+    /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: the mark takes the run
+     * spacing a second time, this much (its effective spacing is
+     * {@link charSpacing} plus this). */
+    balancedSpacingPt?: number;
   }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */

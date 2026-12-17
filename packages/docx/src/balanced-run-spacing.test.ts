@@ -10,6 +10,7 @@ import {
   type LineLayoutEnvironment,
 } from './line-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { mergeCompatibleTextSegments } from './layout/intrinsic-width.js';
 import {
   WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH,
   wordBalancedRunSpacingClass,
@@ -287,4 +288,29 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     expect(gap(true, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.875]);
     expect(gap(false, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.5]);
   });
+
+  it('merges the adjustments of compatible runs for AutoFit sizing in linear time', () => {
+    // Every run is one ideograph with its own second-spacing entry; the
+    // intrinsic probe merges them all into one piece.
+    const segments = (count: number) => buildSegments(
+      Array.from({ length: count }, (_, index) => textRun('永', 1, 'Em Face', { color: index % 2 ? 'FF0000' : '0000FF' })),
+      environment(true),
+    );
+    const time = (count: number) => {
+      const built = segments(count);
+      const start = performance.now();
+      const merged = mergeCompatibleTextSegments(built, undefined);
+      const elapsed = performance.now() - start;
+      const [piece] = merged.filter((segment): segment is LayoutTextSeg => 'text' in segment);
+      expect(merged).toHaveLength(1);
+      expect(piece!.punctuationCompressions).toHaveLength(count);
+      expect(piece!.punctuationCompressions!.at(-1)).toEqual({ end: count, adjustmentPt: 1 });
+      return elapsed;
+    };
+    time(1000);
+    const small = Math.min(time(4000), time(4000));
+    const large = Math.min(time(32000), time(32000));
+    // Eight times the runs: linear work about eight times, quadratic 64.
+    expect(large / small).toBeLessThan(24);
+  }, 120_000);
 });
