@@ -51,7 +51,7 @@ import {
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
 import { assignEastAsianAutoSpace } from './east-asian-autospace.js';
-import { balancedRunSpacingParts } from './balanced-run-spacing.js';
+import { balancedRunSpacingFlows, balancedRunSpacingParts } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
@@ -1736,7 +1736,7 @@ function pushSegmentPiece(
     !cs &&
     !mappedSymbolUnicode &&
     fitTextRegionIndex === undefined &&
-    !verticalGlyphFlow(environment) &&
+    balancedRunSpacingFlows(environment) &&
     (emissionState.effectiveCharacterSpacing ?? 0) !== 0
   ) {
     // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 a double-width
@@ -1747,7 +1747,6 @@ function pushSegmentPiece(
     const pieceWeight = (cs ? csBold : base.bold) ? 700 : 400;
     const parts = balancedRunSpacingParts(text, service ? {
       service,
-      shape: (request) => service.shape(request),
       request: () => unpinnedPieceShapeRequest(
         emissionState, text, cs, pieceWeight, pieceStyle, mappedSymbolUnicode, retainedContext),
     } : undefined);

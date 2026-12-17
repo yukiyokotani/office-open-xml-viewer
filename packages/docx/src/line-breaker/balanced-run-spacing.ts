@@ -4,8 +4,8 @@ import {
   wordBalancedRunSpacingClass,
   wordBalancedRunSpacingEmWide,
 } from '../layout/line-compatibility.js';
-import type { TextShapeRequest, TextShapeResult } from '../layout/text.js';
-import { independentTextShapeRequest } from '../layout/text.js';
+import type { TextLayoutService, TextShapeRequest, TextShapeSpan } from '../layout/text.js';
+import type { LineLayoutEnvironment } from './model.js';
 
 /** A piece of run text whose characters all take the authored §17.3.2.35
  * spacing `factor` times (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH). */
@@ -14,60 +14,50 @@ export interface BalancedRunSpacingPart {
   readonly factor: 1 | 2;
 }
 
-type Shape = (request: TextShapeRequest) => TextShapeResult;
+type Measurement = Readonly<{
+  service: Pick<TextLayoutService, 'shape' | 'routeAdvancePt'>;
+  /** The request the text is shaped with (its faces, size and languages). */
+  request: () => Readonly<TextShapeRequest>;
+}>;
 
-/** Whether every JIS kana of a face is one em wide, by shaping service and
- * face route. The face is judged once; the probe is one shaping call. */
-const kanaEmFaces = new WeakMap<object, Map<string, boolean>>();
-
-function faceKanaAreEmWide(
-  service: object,
-  shape: Shape,
-  request: Readonly<TextShapeRequest>,
-  routeFingerprint: string,
+/**
+ * Whether lines run in the physical horizontal direction, unrotated: no
+ * vertical section (tbRl, or btLr turned wholesale) and no quarter-turned
+ * frame, upright or rotated. WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was
+ * measured in such lines only, so both its doubled spacing and its automatic
+ * gap apply there alone.
+ */
+export function balancedRunSpacingFlows(
+  environment: Pick<LineLayoutEnvironment, 'verticalCJK' | 'verticalFrameLines'>
+    & Readonly<{ verticalPageFrame?: boolean }>,
 ): boolean {
-  let faces = kanaEmFaces.get(service);
-  if (!faces) kanaEmFaces.set(service, faces = new Map());
-  const key = `${routeFingerprint}|${request.weight}|${request.style}`;
-  const known = faces.get(key);
-  if (known !== undefined) return known;
-  // One measurement of the whole probe, not one per kana: per-cluster
-  // geometry costs a measurement per prefix. A face's kana are never wider
-  // than its em (they sit in the full-width cell; proportional faces only
-  // narrow them), so the probe is one em per kana exactly when every kana is.
-  const probe = shape({
-    ...independentTextShapeRequest(request, WORD_BALANCED_RUN_SPACING_KANA_PROBE),
-    fontHint: 'eastAsia',
-    measure: true,
-    clusterGeometry: false,
-  });
-  // The probe must be drawn by the face being judged: a kana that falls back
-  // to another face says nothing about this one.
-  const count = WORD_BALANCED_RUN_SPACING_KANA_PROBE.length;
-  const emWide = probe.spans.length > 0
-    && probe.spans.every((span) => span.fontRoute.fingerprint === routeFingerprint)
-    && wordBalancedRunSpacingEmWide(probe.advancePt / count, request.fontSizePt);
-  faces.set(key, emWide);
-  return emWide;
+  return environment.verticalCJK !== true && environment.verticalFrameLines === undefined
+    && environment.verticalPageFrame !== true;
 }
 
-const graphemeAnswerCache = new WeakMap<object, Map<string, Map<string, boolean>>>();
-
-/** Per-grapheme answers for the faces of `request`, or undefined when the
- * request crosses language ranges (its faces vary along the text). */
-function graphemeAnswers(service: object, request: Readonly<TextShapeRequest>): Map<string, boolean> | undefined {
-  if (request.languageRanges !== undefined) return undefined;
-  let byRequest = graphemeAnswerCache.get(service);
-  if (!byRequest) graphemeAnswerCache.set(service, byRequest = new Map());
-  const key = JSON.stringify([
-    request.fonts, request.themeFonts, request.themeFontPresence, request.fontHint, request.weight,
-    request.style, request.fontSizePt, request.kerning, request.verticalForms, request.language,
-    request.eastAsiaLanguage, request.complexScriptLanguage, request.scriptClassLanguage,
-    request.canvasEastAsiaLanguage, request.canvasLanguagePin, request.complexScript,
-  ]);
-  let answers = byRequest.get(key);
-  if (!answers) byRequest.set(key, answers = new Map());
-  return answers;
+/** Whether the face drawing through `span`'s route sets `text` one em wide
+ * and sets every JIS kana one em wide. Both are measured through that route
+ * itself (never through a request slot, which may select another face), as
+ * glyph advances without spacing or kerning; the service keeps them in its
+ * bounded measurement cache, so each distinct grapheme and face is measured
+ * once. A face's kana are never wider than its em (they sit in the full-width
+ * cell; proportional faces only narrow them), so the probe is one em per kana
+ * exactly when every kana is. */
+function emGlyphInEmKanaFace(
+  service: Pick<TextLayoutService, 'routeAdvancePt'>,
+  span: Readonly<TextShapeSpan>,
+  text: string,
+  fontSizePt: number,
+): boolean {
+  if (!service.routeAdvancePt) return false;
+  const measure = (probe: string) => service.routeAdvancePt!({
+    text: probe, fontRoute: span.fontRoute, fontSizePt, weight: span.font.weight, style: span.font.style,
+  });
+  return wordBalancedRunSpacingEmWide(measure(text), fontSizePt)
+    && wordBalancedRunSpacingEmWide(
+      measure(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / WORD_BALANCED_RUN_SPACING_KANA_PROBE.length,
+      fontSizePt,
+    );
 }
 
 /**
@@ -75,17 +65,12 @@ function graphemeAnswers(service: object, request: Readonly<TextShapeRequest>): 
  * times its characters take the run spacing. Grapheme clusters are never
  * cut: a cluster takes the factor of its first code point. Host shaping runs
  * only when the text holds a character whose factor depends on its face and
- * glyph (`em-glyph`): once for the text, and once per face for the kana
- * probe.
+ * glyph (`em-glyph`): once for the text, to learn the face drawing each
+ * character, then once per distinct grapheme and face for their advances.
  */
 export function balancedRunSpacingParts(
   text: string,
-  measurement: Readonly<{
-    service: object;
-    shape: Shape;
-    /** The request the text is shaped with (its faces, size and languages). */
-    request: () => Readonly<TextShapeRequest>;
-  }> | undefined,
+  measurement: Measurement | undefined,
 ): readonly BalancedRunSpacingPart[] {
   const bounds = [0, ...graphemeClusterOffsets(text), text.length]
     .filter((offset, index, all) => index === 0 || offset > all[index - 1]!);
@@ -94,25 +79,16 @@ export function balancedRunSpacingParts(
   let emGlyphDouble: ((start: number, end: number) => boolean) | undefined;
   if (classes.includes('em-glyph') && measurement) {
     const request = measurement.request();
-    // A grapheme's answer depends on the faces and size the request selects,
-    // not on its neighbours: reuse it across pieces, so text whose graphemes
-    // were all judged before is not shaped again.
-    const known = graphemeAnswers(measurement.service, request);
-    const pending = classes.some((kind, index) => kind === 'em-glyph'
-      && known?.get(text.slice(bounds[index]!, bounds[index + 1]!)) === undefined);
-    let shaped: TextShapeResult | undefined;
-    if (pending) shaped = measurement.shape({ ...request, measure: true, clusterGeometry: true });
+    // The spans say which face (route) draws each character in this text;
+    // no per-cluster geometry is needed, so the shape is linear in the text.
+    const { spans } = measurement.service.shape({ ...request, measure: true, clusterGeometry: false });
+    // Graphemes are visited in order: walk the spans with them.
+    let spanIndex = 0;
     emGlyphDouble = (start, end) => {
-      const grapheme = text.slice(start, end);
-      const cached = known?.get(grapheme);
-      if (cached !== undefined) return cached;
-      const span = shaped!.spans.find((candidate) => candidate.start <= start && start < candidate.end);
-      const cluster = shaped!.clusters?.find((candidate) => candidate.range.start === start);
-      const double = span !== undefined && cluster !== undefined && cluster.range.end === end
-        && wordBalancedRunSpacingEmWide(cluster.advancePt, request.fontSizePt)
-        && faceKanaAreEmWide(measurement.service, measurement.shape, request, span.fontRoute.fingerprint);
-      known?.set(grapheme, double);
-      return double;
+      while (spanIndex < spans.length && spans[spanIndex]!.end <= start) spanIndex += 1;
+      const span = spans[spanIndex];
+      return span !== undefined && span.start <= start && end <= span.end
+        && emGlyphInEmKanaFace(measurement.service, span, text.slice(start, end), request.fontSizePt);
     };
   }
   const parts: { text: string; factor: 1 | 2 }[] = [];

@@ -171,6 +171,68 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     expect(spacing([textRun('永あ', 1)], true, { verticalCJK: true })).toEqual([['永あ', 1]]);
   });
 
+  it('judges a symbol by the face that draws it, whatever was judged before', () => {
+    // Ω takes the hAnsi face here (no eastAsia hint); the East Asian face
+    // the run also names never draws it. One shared service sees both runs.
+    const services = createLayoutServices(model(), { measureContext: measureContext() });
+    const shared = (eastAsia: string) => spacing(
+      [textRun('Ω', 1, eastAsia, { fontFamily: 'Em Face', fontHint: undefined })],
+      true, { layoutServices: services },
+    );
+    expect(shared('Proportional Face')).toEqual([['Ω', 2]]);
+    expect(shared('Em Face')).toEqual([['Ω', 2]]);
+    // An em-wide glyph in a face with proportional kana keeps one spacing.
+    expect(spacing([textRun('Ω', 1, 'Em Face', { fontFamily: 'Proportional Face', fontHint: undefined })]))
+      .toEqual([['Ω', 1]]);
+  });
+
+  it('measures each distinct grapheme of a long run once', () => {
+    const context = measureContext();
+    const measured: number[] = [];
+    const counting = {
+      get font() { return context.font; },
+      set font(value: string) { context.font = value; },
+      get letterSpacing() { return context.letterSpacing; },
+      set letterSpacing(value: string) { context.letterSpacing = value; },
+      get fontKerning() { return context.fontKerning; },
+      set fontKerning(value: CanvasFontKerning) { context.fontKerning = value; },
+      measureText(text: string) {
+        measured.push(text.length);
+        return context.measureText(text);
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const units = (length: number) => {
+      measured.length = 0;
+      const services = createLayoutServices(model(), { measureContext: counting });
+      expect(spacing([textRun('あい'.repeat(length / 2), 1)], true, { layoutServices: services }))
+        .toEqual([['あい'.repeat(length / 2), 2]]);
+      return measured.reduce((sum, count) => sum + count, 0);
+    };
+    // Linear in the run: four times the text costs at most about four times
+    // the measured UTF-16 units (the fixed kana probe aside).
+    const short = units(1000);
+    const long = units(4000);
+    expect(long).toBeLessThan(5 * short);
+  });
+
+  it('keeps single spacing and the quarter-em gap in vertical text', () => {
+    const gapAndSpacing = (extra: Partial<LineLayoutEnvironment>) => buildSegments(
+      [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
+      environment(true, { autoSpaceDE: true, ...extra }),
+    ).filter((segment): segment is LayoutTextSeg => 'text' in segment)
+      .map((segment) => [segment.text, segment.charSpacing, segment.autoSpaceBeforePt]);
+    // A vertical section, an upright and a rotated vertical frame.
+    for (const extra of [
+      { verticalCJK: true },
+      { verticalFrameLines: 'upright' as const },
+      { verticalFrameLines: 'rotated' as const },
+    ]) {
+      expect(gapAndSpacing(extra), JSON.stringify(extra)).toEqual([['永', 1, undefined], ['H', 1, 2.5]]);
+    }
+    // Horizontal lines double both.
+    expect(gapAndSpacing({})).toEqual([['永', 2, undefined], ['H', 1, 3]]);
+  });
+
   it('measures the doubled spacing after every double-width character', () => {
     const [segment] = buildSegments([textRun('永永永', 1)], environment(true))
       .filter((candidate): candidate is LayoutTextSeg => 'text' in candidate);

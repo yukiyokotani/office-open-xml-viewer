@@ -1,5 +1,6 @@
 import { compatOf } from '../layout/compat-profile.js';
 import { rubyCellOf } from './ruby-cell.js';
+import { balancedRunSpacingFlows } from './balanced-run-spacing.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
   wordBalancedEastAsianAutoSpacePt,
@@ -103,7 +104,8 @@ function segmentPiece(segment: LayoutTextSeg, start: number, end: number): Layou
 export function assignEastAsianAutoSpace(
   segs: LayoutSeg[],
   environment: Pick<LineLayoutEnvironment, 'autoSpaceDE' | 'autoSpaceDN' | 'compat'
-    | 'characterSpacingControl' | 'verticalCJK' | 'linesAndCharsDeltaPt'>,
+    | 'characterSpacingControl' | 'verticalCJK' | 'verticalFrameLines' | 'linesAndCharsDeltaPt'>
+    & Readonly<{ verticalPageFrame?: boolean }>,
 ): void {
   if (environment.autoSpaceDE === false && environment.autoSpaceDN === false) return;
   // WORD_COMPRESSED_SPACE_LINE_FIT shrinks the gap with the line's spaces
@@ -178,7 +180,7 @@ export function assignEastAsianAutoSpace(
       // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 the gap also
       // takes a quarter of the East Asian side's grid delta and (doubled)
       // run spacing.
-      segment.autoSpaceBeforePt = compat.balanceSingleByteDoubleByteWidth
+      segment.autoSpaceBeforePt = compat.balanceSingleByteDoubleByteWidth && balancedRunSpacingFlows(environment)
         ? wordBalancedEastAsianAutoSpacePt(
           eastAsianSide.fontSize,
           eastAsianSide.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0,

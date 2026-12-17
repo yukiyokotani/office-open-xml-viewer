@@ -1032,6 +1032,10 @@ export interface TextLayoutService {
   /** Cached {@link GlyphMeasurer.averageCharWidthRatio} of the face a
    * resolution paints with (its route and tuple). */
   averageCharWidthRatio?(font: Readonly<Pick<FontResolution, 'route' | 'weight' | 'style'>>): number | undefined;
+  /** Advance of `text` drawn through one route in one weight/style tuple,
+   * with no spacing and no kerning: the glyph advances the route's face
+   * gives the text, whatever neighbours a run would put beside it. */
+  routeAdvancePt?(request: Readonly<Pick<GlyphMeasureRequest, 'text' | 'fontRoute' | 'fontSizePt' | 'weight' | 'style'>>): number;
   /** {@link GlyphMeasurer.namedFamiliesDraw} of this service's measurer:
    * generated text that joins an acquired piece (a justification kashida)
    * must pass it before it may shape through that piece's route language. */
@@ -1879,6 +1883,12 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     } } : {}),
     ...(directedCapable ? { shapeDirected: (request: Readonly<TextShapeRequest & { baseDirection: NativeBaseDirection }>) => service.shape(request) } : {}),
     ...(averageCharWidthRatio ? { averageCharWidthRatio } : {}),
+    routeAdvancePt(request: Readonly<Pick<GlyphMeasureRequest, 'text' | 'fontRoute' | 'fontSizePt' | 'weight' | 'style'>>) {
+      return measureGlyph({
+        text: request.text, fontRoute: request.fontRoute, fontSizePt: request.fontSizePt,
+        weight: request.weight, style: request.style, letterSpacingPt: 0, kerning: false,
+      }).advancePt;
+    },
     ...(input.measurer.namedFamiliesDraw
       ? { namedFamiliesDraw: (request: Readonly<NamedFamilyDrawRequest>) => input.measurer.namedFamiliesDraw!(request) }
       : {}),
