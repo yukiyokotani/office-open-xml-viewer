@@ -22,8 +22,8 @@ beforeAll(async () => {
   await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
 });
 
-function parsed(body: string, options: { balanced?: boolean; settings?: string; sectPr?: string } = {}): DocxDocumentModel {
-  const compat = `<w:compat>${options.balanced === false ? '' : '<w:balanceSingleByteDoubleByteWidth/>'}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>`;
+function parsed(body: string, options: { balanced?: boolean; settings?: string; sectPr?: string; mode?: number } = {}): DocxDocumentModel {
+  const compat = `<w:compat>${options.balanced === false ? '' : '<w:balanceSingleByteDoubleByteWidth/>'}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${options.mode ?? 15}"/></w:compat>`;
   const files = new Map<string, string>([
     ['word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${O}"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/>${options.sectPr ?? ''}</w:sectPr></w:body></w:document>`],
     ['word/settings.xml', `<w:settings xmlns:w="${W}">${options.settings ?? ''}${compat}</w:settings>`],
@@ -186,4 +186,98 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
     const [placement] = placements(doc, recording());
     expect(placement!.paintOps.map((op) => op.text)).toEqual(['本文）']);
   });
+});
+
+// A segment the rule leaves unadjusted, or adjusts by one spacing throughout,
+// paints exactly as without the rule (paragraph.ts balancedPaintSpacing):
+// main's grouping, bidi handling and neutrality checks. The cases are the
+// review repros that once split such a segment.
+describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing', () => {
+  const hebrew = (text: string) => `<w:r><w:rPr><w:rtl/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
+  /** Each `pairs` occurrence advances 5 pt less together than apart; ink
+   * keeps the fixture's selected-glyph edges. */
+  const kerned = (pairs: RegExp) => {
+    const context = recording();
+    const measureText = context.measureText.bind(context);
+    context.measureText = (text: string) => {
+      const metrics = measureText(text);
+      const width = metrics.width - (text.match(pairs)?.length ?? 0) * metrics.width / Math.max(1, [...text].length) / 2;
+      return { ...metrics, width, actualBoundingBoxRight: Math.min(metrics.actualBoundingBoxRight, width) } as TextMetrics;
+    };
+    return context;
+  };
+  /** Paint operations of every text placement, in paint order. */
+  const paint = (doc: DocxDocumentModel, context: CanvasRenderingContext2D) => placements(doc, context)
+    .map((placement) => placement.paintOps.map((op) => [
+      op.text, op.letterSpacingPt, Math.round(op.offset.xPt * 1000) / 1000, op.direction ?? 'ltr',
+    ]));
+  // A named East Asian face and ja-JP: host coverage (the fake oracle draws
+  // everything) identifies that face for every em glyph and kana, so with
+  // the setting on each cluster below is double-width unless marked varying.
+  const run = (text: string, rPr: string) => `<w:r><w:rPr><w:rFonts w:eastAsia="Em Face" w:hint="eastAsia"/>${rPr}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const spaced = (pt: number, extra = '') => `<w:spacing w:val="${pt * 20}"/><w:sz w:val="20"/>${extra}<w:lang w:eastAsia="ja-JP"/>`;
+  const cases: ReadonlyArray<{
+    name: string;
+    body: (pt: number) => string;
+    context: () => CanvasRenderingContext2D;
+    mode?: number;
+    settings?: string;
+    /** With the setting on, some cluster stays single: the spacing varies. */
+    varying?: true;
+  }> = [
+    {
+      name: 'a kerned bracket before a differently coloured run on a line with right-to-left text',
+      body: (pt) => `<w:p>${run('ア．（', spaced(pt, '<w:kern w:val="2"/>'))}${run('説明）', spaced(pt, '<w:color w:val="FF0000"/>'))}${hebrew('שלום')}</w:p>`,
+      context: () => kerned(/．（/gu),
+    },
+    {
+      // ） compresses; ）「 kerns, so 「 is context-dependent. Main joins
+      // unadjusted clusters without a neutrality check: 「（後 is one fillText.
+      name: 'compressed punctuation before a kerned bracket',
+      body: () => `<w:p><w:pPr><w:jc w:val="left"/></w:pPr>${run('本文）「（後', '<w:sz w:val="20"/>')}</w:p>`,
+      context: () => kerned(/）「/gu),
+      mode: 14,
+      settings: '<w:characterSpacingControl w:val="compressPunctuation"/>',
+    },
+    {
+      name: 'a context-dependent cluster after a bracket',
+      body: (pt) => `<w:p>${run('本文）｠ｶ', spaced(pt))}${run('後', spaced(pt, '<w:color w:val="FF0000"/>'))}</w:p>`,
+      context: () => kerned(/）｠/gu),
+      varying: true,
+    },
+    {
+      name: 'a kerned mark pair',
+      body: (pt) => `<w:p>${run('本文。）次', spaced(pt))}${run('後', spaced(pt, '<w:color w:val="FF0000"/>'))}</w:p>`,
+      context: () => recording({ closingPunctuationPairKerningPx: 5 }),
+    },
+    {
+      name: 'brackets resolved right to left',
+      body: (pt) => `<w:p>${hebrew('אברהם')}${run('（（））', spaced(pt))}${hebrew('שלום')}</w:p>`,
+      context: () => recording(),
+    },
+    {
+      name: 'kerned opening brackets',
+      body: (pt) => `<w:p>${run('（（本文））', spaced(pt))}</w:p>`,
+      context: () => kerned(/（（/gu),
+    },
+  ];
+
+  it.each(cases)('leaves $name unadjusted with the setting off', ({ body, context, mode, settings }) => {
+    // Setting off: the rule is absent and the paint is main's. Recorded from
+    // origin/main's paragraph.ts.
+    const doc = parsed(body(1), { balanced: false, ...(mode ? { mode } : {}), ...(settings ? { settings } : {}) });
+    expect(paint(doc, context())).toMatchSnapshot();
+  });
+
+  it.each(cases.filter((entry) => entry.mode === undefined && !entry.varying))(
+    'paints $name, doubled throughout, as a run of twice the spacing',
+    ({ body, context, settings }) => {
+      // Every cluster is double-width (kana by ja-JP and host coverage), so
+      // each takes the 1 pt spacing twice: the same paint as 2 pt spacing
+      // without the rule.
+      const on = parsed(body(1), settings ? { settings } : {});
+      const off = parsed(body(2), { balanced: false, ...(settings ? { settings } : {}) });
+      expect(paint(on, context())).toEqual(paint(off, context()));
+    },
+  );
 });

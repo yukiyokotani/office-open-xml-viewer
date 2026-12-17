@@ -475,6 +475,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * Asian gap still follows the rule. Absent where the rule does not apply
    * (setting off, lines not horizontal, fitText, complex script). */
   balancedRunSpacingPt?: number;
+  /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH added a second spacing to at
+   * least one cluster of this segment (retainBalancedRunSpacing). Paint
+   * reads it: a segment without it paints exactly as without the rule. */
+  balancedRunSpacingAdjusted?: true;
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
    * may take (negative, as {@link punctuationCompressions}): exactly what the
    * unconditional path settled for it, deferred until a line is admitted with

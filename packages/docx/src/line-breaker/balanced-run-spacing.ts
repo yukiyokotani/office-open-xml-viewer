@@ -258,6 +258,7 @@ export function retainBalancedRunSpacing(
     }
     if (markedCapacities) seg.punctuationCompressionCapacities = Object.freeze(markedCapacities.map((entry) => Object.freeze(entry)));
     if (adjustments.length === 0) continue;
+    seg.balancedRunSpacingAdjusted = true;
     // Merge into the ascending list, one entry per end (paint reads one
     // adjustment per cluster end).
     const merged: { end: number; adjustmentPt: number }[] = [];

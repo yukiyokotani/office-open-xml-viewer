@@ -302,8 +302,8 @@ export type MeasuredTextPlanSegment = Readonly<
      * `measuredWidthPt` and in the cluster offsets. */
     leadingSeamPairPt?: number;
     /** Its cluster-origin operations are split at bidi level changes
-     * (balancedRunSplitPaintIsLevelUniform), so paint places them in bidi
-     * order. Private to the plan. */
+     * (balancedPaintSpacing, a varying segment on a line that may reorder),
+     * so paint places them in bidi order. Private to the plan. */
     levelUniformSplitPaint?: true;
   }
 >;
@@ -1217,14 +1217,28 @@ function operationVisibleAdvancesPt(
   });
 }
 
-/** Whether a segment's cluster-origin paint operations are split at bidi
- * level changes. A WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH segment's per-cluster
- * adjustments split its paint wherever they differ, so its operations are
- * split at level changes too and placed in bidi order like floored ones
- * (flooredVisualPaintOperations): Canvas resolves bidirectional order only
- * inside one `fillText`. */
-function balancedRunSplitPaintIsLevelUniform(segment: Readonly<{ balancedRunSpacingPt?: number }>): boolean {
-  return segment.balancedRunSpacingPt !== undefined;
+/** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint of a segment the rule
+ * adjusted (LayoutTextSeg.balancedRunSpacingAdjusted). Canvas gives one
+ * `fillText` one letterSpacing. Where every cluster's effective spacing is
+ * the same (every adjustment, the final one included, is `uniformPt`), the
+ * segment paints exactly as a uniformly spaced one does on main: its
+ * contextual operation, at that spacing. Otherwise its spacing varies and it
+ * paints in groups of equal spacing ({@link textPlanSegment}). */
+function balancedPaintSpacing(
+  segment: Readonly<Pick<LayoutTextSeg, 'punctuationCompressions'>>,
+  clusterEnds: readonly number[],
+): Readonly<{ uniformPt: number }> | 'varying' {
+  const entries = segment.punctuationCompressions ?? [];
+  let at = 0;
+  let uniformPt: number | undefined;
+  for (const end of clusterEnds) {
+    while (at < entries.length && entries[at]!.end < end) at += 1;
+    const adjustmentPt = entries[at]?.end === end ? entries[at]!.adjustmentPt : 0;
+    if (uniformPt === undefined) uniformPt = adjustmentPt;
+    else if (adjustmentPt !== uniformPt) return 'varying';
+  }
+  // An entry that is no cluster's end cannot be painted by one spacing.
+  return entries.every((entry) => clusterEnds.includes(entry.end)) ? { uniformPt: uniformPt ?? 0 } : 'varying';
 }
 
 /** Whether placing split operations in `direction` can differ from logical
@@ -1252,10 +1266,10 @@ function flooredVisualPaintOperations(
   const visibleText = text.slice(0, visibleEnd - textStart);
   if (!splitPaintNeedsBidi(visibleText, direction)) return operations;
   const levels = resolvedBidiLevels(visibleText, direction);
-  // Placement needs level-uniform operations. Floored and balanced
-  // cluster-origin operations are split at level changes; any other split
+  // Placement needs level-uniform operations. Balanced cluster-origin
+  // operations are split at level changes; any other split of them
   // (justification cuts of one unsplit operation) keeps its logical order.
-  if (operations.some((operation) => {
+  if (levelUniformSplit && operations.some((operation) => {
     const from = operation.range.start - textStart;
     const to = Math.min(operation.range.end, visibleEnd) - textStart;
     for (let index = from + 1; index < to; index += 1) if (levels[index] !== levels[from]) return true;
@@ -3587,7 +3601,8 @@ function textPlanSegment(
   sourceRuns?: TextPlacement['sourceRuns'],
   rubyPieces?: readonly LayoutTextSeg[],
   /** The line may be painted in bidi order (a right-to-left base or
-   * right-to-left text on it, segmentsHaveRtl). */
+   * right-to-left text on it, segmentsHaveRtl). Read only for a balanced
+   * segment whose spacing varies. */
   lineMayReorder = false,
 ): MeasuredTextPlanSegment | MeasuredAnchorHostPlanSegment {
   if (segment.metricOnly) {
@@ -4035,14 +4050,25 @@ function textPlanSegment(
     }
   }
   const hasFlooredClusters = splitFlooredStarts.size > 0;
-  // A balanced-spacing segment on a line that may reorder is split at bidi
-  // level changes (balancedRunSplitPaintIsLevelUniform). There its final
-  // cluster's second spacing becomes internal spacing too once reordered, so
-  // any adjustment takes the cluster-origin path.
-  const balancedSplitAtLevels = lineMayReorder && balancedRunSplitPaintIsLevelUniform(segment);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH (balancedPaintSpacing): a
+  // segment the rule did not adjust takes main's paint unchanged; one of
+  // uniform spacing paints as a uniformly spaced segment (no cluster-origin
+  // operations, letterSpacing pitch plus that spacing); only one whose
+  // spacing varies (or that has floored clusters) is grouped below.
+  const balancedPaint = segment.balancedRunSpacingAdjusted === true && !segment.verticalRun && !segment.tateChuYoko
+    ? hasFlooredClusters ? 'varying' as const
+      : balancedPaintSpacing(segment, clusters.map((cluster) => cluster.range.end - sourceOffset))
+    : undefined;
+  const balancedVarying = balancedPaint === 'varying';
+  const balancedUniformPt = typeof balancedPaint === 'object' ? balancedPaint.uniformPt : 0;
+  // A varying segment on a line that may reorder is split at bidi level
+  // changes and placed in bidi order at paint, as floored operations are;
+  // there its final cluster's second spacing becomes internal spacing once
+  // reordered.
+  const balancedSplitAtLevels = balancedVarying && lineMayReorder;
   const clusterOriginPaintOps = !segment.verticalRun && !segment.tateChuYoko
-    && (hasInternalPunctuationCompression || hasFlooredClusters
-      || (balancedSplitAtLevels && (segment.punctuationCompressions?.length ?? 0) > 0));
+    && (balancedVarying
+      || (typeof balancedPaint !== 'object' && (hasInternalPunctuationCompression || hasFlooredClusters)));
   const unpaddedPaintOps = segment.verticalRun
     ? (() => {
         if (!verticalGlyphMeasurement) {
@@ -4093,16 +4119,17 @@ function textPlanSegment(
             const template = paintOps[0]!;
             // Split operations are placed in bidi order at paint, so each
             // stays level-uniform whichever direction the line resolves:
-            // floored ones, and a balanced-spacing segment's adjusted ones
-            // (balancedRunSplitPaintIsLevelUniform).
+            // floored ones, and a varying balanced segment's on a line that
+            // may reorder.
             const levelChanges = hasFlooredClusters || balancedSplitAtLevels
               ? bidiLevelChanges(segment.text) : undefined;
-            // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH's second spacing is
-            // spacing, not compression: clusters whose effective spacing is
-            // equal paint as one contextual operation (letterSpacing is that
-            // spacing), exactly as a uniformly spaced run does, and the paint
-            // splits only where the effective spacing changes. A compressed
-            // cluster keeps the neutrality check below.
+            // A varying balanced segment (balancedPaintSpacing): its second
+            // spacing is spacing, not compression. Clusters of equal
+            // effective spacing paint as one contextual operation and the
+            // paint splits only where the spacing changes; a group that
+            // begins at such a change takes more clusters only if its first
+            // cluster paints at its contextual advance alone. A compressed
+            // cluster keeps main's check.
             const balancedSpacingPt = segment.balancedRunSpacingPt;
             const spacingOnly = (adjustment: number | null) => adjustment === null
               || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt);
@@ -4177,20 +4204,20 @@ function textPlanSegment(
               if (previous && !floored && !previous.floored
                 && previous.adjustmentPt === adjustmentPt
                 && !levelChanges?.(cluster.range.start - sourceOffset)
-                // Both ends of the seam: a group that begins with a
-                // context-dependent cluster (the second of a kerned pair)
-                // would draw it at its isolated advance and move every
-                // cluster after it, so nothing joins such a group. That
-                // holds for an unadjusted group too, wherever it begins
-                // after another group (the segment's first group starts
-                // where its contextual measurement starts).
-                && (previous === groups[0] && spacingOnly(adjustmentPt)
-                  || (previous.neutral ??= joinsShapingNeutrally(
+                && (balancedVarying
+                  // A group that begins with a context-dependent cluster
+                  // (the second of a kerned pair) would draw it at its
+                  // isolated advance and move every cluster after it, so
+                  // nothing joins such a group; the segment's first group
+                  // starts where its contextual measurement starts.
+                  ? (previous === groups[0] || (previous.neutral ??= joinsShapingNeutrally(
                     previous.start - sourceOffset, previous.end - sourceOffset,
-                  )))
-                && (spacingOnly(adjustmentPt) || joinsShapingNeutrally(
-                  cluster.range.start - sourceOffset, relativeEnd,
-                ))) {
+                  ))) && (spacingOnly(adjustmentPt) || joinsShapingNeutrally(
+                    cluster.range.start - sourceOffset, relativeEnd,
+                  ))
+                  : adjustmentPt === null || joinsShapingNeutrally(
+                    cluster.range.start - sourceOffset, relativeEnd,
+                  ))) {
                 previous.end = cluster.range.end;
               } else {
                 groups.push({
@@ -4345,7 +4372,7 @@ function textPlanSegment(
           ? 0
           : clusterOriginPaintOps
             ? operation.letterSpacingPt
-            : pitchPt,
+            : pitchPt + balancedUniformPt,
       ...(!segment.verticalRun && segment.selectedFaceInkBounds
         ? { inkBounds: segment.selectedFaceInkBounds }
         : {}),
@@ -4905,7 +4932,7 @@ function planMeasuredLines(
           verticalGlyphMeasurement,
           sourceRuns,
           rubyPieces,
-          textSegment.balancedRunSpacingPt !== undefined
+          textSegment.balancedRunSpacingAdjusted === true
             && (lineMayReorder ??= context.baseRtl || segmentsHaveRtl(raw.segments)),
         ));
       }

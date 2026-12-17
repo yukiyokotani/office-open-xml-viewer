@@ -1,0 +1,139 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > leaves 'a context-dependent cluster after a b…' unadjusted with the setting off 1`] = `
+[
+  [
+    [
+      "本文）｠ｶ",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "後",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+]
+`;
+
+exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > leaves 'a kerned bracket before a differently…' unadjusted with the setting off 1`] = `
+[
+  [
+    [
+      "ア．（",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "説明）",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "שלום",
+      0,
+      0,
+      "rtl",
+    ],
+  ],
+]
+`;
+
+exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > leaves 'a kerned mark pair' unadjusted with the setting off 1`] = `
+[
+  [
+    [
+      "本文。）次",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "後",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+]
+`;
+
+exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > leaves 'brackets resolved right to left' unadjusted with the setting off 1`] = `
+[
+  [
+    [
+      "שלום",
+      0,
+      0,
+      "rtl",
+    ],
+  ],
+  [
+    [
+      "（（））",
+      1,
+      0,
+      "rtl",
+    ],
+  ],
+  [
+    [
+      "אברהם",
+      0,
+      0,
+      "rtl",
+    ],
+  ],
+]
+`;
+
+exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > leaves 'compressed punctuation before a kerne…' unadjusted with the setting off 1`] = `
+[
+  [
+    [
+      "本文",
+      0,
+      0,
+      "ltr",
+    ],
+    [
+      "）",
+      -5,
+      20,
+      "ltr",
+    ],
+    [
+      "「（後",
+      0,
+      25,
+      "ltr",
+    ],
+  ],
+]
+`;
+
+exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > leaves 'kerned opening brackets' unadjusted with the setting off 1`] = `
+[
+  [
+    [
+      "（（本文））",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+]
+`;
