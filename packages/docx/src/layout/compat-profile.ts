@@ -69,12 +69,13 @@ export interface DocxCompatProfile {
   readonly overBandCantSplitRow: 'continue' | 'whole' | 'clip';
   /** When the header rows of a continued table (§17.4.49) are repeated on a
    * page: compatibility mode 15 (and any later mode) repeats them only when
-   * the next unit of the table fits below them (`next-unit`); an earlier or
-   * omitted mode repeats them whenever they fit the band themselves
+   * the next unit of the table fits below them (`next-unit`). An omitted
+   * mode keeps a whole row below a band-filling header (`whole-row`).
+   * Earlier modes repeat them whenever they fit the band themselves
    * (`header-rows`), as does a model under the producer setting
    * `__plainTableRowPagination`.
    * @compatRule word-repeated-header-row-admission */
-  readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows';
+  readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows' | 'whole-row';
   /** A row of exact height (§17.4.80) that the band it is offered does not
    * hold is one unit, never cut between its lines: compatibility mode 15
    * (and any later mode) places it whole at a band start and paints it
@@ -415,8 +416,8 @@ export function buildDocxCompatProfile(
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
       : preMode15 ? 'whole' : 'continue',
-    repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true || preMode15
-      ? 'header-rows' : 'next-unit',
+    repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
+      : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'

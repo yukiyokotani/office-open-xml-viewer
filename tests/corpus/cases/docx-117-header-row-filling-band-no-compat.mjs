@@ -11,10 +11,7 @@ import { p, r } from '../lib/wml.mjs';
 // verified for this file (its Office reference PDFs are pending): the
 // header row fills page 2; every later page repeats it and holds one row
 // below it, whole and unclipped, past the bottom margin; the sentence after
-// the table is on a page of its own after row 3. The renderer does not
-// place it so yet: without a compatibility mode it keeps its earlier
-// pagination until that placement is modelled (word-over-band-cell-unit
-// covers mode 15 only).
+// the table is on a page of its own after row 3.
 const { LINES, LIVE_W } = DOCX;
 
 const tr = (trPr, content) => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}`

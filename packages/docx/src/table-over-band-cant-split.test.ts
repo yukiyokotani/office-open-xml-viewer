@@ -548,6 +548,7 @@ describe('adjacent same-style tables', () => {
     };
   });
   const cases: [string, string, string][] = [
+    ['a band-filling header above a two-line row', row(para('H'), HEADER + exact(100)), row(lines('L', 2)) + row(para('R'))],
     ['a filler row before an 11-line cantSplit row', row(para('F'), exact(100)), row(lines('L', 11), CANT_SPLIT)],
     ['a 25-line cantSplit row after a row', row(para('A')), row(lines('L', 25), CANT_SPLIT) + row(para('R2'))],
     ['header rows above a 90pt cantSplit row', row(para('H'), HEADER + exact(20)) + row(lines('A', 9)), row(lines('N', 9), CANT_SPLIT)],

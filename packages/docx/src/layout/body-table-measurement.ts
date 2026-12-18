@@ -1886,7 +1886,9 @@ function wordTableRowPolicies(
   const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
     overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
-    repeatedHeaderRowAdmission: compat.repeatedHeaderRowAdmission,
+    // #2505 measured whole-row admission only on single-column pages.
+    repeatedHeaderRowAdmission: request.multiColumnPage && compat.repeatedHeaderRowAdmission === 'whole-row'
+      ? 'header-rows' : compat.repeatedHeaderRowAdmission,
     overBandExactRow: compat.overBandExactRow === 'plain' ? undefined : compat.overBandExactRow,
     overBandCellUnit: compat.overBandCellUnit === 'clip' || cellUnitOff ? undefined : compat.overBandCellUnit,
   };
@@ -2054,6 +2056,7 @@ function inFlowFragmentCharge(
   return {
     blockExtentPt: fragment.advancePt,
     ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
+    ...(result.cellUnitPastBand ? { deferCellFootnote: true as const } : {}),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
@@ -2348,6 +2351,7 @@ function measureAdjacentGroupAt(
     ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
       ? { endsPhysicalPage: true as const } : {}),
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
+    ...(result.cellUnitPastBand ? { deferCellFootnote: true as const } : {}),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }

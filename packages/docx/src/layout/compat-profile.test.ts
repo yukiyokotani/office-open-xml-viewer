@@ -148,7 +148,7 @@ describe('DocxCompatProfile', () => {
       expect(overBandCantSplitRow, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'whole' : 'continue');
       expect(repeatedHeaderRowAdmission, JSON.stringify(settings))
-        .toBe(mode === undefined || mode < 15 ? 'header-rows' : 'next-unit');
+        .toBe(mode === undefined ? 'whole-row' : mode < 15 ? 'header-rows' : 'next-unit');
       expect(overBandExactRow, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'band-clip' : 'unclipped');
       // Measured with mode 15 only (no compatibilityMode: a follow-up).

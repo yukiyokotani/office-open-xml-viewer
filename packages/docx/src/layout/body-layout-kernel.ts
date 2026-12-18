@@ -211,6 +211,7 @@ export interface AcquiredTableBlock {
   /** The fragment is a whole row placed past a story-narrowed band: the
    * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
   readonly endsPhysicalPage?: true;
+  readonly deferCellFootnote?: true;
   /** Clipped at the band end because a row's authored exact or atLeast track
    * exceeds every band (table-pagination.ts TableFragmentResult). */
   readonly clipsAuthoredTrack?: true;
