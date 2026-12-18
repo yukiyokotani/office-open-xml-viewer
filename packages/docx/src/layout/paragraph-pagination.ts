@@ -13,6 +13,8 @@ import type { ParagraphLayout, WritingMode } from './types.js';
 
 export interface ParagraphFragmentCursor {
   readonly boundary: LineBoundary | null;
+  /** Only the cursor immediately following a covered-page footnote drain. */
+  readonly resumedAfterDeferredNote?: boolean;
   readonly sourceRangeStart?: number;
   readonly uniformRubyAdvancePt?: number;
   /** Whole initial acquisition, including lines consumed on earlier pages. */
@@ -224,7 +226,7 @@ export function selectParagraphFragment(
   }
   const completeReserve = reserveFor(acquired);
   const completeExtentPt = admissionExtent(acquired, true, completeReserve);
-  if (cursor.boundary === null && policy.keepLines && canRelocate
+  if ((cursor.boundary === null || cursor.resumedAfterDeferredNote) && policy.keepLines && canRelocate
     && (
       lineEndLimit !== undefined
       || !atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)

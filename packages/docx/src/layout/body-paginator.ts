@@ -1558,7 +1558,11 @@ function* paginateBodyPassSteps(
     }
     const nextPageIndex = target.flow.pageIndex + 1;
     let reserve: HeaderFooterReserve | undefined = reserves[nextPageIndex];
-    if (!reserve && reserves.length > 0 && notePolicy?.recovering) {
+    if (reserves.length > 0 && notePolicy?.recovering && (!reserve
+      || (target.flow.pageContentEndBlockPt <= target.flow.pageContentStartBlockPt
+        && reserve.observedPage?.owner !== owner.sectionOccurrenceId))) {
+      // On a covered page, the next section’s first page is also unseen for this section. Borrowing
+      // its title-page header can move the section boundary back and forth.
       // Recovery can create destinations beyond the preceding reserve pass.
       // Zero there is the ordinary discovery input, not the fresh page's
       // capacity: using it can force a whole later note into a smaller actual
@@ -2301,6 +2305,10 @@ function* paginateBodyPassSteps(
     reservePt: number;
     continuations: readonly Readonly<{ id: string; cursor: FootnoteCursor | null }>[];
   }>;
+  const deferredFootnotes = (ids: readonly string[]): FootnoteAdmission => Object.freeze({
+    ids, layouts: Object.freeze([]), reservePt: 0,
+    continuations: Object.freeze(ids.map(id => ({ id, cursor: null }))),
+  });
   // §17.18.77 observes committed references even when their measured reserve is zero;
   // footnoteReservePt remains only the page-local geometry charge.
   const hasFootnoteReferenceOnPage = (pageIndex: number): boolean => (
@@ -3318,9 +3326,9 @@ function* paginateBodyPassSteps(
    *
    * Body admission unit: a plan is sized against the smallest body fragment
    * the paragraph's own line constraints let end at or after its reference
-   * line, not against the reference line alone — the whole paragraph for
-   * keepLines at its start (ECMA-376 §17.3.1.14), else the first end that
-   * leaves neither an orphan nor a widow (§17.3.1.44, the selector's rule).
+   * line, not against the reference line alone — all remaining lines for
+   * keepLines at its start or after a covered-page drain (§17.3.1.14),
+   * else the first end that leaves neither an orphan nor a widow (§17.3.1.44).
    * A note head therefore never consumes body space those constraints
    * require. Where the page already has content, that strict unit governs
    * and the selector relocates the paragraph if it does not fit. On a fresh
@@ -3356,7 +3364,7 @@ function* paginateBodyPassSteps(
       /** Whether moving the paragraph on can gain space (the selector's own
        * relocation flag); false only for a genuinely fresh region. */
       canRelocate: boolean;
-      /** keepLines that still governs this fragment (paragraph start). */
+      /** keepLines that still governs this fragment. */
       keepLines: boolean;
       widowControl: boolean;
       lineEndLimit: number | undefined;
@@ -4396,7 +4404,11 @@ function* paginateBodyPassSteps(
         // body bottom, in single- and multi-column regions.
         const hostFloatDeferralRegion = compat.hostFloatBottomMarginDeferral
           && unreservedBodyBottomPt !== undefined;
-        if (cursor.boundary === null && block.keepNext && state.flow.pageHasContent) {
+        // Only a covered-page drain can leave the first usable body band
+        // of this paragraph partially occupied by its own deferred note.
+        if (block.keepNext && (cursor.resumedAfterDeferredNote
+          ? pageCanGainSpaceByRelocating()
+          : cursor.boundary === null && state.flow.pageHasContent)) {
           let keepSetExtentPt = acquired.blockExtentPt;
           // `word-vertical-section-upright-block-table`: the wrapped
           // drawings the keep set's paragraphs anchor, not committed yet: an
@@ -4783,7 +4795,8 @@ function* paginateBodyPassSteps(
                 indivisible: measured.fragmentation.kind === 'indivisible',
                 continuesFromPrevious: fragmentCursor.boundary !== null,
                 entryIndex,
-                keepLines: fragmentCursor.boundary === null && block.keepLines,
+                keepLines: block.keepLines && (fragmentCursor.boundary === null
+                  || (fragmentCursor.resumedAfterDeferredNote === true && canRelocateParagraph)),
                 widowControl: block.widowControl,
                 lineEndLimit: anchorLineBreak,
                 admissionLimitPt: location.availableBounds.heightPt + trailingMarkAdmissionAllowancePt,
@@ -4996,8 +5009,13 @@ function* paginateBodyPassSteps(
           acquired.placement,
           retainedSpaceAfterPt,
         );
-        const notes = plannedNotes
+        let notes = plannedNotes
           ?? footnoteAdmission(selected.fragment, location.availableBounds.widthPt);
+        // Like a zero-charge row, a line on a covered page keeps its reference
+        // but leaves the entire note to the queue before the next body entry.
+        const noteAlone = notes.ids.length > 0 && !noteController
+          && state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt;
+        if (noteAlone) notes = deferredFootnotes(notes.ids);
         assertAdmission(notes.ids, notes.reservePt, selected.admissionExtentPt + notes.reservePt);
         commitFootnotes(notes.ids, notes.layouts, notes.continuations);
         if (acquired.flowRegistryDelta) {
@@ -5013,7 +5031,12 @@ function* paginateBodyPassSteps(
         }
         cursor = selected.nextCursor;
         hostFloatRegionEndsAfterParagraph = hostFloatKeptAtRegionStart && cursor === null;
-        if (cursor) {
+        if (noteAlone) {
+          if (cursor) cursor = Object.freeze({ ...cursor, resumedAfterDeferredNote: true });
+          // Draining already advances the flow. Let paragraph selection use
+          // any space left above the note before advancing again.
+          yield* drainPendingFootnotes(entryIndex);
+        } else if (cursor) {
           yield* commitTransition(
             hostFloatKeptAtRegionStart
               ? advanceToPage(state.flow, state.flow.section, 'overflow')
@@ -5268,10 +5291,7 @@ function* paginateBodyPassSteps(
         // at least one indivisible note unit per note-only page.
         const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === true
           || (emptyBodyInterval && !noteController && acquired.uprightBlockEndPt === undefined && flowChargePt(acquired) === 0));
-        if (noteAlone) {
-          notes = Object.freeze({ ids: notes.ids, layouts: Object.freeze([]), reservePt: 0,
-            continuations: Object.freeze(notes.ids.map(id => ({ id, cursor: null }))) });
-        }
+        if (noteAlone) notes = deferredFootnotes(notes.ids);
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
         // footnotes, whose area starts at the band end: a row painted past
         // the band would lie over them. A fragment that admits notes is
