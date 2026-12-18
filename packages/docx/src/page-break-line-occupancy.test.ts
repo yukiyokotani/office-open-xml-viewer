@@ -61,7 +61,7 @@ const FRAME = (text: string) => '<w:p><w:pPr><w:framePr w:w="1000" w:h="200" w:h
 const room12 = `${lines('L', 8)}${para('P8', '<w:spacing w:line="160" w:lineRule="exact"/>')}`;
 const AUTO = (line: number) => `<w:spacing w:line="${line}" w:lineRule="auto"/>`;
 const sz = (halfPoints: number) => `<w:sz w:val="${halfPoints}"/><w:szCs w:val="${halfPoints}"/>`;
-const sectPr = (extra = '') => `<w:sectPr><w:pgSz w:w="4000" w:h="2800"/>
+const sectPr = (extra = '', heightTwips = 2800) => `<w:sectPr><w:pgSz w:w="4000" w:h="${heightTwips}"/>
   <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${extra}</w:sectPr>`;
 
 type Options = Readonly<{
@@ -213,6 +213,21 @@ function textsOf(pages: ReturnType<typeof layoutPages>) {
 }
 const range = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${String(i + 1).padStart(2, '0')}`).join(',');
 const R12 = `${range('L', 8)},P8`;
+
+// #2545: a 515 pt band leaves 15 or 5 pt for a 430/240 × 8 pt text line.
+it.each([
+  [20, true, 2],
+  [50, true, 2],
+  [51, true, 3],
+  [51, false, 3],
+] as const)('fits the spaces before a page break after %i lines (narrow=%s)', (count, narrow, pageCount) => {
+  const indent = narrow ? '<w:ind w:right="3144"/>' : '';
+  const spaces = `<w:p><w:pPr>${AUTO(430)}${indent}</w:pPr><w:r><w:t xml:space="preserve">    </w:t><w:br w:type="page"/></w:r></w:p>`;
+  const section = sectPr('', 11100);
+  const pages = layout(lines('L', count) + spaces + para('NEXT') + section, { ownSection: true });
+  const filler = range('L', count);
+  expect(pages).toEqual(pageCount === 3 ? [filler, '    ', 'NEXT'] : [`${filler},    `, 'NEXT']);
+});
 
 describe.each([[15], [14], [12], [undefined]] as const)('compatibility mode %s', (mode) => {
   it('moves a break paragraph whose line a full page does not hold, leaving that page empty', () => {

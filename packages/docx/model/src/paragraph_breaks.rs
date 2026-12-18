@@ -1,6 +1,7 @@
 //! Shared paragraph hard-break normalization policy. Authoritative page and
 //! column breaks become body-level pieces; rendered-page cache hints are
-//! removed. Whitespace and line-break-only chunks are not visible paragraphs.
+//! removed. Whitespace and line-break-only chunks are omitted except for
+//! preserved DOCX spaces preceding a single terminal page break.
 //! Leading empty chunks are omitted, while trailing hard breaks are retained
 //! and marked as belonging to the source paragraph. splitPgBreakAndParaMark
 //! additionally retains the final paragraph mark after a terminal page break;
@@ -42,7 +43,7 @@ pub fn split_para_on_page_breaks(
     split_pg_break_and_para_mark: bool,
 ) -> Vec<ParaPiece> {
     let mut pieces = Vec::new();
-    let result = visit_para_on_page_breaks(para, split_pg_break_and_para_mark, |piece| {
+    let result = visit_break_pieces(para, split_pg_break_and_para_mark, true, |piece| {
         pieces.push(piece);
         Ok::<(), std::convert::Infallible>(())
     });
@@ -88,8 +89,17 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
 }
 
 pub fn visit_para_on_page_breaks<E>(
+    para: DocParagraph,
+    split_pg_break_and_para_mark: bool,
+    emit: impl FnMut(ParaPiece) -> Result<(), E>,
+) -> Result<(), E> {
+    visit_break_pieces(para, split_pg_break_and_para_mark, false, emit)
+}
+
+fn visit_break_pieces<E>(
     mut para: DocParagraph,
     split_pg_break_and_para_mark: bool,
+    preserve_docx_spaces: bool,
     mut emit: impl FnMut(ParaPiece) -> Result<(), E>,
 ) -> Result<(), E> {
     let is_hard_break = |run: &DocRun| {
@@ -201,6 +211,16 @@ pub fn visit_para_on_page_breaks<E>(
                 )
         })
     };
+    // Preserved w:t spaces (§17.3.3.31) own a text line before w:br
+    // (§17.3.3.1). Keep its runs for ordinary line measurement, leaving
+    // empty breaks, other whitespace and the binary DOC reader unchanged.
+    let space_line = preserve_docx_spaces
+        && matches!(seps.as_slice(), [ParaPiece::PageBreak { .. }])
+        && chunks[1].is_empty()
+        && !chunks[0].is_empty()
+        && chunks[0].iter().all(|run| {
+            matches!(run, DocRun::Text(text) if !text.text.is_empty() && text.text.bytes().all(|b| b == b' '))
+        });
     let mut retained_chunks = chunks.len();
     while retained_chunks > 1 && !has_visible(&chunks[retained_chunks - 1]) {
         work(1);
@@ -241,7 +261,7 @@ pub fn visit_para_on_page_breaks<E>(
         para.page_break_before = false;
     }
     for (index, runs) in chunks.into_iter().enumerate() {
-        if index == 0 && !has_visible(&runs) {
+        if index == 0 && !space_line && !visibility[0] {
             continue;
         }
         if index > 0 {
