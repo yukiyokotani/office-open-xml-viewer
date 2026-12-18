@@ -51,7 +51,7 @@ const stubMeasure = {
 } as unknown as CanvasRenderingContext2D;
 
 type Options = Readonly<{
-  mode?: 11 | 12 | 14 | 15; narrow?: boolean; plain?: boolean; footnote?: boolean; columns?: number;
+  mode?: 11 | 12 | 14 | 15; narrow?: boolean; plain?: boolean; footnote?: true | readonly string[]; columns?: number;
   /** Top and bottom page margins in twips, in place of the 100pt or 4pt band. */
   margins?: readonly [number, number];
   /** Add the 1x1 PNG `word/media/a.png` as relationship `img`. */
@@ -60,7 +60,7 @@ type Options = Readonly<{
   headers?: Readonly<{ first: string; default: string }>;
 }>;
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
-function layout(body: string, { mode, narrow = false, plain = false, footnote = false, columns = 1, margins, image = false, headers }: Options = {}) {
+function layout(body: string, { mode, narrow = false, plain = false, footnote, columns = 1, margins, image = false, headers }: Options = {}) {
   const [top, bottom] = margins ?? (narrow ? [1520, 1200] : [400, 400]);
   // The two-column page is twice as wide, so each column is as wide as the
   // one-column page's.
@@ -91,7 +91,8 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote = 
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
     </w:docDefaults></w:styles>`],
-    ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}<w:footnote w:id="1">${para('NOTE')}</w:footnote></w:footnotes>`] as [string, string]] : []),
+    ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}${(footnote === true ? [para('NOTE')] : footnote)
+      .map((body, index) => `<w:footnote w:id="${index + 1}">${body}</w:footnote>`).join('')}</w:footnotes>`] as [string, string]] : []),
     ...(mode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
     </w:compat></w:settings>`] as [string, string]] : []),
@@ -428,11 +429,14 @@ describe('authored modes and page breaks', () => {
   });
 });
 
+const overPageLineTable = table(
+  row(para('H'), HEADER + '<w:trHeight w:val="1680" w:hRule="exact"/>')
+  + row(para('T', true).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>')),
+);
+
 describe('Windows Word round 3 (#2505)', () => {
   it.each([15 as const, undefined])('places a footnoted over-page line in mode %s', mode => {
-    const header = row(para('H'), HEADER + '<w:trHeight w:val="1680" w:hRule="exact"/>');
-    const line = para('T', true).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>');
-    const pages = layout(table(header + row(line)), { mode, footnote: true });
+    const pages = layout(overPageLineTable, { mode, footnote: true });
     expect(textsOf(pages)).toEqual(['H', mode ? 'T,1' : 'H,T,1', '']);
     expect(pages.map(page => page.layers.notes.length)).toEqual(mode ? [0, 0, 1] : [0, 1, 0]);
     expect(extentsOf(pages)[1]).toEqual([100, mode ? 110 : 194, false]);
@@ -483,5 +487,46 @@ describe('Windows Word round 3 (#2505)', () => {
     expect(tablesOf(pages).slice(1).map(t => [t.flowBounds.yPt, t.inkBounds.heightPt, t.clipBounds]))
       .toEqual(Array(5).fill([120, 10, undefined]));
     expect(textsOf(pages).slice(1)).toEqual(['L11', 'L12', 'L13', 'L14', 'L15']);
+  });
+});
+
+describe('paragraph footnotes after a row under a default header (#2505)', () => {
+  const headers = { first: para('First'), default: lines('H', 12) };
+  const sect = `<w:p><w:pPr><w:sectPr>
+    <w:headerReference w:type="first" r:id="hFirst"/><w:headerReference w:type="default" r:id="hDefault"/>
+    <w:pgSz w:w="4000" w:h="2800"/>
+    <w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>
+    <w:titlePg/></w:sectPr></w:pPr></w:p>`;
+  const first = row(lines('L', 15), '<w:cantSplit/>');
+  const lead = ['L01,L02,L03,L04,L05,L06,L07,L08,L09,L10', 'L11', 'L12', 'L13', 'L14', 'L15'];
+  const ref = para('N', true);
+
+  it.each([
+    ['ordinary flow', '', ['N,1,AFTER'], []],
+    ['page break', '<w:p><w:r><w:br w:type="page"/></w:r></w:p>', ['N,1', 'AFTER'], []],
+    ['next section', sect, ['N,1', 'AFTER'], []],
+    ['three lines before the next section', lines('Y', 3) + sect, ['N,1,Y01,Y02', 'Y03', 'AFTER'], ['Y01', 'Y02', 'Y03']],
+  ] as const)('keeps the reference and drains the note before following text in %s', (_, between, legacy, intervening) => {
+    const body = table(first) + ref + between + para('AFTER');
+    // Without compatibilityMode the header leaves room for the note on the reference page.
+    const ordinary = layout(body, { headers, footnote: true });
+    expect(textsOf(ordinary)).toEqual([lead.join(','), ...legacy]);
+    expect(textsOf(ordinary, 'notes')).toEqual(['', 'NOTE', ...legacy.slice(1).map(() => '')]);
+
+    const pages = layout(body, { mode: 15, headers, footnote: true });
+    expect(textsOf(pages)).toEqual([...lead, 'N,1', '', ...intervening, 'AFTER']);
+    expect(textsOf(pages, 'notes')).toEqual([...lead.map(() => ''), '', 'NOTE', ...intervening.map(() => ''), '']);
+  });
+
+  it.each([
+    ['following row', table(first + row(ref)), [...lead, 'N,1']],
+    ['over-page line', overPageLineTable, ['H', 'T,1']],
+  ] as const)('drains cell and paragraph notes in order before the section changes (%s)', (_, body, start) => {
+    const second = ref.replace('w:id="1"', 'w:id="2"');
+    const pages = layout(body + second + sect + para('AFTER'), {
+      mode: 15, headers, footnote: [lines('A', 4), lines('B', 3)],
+    });
+    expect(textsOf(pages)).toEqual([...start, '', '', '', '', 'N,2', '', '', '', 'AFTER']);
+    expect(textsOf(pages, 'notes')).toEqual([...start.map(() => ''), 'A01', 'A02', 'A03', 'A04', '', 'B01', 'B02', 'B03', '']);
   });
 });

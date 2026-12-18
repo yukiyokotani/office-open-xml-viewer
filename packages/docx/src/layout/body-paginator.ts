@@ -1558,7 +1558,9 @@ function* paginateBodyPassSteps(
     }
     const nextPageIndex = target.flow.pageIndex + 1;
     let reserve: HeaderFooterReserve | undefined = reserves[nextPageIndex];
-    if (!reserve && reserves.length > 0 && notePolicy?.recovering) {
+    if (reserves.length > 0 && notePolicy?.recovering && reserve?.observedPage?.owner !== owner.sectionOccurrenceId) {
+      // A next section's first page is also unseen for this section. Borrowing
+      // its title-page header can move the section boundary back and forth.
       // Recovery can create destinations beyond the preceding reserve pass.
       // Zero there is the ordinary discovery input, not the fresh page's
       // capacity: using it can force a whole later note into a smaller actual
@@ -2301,6 +2303,10 @@ function* paginateBodyPassSteps(
     reservePt: number;
     continuations: readonly Readonly<{ id: string; cursor: FootnoteCursor | null }>[];
   }>;
+  const deferredFootnotes = (ids: readonly string[]): FootnoteAdmission => Object.freeze({
+    ids, layouts: Object.freeze([]), reservePt: 0,
+    continuations: Object.freeze(ids.map(id => ({ id, cursor: null }))),
+  });
   // §17.18.77 observes committed references even when their measured reserve is zero;
   // footnoteReservePt remains only the page-local geometry charge.
   const hasFootnoteReferenceOnPage = (pageIndex: number): boolean => (
@@ -4996,8 +5002,13 @@ function* paginateBodyPassSteps(
           acquired.placement,
           retainedSpaceAfterPt,
         );
-        const notes = plannedNotes
+        let notes = plannedNotes
           ?? footnoteAdmission(selected.fragment, location.availableBounds.widthPt);
+        // Like a zero-charge row, a line on a covered page keeps its reference
+        // but leaves the entire note to the queue before the next body entry.
+        const noteAlone = notes.ids.length > 0 && !noteController
+          && state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt;
+        if (noteAlone) notes = deferredFootnotes(notes.ids);
         assertAdmission(notes.ids, notes.reservePt, selected.admissionExtentPt + notes.reservePt);
         commitFootnotes(notes.ids, notes.layouts, notes.continuations);
         if (acquired.flowRegistryDelta) {
@@ -5012,6 +5023,7 @@ function* paginateBodyPassSteps(
           retainUprightPlan(uprightBlocksFor, uprightBlocksIndex, uprightBlocks);
         }
         cursor = selected.nextCursor;
+        if (noteAlone) yield* drainPendingFootnotes(entryIndex);
         hostFloatRegionEndsAfterParagraph = hostFloatKeptAtRegionStart && cursor === null;
         if (cursor) {
           yield* commitTransition(
@@ -5268,10 +5280,7 @@ function* paginateBodyPassSteps(
         // at least one indivisible note unit per note-only page.
         const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === true
           || (emptyBodyInterval && !noteController && acquired.uprightBlockEndPt === undefined && flowChargePt(acquired) === 0));
-        if (noteAlone) {
-          notes = Object.freeze({ ids: notes.ids, layouts: Object.freeze([]), reservePt: 0,
-            continuations: Object.freeze(notes.ids.map(id => ({ id, cursor: null }))) });
-        }
+        if (noteAlone) notes = deferredFootnotes(notes.ids);
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
         // footnotes, whose area starts at the band end: a row painted past
         // the band would lie over them. A fragment that admits notes is
