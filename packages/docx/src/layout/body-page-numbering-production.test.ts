@@ -447,6 +447,23 @@ describe('canonical physical-page numbering', () => {
     expect(layout.pages.map((page) => page.pageNumber.displayNumber)).toEqual([1, 2]);
   });
 
+  it.each([
+    [1, [1, 2, 1]],
+    [2, [1, 2, null, 2]],
+  ] as const)('uses the retained restart after a leading page break before nextPage start %i without fields', (start, expected) => {
+    const numbered = (id: string, start: number) => owner(id, {
+      evenAndOddHeaders: true, pageNumbering: { start, format: null },
+    });
+    const layout = paginate(numbered('out', 2), [
+      { kind: 'authored-break', source: bodySource(0), break: 'page' },
+      bodyBlock(1),
+      { kind: 'begin-section', source: bodySource(10), section: numbered('in', start) },
+      bodyBlock(2),
+    ], new Map());
+
+    expect(layout.pages.map(page => page.parityBlank ? null : page.pageNumber.displayNumber)).toEqual(expected);
+  });
+
   // Windows Word #2545. First section pages, incoming type/start, PDF order.
   it.each([
     ['eo', [1], 'nextPage', 1, '1 _ 1 2'],

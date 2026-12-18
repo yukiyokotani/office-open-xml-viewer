@@ -1060,7 +1060,7 @@ function sectionContentPage(draft: CanonicalPageDraft) {
 }
 
 /** ECMA-376 §§17.6.12, 17.18.77. Windows Word 16.0.20625 (#2545,
- * 45 controls varying one parameter at a time) rounds the displayed start
+ * 31 controls varying one parameter at a time) rounds the displayed start
  * up to the requested parity even without facing pages. Only evenAndOddHeaders
  * or mirrorMargins inserts an empty sheet when adjacent displayed numbers
  * have equal parity, including nextPage restarts. No padding for continuous
@@ -8601,7 +8601,15 @@ export function* paginateBodySteps(
           ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;
       },
-      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,
+      // An authored empty opening can move the restart anchor at finalization.
+      // Replay with that observation if it changes padding, even without fields.
+      // A section blank carries the outgoing displayed number.
+      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage
+        || seed.pageStoryContexts.some((context, index, pages) => {
+          if (index === 0 || !context.firstPageOfSection) return false;
+          const previous = pages[index - 1]!;
+          return previous.sectionBlank !== (sectionBlankKind(context.owner, previous.pageNumber.displayNumber) === 'section');
+        }),
       limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;
