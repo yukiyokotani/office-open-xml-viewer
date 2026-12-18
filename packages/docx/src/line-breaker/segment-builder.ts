@@ -645,12 +645,19 @@ export function uax14SeamJoins(previous: string, current: string, beforeCp: numb
   // after a combining mark or ZWJ.
   const seamCp = [...previous].at(-1)?.codePointAt(0);
   if (seamCp === undefined) return false;
-  if (isUax14QuotationOrInseparableNoBreakPair(seamCp, afterCp)) return true;
-  // After an ellipsis. UAX #14 allows a break between IN and a following
-  // letter, digit or opening bracket (LB31); Word for Windows 16.0.20625
-  // keeps `…a`, `“…a`, `“…1`, `“…(a` and `a…b` whole and moves them to the
-  // next line (#2545 brk2/brk3 controls). Other followers keep UAX #14.
-  return lineBreakClass(seamCp) === 'IN' && WORD_ELLIPSIS_JOINED_FOLLOWERS.has(lineBreakClass(afterCp));
+  return isUax14QuotationOrInseparableNoBreakPair(seamCp, afterCp) || wordEllipsisSeamJoins(previous, current);
+}
+
+/** After an ellipsis. UAX #14 allows a break between IN and a following
+ * letter, digit or opening bracket (LB31); Word for Windows 16.0.20625 keeps
+ * `…a`, `“…a`, `“…1`, `“…(a` and `a…b` whole and moves them to the next line
+ * (#2545 brk2/brk3 controls). Other followers keep UAX #14. Judged on the
+ * scalars at the seam, like the quotation pairs. */
+function wordEllipsisSeamJoins(previous: string, current: string): boolean {
+  const seamCp = [...previous].at(-1)?.codePointAt(0);
+  const afterCp = current.codePointAt(0);
+  return seamCp !== undefined && afterCp !== undefined && lineBreakClass(seamCp) === 'IN'
+    && WORD_ELLIPSIS_JOINED_FOLLOWERS.has(lineBreakClass(afterCp));
 }
 
 /** Line-break classes that Word joins to a preceding ellipsis (see uax14SeamJoins). */
@@ -1110,7 +1117,7 @@ export function finalizeBuiltSegments(
     if (!('text' in prev)) continue;
     if (/\s$/.test(prev.text) && !spaceJoined) continue;
     cur.joinPrev = true;
-    if (spaceJoined) cur.spaceJoinPrev = true;
+    if (spaceJoined) cur.softJoinPrev = true;
   }
 
   // Preserve the established Word/JLReq line-end allowance for U+3000 across
@@ -1146,7 +1153,13 @@ export function finalizeBuiltSegments(
     // Whitespace on either side of the seam is a wrap boundary; decide it
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
-    if (uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+    const beforeCp = [...prev.text].at(-1)?.codePointAt(0);
+    if (!uax14SeamJoins(prev.text, cur.text, beforeCp)) continue;
+    cur.joinPrev = true;
+    // A Word glue that UAX #14 does not make keeps the seam as a fallback.
+    const afterCp = cur.text.codePointAt(0)!;
+    if (!isUax14NoBreakPair(beforeCp!, afterCp) && !isUax14QuotationOrInseparableNoBreakPair(beforeCp!, afterCp)
+      && wordEllipsisSeamJoins(prev.text, cur.text)) cur.softJoinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment

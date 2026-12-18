@@ -165,3 +165,11 @@ describe('space-joined non-starters never overflow the column (#2657 review)', (
     expect(lineOf(lines, 'aaaa')).toContain('\u2026');
   });
 });
+
+describe('an ellipsis join never overflows the column (#2657 review)', () => {
+  it('breaks an over-long word after an ellipsis that ends a full line', async () => {
+    const lines = linesByY(await render(['wor', '\u2026', 'a'.repeat(90)], 100));
+    const widest = Math.max(...lines.map((g) => { const l = g.at(-1)!; return l.x + [...l.text].length * FONT_PX; }));
+    expect(widest).toBeLessThanOrEqual(100);
+  });
+});
