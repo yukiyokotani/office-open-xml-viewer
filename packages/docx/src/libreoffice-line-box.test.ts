@@ -320,8 +320,10 @@ describe('LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT', () => {
     expect((second!.layers.body[0] as ParagraphLayout).lines[0]!.bounds.yPt).toBeCloseTo(20, 6);
   });
 
-  it('keeps charging DOCX lines their whole advance', () => {
-    expect(pageOf(31.2 + 15.65)).toEqual([2, 2]);
-    expect(pageOf(31.2 + 31.25)).toEqual([3, 1]);
+  it('leaves DOCX lines to WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
+    // Next's Word single line (1.3 em, 15.6 pt) decides, as LibreOffice's
+    // natural line does here (word-auto-multiple-line-page-fit.test.ts).
+    expect(pageOf(31.2 + 15.65)).toEqual([3, 1]);
+    expect(pageOf(31.2 + 15.5)).toEqual([2, 2]);
   });
 });

@@ -262,8 +262,8 @@ const GRID_PLAIN_PARAGRAPH_KEYS = new Set([
   'lineFrame',
 ]);
 const GRID_PLAIN_LINE_KEYS = new Set([
-  'range', 'bounds', 'baselinePt', 'advancePt', 'gridAfterLeadingPt', 'pageEdgeOverhangPt', 'placements',
-  'wrapBounds', 'wrapFragments', 'justificationExpansionPt',
+  'range', 'bounds', 'baselinePt', 'advancePt', 'gridAfterLeadingPt', 'pageEdgeOverhangPt',
+  'pageEdgeOverhangUnreservedBottomOnly', 'placements', 'wrapBounds', 'wrapFragments', 'justificationExpansionPt',
 ]);
 const GRID_PLAIN_TEXT_KEYS = new Set([
   'kind', 'text', 'optionalHyphenGlyph', 'semanticSlotSpans', 'sourceRunIndex',
@@ -436,18 +436,51 @@ export const LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT = defineCompatibilityRule({
   description: 'A producer laying lines out as LibreOffice does (DocumentSettings.__libreOfficeLineBoxes; DOCX never sets it) keeps a line with proportional spacing on a page when its natural line (LIBREOFFICE_FONT_LINE_BOX, before the multiple) fits above the bottom of the text area; the multiple\'s extra space below it may extend past the margin, and the next line starts the next page. Evidence: odt-proportional-line-page-fit controls, A4 with 2 cm margins (text area bottom 785.20 pt), a filler paragraph whose spacing after was bisected to 0.02 pt, then a probe paragraph of 1, 2 or 3 lines (manual line breaks, no widow or orphan control) at 100, 120, 150, 200 and 300%: in 12 pt Liberation Serif (natural line 13.79 pt) the last line kept on the first page starts at most 13.78 pt above the bottom for every multiple (771.41 pt), the first of two lines at 120/150/200/300% leaves 30.34/34.49/41.38/55.19 pt (its full advance plus one natural line), and the middle line of three lines follows the same rule (743.82 and 730.01 pt at 200 and 300%); in 12 pt Hiragino Sans the single line keeps 18.00 pt (its natural line with the 0.5 em gap) at 100 to 300%. An empty paragraph needs its natural line too, also at 100% (an empty 12 pt Liberation Serif paragraph stays with 13.78 pt left at 100 and 200%), so Word\'s below-baseline empty-mark allowance does not apply. The line that moves starts the next page at its top. A footnote area is a bottom of the same kind: with 10 pt Liberation Serif footnotes (separator 0.1 cm before and after, 0.018 cm line) the 200% threshold moved by exactly the area height (17.58 pt for one note line, 40.66 pt for three, against 17.67 and 40.65 pt), whether the reference sits in an earlier paragraph or on the kept line itself, so the kept line\'s natural line ends above the area and its extra space hangs into it (a one-line note: line top 753.66 pt, natural end 767.45 pt, area top 767.53 pt); the body\'s flow charge therefore ends at the area, as it ends at the margin. Only proportional multiples above 100% on unsnapped lines are covered; other trailing extents keep their own admission rules.',
 });
 
-/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT}: the fit extent of a
+export const WORD_AUTO_MULTIPLE_LINE_PAGE_FIT = defineCompatibilityRule({
+  id: 'word-auto-multiple-line-page-fit',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-auto-line-page-fit',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365 (16.0.20625)',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.33 defines an automatic line spacing (lineRule auto) as a multiple of the single line but not which part of the line must fit above the bottom of the text area. Word keeps the last line of a page when its single line (the line top plus the single line height) ends at or above the body bottom; the extra space of a multiple above 1, which lies below the text, may hang past the bottom margin, and the next line starts the next page. Evidence: Windows Word controls, Letter, 1 in margins, 42 sections whose bottom margin grows by 1 pt, the first page of each counted, Calibri 11 pt (single line 13.43 pt): at 1.15, 1.5, 2.0 and 3.0 the last line kept is the one whose top plus single line ends at or above the body bottom (1.5: line top 696.4 pt, single end 709.8 pt, kept with the body bottom at 710 pt and moved at 709 pt; 3.0: line top 676.3 pt, kept at 690 pt, moved at 689 pt); a compressed multiple (0.8) needs its whole advance, as before; compatibility mode 14 equals mode 15; a multi-line paragraph, with widow control off and on, has the same thresholds for the page\'s last line; 12 pt space after on every paragraph needs no room at the page bottom; East Asian faces whose single line includes leading split above and below (MS Mincho 10.5 pt, single 13.65 pt; Yu Gothic 10.5 pt, 17.57 pt) at 1.5 need that whole single line. Covered: lines of ordinary main-body paragraphs (not framed, not in a table cell, text box or note) in horizontal single-column sections that define no document grid (a paragraph that does not snap to its section\'s grid is not covered either), at the unreserved physical body bottom of the page where the line lands (a fresh page whose bottom is not yet known is judged by the whole line), under automatic multiples above 1, without ruby, inline pictures or uniformly raised or lowered text. Kept on the earlier path (the whole line must fit), unmeasured: a page or column with a footnote area or other bottom reservation (including the notes the line itself brings), multi-column sections, table cells, vertical writing, frames, empty paragraphs (WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION), ruby lines, and lines snapped to a document grid (on an 18 pt lines grid an automatic 1.5 line of 27 pt was kept with about 20.6 pt of it inside the body, neither its single nor its whole line).',
+});
+
+/** The page-edge overhang of a fragment's last line (or empty paragraph's
+ * mark line) that this page bottom admits:
+ * LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT always, WORD_AUTO_MULTIPLE_LINE_PAGE_FIT
+ * only at an unreserved single-column body bottom. */
+export function pageEdgeOverhangOf(
+  line: Pick<LineLayout, 'pageEdgeOverhangPt' | 'pageEdgeOverhangUnreservedBottomOnly'> | undefined,
+  pageBottomIsUnreserved: boolean,
+): number {
+  if (line?.pageEdgeOverhangUnreservedBottomOnly && !pageBottomIsUnreserved) return 0;
+  return line?.pageEdgeOverhangPt ?? 0;
+}
+
+function terminalPageEdgeOverhangPt(fragment: ParagraphLayout, pageBottomIsUnreserved: boolean): number {
+  const lastLine = fragment.lines.at(-1);
+  // An empty paragraph's mark line has the same allowance.
+  return pageEdgeOverhangOf(lastLine ?? fragment.paragraphMark, pageBottomIsUnreserved);
+}
+
+/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT} and
+ * {@link WORD_AUTO_MULTIPLE_LINE_PAGE_FIT}: the fit extent of a
  * fragment whose retained extent ends with its last line, without that
  * line's page-edge overhang. Retained content after the line (a bottom
- * border or padding) keeps the extent. */
+ * border or padding) keeps the extent. `pageBottomIsUnreserved`: the region
+ * ends at the physical body bottom of a single-column section with no
+ * footnote area or other reservation, the fragment's own notes included. */
 export function libreOfficeProportionalLineAdmissionExtentPt(
   fragment: ParagraphLayout,
   logicalLineBoxExtentPt: number,
+  pageBottomIsUnreserved: boolean,
 ): number {
   const lastLine = fragment.lines.at(-1);
-  // An empty paragraph's mark line has the same allowance.
   const mark = lastLine ? undefined : fragment.paragraphMark;
-  const overhangPt = (lastLine ?? mark)?.pageEdgeOverhangPt ?? 0;
+  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsUnreserved);
   if (!(overhangPt > 0)) return logicalLineBoxExtentPt;
   const lineEndPt = lastLine
     ? lastLine.bounds.yPt + lastLine.advancePt - fragment.flowBounds.yPt
@@ -462,7 +495,9 @@ export function libreOfficeProportionalLineAdmissionExtentPt(
  * that bottom just as the margin does: the natural line fits above it and the
  * extra space hangs into it, so the charge ends at the reserve and the body
  * never claims the note area. The admission extent stays charged even when a
- * fragment is forced into a region it overflows. */
+ * fragment is forced into a region it overflows. A
+ * WORD_AUTO_MULTIPLE_LINE_PAGE_FIT overhang is never admitted beside such a
+ * reserve, so its charge is unchanged. */
 export function libreOfficeProportionalLineAdmittedExtentPt(
   fragment: ParagraphLayout,
   admittedBlockExtentPt: number,
@@ -470,28 +505,27 @@ export function libreOfficeProportionalLineAdmittedExtentPt(
   reservePt: number,
   admissionExtentPt: number,
 ): number {
-  const lastLine = fragment.lines.at(-1);
-  const mark = lastLine ? undefined : fragment.paragraphMark;
-  const overhangPt = (lastLine ?? mark)?.pageEdgeOverhangPt ?? 0;
-  if (!(overhangPt > 0) || !(reservePt > 0)) return admittedBlockExtentPt;
+  if (!(reservePt > 0)) return admittedBlockExtentPt;
+  const overhangPt = terminalPageEdgeOverhangPt(fragment, false);
+  if (!(overhangPt > 0)) return admittedBlockExtentPt;
   return Math.min(admittedBlockExtentPt, Math.max(admissionExtentPt, availableBlockExtentPt - reservePt));
 }
 
-/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT}: the part of a fragment's
+/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT} and
+ * {@link WORD_AUTO_MULTIPLE_LINE_PAGE_FIT}: the part of a fragment's
  * retained space after that remains inside a flow charge shorter than its
  * advance. The space after follows the last line's extra space, so the region
  * bottom (margin or footnote area) cuts it first: content-owned bounds keep
  * the hanging line, and a following paragraph's spacing collapse cannot rewind
- * the cursor into that line. Fragments without an overhang keep their whole
- * retained space after. */
+ * the cursor into that line. Fragments without an admitted overhang keep their
+ * whole retained space after. */
 export function libreOfficeProportionalLineRetainedSpaceAfterPt(
   fragment: ParagraphLayout,
   chargePt: number,
+  pageBottomIsUnreserved: boolean,
 ): number {
   const afterPt = fragment.spacing.afterPt;
-  const lastLine = fragment.lines.at(-1);
-  const mark = lastLine ? undefined : fragment.paragraphMark;
-  const overhangPt = (lastLine ?? mark)?.pageEdgeOverhangPt ?? 0;
+  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsUnreserved);
   if (!(overhangPt > 0)) return afterPt;
   return Math.max(0, Math.min(afterPt, afterPt - (fragment.advancePt - chargePt)));
 }

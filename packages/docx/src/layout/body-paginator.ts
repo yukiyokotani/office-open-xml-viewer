@@ -4406,6 +4406,10 @@ function* paginateBodyPassSteps(
         // body bottom, in single- and multi-column regions.
         const hostFloatDeferralRegion = compat.hostFloatBottomMarginDeferral
           && unreservedBodyBottomPt !== undefined;
+        // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT is measured at this edge in
+        // single-column sections only.
+        const unreservedSingleColumnBottom = unreservedBodyBottomPt !== undefined
+          && region.section.columns.length === 1;
         // Only a covered-page drain can leave the first usable body band
         // of this paragraph partially occupied by its own deferred note.
         if (block.keepNext && (cursor.resumedAfterDeferredNote
@@ -4429,6 +4433,10 @@ function* paginateBodyPassSteps(
           let terminalGridParagraph: ParagraphLayout | undefined;
           let terminalWholeParagraphHasPlacements = true;
           let terminalLeadExtentPt = 0;
+          // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: what the terminal's extent
+          // lacks of the whole line on a fresh page, whose bottom is not
+          // judged here.
+          let terminalFreshExtraPt = 0;
           let terminalCompletes = false;
           let hasTerminalBlock = false;
           let terminalStartsFreshRegion = false;
@@ -4498,8 +4506,25 @@ function* paginateBodyPassSteps(
             // The terminal's first fragment under its own keepLines or widow
             // control, unless that fragment and its notes cannot fit a fresh
             // page anyway (then its first line, as without it).
-            const keptLead = !continues && following.keptLeadExtentPt !== undefined
-              && keepSetExtentPt + following.keptLeadExtentPt + footnoteAdmissionForIds(
+            // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: decide whether this bottom
+            // admits the terminal line's overhang before any extent is
+            // chosen: only an unreserved single-column bottom that the keep
+            // set's notes, with the terminal's own, leave unreserved. Every
+            // other region charges the reserved extents, as without the rule.
+            const overhangAdmitted = (ids: readonly string[] | undefined): boolean =>
+              unreservedSingleColumnBottom && footnoteAdmissionForIds(
+                [...keepSetReferenceIds, ...ids ?? []], location.availableBounds.widthPt,
+              ).reservePt === 0;
+            const followingKeptLeadExtentPt = following.reservedKeptLeadExtentPt !== undefined
+              && !overhangAdmitted(following.keptLeadFootnoteReferenceIds)
+              ? following.reservedKeptLeadExtentPt : following.keptLeadExtentPt;
+            const followingLeadContentExtentPt = following.reservedLeadContentExtentPt !== undefined
+              && !overhangAdmitted(following.leadFootnoteReferenceIds)
+              ? following.reservedLeadContentExtentPt : following.leadContentExtentPt;
+            // The fresh-page comparisons charge the whole line.
+            const freshKeptLeadExtentPt = following.reservedKeptLeadExtentPt ?? following.keptLeadExtentPt;
+            const keptLead = !continues && freshKeptLeadExtentPt !== undefined
+              && keepSetExtentPt + freshKeptLeadExtentPt + footnoteAdmissionForIds(
                 [...keepSetReferenceIds, ...following.keptLeadFootnoteReferenceIds ?? []],
                 location.availableBounds.widthPt,
               ).reservePt <= freshPageExtent(state);
@@ -4522,7 +4547,7 @@ function* paginateBodyPassSteps(
             }
             keepSetExtentPt += continues
               ? following.fullExtentPt
-              : keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
+              : keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
             const referenceIds = continues
               ? following.fullFootnoteReferenceIds
               : keptLead ? following.keptLeadFootnoteReferenceIds : following.leadFootnoteReferenceIds;
@@ -4534,7 +4559,9 @@ function* paginateBodyPassSteps(
               terminalGridParagraph = keptLead ? following.keptLeadParagraph : following.leadGridParagraph;
               terminalCompletes = keptLead && following.keptLeadCompletes === true;
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
-              terminalLeadExtentPt = keptLead ? following.keptLeadExtentPt! : following.leadContentExtentPt;
+              terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
+              terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
+                : following.reservedLeadContentExtentPt ?? following.leadContentExtentPt) - terminalLeadExtentPt;
               terminalStartsFreshRegion = following.startsFreshRegion === true
                 || (nextBlock.kind !== 'paragraph' && uprightReleasedHere(sourceKey(nextBlock.source)));
             }
@@ -4586,7 +4613,7 @@ function* paginateBodyPassSteps(
               // `word-vertical-section-upright-block-table`: the table the
               // keep set ends with starts a fresh region from here.
               || terminalStartsFreshRegion)
-            && atMostWithinLayoutPrecision(keepSetAdmissionPt, freshPageExtent(state))
+            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
             yield* commitTransition(
               advanceColumnOrPage(state.flow, 'overflow'),
@@ -4818,6 +4845,7 @@ function* paginateBodyPassSteps(
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
                 ...(unreservedBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt }),
+                ...(unreservedSingleColumnBottom ? { unreservedSingleColumnBottom } : {}),
                 writingMode: activeRegion(state).writingMode,
               ...(anchorLineBreak === undefined ? {} : { lineEndLimit: anchorLineBreak }),
               besideFloatKeepsGridRelief: compat.gridEdgeBesideFloatKeepsRelief,
@@ -4998,7 +5026,9 @@ function* paginateBodyPassSteps(
           pendingFrameRun = null;
         }
         const chargePt = Math.min(selected.admittedBlockExtentPt, location.availableBounds.heightPt);
-        const retainedSpaceAfterPt = libreOfficeProportionalLineRetainedSpaceAfterPt(selected.fragment, chargePt);
+        const retainedSpaceAfterPt = libreOfficeProportionalLineRetainedSpaceAfterPt(
+          selected.fragment, chargePt, unreservedSingleColumnBottom && selected.additionalReservePt === 0,
+        );
         cutSpaceAfterPt = selected.fragment.spacing.afterPt - retainedSpaceAfterPt;
         state = acceptPageNode(
           state,

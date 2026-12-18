@@ -3252,6 +3252,17 @@ function closingPairRootSourceEligible(options: Pick<ParagraphAcquisitionOptions
     && options.source.path.length === 1 && options.ordinaryFlow && options.anchorCellBounds === undefined;
 }
 
+/** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT's measured story: an ordinary top-level
+ * main-body paragraph, not framed, anchored in a cell or a text-frame group
+ * member. The section's columns and page bottom are the paginator's. */
+function wordAutoMultipleOverhangScope(
+  paragraph: Pick<ParagraphAcquisitionInput, 'framePr'>,
+  options: Pick<ParagraphAcquisitionOptions,
+    'source' | 'ordinaryFlow' | 'anchorCellBounds' | 'frameGroupMember'>,
+): boolean {
+  return closingPairRootSourceEligible(options) && !paragraph.framePr && options.frameGroupMember !== true;
+}
+
 /** The measured frame belongs to ordinary root body paragraphs, never a
  * frame, story, table cell, compatibility shape or active document grid.
  * Keep this semantic admission identical in the reusable line-cache key. */
@@ -4548,6 +4559,8 @@ function planMeasuredLines(
    * of the strips beside it: it is float-conditioned
    * (WORD_EXACT_LINE_BASELINE) only when another exclusion meets its band. */
   uprightTableWrapExclusions?: readonly WrapExclusion[],
+  /** {@link wordAutoMultipleOverhangScope} of the acquisition. */
+  wordOverhangScope = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
   const clearOfOtherExclusions = (raw: MeasuredParagraph['lines'][number]['layout']): boolean => {
@@ -4612,6 +4625,13 @@ function planMeasuredLines(
   // paragraph keeps them only where keepsWordLineBoxes says so. Decided once
   // per paragraph, outside the line loop.
   const exactLineBaselinePt = wordExactLineBaselineOffsetPt(context.lineSpacing);
+  // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT scope, per paragraph: an unsnapped
+  // automatic multiple above 1 on a horizontal root-body Word line box.
+  const wordAutoMultipleOverhang = wordOverhangScope
+    && textService?.libreOfficeLineBoxes !== true
+    && !verticalPageFrame && !nonHorizontalContainerFlow && flow.verticalCJK !== true
+    && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
+    && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
       || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]));
@@ -5054,6 +5074,19 @@ function planMeasuredLines(
         raw.eastAsian, raw.gridCountSingle,
       ))
       : 0;
+    // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: a page's last line needs only its
+    // single line; the multiple's extra space (below the text, see
+    // plannedBaselinePt) may hang. Only lines whose advance is the single
+    // line times the multiple (§17.3.1.33): an inline picture's or a
+    // uniformly positioned line's allocation is unmeasured here.
+    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.uniformPositionAuto
+      && !((raw.inlinePictureTextSingle ?? 0) > 0)
+      ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
+      : undefined;
+    const wordOverhangPt = wordSingleLinePt === undefined ? 0 : Math.max(0, Math.min(
+      measuredLine.advancePt - wordSingleLinePt,
+      wordSingleLinePt * (context.lineSpacing!.value - 1),
+    ));
     const retained = context.lineGrid.active ? sealLineCopy({
       ...planned,
       gridAfterLeadingPt: allowsGridLeadingOverhang ? Math.max(0, Math.min(
@@ -5063,6 +5096,10 @@ function planMeasuredLines(
       )) : 0,
     }, [planned]) : pageEdgeOverhangPt > 0
       ? sealLineCopy({ ...planned, pageEdgeOverhangPt }, [planned])
+      : wordOverhangPt > 0
+      ? sealLineCopy({
+        ...planned, pageEdgeOverhangPt: wordOverhangPt, pageEdgeOverhangUnreservedBottomOnly: true,
+      }, [planned])
       : planned;
     return raw.availWidth !== undefined && (raw.availWidth < availableWidthPt || (raw.xOffset ?? 0) !== 0)
       ? sealLineCopy({ ...retained, wrapBounds: {
@@ -8001,6 +8038,8 @@ function paragraphAcquisitionKey(
     // Story/ordinary-flow/cell ownership now changes first-line measurement,
     // not merely retained placement. Own the same admission in both keys.
     numberedWindowScopeEligible(options),
+    // Retained line page-edge overhang (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT).
+    wordAutoMultipleOverhangScope(paragraph, options),
     // This acquired geometry is shared by intrinsic and bounded consumers.
     closingPairRootSourceEligible(options) && closingPairScopeApplies(paragraph, context, environment),
     lineOnly
@@ -8018,6 +8057,7 @@ function paragraphAcquisitionKey(
     [
       context.lineGrid.active,
       context.lineGrid.pitchPt,
+      context.sectionDocumentGrid === true,
       context.characterGrid.active,
       context.characterGrid.kind,
       context.characterGrid.deltaPt,
@@ -9163,6 +9203,7 @@ function projectAcquiredParagraphLines(
         linesBlockReflected(options.environment),
       ),
     options.uprightTableWrapExclusions,
+    wordAutoMultipleOverhangScope(paragraph, options),
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);

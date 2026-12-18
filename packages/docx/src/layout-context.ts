@@ -203,6 +203,9 @@ export interface ParagraphLayoutContext {
   readonly runDirectionUnauthored?: true;
   readonly lineGrid: LineGridPolicy;
   readonly characterGrid: CharacterGridPolicy;
+  /** The section defines a document grid (§17.6.5 type lines, linesAndChars
+   * or snapToChars), whether or not this paragraph snaps to it. */
+  readonly sectionDocumentGrid?: true;
   readonly rightIndentGrid: RightIndentGridPolicy;
   readonly physicalIndentLeftPt: number;
   readonly physicalIndentRightPt: number;
@@ -459,6 +462,7 @@ export function resolveParagraphLayoutContext(
       active: lineGridActive,
       pitchPt: lineGridActive ? section.grid.linePitchPt : null,
     },
+    ...(isSectionLineGrid(section.grid.kind) ? { sectionDocumentGrid: true as const } : {}),
     characterGrid: {
       active: characterGridActive,
       kind: characterGridActive
