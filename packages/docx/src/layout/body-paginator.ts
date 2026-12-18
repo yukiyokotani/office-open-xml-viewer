@@ -5023,9 +5023,12 @@ function* paginateBodyPassSteps(
           retainUprightPlan(uprightBlocksFor, uprightBlocksIndex, uprightBlocks);
         }
         cursor = selected.nextCursor;
-        if (noteAlone) yield* drainPendingFootnotes(entryIndex);
         hostFloatRegionEndsAfterParagraph = hostFloatKeptAtRegionStart && cursor === null;
-        if (cursor) {
+        if (noteAlone) {
+          // Draining already advances the flow. Let paragraph selection use
+          // any space left above the note before advancing again.
+          yield* drainPendingFootnotes(entryIndex);
+        } else if (cursor) {
           yield* commitTransition(
             hostFloatKeptAtRegionStart
               ? advanceToPage(state.flow, state.flow.section, 'overflow')

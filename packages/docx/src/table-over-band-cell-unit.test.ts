@@ -490,6 +490,21 @@ describe('Windows Word round 3 (#2505)', () => {
   });
 });
 
+describe('paragraph continuation after a covered first page (#2505)', () => {
+  // The default header restores a 100pt body band. The note and separator
+  // leave room for eight 10pt lines of the same paragraph.
+  it.each([
+    [['MORE'], ['MORE,AFTER']],
+    [['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], ['MORE,A,B,C,D,E,F,G', 'H,I,AFTER']],
+  ] as const)('uses the space above the deferred note for %j', (rest, expected) => {
+    const continuation = rest.map(text => `<w:br/><w:t>${text}</w:t>`).join('');
+    const body = `<w:p><w:r><w:t>N</w:t></w:r>${NOTE_REF}<w:r>${continuation}</w:r></w:p>${para('AFTER')}`;
+    const pages = layout(body, { mode: 15, headers: { first: lines('H', 12), default: para('D') }, footnote: true });
+    expect(textsOf(pages)).toEqual(['N,1', ...expected]);
+    expect(textsOf(pages, 'notes')).toEqual(['', 'NOTE', ...expected.slice(1).map(() => '')]);
+  });
+});
+
 describe('paragraph footnotes after a row under a default header (#2505)', () => {
   const headers = { first: para('First'), default: lines('H', 12) };
   const sect = `<w:p><w:pPr><w:sectPr>
