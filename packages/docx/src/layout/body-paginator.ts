@@ -1059,26 +1059,9 @@ function sectionContentPage(draft: CanonicalPageDraft) {
   };
 }
 
-/** ECMA-376 §§17.6.12, 17.18.77. Windows Word 16.0.20625 (#2545,
- * 31 controls varying one parameter at a time) rounds the displayed start
- * up to the requested parity even without facing pages. When numbering
- * continues, the skipped number belongs to an empty page. In both Windows
- * and Mac Word PDFs (docx-023-breaks.win.pdf and docx-023-breaks.mac.pdf),
- * without facing pages, 4 → evenPage leaves 5 empty before 6, then oddPage
- * goes straight to 7. With or without facing pages, 2 → oddPage gives 3.
- *
- * With an explicit start, only evenAndOddHeaders or mirrorMargins pads
- * equal adjacent displayed parities, including nextPage restarts. The same
- * parity test covers continuation: only previous + 2 needs padding.
- * No padding for continuous or nextColumn, even on a forced page advance.
- *
- * With evenAndOddHeaders, 1 → next start 1 or 3 pads (also with titlePg
- * or no headers), 2 or omitted does not. After 1,2 the starts 1 and 2
- * reverse those outcomes. A lone 2 behaves like 1,2 and 0 → 1 never pads.
- * Odd start 2 gives 1 / blank / 3 or 1 2 / 3, even start 1 gives 1 / 2.
- * Mirror alone reproduces the padding. With neither setting explicit
- * restarts only renumber. Padding has no stories. We retain the physical
- * NUMPAGES count (unverified in Word). */
+/** WORD_SECTION_START_DISPLAYED_PARITY: the first displayed number of a
+ * section and whether an empty page precedes it, both from displayed numbers.
+ * The empty page has no stories; NUMPAGES keeps the physical count. */
 function sectionStartNumber(owner: BodySectionLayoutInput, previous: number): number {
   const number = owner.pageNumbering.start ?? previous + 1;
   const odd = number % 2 !== 0;
