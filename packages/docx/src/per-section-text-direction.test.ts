@@ -425,7 +425,7 @@ describe('per-section text direction (§17.6.20, issue #1000) — physical page 
       para('H2'),
     ];
     const doc = {
-      section: horizontalBodySection(), body,
+      section: { ...horizontalBodySection(), evenAndOddHeaders: true }, body,
       headers: EMPTY_HF, footers: EMPTY_HF, fontFamilyClasses: {},
     } as unknown as DocxDocumentModel;
     const pages = canonicalLayout(doc).pages;

@@ -475,9 +475,10 @@ export type BodyElement =
    *  here; the FINAL section's settings live on {@link DocxDocumentModel.section}.
    *  `columns` is the ENDING section's `<w:cols>` (§17.6.4; absent ⇒ single
    *  full-width column — the spec default for `@w:num` 1). `kind` is the
-   *  ST_SectionMark (§17.18.79) controlling how the NEXT section starts:
+   *  ST_SectionMark (§17.18.77) for the section ending here:
    *  "continuous" (same page), "nextPage" (default; page break), "oddPage" /
-   *  "evenPage" (page break + parity padding). The paginator switches its active
+   *  "evenPage" (displayed parity). Facing pages may require an empty page
+   *  before any of these page breaks. The paginator switches its active
    *  newspaper-column geometry per section at each marker — fixing the regression
    *  where every section inherited the body-level section's columns.
    *

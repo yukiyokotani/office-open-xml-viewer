@@ -8,7 +8,7 @@ import {
 import type { PageFlowEvent, PageFlowState, PageFlowTransition } from './paginator.js';
 
 export type CanonicalPageDraft = Readonly<{
-  kind: 'content' | 'parity-blank';
+  kind: 'content' | 'parity-blank' | 'section-blank';
   accumulator: LayoutPageAccumulator;
 }>;
 
@@ -57,7 +57,7 @@ export function createCanonicalPageDraft(input: CanonicalPageDraftInput): Canoni
   if (kind === 'content' && accumulator.sectionRegions.length === 0) {
     throw new RangeError('A content page draft requires an initial section region');
   }
-  if (kind === 'parity-blank' && accumulator.sectionRegions.length !== 0) {
+  if (kind !== 'content' && accumulator.sectionRegions.length !== 0) {
     throw new RangeError('A parity blank cannot retain a section region');
   }
   return Object.freeze({ kind, accumulator });

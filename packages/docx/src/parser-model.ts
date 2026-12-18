@@ -349,6 +349,7 @@ export interface ProducerDocumentSettings {
   /** Header and footer stories are shown whole, without Word's displayed
    *  extent (word-header-footer-displayed-extent), as LibreOffice does. */
   readonly __wholeHeaderFooterStories?: boolean;
+  readonly __physicalSectionParity?: boolean;
   /** Lines snapped to an active line grid count cells from each face's own
    *  line box, without Word's Far East 1.3 x usWin rule, as LibreOffice
    *  does, and take their whole cells at the page edge (no grid-leading
@@ -468,6 +469,7 @@ export function documentTypographySettingsInput(
 }
 
 export interface DocumentPageLayoutSettingsInput {
+  readonly physicalSectionParity?: boolean;
   readonly mirrorMargins: boolean;
   readonly gutterAtTop: boolean;
   readonly bookFoldPrinting: boolean;
@@ -480,6 +482,7 @@ function documentPageLayoutSettingsInput(
 ): DocumentPageLayoutSettingsInput {
   const settings = (doc as InternalDocxDocumentModel).__pageLayoutSettings;
   return snapshotPlainData({
+    ...(producerDocumentSettings(doc).__physicalSectionParity ? { physicalSectionParity: true } : {}),
     mirrorMargins: settings?.mirrorMargins === true,
     gutterAtTop: settings?.gutterAtTop === true,
     bookFoldPrinting: settings?.bookFoldPrinting === true,
