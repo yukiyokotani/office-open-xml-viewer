@@ -1080,15 +1080,30 @@ function sectionStartNumber(owner: BodySectionLayoutInput, previous: number): nu
     ? number + 1 : number;
 }
 
-function sectionBlankKind(owner: BodySectionLayoutInput, previous: number) {
+function sectionBlankKind(owner: BodySectionLayoutInput, outgoingNumber: () => number) {
   if (owner.pageLayout.physicalSectionParity) {
     // ODF §19.493 right/left page styles keep physical padding and its page objects.
     return owner.startType === 'oddPage' ? 'odd' : owner.startType === 'evenPage' ? 'even' : undefined;
   }
-  return (owner.evenAndOddHeaders || owner.pageLayout.mirrorMargins)
-    && owner.startType !== 'continuous' && owner.startType !== 'nextColumn'
-    && (sectionStartNumber(owner, previous) - previous) % 2 === 0
-    ? 'section' : undefined;
+  if ((!owner.evenAndOddHeaders && !owner.pageLayout.mirrorMargins)
+    || owner.startType === 'continuous' || owner.startType === 'nextColumn') return undefined;
+  const previous = outgoingNumber();
+  return (sectionStartNumber(owner, previous) - previous) % 2 === 0 ? 'section' : undefined;
+}
+
+function firstOwnedDisplayNumber(
+  owner: BodySectionLayoutInput,
+  pageIndex: number,
+  previous: number | undefined,
+  firstContentPageIndex: number | undefined,
+): number {
+  if (previous !== undefined && !owner.pageLayout.physicalSectionParity
+    && owner.startType !== 'continuous' && owner.startType !== 'nextColumn') {
+    return sectionStartNumber(owner, previous);
+  }
+  return owner.pageNumbering.start === null ? (previous ?? 0) + 1
+    : wordContinuousSectionRestartDisplayNumber(
+      owner.pageNumbering.start, pageIndex, firstContentPageIndex ?? pageIndex);
 }
 
 /** Single authority for page numbering, ownership and story-slot context at
@@ -1109,13 +1124,7 @@ function resolvePageStoryContext(
     // Metadata only. Keep the preceding value without advancing the series.
     displayNumber = previousNumber!.displayNumber;
   } else if (firstPageOfSection) {
-    if (previousNumber && !owner.pageLayout.physicalSectionParity
-      && owner.startType !== 'continuous' && owner.startType !== 'nextColumn') {
-      displayNumber = sectionStartNumber(owner, previousNumber.displayNumber);
-    } else if (owner.pageNumbering.start !== null) {
-      displayNumber = wordContinuousSectionRestartDisplayNumber(
-        owner.pageNumbering.start, pageIndex, firstContentPageIndex ?? pageIndex);
-    }
+    displayNumber = firstOwnedDisplayNumber(owner, pageIndex, previousNumber?.displayNumber, firstContentPageIndex);
   }
   return {
     owner,
@@ -1434,6 +1443,25 @@ function* paginateBodyPassSteps(
   let previousPageContext: PageStoryContext | undefined;
   const contentFirstAppearance = new Map<string, number>();
   let nextContentPageIndex = 0;
+  // Track the run of pages with the same page-level owner. Its first
+  // number can move until retained content appears, but the preceding
+  // run is complete. Section padding never opens a numbered page.
+  let firstOwnedPageIndex = 0;
+  let precedingDisplayNumber: number | undefined;
+  const outgoingNumber = () => {
+    const { owner, pageIndex, parityBlank } = previousPageContext!;
+    const { sectionOccurrenceId } = owner;
+    // At a section boundary the live page hasn't joined the closed-page
+    // index yet. Read it without caching it in case note recovery replays it.
+    let firstContent = contentFirstAppearance.get(sectionOccurrenceId);
+    if (firstContent === undefined && pageIndex > firstOwnedPageIndex
+      && !parityBlank && pageIndex >= nextContentPageIndex) {
+      firstContent = sectionContentFirstAppearancePageIndices([sectionContentPage(state.pages[pageIndex]!)])
+        .get(sectionOccurrenceId);
+    }
+    return firstOwnedDisplayNumber(owner, firstOwnedPageIndex, precedingDisplayNumber, firstContent)
+      + (pageIndex - firstOwnedPageIndex);
+  };
   const measuredOpeningReserves = new Map<number, HeaderFooterReserve>();
   // ECMA-376 §17.6.11: when a repeat pass opens an unseen physical page,
   // measure its selected story with that page's owner/slot/number. Discovery
@@ -1469,6 +1497,10 @@ function* paginateBodyPassSteps(
           if (!contentFirstAppearance.has(id)) contentFirstAppearance.set(id, first);
         }
       }
+    }
+    if (previousPageContext && previousPageContext.owner.sectionOccurrenceId !== owner.sectionOccurrenceId) {
+      precedingDisplayNumber = outgoingNumber();
+      firstOwnedPageIndex = pageIndex;
     }
     const observed = reserves[pageIndex];
     // Finalization may discover the content anchor after an authored empty page.
@@ -4258,7 +4290,7 @@ function* paginateBodyPassSteps(
           flowSection(entry.section, state.flow.pageIndex),
           effectiveStartType,
           {
-            parityBlank: sectionBlankKind(entry.section, previousPageContext!.pageNumber.displayNumber),
+            parityBlank: sectionBlankKind(entry.section, outgoingNumber),
             hasFootnoteReferenceOnCurrentPage: notesBeforeBoundary && !mayShareFootnotePage,
             incomingPageContentStartBlockPt: incomingInterval.blockStartPt,
             incomingPageContentEndBlockPt: incomingInterval.blockEndPt,
@@ -8601,15 +8633,7 @@ export function* paginateBodySteps(
           ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;
       },
-      // An authored empty opening can move the restart anchor at finalization.
-      // Replay with that observation if it changes padding, even without fields.
-      // A section blank carries the outgoing displayed number.
-      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage
-        || seed.pageStoryContexts.some((context, index, pages) => {
-          if (index === 0 || !context.firstPageOfSection) return false;
-          const previous = pages[index - 1]!;
-          return previous.sectionBlank !== (sectionBlankKind(context.owner, previous.pageNumber.displayNumber) === 'section');
-        }),
+      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,
       limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;

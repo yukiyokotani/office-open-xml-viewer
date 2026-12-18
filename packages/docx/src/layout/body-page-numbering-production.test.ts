@@ -146,6 +146,7 @@ interface StoryObservation {
 function createServices(input: Readonly<{
   heights: ReadonlyMap<number, number>;
   hasPaginationFields?: boolean;
+  onPass?: () => void;
   fieldObservations?: PageFieldObservation[];
   storyObservations?: StoryObservation[];
 }>): LayoutServices {
@@ -195,7 +196,12 @@ function createServices(input: Readonly<{
       commitFlowRegistryDelta: () => undefined,
     }),
   };
-  attachSyntheticBodyLayoutKernel(services, kernel);
+  attachSyntheticBodyLayoutKernel(services, {
+    openBodyLayoutSession(...args) {
+      input.onPass?.();
+      return kernel.openBodyLayoutSession(...args);
+    },
+  });
   return services;
 }
 
@@ -205,6 +211,7 @@ function paginate(
   heights: ReadonlyMap<number, number>,
   extras: Readonly<{
     hasPaginationFields?: boolean;
+    onPass?: () => void;
     fieldObservations?: PageFieldObservation[];
     storyObservations?: StoryObservation[];
   }> = {},
@@ -462,6 +469,38 @@ describe('canonical physical-page numbering', () => {
     ], new Map());
 
     expect(layout.pages.map(page => page.parityBlank ? null : page.pageNumber.displayNumber)).toEqual(expected);
+  });
+
+  it.each([
+    ['nextColumn', 16], ['nextColumn', 40],
+    ['continuous', 16], ['continuous', 40],
+  ] as const)('paginates %s with %i leading-break restarts in one pass', (startType, count) => {
+    const initial = owner('initial', { evenAndOddHeaders: true });
+    const restart = { evenAndOddHeaders: true, pageNumbering: { start: 2, format: null } };
+    const sequence: BodyLayoutInput['sequence'][number][] = [bodyBlock(0)];
+    const expected: (number | null)[] = [1];
+    for (let i = 0; i < count; i++) {
+      const index = sequence.length;
+      const outgoing = owner(`out:${i}`, {
+        ...restart, startType,
+        pageLayout: {
+          ...initial.pageLayout,
+          physicalGeometry: { ...section.geometry, pageWidth: startType === 'continuous' ? 220 : 200 },
+        },
+      });
+      sequence.push(
+        { kind: 'begin-section', source: bodySource(index), section: outgoing },
+        { kind: 'authored-break', source: bodySource(index + 1), break: 'page' },
+        bodyBlock(index + 2),
+        { kind: 'begin-section', source: bodySource(index + 3), section: owner(`in:${i}`, restart) },
+        bodyBlock(index + 4),
+      );
+      expected.push(1, 2, null, 2);
+    }
+    let passes = 0;
+    const layout = paginate(initial, sequence, new Map(), { onPass: () => { passes++; } });
+    expect(layout.pages.map(page => page.parityBlank ? null : page.pageNumber.displayNumber)).toEqual(expected);
+    expect(passes).toBe(1);
   });
 
   // Windows Word #2545. First section pages, incoming type/start, PDF order.
