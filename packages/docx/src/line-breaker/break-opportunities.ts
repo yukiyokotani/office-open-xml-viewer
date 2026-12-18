@@ -1720,13 +1720,6 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // advance, not on the follower's standalone width.
       const remaining = availW() - breakerState.currentWidth - leadingSeamPair;
       const split = emergencyTextSplit(s, remaining, true);
-      // A softly joined member (softJoinPrev) that leaves nothing of itself on
-      // this line ends the line before it: the seam stays a break opportunity
-      // of last resort, so the group never runs past the column.
-      if (s.softJoinPrev === true && !(remaining > 0 && split > 0)) {
-        if (!endLineBefore(context, s, wForFit)) breakerState.queue.unshift(s);
-        return;
-      }
       // Splitting a glued member, or letting it overflow, forces its unit.
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
         ? s.text.slice(0, split) : s.text;

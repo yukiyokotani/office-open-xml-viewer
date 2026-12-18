@@ -9,9 +9,8 @@ import type {
 } from './types';
 
 // #2545: Word keeps the word before a space with a following `.`, `,`, `:`,
-// `;`, `!`, `?`, `)`, `]`, `}`, `%` or `”` (the space is no break there), and
-// keeps an ellipsis with the letter, digit or opening bracket after it
-// (segment-builder.ts WORD_SPACE_JOINED_NON_STARTERS, uax14SeamJoins).
+// `;`, `!`, `?`, `)`, `]`, `}` or `%` (the space is no break there;
+// text-runs.ts WORD_SPACE_JOINED_NON_STARTERS).
 // Harness as boundary-glue-lb28-wrap.test.ts: every character is one 20px cell.
 const FONT_PX = 20; // uniform glyph advance in the stub (scale = 1)
 
@@ -111,10 +110,10 @@ function lineOf(lines: { text: string }[][], needle: string): string | undefined
   return lines.map((g) => g.map((x) => x.text).join('')).find((l) => l.includes(needle));
 }
 
-describe('Latin non-starters after a space and letters after an ellipsis (#2545)', () => {
+describe('Latin non-starters after a space (#2545)', () => {
   // 10 cells per line. "www bbb " fills 8 cells and the 5-mark token does not
   // fit after it, but "bbb " plus the token fits a line of its own.
-  for (const mark of ['.', ',', ':', ';', '!', '?', ')', ']', '}', '%', '\u201D']) {
+  for (const mark of ['.', ',', ':', ';', '!', '?', ')', ']', '}', '%']) {
     it(`moves the word before a space with a following "${mark}" run`, async () => {
       const lines = linesByY(await render(['www bbb ' + mark.repeat(5)], 200));
       expect(lineOf(lines, mark.repeat(5))).toContain('bbb');
@@ -129,17 +128,9 @@ describe('Latin non-starters after a space and letters after an ellipsis (#2545)
       expect(lineOf(lines, mark.repeat(5))).not.toContain('bbb');
     });
   }
-
-  for (const [follower, label] of [['aaaa', 'a letter'], ['1234', 'a digit'], ['(aaa', 'an opening bracket']]) {
-    it(`keeps an ellipsis with ${label} after it at a run seam`, async () => {
-      // "wwwww …" fills 7 cells; the follower does not fit after it.
-      const lines = linesByY(await render(['wwwww ', '\u2026', follower], 200));
-      expect(lineOf(lines, follower)).toContain('\u2026' + follower);
-    });
-  }
 });
 
-describe('space-joined non-starters never overflow the column (#2657 review)', () => {
+describe('joined non-starters never overflow the column (#2657 review)', () => {
   const widest = (lines: { text: string; x: number }[][]) =>
     Math.max(...lines.map((g) => { const last = g.at(-1)!; return last.x + [...last.text].length * FONT_PX; }));
 
@@ -155,21 +146,24 @@ describe('space-joined non-starters never overflow the column (#2657 review)', (
     expect(widest(lines)).toBeLessThanOrEqual(140);
   });
 
+  it('breaks a run of dots after a word that fills the line with a leading tab', async () => {
+    const lines = linesByY(await render(['\tword ' + '.'.repeat(90)], 120));
+    // The word stays behind its tab on the first line, as on main.
+    expect(lines[0]!.map((x) => x.text).join('')).toContain('word');
+  });
+
   it('keeps the measured Latin rule out of CJK leaders', async () => {
     const lines = linesByY(await render(['xxxx ', '漢字 ', '.xxxx'], 160));
     expect(lines.length).toBeGreaterThan(1);
   });
 
+  it('keeps the space break before a mark in another run', async () => {
+    const lines = linesByY(await render(['word ', '.', '.'.repeat(89)], 120));
+    expect(widest(lines)).toBeLessThanOrEqual(120);
+  });
+
   it('does not glue a percent sign at a seam without a space', async () => {
     const lines = linesByY(await render(['aaaa ', '\u2026', '%bbb'], 160));
     expect(lineOf(lines, 'aaaa')).toContain('\u2026');
-  });
-});
-
-describe('an ellipsis join never overflows the column (#2657 review)', () => {
-  it('breaks an over-long word after an ellipsis that ends a full line', async () => {
-    const lines = linesByY(await render(['wor', '\u2026', 'a'.repeat(90)], 100));
-    const widest = Math.max(...lines.map((g) => { const l = g.at(-1)!; return l.x + [...l.text].length * FONT_PX; }));
-    expect(widest).toBeLessThanOrEqual(100);
   });
 });
