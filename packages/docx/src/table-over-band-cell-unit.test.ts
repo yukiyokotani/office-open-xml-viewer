@@ -434,6 +434,16 @@ const overPageLineTable = table(
   + row(para('T', true).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>')),
 );
 
+describe.each([15 as const, undefined])('two-column footnotes in mode %s', mode => {
+  it('keeps both notes with their references when keepLines exceeds a fresh column', () => {
+    const body = `<w:p><w:pPr><w:keepLines/><w:spacing w:line="1200" w:lineRule="exact"/></w:pPr>
+      ${NOTE_REF}<w:r><w:br/></w:r>${NOTE_REF.replace('"1"', '"2"')}</w:p>`;
+    const pages = layout(body, { mode, columns: 2, footnote: [para('A'), para('B')] });
+    expect(textsOf(pages)).toEqual(mode ? ['1', '2'] : ['1,2']);
+    expect(textsOf(pages, 'notes')).toEqual(mode ? ['A', 'B'] : ['A,B']);
+  });
+});
+
 describe('Windows Word round 3 (#2505)', () => {
   it.each([15 as const, undefined])('places a footnoted over-page line in mode %s', mode => {
     const pages = layout(overPageLineTable, { mode, footnote: true });
