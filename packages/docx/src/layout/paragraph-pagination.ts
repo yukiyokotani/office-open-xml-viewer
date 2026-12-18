@@ -224,7 +224,7 @@ export function selectParagraphFragment(
   }
   const completeReserve = reserveFor(acquired);
   const completeExtentPt = admissionExtent(acquired, true, completeReserve);
-  if (cursor.boundary === null && policy.keepLines && canRelocate
+  if (policy.keepLines && canRelocate
     && (
       lineEndLimit !== undefined
       || !atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)

@@ -491,17 +491,37 @@ describe('Windows Word round 3 (#2505)', () => {
 });
 
 describe('paragraph continuation after a covered first page (#2505)', () => {
+  const resume = (rest: readonly string[], property: string, noteLines: number) => {
+    const continuation = rest.map(text => `<w:br/><w:t>${text}</w:t>`).join('');
+    const body = `<w:p><w:pPr>${property}</w:pPr><w:r><w:t>N</w:t></w:r>${NOTE_REF}<w:r>${continuation}</w:r></w:p>${para('AFTER')}`;
+    return layout(body, {
+      mode: 15, headers: { first: lines('H', 12), default: para('D') }, footnote: [lines('A', noteLines)],
+    });
+  };
+
+  // The remaining lines and AFTER fit together on a fresh page. The note
+  // leaves just enough room for the keepNext paragraph alone.
+  it.each([
+    ['<w:keepNext/>', 8, ['MORE']],
+    ['<w:keepNext/>', 1, ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G']],
+    ['<w:keepLines/>', 1, ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']],
+    ['<w:widowControl/>', 8, ['MORE', 'A', 'B']],
+  ] as const)('honours %s above a deferred %i-line note', (property, count, rest) => {
+    const pages = resume(rest, property, count);
+    expect(textsOf(pages)).toEqual(['N,1', '', [...rest, 'AFTER'].join(',')]);
+    expect(textsOf(pages, 'notes')).toEqual(['', count === 1 ? 'A01' : 'A01,A02,A03,A04,A05,A06,A07,A08', '']);
+  });
+
   // The default header restores a 100pt body band. The note and separator
   // leave room for eight 10pt lines of the same paragraph.
   it.each([
-    [['MORE'], ['MORE,AFTER']],
-    [['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], ['MORE,A,B,C,D,E,F,G', 'H,I,AFTER']],
-  ] as const)('uses the space above the deferred note for %j', (rest, expected) => {
-    const continuation = rest.map(text => `<w:br/><w:t>${text}</w:t>`).join('');
-    const body = `<w:p><w:r><w:t>N</w:t></w:r>${NOTE_REF}<w:r>${continuation}</w:r></w:p>${para('AFTER')}`;
-    const pages = layout(body, { mode: 15, headers: { first: lines('H', 12), default: para('D') }, footnote: true });
+    ['', ['MORE'], ['MORE,AFTER']],
+    ['<w:keepNext/>', ['MORE'], ['MORE,AFTER']],
+    ['', ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], ['MORE,A,B,C,D,E,F,G', 'H,I,AFTER']],
+  ] as const)('uses the space above the deferred note with %s for %j', (property, rest, expected) => {
+    const pages = resume(rest, property, 1);
     expect(textsOf(pages)).toEqual(['N,1', ...expected]);
-    expect(textsOf(pages, 'notes')).toEqual(['', 'NOTE', ...expected.slice(1).map(() => '')]);
+    expect(textsOf(pages, 'notes')).toEqual(['', 'A01', ...expected.slice(1).map(() => '')]);
   });
 });
 

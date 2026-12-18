@@ -3324,9 +3324,9 @@ function* paginateBodyPassSteps(
    *
    * Body admission unit: a plan is sized against the smallest body fragment
    * the paragraph's own line constraints let end at or after its reference
-   * line, not against the reference line alone — the whole paragraph for
-   * keepLines at its start (ECMA-376 §17.3.1.14), else the first end that
-   * leaves neither an orphan nor a widow (§17.3.1.44, the selector's rule).
+   * line. For keepLines (§17.3.1.14) this includes all remaining lines at
+   * paragraph start or when the continuation can relocate. Otherwise use
+   * the first end that leaves neither an orphan nor a widow (§17.3.1.44).
    * A note head therefore never consumes body space those constraints
    * require. Where the page already has content, that strict unit governs
    * and the selector relocates the paragraph if it does not fit. On a fresh
@@ -3362,7 +3362,7 @@ function* paginateBodyPassSteps(
       /** Whether moving the paragraph on can gain space (the selector's own
        * relocation flag); false only for a genuinely fresh region. */
       canRelocate: boolean;
-      /** keepLines that still governs this fragment (paragraph start). */
+      /** Whether the remaining lines form one admission unit. */
       keepLines: boolean;
       widowControl: boolean;
       lineEndLimit: number | undefined;
@@ -4402,7 +4402,11 @@ function* paginateBodyPassSteps(
         // body bottom, in single- and multi-column regions.
         const hostFloatDeferralRegion = compat.hostFloatBottomMarginDeferral
           && unreservedBodyBottomPt !== undefined;
-        if (cursor.boundary === null && block.keepNext && state.flow.pageHasContent) {
+        // The acquisition starts at the cursor. Even after an earlier split,
+        // its remaining lines can move with the successor (§17.3.1.15) when
+        // carried notes have taken space before the first body line.
+        const canRelocateParagraph = pageCanGainSpaceByRelocating();
+        if (block.keepNext && canRelocateParagraph) {
           let keepSetExtentPt = acquired.blockExtentPt;
           // `word-vertical-section-upright-block-table`: the wrapped
           // drawings the keep set's paragraphs anchor, not committed yet: an
@@ -4669,7 +4673,7 @@ function* paginateBodyPassSteps(
         let hostFloatLineBreak: number | undefined;
         let hostFloatKeptAtRegionStart = false;
         if (hostFloatDeferralRegion && acquired.hostFloatsByLine) {
-          const firstLineMayMove = pageCanGainSpaceByRelocating();
+          const firstLineMayMove = canRelocateParagraph;
           const initial = acquired;
           const moving = new Set<string>();
           const stuck = new Set<string>();
@@ -4777,9 +4781,10 @@ function* paginateBodyPassSteps(
           const anchorLineBreak = provenAnchorLineBreak === undefined ? hostFloatLineBreak
             : hostFloatLineBreak === undefined ? provenAnchorLineBreak
               : Math.min(provenAnchorLineBreak, hostFloatLineBreak);
-          // Same fresh-region rule as framed paragraphs: a page whose band
-          // holds carried note lines is not fresh (pageCanGainSpaceByRelocating).
-          const canRelocateParagraph = pageCanGainSpaceByRelocating();
+          // Plan the same keepLines unit the selector can relocate. On a
+          // fresh continuation the split is unavoidable, so keep the bounded
+          // reference-line lookahead.
+          const keepLines = block.keepLines && (fragmentCursor.boundary === null || canRelocateParagraph);
           // Continuation mode (the public default) reserves each referenced note
           // at its reference line; later lines are admitted only beside those
           // committed plans. With continuation off every note stays whole.
@@ -4789,7 +4794,7 @@ function* paginateBodyPassSteps(
                 indivisible: measured.fragmentation.kind === 'indivisible',
                 continuesFromPrevious: fragmentCursor.boundary !== null,
                 entryIndex,
-                keepLines: fragmentCursor.boundary === null && block.keepLines,
+                keepLines,
                 widowControl: block.widowControl,
                 lineEndLimit: anchorLineBreak,
                 admissionLimitPt: location.availableBounds.heightPt + trailingMarkAdmissionAllowancePt,
@@ -4805,11 +4810,11 @@ function* paginateBodyPassSteps(
             freshPageExtent(state),
             canRelocateParagraph,
             {
-              keepLines: block.keepLines,
-                widowControl: block.widowControl,
-                authoredSpaceAfterPt: block.spaceAfterPt,
-                ...(unreservedBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt }),
-                writingMode: activeRegion(state).writingMode,
+              keepLines,
+              widowControl: block.widowControl,
+              authoredSpaceAfterPt: block.spaceAfterPt,
+              ...(unreservedBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt }),
+              writingMode: activeRegion(state).writingMode,
               ...(anchorLineBreak === undefined ? {} : { lineEndLimit: anchorLineBreak }),
               besideFloatKeepsGridRelief: compat.gridEdgeBesideFloatKeepsRelief,
             },
