@@ -513,10 +513,10 @@ it.each(['nextPage', 'evenPage'] as const)('discovers destination first/even slo
   });
   // 80pt nominal body, with 60/40/20pt reserves for first/default/even.
   // Outgoing: 4+4. Incoming: 2+4+6+4+6+2.
-  const blank = startType === 'evenPage' ? [0] : [];
-  expect(layout.pages.map(page => page.layers.body.length)).toEqual([4, 4, ...blank, 2, 4, 6, 4, 6, 2]);
-  expect(layout.pages.slice(2 + blank.length).map(page => page.pageNumber.displayNumber)).toEqual([2, 3, 4, 5, 6, 7]);
-  expect(measuredBodyPagesByPass.map(pages => Math.max(...pages) + 1)).toEqual([4, 8 + blank.length, 8 + blank.length]);
+  // Both starts repeat displayed parity (2 → 2) with evenAndOddHeaders.
+  expect(layout.pages.map(page => page.layers.body.length)).toEqual([4, 4, 0, 2, 4, 6, 4, 6, 2]);
+  expect(layout.pages.slice(3).map(page => page.pageNumber.displayNumber)).toEqual([2, 3, 4, 5, 6, 7]);
+  expect(measuredBodyPagesByPass.map(pages => Math.max(...pages) + 1)).toEqual([4, 9, 9]);
 });
 
 // An authored blank precedes the section's first retained content. Its exact

@@ -284,7 +284,7 @@ describe('§17.2.1 document background', () => {
     expect(painted).toEqual([[command.resourceKey, { xPt: 0, yPt: 0, widthPt: 612, heightPt: 792 }]]);
   });
 
-  it('keeps the background drawing story on a parity blank page and nothing else', async () => {
+  it('leaves section padding empty even with a document background', async () => {
     const picture = inline(`<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">${
       rect(0, '<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>')}</a:graphicData>`, 457200, 457200);
     // The second section starts on an odd page, so page 2 is a parity blank.
@@ -294,13 +294,14 @@ describe('§17.2.1 document background', () => {
     expect(xml).toContain('"type":"sectionBreak"');
     const sectioned = JSON.parse(xml.replace('"sectionStart":null', '"sectionStart":"oddPage"')) as DocxDocumentModel;
     sectioned.section.sectionStart = 'oddPage';
+    sectioned.section.evenAndOddHeaders = true;
     const result = layout(sectioned);
     expect(result.pages.map((page) => page.parityBlank)).toEqual([false, true, false]);
     const blank = result.pages[1]!;
-    expect(blank.layers.roots.map((root) => root.layer)).toEqual(['background']);
-    expect(blank.readingOrder).toEqual(blank.layers.roots.map((root) => root.node.id));
-    expect(blank.flowDomains.map((domain) => domain.id)).toEqual(['story:page-background:page:1']);
-    const events = await paint(result, 1);
-    expect(events).toEqual(['fill:rgba(0,255,0,1)']);
+    expect(blank.layers.roots).toEqual([]);
+    expect(blank.readingOrder).toEqual([]);
+    expect(blank.flowDomains).toEqual([]);
+    expect(await paint(result, 1)).toEqual([]);
+    expect(await paint(result, 2)).toContain('fill:rgba(0,255,0,1)');
   });
 });

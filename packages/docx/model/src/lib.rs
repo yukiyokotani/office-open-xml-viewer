@@ -730,6 +730,12 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub whole_header_footer_stories: bool,
+    /// Private producer flag for physical left/right page styles (ODF §19.493).
+    #[serde(
+        rename = "__physicalSectionParity",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub physical_section_parity: bool,
     /// Private producer flag (never set by the DOCX parsers): lines snapped
     /// to an active line grid count cells from each face's own line box,
     /// without Word's Far East 1.3 x usWin rule, as LibreOffice does

@@ -772,6 +772,7 @@ fn page_style_changes_and_column_sections_become_docx_sections() {
         ]
     );
     let section = &document.section;
+    assert!(document.settings.as_ref().unwrap().physical_section_parity);
     assert_eq!(section.section_start.as_deref(), Some("nextPage"));
     assert!((section.page_width - 297.0 * 72.0 / 25.4).abs() < 1e-6);
     let numbering = section.page_num_type.as_ref().unwrap();

@@ -211,6 +211,8 @@ export function isVerticalSectionDirection(textDirection: string): boolean {
 export type PageSheetOrientation = 'portrait' | 'landscape';
 
 export interface SectionPageLayoutPolicy {
+  /** ODF §19.493 style:page-usage selects a physical page side. */
+  readonly physicalSectionParity?: boolean;
   readonly physicalGeometry: Readonly<SectionGeom>;
   readonly columns: DeepReadonly<ColumnsSpec> | null;
   readonly textDirection: string;

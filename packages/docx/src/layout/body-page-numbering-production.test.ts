@@ -146,6 +146,7 @@ interface StoryObservation {
 function createServices(input: Readonly<{
   heights: ReadonlyMap<number, number>;
   hasPaginationFields?: boolean;
+  onPass?: () => void;
   fieldObservations?: PageFieldObservation[];
   storyObservations?: StoryObservation[];
 }>): LayoutServices {
@@ -195,7 +196,12 @@ function createServices(input: Readonly<{
       commitFlowRegistryDelta: () => undefined,
     }),
   };
-  attachSyntheticBodyLayoutKernel(services, kernel);
+  attachSyntheticBodyLayoutKernel(services, {
+    openBodyLayoutSession(...args) {
+      input.onPass?.();
+      return kernel.openBodyLayoutSession(...args);
+    },
+  });
   return services;
 }
 
@@ -205,6 +211,7 @@ function paginate(
   heights: ReadonlyMap<number, number>,
   extras: Readonly<{
     hasPaginationFields?: boolean;
+    onPass?: () => void;
     fieldObservations?: PageFieldObservation[];
     storyObservations?: StoryObservation[];
   }> = {},
@@ -448,62 +455,169 @@ describe('canonical physical-page numbering', () => {
   });
 
   it.each([
-    {
-      startType: 'oddPage' as const,
-      outgoingBlocks: [bodyBlock(0)],
-      heights: new Map([[0, 20], [2, 20]]),
-      expectedNumbers: [10, 11, 1],
-      blankIndex: 1,
-      incomingIndex: 2,
-    },
-    {
-      startType: 'evenPage' as const,
-      outgoingBlocks: [bodyBlock(0), bodyBlock(1)],
-      heights: new Map([[0, 60], [1, 60], [2, 20]]),
-      expectedNumbers: [10, 11, 12, 1],
-      blankIndex: 2,
-      incomingIndex: 3,
-    },
-  ])('keeps the inserted $startType parity blank in the outgoing numbering series', ({
-    startType,
-    outgoingBlocks,
-    heights,
-    expectedNumbers,
-    blankIndex,
-    incomingIndex,
-  }) => {
-    const outgoing = owner('section:outgoing', {
-      pageNumbering: { start: 10, format: 'upperRoman' },
+    [1, [1, 2, 1]],
+    [2, [1, 2, null, 2]],
+  ] as const)('uses the retained restart after a leading page break before nextPage start %i without fields', (start, expected) => {
+    const numbered = (id: string, start: number) => owner(id, {
+      evenAndOddHeaders: true, pageNumbering: { start, format: null },
     });
-    const incoming = owner('section:incoming', {
-      startType,
-      pageNumbering: { start: 1, format: 'lowerRoman' },
-    });
-    const layout = paginate(outgoing, [
-      ...outgoingBlocks,
-      { kind: 'begin-section', source: bodySource(10), section: incoming },
+    const layout = paginate(numbered('out', 2), [
+      { kind: 'authored-break', source: bodySource(0), break: 'page' },
+      bodyBlock(1),
+      { kind: 'begin-section', source: bodySource(10), section: numbered('in', start) },
       bodyBlock(2),
-    ], heights);
+    ], new Map());
 
-    expect(layout.pages.map((page) => page.pageNumber.displayNumber)).toEqual(expectedNumbers);
-    expect(layout.pages[blankIndex]).toMatchObject({
-      parityBlank: true,
-      sectionOccurrenceId: 'section:outgoing',
-      pageNumber: {
-        sectionOccurrenceId: 'section:outgoing',
-        format: 'upperRoman',
+    expect(layout.pages.map(page => page.parityBlank ? null : page.pageNumber.displayNumber)).toEqual(expected);
+  });
+
+  it.each([
+    ['nextColumn', 16], ['nextColumn', 40],
+    ['continuous', 16], ['continuous', 40],
+  ] as const)('paginates %s with %i leading-break restarts in one pass', (startType, count) => {
+    const initial = owner('initial', { evenAndOddHeaders: true });
+    const restart = { evenAndOddHeaders: true, pageNumbering: { start: 2, format: null } };
+    const sequence: BodyLayoutInput['sequence'][number][] = [bodyBlock(0)];
+    const expected: (number | null)[] = [1];
+    for (let i = 0; i < count; i++) {
+      const index = sequence.length;
+      const outgoing = owner(`out:${i}`, {
+        ...restart, startType,
+        pageLayout: {
+          ...initial.pageLayout,
+          physicalGeometry: { ...section.geometry, pageWidth: startType === 'continuous' ? 220 : 200 },
+        },
+      });
+      sequence.push(
+        { kind: 'begin-section', source: bodySource(index), section: outgoing },
+        { kind: 'authored-break', source: bodySource(index + 1), break: 'page' },
+        bodyBlock(index + 2),
+        { kind: 'begin-section', source: bodySource(index + 3), section: owner(`in:${i}`, restart) },
+        bodyBlock(index + 4),
+      );
+      expected.push(1, 2, null, 2);
+    }
+    let passes = 0;
+    const layout = paginate(initial, sequence, new Map(), { onPass: () => { passes++; } });
+    expect(layout.pages.map(page => page.parityBlank ? null : page.pageNumber.displayNumber)).toEqual(expected);
+    expect(passes).toBe(1);
+  });
+
+  // Windows Word #2545. First section pages, incoming type/start, PDF order.
+  it.each([
+    ['eo', [1], 'nextPage', 1, '1 _ 1 2'],
+    ['eo', [1], 'nextPage', 2, '1 2 3'],
+    ['eo', [1], 'nextPage', null, '1 2 3'],
+    ['eo', [1], 'oddPage', 1, '1 _ 1 2'],
+    ['eo', [1], 'oddPage', 2, '1 _ 3 4'],
+    ['eo', [1, 2], 'oddPage', 2, '1 2 3 4'],
+    ['eo', [1], 'evenPage', 1, '1 2 3'],
+    ['eo', [1, 2], 'nextPage', 1, '1 2 1 2'],
+    ['eo', [1, 2], 'nextPage', 2, '1 2 _ 2 3'],
+    ['eo', [2], 'nextPage', 2, '2 _ 2 3'],
+    ['eo', [2], 'nextPage', 3, '2 3 4'],
+    ['eo', [1], 'continuous', 1, '1 2'],
+    ['eo', [1], 'nextPage', 3, '1 _ 3 4'],
+    ['eo', [1, 2, 3], 'nextPage', 1, '1 2 3 _ 1 2'],
+    ['eo', [0], 'nextPage', 1, '0 1 2'],
+    ['eo', [2], 'oddPage', null, '2 3 4'],
+    ['mirror', [1], 'nextPage', 1, '1 _ 1 2'],
+    ['mirror', [1], 'oddPage', 2, '1 _ 3 4'],
+    ['mirror', [1, 2], 'nextPage', 2, '1 2 _ 2 3'],
+    ['eo-title', [1], 'nextPage', 1, '1 _ 1 2'],
+    ['eo-nohdr', [1], 'nextPage', 1, '1 _ 1 2'],
+    ['noeo', [1], 'nextPage', 1, '1 1 2'],
+    ['noeo', [1], 'oddPage', 1, '1 1 2'],
+    ['noeo', [1], 'oddPage', 2, '1 3 4'],
+    ['noeo', [1, 2], 'oddPage', 1, '1 2 1 2'],
+    ['noeo', [1, 2], 'oddPage', 2, '1 2 3 4'],
+    ['noeo', [1], 'evenPage', 1, '1 2 3'],
+    ['noeo', [1], 'evenPage', 2, '1 2 3'],
+    ['noeo', [2], 'oddPage', null, '2 3 4'],
+    ['noeo-nohdr', [1], 'oddPage', 2, '1 3 4'],
+    ['eo', [1], 'nextColumn', 1, '1 1 2'],
+    ['eo', [1], 'oddPage', null, '1 _ 3 4'],
+    ['eo', [2], 'evenPage', null, '2 _ 4 5'],
+    ['noeo', [1], 'oddPage', null, '1 _ 3 4'],
+    ['noeo', [2], 'evenPage', null, '2 _ 4 5'],
+    ['eo', [1], 'evenPage', null, '1 2 3'],
+    ['noeo', [1], 'evenPage', null, '1 2 3'],
+  ] as const)('%s after %j with %s start %s displays %s', (settings, before, startType, start, expected) => {
+    const stories: StoryObservation[] = [];
+    const fields: PageFieldObservation[] = [];
+    const shared = {
+      evenAndOddHeaders: settings.startsWith('eo'),
+      titlePage: settings === 'eo-title',
+      headers: settings.endsWith('nohdr') ? noStories() : {
+        default: storySource('default'), even: storySource('even'), first: storySource('first'),
       },
-      sectionRegions: [],
+      pageLayout: { ...owner('base').pageLayout, mirrorMargins: settings === 'mirror' },
+    };
+    const outgoing = owner('out', { ...shared, pageNumbering: { start: before[0], format: 'upperRoman' } });
+    const incoming = owner('in', { ...shared, startType, pageNumbering: { start, format: 'decimal' } });
+    const layout = paginate(outgoing, [
+      ...before.map((_, index) => bodyBlock(index)),
+      { kind: 'begin-section', source: bodySource(10), section: incoming },
+      bodyBlock(3), bodyBlock(4),
+    ], new Map([[0, 60], [1, 60], [2, 60], [3, 20], [4, 70]]), {
+      hasPaginationFields: true, fieldObservations: fields, storyObservations: stories,
     });
-    expect(layout.pages[incomingIndex]).toMatchObject({
-      parityBlank: false,
-      sectionOccurrenceId: 'section:incoming',
-      pageNumber: {
-        displayNumber: 1,
-        sectionOccurrenceId: 'section:incoming',
-        format: 'lowerRoman',
-      },
+    const pages = layout.pages;
+    expect(pages.map(page => page.parityBlank ? '_' : page.pageNumber.displayNumber).join(' ')).toBe(expected);
+    const blank = pages.find(page => page.parityBlank);
+    if (blank) {
+      expect(blank).toMatchObject({
+        sectionOccurrenceId: 'out', sectionRegions: [], pageBorder: null,
+        pageNumber: { displayNumber: before.at(-1)! + (start === null ? 1 : 0), format: 'upperRoman' },
+        layers: { roots: [] },
+      });
+      expect(stories.some(story => story.physicalPageIndex === blank.pageIndex)).toBe(false);
+    }
+    expect(fields).toContainEqual(expect.objectContaining({
+      sourceIndex: 4, physicalPageIndex: pages.length - 1, totalPages: pages.length,
+      displayPageNumber: Number(expected.split(' ').at(-1)), pageNumberFormat: 'decimal',
+    }));
+  });
+
+  it('leaves only page 5 empty in the docx-023-breaks Windows and Mac Word sequence', () => {
+    let passes = 0;
+    const { pages } = paginate(owner('first'), [
+      bodyBlock(0), bodyBlock(1), bodyBlock(2),
+      { kind: 'begin-section', source: bodySource(3), section: owner('next') },
+      bodyBlock(4),
+      { kind: 'begin-section', source: bodySource(5), section: owner('even', { startType: 'evenPage' }) },
+      bodyBlock(6),
+      { kind: 'begin-section', source: bodySource(7), section: owner('odd', { startType: 'oddPage' }) },
+      bodyBlock(8),
+    ], new Map([[0, 60], [1, 60], [2, 60]]), { onPass: () => { passes++; } });
+    expect(pages.map(page => page.pageNumber.displayNumber)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(pages.map(page => page.parityBlank ? null : page.sectionOccurrenceId))
+      .toEqual(['first', 'first', 'first', 'next', null, 'even', 'odd']);
+    expect(pages[4]).toMatchObject({ sectionRegions: [], layers: { roots: [] } });
+    expect(passes).toBe(1);
+  });
+
+  it('uses the rounded number for header selection and the next section boundary', () => {
+    const stories: StoryObservation[] = [];
+    const settings = {
+      evenAndOddHeaders: true,
+      headers: { default: storySource('odd'), first: null, even: storySource('even') },
+    };
+    const second = owner('second', {
+      ...settings, startType: 'oddPage', pageNumbering: { start: 2, format: null },
     });
+    const third = owner('third', { ...settings, pageNumbering: { start: 1, format: null } });
+    const layout = paginate(owner('first', { ...settings, pageNumbering: { start: 2, format: null } }), [
+      bodyBlock(0),
+      { kind: 'begin-section', source: bodySource(10), section: second },
+      bodyBlock(1),
+      { kind: 'begin-section', source: bodySource(11), section: third },
+      bodyBlock(2),
+    ], new Map(), { storyObservations: stories });
+    expect(layout.pages.map(page => page.parityBlank ? null : page.pageNumber.displayNumber))
+      .toEqual([2, 3, null, 1]);
+    expect(new Set(stories.map(s => [s.physicalPageIndex, s.storyInstance].join('/'))))
+      .toEqual(new Set(['0/even', '1/odd', '3/odd']));
   });
 
   it('converges PAGE and NUMPAGES acquisition against final canonical page metadata', () => {

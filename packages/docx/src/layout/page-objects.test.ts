@@ -255,12 +255,18 @@ describe('producer page objects', () => {
     expect(drawingPages(result)).toEqual([3]);
   });
 
-  it('paint on a parity blank page', () => {
-    // Page 1 ends a section; the next starts on an odd page, so physical
-    // page 2 is a parity blank that holds the page object.
-    const result = layout(model(10, 2, undefined, undefined, 4));
-    expect(result.pages.length).toBe(3);
-    expect(drawingPages(result)).toEqual([2]);
+  it('paint on a physical right-page style blank but leave Word section padding empty', () => {
+    const physical = model(10, 2, undefined, undefined, 4);
+    physical.settings = { __physicalSectionParity: true } as DocxDocumentModel['settings'];
+    const styled = layout(physical);
+    expect(styled.pages.map(page => page.pageNumber.displayNumber)).toEqual([1, 2, 3]);
+    expect(drawingPages(styled)).toEqual([2]);
+
+    const sectioned = model(10, 2, undefined, undefined, 4);
+    sectioned.section.evenAndOddHeaders = true;
+    const result = layout(sectioned);
+    expect(result.pages.map(page => page.parityBlank)).toEqual([false, true, false]);
+    expect(drawingPages(result)).toEqual([]);
   });
 
   it('resolve page-relative alignment against the physical page', () => {

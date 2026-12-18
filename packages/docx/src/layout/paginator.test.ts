@@ -906,13 +906,13 @@ describe('immutable DOCX page-flow transitions', () => {
       const incoming = section('section-1');
       const initial = createPageFlowState(outgoing, { pageIndex: currentPageIndex });
 
-      const transition = beginSection(initial, incoming, startType);
+      const transition = beginSection(initial, incoming, startType, { parityBlank: 'section' });
 
       expect(transition.state.pageIndex).toBe(incomingPageIndex);
       expect(transition.events).toEqual([
         {
           type: 'next-page',
-          reason: 'parity',
+          reason: 'section-parity',
           pageIndex: incomingPageIndex - 1,
           sectionOccurrenceId: 'section-0',
           parityBlank: true,

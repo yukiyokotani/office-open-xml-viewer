@@ -16,6 +16,7 @@ export type PageAdvanceReason =
   | 'explicit-break'
   | 'page-break-before'
   | 'section-break'
+  | 'section-parity'
   | 'parity';
 
 export type SectionStartType =
@@ -34,6 +35,7 @@ export type AuthoredBreak =
 export type PhysicalPageParity = 'odd' | 'even';
 
 export interface SectionBoundaryOptions {
+  readonly parityBlank?: PhysicalPageParity | 'section' | undefined;
   readonly hasFootnoteReferenceOnCurrentPage?: boolean;
   readonly incomingPageContentStartBlockPt?: number;
   readonly incomingPageContentEndBlockPt?: number;
@@ -405,18 +407,18 @@ function matchesPhysicalPageParity(
   return parity === 'odd' ? isOddPhysicalPage : !isOddPhysicalPage;
 }
 
-function advanceToPageWithParity(
+function advanceWithOptionalBlank(
   state: PageFlowState,
   section: PageFlowSectionContext,
   reason: Extract<PageAdvanceReason, 'explicit-break' | 'section-break'>,
-  parity?: PhysicalPageParity,
+  blank: SectionBoundaryOptions['parityBlank'],
 ): PageFlowTransition {
   let pageIndex = state.pageIndex + 1;
   const events: PageFlowEvent[] = [];
-  if (parity !== undefined && !matchesPhysicalPageParity(pageIndex, parity)) {
+  if (blank === 'section' || (blank && !matchesPhysicalPageParity(pageIndex, blank))) {
     events.push({
       type: 'next-page',
-      reason: 'parity',
+      reason: blank === 'section' ? 'section-parity' : 'parity',
       pageIndex,
       sectionOccurrenceId: state.section.sectionOccurrenceId,
       parityBlank: true,
@@ -457,7 +459,7 @@ export function applyAuthoredBreak(
     return transition(state, []);
   }
   return authoredBreak === 'page'
-    ? advanceToPageWithParity(state, state.section, 'explicit-break', parity)
+    ? advanceWithOptionalBlank(state, state.section, 'explicit-break', parity)
     : advanceToPage(state, state.section, 'page-break-before');
 }
 
@@ -544,12 +546,7 @@ export function beginSection(
     ]);
   }
 
-  const parity = startType === 'oddPage'
-    ? 'odd'
-    : startType === 'evenPage'
-      ? 'even'
-      : undefined;
-  const pageAdvance = advanceToPageWithParity(state, section, 'section-break', parity);
+  const pageAdvance = advanceWithOptionalBlank(state, section, 'section-break', options.parityBlank);
   return transition(pageAdvance.state, [
     ...pageAdvance.events,
     { type: 'begin-section', section },

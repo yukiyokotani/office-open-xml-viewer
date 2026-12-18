@@ -698,18 +698,19 @@ function transitionFactory(
     },
     openParityBlankPage(event) {
       const blankOwner = owner(event.sectionOccurrenceId);
+      const padding = event.reason === 'section-parity';
       const context = sectionContextForPage(blankOwner, event.pageIndex);
       const interval = pageBodyInterval(
         blankOwner,
         event.pageIndex,
-        reserveForOpening(blankOwner, event.pageIndex, true),
+        padding ? { top: 0, bottom: 0 } : reserveForOpening(blankOwner, event.pageIndex, true),
       );
       return createCanonicalPageDraft({
-        kind: 'parity-blank', pageIndex: event.pageIndex,
+        kind: padding ? 'section-blank' : 'parity-blank', pageIndex: event.pageIndex,
         physicalPage: physicalPage(context, interval),
         sectionOccurrenceId: blankOwner.sectionOccurrenceId,
         section: context,
-        pageBorders: blankOwner.pageBordersAuthored ? blankOwner.pageBorders : null,
+        pageBorders: !padding && blankOwner.pageBordersAuthored ? blankOwner.pageBorders : null,
       });
     },
     openSamePageSectionRegion(page, event, flow) {
@@ -1058,6 +1059,44 @@ function sectionContentPage(draft: CanonicalPageDraft) {
   };
 }
 
+/** WORD_SECTION_START_DISPLAYED_PARITY: the first displayed number of a
+ * section and whether an empty page precedes it, both from displayed numbers.
+ * The empty page has no stories; NUMPAGES keeps the physical count. */
+function sectionStartNumber(owner: BodySectionLayoutInput, previous: number): number {
+  const number = owner.pageNumbering.start ?? previous + 1;
+  const odd = number % 2 !== 0;
+  return (owner.startType === 'oddPage' && !odd) || (owner.startType === 'evenPage' && odd)
+    ? number + 1 : number;
+}
+
+function sectionBlankKind(owner: BodySectionLayoutInput, outgoingNumber: () => number) {
+  if (owner.pageLayout.physicalSectionParity) {
+    // ODF §19.493 right/left page styles keep physical padding and its page objects.
+    return owner.startType === 'oddPage' ? 'odd' : owner.startType === 'evenPage' ? 'even' : undefined;
+  }
+  if (owner.startType === 'continuous' || owner.startType === 'nextColumn') return undefined;
+  if (owner.pageNumbering.start === null
+    ? owner.startType === 'nextPage'
+    : !owner.evenAndOddHeaders && !owner.pageLayout.mirrorMargins) return undefined;
+  const previous = outgoingNumber();
+  return (sectionStartNumber(owner, previous) - previous) % 2 === 0 ? 'section' : undefined;
+}
+
+function firstOwnedDisplayNumber(
+  owner: BodySectionLayoutInput,
+  pageIndex: number,
+  previous: number | undefined,
+  firstContentPageIndex: number | undefined,
+): number {
+  if (previous !== undefined && !owner.pageLayout.physicalSectionParity
+    && owner.startType !== 'continuous' && owner.startType !== 'nextColumn') {
+    return sectionStartNumber(owner, previous);
+  }
+  return owner.pageNumbering.start === null ? (previous ?? 0) + 1
+    : wordContinuousSectionRestartDisplayNumber(
+      owner.pageNumbering.start, pageIndex, firstContentPageIndex ?? pageIndex);
+}
+
 /** Single authority for page numbering, ownership and story-slot context at
  * opening and final observation/composition. §17.6.12, §17.10.1/.6.
  * Compatibility rule: word-continuous-section-page-number-restart anchors
@@ -1068,18 +1107,25 @@ function resolvePageStoryContext(
   pageIndex: number,
   previousNumber: LayoutPage['pageNumber'] | undefined,
   firstContentPageIndex: number | undefined,
-  parityBlank: boolean,
+  kind: CanonicalPageDraft['kind'],
+  continuesNumbering = false,
 ) {
   const firstPageOfSection = previousNumber?.sectionOccurrenceId !== owner.sectionOccurrenceId;
-  const displayNumber = firstPageOfSection && owner.pageNumbering.start !== null
-    ? wordContinuousSectionRestartDisplayNumber(owner.pageNumbering.start, pageIndex, firstContentPageIndex ?? pageIndex)
-    : (previousNumber?.displayNumber ?? 0) + 1;
+  let displayNumber = (previousNumber?.displayNumber ?? 0) + 1;
+  if (kind === 'section-blank') {
+    // The rounded section start already accounts for the skipped number.
+    // Restart padding has no number of its own and retains the prior value.
+    if (!continuesNumbering) displayNumber = previousNumber!.displayNumber;
+  } else if (firstPageOfSection) {
+    displayNumber = firstOwnedDisplayNumber(owner, pageIndex, previousNumber?.displayNumber, firstContentPageIndex);
+  }
   return {
     owner,
     pageIndex,
     section: sectionContextForPage(owner, pageIndex),
     firstPageOfSection,
-    parityBlank,
+    parityBlank: kind !== 'content',
+    sectionBlank: kind === 'section-blank',
     firstContentPageIndex,
     pageNumber: { displayNumber, format: owner.pageNumbering.format ?? 'decimal',
       sectionOccurrenceId: owner.sectionOccurrenceId },
@@ -1092,14 +1138,17 @@ function finalize(state: BodyPaginationState, owners: ReadonlyMap<string, BodySe
   const contentFirstAppearance = sectionContentFirstAppearancePageIndices(state.pages.map(sectionContentPage));
   let previousNumber: LayoutPage['pageNumber'] | undefined;
   const pageStoryContexts: PageStoryContext[] = [];
-  const pages = state.pages.map((draft) => {
+  const pages = state.pages.map((draft, index) => {
     const owner = owners.get(draft.accumulator.sectionOccurrenceId)!;
+    // Padding belongs to the outgoing section but always precedes the incoming page.
+    const continuesNumbering = draft.kind === 'section-blank'
+      && owners.get(state.pages[index + 1]!.accumulator.sectionOccurrenceId)!.pageNumbering.start === null;
     const context = resolvePageStoryContext(owner, draft.accumulator.pageIndex,
-      previousNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), draft.kind === 'parity-blank');
+      previousNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), draft.kind, continuesNumbering);
     const { pageNumber, firstPageOfSection: firstSectionOwnedPage } = context;
-    previousNumber = pageNumber;
+    if (draft.kind !== 'section-blank') previousNumber = pageNumber;
     pageStoryContexts.push(context);
-    if (draft.kind === 'parity-blank') {
+    if (draft.kind !== 'content') {
       return createParityBlankLayoutPage({
         pageIndex: draft.accumulator.pageIndex,
         physicalPage: draft.accumulator.physicalPage,
@@ -1390,6 +1439,25 @@ function* paginateBodyPassSteps(
   let previousPageContext: PageStoryContext | undefined;
   const contentFirstAppearance = new Map<string, number>();
   let nextContentPageIndex = 0;
+  // Track the run of pages with the same page-level owner. Its first
+  // number can move until retained content appears, but the preceding
+  // run is complete. Section padding is counted by sectionStartNumber.
+  let firstOwnedPageIndex = 0;
+  let precedingDisplayNumber: number | undefined;
+  const outgoingNumber = () => {
+    const { owner, pageIndex, parityBlank } = previousPageContext!;
+    const { sectionOccurrenceId } = owner;
+    // At a section boundary the live page hasn't joined the closed-page
+    // index yet. Read it without caching it in case note recovery replays it.
+    let firstContent = contentFirstAppearance.get(sectionOccurrenceId);
+    if (firstContent === undefined && pageIndex > firstOwnedPageIndex
+      && !parityBlank && pageIndex >= nextContentPageIndex) {
+      firstContent = sectionContentFirstAppearancePageIndices([sectionContentPage(state.pages[pageIndex]!)])
+        .get(sectionOccurrenceId);
+    }
+    return firstOwnedDisplayNumber(owner, firstOwnedPageIndex, precedingDisplayNumber, firstContent)
+      + (pageIndex - firstOwnedPageIndex);
+  };
   const measuredOpeningReserves = new Map<number, HeaderFooterReserve>();
   // ECMA-376 §17.6.11: when a repeat pass opens an unseen physical page,
   // measure its selected story with that page's owner/slot/number. Discovery
@@ -1426,6 +1494,10 @@ function* paginateBodyPassSteps(
         }
       }
     }
+    if (previousPageContext && previousPageContext.owner.sectionOccurrenceId !== owner.sectionOccurrenceId) {
+      precedingDisplayNumber = outgoingNumber();
+      firstOwnedPageIndex = pageIndex;
+    }
     const observed = reserves[pageIndex];
     // Finalization may discover the content anchor after an authored empty page.
     // Keep that exact observation when the owner matches; current retained
@@ -1434,7 +1506,7 @@ function* paginateBodyPassSteps(
       ?? (observed?.observedPage?.owner === owner.sectionOccurrenceId
         ? observed.observedPage.firstContentPageIndex : undefined);
     const context = resolvePageStoryContext(owner, pageIndex,
-      previousPageContext?.pageNumber, firstContent, parityBlank);
+      previousPageContext?.pageNumber, firstContent, parityBlank ? 'parity-blank' : 'content');
     const { firstPageOfSection, pageNumber } = context;
     previousPageContext = context;
     const matching = observed?.observedPage?.owner === owner.sectionOccurrenceId
@@ -1570,7 +1642,7 @@ function* paginateBodyPassSteps(
       // an established rejection, measure that unseen destination's own
       // stories; successful v0.89 executions keep their original fit inputs.
       const context = resolvePageStoryContext(owner, nextPageIndex,
-        previousPageContext?.pageNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), false);
+        previousPageContext?.pageNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), 'content');
       const key = JSON.stringify([owner.sectionOccurrenceId, nextPageIndex,
         context.firstPageOfSection, context.firstContentPageIndex, context.pageNumber]);
       reserve = recoveredFreshReserves.get(key);
@@ -4214,6 +4286,7 @@ function* paginateBodyPassSteps(
           flowSection(entry.section, state.flow.pageIndex),
           effectiveStartType,
           {
+            parityBlank: sectionBlankKind(entry.section, outgoingNumber),
             hasFootnoteReferenceOnCurrentPage: notesBeforeBoundary && !mayShareFootnotePage,
             incomingPageContentStartBlockPt: incomingInterval.blockStartPt,
             incomingPageContentEndBlockPt: incomingInterval.blockEndPt,
@@ -6432,6 +6505,7 @@ function headerFooterReserves(
 
 function composePageStories(
   layout: DocumentLayout,
+  contexts: readonly PageStoryContext[],
   session: BodyLayoutSession,
   owners: ReadonlyMap<string, BodySectionLayoutInput>,
   footnotesByPage: ReadonlyMap<number, readonly NoteLayout[]>,
@@ -6449,9 +6523,10 @@ function composePageStories(
   }
   const visited = new WeakSet<object>();
   const pages = layout.pages.map((page, pageIndex) => {
-    // A parity blank page carries no stories, except a page object anchored
+    if (contexts[pageIndex]!.sectionBlank) return page;
+    // An authored parity blank carries no stories, except a page object anchored
     // to it (LibreOffice draws it there).
-    // The §17.2.1 background story belongs to every page, parity blanks too.
+    // Authored blanks also retain the §17.2.1 document background.
     if (page.parityBlank && !pageObjectSources.has(page.pageIndex) && backgroundStory === null) return page;
     const owner = owners.get(page.sectionOccurrenceId);
     if (!owner) throw new Error(`Unknown body section ${page.sectionOccurrenceId}`);
@@ -7638,7 +7713,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
         const finalized: LayoutPage[] = [];
         for (let index = closedBefore; index < closed; index += 1) {
           const draft = pages[index]!;
-          if (draft.kind === 'parity-blank') continue;
+          if (draft.kind !== 'content') continue;
           // Section-owned identity is fixed once the previous page is (a
           // parity blank counts, §17.6.10); resolve it as `finalize` does so
           // a bordered page is built from the same facts.
@@ -8340,6 +8415,7 @@ function composeBodyPaginationResult(
   });
   const pageStories = composePageStories(
     bodyComposed,
+    pass.pageStoryContexts,
     pass.session,
     owners,
     pass.footnoteLayoutsByPage,
@@ -8405,11 +8481,10 @@ function composeBodyPaginationResult(
       });
   const finalized = Object.freeze({
     ...withParserDiagnostics,
-    // §17.2.1: the document background is a fact of every physical page,
-    // fixed once the page geometry is final.
+    // §17.2.1 document background, excluding empty section padding.
     pages: Object.freeze(withParserDiagnostics.pages.map((page) => withPageBackground(
       finalizePageBookmarkStarts(page),
-      input.pageBackground,
+      pass.pageStoryContexts[page.pageIndex]?.sectionBlank ? null : input.pageBackground,
     ))),
   });
   const withChangeBars = options.showTrackedChanges === true

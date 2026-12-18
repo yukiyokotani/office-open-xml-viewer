@@ -405,6 +405,7 @@ export interface BodyLayoutAcquisitionInput {
     reservedSeparators?: ReservedNoteSeparatorsInput;
   }>;
   readonly pageLayoutSettings: Readonly<{
+    physicalSectionParity?: boolean;
     mirrorMargins: boolean;
     gutterAtTop: boolean;
     bookFoldPrinting: boolean;

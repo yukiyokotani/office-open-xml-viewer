@@ -319,6 +319,8 @@ fn read_documents<'a>(
         // LibreOffice grows a header or footer to its whole content; Word's
         // 40% displayed extent does not apply.
         whole_header_footer_stories: true,
+        // style:page-usage selects a physical side even after a page-number restart.
+        physical_section_parity: true,
         // LibreOffice counts grid cells for a snapped line from the face's
         // own box, without Word's Far East 1.3 x usWin rule (measured:
         // MS Mincho and Meiryo grid controls; unsnapped lines keep 1.3),
