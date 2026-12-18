@@ -109,6 +109,20 @@ describe('named-family oracle (Canvas lang admission)', () => {
     expect(broken.draws('"Covering"', 400, 'normal', 'где')).toBe(false);
   });
 
+  it('judges one cluster with working sentinels alone, without Canvas lang', () => {
+    const { factory, owner } = fakeOwner({ lang: false });
+    const oracle = createNamedFamilyOracle(owner, factory);
+    expect(oracle.available).toBe(false);
+    expect(oracle.draws('"Covering"', 400, 'normal', 'г')).toBe(false);
+    expect(oracle.drawsCluster('"Covering", serif', 400, 'normal', 'г')).toBe(true);
+    expect(oracle.drawsCluster('"Covering"', 400, 'normal', 'ж')).toBe(false);
+    expect(oracle.drawsCluster('serif, "Covering"', 400, 'normal', 'г')).toBe(false);
+    expect(oracle.drawsCluster('"Covering"', 400, 'normal', 'ᠠ᠋')).toBe(false);
+    const noSentinels = fakeOwner({ sentinels: false });
+    expect(createNamedFamilyOracle(noSentinels.owner, noSentinels.factory)
+      .drawsCluster('"Covering"', 400, 'normal', 'г')).toBe(false);
+  });
+
   it('verifies the sentinels on the measuring context and on both proof contexts', () => {
     // Registered and applied where layout measures, but not where the proof
     // runs: the capability is absent, for a run language and for a worker.

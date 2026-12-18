@@ -1184,6 +1184,115 @@ export const WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA = defineCompatibilityRule(
   description: 'With balanceSingleByteDoubleByteWidth enabled on linesAndChars, Word applies half of the authored charSpace delta to ASCII SBCS text and to U+0020/U+3000 space characters, while applying the full delta to CJK ideographs and full-width ASCII forms. The Word-output evidence covers ASCII digits, letters, punctuation, spaces, CJK, full-width ASCII, mixed text, proportional/fixed-pitch faces, negative/zero/positive charSpace, and line-only controls. Non-ASCII high-ANSI and complex-script text are outside the observed matrix and retain the preexisting grid behavior.',
 });
 
+export const WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH = defineCompatibilityRule({
+  id: 'word-balanced-run-spacing-double-width',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'balance-run-spacing-character-class-sweep',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.15.3.3 balanceSingleByteDoubleByteWidth asks for a 1:2 ratio between single-byte and double-byte character widths without saying how §17.3.2.35 run character spacing takes part. With it on, Word adds the authored w:spacing twice after a double-width character and once after any other, whatever the grid (none, lines, linesAndChars at negative/zero/positive charSpace), compatibility mode (none, 12, 14, 15), characterSpacingControl or size; without it every character takes the spacing once. Which characters are double width was measured per character: Windows Word 16.0.20625 controls set every JIS X 0208 row 1-8 character, the Unicode variants Japanese text uses, a sample of 25 CJK unified ideographs and the cp932 single-byte set three times at spacing 0 and +2.5pt in eight East Asian faces (four whose kana are all one em wide, four with proportional kana; 5832 observations, every k within 0.3 of 1 or 2). Three classes fit 5823 of them. Ideographs, full-width forms (U+FF01-FF5F, U+FFE0-FFE5), the CJK brackets U+3008-3011/3014-3015, U+30FB, U+309B/309C and U+31F0 are double in every face, at any advance (proportional full-width Latin included). Latin-1, half-width kana, ASCII and U+FF60 are single in every face, even where the glyph is one em wide. Every other measured character (kana, U+3000, CJK symbols, Greek, Cyrillic, box drawing, arrows, mathematical and general punctuation) is double only when every kana of the face that draws it is exactly one em wide and its own glyph is exactly one em wide, and single otherwise: in a face with proportional kana an em-wide circle or Greek capital is single, and in a face with em-wide kana a proportional Greek letter or a Cyrillic letter 1.3% wider than the em is single. A pair of faces with identical glyph, hmtx and vmtx data for those characters but different kana widths disagree, so no per-glyph font table decides it; the face is judged by its kana, measured in the face that draws the character. Unmodelled: U+2010, U+2020 and U+2021 are double in three faces with proportional kana whose glyphs for them are half an em, and single in two others (issue #2621); they, U+0020 in an East Asian face, and every character outside the measured inventory take the spacing once, as without the setting. Lines that do not run horizontally (a vertical section, tbRl or btLr, and every quarter-turned frame or table cell, upright or rotated, also where an AutoFit column measures it), fitText and complex-script runs keep single spacing, and their automatic gap keeps WORD_EAST_ASIAN_AUTO_SPACE (unmeasured). The automatic East Asian/Latin gap of WORD_EAST_ASIAN_AUTO_SPACE then grows by a quarter of the East Asian side\'s doubled spacing and of its linesAndChars delta: (size + grid delta + k*s)/4, as Windows controls of East Asian/Latin pairs with spacing on either side under no grid and linesAndChars -1161/+4096 show (without the setting the same controls show (size + grid delta + s)/4; that case stays with WORD_EAST_ASIAN_AUTO_SPACE, which this rule does not change). Line fitting counts the spacing after the line\'s last character too: a 20-character line fits from 3927 twips and not at 3925.',
+});
+
+/** Faces whose kana advance probe stays within this share of the em are
+ * judged one em wide: under a 2048-unit em this is half a font unit, so
+ * a glyph one unit wider or narrower is not em-wide. */
+export const WORD_BALANCED_RUN_SPACING_EM_TOLERANCE = 1 / 4096;
+
+/** The kana probe of {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH}: the
+ * JIS X 0208 hiragana and katakana (rows 4 and 5). */
+export const WORD_BALANCED_RUN_SPACING_KANA_PROBE = String.fromCodePoint(
+  ...Array.from({ length: 0x3093 - 0x3041 + 1 }, (_, index) => 0x3041 + index),
+  ...Array.from({ length: 0x30f6 - 0x30a1 + 1 }, (_, index) => 0x30a1 + index),
+);
+
+/** Inclusive code point ranges, as pairs, that
+ * {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH} measured double in every
+ * face. U+4E00-9FFF is the block the 25 sampled ideographs come from; all
+ * 25 doubled, as ECMA-376 §17.15.3.3 has every double-byte character take
+ * twice the width of a single-byte one, so the block is taken whole. */
+const BALANCED_RUN_SPACING_ALWAYS_DOUBLE: readonly number[] = [
+  0x3008, 0x3011, 0x3014, 0x3015, 0x309B, 0x309C, 0x30FB, 0x30FB,
+  0x31F0, 0x31F0, 0x4E00, 0x9FFF, 0xFF01, 0xFF01, 0xFF03, 0xFF06,
+  0xFF08, 0xFF5F, 0xFFE0, 0xFFE3, 0xFFE5, 0xFFE5,
+];
+
+/** Inclusive code point ranges, as pairs, that
+ * {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH} measured double only in a
+ * face whose kana are one em wide and only where their own glyph is one em
+ * wide. Each range holds measured code points only; a gap between ranges is
+ * a code point outside the inventory. U+2010, U+2020 and U+2021 are left out
+ * on purpose: three faces with proportional kana double them and two do not,
+ * which neither class explains (issue #2621), so they keep single spacing. */
+const BALANCED_RUN_SPACING_EM_GLYPH_DOUBLE: readonly number[] = [
+  0x0391, 0x03A1, 0x03A3, 0x03A9, 0x03B1, 0x03C1, 0x03C3, 0x03C9,
+  0x0401, 0x0401, 0x0410, 0x044F, 0x0451, 0x0451, 0x2014, 0x2016,
+  0x2018, 0x2019, 0x201C, 0x201D, 0x2025, 0x2026, 0x2030, 0x2030,
+  0x2032, 0x2033, 0x203B, 0x203B, 0x2103, 0x2103, 0x212B, 0x212B,
+  0x2190, 0x2193, 0x21D2, 0x21D2, 0x21D4, 0x21D4, 0x2200, 0x2200,
+  0x2202, 0x2203, 0x2207, 0x2208, 0x220B, 0x220B, 0x221A, 0x221A,
+  0x221D, 0x221E, 0x2220, 0x2220, 0x2225, 0x2225, 0x2227, 0x222C,
+  0x2234, 0x2235, 0x223D, 0x223D, 0x2252, 0x2252, 0x2260, 0x2261,
+  0x2266, 0x2267, 0x226A, 0x226B, 0x2282, 0x2283, 0x2286, 0x2287,
+  0x22A5, 0x22A5, 0x2312, 0x2312, 0x2500, 0x2503, 0x250C, 0x250C,
+  0x250F, 0x2510, 0x2513, 0x2514, 0x2517, 0x2518, 0x251B, 0x251D,
+  0x2520, 0x2520, 0x2523, 0x2525, 0x2528, 0x2528, 0x252B, 0x252C,
+  0x252F, 0x2530, 0x2533, 0x2534, 0x2537, 0x2538, 0x253B, 0x253C,
+  0x253F, 0x253F, 0x2542, 0x2542, 0x254B, 0x254B, 0x25A0, 0x25A1,
+  0x25B2, 0x25B3, 0x25BC, 0x25BD, 0x25C6, 0x25C7, 0x25CB, 0x25CB,
+  0x25CE, 0x25CF, 0x25EF, 0x25EF, 0x2605, 0x2606, 0x2640, 0x2640,
+  0x2642, 0x2642, 0x266A, 0x266A, 0x266D, 0x266D, 0x266F, 0x266F,
+  0x3000, 0x3003, 0x3005, 0x3007, 0x3012, 0x3013, 0x3016, 0x3019,
+  0x301C, 0x301D, 0x301F, 0x301F, 0x303B, 0x303C, 0x3041, 0x3094,
+  0x309D, 0x309E, 0x30A1, 0x30FA, 0x30FC, 0x30FE,
+];
+
+function inPairRanges(ranges: readonly number[], codePoint: number): boolean {
+  let low = 0;
+  let high = ranges.length / 2 - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (codePoint < ranges[middle * 2]!) high = middle - 1;
+    else if (codePoint > ranges[middle * 2 + 1]!) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+/** Class of a code point under {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH}:
+ * `double` always takes the spacing twice, `em-glyph` twice only in a face
+ * whose kana are one em wide and where its own glyph is one em wide, and
+ * `single` (every other code point, measured or not) once. */
+export function wordBalancedRunSpacingClass(codePoint: number): 'double' | 'em-glyph' | 'single' {
+  if (inPairRanges(BALANCED_RUN_SPACING_ALWAYS_DOUBLE, codePoint)) return 'double';
+  if (inPairRanges(BALANCED_RUN_SPACING_EM_GLYPH_DOUBLE, codePoint)) return 'em-glyph';
+  return 'single';
+}
+
+/** Whether `advancePt` is one em of `fontSizePt` within
+ * {@link WORD_BALANCED_RUN_SPACING_EM_TOLERANCE}. */
+export function wordBalancedRunSpacingEmWide(advancePt: number, fontSizePt: number): boolean {
+  return fontSizePt > 0 && Number.isFinite(advancePt)
+    && Math.abs(advancePt - fontSizePt) <= fontSizePt * WORD_BALANCED_RUN_SPACING_EM_TOLERANCE;
+}
+
+/** WORD_EAST_ASIAN_AUTO_SPACE gap under
+ * {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH}: a quarter of the East Asian
+ * side's size plus its linesAndChars delta plus its (already doubled) run
+ * spacing, never below zero. */
+export function wordBalancedEastAsianAutoSpacePt(
+  eastAsianFontSize: number,
+  gridDeltaPt: number,
+  eastAsianSpacingPt: number,
+): number {
+  // Under extreme condensation the East Asian character itself floors at a
+  // zero advance (WORD_CONDENSED_SPACING_ADVANCE_FLOOR); the gap never moves
+  // the pen backwards either.
+  return Math.max(0, (eastAsianFontSize + gridDeltaPt + eastAsianSpacingPt) / 4);
+}
+
 export const WORD_LATIN_INTERWORD_XAVG_FLOOR = defineCompatibilityRule({
   id: 'word-latin-interword-xavg-floor',
   evidence: {

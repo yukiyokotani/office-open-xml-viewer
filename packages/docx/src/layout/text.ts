@@ -879,6 +879,11 @@ export interface GlyphMeasurer {
    * every grapheme of `text` (core createNamedFamilyOracle). Absent or unable
    * to judge → false. */
   namedFamiliesDraw?(request: Readonly<NamedFamilyDrawRequest>): boolean;
+  /** True only when a NAMED family of the route (before any generic) draws
+   * the one grapheme cluster `text` (core NamedFamilyOracle.drawsCluster):
+   * the judgement {@link namedFamiliesDraw} makes per cluster, without a run
+   * language. Absent or unable to judge → false. */
+  namedFamilyDrawsCluster?(request: Readonly<NamedFamilyDrawRequest>): boolean;
 }
 
 /** Text drawn by one Canvas route in one weight/style tuple. */
@@ -1032,10 +1037,17 @@ export interface TextLayoutService {
   /** Cached {@link GlyphMeasurer.averageCharWidthRatio} of the face a
    * resolution paints with (its route and tuple). */
   averageCharWidthRatio?(font: Readonly<Pick<FontResolution, 'route' | 'weight' | 'style'>>): number | undefined;
+  /** Advance of `text` drawn through one route in one weight/style tuple,
+   * with no spacing and no kerning: the glyph advances the route's face
+   * gives the text, whatever neighbours a run would put beside it. */
+  routeAdvancePt?(request: Readonly<Pick<GlyphMeasureRequest, 'text' | 'fontRoute' | 'fontSizePt' | 'weight' | 'style'>>): number;
   /** {@link GlyphMeasurer.namedFamiliesDraw} of this service's measurer:
    * generated text that joins an acquired piece (a justification kashida)
    * must pass it before it may shape through that piece's route language. */
   namedFamiliesDraw?(request: Readonly<NamedFamilyDrawRequest>): boolean;
+  /** {@link GlyphMeasurer.namedFamilyDrawsCluster} of this service's
+   * measurer. */
+  namedFamilyDrawsCluster?(request: Readonly<NamedFamilyDrawRequest>): boolean;
   /** Symbol-encoded text (core symbol-font.ts) as the faces this service
    * selects draw it: each scalar takes its §17.3.2.26 slot, exactly as
    * {@link shape} does, and only a symbol-font slot family is judged (see
@@ -1879,8 +1891,17 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     } } : {}),
     ...(directedCapable ? { shapeDirected: (request: Readonly<TextShapeRequest & { baseDirection: NativeBaseDirection }>) => service.shape(request) } : {}),
     ...(averageCharWidthRatio ? { averageCharWidthRatio } : {}),
+    routeAdvancePt(request: Readonly<Pick<GlyphMeasureRequest, 'text' | 'fontRoute' | 'fontSizePt' | 'weight' | 'style'>>) {
+      return measureGlyph({
+        text: request.text, fontRoute: request.fontRoute, fontSizePt: request.fontSizePt,
+        weight: request.weight, style: request.style, letterSpacingPt: 0, kerning: false,
+      }).advancePt;
+    },
     ...(input.measurer.namedFamiliesDraw
       ? { namedFamiliesDraw: (request: Readonly<NamedFamilyDrawRequest>) => input.measurer.namedFamiliesDraw!(request) }
+      : {}),
+    ...(input.measurer.namedFamilyDrawsCluster
+      ? { namedFamilyDrawsCluster: (request: Readonly<NamedFamilyDrawRequest>) => input.measurer.namedFamilyDrawsCluster!(request) }
       : {}),
     scalarFamily(request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string) {
       return requestedFamily(request, scalarSlot(request, character));

@@ -298,14 +298,16 @@ function contiguousContext(previous: LayoutTextSeg, segment: LayoutTextSeg): boo
 }
 
 /** Run boundaries with identical effective metrics are not shaping boundaries.
- * Merge only for the intrinsic probe; retained source/run ownership stays intact. */
-function mergeCompatibleTextSegments(
+ * Merge only for the intrinsic probe; retained source/run ownership stays intact.
+ * Internal module test seam (linear-work test); not re-exported by the package root. */
+export function mergeCompatibleTextSegments(
   segments: readonly LayoutSeg[],
   characterGrid: ReturnType<typeof paragraphCharacterGrid>,
 ): LayoutSeg[] {
   const merged: LayoutSeg[] = [];
   let activeBreakOffsets: number[] | undefined;
   let activeOptionalBreaks: NonNullable<LayoutTextSeg['optionalHyphenBreaks']>[number][] | undefined;
+  let activeCompressions: Readonly<{ end: number; adjustmentPt: number }>[] | undefined;
   // The key and applied language state of the last merged entry: those of
   // its first piece, which every piece merged into it shares (a merged
   // probe is never keyed again).
@@ -345,6 +347,9 @@ function mergeCompatibleTextSegments(
         || (!segment.textShapeRequest?.languageRanges && !segment.textShapeRequest?.canvasLanguagePin?.parts))
       // A WORD_EAST_ASIAN_AUTO_SPACE seam owns its gap.
       && segment.autoSpaceBeforePt === undefined
+      // The merged piece keeps one WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH
+      // spacing, which its advance floor reads (condensedSpacingMayFloor).
+      && previous.balancedRunSpacingPt === segment.balancedRunSpacingPt
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
       // of bounded lines, where the line breaker acquires it between pieces:
       // slot-by-slot shaping of a merged string would drop a font-slot seam
@@ -399,13 +404,14 @@ function mergeCompatibleTextSegments(
         for (const marker of segment.optionalHyphenBreaks)
           activeOptionalBreaks.push({ ...marker, offset: previousTextLength + marker.offset });
       }
-      const punctuationCompressions = [
-        ...(previous.punctuationCompressions ?? []),
-        ...(segment.punctuationCompressions ?? []).map((compression) => ({
-          end: previousTextLength + compression.end,
-          adjustmentPt: compression.adjustmentPt,
-        })),
-      ];
+      // Likewise one accumulator of rebased adjustments per sequence: a run
+      // may carry one per cluster (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH).
+      if (segment.punctuationCompressions) {
+        activeCompressions ??= [...(previous.punctuationCompressions ?? [])];
+        for (const compression of segment.punctuationCompressions) {
+          activeCompressions.push({ end: previousTextLength + compression.end, adjustmentPt: compression.adjustmentPt });
+        }
+      }
       merged[merged.length - 1] = {
         ...previous,
         text,
@@ -416,9 +422,7 @@ function mergeCompatibleTextSegments(
         // As with ordinary offsets, append each authored opportunity once
         // instead of copying all previous markers at every compatible seam.
         optionalHyphenBreaks: activeOptionalBreaks,
-        punctuationCompressions: punctuationCompressions.length > 0
-          ? punctuationCompressions
-          : undefined,
+        punctuationCompressions: activeCompressions ?? previous.punctuationCompressions,
         textShapeRequest: previous.textShapeRequest
           ? { ...(previousState || state
               ? appliedStateRequest(previous.textShapeRequest, (previousState ?? state)!) : previous.textShapeRequest), text,
@@ -436,6 +440,8 @@ function mergeCompatibleTextSegments(
     previousState = state;
     if (activeBreakOffsets) Object.freeze(activeBreakOffsets);
     if (activeOptionalBreaks) Object.freeze(activeOptionalBreaks);
+    if (activeCompressions) Object.freeze(activeCompressions);
+    activeCompressions = undefined;
     activeOptionalBreaks = 'text' in segment && segment.optionalHyphenBreaks
       ? [...segment.optionalHyphenBreaks] : undefined;
     merged.push({ ...segment, ...('text' in segment && activeOptionalBreaks
@@ -445,6 +451,7 @@ function mergeCompatibleTextSegments(
   }
   if (activeBreakOffsets) Object.freeze(activeBreakOffsets);
   if (activeOptionalBreaks) Object.freeze(activeOptionalBreaks);
+  if (activeCompressions) Object.freeze(activeCompressions);
   return merged;
 }
 
@@ -858,6 +865,9 @@ export function measureParagraphIntrinsicWidths(
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
     characterGridActive: context.characterGrid.active,
+    ...(context.characterGrid.active && context.characterGrid.kind === 'linesAndChars'
+      && context.characterGrid.deltaPt !== null
+      ? { linesAndCharsDeltaPt: context.characterGrid.deltaPt } : {}),
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,

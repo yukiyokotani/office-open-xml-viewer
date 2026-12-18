@@ -619,12 +619,17 @@ export function createProductionTextLayoutService(
       // average character width is measured (averageCharWidthRatio).
       fingerprint: (supportsDirectedContext ? 'canvas-projectable-directed-prefix-text-metrics-v7'
         : context ? 'canvas-text-metrics-v4' : 'deterministic-text-metrics-v1')
-        + (namedFamilyOracle?.available ? '+named-family-lang' : ''),
+        + (namedFamilyOracle?.available ? '+named-family-lang' : '')
+        // +named-family-face: which named family draws a cluster is judged
+        // (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH's drawing face).
+        + (namedFamilyOracle?.sentinelsApply ? '+named-family-face' : ''),
       ...(namedFamilyOracle ? {
         // Judged in the font set of the canvas that measures and paints (the
         // symbol oracle's owner); results live with this service's snapshot.
         namedFamiliesDraw: (request: Readonly<import('./text.js').NamedFamilyDrawRequest>) =>
           namedFamilyOracle!.draws(request.fontRoute.familyList, request.weight, request.style, request.text),
+        namedFamilyDrawsCluster: (request: Readonly<import('./text.js').NamedFamilyDrawRequest>) =>
+          namedFamilyOracle!.drawsCluster(request.fontRoute.familyList, request.weight, request.style, request.text),
       } : {}),
       measure,
       ...(context ? {

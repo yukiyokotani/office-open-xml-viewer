@@ -2106,7 +2106,10 @@ export function performStrNaturalAdvance(
   const measuredSegment = {
     ...s,
     text,
-    punctuationCompressions: slicedPunctuationCompressions(
+    // A prefix probe keeps the segment's list: its consumers read only the
+    // entries that end inside the probe's text (punctuationCompressionTotalPt,
+    // condensedCharacterAdjustments), so no list is copied per probe.
+    punctuationCompressions: from === 0 ? s.punctuationCompressions : slicedPunctuationCompressions(
       s,
       from,
       from + text.length,
@@ -2243,8 +2246,9 @@ export function performStrAdvance(
     ...(s.textShapeRequest ? { textShapeRequest: sliceTextShapeRequest(
       s.textShapeRequest, Math.max(0, start), Math.max(0, start) + text.length,
     ) } : {}),
-    punctuationCompressions: slicedPunctuationCompressions(
-      s, Math.max(0, start), Math.max(0, start) + text.length,
+    // A prefix probe keeps the segment's list (see performStrNaturalAdvance).
+    punctuationCompressions: start <= 0 ? s.punctuationCompressions : slicedPunctuationCompressions(
+      s, start, start + text.length,
     ),
     shapedClusters: text === s.text ? s.shapedClusters : undefined,
   };

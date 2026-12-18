@@ -468,6 +468,17 @@ export interface LayoutTextSeg extends LayoutSegSource {
     end: number;
     adjustmentPt: number;
   }>[];
+  /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to this segment: the
+   * run's authored §17.3.2.35 spacing (pt) that a double-width cluster takes
+   * a second time, as an entry of {@link punctuationCompressions}
+   * (balanced-run-spacing.ts). 0 where the run has none: its automatic East
+   * Asian gap still follows the rule. Absent where the rule does not apply
+   * (setting off, lines not horizontal, fitText, complex script). */
+  balancedRunSpacingPt?: number;
+  /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH added a second spacing to at
+   * least one cluster of this segment (retainBalancedRunSpacing). Paint
+   * reads it: a segment without it paints exactly as without the rule. */
+  balancedRunSpacingAdjusted?: true;
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
    * may take (negative, as {@link punctuationCompressions}): exactly what the
    * unconditional path settled for it, deferred until a line is admitted with
@@ -476,6 +487,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
   punctuationCompressionCapacities?: readonly Readonly<{
     end: number;
     adjustmentPt: number;
+    /** WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: the mark takes the run
+     * spacing a second time, this much (its effective spacing is
+     * {@link charSpacing} plus this). */
+    balancedSpacingPt?: number;
   }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
@@ -1014,6 +1029,10 @@ export interface LineLayoutEnvironment {
   readonly lineGridActive?: boolean;
   /** Explicit paragraph character-allocation fact; omission is unknown. */
   readonly characterGridActive?: boolean;
+  /** §17.6.5 linesAndChars per-character delta of the paragraph's active
+   * character grid, in points (absent without such a grid). Read by
+   * WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH's automatic gap. */
+  readonly linesAndCharsDeltaPt?: number;
   /** Paragraph base direction after inherited bidi resolution. */
   readonly paragraphRtl?: boolean;
   readonly resolvedLocalFonts?: Readonly<Record<string, ResolvedFontMetric>>;

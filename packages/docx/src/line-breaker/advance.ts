@@ -133,11 +133,32 @@ export function leadingAutoSpacePx(
 }
 
 
+const compressionPrefixSums = new WeakMap<NonNullable<LayoutTextSeg['punctuationCompressions']>, Float64Array>();
+
+/** Sum of the segment's compressions that end inside its text. A prefix
+ * probe of a segment may carry the whole list of the segment it measures
+ * (pass-operations.ts performStrNaturalAdvance), so entries past its text
+ * are left out. The sums are kept per list, added in list order (as a
+ * reduce over the list adds them), so a probe costs a binary search. */
 export function punctuationCompressionTotalPt(seg: LayoutTextSeg): number {
-  return seg.punctuationCompressions?.reduce(
-    (sum, compression) => sum + compression.adjustmentPt,
-    0,
-  ) ?? 0;
+  const compressions = seg.punctuationCompressions;
+  if (!compressions || compressions.length === 0) return 0;
+  let sums = compressionPrefixSums.get(compressions);
+  if (!sums) {
+    sums = new Float64Array(compressions.length + 1);
+    for (let index = 0; index < compressions.length; index += 1) {
+      sums[index + 1] = sums[index]! + compressions[index]!.adjustmentPt;
+    }
+    compressionPrefixSums.set(compressions, sums);
+  }
+  let count = 0;
+  let high = compressions.length;
+  while (count < high) {
+    const middle = (count + high) >>> 1;
+    if (compressions[middle]!.end <= seg.text.length) count = middle + 1;
+    else high = middle;
+  }
+  return sums[count]!;
 }
 
 
@@ -220,16 +241,31 @@ export function slicedPunctuationCompressions(
     if (compressions[middle]!.end <= start) index = middle + 1;
     else high = middle;
   }
-  let sliced: Array<Readonly<{ end: number; adjustmentPt: number }>> | undefined;
-  for (; index < compressions.length; index += 1) {
-    const compression = compressions[index]!;
-    if (compression.end > end) break;
-    (sliced ??= []).push(Object.freeze({
-      end: compression.end - start,
-      adjustmentPt: compression.adjustmentPt,
-    }));
+  // A prefix keeps its entries' offsets: it shares the (frozen) entries,
+  // and a prefix holding them all is the list itself, so a prefix probe
+  // copies pointers at most (every cluster of a run may carry an entry,
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH).
+  if (start === 0) {
+    let last = index;
+    let high2 = compressions.length;
+    while (last < high2) {
+      const middle = (last + high2) >>> 1;
+      if (compressions[middle]!.end <= end) last = middle + 1;
+      else high2 = middle;
+    }
+    if (last === 0) return undefined;
+    return last === compressions.length ? compressions : Object.freeze(compressions.slice(0, last));
   }
-  return sliced ? Object.freeze(sliced) : undefined;
+  let last = index;
+  while (last < compressions.length && compressions[last]!.end <= end) last += 1;
+  if (last === index) return undefined;
+  // The rebased entries are read-only by type; the list is frozen once.
+  const sliced = new Array<Readonly<{ end: number; adjustmentPt: number }>>(last - index);
+  for (let at = index; at < last; at += 1) {
+    const compression = compressions[at]!;
+    sliced[at - index] = { end: compression.end - start, adjustmentPt: compression.adjustmentPt };
+  }
+  return Object.freeze(sliced);
 }
 
 
@@ -617,7 +653,12 @@ export function condensedSpacingMayFloor(
 ): boolean {
   if (seg.fitTextPerGapPx !== undefined || seg.tateChuYoko) return false;
   const gridPx = segmentCharacterGridDeltaPx(seg, grid, scale);
-  return gridPx + charSpacingDeltaPx(seg, scale) < 0 || gridPx < 0;
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: a double-width character takes a
+  // negative run spacing a second time (a per-cluster adjustment), which can
+  // take its advance below zero where the uniform pitch alone does not.
+  const balancedPx = (seg.balancedRunSpacingPt ?? 0) < 0 && seg.punctuationCompressions !== undefined
+    ? seg.balancedRunSpacingPt! * scale : 0;
+  return gridPx + charSpacingDeltaPx(seg, scale) + balancedPx < 0 || gridPx < 0;
 }
 
 
