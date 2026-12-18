@@ -229,6 +229,24 @@ it.each([
   expect(pages).toEqual(pageCount === 3 ? [filler, '    ', 'NEXT'] : [`${filler},    `, 'NEXT']);
 });
 
+// Outside the preserved-space controls, retain the pre-#2545 pagination.
+it.each([
+  ['deleted', `<w:del ${REVISION}><w:r><w:delText xml:space="preserve">    </w:delText></w:r></w:del>`],
+  ['inserted', `<w:ins ${REVISION}><w:r><w:t xml:space="preserve">    </w:t></w:r></w:ins>`],
+  ['hidden', '<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve">    </w:t></w:r>'],
+])('keeps the earlier page count for %s spaces in both views', (_, runs) => {
+  const body = `${room12}<w:p><w:pPr>${AUTO(480)}</w:pPr>${runs}<w:r><w:br w:type="page"/></w:r></w:p>${para('NEXT')}`;
+  for (const markup of [false, true]) {
+    expect(layout(body, { mode: 15, markup })).toEqual([R12, 'NEXT']);
+  }
+});
+
+it.each(['', ' xml:space="default"'])('drops a tall space run with <w:t%s> before a page break', (attribute) => {
+  const spaces = `<w:r><w:rPr>${sz(60)}</w:rPr><w:t${attribute}>    </w:t></w:r>`;
+  const body = `${room12}<w:p><w:pPr>${AUTO(240)}</w:pPr>${spaces}<w:r><w:br w:type="page"/></w:r></w:p>${para('NEXT')}`;
+  expect(layout(body, { mode: 15 })).toEqual([R12, 'NEXT']);
+});
+
 describe.each([[15], [14], [12], [undefined]] as const)('compatibility mode %s', (mode) => {
   it('moves a break paragraph whose line a full page does not hold, leaving that page empty', () => {
     expect(layout(`${lines('L', 10)}${BREAK}${para('TEXT')}`, { mode })).toEqual([range('L', 10), '', 'TEXT']);

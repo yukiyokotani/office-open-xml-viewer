@@ -11,24 +11,25 @@
 //! outside `w:t`, a comment and a processing instruction. Paragraph and run
 //! children are a short positive list; paragraph, run and section properties
 //! admit their WordprocessingML subtrees except the elements named below
-//! (frames, tracked changes, specVanish). Attributes are not checked: Word
+//! (frames, tracked changes, specVanish). Only xml:space on w:t is checked: Word
 //! writes formatting and revision-session attributes there, and none adds
 //! content to the line. The paragraph must also be a direct child of
 //! `w:body`: a paragraph inside a content control, custom XML,
 //! AlternateContent or any other wrapper declines.
 //!
-//! Two shapes are admitted, the ones the controls measured with more than
+//! Three shapes are admitted, the ones the controls measured with more than
 //! one control each:
 //! - a break paragraph: its runs hold exactly one authored page break
 //!   (`w:br w:type="page"`) and lastRenderedPageBreak hints, nothing else;
-//! - its successor, the paragraph right after it: runs of text only, no
+//! - a #2545 candidate: the break with explicitly preserved text before it;
+//! - a mark-only break’s successor, the paragraph right after it: runs of text only, no
 //!   break of any kind, and no section properties (a successor that ends a
 //!   section was measured by one control only).
 //!
 //! A table, a hidden paragraph passed over, a content-control wrapper and a
 //! section-ending successor were each measured by one control or none and
 //! are not admitted. Every body paragraph is scanned until its first event
-//! outside the break-paragraph list (for ordinary text, its first `w:t`);
+//! outside the break-paragraph list (usually the first w:t or its text);
 //! successor rules run only for the paragraph after a break paragraph.
 
 use ooxml_common::bounded_xml::NamespaceContext;
@@ -44,6 +45,8 @@ pub(crate) enum BreakLineSource {
     /// A paragraph of measured source whose runs hold exactly one authored
     /// page break and lastRenderedPageBreak hints.
     BreakParagraph,
+    /// The splitter must still find visible U+0020 runs after style resolution.
+    PreservedTextBreak,
     /// The paragraph right after a break paragraph, of measured text source.
     Successor,
 }
@@ -99,6 +102,7 @@ pub(crate) struct BreakLineSourceScan {
     stack: [Ctx; MAX_DEPTH],
     depth: usize,
     break_ok: bool,
+    preserved_text: bool,
     text_ok: bool,
     page_breaks: usize,
 }
@@ -118,6 +122,7 @@ impl BreakLineSourceScan {
             stack: [Ctx::Paragraph; MAX_DEPTH],
             depth: 1,
             break_ok: direct_body_child && paragraph,
+            preserved_text: false,
             text_ok: direct_body_child && paragraph && successor,
             page_breaks: 0,
         }
@@ -161,7 +166,16 @@ impl BreakLineSourceScan {
         match ctx {
             // A successor that ends a section is not admitted.
             Ctx::SectPr => self.text_ok = false,
-            Ctx::Text => self.break_ok = false,
+            Ctx::Text if self.break_ok => {
+                // §17.3.3.31, XML 1.0 §2.10. Only explicit preservation on
+                // every w:t is measured. The child list already excludes
+                // delText, revision wrappers and property changes (§17.13.5).
+                self.break_ok = self.page_breaks == 0
+                    && start.attributes().flatten().any(|attr| {
+                        attr.key.as_ref() == b"xml:space" && attr.value.as_ref() == b"preserve"
+                    });
+                self.preserved_text = self.break_ok;
+            }
             _ => {}
         }
         if parent == Ctx::Run && local == b"br" {
@@ -206,7 +220,9 @@ impl BreakLineSourceScan {
         if self.dead() {
             return;
         }
-        if self.top() != Some(Ctx::Text) && !bytes.iter().all(u8::is_ascii_whitespace) {
+        if self.top() == Some(Ctx::Text) {
+            self.break_ok &= bytes.iter().all(|&byte| byte == b' ');
+        } else if !bytes.iter().all(u8::is_ascii_whitespace) {
             self.decline();
         }
     }
@@ -226,7 +242,11 @@ impl BreakLineSourceScan {
     /// The verdict; a break paragraph makes the next block a successor.
     pub(crate) fn finish(self) -> BreakLineSource {
         if self.break_ok && self.page_breaks == 1 {
-            BreakLineSource::BreakParagraph
+            if self.preserved_text {
+                BreakLineSource::PreservedTextBreak
+            } else {
+                BreakLineSource::BreakParagraph
+            }
         } else if self.text_ok {
             BreakLineSource::Successor
         } else {

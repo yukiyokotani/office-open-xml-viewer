@@ -41,8 +41,10 @@ use crate::styles::{
 };
 use crate::types::*;
 use crate::xml_util::*;
+#[cfg(test)]
+use docx_model::paragraph_breaks::split_para_on_page_breaks;
 use docx_model::paragraph_breaks::{
-    remove_rendered_page_hints, split_para_on_page_breaks, ParaPiece,
+    remove_rendered_page_hints, split_docx_para_on_page_breaks, ParaPiece,
 };
 
 #[cfg(test)]
@@ -6982,8 +6984,14 @@ impl BodyParseCursor {
                         };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
-                        let pieces =
-                            split_para_on_page_breaks(result, split_pg_break_and_para_mark);
+                        // #2545: parse_run has removed hidden runs (§17.3.2.41).
+                        // Only remaining text can give the break a space line.
+                        let pieces = split_docx_para_on_page_breaks(
+                            result,
+                            split_pg_break_and_para_mark,
+                            self.break_line_source == BreakLineSource::PreservedTextBreak
+                                && !break_in_field,
+                        );
                         if let Some(line) = break_line.as_mut() {
                             // pageBreakBefore keeps its own transition here.
                             if pieces

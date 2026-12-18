@@ -42,11 +42,26 @@ pub fn split_para_on_page_breaks(
     para: DocParagraph,
     split_pg_break_and_para_mark: bool,
 ) -> Vec<ParaPiece> {
+    split_docx_para_on_page_breaks(para, split_pg_break_and_para_mark, false)
+}
+
+/// Only the DOCX source scan can establish explicit whitespace preservation
+/// and exclude tracked changes before the parser flattens the paragraph.
+pub fn split_docx_para_on_page_breaks(
+    para: DocParagraph,
+    split_pg_break_and_para_mark: bool,
+    preserve_docx_spaces: bool,
+) -> Vec<ParaPiece> {
     let mut pieces = Vec::new();
-    let result = visit_break_pieces(para, split_pg_break_and_para_mark, true, |piece| {
-        pieces.push(piece);
-        Ok::<(), std::convert::Infallible>(())
-    });
+    let result = visit_break_pieces(
+        para,
+        split_pg_break_and_para_mark,
+        preserve_docx_spaces,
+        |piece| {
+            pieces.push(piece);
+            Ok::<(), std::convert::Infallible>(())
+        },
+    );
     match result {
         Ok(()) => pieces,
         Err(never) => match never {},
