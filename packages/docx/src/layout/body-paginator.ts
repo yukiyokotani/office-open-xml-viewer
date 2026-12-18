@@ -1061,18 +1061,24 @@ function sectionContentPage(draft: CanonicalPageDraft) {
 
 /** ECMA-376 §§17.6.12, 17.18.77. Windows Word 16.0.20625 (#2545,
  * 31 controls varying one parameter at a time) rounds the displayed start
- * up to the requested parity even without facing pages. Only evenAndOddHeaders
- * or mirrorMargins inserts an empty sheet when adjacent displayed numbers
- * have equal parity, including nextPage restarts. No padding for continuous
- * or nextColumn, even when the layout forces a page advance.
+ * up to the requested parity even without facing pages. When numbering
+ * continues, the skipped number belongs to an empty page. In both Windows
+ * and Mac Word PDFs (docx-023-breaks.win.pdf and docx-023-breaks.mac.pdf),
+ * without facing pages, 4 → evenPage leaves 5 empty before 6, then oddPage
+ * goes straight to 7. With or without facing pages, 2 → oddPage gives 3.
+ *
+ * With an explicit start, only evenAndOddHeaders or mirrorMargins pads
+ * equal adjacent displayed parities, including nextPage restarts. The same
+ * parity test covers continuation: only previous + 2 needs padding.
+ * No padding for continuous or nextColumn, even on a forced page advance.
  *
  * With evenAndOddHeaders, 1 → next start 1 or 3 pads (also with titlePg
  * or no headers), 2 or omitted does not. After 1,2 the starts 1 and 2
  * reverse those outcomes. A lone 2 behaves like 1,2 and 0 → 1 never pads.
  * Odd start 2 gives 1 / blank / 3 or 1 2 / 3, even start 1 gives 1 / 2.
- * Mirror alone reproduces the padding. With neither setting the numbers
- * stay the same and the blank disappears. Padding has no stories or PAGE
- * advance. We retain the physical NUMPAGES count (unverified in Word). */
+ * Mirror alone reproduces the padding. With neither setting explicit
+ * restarts only renumber. Padding has no stories. We retain the physical
+ * NUMPAGES count (unverified in Word). */
 function sectionStartNumber(owner: BodySectionLayoutInput, previous: number): number {
   const number = owner.pageNumbering.start ?? previous + 1;
   const odd = number % 2 !== 0;
@@ -1085,8 +1091,10 @@ function sectionBlankKind(owner: BodySectionLayoutInput, outgoingNumber: () => n
     // ODF §19.493 right/left page styles keep physical padding and its page objects.
     return owner.startType === 'oddPage' ? 'odd' : owner.startType === 'evenPage' ? 'even' : undefined;
   }
-  if ((!owner.evenAndOddHeaders && !owner.pageLayout.mirrorMargins)
-    || owner.startType === 'continuous' || owner.startType === 'nextColumn') return undefined;
+  if (owner.startType === 'continuous' || owner.startType === 'nextColumn') return undefined;
+  if (owner.pageNumbering.start === null
+    ? owner.startType === 'nextPage'
+    : !owner.evenAndOddHeaders && !owner.pageLayout.mirrorMargins) return undefined;
   const previous = outgoingNumber();
   return (sectionStartNumber(owner, previous) - previous) % 2 === 0 ? 'section' : undefined;
 }
@@ -1117,12 +1125,14 @@ function resolvePageStoryContext(
   previousNumber: LayoutPage['pageNumber'] | undefined,
   firstContentPageIndex: number | undefined,
   kind: CanonicalPageDraft['kind'],
+  continuesNumbering = false,
 ) {
   const firstPageOfSection = previousNumber?.sectionOccurrenceId !== owner.sectionOccurrenceId;
   let displayNumber = (previousNumber?.displayNumber ?? 0) + 1;
   if (kind === 'section-blank') {
-    // Metadata only. Keep the preceding value without advancing the series.
-    displayNumber = previousNumber!.displayNumber;
+    // The rounded section start already accounts for the skipped number.
+    // Restart padding has no number of its own and retains the prior value.
+    if (!continuesNumbering) displayNumber = previousNumber!.displayNumber;
   } else if (firstPageOfSection) {
     displayNumber = firstOwnedDisplayNumber(owner, pageIndex, previousNumber?.displayNumber, firstContentPageIndex);
   }
@@ -1145,10 +1155,13 @@ function finalize(state: BodyPaginationState, owners: ReadonlyMap<string, BodySe
   const contentFirstAppearance = sectionContentFirstAppearancePageIndices(state.pages.map(sectionContentPage));
   let previousNumber: LayoutPage['pageNumber'] | undefined;
   const pageStoryContexts: PageStoryContext[] = [];
-  const pages = state.pages.map((draft) => {
+  const pages = state.pages.map((draft, index) => {
     const owner = owners.get(draft.accumulator.sectionOccurrenceId)!;
+    // Padding belongs to the outgoing section but always precedes the incoming page.
+    const continuesNumbering = draft.kind === 'section-blank'
+      && owners.get(state.pages[index + 1]!.accumulator.sectionOccurrenceId)!.pageNumbering.start === null;
     const context = resolvePageStoryContext(owner, draft.accumulator.pageIndex,
-      previousNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), draft.kind);
+      previousNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), draft.kind, continuesNumbering);
     const { pageNumber, firstPageOfSection: firstSectionOwnedPage } = context;
     if (draft.kind !== 'section-blank') previousNumber = pageNumber;
     pageStoryContexts.push(context);
@@ -1445,7 +1458,7 @@ function* paginateBodyPassSteps(
   let nextContentPageIndex = 0;
   // Track the run of pages with the same page-level owner. Its first
   // number can move until retained content appears, but the preceding
-  // run is complete. Section padding never opens a numbered page.
+  // run is complete. Section padding is counted by sectionStartNumber.
   let firstOwnedPageIndex = 0;
   let precedingDisplayNumber: number | undefined;
   const outgoingNumber = () => {

@@ -538,7 +538,10 @@ describe('canonical physical-page numbering', () => {
     ['eo', [1], 'nextColumn', 1, '1 1 2'],
     ['eo', [1], 'oddPage', null, '1 _ 3 4'],
     ['eo', [2], 'evenPage', null, '2 _ 4 5'],
-    ['noeo', [1], 'oddPage', null, '1 3 4'],
+    ['noeo', [1], 'oddPage', null, '1 _ 3 4'],
+    ['noeo', [2], 'evenPage', null, '2 _ 4 5'],
+    ['eo', [1], 'evenPage', null, '1 2 3'],
+    ['noeo', [1], 'evenPage', null, '1 2 3'],
   ] as const)('%s after %j with %s start %s displays %s', (settings, before, startType, start, expected) => {
     const stories: StoryObservation[] = [];
     const fields: PageFieldObservation[] = [];
@@ -565,7 +568,7 @@ describe('canonical physical-page numbering', () => {
     if (blank) {
       expect(blank).toMatchObject({
         sectionOccurrenceId: 'out', sectionRegions: [], pageBorder: null,
-        pageNumber: { displayNumber: before.at(-1), format: 'upperRoman' },
+        pageNumber: { displayNumber: before.at(-1)! + (start === null ? 1 : 0), format: 'upperRoman' },
         layers: { roots: [] },
       });
       expect(stories.some(story => story.physicalPageIndex === blank.pageIndex)).toBe(false);
@@ -574,6 +577,24 @@ describe('canonical physical-page numbering', () => {
       sourceIndex: 4, physicalPageIndex: pages.length - 1, totalPages: pages.length,
       displayPageNumber: Number(expected.split(' ').at(-1)), pageNumberFormat: 'decimal',
     }));
+  });
+
+  it('leaves only page 5 empty in the docx-023-breaks Windows and Mac Word sequence', () => {
+    let passes = 0;
+    const { pages } = paginate(owner('first'), [
+      bodyBlock(0), bodyBlock(1), bodyBlock(2),
+      { kind: 'begin-section', source: bodySource(3), section: owner('next') },
+      bodyBlock(4),
+      { kind: 'begin-section', source: bodySource(5), section: owner('even', { startType: 'evenPage' }) },
+      bodyBlock(6),
+      { kind: 'begin-section', source: bodySource(7), section: owner('odd', { startType: 'oddPage' }) },
+      bodyBlock(8),
+    ], new Map([[0, 60], [1, 60], [2, 60]]), { onPass: () => { passes++; } });
+    expect(pages.map(page => page.pageNumber.displayNumber)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(pages.map(page => page.parityBlank ? null : page.sectionOccurrenceId))
+      .toEqual(['first', 'first', 'first', 'next', null, 'even', 'odd']);
+    expect(pages[4]).toMatchObject({ sectionRegions: [], layers: { roots: [] } });
+    expect(passes).toBe(1);
   });
 
   it('uses the rounded number for header selection and the next section boundary', () => {
