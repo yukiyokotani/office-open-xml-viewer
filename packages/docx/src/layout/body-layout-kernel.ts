@@ -373,6 +373,10 @@ export interface FollowingBodyBlockMeasurementInput {
 export interface FollowingBodyBlockMeasurement {
   readonly fullExtentPt: number;
   readonly leadContentExtentPt: number;
+  /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `leadContentExtentPt` where the page
+   * bottom is reserved or the region is not a single column (the line's
+   * overhang is not admitted there); absent when the same. */
+  readonly reservedLeadContentExtentPt?: number;
   /** `word-vertical-section-upright-block-table`: where the box of an
    * upright block table (with the tables that run on from it) ends along
    * the block axis when it starts here. */
@@ -389,6 +393,8 @@ export interface FollowingBodyBlockMeasurement {
   /** Paragraph only, when more than its first line: the extent and references
    * of the first fragment its keepLines or widow control place on a page. */
   readonly keptLeadExtentPt?: number;
+  /** `keptLeadExtentPt` at a reserved page bottom, as `reservedLeadContentExtentPt`. */
+  readonly reservedKeptLeadExtentPt?: number;
   /** That fragment, for the selector's grid and vertical admission. */
   readonly keptLeadParagraph?: ParagraphLayout;
   readonly keptLeadCompletes?: boolean;

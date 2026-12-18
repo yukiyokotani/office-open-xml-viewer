@@ -163,7 +163,7 @@ import {
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
-import { libreOfficeProportionalLineAdmissionExtentPt, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
+import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
@@ -2689,8 +2689,10 @@ function keptLeadFacts(
   layout: ParagraphLayout,
   element: Readonly<{ keepLines?: boolean; widowControl?: boolean; spaceAfter?: number }>,
   leadLineBoxExtentPt: number,
+  reservedLeadLineBoxExtentPt: number,
 ): Readonly<{
   keptLeadExtentPt?: number;
+  reservedKeptLeadExtentPt?: number;
   keptLeadParagraph?: ParagraphLayout;
   keptLeadCompletes?: boolean;
   keptLeadFootnoteReferenceIds?: readonly string[];
@@ -2711,15 +2713,21 @@ function keptLeadFacts(
   const slice = completes ? layout : sliceParagraphLayout(layout, {
     lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
   });
-  const extentPt = libreOfficeProportionalLineAdmissionExtentPt(slice, completes
+  const lineBoxExtentPt = completes
     ? wordFinalParagraphAdmissionExtentPt({
         advancePt: layout.advancePt,
         retainedSpaceAfterPt: layout.spacing.afterPt,
         authoredSpaceAfterPt: element.spaceAfter ?? 0,
       })
-    : slice.advancePt);
+    : slice.advancePt;
+  const keptLeadExtentPt = Math.max(leadLineBoxExtentPt,
+    libreOfficeProportionalLineAdmissionExtentPt(slice, lineBoxExtentPt, true));
+  // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: the extent at a reserved page bottom.
+  const reservedKeptLeadExtentPt = Math.max(reservedLeadLineBoxExtentPt,
+    libreOfficeProportionalLineAdmissionExtentPt(slice, lineBoxExtentPt, false));
   return {
-    keptLeadExtentPt: Math.max(leadLineBoxExtentPt, extentPt),
+    keptLeadExtentPt,
+    ...(reservedKeptLeadExtentPt !== keptLeadExtentPt ? { reservedKeptLeadExtentPt } : {}),
     keptLeadParagraph: slice,
     keptLeadCompletes: completes,
     keptLeadFootnoteReferenceIds: footnoteIdsInRetainedLines(slice.lines),
@@ -3037,19 +3045,26 @@ function measureFollowingBodyBlock(
     // hang below the page bottom as when it is the last line placed there.
     // The overhang applies only when nothing retained follows the line
     // (a single-line paragraph's bottom border or padding keeps it).
+    // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: the keep set's page bottom is known
+    // only to the paginator, so the extents for a reserved bottom (no Word
+    // overhang) are kept beside them when they differ.
     const firstLineEndPt = firstLine
       ? firstLine.bounds.yPt + firstLine.advancePt - layout.flowBounds.yPt : layout.advancePt;
-    const overhangPt = (firstLine ?? layout.paragraphMark)?.pageEdgeOverhangPt ?? 0;
-    const leadLineBoxExtentPt = !(overhangPt > 0) ? firstLineEndPt
-      : firstLine && layout.lines.length > 1 ? firstLineEndPt - overhangPt
-      // A single-line successor: the selector's own completing extent
-      // (WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION, then the overhang), so a
-      // retained bottom border or padding is still charged.
-      : libreOfficeProportionalLineAdmissionExtentPt(layout, wordFinalParagraphAdmissionExtentPt({
-        advancePt: layout.advancePt,
-        retainedSpaceAfterPt: layout.spacing.afterPt,
-        authoredSpaceAfterPt: element.spaceAfter ?? 0,
-      }));
+    const leadExtentAt = (pageBottomIsUnreserved: boolean): number => {
+      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsUnreserved);
+      return !(overhangPt > 0) ? firstLineEndPt
+        : firstLine && layout.lines.length > 1 ? firstLineEndPt - overhangPt
+        // A single-line successor: the selector's own completing extent
+        // (WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION, then the overhang), so a
+        // retained bottom border or padding is still charged.
+        : libreOfficeProportionalLineAdmissionExtentPt(layout, wordFinalParagraphAdmissionExtentPt({
+          advancePt: layout.advancePt,
+          retainedSpaceAfterPt: layout.spacing.afterPt,
+          authoredSpaceAfterPt: element.spaceAfter ?? 0,
+        }), pageBottomIsUnreserved);
+    };
+    const leadLineBoxExtentPt = leadExtentAt(true);
+    const reservedLeadLineBoxExtentPt = leadExtentAt(false);
     return Object.freeze({
       fullExtentPt: layout.advancePt,
       // keepNext admits the successor's first content line, including
@@ -3057,13 +3072,15 @@ function measureFollowingBodyBlock(
       // terminal grid-leading allowance only after the paginator knows the
       // keep set's complete reserve; earlier members keep their full advances.
       leadContentExtentPt: leadLineBoxExtentPt,
+      ...(reservedLeadLineBoxExtentPt !== leadLineBoxExtentPt
+        ? { reservedLeadContentExtentPt: reservedLeadLineBoxExtentPt } : {}),
       ...(leadFragment ? {
         leadGridParagraph: leadFragment,
         wholeParagraphHasPlacements: layout.lines.some(line => line.placements.length > 0),
       } : {}),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
-      ...keptLeadFacts(layout, element, leadLineBoxExtentPt),
+      ...keptLeadFacts(layout, element, leadLineBoxExtentPt, reservedLeadLineBoxExtentPt),
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
       ...(() => {
