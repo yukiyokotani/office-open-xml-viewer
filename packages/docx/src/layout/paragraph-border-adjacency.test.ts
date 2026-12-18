@@ -15,9 +15,14 @@ describe('paragraph border flow extent', () => {
 
     expect(bottomBorderExtentPt(borders)).toBe(5);
     expect(bottomBorderExtentPt(borders, { suppressBottom: true })).toBe(0);
+    // WORD_PARAGRAPH_NONE_BORDER_SPACE: a none edge takes its w:space only.
     expect(bottomBorderExtentPt({
       ...borders,
-      bottom: { style: 'none', width: 2, space: 3 },
+      bottom: { style: 'none', width: 0, space: 3 },
+    } as ParagraphBorders)).toBe(3);
+    expect(bottomBorderExtentPt({
+      ...borders,
+      bottom: { style: 'none', width: 0, space: 0 },
     } as ParagraphBorders)).toBe(0);
     expect(bottomBorderExtentPt(null)).toBe(0);
   });
@@ -33,6 +38,9 @@ describe('paragraph border flow extent', () => {
     expect(topBorderExtentPt(borders, 'between')).toBe(5);
     expect(topBorderExtentPt(borders, 'none')).toBe(0);
     expect(topBorderExtentPt({ ...borders, top: { style: 'nil', width: 2, space: 3 } } as ParagraphBorders, 'top')).toBe(0);
+    expect(topBorderExtentPt({ ...borders, top: { style: 'none', width: 0, space: 3 } } as ParagraphBorders, 'top')).toBe(3);
+    // A none between edge is never selected as a rule.
+    expect(topBorderExtentPt({ ...borders, between: { style: 'none', width: 0, space: 3 } } as ParagraphBorders, 'between')).toBe(0);
   });
 });
 
@@ -165,5 +173,38 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     const b = paragraph(18, 18);
     expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
     expect(edges(a, b, null)).toEqual({ top: 'none', bottom: 'bottom' });
+  });
+
+  it('compares left and right none edges as absent, whatever their space (WORD_PARAGRAPH_NONE_BORDER_SPACE)', () => {
+    const between = { style: 'single', width: 0.5, space: 1 };
+    const withLeft = (space: number) => ({
+      borders: {
+        top: null, bottom: null, right: null, between,
+        left: { style: 'none', width: 0, space },
+      },
+      indentLeft: 0, indentRight: 0,
+    }) as unknown as ParagraphLayoutSource;
+    const a = withLeft(4);
+    const b = withLeft(10);
+    expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(edges(a, b, null)).toEqual({ top: 'between', bottom: 'bottom' });
+    // A paragraph whose only none-with-space edges are left/right forms no group.
+    const sideOnly = {
+      borders: { top: null, bottom: null, between: null,
+        left: { style: 'none', width: 0, space: 4 }, right: { style: 'none', width: 0, space: 4 } },
+    } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, sideOnly, sideOnly)).toEqual({ top: 'top', bottom: 'bottom' });
+    expect(resolveParagraphBorderEdges(null, sideOnly, sideOnly, true)).toEqual({ top: 'top', bottom: 'bottom' });
+  });
+
+  it('groups top and bottom none edges with the same space, also in frame groups', () => {
+    const none = (space: number) => ({ style: 'none', width: 0, space });
+    const spaced = (space: number, framePr?: object) => ({
+      borders: { top: none(space), bottom: none(space), left: null, right: null, between: null },
+      ...(framePr ? { framePr } : {}),
+    }) as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, spaced(10), spaced(10)).bottom).toBe('none');
+    expect(resolveParagraphBorderEdges(null, spaced(10), spaced(20)).bottom).toBe('bottom');
+    expect(resolveParagraphBorderEdges(null, spaced(10, {}), spaced(10, {}), true).bottom).toBe('none');
   });
 });
