@@ -4630,7 +4630,7 @@ function planMeasuredLines(
   const wordAutoMultipleOverhang = wordOverhangScope
     && textService?.libreOfficeLineBoxes !== true
     && !verticalPageFrame && !nonHorizontalContainerFlow && flow.verticalCJK !== true
-    && !context.lineGrid.active && !context.hasRuby
+    && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
     && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
@@ -8057,6 +8057,7 @@ function paragraphAcquisitionKey(
     [
       context.lineGrid.active,
       context.lineGrid.pitchPt,
+      context.sectionDocumentGrid === true,
       context.characterGrid.active,
       context.characterGrid.kind,
       context.characterGrid.deltaPt,

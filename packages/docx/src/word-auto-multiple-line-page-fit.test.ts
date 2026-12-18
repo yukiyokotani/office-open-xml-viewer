@@ -188,6 +188,43 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     });
   });
 
+  it('judges a fresh page by the whole line, whatever its bottom', () => {
+    // Odd pages end at the physical bottom (170 pt of body); a 20 pt even
+    // footer shortens even pages to 160 pt, where the overhang is not
+    // admitted. A 110 pt filler leaves 60 pt; a seven-line keepLines
+    // paragraph of 23.4 pt lines needs 163.8 pt whole (156 pt with the
+    // last line's overhang). It cannot fit page 2 whole, so it splits on
+    // page 1 as before.
+    const exact = (heightPt: number): LineSpacing => ({ rule: 'exact', value: heightPt, explicit: true } as LineSpacing);
+    const model = {
+      body: [
+        para([run('x')], exact(110)),
+        para([run('1'), BR, run('2'), BR, run('3'), BR, run('4'), BR, run('5'), BR, run('6'), BR, run('7')],
+          auto(1.5), { keepLines: true }),
+      ],
+      section: section({ marginBottom: 10, evenAndOddHeaders: true }),
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: { body: [para([run('Footer')], exact(20))] } },
+      footnotes: [], endnotes: [], fontFamilyClasses: {}, settings: undefined,
+    } as unknown as DocxDocumentModel;
+    const pages = layoutDocument(model, createLayoutServices(model, {
+      measureContext: linearCtx(), localMetrics: METRICS,
+    }), { currentDateMs: 0 }).pages;
+    expect(pages.map((page) => page.layers.body
+      .filter((node): node is ParagraphLayout => node.kind === 'paragraph')
+      .reduce((sum, paragraph) => sum + paragraph.lines.length, 0))).toEqual([3, 5]);
+  });
+
+  it('keeps every line of a section with a document grid on the earlier path', () => {
+    // linesAndChars with snapToGrid off: the paragraph leaves the line grid
+    // but its section still has one.
+    const probe = para([run('Probe')], auto(1.5), { snapToGrid: false });
+    const grid = { docGridType: 'linesAndChars', docGridLinePitch: 18 };
+    const body = [filler(16), probe, para([run('After')])];
+    expect(lineCounts(body, grid)).toEqual([1, 2]);
+    expect(lineCounts(body)).toEqual([2, 1]);
+  });
+
   describe('with a footnote area', () => {
     const reference = run('1', { noteRef: { kind: 'footnote', id: '1' } });
     const layout = (body: readonly BodyElement[]) => {

@@ -165,22 +165,28 @@ export function selectParagraphFragment(
     return reserve;
   };
   const reserveFits = (reservePt: number): boolean => additionalReserveFits?.(reservePt) ?? true;
-  const admissionExtent = (fragment: ParagraphLayout, completesParagraph: boolean, reservePt: number): number => (
+  // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: the overhang is judged for this
+  // region only. A fresh region's bottom may differ (another footer, a note
+  // band), so fresh-region comparisons charge the whole line (`fresh`).
+  const admissionExtent = (
+    fragment: ParagraphLayout, completesParagraph: boolean, reservePt: number, fresh = false,
+  ): number => (
     completesParagraph
       ? completingParagraphAdmissionExtentPt(
         fragment, wholeParagraphHasPlacements, authoredSpaceAfterPt,
         policy.writingMode ?? 'horizontal-tb', availableBlockExtentPt,
         policy.unreservedBodyBottomPt, reservePt, policy.besideFloatKeepsGridRelief === true,
-        policy.unreservedSingleColumnBottom === true && reservePt === 0,
+        !fresh && policy.unreservedSingleColumnBottom === true && reservePt === 0,
       )
       : libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
         fragment, wholeParagraphHasPlacements, fragment.advancePt, policy.unreservedBodyBottomPt, reservePt,
         policy.besideFloatKeepsGridRelief === true,
-      ), policy.unreservedSingleColumnBottom === true && reservePt === 0)
+      ), !fresh && policy.unreservedSingleColumnBottom === true && reservePt === 0)
   );
   if (fragmentation.kind === 'indivisible') {
     const completeReserve = reserveFor(acquired);
     const completeExtentPt = admissionExtent(acquired, true, completeReserve);
+    const freshExtentPt = admissionExtent(acquired, true, completeReserve, true);
     if (canRelocate && lineEndLimit !== undefined) {
       return {
         fragment: null, nextCursor: cursor,
@@ -190,7 +196,7 @@ export function selectParagraphFragment(
     if (canRelocate && (
       !atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)
       || !reserveFits(completeReserve)
-    ) && atMostWithinLayoutPrecision(completeExtentPt + completeReserve, freshFlowRegionBlockExtentPt)) {
+    ) && atMostWithinLayoutPrecision(freshExtentPt + completeReserve, freshFlowRegionBlockExtentPt)) {
       return {
         fragment: null, nextCursor: cursor,
         requiresFreshFlowRegion: true, additionalReservePt: 0, admittedBlockExtentPt: 0, admissionExtentPt: 0,
@@ -211,11 +217,12 @@ export function selectParagraphFragment(
   if (total === 0) {
     const reserve = reserveFor(acquired);
     const completeExtentPt = admissionExtent(acquired, true, reserve);
+    const freshExtentPt = admissionExtent(acquired, true, reserve, true);
     if (canRelocate && (
       !atMostWithinLayoutPrecision(completeExtentPt + reserve, availableBlockExtentPt)
       || !reserveFits(reserve)
     )
-      && atMostWithinLayoutPrecision(completeExtentPt + reserve, freshFlowRegionBlockExtentPt)) {
+      && atMostWithinLayoutPrecision(freshExtentPt + reserve, freshFlowRegionBlockExtentPt)) {
       return {
         fragment: null, nextCursor: cursor,
         requiresFreshFlowRegion: true, additionalReservePt: 0, admittedBlockExtentPt: 0, admissionExtentPt: 0,
@@ -233,13 +240,14 @@ export function selectParagraphFragment(
   }
   const completeReserve = reserveFor(acquired);
   const completeExtentPt = admissionExtent(acquired, true, completeReserve);
+  const freshCompleteExtentPt = admissionExtent(acquired, true, completeReserve, true);
   if ((cursor.boundary === null || cursor.resumedAfterDeferredNote) && policy.keepLines && canRelocate
     && (
       lineEndLimit !== undefined
       || !atMostWithinLayoutPrecision(completeExtentPt + completeReserve, availableBlockExtentPt)
       || !reserveFits(completeReserve)
     )
-    && atMostWithinLayoutPrecision(completeExtentPt + completeReserve, freshFlowRegionBlockExtentPt)) {
+    && atMostWithinLayoutPrecision(freshCompleteExtentPt + completeReserve, freshFlowRegionBlockExtentPt)) {
     return {
       fragment: null, nextCursor: cursor,
       requiresFreshFlowRegion: true, additionalReservePt: 0, admittedBlockExtentPt: 0, admissionExtentPt: 0,

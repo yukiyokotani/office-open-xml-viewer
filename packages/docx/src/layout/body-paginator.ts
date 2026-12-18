@@ -4433,6 +4433,10 @@ function* paginateBodyPassSteps(
           let terminalGridParagraph: ParagraphLayout | undefined;
           let terminalWholeParagraphHasPlacements = true;
           let terminalLeadExtentPt = 0;
+          // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: what the terminal's extent
+          // lacks of the whole line on a fresh page, whose bottom is not
+          // judged here.
+          let terminalFreshExtraPt = 0;
           let terminalCompletes = false;
           let hasTerminalBlock = false;
           let terminalStartsFreshRegion = false;
@@ -4517,8 +4521,10 @@ function* paginateBodyPassSteps(
             const followingLeadContentExtentPt = following.reservedLeadContentExtentPt !== undefined
               && !overhangAdmitted(following.leadFootnoteReferenceIds)
               ? following.reservedLeadContentExtentPt : following.leadContentExtentPt;
-            const keptLead = !continues && followingKeptLeadExtentPt !== undefined
-              && keepSetExtentPt + followingKeptLeadExtentPt + footnoteAdmissionForIds(
+            // The fresh-page comparisons charge the whole line.
+            const freshKeptLeadExtentPt = following.reservedKeptLeadExtentPt ?? following.keptLeadExtentPt;
+            const keptLead = !continues && freshKeptLeadExtentPt !== undefined
+              && keepSetExtentPt + freshKeptLeadExtentPt + footnoteAdmissionForIds(
                 [...keepSetReferenceIds, ...following.keptLeadFootnoteReferenceIds ?? []],
                 location.availableBounds.widthPt,
               ).reservePt <= freshPageExtent(state);
@@ -4554,6 +4560,8 @@ function* paginateBodyPassSteps(
               terminalCompletes = keptLead && following.keptLeadCompletes === true;
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
               terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
+              terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
+                : following.reservedLeadContentExtentPt ?? following.leadContentExtentPt) - terminalLeadExtentPt;
               terminalStartsFreshRegion = following.startsFreshRegion === true
                 || (nextBlock.kind !== 'paragraph' && uprightReleasedHere(sourceKey(nextBlock.source)));
             }
@@ -4605,7 +4613,7 @@ function* paginateBodyPassSteps(
               // `word-vertical-section-upright-block-table`: the table the
               // keep set ends with starts a fresh region from here.
               || terminalStartsFreshRegion)
-            && atMostWithinLayoutPrecision(keepSetAdmissionPt, freshPageExtent(state))
+            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
             yield* commitTransition(
               advanceColumnOrPage(state.flow, 'overflow'),
