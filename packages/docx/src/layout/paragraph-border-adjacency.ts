@@ -1,6 +1,9 @@
 import type { ParagraphBorders, ParaBorderEdge } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
-import { WORD_PARAGRAPH_BORDER_FLOW_RESERVATION } from './paint-compatibility.js';
+import {
+  WORD_PARAGRAPH_BORDER_FLOW_RESERVATION,
+  WORD_PARAGRAPH_NONE_BORDER_SPACE,
+} from './paint-compatibility.js';
 
 export type ParagraphBorderEdges = Readonly<{
   top: 'top' | 'between' | 'none';
@@ -75,16 +78,38 @@ export function paragraphBorderSegmentHalfExtentPt(
   return wordParagraphBorderThicknessPt(border.authoredStyle, border.widthPt) / 2;
 }
 
-/** Vertical extent reserved below text for a visible bottom paragraph border
- * (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). */
+/** WORD_PARAGRAPH_NONE_BORDER_SPACE: a `none` edge that keeps a positive
+ * w:space (the parser keeps it only for `none`, never for `nil`). It takes
+ * flow and border-group identity like a zero-width border and paints
+ * nothing. */
+function spacedNoneEdge(edge: ParaBorderEdge | null | undefined): edge is ParaBorderEdge {
+  void WORD_PARAGRAPH_NONE_BORDER_SPACE;
+  return edge != null && edge.style === 'none' && (edge.space ?? 0) > 0;
+}
+
+/** A painted edge (any style other than none). */
+function visibleEdge(edge: ParaBorderEdge | null | undefined): ParaBorderEdge | null {
+  return edge == null || edge.style === 'none' ? null : edge;
+}
+
+/** Flow a top, between or bottom edge takes: its w:space plus the painted
+ * band, which a `none` edge does not have. */
+function edgeFlowExtentPt(edge: ParaBorderEdge, spaceBands: 1 | 2): number {
+  const space = edge.space ?? 0;
+  if (spacedNoneEdge(edge)) return spaceBands * space;
+  return spaceBands * space + paragraphBorderStrokeOutsetPt(edge);
+}
+
+/** Vertical extent reserved below text for a bottom paragraph border
+ * (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION), including the w:space of a
+ * `none` edge (WORD_PARAGRAPH_NONE_BORDER_SPACE). */
 export function bottomBorderExtentPt(
   borders: ParagraphBorders | null | undefined,
   merge?: ParagraphBorderMerge,
 ): number {
   if (!borders || merge?.suppressBottom) return 0;
-  const bottom = borders.bottom;
-  if (!bottom || bottom.style === 'none') return 0;
-  return (bottom.space ?? 0) + paragraphBorderStrokeOutsetPt(bottom);
+  const bottom = effectiveEdge(borders.bottom);
+  return bottom ? edgeFlowExtentPt(bottom, 1) : 0;
 }
 
 /** Positioned frames retain the text gap plus the centered stroke's authored half-width. */
@@ -105,13 +130,21 @@ export function topBorderExtentPt(
 ): number {
   if (!borders || edge === 'none') return 0;
   const top = borders[edge];
-  if (!top || top.style === 'none' || top.style === 'nil') return 0;
-  const space = top.space ?? 0;
-  return (edge === 'between' ? 2 * space : space) + paragraphBorderStrokeOutsetPt(top);
+  if (!top || top.style === 'nil') return 0;
+  if (edge === 'between') {
+    // resolveParagraphBorderEdges selects 'between' only for a painted rule.
+    const between = visibleEdge(top);
+    return between ? edgeFlowExtentPt(between, 2) : 0;
+  }
+  const effective = effectiveEdge(top);
+  return effective ? edgeFlowExtentPt(effective, 1) : 0;
 }
 
+/** An edge that takes part in flow and border grouping: a painted edge or a
+ * `none` edge with w:space (WORD_PARAGRAPH_NONE_BORDER_SPACE). A `none`
+ * edge without space is the same as no edge. */
 function effectiveEdge(edge: ParaBorderEdge | null | undefined): ParaBorderEdge | null {
-  return edge == null || edge.style === 'none' ? null : edge;
+  return visibleEdge(edge) ?? (spacedNoneEdge(edge) ? edge : null);
 }
 
 function sameParagraphEdge(a: ParaBorderEdge | null | undefined, b: ParaBorderEdge | null | undefined): boolean {
@@ -136,12 +169,14 @@ function sameParagraphBorders(
     && sameParagraphEdge(a.between, b.between);
 }
 
-export function hasVisibleParagraphBorder(
+/** Whether a paragraph's borders can form a border group: a painted edge or
+ * a `none` edge with w:space (WORD_PARAGRAPH_NONE_BORDER_SPACE). */
+export function hasGroupingParagraphBorder(
   borders: ParagraphBorders | null | undefined,
 ): boolean {
   if (!borders) return false;
   return [borders.top, borders.right, borders.bottom, borders.left, borders.between]
-    .some((edge) => edge != null && edge.style !== 'none');
+    .some((edge) => effectiveEdge(edge) != null);
 }
 
 /** Half a twip: indents closer than this are one authored position (e.g.
@@ -189,8 +224,8 @@ function paintedBoxInsets(paragraph: ParagraphLayoutSource): readonly [number, n
 }
 
 function visibleBorderOnAllSides(borders: ParagraphBorders | null | undefined): boolean {
-  return !!effectiveEdge(borders?.top) && !!effectiveEdge(borders?.bottom)
-    && !!effectiveEdge(borders?.left) && !!effectiveEdge(borders?.right);
+  return !!visibleEdge(borders?.top) && !!visibleEdge(borders?.bottom)
+    && !!visibleEdge(borders?.left) && !!visibleEdge(borders?.right);
 }
 
 /** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a box with visible borders on all
@@ -202,7 +237,7 @@ function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphL
   if (!visibleBorderOnAllSides(current.borders)) return false;
   // An authored w:between rule is the group's own separator (§17.3.1.7);
   // the split would replace it with a bottom and a top edge.
-  if (effectiveEdge(current.borders?.between)) return false;
+  if (visibleEdge(current.borders?.between)) return false;
   if (!paintedBoxFollowsIndents(previous) || !paintedBoxFollowsIndents(current)) return false;
   if (!sameGridRightAdjustment(previous, current)) return false;
   const [pl, pr] = paintedBoxInsets(previous);
@@ -222,8 +257,8 @@ export function paragraphsShareBorderBox(
   splitChangedBox = false,
 ): boolean {
   if (!previous || !current || previous.framePr || current.framePr) return false;
-  return hasVisibleParagraphBorder(previous.borders)
-    && hasVisibleParagraphBorder(current.borders)
+  return hasGroupingParagraphBorder(previous.borders)
+    && hasGroupingParagraphBorder(current.borders)
     && sameParagraphBorders(previous.borders, current.borders)
     && !(splitChangedBox && boxEdgesSplitGroup(previous, current));
 }
@@ -240,8 +275,8 @@ export function resolveParagraphBorderEdges(
     groupedFrameFlow
       ? !!left && !!right
         && !!left.framePr && !!right.framePr
-        && hasVisibleParagraphBorder(left.borders)
-        && hasVisibleParagraphBorder(right.borders)
+        && hasGroupingParagraphBorder(left.borders)
+        && hasGroupingParagraphBorder(right.borders)
         && sameParagraphBorders(left.borders, right.borders)
       : paragraphsShareBorderBox(left, right, splitChangedBox);
   const joinsPrevious = shares(previous, current);

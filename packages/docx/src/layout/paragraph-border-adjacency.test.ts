@@ -15,9 +15,14 @@ describe('paragraph border flow extent', () => {
 
     expect(bottomBorderExtentPt(borders)).toBe(5);
     expect(bottomBorderExtentPt(borders, { suppressBottom: true })).toBe(0);
+    // WORD_PARAGRAPH_NONE_BORDER_SPACE: a none edge takes its w:space only.
     expect(bottomBorderExtentPt({
       ...borders,
-      bottom: { style: 'none', width: 2, space: 3 },
+      bottom: { style: 'none', width: 0, space: 3 },
+    } as ParagraphBorders)).toBe(3);
+    expect(bottomBorderExtentPt({
+      ...borders,
+      bottom: { style: 'none', width: 0, space: 0 },
     } as ParagraphBorders)).toBe(0);
     expect(bottomBorderExtentPt(null)).toBe(0);
   });
@@ -33,6 +38,9 @@ describe('paragraph border flow extent', () => {
     expect(topBorderExtentPt(borders, 'between')).toBe(5);
     expect(topBorderExtentPt(borders, 'none')).toBe(0);
     expect(topBorderExtentPt({ ...borders, top: { style: 'nil', width: 2, space: 3 } } as ParagraphBorders, 'top')).toBe(0);
+    expect(topBorderExtentPt({ ...borders, top: { style: 'none', width: 0, space: 3 } } as ParagraphBorders, 'top')).toBe(3);
+    // A none between edge is never selected as a rule.
+    expect(topBorderExtentPt({ ...borders, between: { style: 'none', width: 0, space: 3 } } as ParagraphBorders, 'between')).toBe(0);
   });
 });
 

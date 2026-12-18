@@ -2363,18 +2363,32 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             // §17.3.1.7). An edge element that IS present but specifies `val="nil"`
             // or `val="none"` is NOT omitted: it explicitly says "no border", so it
             // must CLEAR an inherited edge rather than inherit it. Keep it as a
-            // present "cleared" edge (style normalized to "none" — nil/none are
-            // synonyms) so the per-edge merge in `apply_para` overrides the inherited
-            // edge; the renderer treats a "none" edge as no-paint and as equivalent
-            // to an absent edge for border-box matching.
+            // present "cleared" edge (style normalized to "none") so the per-edge
+            // merge in `apply_para` overrides the inherited edge. The renderer never
+            // paints a "none" edge.
+            //
+            // §17.18.2 ST_Border gives `nil` and `none` the same meaning (no
+            // border) and §17.3.4 says nothing about w:space on either, but Word
+            // keeps the w:space of a `none` edge and charges it like a zero-width
+            // border, while `nil` (and `none` without w:space) takes none
+            // (word-paragraph-none-border-space). So `none` keeps its authored
+            // w:space and `nil` stays a cleared edge with space 0.
             let node = child_w(pbdr, name)?;
             let style = attr_w(node, "val").unwrap_or_else(|| "none".to_string());
             if style == "none" || style == "nil" {
+                let space = if style == "none" {
+                    attr_w(node, "space")
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .unwrap_or(0.0)
+                } else {
+                    0.0
+                };
                 return Some(ParaBorderEdge {
                     style: "none".to_string(),
                     color: None,
                     width: 0.0,
-                    space: 0.0,
+                    space,
                 });
             }
             // §17.3.4 CT_Border: sz is in eighths of a point; space in points.
@@ -4289,9 +4303,52 @@ mod tests {
             .bottom
             .expect("explicit nil bottom is a present 'cleared' edge");
         assert_eq!(bottom.style, "none", "nil normalized to none");
+        assert_eq!(bottom.space, 0.0, "a cleared nil edge has no space");
         // The OMITTED edges inherit → None.
         assert!(b.top.is_none(), "omitted top stays None (inherits)");
         assert!(b.left.is_none() && b.right.is_none());
+    }
+
+    #[test]
+    fn none_edge_keeps_its_space_and_nil_does_not() {
+        // word-paragraph-none-border-space: Word charges the w:space of a
+        // `none` edge like a zero-width border; `nil` and a `none` edge
+        // without w:space take no space.
+        let fmt = para_fmt_from(
+            r#"<w:pBdr>
+                 <w:top w:val="none" w:sz="0" w:space="10" w:color="auto"/>
+                 <w:bottom w:val="none" w:space="20"/>
+                 <w:left w:val="nil" w:space="10"/>
+                 <w:right w:val="none"/>
+               </w:pBdr>"#,
+        );
+        let b = fmt.para_borders.expect("borders present");
+        let top = b.top.expect("top");
+        assert_eq!((top.style.as_str(), top.width, top.space), ("none", 0.0, 10.0));
+        assert!(top.color.is_none());
+        let bottom = b.bottom.expect("bottom");
+        assert_eq!((bottom.style.as_str(), bottom.space), ("none", 20.0));
+        let left = b.left.expect("left");
+        assert_eq!((left.style.as_str(), left.space), ("none", 0.0));
+        let right = b.right.expect("right");
+        assert_eq!((right.style.as_str(), right.space), ("none", 0.0));
+    }
+
+    #[test]
+    fn explicit_none_without_space_clears_an_inherited_space() {
+        // A style's `single space10` bottom cleared by a direct `none` edge
+        // without w:space (or by `nil`) leaves a space-0 cleared edge.
+        for direct_xml in [
+            r#"<w:pBdr><w:bottom w:val="none"/></w:pBdr>"#,
+            r#"<w:pBdr><w:bottom w:val="nil" w:space="10"/></w:pBdr>"#,
+        ] {
+            let mut base = para_fmt_from(
+                r#"<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="10"/></w:pBdr>"#,
+            );
+            apply_para(&mut base, &para_fmt_from(direct_xml));
+            let bottom = base.para_borders.and_then(|b| b.bottom).expect("bottom");
+            assert_eq!((bottom.style.as_str(), bottom.space), ("none", 0.0));
+        }
     }
 
     #[test]
