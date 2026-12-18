@@ -1860,6 +1860,18 @@ export const WORD_OVERLONG_TOKEN_EMERGENCY_BREAK = defineCompatibilityRule({
   description: 'Emergency-break an overlong token at grapheme-safe character boundaries on an empty line so the complete token remains inside the content band. Library policy, no Office measurement: emergency break so an overlong token stays inside the column (PR #564); Word behaviour asserted, not measured.',
 });
 
+export const WORD_DASH_BREAKS = defineCompatibilityRule({
+  id: 'word-dash-breaks',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-dash-breaks',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Word fills the remaining line inside consecutive identical hyphen-minus, en dash or em dash characters. In en-US controls (Calibri 11pt, 200pt text width), runs of 60 hyphen-minuses, 60 en dashes and 40 em dashes split after the preceding words on the first line. Runs of underscores, equals signs, asterisks and tildes moved whole. Word also broke before letters after two or three hyphen-minuses between words and after a single hyphen-minus following a space. Treat text start like word start for letters. Keep existing numeric, Hebrew and authored no-break protections.',
+});
+
 export const WORD_EXTERNAL_LINK_SYNTAX_BREAKS = defineCompatibilityRule({
   id: 'word-external-link-syntax-breaks',
   evidence: {

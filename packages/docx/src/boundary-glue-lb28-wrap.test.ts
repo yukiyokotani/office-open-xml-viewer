@@ -217,3 +217,47 @@ describe('UAX#14 no-break pairs at a run boundary (LB28 + LB14/LB23/LB25/LB30)',
     expect(yLine).not.toContain('zzzz');
   });
 });
+
+describe('DOCX dash break opportunities (#2545)', () => {
+  async function lines(parts: string[], cells: number) {
+    return linesByY(await render(parts, cells * FONT_PX))
+      .map(line => line.map(glyph => glyph.text).join('').trimEnd());
+  }
+
+  const prefix = 'nnnn nnnn ';
+  it.each([['-', 60], ['–', 60], ['—', 40]] as const)(
+    'fills the available cells inside a run of %s', async (dash, count) => {
+      const cells = count === 60 ? 40 : 20;
+      const text = prefix + dash.repeat(count) + ' 12';
+      const expected = [text.slice(0, cells), text.slice(cells, cells * 2)];
+      if (text.length > cells * 2) expected.push(text.slice(cells * 2));
+      expect(await lines([text], cells)).toEqual(expected);
+      expect(await lines([text.slice(0, cells), text.slice(cells)], cells)).toEqual(expected);
+    });
+
+  it.each(['--', '---'])('breaks after %s between words', async dashes => {
+    const first = 'nnnn '.repeat(5) + 'aaaaaaaa' + dashes;
+    expect(await lines([first + 'bbbbbbbbbb nnnn'], first.length)).toEqual([first, 'bbbbbbbbbb nnnn']);
+  });
+
+  it('breaks after a word-initial hyphen following a space', async () => {
+    const first = 'nnnn '.repeat(5) + 'nnnnnnnn -';
+    expect(await lines([first + 'bbbbbbbbbbbbbb nnnn'], first.length)).toEqual([first, 'bbbbbbbbbbbbbb nnnn']);
+  });
+
+  it.each(['_', '=', '*', '~', 'label_____'])('moves %s as a unit', async token => {
+    const word = token.length === 1 ? token.repeat(12) : token;
+    expect(await lines([prefix + word], 15)).toEqual([prefix.trim(), word]);
+  });
+
+  it.each([
+    ['aaaa––bbbb', 'aaaa––', 'bbbb'],
+    ['aaaa-1', 'aaaa-', '1'],
+    ['nnnn – nnnn', 'nnnn –', 'nnnn'],
+    ['-555', '', '-555'],
+    ['(-555', '', '(-555'],
+  ])('preserves wrapping of %s', async (word, left, right) => {
+    const cells = prefix.length + (left.length || word.indexOf('-') + 1);
+    expect(await lines([prefix + word], cells)).toEqual([(prefix + left).trimEnd(), right]);
+  });
+});

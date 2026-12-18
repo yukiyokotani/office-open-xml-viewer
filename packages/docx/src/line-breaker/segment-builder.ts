@@ -781,11 +781,9 @@ export function finalizeBuiltSegments(
   // transform and onto the single-font layout segments produced above.
   projectNoBreakRanges(runs, segs);
 
-  // ECMA-376 §17.3.3.18 permits ordinary U+002D breaks, including numeric
-  // identifiers. This DOCX tailoring overrides LB25 only inside a word:
-  // signed numbers after an opening bracket/start and LB21a's Hebrew-to-other
-  // boundary retain their Unicode protection. LB9 combining bases and grapheme
-  // boundaries use the complete displayed text, irrespective of font/run seams.
+  // WORD_DASH_BREAKS tailors LB17/LB21 across font and run seams.
+  // ECMA-376 §17.3.3.18 also permits ordinary U+002D breaks in numeric
+  // identifiers. Override LB25 only after a word character to protect signs.
   // This acquires opportunities, without splitting or merging shaped segments.
   // Atomic cells and external-link syntax have their own owners below.
   let rubyOwnedRuns: Set<number | undefined> | undefined;
@@ -799,13 +797,13 @@ export function finalizeBuiltSegments(
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
     const group: LayoutTextSeg[] = [];
-    let hasHyphen = false;
+    let hasDash = false;
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
-      hasHyphen ||= segment.text.includes('-');
+      hasDash ||= /[-–—]/u.test(segment.text);
     }
-    if (hasHyphen) {
+    if (hasDash) {
       const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
       let boundaryIndex = 0;
@@ -832,14 +830,21 @@ export function finalizeBuiltSegments(
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        if (scalar === '-' && clusterEnd < text.length) {
-          prohibitedHyphenEnds.add(clusterEnd);
+        const hyphen = scalar === '-';
+        if (clusterEnd < text.length && (hyphen || scalar === '–' || scalar === '—')) {
+          // Leave all other en/em dash seams to UAX #14.
+          const repeated = text[clusterEnd] === scalar;
           const rightClass = lineBreakClass(text.codePointAt(clusterEnd)!);
-          if (wordClass(baseClass) && wordClass(rightClass) && !(baseClass === 'HL' && rightClass !== 'HL')
+          const initialOrRepeatedHyphen = hyphen && (rightClass === 'AL' || rightClass === 'HL')
+            && (baseClass === undefined || baseClass === 'SP' || baseClass === 'HY');
+          const insideWord = hyphen && wordClass(baseClass) && wordClass(rightClass);
+          if ((repeated || initialOrRepeatedHyphen || insideWord)
+            && !(hyphen && baseClass === 'HL' && rightClass !== 'HL')
             && text.codePointAt(clusterEnd - 1) !== 0x200d
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
-            prohibitedHyphenEnds.delete(clusterEnd);
+          } else if (hyphen) {
+            prohibitedHyphenEnds.add(clusterEnd);
           }
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still

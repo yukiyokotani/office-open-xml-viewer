@@ -258,6 +258,19 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     expect(intrinsic([protectedRun]).minWidthPt)
       .toBeCloseTo(ordinary.maxWidthPt, 8);
   });
+  it('uses dash opportunities for min-content width across run boundaries', () => {
+    for (const dash of ['-', '–', '—']) {
+      const widths = intrinsic([run(dash), run(dash.repeat(3))]);
+      expect(widths.minWidthPt).toBeCloseTo(10);
+      expect(widths.maxWidthPt).toBeCloseTo(40);
+    }
+    expect(intrinsic([run('-abc')]).minWidthPt).toBeCloseTo(30);
+    expect(intrinsic([run('aa--bbbb')]).minWidthPt).toBeCloseTo(40);
+    expect(intrinsic([run('-5')]).minWidthPt).toBeCloseTo(20);
+    expect(intrinsic([run('א——b')]).minWidthPt).toBeCloseTo(10);
+    const protectedRun = { ...run('a--b'), noBreakRanges: [{ start: 2, end: 3 }] };
+    expect(intrinsic([protectedRun]).minWidthPt).toBeCloseTo(40);
+  });
   it('uses the combining base before an ordinary hyphen and keeps a hyphen extension attached', () => {
     const lines = (parts: string[], properties: string[] = []) => {
       const doc = parsedDocument(parts, 'rsid', {}, properties,
