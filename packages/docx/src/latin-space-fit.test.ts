@@ -3,6 +3,8 @@ import { createCanvasFontRoute } from '@silurus/ooxml-core';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { layoutLines, type LayoutTextSeg } from './line-layout.js';
 
+import { splitTextForLayout } from './line-breaker/text-runs.js';
+
 const route = createCanvasFontRoute('Synthetic Latin', 'registered');
 
 function context(): CanvasRenderingContext2D {
@@ -31,6 +33,12 @@ function lay(words: LayoutTextSeg[], width: number) {
 }
 
 describe('selected-face Latin inter-word space fit', () => {
+  it('compresses both gaps around a spaced non-starter', () => {
+    const lines = lay(splitTextForLayout('A . B').map(text => word(text)), 12);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.segments.map(s => s.measuredWidth)).toEqual([5, 5, 2]);
+  });
+
   it('admits one and two-gap first-fit boundaries and conserves retained widths', () => {
     const one = lay([word('A '), word('B')], 6);
     expect(one).toHaveLength(1);

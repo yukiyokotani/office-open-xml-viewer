@@ -534,19 +534,12 @@ export function splitDigitGroups(text: string): string[] {
 }
 
 
-/** Marks that Word does not let a space before them break the line in Latin
- * text: the word before the space moves to the next line with the mark. UAX
- * #14 allows that break before some of them (`%`, and `.5` under LB15c) and
- * forbids it before `/`, where Word breaks. Windows Word 16.0.20625 (#2545
- * brk2/brk3 controls, Calibri 11pt, en-US): `nnnn .`, `,`, `:`, `;`, `!`,
- * `?`, `)`, `]`, `}`, `%`, `”` and `.5` move with the word before the space,
- * and a run of 90 dots after `nnnn ` starts the next line with that word and
- * breaks at the column; a space before `/`, `"`, `(`, `$`, `·` and `…` still
- * breaks. Other members of Word's line-start table are unmeasured after a
- * space and keep the break. `”` is measured but not joined here: it takes
- * the hAnsi font slot, so the segment builder splits it from the word at a
- * slot seam that this token does not reach; it keeps the space break. */
-const WORD_SPACE_JOINED_NON_STARTERS: ReadonlySet<string> = new Set([...'!%),.:;?]}']);
+/** Word for Windows 16.0.20625 (#2545, Calibri 11pt, en-US) moves a Latin
+ * word and U+0020 with these marks, including .5, but breaks before / " ( $ · …
+ * UAX #14 differs on %, .5 and /. §17.3.1.16 concerns East Asian text and
+ * §17.3.1.45 does not define this set. Keep the space token boundary for
+ * measurement and compression. Only retractLatinLeader changes a wrap. */
+export const LATIN_SPACE_NONSTARTER = /^[!%),.:;?\]}”]/u;
 
 export function splitTextForLayout(text: string): string[] {
   const result: string[] = [];
@@ -555,25 +548,8 @@ export function splitTextForLayout(text: string): string[] {
     let j = i;
     while (j < text.length && text[j] !== ' ') j++;
     while (j < text.length && text[j] === ' ') j++;
-    if (j > i) {
-      const token = text.slice(i, j);
-      const previous = result.at(-1);
-      // The token joins the word before its space as one unit, so the space
-      // is no break opportunity (WORD_SPACE_JOINED_NON_STARTERS). Within one
-      // run's text only, after Latin text; a CJK leader keeps its own breaks.
-      if (previous !== undefined && previous.trim().length > 0 && previous.endsWith(' ')
-        && WORD_SPACE_JOINED_NON_STARTERS.has(token[0]!) && !latinJoinLeaderHasCjk(previous)) {
-        result[result.length - 1] = previous + token;
-      } else {
-        result.push(token);
-      }
-    }
+    if (j > i) result.push(text.slice(i, j));
     i = j;
   }
   return result.length ? result : [text];
-}
-
-function latinJoinLeaderHasCjk(text: string): boolean {
-  for (const character of text) if (isCjkBreakChar(character.codePointAt(0)!)) return true;
-  return false;
 }

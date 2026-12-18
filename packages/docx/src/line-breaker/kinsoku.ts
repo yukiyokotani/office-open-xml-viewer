@@ -6,7 +6,7 @@ import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { rebaseSeaBreaks } from './text-runs.js';
+import { LATIN_SPACE_NONSTARTER, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -201,9 +201,11 @@ const WHITESPACE_RE = /\s/u;
 
 /** The line keeps content of its own before item `index`: a list label or
  * an inkless item (an anchor character, a mark metric) is not content. */
-function contentBefore(line: readonly LineItem[], index: number): boolean {
+function contentBefore(line: readonly LineItem[], index: number, latin = false): boolean {
   for (let at = index - 1; at >= 0; at -= 1) {
     const item = line[at]!;
+    if (latin && 'isTab' in item) return false;
+    if (latin && isText(item) && !/\S/u.test(item.text)) continue;
     if (!isInklessLineItem(item) && !('listLabel' in item && item.listLabel !== undefined)) return true;
   }
   return false;
@@ -335,6 +337,35 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
     breakerState.latinLineHomogeneous = false;
   }
   return { kind: 'retracted', tail: moved[0]!, followers: moved.slice(1) };
+}
+
+/** Only inspect the admitted suffix on overflow. A chain of spaced marks
+ * can move once, then it starts the line and breaks at the column (Word's
+ * 90-dot control). Never leave just a tab or list label behind. */
+export function retractLatinLeader(
+  context: KinsokuLine,
+  next: LayoutTextSeg,
+  admits?: (width: number) => boolean,
+): CrossRunKinsokuRetraction {
+  const { currentLine: line, mayRetractLine } = context.breakerState;
+  if (!mayRetractLine || next.joinPrev || indivisible(next) || !LATIN_SPACE_NONSTARTER.test(next.text))
+    return { kind: 'none' };
+  let index = line.length;
+  while (index > 0) {
+    const word = line[index - 1];
+    if (!isText(word) || word.sourceRunIndex !== next.sourceRunIndex || !word.text.endsWith(' ')
+      || word.joinPrev || indivisible(word) || word.listLabel !== undefined) break;
+    index--;
+    // A forced font slot can put multiple scripts in one segment.
+    if (!/^[\p{Script=Latin}\p{M}\p{P}0-9 ]+$/u.test(word.text)) break;
+    if (LATIN_SPACE_NONSTARTER.test(word.text)) continue;
+    if (!/[\p{Script=Latin}0-9]/u.test(word.text)) break;
+    if (!contentBefore(line, index, true)) return { kind: 'blocked' };
+    const point = { index, offset: 0 };
+    if (admits && !admits(retractedAdvance(context, point))) break;
+    return retractLineFrom(context, point);
+  }
+  return { kind: 'none' };
 }
 
 function retractAt(context: KinsokuLine, point: RetractionPoint): CrossRunKinsokuRetraction {

@@ -187,6 +187,13 @@ describe('ECMA-376 §17.15.3.3 single-byte/double-byte width balance', () => {
       .toBe(false);
   });
 
+  it.each([['A  .', 20], ['A .  B', 28]] as const)('balances only consecutive spaces in %s', (text, expected) => {
+    const ctx = measureContext();
+    const width = textSegments([textRun(text)]).reduce((sum, segment) =>
+      sum + segAdvanceWidth(segment, ctx.measureText(segment.text).width, undefined, 1), 0);
+    expect(width).toBe(expected);
+  });
+
   it('balances two or more authored U+0020 spaces against half an ideographic cell', () => {
     const [spaced] = textSegments([textRun('Anchor  ')]);
 

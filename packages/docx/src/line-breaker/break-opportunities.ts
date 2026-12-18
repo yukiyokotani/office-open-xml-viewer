@@ -4,7 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
-import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
+import { lineClusterContinuation, queueRetraction, retractLatinLeader, type CrossRunKinsokuRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1691,10 +1691,22 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // A prefix keeps the piece's leading seam pair (WORD_KERNED_SPACE_PAIRS),
     // which placement charges; admit it against the same remaining width.
     const leadingSeamPair = s.leadingWordBoundaryPx ?? 0;
-    const semanticSplit = prefersWholeWordAtScriptBoundary(context, s)
-      ? 0 : explicitTextSplit(s, availW() - breakerState.currentWidth - leadingSeamPair);
-    if (semanticSplit > 0 && semanticSplit < s.text.length) {
-      const prefix = s.text.slice(0, semanticSplit);
+    const remainingWidth = availW() - breakerState.currentWidth - leadingSeamPair;
+    const preferWhole = prefersWholeWordAtScriptBoundary(context, s);
+    const explicit = preferWhole ? 0 : explicitTextSplit(s, remainingWidth);
+    const leader = explicit ? undefined : retractLatinLeader(context, s);
+    if (leader?.kind === 'retracted') {
+      endLineBefore(context, s, wForFit, leader);
+      return;
+    }
+    // The leader already starts the line. Keep its hanging space when even
+    // the first grapheme cannot fit, instead of forcing a glyph past the edge.
+    // In a narrowed float gap keep the space break so a forced split cannot
+    // bypass gap rollback. Never split off a suffix of just trailing spaces.
+    const split = leader?.kind === 'blocked' && !preferWhole && remainingWidth > 0
+      && !breakerState.gapTransaction?.narrowed ? emergencyTextSplit(s, remainingWidth, false) : explicit;
+    if (split > 0 && split < (explicit ? s.text.length : s.text.trimEnd().length)) {
+      const prefix = s.text.slice(0, split);
       const pw = strNaturalAdvance(s, prefix);
       addToLine(
         {
@@ -1709,7 +1721,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         asc,
         desc,
       );
-      queueEmergencyTail(s, semanticSplit);
+      queueEmergencyTail(s, split);
       return;
     }
     if (s.joinPrev) {
@@ -1843,10 +1855,15 @@ function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
  * line-end-forbidden end (its trailing openers, whichever runs they are of)
  * moves with it when both fit a whole line. Returns true when content was
  * retracted: `s` is then queued again behind it, and the caller is done. */
-function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
+function endLineBefore(
+  context: BreakOpportunityIteratorContext,
+  s: LayoutTextSeg,
+  unitWidth: number,
+  leader?: CrossRunKinsokuRetraction,
+): boolean {
   const { breakerState } = context;
-  const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, wholeLineMeasure(context)));
+  const retraction = leader?.kind === 'retracted' ? leader : context.retractLineEndForbidden(s,
+    (retractedPx) => context.fitsMeasuredWidth(retractedPx + unitWidth, wholeLineMeasure(context)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') {
     // `s` goes on to lead the fresh line without being processed again.
@@ -2003,7 +2020,11 @@ function prepareAtomicTextFit(
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
         && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined)
     ) {
-      if (endLineBefore(context, s, groupFitWidth)) return true;
+      // A closing quote can occupy its own font slot before its joined
+      // follower. Only move the word if that group fits beside it intact.
+      const leader = retractLatinLeader(context, s, width =>
+        context.fitsMeasuredWidth(width + groupFitWidth, wholeLineMeasure(context)));
+      if (endLineBefore(context, s, groupFitWidth, leader)) return true;
     }
   }
 

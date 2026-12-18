@@ -867,6 +867,17 @@ describe('table intrinsic content widths', () => {
     expect(widths(parts)).toEqual({ minWidthPt: min, maxWidthPt: max });
   });
 
+  it('keeps the space before a separately formatted non-starter in the AutoFit break set', () => {
+    const ctx = measuringContext();
+    const runs = [textRun('word '), { ...textRun('.....'), color: 'ff0000' }];
+    expect(measureParagraphIntrinsicWidths(paragraph(runs), intrinsicContext(), 200,
+      { context: ctx, fontFamilyClasses: {} },
+      { pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb',
+        documentHasEastAsianText: false, compat: compatProfile({ compatibilityMode: 15 }),
+        layoutServices: createLayoutServices(model([]), { measureContext: ctx }) },
+    )).toEqual({ minWidthPt: 25, maxWidthPt: 50 });
+  });
+
   it.each(['font', 'formatting', 'threshold'])('retains a real %s boundary before a source-run space', (boundary) => {
     const ctx = measuringContext((text) => [...text].reduce((sum, c) => sum + (c === 'i' ? 1 : 10), 0)
       - (ctx.fontKerning === 'normal' && text.includes('T ') ? 1 : 0));

@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { buildSegments, layoutLines } from './line-layout.js';
+import { compatProfile } from './test-support/compat-environment.test-support.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import type {
   BodyElement,
@@ -8,9 +10,6 @@ import type {
   SectionProps,
 } from './types';
 
-// #2545: Word keeps the word before a space with a following `.`, `,`, `:`,
-// `;`, `!`, `?`, `)`, `]`, `}` or `%` (the space is no break there;
-// text-runs.ts WORD_SPACE_JOINED_NON_STARTERS).
 // Harness as boundary-glue-lb28-wrap.test.ts: every character is one 20px cell.
 const FONT_PX = 20; // uniform glyph advance in the stub (scale = 1)
 
@@ -67,7 +66,7 @@ function runsPara(texts: string[], pageWidth: number): { body: BodyElement; sec:
     alignment: 'left',
     indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
-    runs: texts.map((t) => ({ type: 'text', ...textRun(t) }) as DocRun),
+    runs: texts.map((t, i) => ({ type: 'text', ...textRun(t), bold: i % 2 === 1 }) as DocRun),
     defaultFontSize: FONT_PX, defaultFontFamily: 'NotInMetrics',
     widowControl: false,
   };
@@ -105,65 +104,98 @@ function linesByY(calls: { text: string; x: number; y: number }[]) {
     .map(([, glyphs]) => glyphs.slice().sort((p, q) => p.x - q.x));
 }
 
-/** The line (array of glyph fragments) whose concatenated text contains `needle`. */
-function lineOf(lines: { text: string }[][], needle: string): string | undefined {
-  return lines.map((g) => g.map((x) => x.text).join('')).find((l) => l.includes(needle));
+async function lines(texts: string[], width: number) {
+  return linesByY(await render(texts, width)).map(g => g.map(x => x.text).join(''));
 }
 
 describe('Latin non-starters after a space (#2545)', () => {
   // 10 cells per line. "www bbb " fills 8 cells and the 5-mark token does not
   // fit after it, but "bbb " plus the token fits a line of its own.
-  for (const mark of ['.', ',', ':', ';', '!', '?', ')', ']', '}', '%']) {
+  for (const mark of ['.', ',', ':', ';', '!', '?', ')', ']', '}', '%', '”']) {
     it(`moves the word before a space with a following "${mark}" run`, async () => {
-      const lines = linesByY(await render(['www bbb ' + mark.repeat(5)], 200));
-      expect(lineOf(lines, mark.repeat(5))).toContain('bbb');
-      expect(lineOf(lines, 'www')).not.toContain('bbb');
+      expect(await lines(['www bbb ' + mark.repeat(5)], 200)).toEqual(['www ', 'bbb ' + mark.repeat(5)]);
     });
   }
 
-  for (const mark of ['/', '(', '$', '\u2026']) {
+  for (const mark of ['/', '(', '·', '$', '"', '…']) {
     it(`still breaks at a space before a "${mark}" run`, async () => {
-      const lines = linesByY(await render(['www bbb ' + mark.repeat(5)], 200));
-      expect(lineOf(lines, 'www')).toContain('bbb');
-      expect(lineOf(lines, mark.repeat(5))).not.toContain('bbb');
+      expect(await lines(['www bbb ' + mark.repeat(5)], 200)).toEqual(['www bbb ', mark.repeat(5)]);
     });
   }
+
+  it('keeps the decimal and closing quote with the preceding word', async () => {
+    expect(await lines(['www bbb .5'], 160)).toEqual(['www ', 'bbb .5']);
+    expect(await lines(['www bbb ”bbbb'], 200)).toEqual(['www ', 'bbb ”bbbb']);
+  });
+
+  it('moves the whole chain even when a mark is followed by a digit', async () => {
+    expect(await lines(['www bbb .5 .55'], 200)).toEqual(['www ', 'bbb .5 .55']);
+  });
+
+  it('moves the leader before breaking an overlong unit at the column', async () => {
+    const text = 'nnnn nnnn ' + '.'.repeat(90) + ' 12';
+    const result = await lines([text], 200);
+    expect(result.slice(0, 3)).toEqual(['nnnn ', 'nnnn .....', '..........']);
+    expect(result.join('')).toBe(text);
+    expect((await lines(['www bbb .bbbbbbbbbbbbbb nnnn'], 200))[1]).toBe('bbb .bbbbb');
+  });
 });
 
-describe('joined non-starters never overflow the column (#2657 review)', () => {
-  const widest = (lines: { text: string; x: number }[][]) =>
-    Math.max(...lines.map((g) => { const last = g.at(-1)!; return last.x + [...last.text].length * FONT_PX; }));
-
-  it('breaks an over-long run of dots after a word that fills the line', async () => {
-    const lines = linesByY(await render(['word ' + '.'.repeat(90)], 100));
-    expect(widest(lines)).toBeLessThanOrEqual(100);
-    expect(lines.map((g) => g.map((x) => x.text).join('')).join('')).toContain('word');
+describe('fallback at a spaced non-starter', () => {
+  it.each([80, 100, 110])('keeps the hanging space when no dot fits at %ipx', async width => {
+    const result = await lines(['word ' + '.'.repeat(90)], width);
+    expect(result[0]).toBe('word ');
+    expect(result.slice(1).every(line => line.length * FONT_PX <= width)).toBe(true);
+    expect(await lines(['word .....'], width)).toEqual(['word ', '.....']);
   });
 
-  it('breaks a chain of space-separated dots at the column', async () => {
-    const lines = linesByY(await render(['word ' + '. '.repeat(25)], 100));
-    // Trailing spaces hang past the edge; main reaches 140px here as well.
-    expect(widest(lines)).toBeLessThanOrEqual(140);
+  it('keeps existing punctuation and trailing-space hanging on a chain', async () => {
+    expect(await lines(['word ' + '. '.repeat(25)], 100)).toEqual(['word . ', ...Array(8).fill('. . . ')]);
   });
 
-  it('breaks a run of dots after a word that fills the line with a leading tab', async () => {
-    const lines = linesByY(await render(['\tword ' + '.'.repeat(90)], 120));
-    // The word stays behind its tab on the first line, as on main.
-    expect(lines[0]!.map((x) => x.text).join('')).toContain('word');
+  it('fits a long justified chain without exhausting prefix work', () => {
+    const text = 'word ' + '. '.repeat(10000);
+    const segments = buildSegments([{ type: 'text', ...textRun(text) }], {
+      pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }),
+    });
+    const result = layoutLines(makeRecordingCanvas().canvas.getContext('2d')!, segments, 200, 0, 1,
+      [], undefined, {}, 0, undefined, undefined, 36, 200, false, true, false, undefined,
+      'bounded', undefined, false, true);
+    expect(result.flatMap(line => line.segments.map(s => 'text' in s ? s.text : '')).join('')).toBe(text);
   });
 
-  it('keeps the measured Latin rule out of CJK leaders', async () => {
-    const lines = linesByY(await render(['xxxx ', '漢字 ', '.xxxx'], 160));
-    expect(lines.length).toBeGreaterThan(1);
+  it('leaves the word on its leading tab line', async () => {
+    expect((await lines(['\tword ' + '.'.repeat(90)], 120))[0]).toBe('word ');
   });
 
-  it('keeps the space break before a mark in another run', async () => {
-    const lines = linesByY(await render(['word ', '.', '.'.repeat(89)], 120));
-    expect(widest(lines)).toBeLessThanOrEqual(120);
+  it('never leaves an indent or a tab without its word', async () => {
+    expect((await lines([' word ........'], 200))[0]).toContain('word ');
+    expect((await lines(['foo\tword ........'], 200))[0]).toContain('word ');
+  });
+
+  it('keeps the space after CJK even in its own formatted run', async () => {
+    for (const texts of [['xxxx ', '漢字', ' ', '.xxxx'], ['xxxx 漢字 .xxxx']])
+      expect(await lines(texts, 160)).toEqual(['xxxx 漢字 ', '.xxxx']);
+  });
+
+  it.each(['A語', '.語'])('keeps a CJK ending in a forced mixed-script run breakable (%s)', word => {
+    const segments = buildSegments([{ type: 'text', ...textRun('www aaa ' + word + ' .xxx'), cs: true }], {
+      pageIndex: 0, totalPages: 1, compat: compatProfile({}),
+    });
+    const result = layoutLines(makeRecordingCanvas().canvas.getContext('2d')!, segments, 220, 0, 1);
+    expect(result[0]!.segments.map(s => 'text' in s ? s.text : '').join('')).toBe('www aaa ' + word + ' ');
+  });
+
+  it('does not treat a digit inside a non-Latin word as a Latin leader', async () => {
+    expect(await lines(['www бб5 .bbb'], 200)).toEqual(['www бб5 ', '.bbb']);
+  });
+
+  it('preserves the space break across formatting changes', async () => {
+    expect(await lines(['www bbb ', '.....'], 200)).toEqual(['www bbb ', '.....']);
+    expect(await lines(['word ', '.', '.'.repeat(89)], 120)).toEqual(['word ', ...Array(15).fill('......')]);
   });
 
   it('does not glue a percent sign at a seam without a space', async () => {
-    const lines = linesByY(await render(['aaaa ', '\u2026', '%bbb'], 160));
-    expect(lineOf(lines, 'aaaa')).toContain('\u2026');
+    expect(await lines(['aaaa ', '…', '%bbb'], 160)).toEqual(['aaaa …', '%bbb']);
   });
 });
