@@ -417,6 +417,7 @@ export function measureParagraph(
 
   const segments = buildSegments(paragraph.runs, {
     ...environment,
+    dashContext: context,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),

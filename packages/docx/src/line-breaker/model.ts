@@ -965,6 +965,8 @@ export interface DocGridCtx {
  * document-level East Asian flag is used only for content-less paragraph-mark
  * metrics; content lines use ParagraphLayoutContext.hasEastAsianText. */
 export interface LineLayoutEnvironment {
+  readonly dashContext?: Pick<import('../layout-context.js').ParagraphLayoutContext,
+    'kinsoku' | 'lineEdgeRules' | 'hasEastAsianText' | 'hasCustomKinsokuRules'>;
   /** Dedicated ordinary main-body-root provenance, not a float/native capability. */
   readonly closingPairRootSource?: true;
   /** Resolved once from root provenance, paragraph direction and axes. */

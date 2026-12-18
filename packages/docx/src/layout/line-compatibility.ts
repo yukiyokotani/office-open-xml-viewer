@@ -1869,7 +1869,7 @@ export const WORD_DASH_BREAKS = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Word fills the remaining line inside consecutive identical hyphen-minus, en dash or em dash characters. In en-US controls (Calibri 11pt, 200pt text width), runs of 60 hyphen-minuses, 60 en dashes and 40 em dashes split after the preceding words on the first line. Runs of underscores, equals signs, asterisks and tildes moved whole. Word also broke before letters after two or three hyphen-minuses between words and after a single hyphen-minus following a space. Treat text start like word start for letters. Keep existing numeric, Hebrew and authored no-break protections.',
+  description: 'In en-US controls (Calibri 11pt, 200pt text width), Word filled the remaining line inside standalone runs of 60 hyphen-minuses, 60 en dashes and 40 em dashes. Underscores, equals signs, asterisks and tildes moved whole. Word also broke after two or three hyphen-minuses between words and after a single space-preceded hyphen-minus before a letter. Allow internal breaks only in identical U+002D, U+2013 or U+2014 runs of at least three bounded on both sides by U+0020 or paragraph edges. Between word characters allow a break only after the last of one to three U+002D characters. After U+0020 allow a single U+002D to break only before a Unicode letter (L*). Preserve Hebrew, numeric sign, authored no-break and applicable kinsoku restrictions across formatting seams. Other lengths, the three-character minimum, paragraph edges, embedded internal breaks, other scripts and custom edge rules were not measured.',
 });
 
 export const WORD_EXTERNAL_LINK_SYNTAX_BREAKS = defineCompatibilityRule({

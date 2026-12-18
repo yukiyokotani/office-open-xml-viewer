@@ -219,8 +219,9 @@ export interface ParagraphLayoutContext {
   readonly tabStops: readonly TabStop[];
   readonly hasRuby: boolean;
   readonly hasEastAsianText: boolean;
+  readonly hasCustomKinsokuRules?: true;
   readonly kinsoku: KinsokuRules;
-  /** Observed bounded cut legality; never paragraph semantics or intrinsic policy. */
+  /** Observed bounded cut legality. Also vetoes projected dash offsets shared with intrinsic sizing. */
   readonly lineEdgeRules?: KinsokuRules;
   /** Document-base rules for a compatibility textbox, never its host OFF toggle. */
   readonly documentKinsoku?: KinsokuRules;
@@ -492,6 +493,7 @@ export function resolveParagraphLayoutContext(
     tabStops: effectiveParagraphTabStops(paragraph),
     hasRuby: paragraphHasRuby(paragraph),
     hasEastAsianText: paragraphHasEastAsianText(paragraph),
+    ...(settings.hasCustomKinsokuRules ? { hasCustomKinsokuRules: true as const } : {}),
     kinsoku: paragraphOffAdmitted ? paragraphKinsokuDisabled(settings.kinsoku) : settings.kinsoku,
     ...(paragraphOffAdmitted ? { documentKinsoku: settings.kinsoku } : {}),
     ...withParagraphOffLineEdges(paragraphOffLineEdges(settings, paragraph, paragraphOffAdmitted)),

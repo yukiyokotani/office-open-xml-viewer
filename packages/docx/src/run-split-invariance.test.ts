@@ -1,3 +1,4 @@
+import { resolveKinsokuRules } from '@silurus/ooxml-core';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import { createFontResolver } from './layout/font-service.js';
 import { createTextLayoutService } from './layout/text.js';
@@ -64,11 +65,11 @@ function acquire(parts: string[], width: number, container: 'paragraph' | 'fixed
   const doc = model(paragraph(parts, extra, alignment), width, container);
   return layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
 }
-function intrinsic(runs: DocParagraph['runs']) {
+function intrinsic(runs: DocParagraph['runs'], layoutContext = contextPt, limit = 100) {
   const p = { ...paragraph([], {}, 'right'), runs };
-  const doc = model(p, 100, 'paragraph');
+  const doc = model(p, limit, 'paragraph');
   const measure = context();
-  return measureParagraphIntrinsicWidths(p, contextPt, 100,
+  return measureParagraphIntrinsicWidths(p, layoutContext, limit,
     { context: measure, fontFamilyClasses: {} }, {
       pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb',
       documentHasEastAsianText: false, compat: compatProfile({ compatibilityMode: 15 }),
@@ -258,16 +259,77 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     expect(intrinsic([protectedRun]).minWidthPt)
       .toBeCloseTo(ordinary.maxWidthPt, 8);
   });
+  it.each([
+    ['->', 86, 20], ['-∞', 86, 20], ['-²', 86, 20],
+    ['--option', 86, 74], ['<--', 96, 30], ['http://xn--a.com', 176, 110],
+    ['aaaa––bbbb', 126, 60], ['––日本', 86, 20],
+    ['aaaa--bbbb', 116, 60], ['aaaa--bbbb', 126, 60], ['aaaa---bbbb', 136, 70],
+    ['aaaa----bbbb', 156, 120], ['——', 86, 20], ['––', 86, 20],
+  ] as const)('keeps the rejected boundary in %s closed across bold seams', (word, width, minimum) => {
+    const cut = Math.floor((width - 75) / 10);
+    for (const parts of [[run(word)], [run(word.slice(0, cut)), run(word.slice(cut), { bold: true })]]) {
+      const p = { ...paragraph([], {}, 'left'), runs: [run('aaaaaaa '), ...parts] };
+      const doc = model(p, width, 'paragraph');
+      const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+      expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['aaaaaaa', word]);
+      expect(intrinsic(parts, contextPt, 200).minWidthPt).toBeCloseTo(minimum);
+    }
+  });
+  it.each(['simple-fields', 'complex-fields', 'hyperlinks'])('keeps -> together in justified %s', wrapper => {
+    const doc = parsedDocument(['aaaaaaa ->'], wrapper, {}, [], { alignment: 'both', widthPt: 86 });
+    const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+    const body = paragraphs(layout).find(p => p.source.story === 'body' && p.source.path.length === 1)!;
+    expect(geometry([body])[0]!.lines.map(l => l.text.trimEnd())).toEqual(['aaaaaaa', '->']);
+  });
+  it.each([['fixed', '->'], ['autofit', '––日本']] as const)('preserves %s cell wrapping', (kind, word) => {
+    const layout = acquire(['aaaaaaa ' + word], 86, kind, {}, 'left');
+    expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['aaaaaaa', word]);
+  });
+  it.each([
+    ['---', { noLineBreaksAfter: '-' }],
+    ['–––', { noLineBreaksBefore: '–' }],
+    ['———', { noLineBreaksBefore: '—' }],
+    ['-abc', { noLineBreaksBefore: 'a' }],
+    ['a-b', { noLineBreaksAfter: '-' }],
+  ] as const)('honours custom edge prohibitions for %s', (word, settings) => {
+    for (let cut = 1; cut <= word.length; cut++) {
+      const parts = cut === word.length ? [run(word)]
+        : [run(word.slice(0, cut)), run(word.slice(cut), { bold: true })];
+      const runs = [run('x '), ...parts];
+      const doc = model({ ...paragraph([], {}, 'left'), runs }, 41, 'paragraph');
+      doc.settings = { ...doc.settings, ...settings };
+      const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+      expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['x', word]);
+      expect(intrinsic(runs, { ...contextPt, hasCustomKinsokuRules: true,
+        kinsoku: resolveKinsokuRules(settings) }).minWidthPt).toBeCloseTo(word.length * 10);
+    }
+  });
+  it('keeps the Japanese en-dash restriction on a standalone run', () => {
+    const layout = acquire(['日本語語語語語 –––'], 86, 'paragraph', {}, 'left');
+    expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['日本語語語語語', '–––']);
+    expect(intrinsic([run('–––')], { ...contextPt, hasEastAsianText: true,
+      kinsoku: resolveKinsokuRules() }).minWidthPt).toBeCloseTo(30);
+  });
+  it('fills ten en dashes even at a bold seam', () => {
+    const word = '–'.repeat(60);
+    for (const parts of [[run(word)], [run(word.slice(0, 10)), run(word.slice(10), { bold: true })]]) {
+      const p = { ...paragraph([], {}, 'left'), runs: [run('aaaaaaa '), ...parts] };
+      const doc = model(p, 176, 'paragraph');
+      const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+      expect(geometry(layout)[0]!.lines[0]!.text).toBe('aaaaaaa ' + word.slice(0, 10));
+      expect(intrinsic(parts).minWidthPt).toBeCloseTo(10);
+    }
+  });
   it('uses dash opportunities for min-content width across run boundaries', () => {
     for (const dash of ['-', '–', '—']) {
       const widths = intrinsic([run(dash), run(dash.repeat(3))]);
       expect(widths.minWidthPt).toBeCloseTo(10);
       expect(widths.maxWidthPt).toBeCloseTo(40);
     }
-    expect(intrinsic([run('-abc')]).minWidthPt).toBeCloseTo(30);
+    expect(intrinsic([run('-abc')]).minWidthPt).toBeCloseTo(40);
     expect(intrinsic([run('aa--bbbb')]).minWidthPt).toBeCloseTo(40);
     expect(intrinsic([run('-5')]).minWidthPt).toBeCloseTo(20);
-    expect(intrinsic([run('א——b')]).minWidthPt).toBeCloseTo(10);
+    expect(intrinsic([run('א——b')]).minWidthPt).toBeCloseTo(20);
     const protectedRun = { ...run('a--b'), noBreakRanges: [{ start: 2, end: 3 }] };
     expect(intrinsic([protectedRun]).minWidthPt).toBeCloseTo(40);
   });
