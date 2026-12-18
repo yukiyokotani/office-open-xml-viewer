@@ -3596,7 +3596,9 @@ function* paginateBodyPassSteps(
         if (canRelocate || unitFits) break;
       }
       plans.push(chosen!);
-      cumulativePt.push(plannedPt + chosen!.reservePt);
+      // A rejected reference already rules out every longer prefix. Two
+      // such markers in a keepLines trial must not sum to Infinity.
+      cumulativePt.push(plannedPt === Number.MAX_VALUE ? plannedPt : plannedPt + chosen!.reservePt);
       for (const id of chosen!.ids) pending.ids.add(id);
       if (chosen!.layouts.some((note) => note.trailing)) pending.carriesNotice = true;
       const cumulative = cumulativePt[plans.length]!;
