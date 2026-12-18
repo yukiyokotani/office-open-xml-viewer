@@ -490,6 +490,16 @@ describe('Windows Word round 3 (#2505)', () => {
   });
 });
 
+describe('ordinary paragraph continuation beside a split footnote (#2505)', () => {
+  it.each(['<w:keepLines/>', '<w:keepNext/>'])('does not reapply %s after the first split', property => {
+    const rest = Array.from({ length: 9 }, (_, i) => `<w:br/><w:t>R${i + 1}</w:t>`).join('');
+    const body = `<w:p><w:pPr>${property}</w:pPr><w:r><w:t>N</w:t></w:r>${NOTE_REF}<w:r>${rest}</w:r></w:p>`;
+    const pages = layout(body + lines('Z', 5), { mode: 15, footnote: [lines('A', 10)] });
+    expect(textsOf(pages)).toEqual(['N,1,R1', 'R2,R3,R4,R5,R6,R7', 'R8,R9,Z01,Z02,Z03,Z04,Z05']);
+    expect(textsOf(pages, 'notes')[1]).toBe('A08,A09,A10');
+  });
+});
+
 describe('paragraph continuation after a covered first page (#2505)', () => {
   const resume = (rest: readonly string[], property: string, noteLines: number) => {
     const continuation = rest.map(text => `<w:br/><w:t>${text}</w:t>`).join('');
