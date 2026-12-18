@@ -201,14 +201,21 @@ const WHITESPACE_RE = /\s/u;
 
 /** The line keeps content of its own before item `index`: a list label or
  * an inkless item (an anchor character, a mark metric) is not content. */
-function contentBefore(line: readonly LineItem[], index: number, latin = false): boolean {
+function contentBefore(line: readonly LineItem[], index: number): boolean {
   for (let at = index - 1; at >= 0; at -= 1) {
     const item = line[at]!;
-    if (latin && 'isTab' in item) return false;
-    if (latin && isText(item) && !/\S/u.test(item.text)) continue;
     if (!isInklessLineItem(item) && !('listLabel' in item && item.listLabel !== undefined)) return true;
   }
   return false;
+}
+
+function legalBoundary(line: readonly LineItem[], point: LinePoint, next: string, rules?: KinsokuRules): boolean {
+  const lead = codePointLeadingAt(line, point, next);
+  const end = codePointEndingAt(line, point);
+  return !splitsCluster(line, point, lead)
+    && (lead === undefined || !(WHITESPACE_RE.test(String.fromCodePoint(lead))
+      || rules?.lineStartForbidden.has(lead)))
+    && (end === undefined || !rules?.lineEndForbidden.has(end));
 }
 
 /** §17.3.1.16 over the whole line: the last boundary of the line, at or
@@ -243,12 +250,7 @@ function lineRetractionPoint(
       && !splitsCluster(line, point, codePointLeadingAt(line, point, next))) return 'none';
   }
   for (; point && point.index >= breakerState.kinsokuBlockedLength; point = previousPoint(line, point)) {
-    const lead = codePointLeadingAt(line, point, next);
-    const end = codePointEndingAt(line, point);
-    if (splitsCluster(line, point, lead)) continue;
-    if (lead !== undefined
-      && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || kinsoku.lineStartForbidden.has(lead))) continue;
-    if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
+    if (!legalBoundary(line, point, next, kinsoku)) continue;
     if (point.offset === 0 && !contentBefore(line, point.index)) break;
     return point;
   }
@@ -339,31 +341,45 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
   return { kind: 'retracted', tail: moved[0]!, followers: moved.slice(1) };
 }
 
-/** Only inspect the admitted suffix on overflow. A chain of spaced marks
- * can move once, then it starts the line and breaks at the column (Word's
- * 90-dot control). Never leave just a tab or list label behind. */
+/** Keep the optional Latin rule within plain text. In particular, a
+ * nonbreaking space or a protected seam belongs to the ordinary breaker. */
+export function plainLatinPiece(item: LayoutTextSeg): boolean {
+  return !indivisible(item) && !item.containsField && !item.hardJoinPrev && !item.noBreakRanges
+    && !item.optionalHyphenWord && !item.explicitBreaks && item.listLabel === undefined
+    && /^[\p{Script=Latin}\p{M}\p{P}0-9 ]+$/u.test(item.text);
+}
+
+/** Inspect only on overflow. A spaced chain can move once: on the fresh
+ * line its leader has nothing before it. Never search past an illegal
+ * boundary to bring extra content along with the Latin word. */
 export function retractLatinLeader(
-  context: KinsokuLine,
+  context: KinsokuLine & { lineEdgeRules: KinsokuRules; segAdvance: (s: LayoutTextSeg) => number },
   next: LayoutTextSeg,
-  admits?: (width: number) => boolean,
+  admits: (width: number) => boolean,
 ): CrossRunKinsokuRetraction {
-  const { currentLine: line, mayRetractLine } = context.breakerState;
-  if (!mayRetractLine || next.joinPrev || indivisible(next) || !LATIN_SPACE_NONSTARTER.test(next.text))
-    return { kind: 'none' };
-  let index = line.length;
-  while (index > 0) {
-    const word = line[index - 1];
+  const { currentLine: line } = context.breakerState;
+  let width = 0;
+  for (let index = line.length - 1; index > 0; index--) {
+    const word = line[index];
     if (!isText(word) || word.sourceRunIndex !== next.sourceRunIndex || !word.text.endsWith(' ')
-      || word.joinPrev || indivisible(word) || word.listLabel !== undefined) break;
-    index--;
-    // A forced font slot can put multiple scripts in one segment.
-    if (!/^[\p{Script=Latin}\p{M}\p{P}0-9 ]+$/u.test(word.text)) break;
-    if (LATIN_SPACE_NONSTARTER.test(word.text)) continue;
+      || word.joinPrev || !plainLatinPiece(word)) break;
+    // A new line loses the incoming seam and the old line's compression.
+    width += context.segAdvance(word);
+    if (LATIN_SPACE_NONSTARTER.test(word.text)) {
+      width += word.leadingWordBoundaryPx ?? 0;
+      continue;
+    }
     if (!/[\p{Script=Latin}0-9]/u.test(word.text)) break;
-    if (!contentBefore(line, index, true)) return { kind: 'blocked' };
     const point = { index, offset: 0 };
-    if (admits && !admits(retractedAdvance(context, point))) break;
-    return retractLineFrom(context, point);
+    const rules = context.lineEdgeRules;
+    if (!legalBoundary(line, point, next.text, rules.enabled ? rules : undefined)) break;
+    for (let i = 0; i < index; i++) {
+      const item = line[i];
+      if (!isText(item) || item.listLabel !== undefined || item.containsField || isInklessLineItem(item)
+        || !/\S/u.test(item.text)) return { kind: 'none' };
+    }
+    if (admits(width)) return retractLineFrom(context, point);
+    break;
   }
   return { kind: 'none' };
 }

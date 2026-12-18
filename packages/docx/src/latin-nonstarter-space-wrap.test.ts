@@ -1,3 +1,4 @@
+import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { describe, it, expect } from 'vitest';
 import { buildSegments, layoutLines } from './line-layout.js';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
@@ -197,5 +198,57 @@ describe('fallback at a spaced non-starter', () => {
 
   it('does not glue a percent sign at a seam without a space', async () => {
     expect(await lines(['aaaa ', '…', '%bbb'], 160)).toEqual(['aaaa …', '%bbb']);
+  });
+});
+
+describe('continuation fit at a spaced non-starter', () => {
+  function wrap(texts: string[], width: number, options: {
+    japanese?: boolean; indent?: number; grid?: boolean; rtl?: boolean; justify?: boolean; distribute?: boolean;
+  } = {}) {
+    const segments = buildSegments(texts.map((text, index) => ({
+      type: 'text' as const, ...textRun(text), bold: index === 1,
+      ...(options.japanese ? { langEastAsia: 'ja-JP' } : {}),
+    })), { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }) });
+    const grid = options.grid ? { type: 'snapToChars', characterPitchPt: 20, linePitchPt: 20 } : undefined;
+    const result = layoutLines(makeRecordingCanvas().canvas.getContext('2d')!, segments,
+      width, options.indent ?? 0, 1, [], undefined, {}, 0,
+      options.japanese ? DEFAULT_KINSOKU_RULES : undefined, grid, 36, width,
+      options.rtl, options.justify, options.distribute);
+    return result.map(line => line.segments.map(s => 'text' in s ? s.text : '').join(''));
+  }
+
+  it('keeps the space when only the follower fits a fresh line', () => {
+    expect(wrap(['use the .NET'], 140)).toEqual(['use the ', '.NET']);
+    expect(wrap(['word ...........'], 140)).toEqual(['word ', '.......', '....']);
+  });
+
+  it('moves a whole group at an exact grid fit', () => {
+    expect(wrap(['use the .NET'], 160, { grid: true })).toEqual(['use ', 'the .NET']);
+  });
+
+  it('preserves the ordinary space opportunity in a field result', () => {
+    const text = 'use the .NET';
+    const segments = buildSegments([{ ...textRun(text), type: 'field', fieldType: 'other',
+      instruction: 'REF label', fallbackText: text }], {
+      pageIndex: 0, totalPages: 1, compat: compatProfile({}),
+    });
+    const result = layoutLines(makeRecordingCanvas().canvas.getContext('2d')!, segments, 160, 0, 1);
+    expect(result[0]!.segments.map(s => 'text' in s ? s.text : '').join('')).toBe('use the ');
+  });
+
+  it('does not leave an opening bracket at the Japanese line end', () => {
+    expect(wrap(['前文です「word .5」'], 220, { japanese: true })).toEqual(['前文です「word ', '.5」']);
+  });
+
+  it.each([{}, { rtl: true }, { grid: true }])('keeps the hanging indent space break with %o', options => {
+    expect(wrap(['1. Rate .25%'], 80, { ...options, indent: -80 })).toEqual(['1. Rate ', '.25%']);
+  });
+
+  it('charges the separator after a formatted follower on the character grid', () => {
+    expect(wrap(['use the .N', 'ET SDK'], 160, { grid: true })).toEqual(['use the ', '.NET SDK']);
+  });
+
+  it.each([{}, { justify: true }, { justify: true, distribute: true }])('keeps a quantity with its unit with %o', options => {
+    expect(wrap(['dose .5\u00a0mg'], 140, options)).toEqual(['dose ', '.5\u00a0mg']);
   });
 });
