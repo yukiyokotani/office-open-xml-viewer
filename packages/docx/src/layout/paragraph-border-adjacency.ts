@@ -140,16 +140,22 @@ export function topBorderExtentPt(
   return effective ? edgeFlowExtentPt(effective, 1) : 0;
 }
 
-/** An edge that takes part in flow and border grouping: a painted edge or a
- * `none` edge with w:space (WORD_PARAGRAPH_NONE_BORDER_SPACE). A `none`
- * edge without space is the same as no edge. */
+/** A top or bottom edge that takes part in flow and border grouping: a
+ * painted edge or a `none` edge with w:space
+ * (WORD_PARAGRAPH_NONE_BORDER_SPACE). A `none` edge without space is the
+ * same as no edge. Left, right and between edges count only when painted
+ * (visibleEdge): Word's `none` space was measured on top and bottom only. */
 function effectiveEdge(edge: ParaBorderEdge | null | undefined): ParaBorderEdge | null {
   return visibleEdge(edge) ?? (spacedNoneEdge(edge) ? edge : null);
 }
 
-function sameParagraphEdge(a: ParaBorderEdge | null | undefined, b: ParaBorderEdge | null | undefined): boolean {
-  const left = effectiveEdge(a);
-  const right = effectiveEdge(b);
+function sameParagraphEdge(
+  a: ParaBorderEdge | null | undefined,
+  b: ParaBorderEdge | null | undefined,
+  edgeOf: (edge: ParaBorderEdge | null | undefined) => ParaBorderEdge | null,
+): boolean {
+  const left = edgeOf(a);
+  const right = edgeOf(b);
   if (left == null || right == null) return left == null && right == null;
   return left.style === right.style
     && left.width === right.width
@@ -162,21 +168,22 @@ function sameParagraphBorders(
   b: ParagraphBorders | null | undefined,
 ): boolean {
   if (!a || !b) return false;
-  return sameParagraphEdge(a.top, b.top)
-    && sameParagraphEdge(a.bottom, b.bottom)
-    && sameParagraphEdge(a.left, b.left)
-    && sameParagraphEdge(a.right, b.right)
-    && sameParagraphEdge(a.between, b.between);
+  return sameParagraphEdge(a.top, b.top, effectiveEdge)
+    && sameParagraphEdge(a.bottom, b.bottom, effectiveEdge)
+    && sameParagraphEdge(a.left, b.left, visibleEdge)
+    && sameParagraphEdge(a.right, b.right, visibleEdge)
+    && sameParagraphEdge(a.between, b.between, visibleEdge);
 }
 
 /** Whether a paragraph's borders can form a border group: a painted edge or
- * a `none` edge with w:space (WORD_PARAGRAPH_NONE_BORDER_SPACE). */
+ * a top or bottom `none` edge with w:space (WORD_PARAGRAPH_NONE_BORDER_SPACE). */
 export function hasGroupingParagraphBorder(
   borders: ParagraphBorders | null | undefined,
 ): boolean {
   if (!borders) return false;
-  return [borders.top, borders.right, borders.bottom, borders.left, borders.between]
-    .some((edge) => effectiveEdge(edge) != null);
+  return effectiveEdge(borders.top) != null
+    || effectiveEdge(borders.bottom) != null
+    || [borders.right, borders.left, borders.between].some((edge) => visibleEdge(edge) != null);
 }
 
 /** Half a twip: indents closer than this are one authored position (e.g.

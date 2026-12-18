@@ -174,4 +174,37 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
     expect(edges(a, b, null)).toEqual({ top: 'none', bottom: 'bottom' });
   });
+
+  it('compares left and right none edges as absent, whatever their space (WORD_PARAGRAPH_NONE_BORDER_SPACE)', () => {
+    const between = { style: 'single', width: 0.5, space: 1 };
+    const withLeft = (space: number) => ({
+      borders: {
+        top: null, bottom: null, right: null, between,
+        left: { style: 'none', width: 0, space },
+      },
+      indentLeft: 0, indentRight: 0,
+    }) as unknown as ParagraphLayoutSource;
+    const a = withLeft(4);
+    const b = withLeft(10);
+    expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(edges(a, b, null)).toEqual({ top: 'between', bottom: 'bottom' });
+    // A paragraph whose only none-with-space edges are left/right forms no group.
+    const sideOnly = {
+      borders: { top: null, bottom: null, between: null,
+        left: { style: 'none', width: 0, space: 4 }, right: { style: 'none', width: 0, space: 4 } },
+    } as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, sideOnly, sideOnly)).toEqual({ top: 'top', bottom: 'bottom' });
+    expect(resolveParagraphBorderEdges(null, sideOnly, sideOnly, true)).toEqual({ top: 'top', bottom: 'bottom' });
+  });
+
+  it('groups top and bottom none edges with the same space, also in frame groups', () => {
+    const none = (space: number) => ({ style: 'none', width: 0, space });
+    const spaced = (space: number, framePr?: object) => ({
+      borders: { top: none(space), bottom: none(space), left: null, right: null, between: null },
+      ...(framePr ? { framePr } : {}),
+    }) as unknown as ParagraphLayoutSource;
+    expect(resolveParagraphBorderEdges(null, spaced(10), spaced(10)).bottom).toBe('none');
+    expect(resolveParagraphBorderEdges(null, spaced(10), spaced(20)).bottom).toBe('bottom');
+    expect(resolveParagraphBorderEdges(null, spaced(10, {}), spaced(10, {}), true).bottom).toBe('none');
+  });
 });

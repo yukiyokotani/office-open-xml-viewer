@@ -148,6 +148,11 @@ describe('a none paragraph border edge keeps its w:space (WORD_PARAGRAPH_NONE_BO
     expect(await shifts(topBottom(none(0)), topBottom(none(0)))).toEqual([0, 0, 0]);
   });
 
+  it('gives left and right none edges no vertical space', async () => {
+    const sides = { top: null, bottom: null, left: none(10), right: none(10), between: null } as ParagraphBorders;
+    expect(await shifts(sides, sides)).toEqual([0, 0, 0]);
+  });
+
   it('reserves the same space in a table cell', async () => {
     const cellFollower = async (borders: ParagraphBorders | null): Promise<number> => {
       const cell = {
