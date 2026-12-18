@@ -138,3 +138,30 @@ describe('Latin non-starters after a space and letters after an ellipsis (#2545)
     });
   }
 });
+
+describe('space-joined non-starters never overflow the column (#2657 review)', () => {
+  const widest = (lines: { text: string; x: number }[][]) =>
+    Math.max(...lines.map((g) => { const last = g.at(-1)!; return last.x + [...last.text].length * FONT_PX; }));
+
+  it('breaks an over-long run of dots after a word that fills the line', async () => {
+    const lines = linesByY(await render(['word ' + '.'.repeat(90)], 100));
+    expect(widest(lines)).toBeLessThanOrEqual(100);
+    expect(lines.map((g) => g.map((x) => x.text).join('')).join('')).toContain('word');
+  });
+
+  it('breaks a chain of space-separated dots at the column', async () => {
+    const lines = linesByY(await render(['word ' + '. '.repeat(25)], 100));
+    // Trailing spaces hang past the edge; main reaches 140px here as well.
+    expect(widest(lines)).toBeLessThanOrEqual(140);
+  });
+
+  it('keeps the measured Latin rule out of CJK leaders', async () => {
+    const lines = linesByY(await render(['xxxx ', '漢字 ', '.xxxx'], 160));
+    expect(lines.length).toBeGreaterThan(1);
+  });
+
+  it('does not glue a percent sign at a seam without a space', async () => {
+    const lines = linesByY(await render(['aaaa ', '\u2026', '%bbb'], 160));
+    expect(lineOf(lines, 'aaaa')).toContain('\u2026');
+  });
+});

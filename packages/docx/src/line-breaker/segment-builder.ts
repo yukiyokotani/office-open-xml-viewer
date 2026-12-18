@@ -1098,16 +1098,19 @@ export function finalizeBuiltSegments(
     if (!('text' in cur) || cur.joinPrev) continue;
     const firstCp = cur.text.codePointAt(0);
     if (firstCp === undefined) continue;
-    const spaceJoined = WORD_SPACE_JOINED_NON_STARTERS.has(firstCp);
-    if (!spaceJoined && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(firstCp)) continue;
     const prev = segs[i - 1];
+    // Measured after Latin text only: a CJK leader keeps its own break paths.
+    const spaceJoined = 'text' in prev && prev.text.endsWith(' ') && WORD_SPACE_JOINED_NON_STARTERS.has(firstCp)
+      && !hasCJKBreakOpportunity(prev.text);
+    if (!spaceJoined && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(firstCp)) continue;
     // A boundary that is already a break opportunity is glued only where Word
     // keeps the word before a space with the mark (WORD_SPACE_JOINED_NON_STARTERS);
     // after other whitespace, and before other members of the table, the mark
     // may start the line.
     if (!('text' in prev)) continue;
-    if (/\s$/.test(prev.text) && !(spaceJoined && prev.text.endsWith(' '))) continue;
+    if (/\s$/.test(prev.text) && !spaceJoined) continue;
     cur.joinPrev = true;
+    if (spaceJoined) cur.spaceJoinPrev = true;
   }
 
   // Preserve the established Word/JLReq line-end allowance for U+3000 across

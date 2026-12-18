@@ -351,6 +351,11 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Non-negotiable CT_R/noBreakHyphen seam. Unlike kinsoku/UAX glue, this
    * remains atomic even when either side otherwise exposes CJK/SEA breaks. */
   hardJoinPrev?: true;
+  /** joinPrev that stands for Word keeping the word before a U+0020 with a
+   * following non-starter (segment-builder WORD_SPACE_JOINED_NON_STARTERS).
+   * The space stays the fallback opportunity: where the joined group cannot
+   * be placed on its line, the line ends at the space (break-opportunities). */
+  spaceJoinPrev?: true;
   doubleStrikethrough?: boolean;
   /** Run effects (§17.3.2.13/.18/.23/.31) of the source run. */
   effects?: DocxRunEffects;

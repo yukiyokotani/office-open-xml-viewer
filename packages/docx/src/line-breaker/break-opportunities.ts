@@ -1720,6 +1720,13 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // advance, not on the follower's standalone width.
       const remaining = availW() - breakerState.currentWidth - leadingSeamPair;
       const split = emergencyTextSplit(s, remaining, true);
+      // A space-joined member (spaceJoinPrev) that leaves nothing of itself on
+      // this line ends the line at the space before it, which stays a break
+      // opportunity: Word moves the word with the mark, never past the column.
+      if (s.spaceJoinPrev === true && !(remaining > 0 && split > 0)) {
+        if (!endLineBefore(context, s, wForFit)) breakerState.queue.unshift(s);
+        return;
+      }
       // Splitting a glued member, or letting it overflow, forces its unit.
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
         ? s.text.slice(0, split) : s.text;
