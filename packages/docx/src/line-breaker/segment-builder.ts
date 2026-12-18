@@ -644,8 +644,30 @@ export function uax14SeamJoins(previous: string, current: string, beforeCp: numb
   // Judged on the scalar at the seam, not on a cluster base: the pair defers
   // after a combining mark or ZWJ.
   const seamCp = [...previous].at(-1)?.codePointAt(0);
-  return seamCp !== undefined && isUax14QuotationOrInseparableNoBreakPair(seamCp, afterCp);
+  if (seamCp === undefined) return false;
+  if (isUax14QuotationOrInseparableNoBreakPair(seamCp, afterCp)) return true;
+  // After an ellipsis. UAX #14 allows a break between IN and a following
+  // letter, digit or opening bracket (LB31); Word for Windows 16.0.20625
+  // keeps `…a`, `“…a`, `“…1`, `“…(a` and `a…b` whole and moves them to the
+  // next line (#2545 brk2/brk3 controls). Other followers keep UAX #14.
+  return lineBreakClass(seamCp) === 'IN' && WORD_ELLIPSIS_JOINED_FOLLOWERS.has(lineBreakClass(afterCp));
 }
+
+/** Line-break classes that Word joins to a preceding ellipsis (see uax14SeamJoins). */
+const WORD_ELLIPSIS_JOINED_FOLLOWERS: ReadonlySet<string> = new Set(['AL', 'NU', 'OP']);
+
+/** Characters that Word does not let a space before them break the line in a
+ * Latin paragraph: the space stays a break opportunity in UAX #14 only for some
+ * of them (it is for `%`, and LB15c allows it before `.5`), and Word keeps the
+ * word before the space with the mark. Windows Word 16.0.20625 (#2545 brk2/brk3
+ * controls, Calibri 11pt, en-US): `nnnn .`, `,`, `:`, `;`, `!`, `?`, `)`, `]`,
+ * `}`, `%`, `”` and `.5` move with the preceding word to the next line, while
+ * a space before `/`, `"`, `(`, `$`, `·` and `…` still breaks. The set is the
+ * measured ASCII part of Word's default line-start table plus the measured
+ * closing double quotation mark; other members of that table are unmeasured
+ * after a space and keep the space break. */
+const WORD_SPACE_JOINED_NON_STARTERS: ReadonlySet<number> = new Set(
+  [...'!%),.:;?]}\u201D'].map((character) => character.codePointAt(0)!));
 
 /** A request of text crossing language ranges in the language state of its
  * first U+0020 (that of its first unit when it has none): the state a
@@ -1055,7 +1077,8 @@ export function finalizeBuiltSegments(
   // their CJK forms) carries NO line-break opportunity before it, so it may
   // never BEGIN a line. When such a char OPENS a segment that is glued to the
   // previous text segment — no intervening whitespace, e.g. a comma authored in
-  // its own run at a formatting seam — mark it
+  // its own run at a formatting seam, or after a space for the marks Word keeps
+  // with the word before it (WORD_SPACE_JOINED_NON_STARTERS) — mark it
   // `joinPrev` so the group machinery in layoutLines keeps it with the preceding
   // word and wraps "system," together instead of orphaning "," at the next
   // line's head.
@@ -1074,12 +1097,16 @@ export function finalizeBuiltSegments(
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;
     const firstCp = cur.text.codePointAt(0);
-    if (firstCp === undefined || !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(firstCp)) continue;
+    if (firstCp === undefined) continue;
+    const spaceJoined = WORD_SPACE_JOINED_NON_STARTERS.has(firstCp);
+    if (!spaceJoined && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(firstCp)) continue;
     const prev = segs[i - 1];
-    // Only glue across a boundary that is NOT already a break opportunity: the
-    // preceding unit must be text that does not end in whitespace (a trailing
-    // space is a legal break, so the mark may legitimately start the line).
-    if (!('text' in prev) || /\s$/.test(prev.text)) continue;
+    // A boundary that is already a break opportunity is glued only where Word
+    // keeps the word before a space with the mark (WORD_SPACE_JOINED_NON_STARTERS);
+    // after other whitespace, and before other members of the table, the mark
+    // may start the line.
+    if (!('text' in prev)) continue;
+    if (/\s$/.test(prev.text) && !(spaceJoined && prev.text.endsWith(' '))) continue;
     cur.joinPrev = true;
   }
 
