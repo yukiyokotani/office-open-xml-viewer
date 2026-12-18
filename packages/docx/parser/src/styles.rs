@@ -4324,7 +4324,10 @@ mod tests {
         );
         let b = fmt.para_borders.expect("borders present");
         let top = b.top.expect("top");
-        assert_eq!((top.style.as_str(), top.width, top.space), ("none", 0.0, 10.0));
+        assert_eq!(
+            (top.style.as_str(), top.width, top.space),
+            ("none", 0.0, 10.0)
+        );
         assert!(top.color.is_none());
         let bottom = b.bottom.expect("bottom");
         assert_eq!((bottom.style.as_str(), bottom.space), ("none", 20.0));
