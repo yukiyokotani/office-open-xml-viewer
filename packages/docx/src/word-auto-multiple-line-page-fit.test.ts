@@ -160,6 +160,34 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     expect(first!.lines[0]!.bounds.xPt).toBeCloseTo(20, 6);
   });
 
+  describe('keep sets', () => {
+    // A 130 pt filler leaves 30 pt; a 24 pt keepNext predecessor and a
+    // six-line keepLines successor of 23.4 pt lines follow. The whole keep
+    // set needs 164.4 pt, 156.6 pt with the last line's overhang.
+    const exact = (heightPt: number): LineSpacing => ({ rule: 'exact', value: heightPt, explicit: true } as LineSpacing);
+    const body = [
+      para([run('x')], exact(130)),
+      para([run('Pred')], exact(24), { keepNext: true }),
+      para([run('1'), BR, run('2'), BR, run('3'), BR, run('4'), BR, run('5'), BR, run('6')], auto(1.5), { keepLines: true }),
+    ];
+
+    it('charges the whole kept lead in a multi-column section, as before', () => {
+      const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
+      const pages = bodyPages(body, columns);
+      expect(pages.map((paragraphs) => paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length, 0)))
+        .toEqual([2, 6]);
+      // The predecessor goes to column 2; its successor starts page 2.
+      expect(pages[0]![1]!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+      expect(pages[1]![0]!.lines[0]!.bounds.yPt).toBeCloseTo(20, 6);
+    });
+
+    it('lets the kept lead\'s last line hang in a single-column section', () => {
+      // The keep set starts page 2 and fits there with the last line's
+      // extra space below the margin.
+      expect(lineCounts(body)).toEqual([1, 7]);
+    });
+  });
+
   describe('with a footnote area', () => {
     const reference = run('1', { noteRef: { kind: 'footnote', id: '1' } });
     const layout = (body: readonly BodyElement[]) => {
