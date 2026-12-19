@@ -66,6 +66,7 @@ import {
   performEmergencyTextSplit,
   performExplicitTextSplit,
   performQueueEmergencyTail,
+  performRetractCurrentLineBeforeGlue,
   performRetractCurrentLineForLeadingKinsoku,
   performRetractLineEndForbidden,
   performProspectiveCellAdvance,
@@ -409,6 +410,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
    */
   const retractCurrentLineForLeadingKinsoku = (next: LayoutTextSeg): CrossRunKinsokuRetraction =>
     performRetractCurrentLineForLeadingKinsoku(operationState, next);
+  const retractCurrentLineBeforeGlue = (next: LayoutTextSeg): CrossRunKinsokuRetraction =>
+    performRetractCurrentLineBeforeGlue(operationState, next);
   const retractLineEndForbidden = (
     next: LayoutTextSeg,
     admits: (retractedAdvancePx: number) => boolean,
@@ -476,6 +479,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     explicitTextSplit,
     queueEmergencyTail,
     retractCurrentLineForLeadingKinsoku,
+    retractCurrentLineBeforeGlue,
     retractLineEndForbidden,
     keepLeadingKinsokuWithCurrentLine,
   };

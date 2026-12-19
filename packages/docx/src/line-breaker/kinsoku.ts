@@ -2,11 +2,11 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { retractLineItems } from './line-admission.js';
 import { placedUnitOf } from './ruby-cell.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { rebaseSeaBreaks } from './text-runs.js';
+import { isWordGlueCodeUnit, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -228,6 +228,7 @@ function lineRetractionPoint(
   kinsoku: KinsokuRules,
   next: string,
   mustMove: boolean,
+  besideIdeograph = false,
 ): RetractionPoint {
   const line = breakerState.currentLine;
   let point: LinePoint | undefined = { index: line.length, offset: 0 };
@@ -247,10 +248,18 @@ function lineRetractionPoint(
     if (lead !== undefined
       && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || kinsoku.lineStartForbidden.has(lead))) continue;
     if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
+    // WORD_GLUE_CHARACTER_NO_BREAK: no break beside a glue character.
+    if (lead !== undefined && isWordGlueCodeUnit(lead) || end !== undefined && isWordGlueCodeUnit(end)) continue;
+    // Between characters of other text only a CJK boundary or a space is a
+    // break: the search for a glued unit's start crosses Latin letters.
+    if (besideIdeograph && !(lead !== undefined && isCjkBreakChar(lead))
+      && !(end !== undefined && (isCjkBreakChar(end) || WHITESPACE_RE.test(String.fromCodePoint(end))))) continue;
     if (point.offset === 0 && !contentBefore(line, point.index)) break;
     return point;
   }
-  breakerState.kinsokuBlockedLength = line.length;
+  // The blocked length is the CJK search's: a glued unit's search treats
+  // fewer boundaries as breaks.
+  if (!besideIdeograph) breakerState.kinsokuBlockedLength = line.length;
   return 'blocked';
 }
 
@@ -354,6 +363,22 @@ export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg)
     return { kind: 'none' };
   }
   const point = kinsoku.enabled ? lineRetractionPoint(context.breakerState, kinsoku, next.text, true) : 'none';
+  return retractAt(context, point);
+}
+
+/** WORD_GLUE_CHARACTER_NO_BREAK: `next`, which does not fit the current
+ * line, is glued to the line's end, and that end is CJK text, whose
+ * characters are break opportunities (the joined-unit admission judges Latin
+ * text before). The line's end back to its last break moves down to lead
+ * the next line with `next`. 'blocked' when no break leaves content on the
+ * line. */
+export function retractBeforeGlue(context: KinsokuLine, next: LayoutTextSeg): CrossRunKinsokuRetraction {
+  const line = context.breakerState.currentLine;
+  if (!isText(line.at(-1))) return { kind: 'none' };
+  const blockedLength = context.breakerState.kinsokuBlockedLength;
+  context.breakerState.kinsokuBlockedLength = 0;
+  const point = lineRetractionPoint(context.breakerState, context.kinsoku, next.text, true, true);
+  context.breakerState.kinsokuBlockedLength = blockedLength;
   return retractAt(context, point);
 }
 

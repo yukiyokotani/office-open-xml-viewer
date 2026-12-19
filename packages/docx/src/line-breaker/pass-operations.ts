@@ -93,6 +93,7 @@ import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './f
 import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
 import {
   keepLeadingKinsoku,
+  retractBeforeGlue,
   retractLeadingKinsoku,
   retractLineEndForbidden,
   type CrossRunKinsokuRetraction,
@@ -181,6 +182,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
   readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
+  readonly retractCurrentLineBeforeGlue: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
     admits: (retractedAdvancePx: number) => boolean,
@@ -3306,6 +3308,13 @@ export function performRetractCurrentLineForLeadingKinsoku(
   next: LayoutTextSeg,
 ): CrossRunKinsokuRetraction {
   return retractLeadingKinsoku(kinsokuLine(operationState), next);
+}
+
+export function performRetractCurrentLineBeforeGlue(
+  operationState: PassOperationState,
+  next: LayoutTextSeg,
+): CrossRunKinsokuRetraction {
+  return retractBeforeGlue(kinsokuLine(operationState), next);
 }
 
 export function performRetractLineEndForbidden(

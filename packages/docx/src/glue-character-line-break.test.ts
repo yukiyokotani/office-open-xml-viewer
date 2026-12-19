@@ -80,10 +80,29 @@ describe('glue characters across the line end', () => {
   it('breaks a joined chain wider than the line at a letter on a new line', () => {
     for (const glue of ['\u00a0', '\u2060']) {
       const chain = Array(8).fill('abcdefg').join(glue);
-      expect(lines([`xxxxx ${chain} nnnn`]).slice(0, 2))
-        .toEqual(['xxxxx ', `abcdefg${glue}abcdefg${glue}abcd`]);
+      const result = lines([`xxxxx ${chain} nnnn`]);
+      expect(result.join('')).toBe(`xxxxx ${chain} nnnn`);
+      expect(result.slice(0, 2)).toEqual(['xxxxx ', `abcdefg${glue}abcdefg${glue}abcd`]);
+      // Twenty characters per line, every line of the chain filled.
+      expect(result.map((line) => line.replace(/ +$/u, '').length)).toEqual([5, 20, 20, 20, 8]);
     }
   });
+
+  it('keeps an ideograph glued to the word after a no-break space', () => {
+    // 中 may end the line; 文 stays with the word the no-break space holds.
+    expect(lines([`${'x'.repeat(17)} 中文\u00a0English`]))
+      .toEqual([`${'x'.repeat(17)} 中`, '文\u00a0English']);
+    expect(lines([`${'x'.repeat(17)} 中文`, '\u00a0English']))
+      .toEqual([`${'x'.repeat(17)} 中`, '文\u00a0English']);
+  });
+
+  it('lays out a long glued chain in linear time', () => {
+    const chain = Array(4096).fill('abcd').join('\u00a0');
+    const started = performance.now();
+    const result = lines([`xxxxx ${chain} nnnn`]);
+    expect(result.join('')).toBe(`xxxxx ${chain} nnnn`);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 30_000);
 });
 
 describe('splitTextForLayout', () => {
