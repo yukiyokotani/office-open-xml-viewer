@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, SectionProps } from './types';
+import { SegmentQueue } from './line-breaker/segment-queue.js';
 
 // A word whose runs (formatting seams) together are wider than the line is
 // broken between graphemes at the line edge, as a single-run word is: a seam
@@ -10,6 +11,30 @@ import type { BodyElement, DocParagraph, SectionProps } from './types';
 /** Stub glyph advance: every character 0.5 em (10 pt at 20 pt), plus
  * `kerning[pair]` px for each kerned pair in the measured text. */
 let kerning: Record<string, number> = {};
+
+/** Queued segments read for input size 4n over those for n: about 4 when
+ * lookahead is linear in the word, 16 when every line reads its rest. The
+ * paragraph stays on one page: pagination lays out a paragraph's rest again
+ * on each page it reaches, for every paragraph alike. */
+function measuredGrowth(layout: (n: number) => void, n: number): number {
+  const saved = section;
+  section = { ...section, pageHeight: 1_000_000 };
+  let visits = 0;
+  const iterator = SegmentQueue.prototype[Symbol.iterator];
+  SegmentQueue.prototype[Symbol.iterator] = function* counted(this: SegmentQueue) {
+    for (const item of iterator.call(this)) { visits += 1; yield item; }
+  };
+  try {
+    layout(n);
+    const small = visits;
+    visits = 0;
+    layout(n * 4);
+    return visits / small;
+  } finally {
+    SegmentQueue.prototype[Symbol.iterator] = iterator;
+    section = saved;
+  }
+}
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
@@ -97,13 +122,12 @@ describe('words of several runs wider than the line', () => {
   });
 
   it('lays out a long word of many runs in linear time', () => {
-    const pieces = Array.from({ length: 4096 }, (_, index) => 'abcdefg'.slice(0, 1 + index % 7));
-    const started = performance.now();
-    const result = lines(['xx ', ...pieces], narrow);
-    expect(result.join('')).toBe(`xx ${pieces.join('')}`);
+    const pieces = (n: number) => Array.from({ length: n }, (_, index) => 'abcdefg'.slice(0, 1 + index % 7));
+    const result = lines(['xx ', ...pieces(1024)], narrow);
+    expect(result.join('')).toBe(`xx ${pieces(1024).join('')}`);
     expect(widest(result)).toBeLessThanOrEqual(8);
-    expect(performance.now() - started).toBeLessThan(10_000);
-  }, 30_000);
+    expect(measuredGrowth((n) => lines(['xx ', ...pieces(n)], narrow), 1024)).toBeLessThan(6);
+  }, 60_000);
 
   it('never splits a note reference mark wider than the line', () => {
     const result = lines(['ab', { text: '123456789', noteRef: { kind: 'footnote', id: '' } }], narrow);
@@ -111,22 +135,22 @@ describe('words of several runs wider than the line', () => {
   });
 
   it('keeps justified compression linear in a long word of many runs', () => {
-    const pieces = Array.from({ length: 8192 }, (_, index) => 'ab'[index % 2]!);
-    const started = performance.now();
-    const result = lines(['xx ', ...pieces], 80, { alignment: 'both' }, 15);
-    expect(result.join('')).toBe(`xx ${pieces.join('')}`);
-    expect(performance.now() - started).toBeLessThan(10_000);
-  }, 30_000);
+    const pieces = (n: number) => Array.from({ length: n }, (_, index) => 'ab'[index % 2]!);
+    const result = lines(['xx ', ...pieces(2048)], 80, { alignment: 'both' }, 15);
+    expect(result.join('')).toBe(`xx ${pieces(2048).join('')}`);
+    expect(measuredGrowth((n) => lines(['xx ', ...pieces(n)], 80, { alignment: 'both' }, 15), 1024)).toBeLessThan(6);
+  }, 60_000);
 
   it('keeps an optional hyphen word of many runs linear', () => {
-    const pieces: (string | Record<string, unknown>)[] = Array.from({ length: 8192 }, (_, index) => 'ab'[index % 2]!);
-    pieces.splice(8000, 0, { text: '', __optionalHyphen: true });
-    const text = pieces.filter((piece) => typeof piece === 'string').join('');
-    const started = performance.now();
-    const result = lines(['xx ', ...pieces], narrow);
-    expect(result.join('').replace(/-/gu, '')).toBe(`xx ${text}`);
-    expect(performance.now() - started).toBeLessThan(10_000);
-  }, 30_000);
+    const pieces = (n: number) => {
+      const runs: (string | Record<string, unknown>)[] = Array.from({ length: n }, (_, index) => 'ab'[index % 2]!);
+      runs.splice(n - 100, 0, { text: '', __optionalHyphen: true });
+      return runs;
+    };
+    const text = pieces(2048).filter((piece) => typeof piece === 'string').join('');
+    expect(lines(['xx ', ...pieces(2048)], narrow).join('').replace(/-/gu, '')).toBe(`xx ${text}`);
+    expect(measuredGrowth((n) => lines(['xx ', ...pieces(n)], narrow), 1024)).toBeLessThan(6);
+  }, 60_000);
 
   it('breaks a long joined member within the work quota', () => {
     const tail = 'b'.repeat(16384);
@@ -161,11 +185,9 @@ describe('words of several runs wider than the line', () => {
   }, 60_000);
 
   it('keeps justified compression linear in a word of runs each wider than the line', () => {
-    const pieces = Array.from({ length: 2048 }, () => 'abcdefghijklmnopq');
-    const started = performance.now();
-    const result = lines(pieces, narrow, { alignment: 'both' }, 15);
-    expect(result.join('')).toBe(pieces.join(''));
-    expect(performance.now() - started).toBeLessThan(10_000);
+    const pieces = (n: number) => Array.from({ length: n }, () => 'abcdefghijklmnopq');
+    expect(lines(pieces(256), narrow, { alignment: 'both' }, 15).join('')).toBe(pieces(256).join(''));
+    expect(measuredGrowth((n) => lines(pieces(n), narrow, { alignment: 'both' }, 15), 128)).toBeLessThan(6);
   }, 60_000);
 
   it('never ends a forced grapheme inside a long cluster', () => {
