@@ -662,6 +662,28 @@ export function condensedSpacingMayFloor(
 }
 
 
+/** Whether a line fit of `seg` may bracket and bisect its legal prefix
+ * offsets instead of measuring every one. Non-negative pitch adds advance
+ * after each character. Under WORD_CONDENSED_SPACING_ADVANCE_FLOOR Word's own
+ * condensed advance is a sum of per-character advances floored at zero, so it
+ * never shrinks as the prefix grows either. This library measures a prefix
+ * whole with its signed pitch until a unit floors, so ligatures and kerning
+ * wider than a unit's context can make a longer prefix slightly narrower; the
+ * search tolerates that: it returns only a prefix it measured to fit, and at
+ * worst ends such a line a little early. Measuring every offset instead is
+ * quadratic down a long run and exhausts the prefix-work quota. Outside the
+ * floor (§17.3.2.14 fitText with a negative gap) the signed per-gap
+ * arithmetic shrinks a longer prefix by design, and callers keep the exact
+ * full scan. */
+export function canBisectPrefixFit(
+  seg: LayoutTextSeg,
+  grid: DocGridCtx | undefined,
+  scale: number,
+): boolean {
+  return charSpacingDeltaPx(seg, scale) >= 0 || condensedSpacingMayFloor(seg, grid, scale);
+}
+
+
 /** Punctuation compression plus width balance of a source range of
  * `seg.text` (px): the per-character adjustments the floor covers together
  * with the glyph and pitch. Built once per segment in linear time and

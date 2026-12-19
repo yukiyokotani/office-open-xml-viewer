@@ -38,6 +38,7 @@ import {
   RESET_SLICED_TEXT_MEASUREMENT,
   charScaleFactor,
   charSpacingDeltaPx,
+  canBisectPrefixFit,
   leadingAutoSpacePx,
   legalTextSplitAtOrBefore,
   segAdvanceWidth,
@@ -58,7 +59,7 @@ import {
   hasCJKBreakOpportunity,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
@@ -2597,12 +2598,16 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   const measureSub = (sub: string): number => strAdvance(s, sub);
   // Grapheme-fill runs (Myanmar/Tibetan) have DENSE offsets (one per cluster),
   // so use the monotone binary-search fit — a per-line full scan would be O(n²)
-  // down a long run. Dictionary runs keep the negative-spacing-safe full scan.
+  // down a long run. A floored negative pitch is bisected too
+  // (canBisectPrefixFit). Dictionary runs keep the full scan.
   const monotone =
     isGraphemeFillText(s.text) &&
-    charSpacingDeltaPx(s, scale) >= 0 &&
+    canBisectPrefixFit(s, characterGrid, scale) &&
     snapToCharsClass(s, characterGrid) !== 'latin';
-  const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, available, measureSub, monotone);
+  // fitSeaWordPrefix compares exactly; DOCX admits a fit within the line-fit
+  // round-off slack (fitsLineWidth).
+  const fitAvailable = available + LINE_FIT_EPSILON_PX;
+  const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
   if (split > 0 && breakerState.currentLine.length === 0
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
     context.forcedPlacement(context.minimalLegalTextWidth(s));
@@ -2670,7 +2675,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const firstWordEnd = s.seaBreaks[0] ?? s.text.length;
     const firstWord = s.text.slice(0, firstWordEnd);
     const graphemes = graphemeClusterOffsets(firstWord);
-    let gsplit = fitSeaWordPrefix(firstWord, graphemes, 0, available, measureSub, monotone);
+    let gsplit = fitSeaWordPrefix(firstWord, graphemes, 0, fitAvailable, measureSub, monotone);
     if (gsplit <= 0) gsplit = graphemes.length > 0 ? graphemes[0] : firstWord.length;
     gsplit = legalTextSplitAtOrBefore(s, gsplit) || emergencyTextSplit(s, available, true);
     const prefix = s.text.slice(0, gsplit);

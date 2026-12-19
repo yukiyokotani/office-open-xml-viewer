@@ -68,6 +68,7 @@ import {
   segLetterSpacingPx,
   charSpacingDeltaPx,
   condensedSpacingMayFloor,
+  canBisectPrefixFit,
   condensedUnitAdvancesPx,
   type CondensedAdvanceUnits,
   protectedNoBreakOffsets,
@@ -3208,10 +3209,11 @@ export function performEmergencyTextSplit(
             .filter((offset) => offset <= fitted && !protectedOffsets.has(offset))
             .at(-1) ?? 0;
       });
-    } else if (charSpacingDeltaPx(segment, scale) >= 0) {
+    } else if (canBisectPrefixFit(segment, characterGrid, scale)) {
       // A Latin block's ceil((activeNatural + prefixNatural) / pitch) * pitch
-      // minus its fixed allocation is monotone in the retained natural width.
-      // Use that exact active-block allocator, rather than standalone rounding.
+      // minus its fixed allocation is monotone in the retained natural width;
+      // a floored negative pitch is bisected too (canBisectPrefixFit). Use that
+      // exact active-block allocator, rather than standalone rounding.
       const legal = graphemeOffsets.filter(offset => offset > 0 && !protectedOffsets.has(offset));
       const index = lastFittingMonotoneIndex(legal.length, i => {
         operationState.reservePrefixWork(legal[i]!);
@@ -3220,10 +3222,10 @@ export function performEmergencyTextSplit(
       });
       if (index >= 0) split = legal[index]!;
     } else {
-      // Signed spacing can make prefix advances
-      // non-monotone. Evaluate every legal retained candidate against the
-      // exact prospective line block rather than binary-searching a
-      // standalone approximation.
+      // Signed spacing outside the advance floor (a negative fitText gap)
+      // can make prefix advances non-monotone. Evaluate every legal retained
+      // candidate against the exact prospective line block rather than
+      // binary-searching a standalone approximation.
       for (const offset of graphemeOffsets) {
         if (offset <= 0 || protectedOffsets.has(offset)) continue;
         operationState.reservePrefixWork(offset);
@@ -3248,7 +3250,7 @@ export function performExplicitTextSplit(
   segment: LayoutTextSeg,
   available: number,
 ): number {
-  const { prospectiveSnapAdvance, strNaturalAdvance, scale } = operationState;
+  const { prospectiveSnapAdvance, strNaturalAdvance, scale, characterGrid } = operationState;
   const window = segment.explicitBreaks;
   if (!(available > 0) || !window) return 0;
   const count = window.end - window.start;
@@ -3258,11 +3260,12 @@ export function performExplicitTextSplit(
     const natural = strNaturalAdvance(segment, segment.text.slice(0, offset));
     return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
   };
-  // Use the emergency splitter's existing monotone-allocation contract. Signed
-  // spacing retains exact candidate evaluation. Positive Latin snap allocation
-  // is a monotone ceil map of the same natural-prefix authority, even with an
-  // existing block; fits() uses its actual prospective allocation.
-  if (charSpacingDeltaPx(segment, scale) < 0) {
+  // Use the emergency splitter's bisection contract (canBisectPrefixFit).
+  // Signed spacing outside the advance floor retains exact candidate
+  // evaluation. Latin snap allocation is a monotone ceil map of
+  // the same natural-prefix authority, even with an existing block; fits() uses
+  // its actual prospective allocation.
+  if (!canBisectPrefixFit(segment, characterGrid, scale)) {
     let selected = 0;
     for (let i = 0; i < count; i++) if (fits(i)) selected = textBreakOffsetAt(window, i);
     return selected;
