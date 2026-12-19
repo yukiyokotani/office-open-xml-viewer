@@ -38,6 +38,7 @@ import {
   RESET_SLICED_TEXT_MEASUREMENT,
   charScaleFactor,
   charSpacingDeltaPx,
+  prefixAdvanceMonotone,
   leadingAutoSpacePx,
   legalTextSplitAtOrBefore,
   segAdvanceWidth,
@@ -2597,10 +2598,11 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   const measureSub = (sub: string): number => strAdvance(s, sub);
   // Grapheme-fill runs (Myanmar/Tibetan) have DENSE offsets (one per cluster),
   // so use the monotone binary-search fit — a per-line full scan would be O(n²)
-  // down a long run. Dictionary runs keep the negative-spacing-safe full scan.
+  // down a long run. A floored negative pitch is monotone too
+  // (prefixAdvanceMonotone). Dictionary runs keep the full scan.
   const monotone =
     isGraphemeFillText(s.text) &&
-    charSpacingDeltaPx(s, scale) >= 0 &&
+    prefixAdvanceMonotone(s, characterGrid, scale) &&
     snapToCharsClass(s, characterGrid) !== 'latin';
   const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, available, measureSub, monotone);
   if (split > 0 && breakerState.currentLine.length === 0

@@ -23,10 +23,12 @@ it('bounds actual requested prefix work across dense ordinary hyphen queue tails
     expect(units).toBeLessThanOrEqual(lines * 52);
   }
 });
+// A negative fitText gap (§17.3.2.14) is outside the advance floor, so its
+// prefixes may shrink and the searches keep the exact full scan.
 it('preserves a later fitting opportunity after a signed-spacing overflow', () => {
   const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1, strNaturalAdvance: (_s: any, text: string) => ({ 2: 8, 4: 12, 6: 4, 8: 13 }[text.length]),
     prospectiveSnapAdvance: (_s: any, width: number) => width };
-  expect(performExplicitTextSplit(state, { text: 'a-a-a-a-a', charSpacing: -1,
+  expect(performExplicitTextSplit(state, { text: 'a-a-a-a-a', fitTextPerGapPx: -1,
     explicitBreaks: textBreakWindow([2, 4, 6, 8]) } as any, 10)).toBe(6);
 });
 
@@ -56,16 +58,16 @@ it('shares a pre-shaping work quota across semantic and emergency searches and i
     strNaturalAdvance: (_s: any, text: string) => { requested += text.length; return text.length; },
     prospectiveSnapAdvance: (_s: any, natural: number) => natural,
   };
-  expect(performExplicitTextSplit(state, { text: 'a-a-a', charSpacing: -1,
+  expect(performExplicitTextSplit(state, { text: 'a-a-a', fitTextPerGapPx: -1,
     explicitBreaks: textBreakWindow([2, 4]) } as any, 10)).toBe(4);
-  expect(() => performEmergencyTextSplit(state, { text: 'abc', charSpacing: -1 } as any, 1))
+  expect(() => performEmergencyTextSplit(state, { text: 'abc', fitTextPerGapPx: -1 } as any, 1))
     .toThrow(RangeError);
   expect(requested).toBe(7); // The rejected two-unit request never entered shaping.
   state.reservePrefixWork = createPrefixWorkBudget(11);
-  expect(performEmergencyTextSplit(state, { text: 'abc', charSpacing: -1 } as any, 1)).toBe(1);
+  expect(performEmergencyTextSplit(state, { text: 'abc', fitTextPerGapPx: -1 } as any, 1)).toBe(1);
   expect(requested).toBe(13);
 });
-it('fails a dense negative-pitch chain before unbounded queued-prefix shaping', () => {
+it('bisects a dense floored negative-pitch chain with bounded queued-prefix work', () => {
   let requested = 0;
   const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1,
     strNaturalAdvance: (_s: any, text: string) => { requested += text.length; return text.length; },
@@ -73,6 +75,24 @@ it('fails a dense negative-pitch chain before unbounded queued-prefix shaping', 
     breakerState: { queue: [] },
   };
   let seg: any = { text: 'a-'.repeat(1600) + 'a', charSpacing: -1, src: { segIndex: 0, charOffset: 0 },
+    explicitBreaks: textBreakWindow(Array.from({ length: 1600 }, (_, i) => 2 * (i + 1))) };
+  let lines = 0;
+  while (seg.text.length > 10) {
+    expect(performExplicitTextSplit(state, seg, 10)).toBe(10);
+    performQueueEmergencyTail(state, seg, 10);
+    seg = state.breakerState.queue.shift(); lines++;
+  }
+  expect(lines).toBe(320);
+  expect(requested).toBeLessThanOrEqual(lines * 52);
+});
+it('fails a dense negative-gap chain before unbounded queued-prefix shaping', () => {
+  let requested = 0;
+  const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1,
+    strNaturalAdvance: (_s: any, text: string) => { requested += text.length; return text.length; },
+    prospectiveSnapAdvance: (_s: any, natural: number) => natural,
+    breakerState: { queue: [] },
+  };
+  let seg: any = { text: 'a-'.repeat(1600) + 'a', fitTextPerGapPx: -1, src: { segIndex: 0, charOffset: 0 },
     explicitBreaks: textBreakWindow(Array.from({ length: 1600 }, (_, i) => 2 * (i + 1))) };
   expect(() => { while (seg.text.length > 10) {
     const split = performExplicitTextSplit(state, seg, 10);

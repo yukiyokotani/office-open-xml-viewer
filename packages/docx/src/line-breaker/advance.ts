@@ -662,6 +662,24 @@ export function condensedSpacingMayFloor(
 }
 
 
+/** Whether a prefix of `seg` never measures narrower than a shorter prefix,
+ * so a line fit may bracket and bisect its legal offsets instead of measuring
+ * every one. Non-negative pitch adds advance after each character. Negative
+ * pitch is monotone too wherever WORD_CONDENSED_SPACING_ADVANCE_FLOOR governs
+ * the segment: a prefix's units are the longer prefix's leading units (a
+ * cluster's context never looks forward), and each unit's advance is floored
+ * at zero, so extending a prefix adds only non-negative advance. Outside the
+ * floor (§17.3.2.14 fitText with a negative gap) the signed per-gap arithmetic
+ * can shrink a longer prefix, and callers keep the exact full scan. */
+export function prefixAdvanceMonotone(
+  seg: LayoutTextSeg,
+  grid: DocGridCtx | undefined,
+  scale: number,
+): boolean {
+  return charSpacingDeltaPx(seg, scale) >= 0 || condensedSpacingMayFloor(seg, grid, scale);
+}
+
+
 /** Punctuation compression plus width balance of a source range of
  * `seg.text` (px): the per-character adjustments the floor covers together
  * with the glyph and pitch. Built once per segment in linear time and
