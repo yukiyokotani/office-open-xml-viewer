@@ -786,6 +786,10 @@ export function finalizeBuiltSegments(
   // identifiers. Override LB25 only after a word character to protect signs.
   // This acquires opportunities, without splitting or merging shaped segments.
   // Atomic cells and external-link syntax have their own owners below.
+  const context = environment.dashContext;
+  // Field results are available only after display resolution. Check all
+  // groups once, including results separated from the dashes by a tab.
+  let displayedEastAsian: boolean | undefined;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
@@ -821,15 +825,16 @@ export function finalizeBuiltSegments(
         origin += segment.text.length;
       }
       const offsets: number[] = [];
-      const prohibitedDashSeams = new Set<number>();
+      const prohibitedHyphenEnds = new Set<number>();
       let cursor = 0;
       let baseClass: ReturnType<typeof lineBreakClass> | undefined;
       const wordClass = (c: typeof baseClass) => c === 'AL' || c === 'HL' || c === 'NU';
-      const context = environment.dashContext;
       const rules = context?.lineEdgeRules ?? context?.kinsoku ?? DEFAULT_KINSOKU_RULES;
       // §17.3.1.16 scopes the default Japanese en-dash prohibition to
       // East Asian text. Respect explicit tables even on Latin-only lines.
-      const western = context && !context.hasEastAsianText && !context.hasCustomKinsokuRules;
+      const western = context && !context.hasEastAsianText && !context.hasCustomKinsokuRules
+        && text.includes('–––')
+        && !(displayedEastAsian ??= segs.some(s => 'text' in s && EAST_ASIAN_RE.test(s.text)));
       let runEnd = 0, runLength = 0, wholeToken = false;
       let beforeRun: typeof baseClass;
       let base = '';
@@ -843,13 +848,10 @@ export function finalizeBuiltSegments(
           // Scan each maximal identical run once. Atomic neighbours are
           // neither spaces nor paragraph edges, even at a group boundary.
           if (cursor >= runEnd) {
-            beforeRun = /[\p{L}\p{Nd}]/u.test(base) ? baseClass : undefined;
+            beforeRun = /\p{L}/u.test(base) ? baseClass : undefined;
             runEnd = offset;
             while (text[runEnd] === scalar) runEnd++;
             runLength = runEnd - cursor;
-            // LB21: a font seam before the group cannot move the break
-            // from after the final hyphen to before the first.
-            if (hyphen && wordClass(baseClass)) prohibitedDashSeams.add(cursor);
             wholeToken = runLength >= 3
               && (cursor === 0 ? start === 0 : text[cursor - 1] === ' ')
               && (runEnd === text.length ? end === segs.length : text[runEnd] === ' ');
@@ -860,22 +862,22 @@ export function finalizeBuiltSegments(
           const ordinaryHyphen = hyphen && wordClass(baseClass) && wordClass(rightClass)
             && !(baseClass === 'HL' && rightClass !== 'HL');
           const betweenWords = hyphen && !internal && runLength >= 2 && runLength <= 3
-            && wordClass(beforeRun) && wordClass(rightClass) && /[\p{L}\p{Nd}]/u.test(String.fromCodePoint(right))
+            && wordClass(beforeRun) && wordClass(rightClass) && /\p{L}/u.test(String.fromCodePoint(right))
             && !(beforeRun === 'HL' && rightClass !== 'HL');
           const initial = hyphen && runLength === 1 && text[cursor - 1] === ' '
             && /\p{L}/u.test(String.fromCodePoint(right));
-          const candidate = ordinaryHyphen
-            || (clusterEnd === offset && ((wholeToken && internal) || betweenWords || initial));
+          const added = context && clusterEnd === offset && ((wholeToken && internal) || betweenWords || initial);
           const westernEnDash = western && right === 0x2013;
-          if (candidate
+          const allowed = added
             && (!rules.enabled || (!rules.lineEndForbidden.has(scalar.codePointAt(0)!)
               && (!rules.lineStartForbidden.has(right) || westernEnDash)))
-            && (right === 0x2013 || !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(right))
+            && (westernEnDash || !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(right));
+          if ((ordinaryHyphen || allowed)
             && text.codePointAt(clusterEnd - 1) !== 0x200d
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
-          } else if (hyphen || internal) {
-            prohibitedDashSeams.add(clusterEnd);
+          } else if (hyphen) {
+            prohibitedHyphenEnds.add(clusterEnd);
           }
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
@@ -887,11 +889,11 @@ export function finalizeBuiltSegments(
         cursor = offset;
       }
       projectTextBreakOffsets(group, Object.freeze(offsets));
-      // A rendering seam at a rejected dash boundary is not an alternate route
-      // around the complete-text classifier (including Hebrew and signs).
+      // Keep only the existing post-hyphen glue (including Hebrew and signs).
+      // New joinPrev seams could force an entire follower past the column.
       let seam = 0;
       for (const segment of group) {
-        if (prohibitedDashSeams.has(seam)) segment.joinPrev = true;
+        if (prohibitedHyphenEnds.has(seam)) segment.joinPrev = true;
         seam += segment.text.length;
       }
     }

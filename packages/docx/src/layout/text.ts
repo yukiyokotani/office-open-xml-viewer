@@ -362,6 +362,7 @@ export type ParagraphAcquisitionInput = DeepReadonly<Omit<DocParagraph, 'runs'>>
   /** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
    * paragraph's siblings): it lays out with no spacing and no line extent. */
   joinsNextParagraph?: true;
+  endsSection?: true;
   complexFieldBoundaries?: readonly ComplexFieldBoundaryInput[];
   numberingMarkerShapeInput?: NumberingMarkerShapeInput;
   paragraphMarkShapeInput?: NumberingMarkerShapeInput;
@@ -372,6 +373,7 @@ export type ParagraphAcquisitionInput = DeepReadonly<Omit<DocParagraph, 'runs'>>
  * structural contract; production always supplies the canonical arm. */
 export type ParagraphLayoutSource = DeepReadonly<Omit<DocParagraph, 'runs'>> & Readonly<{
   runs: readonly (DeepReadonly<DocRun> | ParagraphAcquisitionRun)[];
+  endsSection?: true;
   complexFieldBoundaries?: readonly ComplexFieldBoundaryInput[];
   /** The parser's InternalDocParagraph.__topLinePunctSourceExcluded. */
   __topLinePunctSourceExcluded?: boolean;

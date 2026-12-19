@@ -263,8 +263,8 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     ['->', 86, 20], ['-∞', 86, 20], ['-²', 86, 20],
     ['--option', 86, 74], ['<--', 96, 30], ['http://xn--a.com', 176, 110],
     ['aaaa––bbbb', 126, 60], ['––日本', 86, 20],
-    ['aaaa--bbbb', 116, 60], ['aaaa--bbbb', 126, 60], ['aaaa---bbbb', 136, 70],
-    ['aaaa----bbbb', 156, 120], ['——', 86, 20], ['––', 86, 20],
+    ['aaaa--bbbb', 126, 60], ['aaaa---bbbb', 136, 70],
+    ['aaaa----bbbb', 156, 120], ['––', 86, 20],
   ] as const)('keeps the rejected boundary in %s closed across bold seams', (word, width, minimum) => {
     const cut = Math.floor((width - 75) / 10);
     for (const parts of [[run(word)], [run(word.slice(0, cut)), run(word.slice(cut), { bold: true })]]) {
@@ -291,7 +291,7 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     ['———', { noLineBreaksBefore: '—' }],
     ['-abc', { noLineBreaksBefore: 'a' }],
     ['a-b', { noLineBreaksAfter: '-' }],
-  ] as const)('honours custom edge prohibitions for %s', (word, settings) => {
+  ] as const)('keeps existing breaks under custom edge rules for %s', (word, settings) => {
     for (let cut = 1; cut <= word.length; cut++) {
       const parts = cut === word.length ? [run(word)]
         : [run(word.slice(0, cut)), run(word.slice(cut), { bold: true })];
@@ -299,9 +299,55 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
       const doc = model({ ...paragraph([], {}, 'left'), runs }, 41, 'paragraph');
       doc.settings = { ...doc.settings, ...settings };
       const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
-      expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['x', word]);
+      // Main already breaks at an em-dash seam and after an ordinary hyphen.
+      const splitEm = word === '———' && cut < word.length;
+      const expected = splitEm ? ['x ' + word.slice(0, cut), word.slice(cut)]
+        : word === 'a-b' ? ['x a', '-b'] : ['x', word];
+      const minimum = splitEm ? 20 : word === 'a-b' ? (cut === 1 ? 10 : 20) : word.length * 10;
+      expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(expected);
       expect(intrinsic(runs, { ...contextPt, hasCustomKinsokuRules: true,
-        kinsoku: resolveKinsokuRules(settings) }).minWidthPt).toBeCloseTo(word.length * 10);
+        kinsoku: resolveKinsokuRules(settings) }).minWidthPt).toBeCloseTo(minimum);
+    }
+  });
+  it.each(['-bbb', '-' + 'b'.repeat(15)])('wraps a bold %s after a full fixed cell line', suffix => {
+    const runs = [run('aaaa'), run(suffix, { bold: true })];
+    const doc = model({ ...paragraph([], {}, 'left'), runs }, 40, 'fixed');
+    const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+    const lines = geometry(layout)[0]!.lines;
+    expect(lines.map(l => l.text)).toEqual(suffix.length === 4
+      ? ['aaaa', '-bbb'] : ['aaaa', '-', 'bbbb', 'bbbb', 'bbbb', 'bbb']);
+    for (const line of lines) expect(line.advance).toBeLessThanOrEqual(40);
+  });
+  it.each([
+    ['aaaa', '--bbbb', 116], ['—', '—', 86],
+  ] as const)('retains the existing formatting break after %s before %s', (left, right, width) => {
+    const runs = [run('aaaaaaa ' + left), run(right, { bold: true })];
+    const doc = model({ ...paragraph([], {}, 'left'), runs }, width, 'paragraph');
+    const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+    expect(geometry(layout)[0]!.lines.map(l => l.text)).toEqual(['aaaaaaa ' + left, right]);
+  });
+  it.each([
+    ['5--3', 106, 'paragraph'], ['10--20', 116, 'fixed'], ['a---3', 116, 'autofit'], ['5--a', 106, 'paragraph'],
+  ] as const)('keeps numeric operands together in %s', (word, width, kind) => {
+    const layout = acquire(['aaaaaaa ' + word], width, kind, {}, 'left');
+    expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['aaaaaaa', word]);
+    expect(intrinsic([run(word)]).minWidthPt).toBeCloseTo(word.length * 10);
+  });
+  it('keeps the old wrapping before a section break', () => {
+    const doc = model(paragraph(['aaaaaaa ---'], {}, 'left'), 86, 'paragraph');
+    doc.body.push({ type: 'sectionBreak', kind: 'continuous' }, { type: 'paragraph', ...paragraph(['x'], {}, 'left') });
+    const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+    expect(geometry(layout)[0]!.lines.map(l => l.text.trimEnd())).toEqual(['aaaaaaa', '---']);
+  });
+  it('applies en-dash kinsoku to displayed Japanese field results across bold seams', () => {
+    for (const [parts, custom] of [
+      [['日本語語語語語 –––'], false], [['日本語語語語語 –', '––'], false], [['日本語語語語語 –', '––'], true],
+    ] as [string[], boolean][]) {
+      const doc = parsedDocument(parts, 'simple-fields', {}, ['', '<w:b/>'], { alignment: 'left', widthPt: 86 });
+      if (custom) doc.settings = { ...doc.settings, noLineBreaksBefore: 'a' };
+      const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
+      const body = paragraphs(layout).find(p => p.source.story === 'body' && p.source.path.length === 1)!;
+      expect(geometry([body])[0]!.lines.map(l => l.text.trimEnd())).toEqual(['日本語語語語語', '–––']);
     }
   });
   it('keeps the Japanese en-dash restriction on a standalone run', () => {

@@ -853,7 +853,7 @@ export function measureParagraphIntrinsicWidths(
 
   const builtSegments = buildSegments(paragraph.runs, {
     ...environment,
-    dashContext: context,
+    dashContext: paragraph.endsSection ? undefined : context,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
