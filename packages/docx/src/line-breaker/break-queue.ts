@@ -7,7 +7,7 @@ import { containsSeaScript, seaMixedBreakOffsets } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutLine, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg, type LineBoundary, type RubyGroup, type WrapLayoutCtx } from './model.js';
 import type { BreakClear } from '../types';
 import { protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { rebaseSeaBreaks } from './text-runs.js';
+import { LATIN_SPACE_NONSTARTER, rebaseSeaBreaks } from './text-runs.js';
 import { resolveFitTextSegments } from './segment-builder.js';
 import type { LineGapModel } from './line-gaps.js';
 import { SegmentQueue, type SegmentQueueCursor } from './segment-queue.js';
@@ -53,12 +53,14 @@ export function prepareBreakQueue(
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
     if ('text' in seg) {
       if (seg.languageRanges !== undefined) facts.languageRanges = true;
-      // Without ruby or CJK/SEA content, only a forbidden end or a cluster
-      // seam can retract. Slicing printable ASCII cannot introduce either;
+      const previous = segs[segIndex - 1];
+      // Printable ASCII can retract at a forbidden end or spaced non-starter;
       // authored optional hyphens can insert a separately shaped glyph.
       facts.mayRetractLine ||= seg.ruby !== undefined || seg.rubyGroup !== undefined
         || seg.seaBreaks !== undefined || seg.optionalHyphen !== undefined
-        || seg.optionalHyphenBreaks !== undefined || needsRetraction.test(seg.text);
+        || seg.optionalHyphenBreaks !== undefined || needsRetraction.test(seg.text)
+        || (LATIN_SPACE_NONSTARTER.test(seg.text) && previous !== undefined && 'text' in previous
+          && previous.text.endsWith(' ') && previous.sourceRunIndex === seg.sourceRunIndex);
     }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per
     // segment (perf: never per line/char). Only for SEA text; non-SEA segments

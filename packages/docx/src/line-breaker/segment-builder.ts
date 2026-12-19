@@ -2996,11 +2996,14 @@ function appendRunsToSegments(
         ...listLabelOf(run),
       });
     }
+    const containsField = sourceRun.type === 'field'
+      || sequence?.sources.some(source => runs[source.runIndex]?.type === 'field');
     let sequenceOffset = 0;
     let markerIndex = 0;
     for (let index = emittedStart; index < segs.length; index += 1) {
       const segment = segs[index];
       segment.sourceRunIndex = runIndex;
+      if (containsField && 'text' in segment) segment.containsField = true;
       if (sequence) {
         segment.sourceTextSequence = sequence.sources;
         // Authored optional controls need the displayed source sweep even

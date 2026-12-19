@@ -165,6 +165,8 @@ export interface SnapGridClusterCells {
 }
 
 export interface LayoutTextSeg extends LayoutSegSource {
+  /** A field result, including a text sequence shaped together with one. */
+  containsField?: true;
   text: string;
   /** An authored zero-advance discretionary boundary. The retained glyph
    * has this source marker's own shaping/paint route; only a selected break

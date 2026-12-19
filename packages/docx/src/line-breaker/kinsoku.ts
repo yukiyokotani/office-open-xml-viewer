@@ -6,7 +6,7 @@ import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { rebaseSeaBreaks } from './text-runs.js';
+import { LATIN_SPACE_NONSTARTER, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -209,6 +209,15 @@ function contentBefore(line: readonly LineItem[], index: number): boolean {
   return false;
 }
 
+function legalBoundary(line: readonly LineItem[], point: LinePoint, next: string, rules?: KinsokuRules): boolean {
+  const lead = codePointLeadingAt(line, point, next);
+  const end = codePointEndingAt(line, point);
+  return !splitsCluster(line, point, lead)
+    && (lead === undefined || !(WHITESPACE_RE.test(String.fromCodePoint(lead))
+      || rules?.lineStartForbidden.has(lead)))
+    && (end === undefined || !rules?.lineEndForbidden.has(end));
+}
+
 /** §17.3.1.16 over the whole line: the last boundary of the line, at or
  * before its end (`mustMove`: strictly before it, the unit after the line
  * being line-start-forbidden), that leaves no line-end-forbidden character
@@ -241,12 +250,7 @@ function lineRetractionPoint(
       && !splitsCluster(line, point, codePointLeadingAt(line, point, next))) return 'none';
   }
   for (; point && point.index >= breakerState.kinsokuBlockedLength; point = previousPoint(line, point)) {
-    const lead = codePointLeadingAt(line, point, next);
-    const end = codePointEndingAt(line, point);
-    if (splitsCluster(line, point, lead)) continue;
-    if (lead !== undefined
-      && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || kinsoku.lineStartForbidden.has(lead))) continue;
-    if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
+    if (!legalBoundary(line, point, next, kinsoku)) continue;
     if (point.offset === 0 && !contentBefore(line, point.index)) break;
     return point;
   }
@@ -335,6 +339,49 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
     breakerState.latinLineHomogeneous = false;
   }
   return { kind: 'retracted', tail: moved[0]!, followers: moved.slice(1) };
+}
+
+/** Keep the optional Latin rule within plain text. In particular, a
+ * nonbreaking space or a protected seam belongs to the ordinary breaker. */
+export function plainLatinPiece(item: LayoutTextSeg): boolean {
+  return !indivisible(item) && !item.containsField && !item.hardJoinPrev && !item.noBreakRanges
+    && !item.optionalHyphenWord && !item.explicitBreaks && item.listLabel === undefined
+    && /^[\p{Script=Latin}\p{M}\p{P}0-9 ]+$/u.test(item.text);
+}
+
+/** Inspect only on overflow. A spaced chain can move once: on the fresh
+ * line its leader has nothing before it. Never search past an illegal
+ * boundary to bring extra content along with the Latin word. */
+export function retractLatinLeader(
+  context: KinsokuLine & { lineEdgeRules: KinsokuRules; segAdvance: (s: LayoutTextSeg) => number },
+  next: LayoutTextSeg,
+  admits: (width: number) => boolean,
+): CrossRunKinsokuRetraction {
+  const { currentLine: line } = context.breakerState;
+  let width = 0;
+  for (let index = line.length - 1; index > 0; index--) {
+    const word = line[index];
+    if (!isText(word) || word.sourceRunIndex !== next.sourceRunIndex || !word.text.endsWith(' ')
+      || word.joinPrev || !plainLatinPiece(word)) break;
+    // A new line loses the incoming seam and the old line's compression.
+    width += context.segAdvance(word);
+    if (LATIN_SPACE_NONSTARTER.test(word.text)) {
+      width += word.leadingWordBoundaryPx ?? 0;
+      continue;
+    }
+    if (!/[\p{Script=Latin}0-9]/u.test(word.text)) break;
+    const point = { index, offset: 0 };
+    const rules = context.lineEdgeRules;
+    if (!legalBoundary(line, point, next.text, rules.enabled ? rules : undefined)) break;
+    for (let i = 0; i < index; i++) {
+      const item = line[i];
+      if (!isText(item) || item.listLabel !== undefined || item.containsField || isInklessLineItem(item)
+        || !/\S/u.test(item.text)) return { kind: 'none' };
+    }
+    if (admits(width)) return retractLineFrom(context, point);
+    break;
+  }
+  return { kind: 'none' };
 }
 
 function retractAt(context: KinsokuLine, point: RetractionPoint): CrossRunKinsokuRetraction {

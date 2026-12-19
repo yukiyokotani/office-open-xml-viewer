@@ -4,7 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
-import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
+import { lineClusterContinuation, queueRetraction, plainLatinPiece, retractLatinLeader, type CrossRunKinsokuRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -54,6 +54,7 @@ import {
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import {
+  LATIN_SPACE_NONSTARTER,
   extendThroughTrailingIdeographicSpaces,
   hasCJKBreakOpportunity,
   rebaseSeaBreaks,
@@ -1813,6 +1814,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // whole column — the empty-line branch above breaks it at the character level
     // (overflow-wrap). Re-queueing rather than force-adding is what lets that
     // over-long-word path run instead of letting the word spill the column.
+    if (tryLatinRetraction(context, s, wForFit)) return;
     if (!endLineBefore(context, s, wForFit)) breakerState.queue.unshift(s);
   }
 }
@@ -1838,15 +1840,62 @@ function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
   return lineFitWidth(context, breakerState.lineMaxWidth) + breakerState.lineStartCompressionPx;
 }
 
+/** Optional refinement of an ordinary space break. Only rely on an
+ * unobstructed continuation measure and natural advances. Compression on
+ * the old line, including its leading punctuation allowance, cannot carry
+ * over. Standalone grid allocations bound the fresh script block from
+ * above and include every separator, even across a joined font slot. */
+function tryLatinRetraction(
+  context: BreakOpportunityIteratorContext,
+  s: LayoutTextSeg,
+  fitWidth: number,
+  group?: ReturnType<typeof measureJoinedTextUnit>,
+): boolean {
+  if (!context.breakerState.mayRetractLine || s.joinPrev || !LATIN_SPACE_NONSTARTER.test(s.text)
+    || context.widthPolicy !== 'bounded' || context.firstIndent || context.wrapCtx?.hasExclusions
+    || context.wrapCtx?.floats.length || glueLineNarrowed(context) || !plainLatinPiece(s)) return false;
+  if (group ? group.pieces.some(p => p.text !== p.segment.text || !plainLatinPiece(p.segment))
+    : (context.breakerState.queue.peek() as LayoutTextSeg | undefined)?.joinPrev) return false;
+  const available = lineFitWidth(context, context.maxWidth);
+  const snap = context.characterGrid?.type === 'snapToChars';
+  const width = snap || context.baseRtl ? Math.max(fitWidth, group
+    ? group.pieces.reduce((sum, p) => sum + context.segAdvance(p.segment), 0)
+    : context.segAdvance(s) + (s.leadingWordBoundaryPx ?? 0)) : fitWidth;
+  let split = 0;
+  const leader = retractLatinLeader(context, s, moved => {
+    if (fitsLineWidth(moved + width, available)) return true;
+    // The overlong-word control already needs a character break on an
+    // empty line. Only move with an actual fitting prefix in that case.
+    if (group || snap || context.characterGrid?.type === 'linesAndChars'
+      || context.baseRtl || context.isJustified || context.stretchLastLine
+      || fitsLineWidth(width - (s.leadingWordBoundaryPx ?? 0), available)) return false;
+    const room = available - moved - (s.leadingWordBoundaryPx ?? 0);
+    split = room > 0 ? context.emergencyTextSplit(s, room, false) : 0;
+    return split > 0 && split < s.text.trimEnd().length;
+  });
+  if (leader.kind !== 'retracted') return false;
+  if (split) {
+    context.queueEmergencyTail(s, split);
+    s = { ...s, ...RESET_SLICED_TEXT_MEASUREMENT,
+      text: s.text.slice(0, split), ...slicedTextMetadata(s, 0, split) };
+  }
+  return endLineBefore(context, s, fitWidth, leader);
+}
+
 /** End the current line before the text segment `s`, which moves to the
  * next line leading a unit `unitWidth` wide. §17.3.1.16: the line's
  * line-end-forbidden end (its trailing openers, whichever runs they are of)
  * moves with it when both fit a whole line. Returns true when content was
  * retracted: `s` is then queued again behind it, and the caller is done. */
-function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
+function endLineBefore(
+  context: BreakOpportunityIteratorContext,
+  s: LayoutTextSeg,
+  unitWidth: number,
+  leader?: Extract<CrossRunKinsokuRetraction, { kind: 'retracted' }>,
+): boolean {
   const { breakerState } = context;
-  const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, wholeLineMeasure(context)));
+  const retraction = leader ?? context.retractLineEndForbidden(s,
+    (retractedPx) => context.fitsMeasuredWidth(retractedPx + unitWidth, wholeLineMeasure(context)));
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') {
     // `s` goes on to lead the fresh line without being processed again.
@@ -2003,7 +2052,8 @@ function prepareAtomicTextFit(
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
         && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined)
     ) {
-      if (endLineBefore(context, s, groupFitWidth)) return true;
+      if (tryLatinRetraction(context, s, groupFitWidth, group)
+        || endLineBefore(context, s, groupFitWidth)) return true;
     }
   }
 

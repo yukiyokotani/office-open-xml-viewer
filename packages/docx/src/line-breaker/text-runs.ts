@@ -534,6 +534,13 @@ export function splitDigitGroups(text: string): string[] {
 }
 
 
+/** Word for Windows 16.0.20625 (#2545, Calibri 11pt, en-US) moves a Latin
+ * word and U+0020 with these marks, including .5, but breaks before / " ( $ · …
+ * UAX #14 differs on %, .5 and /. §17.3.1.16 concerns East Asian text and
+ * §17.3.1.45 does not define this set. Keep the space token boundary for
+ * measurement and compression. Only retractLatinLeader changes a wrap. */
+export const LATIN_SPACE_NONSTARTER = /^[!%),.:;?\]}”]/u;
+
 export function splitTextForLayout(text: string): string[] {
   const result: string[] = [];
   let i = 0;
