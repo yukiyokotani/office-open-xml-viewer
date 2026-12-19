@@ -1,5 +1,5 @@
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { canBisectPrefixFit, RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata } from './advance.js';
+import { canBisectPrefixFit, RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata, snapToCharsClass } from './advance.js';
 import { placedUnitOf } from './ruby-cell.js';
 import type { DocGridCtx, LayoutSeg, LayoutTextSeg, OverlongWindow } from './model.js';
 
@@ -116,7 +116,12 @@ function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boole
     && !segment.tateChuYoko && !segment.verticalRun && segment.metricOnly !== true && !segment.optionalHyphen
     // Signed spacing outside the advance floor (a negative fitText gap) can
     // make a longer prefix narrower: no prefix bounds what follows it.
-    && canBisectPrefixFit(segment, context.characterGrid, context.scale);
+    && canBisectPrefixFit(segment, context.characterGrid, context.scale)
+    // A snapped Latin or complex-script block rounds up as a whole
+    // (snapToCharsAllocatedWidthPx): the advances of its pieces do not add
+    // up to its own, so no sum of them bounds a window's ink. Such text is
+    // read whole, as before windows.
+    && !['latin', 'complexScript'].includes(snapToCharsClass(segment, context.characterGrid) ?? '');
 }
 
 /** A window holds more ink than this, past its last cluster. */

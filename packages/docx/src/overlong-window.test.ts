@@ -4,6 +4,7 @@ import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, SectionProps } from './types';
 import { slicedNoBreakRanges, slicedTextMetadata } from './line-breaker/advance.js';
 import type { LayoutTextSeg } from './line-breaker/model.js';
+import { SegmentQueue } from './line-breaker/segment-queue.js';
 
 // A text segment far wider than its line is read through a window
 // (line-breaker/overlong-window.ts), so breaking it over many lines costs
@@ -274,5 +275,39 @@ describe('overlong text windows', () => {
     expect(decimal).toHaveLength(38);
     const hyphen = lines(['\t', `${'a'.repeat(300)}-b`], { tabStops: [{ pos: 40, alignment: 'left', leader: 'none' }] } as Partial<DocParagraph>, 15);
     expect(hyphen[0]).toBe('');
+  });
+
+  it('reads block-snapped grid text whole', () => {
+    const saved = section;
+    section = { ...section, docGridType: 'snapToChars', docGridLinePitch: 20, docGridCharSpace: 0 } as SectionProps;
+    try {
+      advanceEm = (character) => (character === 'i' ? 0.25 : 0.5);
+      const result = lines([{ text: `${'i'.repeat(3000)}${'W'.repeat(100)}`, charSpacing: -6 }], { indentLeft: 60 });
+      expect(result).toHaveLength(20);
+      advanceEm = (character) => (character === 'i' ? 0.1 : 0.5);
+      expect(lines([{ text: `i ${'i'.repeat(4096)}`, charScale: 0.01 }], { indentLeft: 60 }).join('')).toBe(`i ${'i'.repeat(4096)}`);
+    } finally {
+      section = saved;
+      advanceEm = () => 0.5;
+    }
+  });
+
+  it('charges no queue scan for the final spaces after a window', () => {
+    let visits = 0;
+    const input = (n: number) => [{ text: 'b'.repeat(n), rtl: false }, { text: `c ${'x '.repeat(n / 8)}`, rtl: false }];
+    const iterator = SegmentQueue.prototype[Symbol.iterator];
+    SegmentQueue.prototype[Symbol.iterator] = function* counted(this: SegmentQueue) {
+      for (const item of iterator.call(this)) { visits += 1; yield item; }
+    };
+    try {
+      visits = 0;
+      measured(input(2048), {}, 15);
+      const small = visits;
+      visits = 0;
+      measured(input(8192), {}, 15);
+      expect(visits).toBeLessThan(small * 6);
+    } finally {
+      SegmentQueue.prototype[Symbol.iterator] = iterator;
+    }
   });
 });

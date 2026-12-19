@@ -1626,6 +1626,11 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     placeRubyCell(context, frame);
     return;
   }
+  // A window holds more ink than a line (overlong-window.ts); one that
+  // fits all the same is read again longer, never admitted as the whole
+  // segment it ends short of.
+  if ((fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) || admitsTrailingOverflowPunctuation)
+    && requeueWiderWindow(context, s)) return;
   if (
     (fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) &&
       breakerState.latinAppliedPerGap === 0) ||
@@ -2750,6 +2755,9 @@ function mode15FinalSpaceChargePx(
   if (!policy || policy.lineEndJustificationBeforeMode15 !== false || policy.runDirectionUnauthored
     || !MODE15_FINAL_SPACE_ALIGNMENTS.has(policy.alignment ?? 'left')
     || !('text' in last) || last.text.trim() === '') return undefined;
+  // Unread text of an overlong source follows a window (overlong-window.ts):
+  // no final space follows it.
+  if (next !== undefined && holdsUnreadText(next)) return undefined;
   let spaceOwner: LayoutTextSeg | undefined = last.text.endsWith(' ') ? last : undefined;
   let extraPx = 0;
   if (next !== undefined) {
