@@ -1227,6 +1227,19 @@ describe('preserved spaces before a terminal page break', () => {
     ]);
   });
 
+  it('charges no automatic before on a numbered break paragraph', () => {
+    // Same-list neighbours suppress automatic spacing, which the unnumbered
+    // line cannot see: a numbered paragraph keeps the mark-only charge.
+    const numbering = '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/>'
+      + '<w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>';
+    const numPr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    // 18pt left: the mark fits, the mark and a 14pt automatic before do not.
+    const filler = lines('L', 62) + para('LAST', numPr);
+    const props = numPr + '<w:spacing w:beforeAutospacing="1"/>';
+    expect(layout(filler + ending(run, props + mark(22)) + next + letter, { ...options, numbering }))
+      .toEqual([range('L', 62) + ',1.,LAST', 'NEXT']);
+  });
+
   it('leaves beforeLines interpretation to the ordinary paragraph parser', () => {
     // The ordinary parser currently falls back to the absolute before.
     // Compare fit with an ordinary exact 10pt line, including when that

@@ -6576,9 +6576,16 @@ fn page_break_line(paragraph: &DocParagraph, spaces: bool) -> Option<DocParagrap
     line.ends_at_hard_break = None;
     line.continues_paragraph = None;
     line.break_line_spaces = spaces;
-    if !spaces {
+    // The line carries no numbering, so automatic spacing cannot see the
+    // same-list neighbour that suppresses it; a numbered paragraph keeps the
+    // mark-only charge (none) there.
+    let numbered_auto_before =
+        paragraph.numbering.is_some() && paragraph.before_autospacing == Some(true);
+    if !spaces || numbered_auto_before {
         line.space_before = 0.0;
         line.before_autospacing = None;
+    }
+    if !spaces {
         line.contextual_spacing = false;
     }
     line.space_after = 0.0;
