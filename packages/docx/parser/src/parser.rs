@@ -6988,12 +6988,17 @@ impl BodyParseCursor {
                         // Keep section ends on the earlier path. Moving a space
                         // line can advance the page before both the authored
                         // break and the section transition (§17.6.17).
+                        // §17.18.4 excludes page breaks in frames, including
+                        // frames inherited from a paragraph style.
+                        let preserve_docx_spaces =
+                            self.break_line_source == BreakLineSource::PreservedTextBreak
+                                && paragraph_sect_pr.is_none()
+                                && result.frame_pr.is_none()
+                                && !break_in_field;
                         let pieces = split_docx_para_on_page_breaks(
                             result,
                             split_pg_break_and_para_mark,
-                            self.break_line_source == BreakLineSource::PreservedTextBreak
-                                && paragraph_sect_pr.is_none()
-                                && !break_in_field,
+                            preserve_docx_spaces,
                         );
                         if let Some(line) = break_line.as_mut() {
                             // pageBreakBefore keeps its own transition here.

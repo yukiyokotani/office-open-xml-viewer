@@ -230,6 +230,12 @@ it.each([
 });
 
 // Outside the preserved-space controls, retain the pre-#2545 pagination.
+it.each([9, 10])('keeps NEXT on page two when the space paragraph inherits a frame after %i lines', (count) => {
+  const styles = '<w:style w:type="paragraph" w:styleId="Framed"><w:pPr><w:framePr w:w="1600" w:hAnchor="text" w:vAnchor="text"/></w:pPr></w:style>';
+  const spaces = `<w:p><w:pPr><w:pStyle w:val="Framed"/>${AUTO(430)}</w:pPr><w:r><w:t xml:space="preserve">    </w:t><w:br w:type="page"/></w:r></w:p>`;
+  expect(layout(lines('L', count) + spaces + para('NEXT'), { styles })).toEqual([range('L', count), 'NEXT']);
+});
+
 it.each(['nextPage', 'oddPage'])('keeps NEXT on page three when the space paragraph ends a section before %s', (type) => {
   const end = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:t xml:space="preserve">    </w:t><w:br w:type="page"/></w:r></w:p>`;
   const pages = layout(`${lines('L', 10)}${end}${para('NEXT')}`, { mode: 15, section: `<w:type w:val="${type}"/>` });
