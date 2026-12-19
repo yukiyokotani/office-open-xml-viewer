@@ -5,7 +5,58 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
-## Unreleased
+## 0.92.0 — 2026-12-12
+
+<!-- RELEASE PENDING: add entries here for #2595, #2596, #2599, #2600 and
+#2601 if they merge before the tag; remove this comment before tagging. -->
+
+Minor release. It adds a heading outline for Word documents, picture reads in
+Node without a canvas, Word run effects (outline, shadow, emboss, imprint),
+vertical text in Excel shapes, more conditional-format formulas, worker reuse
+between loads, and a larger set of DOC, XLS and PPT files that open. It also
+contains the fixes of 0.91.1 and 0.91.2. Most upgrades need no action. Two
+points may: a TypeScript wrapper typed as `typeof openDocxDocument` must add
+the new overload, and the viewer packages and `@silurus/ooxml-legacy-office`
+must be upgraded together (see the Technical note). Pages laid out with a font
+that is neither installed nor served may paginate differently from 0.91.
+
+### Added
+
+- **Word heading outline:** `DocxDocument.getOutline()` returns the heading
+  outline as `DocxOutlineEntry` items with their pages, in main and worker
+  mode (#2355, #2506).
+- **Pictures in Node without a canvas:** `openDocxDocument` called without a
+  canvas factory returns a `DocxPictureSession` with `getImage`,
+  `resourceUsage` and `close`, so pictures can be read where no canvas
+  exists. DOC, ODT, XLS and ODS sessions offer the same (#2356, #2507).
+- **Word run effects:** outline, shadow, emboss and imprint text effects
+  render, and runs carry them as `DocxRunEffects` (#2453, #2513).
+- **Excel shape text direction:** `vert`, `vert270`, `eaVert` and
+  `mongolianVert` text in shapes renders (#2532, #2535). PowerPoint paints
+  `mongolianVert` bodies as `eaVert` lines advancing left to right (#2539).
+- **Excel conditional-format formulas:** formulas evaluate with defined
+  comparison, criteria and `*IFS` semantics, including COUNTIFS and SUMIFS;
+  text equality is case-insensitive; EDATE and EOMONTH are available; and
+  dates follow the workbook's 1900 or 1904 date system (#2528, #2516, #1547).
+- **Faster reload:** a viewer keeps up to two idle workers for up to 30
+  seconds after `destroy()`, so the next load starts without creating a new
+  worker (#2556, #2529).
+- **Model fields:** `DocParagraph.continuesParagraph`, `CellFont.family`,
+  `RunFont.charset`, `RunFont.family`, `ShapeTextRun.fontCharset`,
+  `Worksheet.defaultFontFamilyClass` and `Worksheet.defaultFontCharset` carry
+  authored font data from the parsers to the renderers.
+- **Legacy formats (experimental):** many more DOC, XLS and PPT files open.
+  `@silurus/ooxml-legacy-office` renders what it can read and no longer
+  rejects a file because one structure is unsupported (#2263). Readers gained
+  text effects and revision metadata, floating shapes and tables, picture and
+  group wrap contours, text boxes with no-wrap mode, pseudo-inline drawing
+  groups, background gradients, picture fills and one-bit pattern tiles,
+  OLE shape pictures, cell-linked shape text, pivot page-field styles, 3-D
+  and missing-sheet references, and tolerance for files written by other
+  producers, such as CFB chains, EMF record counts and missing terminators
+  (#2519, #2520, #2521, #2530, #2531, #2538, #2540–#2542, #2547–#2549,
+  #2552, #2553, #2554, #2555, #2558, #2560, #2561, #2565, #2568, #2571,
+  #2573–#2575, #2577, #2578, #2580–#2589).
 
 ### Changed
 
@@ -18,17 +69,141 @@ the corresponding minor release.
   for catalogued families only. Whether Word and Excel apply the East Asian
   line box (1.3 times the face height, centred) is decided from the authored
   font's `w:sig` code pages, falling back to its `w:charset` (DOCX), or from
-  the run's DrawingML `charset` (PPTX and XLSX shapes), even when a substitute
-  face draws the text. Underline and strikethrough use one generic geometry
+  the run's DrawingML `charset` (PPTX and XLSX shapes), and applies only when
+  that classification is recorded for the face that is measured: a substitute
+  face does not inherit the missing face's classification. Underline and strikethrough use one generic geometry
   for every font, bold and italic faces are left to CSS font matching, the
   average character width (`xAvgCharWidth`) is measured from the drawn face,
   and stacked vertical text uses a face's vertical presentation forms only
-  when that face draws them, otherwise it rotates the character. Pages laid
-  out with a font that is not installed and not served may paginate
-  differently from 0.91. No migration is required: none of the removed
-  internals were exported from `@silurus/ooxml` or the companion packages.
-  Spreadsheet shape text runs gain an optional `fontCharset` field carrying
-  the run's `<a:latin charset>`.
+  when that face draws them, otherwise it rotates the character. Font
+  fallbacks are chosen from font data, never from family names, and the
+  remaining name-keyed defaults are removed. Word takes a theme face's PANOSE
+  data when the font table lacks the face, common symbols try the host's
+  interface faces before unrelated script faces, and Excel puts the host's
+  generic family ahead of unrequested script faces when the requested face is
+  absent. Defaults that changed: CSV and
+  TSV previews use the generic `sans-serif` family and the grid's fallback
+  digit width instead of Calibri; the last-resort Latin fallback in PowerPoint
+  is `sans-serif` instead of Arial; and Word leaves an unresolved
+  complex-script theme font slot unnamed. Pages laid out with a font that is
+  not installed and not served may paginate differently from 0.91. No
+  migration is required: none of the removed internals were exported from
+  `@silurus/ooxml` or the companion packages. Spreadsheet shape text runs
+  gain an optional `fontCharset` field carrying the run's
+  `<a:latin charset>` (#2496, #2502, #2512, #2590).
+- **Embedded and unavailable fonts:** Word locates an unavailable font by its
+  `w:altName` names, requests native line metrics for mixed-script fallback
+  stacks, and selects `vert` glyphs of embedded faces (#2546, #2523, #2517).
+- **Legacy input routing:** a file is claimed as DOC, XLS or PPT by its root
+  streams, compared case-insensitively. Some inputs a companion used to claim
+  now go to the OOXML check and may report `legacy-binary-format` or
+  `not-ooxml` instead of a companion error. The error codes are unchanged
+  (#2540).
+- **Performance:** PowerPoint builds each run's Canvas font once per render,
+  and Excel reuses the preview's source-sheet indexes in the terminal model
+  (#2569, #2509). A main-mode Word reload with `progressiveLayout` no longer
+  waits for the outgoing document's background pagination; that layout is
+  paused while the new load runs and resumes if the load fails (#2597,
+  #2544).
+- **Dependencies:** `serde_json` is bumped past RUSTSEC-2026-0649 and
+  RUSTSEC-2026-0650 (#2518).
+- **Development:** CI caches the WASM builds and runs the unit, type-check
+  and build jobs in parallel (#2480); `pnpm corpus:schema-gap` reports
+  schema vocabulary the public corpus never uses (#2478); and an opt-in
+  reload benchmark measures the stages of a reload (#2543).
+
+### Fixed
+
+- **Word tables and vertical sections:** unsized table grid columns take the
+  width the table leaves, over-band authored row tracks are clipped, header
+  rows that no fresh page can repeat stop repeating, upright tables of
+  vertical sections are placed without a block advance, vertical footnote
+  bands lie below the upright tables they meet, and document-end notes wrap
+  around upright tables (#2559, #2500, #2504, #2465, #2515, #2510).
+- **Word sections and pages:** a section mark with space before stays inside
+  a full page, including a page whose footer moved the body edge (#2564,
+  #2572).
+- **Word text:** no line break is taken at a font-slot seam beside a quotation
+  mark or before an ellipsis, a Latin full stop or comma stays inside the text
+  limit in compatibility mode 15, `rightVertical` ruby is set as a column to
+  the right of the base, and a style named Normal applies when no style is
+  marked default (#2570, #2557, #2508, #2567). Native font route sequences are
+  probed across omitted runs, empty runs and generated fields (#2526).
+- **Word document parts:** the model-source main loader matches
+  `DocxDocument.load` (#2503).
+- **Excel:** a slicer header draws its converted symbol glyphs in the header
+  font (#2522).
+- **Text in shapes:** a grapheme cluster split across runs, such as a
+  combining mark or a ZWJ sequence in a run of its own, is no longer broken
+  apart at the run seam, and Excel shapes draw the continuation with its
+  base's font (#2598, #2534).
+- **Images and metafiles:** EMF text fits its `EMRTEXT` `Dx` extent, and
+  Equation Editor previews in WMF and EMF draw ellipses and other MT Extra
+  codes from the font's published encoding instead of missing-glyph boxes
+  (#2524, #2593).
+- **Legacy DOC, XLS and PPT:** spreadsheets keep a formula's cached value and
+  draw check boxes in their default state; documents with a missing list
+  override, an extended paragraph property payload, an empty header table or
+  a disagreeing field flag read as authored (#2520, #2552, #2553, #2558,
+  #2571, #2573, #2574).
+
+### Technical note
+
+- `openDocxDocument` gained an overload that returns a `DocxPictureSession` when no canvas factory is given. A TypeScript wrapper typed as `typeof openDocxDocument` that implements only the previous signature must add the overload.
+- The viewer packages and the companion packages share an exact peer pin. Upgrade `@silurus/ooxml` and `@silurus/ooxml-legacy-office` together.
+
+## 0.91.2 — 2026-12-06
+
+Compatible patch release. No migration is required.
+
+- **Excel and VS Code: shortcuts on non-Latin keyboards:** Ctrl+C in
+  `XlsxViewer` and Ctrl+F in the VS Code find popup did nothing on keyboard
+  layouts whose keys do not produce Latin letters. They now work on any
+  layout. Shift, Alt/AltGr and IME composition keep their previous behaviour
+  (#2473).
+- **Excel: copy without the async Clipboard API:** copying a selection failed
+  where the async Clipboard API is unavailable, such as a page served over
+  plain HTTP. It now falls back to the browser's copy command (#2472).
+- **Word: deleted note shapes in markup view:** with `showTrackedChanges`, a
+  shape in a deleted footnote with a margin-relative vertical alignment was
+  painted over the notes at the page margin. It now sits above the page's
+  notes, where a live note shape sits (#2407).
+- **Word: long note continuations before a new-page section:** a section that
+  starts a new page used to begin above the tail of a long footnote continued
+  from the previous section. The note tail now ends on its own pages first,
+  as Word does (#2456).
+- **Word: objects laid out in a table cell:** a floating object with
+  `layoutInCell` aligned to the bottom or right now aligns within its cell
+  rather than the page, so the table no longer splits across pages. Floating
+  objects in an exact-height row are no longer cut off at the cell edge
+  (#2458).
+- **Word: long tables with drawings in cells:** a long table whose cells hold
+  drawings positioned relative to the cell, such as a form with arrow
+  connectors, loaded in time that grew with the square of its length. It now
+  loads in near-linear time (#2466).
+- **Word: page breaks inside a text frame:** a page break before a later
+  paragraph of a shared text frame was ignored, so the whole frame stayed on
+  one page. The frame now splits at that paragraph, as Word does (#2398).
+- **Word: body under a tall header or footer:** a body table under a header
+  or footer that covers the whole body area failed to render. It now lays out
+  one row per page, in linear time (#2443, #2485). In documents saved before
+  Word 2013 compatibility mode, a header or footer taller than the page now
+  shows up to half the page and the body flows directly below it, where it
+  used to be placed one item per page at the page bottom (#2483). A table row
+  that no longer fits in a band narrowed by the header and footer is placed
+  whole at the page start instead of being clipped across blank pages
+  (#2491).
+- **Word: explicit baseline alignment:** text with `w:vertAlign` set to
+  `baseline` stayed small and raised when its style made it superscript or
+  subscript. It now renders at full size on the baseline (#2489).
+
+## 0.91.1 — 2026-12-03
+
+Compatible patch release. No migration is required.
+
+- **Excel: conditional format solid fill:** a conditional format whose solid
+  fill carried a black foreground colour beside its background colour painted
+  the cells black. It now paints the background colour, as Excel does (#2469).
 
 ## 0.91.0 — 2026-12-02
 
