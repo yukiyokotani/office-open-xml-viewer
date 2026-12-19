@@ -134,7 +134,7 @@ import {
   type FootnoteCursor,
 } from './footnote-fragmentation.js';
 import { noteSeparatorOccurrence } from './reserved-note-separators.js';
-import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
+import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
 import {
   createFootnoteNumberingPagination,
   type FootnoteNumberingFeedback,
@@ -4047,11 +4047,9 @@ function* paginateBodyPassSteps(
       // advances the page again (unmeasured).
       const placeBreakLine = function* (
         entryIndex: number,
-        line: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' }>['breakLine'],
-        startsPage: boolean,
-        source: SourceRef,
-        families: readonly string[] | undefined,
+        entry: Extract<BodyLayoutInput['sequence'][number], { kind: 'authored-break' | 'begin-section' }>,
       ): Generator<number, boolean, void> {
+        const { breakLine: line, breakLineStartsPage: startsPage, source, breakLineFamilies: families } = entry;
         if (!line || keptHostFloatEndsPage || entryIndex === breakLineDeclinedEntryIndex
           // Break lines take no part in font demand: a line is measured only
           // with faces visible content already demands, so its face is one
@@ -4104,8 +4102,14 @@ function* paginateBodyPassSteps(
         // A page without content holds the line whatever its height.
         if (!state.flow.pageHasContent) return true;
         const location = acquisitionLocation(state);
-        // The shared column-line probe suppresses paragraph spacing.
-        const extent = session.measureLeadingColumnBreakLine(line, source, location) + line.spaceBefore;
+        // The probe measures only the mark. For preserved spaces the cursor
+        // already includes the previous after, so charge only the difference
+        // (possibly negative when contextual spacing removes that after).
+        const after = previousParagraph?.spaceAfterPt ?? 0;
+        const gap = entry.kind === 'authored-break' && entry.breakLineSpaces
+          ? paragraphGapPt(previousParagraph, line, after, line.spaceBefore, paragraphGapFoldOf(compat)) - after
+          : 0;
+        const extent = session.measureLeadingColumnBreakLine(line, source, location) + gap;
         if (!atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt)) {
           yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
         }
@@ -4148,7 +4152,6 @@ function* paginateBodyPassSteps(
     // WORD_PAGE_BREAK_LINE_OCCUPANCY: a split mark the break line replaces.
     if (entryIndex === skippedSplitMarkEntryIndex) continue;
     if (entry.kind === 'authored-break') {
-      previousParagraph = null;
       // A split mark retained in the model (§14.8.3.38) follows the break;
       // the transition after them both decides whether the line applies.
       const splitMark = entry.breakLineSplitMark === true;
@@ -4159,7 +4162,8 @@ function* paginateBodyPassSteps(
           entry.breakLineSpaces ? state.flow.pageIndex : undefined)
         : 'decline';
       const lineApplies = successor !== 'decline'
-        && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source, entry.breakLineFamilies));
+        && (yield* placeBreakLine(entryIndex, entry));
+      previousParagraph = null;
       // Compatibility mode 15 ignores the split mark where the line applies
       // (#2505 r9); elsewhere the mark is laid out as before.
       skippedSplitMarkEntryIndex = splitMark && lineApplies ? entryIndex + 1 : -1;
@@ -4228,8 +4232,7 @@ function* paginateBodyPassSteps(
         if (incomingSection.columns.length <= 1
           && sectionWritingMode(incomingSection) === 'horizontal-tb'
           && effectiveBreakLineSuccessor(input.sequence, entryIndex, false) !== 'decline') {
-          yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source,
-            entry.breakLineFamilies);
+          yield* placeBreakLine(entryIndex, entry);
         }
       }
       const currentWritingMode = sectionWritingMode(activeRegion(state).section);

@@ -6578,11 +6578,11 @@ fn page_break_line(paragraph: &DocParagraph, spaces: bool) -> Option<DocParagrap
     line.break_line_spaces = spaces;
     if !spaces {
         line.space_before = 0.0;
+        line.before_autospacing = None;
+        line.contextual_spacing = false;
     }
     line.space_after = 0.0;
-    line.before_autospacing = None;
     line.after_autospacing = None;
-    line.contextual_spacing = false;
     line.shading = None;
     // page_break_before stays: §17.3.1.23 starts a page for the paragraph
     // before its line is placed (#2505 r12), applied by layout together with

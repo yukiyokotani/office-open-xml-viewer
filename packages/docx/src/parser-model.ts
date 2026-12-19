@@ -1558,8 +1558,13 @@ function breakLineFamilies(line: DocParagraph): readonly string[] {
 function detachPageBreakLine<T extends InternalBreakLineCarrier>(
   element: T,
   consumeOwned: boolean,
+  fixed: boolean,
+  neighbourhood?: AutomaticSpacingNeighbourhood,
 ): [T, PageBreakLineFacts | undefined] {
-  const line = element.__breakLine;
+  const raw = element.__breakLine;
+  const line = raw?.beforeAutospacing
+    ? { ...raw, ...resolveAutomaticParagraphMarginsPt(raw, fixed, neighbourhood) }
+    : raw;
   if (!line && element.__breakLineSplitMark === undefined) return [element, undefined];
   const facts = line ? { line, splitMark: element.__breakLineSplitMark === true } : undefined;
   if (consumeOwned) {
@@ -3028,11 +3033,15 @@ function normalizeInternalDocumentModelWithOwnership(
       return columnBreak;
     }
     if (element.type === 'pageBreak') {
-      const [pageBreak, line] = detachPageBreakLine(element, consumeOwned);
+      const [pageBreak, line] = detachPageBreakLine(
+        element, consumeOwned, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true, autoSpacing,
+      );
       return attachPageBreakLine(pageBreak, line);
     }
     if (element.type !== 'sectionBreak') return element;
-    const [sectionBreak, breakLine] = detachPageBreakLine(element, consumeOwned);
+    const [sectionBreak, breakLine] = detachPageBreakLine(
+      element, consumeOwned, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true, autoSpacing,
+    );
     element = sectionBreak;
     const elementIndex = path.at(-1) ?? 0;
     let sectionChanged = false;

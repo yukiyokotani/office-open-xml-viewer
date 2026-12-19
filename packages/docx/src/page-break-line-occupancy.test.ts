@@ -67,6 +67,7 @@ const sectPr = (extra = '') => `<w:sectPr><w:pgSz w:w="4000" w:h="2800"/>
 type Options = Readonly<{
   mode?: 12 | 14 | 15;
   splitMark?: boolean;
+  fixedSpacing?: boolean;
   /** Extra children of the final sectPr (columns, document grid). */
   section?: string;
   styles?: string;
@@ -156,10 +157,10 @@ function layoutPages(body: string, options: Options = {}) {
 }
 
 function documentFor(body: string, {
-  mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
+  mode, splitMark = false, fixedSpacing = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
   footnotes, endnotes, numbering, rootAttributes = '',
 }: Options = {}) {
-  const settings = mode !== undefined || splitMark;
+  const settings = mode !== undefined || splitMark || fixedSpacing;
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>'],
     ['word/media/a.png', PNG],
@@ -192,6 +193,7 @@ function documentFor(body: string, {
     </w:docDefaults>${styles}</w:styles>`],
     ...(settings ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       ${splitMark ? '<w:splitPgBreakAndParaMark/>' : ''}
+      ${fixedSpacing ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}
       ${mode !== undefined ? `<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>` : ''}
     </w:compat></w:settings>`] as [string, string]] : []),
   ]);
@@ -1203,6 +1205,51 @@ describe('preserved spaces before a terminal page break', () => {
       const body = lines('L', 63) + ending(prefix, spacing + mark(size)) + next + letter;
       expect(layout(body, options), prefix + spacing + size).toEqual([range('L', 63), ...(overflow ? [''] : []), 'NEXT']);
     }
+  });
+
+  const style = '<w:pStyle w:val="Body"/>';
+  const after = '<w:spacing w:after="240"/>';
+  const autoBefore = '<w:spacing w:before="720" w:beforeAutospacing="1"/>';
+  it.each([
+    ['same-style contextual before', 18, style, style + before + '<w:contextualSpacing/>', false],
+    ['overlapping 12pt margins', 28, after, before, false],
+    ['contextual previous after', 18, style + after + '<w:contextualSpacing/>', style, false],
+    ['automatic before overrides 36pt', 38, '', autoBefore, false],
+    ['automatic before still charges 14pt', 18, '', autoBefore, true],
+    ['automatic before overrides beforeLines', 38, '', '<w:spacing w:beforeLines="500" w:beforeAutospacing="1"/>', false],
+  ] as const)('folds the ordinary paragraph gap for %s', (_, room, previous, props, overflow) => {
+    const count = (648 - room) / 10;
+    const filler = lines('L', count - 1) + para('LAST', previous);
+    const body = filler + ending(run, props + mark(22)) + next + letter;
+    const styles = '<w:style w:type="paragraph" w:styleId="Body"/>';
+    expect(layout(body, { ...options, styles })).toEqual([
+      range('L', count - 1) + ',LAST', ...(overflow ? [''] : []), 'NEXT',
+    ]);
+  });
+
+  it('leaves beforeLines interpretation to the ordinary paragraph parser', () => {
+    // The ordinary parser currently falls back to the absolute before.
+    // Compare fit with an ordinary exact 10pt line, including when that
+    // fallback is absent, without imposing a break-specific conversion.
+    const filler = lines('L', 63);
+    for (const absolute of ['', ' w:before="240"']) {
+      const props = `<w:spacing w:beforeLines="200"${absolute}/>`;
+      const ordinary = layout(filler + para('MARK', props) + letter, options);
+      expect(layout(filler + ending(run, props) + next + letter, options)).toHaveLength(ordinary.length + 1);
+    }
+  });
+
+  it('adds the stored automatic margin under fixed spacing compatibility', () => {
+    // 28pt left before both 12pt margins and the exact 10pt mark.
+    const filler = lines('L', 61) + para('LAST', after);
+    const props = '<w:spacing w:before="240" w:beforeAutospacing="1"/>';
+    expect(layout(filler + ending(run, props) + next + letter, { ...options, fixedSpacing: true }))
+      .toEqual([range('L', 61) + ',LAST', '', 'NEXT']);
+  });
+
+  it('holds the mark at a fresh page top even with more space before than the page can fit', () => {
+    const props = '<w:pageBreakBefore/><w:spacing w:before="14400"/>';
+    expect(layout(para('FIRST') + ending(run, props) + next + letter, options)).toEqual(['FIRST', '', 'NEXT']);
   });
 
   it('advances once at a nextPage section and after a Cover Pages building block', () => {
