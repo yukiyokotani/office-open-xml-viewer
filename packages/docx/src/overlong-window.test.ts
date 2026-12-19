@@ -1,0 +1,140 @@
+import { describe, it, expect, vi } from 'vitest';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import type { LineLayout, TextPlacement } from './layout/types.js';
+import type { BodyElement, DocParagraph, SectionProps } from './types';
+
+// A text segment far wider than its line is read through a window
+// (line-breaker/overlong-window.ts), so breaking it over many lines costs
+// work linear in its length and decides every line as reading it whole did.
+
+const work = vi.hoisted(() => ({ used: 0, measured: 0 }));
+vi.mock('./line-breaker/prefix-work-budget.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./line-breaker/prefix-work-budget.js')>();
+  return {
+    ...original,
+    createPrefixWorkBudget: (limit?: number) => {
+      const reserve = original.createPrefixWorkBudget(limit);
+      return (units: number) => {
+        work.used += units;
+        reserve(units);
+      };
+    },
+  };
+});
+
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+function makeCtx(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(v: string) { font = v; },
+    letterSpacing: '0px',
+    measureText: (s: string) => {
+      work.measured += s.length;
+      const p = px();
+      return {
+        width: [...s].length * p * 0.5,
+        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
+        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+// One tall page, so the cost measured is the line breaker's, not pagination's.
+const section: SectionProps = {
+  pageWidth: 120, pageHeight: 1_000_000,
+  marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+};
+
+/** Line texts of one paragraph in an 80 pt band (eight characters). */
+function lines(runs: readonly (string | Record<string, unknown>)[],
+  paragraphProps: Partial<DocParagraph> = {}, compatibilityMode?: number): string[] {
+  const paragraph: DocParagraph = {
+    alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+    defaultFontSize: 20, defaultFontFamily: 'NotInMetrics',
+    ...paragraphProps,
+    runs: runs.map((run, index) => ({
+      ...(typeof run === 'string' ? { text: run } : run), type: 'text', bold: index % 2 === 1, italic: false,
+      underline: false, strikethrough: false, fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false,
+      background: null, vertAlign: null, hyperlink: null,
+    })) as DocParagraph['runs'],
+  };
+  const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], section, makeCtx(),
+    {}, compatibilityMode === undefined ? undefined : { compatibilityMode } as never);
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
+    if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+    return node.lines.map((line: LineLayout) => line.placements
+      .filter((p): p is TextPlacement => p.kind === 'text').map((p) => p.text).join(''));
+  }));
+}
+
+/** The prefix work and the characters measured laying out `runs`, with its
+ * line texts. */
+function measured(runs: readonly (string | Record<string, unknown>)[],
+  paragraphProps?: Partial<DocParagraph>, compatibilityMode?: number,
+): Readonly<{ work: number; measuredCharacters: number; lines: string[] }> {
+  work.used = 0;
+  work.measured = 0;
+  const result = lines(runs, paragraphProps, compatibilityMode);
+  return { work: work.used, measuredCharacters: work.measured, lines: result };
+}
+
+const ideographs = (n: number) => Array.from({ length: n }, (_, i) => (i % 10 === 9 ? '\u3001' : '\u7532')).join('');
+
+describe('overlong text windows', () => {
+  const scaling: readonly (readonly [string, (n: number) => readonly [readonly (string | Record<string, unknown>)[], Partial<DocParagraph>?, number?]])[] = [
+    ['a single-run word', (n) => [['b'.repeat(n)]]],
+    ['a word with a distant hyphen', (n) => [[`${'b'.repeat(n)}-c`]]],
+    ['a word with a distant optional hyphen', (n) => [['b'.repeat(n), { text: '', __optionalHyphen: true }, 'c']]],
+    ['a justified word (mode 15)', (n) => [['b'.repeat(n)], { alignment: 'both' }, 15]],
+    ['a run of ideographs', (n) => [[ideographs(n)]]],
+  ];
+  for (const [name, input] of scaling) {
+    it(`breaks ${name} with work linear in its length`, () => {
+      const small = measured(...input(4096));
+      const large = measured(...input(16384));
+      expect(large.lines.join('')).toBe(input(16384)[0].map((run) => (typeof run === 'string' ? run : '')).join(''));
+      // Linear work grows about 4x; re-reading the rest on every line, 16x.
+      expect(large.work).toBeLessThanOrEqual(small.work * 6);
+      expect(large.measuredCharacters).toBeLessThan(small.measuredCharacters * 6);
+    }, 60_000);
+  }
+
+  it('fills every line of a long word', () => {
+    const word = 'b'.repeat(3000);
+    const result = lines([`aa ${word} cc`]);
+    expect(result[0]).toBe('aa ');
+    expect(result.slice(1, -1).every((line) => line.trimEnd() === 'bbbbbbbb')).toBe(true);
+    expect(result.at(-1)).toBe('cc');
+    expect(result.join('')).toBe(`aa ${word} cc`);
+  });
+
+  it('keeps clusters whole across window ends', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const text = `${'e\u0301'.repeat(600)}${family.repeat(200)}`;
+    const result = lines([text]);
+    expect(result.join('')).toBe(text);
+    for (const line of result) {
+      expect(line.startsWith('\u0301')).toBe(false);
+      expect(line.startsWith('\u200D')).toBe(false);
+    }
+  });
+
+  it('holds line-start-forbidden marks at the end of a long run of ideographs', () => {
+    const text = `${'\u7532'.repeat(3000)}\u3002\u3002`;
+    const result = lines([text]);
+    expect(result.join('')).toBe(text);
+    expect(result.some((line) => line.startsWith('\u3002'))).toBe(false);
+  });
+
+  it('keeps the rest of a window that a joined overflow places whole', () => {
+    // The second run joins the first with no break and, on a full line,
+    // overflows whole: the window placed whole hands its rest on.
+    const result = lines(['b'.repeat(300), 'c'.repeat(3000)]);
+    expect(result.join('')).toBe(`${'b'.repeat(300)}${'c'.repeat(3000)}`);
+  });
+});

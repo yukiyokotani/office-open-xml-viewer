@@ -19,6 +19,16 @@ export interface NoteNumbering {
   readonly formats?: ReadonlyMap<string, string>;
 }
 
+/** The source an overlong text segment is read from (overlong-window.ts):
+ * the piece whose text ends at `end` in `source.text` holds the rest. */
+export interface OverlongWindow {
+  readonly source: LayoutTextSeg;
+  /** `source.src`, which locates every piece cut from it. */
+  readonly sourceSegIndex: number;
+  readonly sourceCharOffset: number;
+  readonly end: number;
+}
+
 export interface LineBoundary {
   segIndex: number;
   charOffset: number;
@@ -576,6 +586,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  path breaks such a segment only at one of these boundaries (never mid-word)
    *  and re-queues the tail with the offsets rebased. Absent ⇒ not SEA text, or
    *  Intl.Segmenter unavailable (falls back to grapheme-safe emergency split). */
+  /** A window of an overlong segment (overlong-window.ts). */
+  overlongWindow?: OverlongWindow;
   seaBreaks?: readonly number[];
 }
 

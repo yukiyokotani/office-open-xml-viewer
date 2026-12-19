@@ -4,6 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
+import { windowOverlongText } from './overlong-window.js';
 import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -262,6 +263,7 @@ function processQueuedSegment(
 
   // ── Text segment ─────────────────────────────────────
   if ('text' in seg) {
+    seg = windowOverlongText(context, seg);
     // A fixed cell returns before ordinary text admission. An authored
     // marker after that complete cell still owns its external word seam;
     // the selector excludes every opportunity inside the cell itself.

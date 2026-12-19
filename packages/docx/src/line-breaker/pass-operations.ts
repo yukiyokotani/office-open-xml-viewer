@@ -1,6 +1,7 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
 import { isTopLineInkless } from './top-line-punctuation.js';
+import { releaseOverlongRest } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -1697,6 +1698,7 @@ export function performAddToLine(
     ? captureLineAdmission(breakerState, h, asc, desc) : undefined;
   const penBeforePx = breakerState.currentWidth;
   if (breakerState.justifiedUnitEnd === s) breakerState.justifiedUnitEnd = undefined;
+  if ('text' in s) releaseOverlongRest(breakerState.queue, s);
   let committedWidth = w;
   if ('text' in s && s.autoSpaceBeforePt !== undefined) {
     const delta = resolveAutoSpaceAtPlacement(operationState, s);
