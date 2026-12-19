@@ -68,6 +68,7 @@ import {
   splitDigitGroups,
   splitSmallCapsCase,
   splitTextForLayout,
+  isWordGlueCodeUnit,
 } from './text-runs.js';
 import {
   indexedFontMetrics,
@@ -1117,6 +1118,33 @@ export function finalizeBuiltSegments(
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
     if (uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+  }
+
+  // WORD_GLUE_CHARACTER_NO_BREAK: a formatting seam beside a glue character,
+  // or beside a space sequence that touches one, is no break.
+  for (let i = 1; i < segs.length; i++) {
+    const cur = segs[i];
+    if (!('text' in cur) || cur.joinPrev || cur.explicitBreakBefore || cur.text.length === 0) continue;
+    const prev = segs[i - 1];
+    if (!('text' in prev) || prev.text.length === 0) continue;
+    if (isWordGlueCodeUnit(cur.text.charCodeAt(0)) || isWordGlueCodeUnit(prev.text.charCodeAt(prev.text.length - 1))) {
+      cur.joinPrev = true;
+      continue;
+    }
+    // A space sequence ending the previous text, possibly over several
+    // segments, and the character before it.
+    if (prev.text[prev.text.length - 1] !== ' ') continue;
+    let before: number | undefined;
+    for (let k = i - 1; k >= 0; k -= 1) {
+      const seg = segs[k]!;
+      if (!('text' in seg)) break;
+      const trimmed = seg.text.replace(/ +$/u, '');
+      if (trimmed.length > 0) {
+        before = trimmed.charCodeAt(trimmed.length - 1);
+        break;
+      }
+    }
+    if (before !== undefined && isWordGlueCodeUnit(before)) cur.joinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment
