@@ -125,7 +125,7 @@ export function unreadFollowingCharacter(segment: LayoutSeg): string | null {
 function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
   return segment.text.length > FIRST_WINDOW && segment.src !== undefined && !(segment.withinWindowInk !== undefined && segment.withinWindowInk <= windowInkBound(context))
     && placedUnitOf(segment) === undefined && segment.fitTextRegionIndex === undefined
-    && !segment.tateChuYoko && !segment.verticalRun && segment.metricOnly !== true && !segment.optionalHyphen
+    && !segment.tateChuYoko && segment.metricOnly !== true && !segment.optionalHyphen
     // Signed spacing outside the advance floor (a negative fitText gap) can
     // make a longer prefix narrower: no prefix bounds what follows it.
     && canBisectPrefixFit(segment, context.characterGrid, context.scale);

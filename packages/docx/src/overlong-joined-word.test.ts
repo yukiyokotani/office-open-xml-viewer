@@ -209,4 +209,19 @@ describe('words of several runs wider than the line', () => {
       section = saved;
     }
   }, 60_000);
+
+  it('reaches a distant hyphen of a long joined member in vertical text', () => {
+    const saved = section;
+    section = { ...section, textDirection: 'tbRl', pageHeight: 120 } as SectionProps;
+    try {
+      const tail = 'b'.repeat(16384);
+      // A page wide enough for every line: pagination lays out a
+      // paragraph's rest again on each page it reaches.
+      expect(lines(['abcdefgh', `${tail}-c`], 100_000).join('')).toBe(`abcdefgh${tail}-c`);
+      const optional = lines(['abcdefgh', tail.slice(8192), { text: '', __optionalHyphen: true }, 'c'], 100_000);
+      expect(optional.join('').replace(/-/gu, '')).toBe(`abcdefgh${tail.slice(8192)}c`);
+    } finally {
+      section = saved;
+    }
+  }, 60_000);
 });
