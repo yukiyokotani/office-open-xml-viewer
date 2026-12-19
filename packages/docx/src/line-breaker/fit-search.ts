@@ -46,29 +46,28 @@ export function lastFittingMonotoneIndex(count: number, fits: (index: number) =>
   return lower;
 }
 
-/** The last fitting index of ascending prefix offsets whose advances are
- * monotone on each side of `floorBoundary` (advance.ts
- * condensedFloorBoundary), or -1. Offsets reaching the boundary are measured
- * by floored units and are monotone among themselves: if the first of them
- * fits, the answer lies among them; otherwise it lies before them. */
-export function lastFittingPrefixIndex(
+/** The fitting prefix of a run under WORD_CONDENSED_SPACING_ADVANCE_FLOOR,
+ * as the index of ascending legal prefix offsets, or -1. A prefix reaching
+ * `floorBoundary` (advance.ts condensedFloorBoundary) sums its floored units
+ * and never measures narrower than a shorter one of those, so they are
+ * bracketed and bisected. A shorter prefix is measured whole with its signed
+ * pitch, and shaping that spans more than a unit's context (a ligature, a
+ * kerning pair) can make a longer one narrower: those are taken in order up
+ * to the first that overflows, as a character-by-character pen ends its line
+ * there. Where no prefix shrinks this is the longest fitting prefix. */
+export function condensedFittingPrefixIndex(
   count: number,
   offsetAt: (index: number) => number,
   fits: (index: number) => boolean,
   floorBoundary: number | undefined,
 ): number {
-  if (floorBoundary === undefined) return lastFittingMonotoneIndex(count, fits);
-  let first = 0;
-  let last = count;
-  while (first < last) {
-    const middle = (first + last) >> 1;
-    if (offsetAt(middle) >= floorBoundary) last = middle;
-    else first = middle + 1;
+  let index = 0;
+  for (; index < count && (floorBoundary === undefined || offsetAt(index) < floorBoundary); index += 1) {
+    if (!fits(index)) return index - 1;
   }
-  if (first < count && fits(first)) {
-    return first + lastFittingMonotoneIndex(count - first, (index) => fits(first + index));
-  }
-  return lastFittingMonotoneIndex(first, fits);
+  if (index === count) return count - 1;
+  const start = index;
+  return start + lastFittingMonotoneIndex(count - start, (offset) => fits(start + offset));
 }
 
 export function fitCJKPrefix(

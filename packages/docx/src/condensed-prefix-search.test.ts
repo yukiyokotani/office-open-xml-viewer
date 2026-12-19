@@ -128,11 +128,18 @@ describe('prefix search across the condensed floor boundary', () => {
   // 20 pt glyphs at -6 pt pitch: the 0.5 em characters advance 4 pt and the
   // 0.2 em one floors. Eight leading characters measure 32 pt + 4 pt as one
   // string, but the prefix reaching the floored ninth sums its units: 32 pt.
-  // The longest prefix within 33 pt is the nine-character one, although the
-  // eight-character prefix overflows.
-  it('finds the longest fitting prefix of an emergency split', () => {
+  // Within 33 pt the line ends before the first overflowing prefix, the eighth,
+  // as a character-by-character pen does, although the ninth would fit.
+  it('ends an emergency split at the first overflowing prefix', () => {
     expect(firstLineAt(`${'f'.repeat(8)}i${'f'.repeat(8)}`, -6, 33, makeContextualCtx('f', 'i', 0.2)))
-      .toBe(`${'f'.repeat(8)}i`);
+      .toBe('f'.repeat(7));
+  });
+
+  it('bisects the floored prefixes once the signed ones fit', () => {
+    // Without the excess the signed prefixes all fit, and the floored ones
+    // (4 pt per letter, 0 for each 'i') fill 33 pt with eight letters.
+    expect(firstLineAt(`${'fi'.repeat(30)}`, -6, 33, makeContextualCtx('f', 'i', 0)))
+      .toBe('fi'.repeat(8));
   });
 
   it('finds the longest fitting prefix of a grapheme-fill run', () => {

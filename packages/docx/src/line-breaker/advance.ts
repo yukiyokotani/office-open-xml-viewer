@@ -662,18 +662,14 @@ export function condensedSpacingMayFloor(
 }
 
 
-/** Whether a prefix of `seg` never measures narrower than a shorter prefix
- * on either side of its {@link condensedFloorBoundary}, so a line fit may
- * bracket and bisect its legal offsets there instead of measuring every one.
- * Non-negative pitch adds advance after each character. Negative pitch is
- * monotone too wherever WORD_CONDENSED_SPACING_ADVANCE_FLOOR governs the
- * segment: before the boundary no unit's advance is negative, and from it a
- * prefix's units are the longer prefix's leading units (a cluster's context
- * never looks forward), each floored at zero, so extending a prefix adds only
- * non-negative advance. The boundary itself joins two authorities and is not
- * monotone; callers search each side (`lastFittingPrefixIndex`). Outside the
- * floor (§17.3.2.14 fitText with a negative gap) the signed per-gap arithmetic
- * can shrink a longer prefix, and callers keep the exact full scan. */
+/** Whether a line fit of `seg` may skip legal prefix offsets instead of
+ * measuring every one. With non-negative pitch every character adds advance,
+ * so the fit brackets and bisects. Where WORD_CONDENSED_SPACING_ADVANCE_FLOOR
+ * governs the segment, the fit (fit-search.ts condensedFittingPrefixIndex)
+ * takes prefixes in order up to the first that overflows and bisects only
+ * among those that sum floored units. Outside the floor (§17.3.2.14 fitText
+ * with a negative gap) the signed per-gap arithmetic can shrink a longer
+ * prefix, and callers keep the exact full scan. */
 export function prefixAdvanceMonotone(
   seg: LayoutTextSeg,
   grid: DocGridCtx | undefined,
@@ -783,10 +779,10 @@ export function condensedUnitsFloor(
 
 /** End offset (in `seg.text`) of the first unit that reaches the
  * WORD_CONDENSED_SPACING_ADVANCE_FLOOR, or `undefined` when none does. A
- * prefix shorter than it is measured by the signed whole-prefix arithmetic,
- * a prefix reaching it by the sum of its floored units: the two authorities
- * can disagree where shaping (a ligature, contextual kerning) spans more than
- * a unit's context, so a prefix fit searches each side separately. */
+ * prefix reaching it sums its floored units, which never makes a longer
+ * prefix narrower (a cluster's context never looks forward, and each unit
+ * adds at least zero). A shorter prefix is measured whole with its signed
+ * pitch, where shaping beyond a unit's context can. */
 export function condensedFloorBoundary(
   seg: LayoutTextSeg,
   grid: DocGridCtx | undefined,

@@ -39,6 +39,7 @@ import {
   charScaleFactor,
   charSpacingDeltaPx,
   prefixAdvanceMonotone,
+  condensedSpacingMayFloor,
   leadingAutoSpacePx,
   legalTextSplitAtOrBefore,
   segAdvanceWidth,
@@ -59,7 +60,7 @@ import {
   hasCJKBreakOpportunity,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { LINE_FIT_EPSILON_PX, condensedFittingPrefixIndex, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, segmentFloorBoundary, type PassOperationState } from './pass-operations.js';
 
@@ -2598,33 +2599,28 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   const measureSub = (sub: string): number => strAdvance(s, sub);
   // Grapheme-fill runs (Myanmar/Tibetan) have DENSE offsets (one per cluster),
   // so use the monotone binary-search fit — a per-line full scan would be O(n²)
-  // down a long run. A floored negative pitch is monotone too
-  // (prefixAdvanceMonotone). Dictionary runs keep the full scan.
+  // down a long run (a condensed run: prefixAdvanceMonotone). Dictionary runs
+  // keep the full scan.
   const monotone =
     isGraphemeFillText(s.text) &&
     prefixAdvanceMonotone(s, characterGrid, scale) &&
     snapToCharsClass(s, characterGrid) !== 'latin';
   // fitSeaWordPrefix compares exactly; DOCX admits a fit within the line-fit
-  // round-off slack (fitsLineWidth), and a floored run's two measurement
-  // authorities meet at its floor boundary, so each side is searched alone
-  // (lastFittingPrefixIndex).
+  // round-off slack (fitsLineWidth). A condensed grapheme-fill run is fitted
+  // as condensedFittingPrefixIndex describes.
   const fitAvailable = available + LINE_FIT_EPSILON_PX;
-  const floorBoundary = monotone ? segmentFloorBoundary(context, s) : undefined;
   let split: number;
-  if (floorBoundary === undefined || floorBoundary >= s.text.length) {
-    split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
+  if (monotone && condensedSpacingMayFloor(s, characterGrid, scale)) {
+    const legal = [...s.seaBreaks.filter((offset) => offset > 0 && offset < s.text.length), s.text.length];
+    const index = condensedFittingPrefixIndex(
+      legal.length,
+      (i) => legal[i]!,
+      (i) => measureSub(s.text.slice(0, legal[i]!)) <= fitAvailable,
+      segmentFloorBoundary(context, s),
+    );
+    split = index < 0 ? 0 : legal[index]!;
   } else {
-    const firstFloored = s.seaBreaks.find((offset) => offset >= floorBoundary && offset < s.text.length)
-      ?? s.text.length;
-    split = measureSub(s.text.slice(0, firstFloored)) <= fitAvailable
-      ? fitSeaWordPrefix(
-        s.text, s.seaBreaks.filter((offset) => offset > firstFloored), firstFloored, fitAvailable,
-        (sub) => measureSub(s.text.slice(0, firstFloored) + sub), true,
-      )
-      : fitSeaWordPrefix(
-        s.text.slice(0, firstFloored), s.seaBreaks.filter((offset) => offset < firstFloored), 0,
-        fitAvailable, measureSub, true,
-      );
+    split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
   }
   if (split > 0 && breakerState.currentLine.length === 0
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
