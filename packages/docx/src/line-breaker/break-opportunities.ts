@@ -4,7 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
-import { windowOverlongText } from './overlong-window.js';
+import { holdsUnreadText, windowOverlongText } from './overlong-window.js';
 import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -1988,7 +1988,9 @@ function prepareAtomicTextFit(
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !(s.seaBreaks && s.seaBreaks.length > 0))
   ) {
-    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix');
+    // Unread text of an overlong source follows `s` (the queue's next segment
+    // follows that text): the unit, wider than a line either way, ends at `s`.
+    const group = measureJoinedTextUnit(s, holdsUnreadText(s) ? [] : breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix');
     const groupFitWidth = fitWidthFor(group.width, group.trailingSpace, group.next, group.pieces);
     // WORD_OVERLONG_HEAD_AFTER_ANCHOR: a line holding only inkless items
     // (anchor characters, mark metrics) is still the unit's empty line. The

@@ -48,7 +48,7 @@ function makeCtx(): CanvasRenderingContext2D {
 }
 
 // One tall page, so the cost measured is the line breaker's, not pagination's.
-const section: SectionProps = {
+let section: SectionProps = {
   pageWidth: 120, pageHeight: 1_000_000,
   marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
   headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
@@ -210,5 +210,36 @@ describe('overlong text windows', () => {
     const segment = { text: '\u2011a'.repeat(10_000), noBreakRanges: ranges } as unknown as LayoutTextSeg;
     expect(slicedNoBreakRanges(segment, 18_000, 18_006)).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }]);
     expect(reads).toBeLessThan(100);
+  });
+
+  it('ends a window one cluster past more than its ink bound', () => {
+    // 2 pt available: the first ideograph alone is wider than four lines.
+    const text = `${'\u7532\u3000'.repeat(150)}\u4e59`;
+    expect(lines([text], { indentLeft: 78 })).toEqual([...Array<string>(150).fill('\u7532\u3000'), '\u4e59']);
+  });
+
+  it('does not measure a joined follower once per window', () => {
+    const small = measured(['b'.repeat(4096 + 4), { text: 'c'.repeat(4096), cs: true }]);
+    const large = measured(['b'.repeat(16384 + 4), { text: 'c'.repeat(16384), cs: true }]);
+    expect(large.lines.join('')).toBe(`${'b'.repeat(16384 + 4)}${'c'.repeat(16384)}`);
+    expect(large.work).toBeLessThan(small.work * 6);
+  });
+
+  it('searches again for a window when the lines narrow', () => {
+    // The first line is 1001 pt wide; the others 1 pt.
+    const saved = section;
+    section = { ...section, pageWidth: 1200 };
+    try {
+      // Both fit the first line's bound (4004 pt of 0.5 pt characters); the
+      // first line takes 2002 characters, leaving 2998 and 5998 for the
+      // narrow lines.
+      const small = measured([{ text: 'b'.repeat(5000), charScale: 0.05 }], { indentLeft: 1159, indentFirst: -1000 });
+      const large = measured([{ text: 'b'.repeat(8000), charScale: 0.05 }], { indentLeft: 1159, indentFirst: -1000 });
+      expect(large.lines.join('')).toBe('b'.repeat(8000));
+      // Linear work about doubles; reading the rest on every line, 4x.
+      expect(large.work).toBeLessThan(small.work * 3);
+    } finally {
+      section = saved;
+    }
   });
 });

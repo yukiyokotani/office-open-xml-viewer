@@ -98,12 +98,17 @@ export function holdsUnreadText(segment: LayoutSeg): boolean {
 }
 
 function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
-  return segment.text.length > FIRST_WINDOW && segment.src !== undefined && segment.withinWindowInk !== true
+  return segment.text.length > FIRST_WINDOW && segment.src !== undefined && !(segment.withinWindowInk !== undefined && segment.withinWindowInk <= windowInkBound(context))
     && placedUnitOf(segment) === undefined && segment.fitTextRegionIndex === undefined
     && !segment.tateChuYoko && !segment.verticalRun && segment.metricOnly !== true && !segment.optionalHyphen
     // Signed spacing outside the advance floor (a negative fitText gap) can
     // make a longer prefix narrower: no prefix bounds what follows it.
     && canBisectPrefixFit(segment, context.characterGrid, context.scale);
+}
+
+/** A window holds more ink than this, past its last cluster. */
+function windowInkBound(context: OverlongWindowContext): number {
+  return WINDOW_LINES * Math.max(context.maxWidth, context.availW());
 }
 
 /** Longest stretch of visible text measured as one piece, in UTF-16 units. */
@@ -121,7 +126,7 @@ function isHangingSpace(code: number): boolean {
  * as it is placed. */
 function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, source: LayoutTextSeg, start: number): number | undefined {
   const text = source.text;
-  const bound = WINDOW_LINES * Math.max(context.maxWidth, context.availW());
+  const bound = windowInkBound(context);
   let ink = 0;
   let position = start;
   while (position < text.length) {
@@ -138,21 +143,44 @@ function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, sourc
     ink += context.prospectiveSnapAdvance(stretch, context.strNaturalAdvance(stretch, stretch.text));
     position = stretchEnd;
     if (ink > bound) {
-      // End the window at the first cluster boundary from here, read from
-      // the window's start (itself a boundary): a boundary depends on the
-      // text on both sides of it, so only those inside the text read count.
+      // The ink so far ends at the first cluster boundary from here; the
+      // window takes one more cluster, so its ink past its last cluster is
+      // over the bound. Boundaries are read from the window's start (itself
+      // a boundary): one depends on the text on both sides of it, so only
+      // those inside the text read count.
       for (let extra = 64; ; extra *= 2) {
         const readEnd = Math.min(text.length, position + extra);
         context.reservePrefixWork(readEnd - start);
         const read = text.slice(start, readEnd);
-        const boundary = graphemeClusterOffsets(read)
-          .find((offset) => offset >= position - start && offset > 0 && (offset < read.length || readEnd === text.length));
-        if (boundary !== undefined) return start + boundary < text.length ? start + boundary : undefined;
+        const boundaries = graphemeClusterOffsets(read)
+          .filter((offset) => offset >= position - start && offset > 0 && (offset < read.length || readEnd === text.length));
+        if (boundaries.length >= 2) {
+          const end = start + boundaries[1]!;
+          if (end >= text.length) return undefined;
+          return end - start >= FIRST_WINDOW ? end : boundaryFrom(context, text, start, start + FIRST_WINDOW);
+        }
         if (readEnd === text.length) return undefined;
       }
     }
   }
   return undefined;
+}
+
+/** The first cluster boundary of `text` at or after `offset`, read from
+ * `start` (itself a boundary), or undefined at the text's end. A window holds
+ * at least FIRST_WINDOW code units: an emergency split never takes a window
+ * as one minimal unit (a cluster with its hanging spaces or kinsoku marks)
+ * and so places its whole rest with it. */
+function boundaryFrom(context: OverlongWindowContext, text: string, start: number, offset: number): number | undefined {
+  for (let extra = 64; ; extra *= 2) {
+    const readEnd = Math.min(text.length, offset + extra);
+    context.reservePrefixWork(readEnd - start);
+    const read = text.slice(start, readEnd);
+    const boundary = graphemeClusterOffsets(read)
+      .find((candidate) => candidate >= offset - start && (candidate < read.length || readEnd === text.length));
+    if (boundary !== undefined) return start + boundary < text.length ? start + boundary : undefined;
+    if (readEnd === text.length) return undefined;
+  }
 }
 
 /** The segment the line breaker processes in place of `segment` as it
@@ -171,14 +199,14 @@ export function windowOverlongText(context: OverlongWindowContext, segment: Layo
       const end = windowEnd(context, segment, window.source, start);
       windowed = sourceSlice(segment, window.source, start, end ?? window.source.text.length);
       if (end !== undefined) windowed.overlongWindow = { ...window, end };
-      else windowed.withinWindowInk = true;
+      else windowed.withinWindowInk = windowInkBound(context);
     }
   } else {
     if (!eligible(context, segment)) return segment;
     const end = windowEnd(context, segment, segment, 0);
     if (end === undefined) {
       // Pieces cut from it hold less ink still: none is searched again.
-      windowed = { ...segment, withinWindowInk: true };
+      windowed = { ...segment, withinWindowInk: windowInkBound(context) };
     } else {
       windowed = sourceSlice(segment, segment, 0, end);
       windowed.overlongWindow = {

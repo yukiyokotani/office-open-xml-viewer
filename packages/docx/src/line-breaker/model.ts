@@ -589,9 +589,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  Intl.Segmenter unavailable (falls back to grapheme-safe emergency split). */
   /** A window of an overlong segment (overlong-window.ts). */
   overlongWindow?: OverlongWindow;
-  /** The text holds no more than a window's ink (overlong-window.ts), nor
-   * does any piece cut from it: it is never searched for a window again. */
-  withinWindowInk?: true;
+  /** The ink bound (overlong-window.ts) the text, and so any piece cut from
+   * it, was found to hold no more than: it is not searched for a window again
+   * while the bound is no smaller. */
+  withinWindowInk?: number;
   seaBreaks?: readonly number[];
 }
 
