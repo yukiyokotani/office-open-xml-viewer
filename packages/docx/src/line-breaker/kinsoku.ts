@@ -341,6 +341,40 @@ function retractAt(context: KinsokuLine, point: RetractionPoint): CrossRunKinsok
   return typeof point === 'string' ? { kind: point } : retractLineFrom(context, point);
 }
 
+/** A unit wider than its line breaks between graphemes, never at a
+ * protected edge (an authored noBreakHyphen range, a glue character:
+ * WORD_GLUE_CHARACTER_NO_BREAK) nor at a hard source seam. The text that
+ * leads the next line is hard-joined to the line's end and no grapheme of
+ * it fits, so the line ends at its last grapheme boundary that is neither,
+ * keeping content on the line; the text after it moves down. 'blocked' when
+ * there is none. Only the protected stretch before the line's end is read. */
+export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKinsokuRetraction {
+  const line = context.breakerState.currentLine;
+  let protectedIndex = -1;
+  let protectedOffsets: ReadonlySet<number> = new Set();
+  for (let point = previousPoint(line, { index: line.length, offset: 0 }); point; point = previousPoint(line, point)) {
+    const cut = line[point.index];
+    if (!isText(cut) || placedUnitOf(cut)) break;
+    if (point.offset === 0) {
+      if (!contentBefore(line, point.index)) break;
+      // An empty item (an unselected optional hyphen marker) adds no
+      // boundary: the seam is the next text's, or the hard one ending the line.
+      let at = point.index;
+      while (at < line.length && isText(line[at]) && (line[at] as LayoutTextSeg).text.length === 0) at += 1;
+      if (at === line.length || isText(line[at]) && (line[at] as LayoutTextSeg).hardJoinPrev === true) continue;
+    } else {
+      if (protectedIndex !== point.index) {
+        protectedIndex = point.index;
+        protectedOffsets = protectedNoBreakOffsets(cut);
+      }
+      if (protectedOffsets.has(point.offset)) continue;
+    }
+    if (splitsCluster(line, point, codePointLeadingAt(line, point, ''))) continue;
+    return retractLineFrom(context, point);
+  }
+  return { kind: 'blocked' };
+}
+
 /** §17.3.1.16: `next`, which does not fit the current line, would lead the
  * next line with a line-start-forbidden character. The end of the current
  * line moves down to lead it instead (cross-run 追い出し). 'blocked' when

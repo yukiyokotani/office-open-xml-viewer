@@ -92,11 +92,12 @@ import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
-import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
+import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   retractLeadingKinsoku,
   retractLineEndForbidden,
+  retractToUnprotectedBoundary,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
 } from './kinsoku.js';
@@ -183,6 +184,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
   readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
+  readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
     admits: (retractedAdvancePx: number) => boolean,
@@ -3170,6 +3172,15 @@ function lastFittingMonotoneIndex(count: number, fits: (index: number) => boolea
   return lower;
 }
 
+/** Every protected range of `segment` holds a glue character or a space
+ * (WORD_GLUE_CHARACTER_NO_BREAK), none an authored noBreakHyphen glyph. */
+function glueProtectedOnly(segment: LayoutTextSeg): boolean {
+  return segment.noBreakRanges?.every((range) => {
+    const code = segment.text.charCodeAt(range.start);
+    return code === 0x20 || isWordGlueCodeUnit(code);
+  }) ?? false;
+}
+
 export function performEmergencyTextSplit(
   operationState: PassOperationState,
   segment: LayoutTextSeg,
@@ -3195,7 +3206,7 @@ export function performEmergencyTextSplit(
     operationState.reservePrefixWork(segment.text.length);
     return forceAtLeastOne || strAdvance(segment, segment.text) <= available + LINE_FIT_EPSILON_PX ? segment.text.length : 0;
   }
-  const protectedOffsets = protectedNoBreakOffsets(segment);
+  let protectedOffsets = protectedNoBreakOffsets(segment);
   // The search reads a window from the text's start and widens it only while
   // the whole window fits, so a word broken over many lines is read about
   // once per line rather than whole on every line.
@@ -3286,6 +3297,16 @@ export function performEmergencyTextSplit(
     windowLength = Math.min(segment.text.length, windowLength * 4);
     result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
   }
+  // Text leading its line whose every boundary is protected by glue
+  // characters (WORD_GLUE_CHARACTER_NO_BREAK: a long stretch of them and the
+  // spaces beside them) has no legal boundary at all: it is broken between
+  // graphemes rather than overflowing whole. An authored noBreakHyphen keeps
+  // its unit whole past the band.
+  if (result.lastLegal === 0 && protectedOffsets.size > 0 && !operationState.breakerState.lineHasInk
+    && glueProtectedOnly(segment)) {
+    protectedOffsets = new Set();
+    result = splitWithin(segment.text, false);
+  }
   let split = result.split;
   // Preserve the existing JLReq/Word line-end hanging rule after switching
   // the emergency splitter from code-point indexes to UTF-16 grapheme offsets.
@@ -3357,6 +3378,12 @@ export function performRetractCurrentLineForLeadingKinsoku(
   next: LayoutTextSeg,
 ): CrossRunKinsokuRetraction {
   return retractLeadingKinsoku(kinsokuLine(operationState), next);
+}
+
+export function performRetractToUnprotectedBoundary(
+  operationState: PassOperationState,
+): CrossRunKinsokuRetraction {
+  return retractToUnprotectedBoundary(kinsokuLine(operationState));
 }
 
 export function performRetractLineEndForbidden(

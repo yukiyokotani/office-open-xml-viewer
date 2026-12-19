@@ -58,13 +58,15 @@ const shy = '<w:softHyphen/>';
 // line, marker unselected) and on a 36 pt measure that forces the joined unit
 // through the wrapping paths. A selected conditional glyph is reported as '~'.
 // The narrow partitions of the last four rows are those 0.89.9 already drew.
+// Where no grapheme after a noBreakHyphen fits the line, an overlong unit
+// breaks at its last unprotected letter instead of overflowing.
 describe('#2193 soft hyphen after a no-break-hyphen word', () => {
   it.each([
     ['issue repro', r(t('reimburse out')) + r(nbh + t('of')) + r(shy) + r(nbh + t('pocket expenses.')),
-      'reimburse out-of-pocket expenses.', 'reimbu|rse |out-of-p|ocket |expens|es.'],
-    ['nbh + shy + nbh', r(t('aa bb')) + r(nbh + t('cc')) + r(shy) + r(nbh + t('dd')), 'aa bb-cc-dd', 'aa |bb-cc-d|d'],
+      'reimburse out-of-pocket expenses.', 'reimbu|rse |out-o|f-pock|et |expens|es.'],
+    ['nbh + shy + nbh', r(t('aa bb')) + r(nbh + t('cc')) + r(shy) + r(nbh + t('dd')), 'aa bb-cc-dd', 'aa |bb-c|c-dd'],
     ['nbh + shy + plain', r(t('aa bb')) + r(nbh + t('cc')) + r(shy) + r(t('dd')), 'aa bb-ccdd', 'aa |bb-cc~|dd'],
-    ['single run', r(t('aa bb') + nbh + t('cc') + shy + nbh + t('dd')), 'aa bb-cc-dd', 'aa |bb-cc-d|d'],
+    ['single run', r(t('aa bb') + nbh + t('cc') + shy + nbh + t('dd')), 'aa bb-cc-dd', 'aa |bb-c|c-dd'],
     ['no earlier space', r(t('aabb')) + r(nbh + t('cc')) + r(shy) + r(nbh + t('dd')), 'aabb-cc-dd', 'aabb-c|c-dd'],
     ['no noBreakHyphen', r(t('aa bb')) + r(t('cc')) + r(shy) + r(nbh + t('dd')), 'aa bbcc-dd', 'aa |bbcc-d|d'],
     ['literal U+00AD', r(t('aa bb')) + r(nbh + t('cc')) + r(t('\u00ad')) + r(nbh + t('dd')),

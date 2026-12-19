@@ -6,7 +6,8 @@ import {
   countSpacingCharacters,
 } from '../character-spacing.js';
 export { CONDENSED_CONTEXT_GRAPHEMES, condensedClusterFloorPx };
-import { sliceTextBreakWindow } from './text-break-window.js';
+import { sliceTextBreakWindow, textBreakOffsets } from './text-break-window.js';
+import { hasCJKBreakOpportunity } from './text-runs.js';
 import { slicedLanguageRoute } from './language-parts.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { EAST_ASIAN_RE, languageRangeIndex, sliceTextShapeRequest, semanticSlotStartIndex } from '../layout/text.js';
@@ -363,16 +364,18 @@ export function legalTextSplitAtOrBefore(
 }
 
 
-/** Smallest prefix that consumes a hard source seam. It includes the complete
- * authored noBreakHyphen range plus the first following grapheme when both
- * range edges live in this segment. */
+/** Smallest prefix that consumes a hard source seam: the segment up to its
+ * first break opportunity past the protected (noBreakRanges) offsets. CJK
+ * and SEA text breaks between its characters; other text only at its
+ * authored hyphen and URL breaks and at its end, segments being delimited at
+ * ordinary opportunities, so a Latin word after the seam stays whole. */
 export function hardJoinPrefixEnd(seg: LayoutTextSeg): number | undefined {
   if (seg.hardJoinPrev !== true || seg.text.length === 0) return undefined;
   const protectedOffsets = protectedNoBreakOffsets(seg);
-  const firstLegal = [
-    ...graphemeClusterOffsets(seg.text),
-    seg.text.length,
-  ].find((offset) => offset > 0 && !protectedOffsets.has(offset));
+  const opportunities = seg.seaBreaks ?? (hasCJKBreakOpportunity(seg.text)
+    ? graphemeClusterOffsets(seg.text) : textBreakOffsets(seg.explicitBreaks));
+  const firstLegal = [...opportunities, seg.text.length]
+    .find((offset) => offset > 0 && !protectedOffsets.has(offset));
   return firstLegal ?? seg.text.length;
 }
 
