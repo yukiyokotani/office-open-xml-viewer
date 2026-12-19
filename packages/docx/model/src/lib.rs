@@ -1311,7 +1311,8 @@ pub enum BodyElement {
         page_break_before: Option<bool>,
         /// Parser-private (word-page-break-line-occupancy): the line a page
         /// break shares with its own displayed paragraph mark, as an empty
-        /// paragraph that holds only that mark. Layout measures it with the
+        /// paragraph sized by the mark even with preserved spaces before
+        /// the break. Layout measures it with the
         /// line breaker and gives it room before the break applies. Absent
         /// where the mark does not follow the break on its line.
         #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
@@ -1547,6 +1548,14 @@ pub struct DocParagraph {
         default
     )]
     pub measured_text: bool,
+    /// Only on a private break line: preserved spaces preceded the break
+    /// in the source paragraph discarded by the hard-break splitter.
+    #[serde(
+        rename = "__breakLineSpaces",
+        skip_serializing_if = "std::ops::Not::not",
+        default
+    )]
+    pub break_line_spaces: bool,
     /// Parser-private (word-page-break-line-occupancy): the paragraph mark's
     /// resolved §17.3.2.36 `w:specVanish` (direct and style chain). Such a
     /// mark is always hidden, so the paragraph gets no break line and is no

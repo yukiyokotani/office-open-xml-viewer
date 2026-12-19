@@ -6528,14 +6528,9 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 }
 
 /// word-page-break-line-occupancy (layout/body-pagination-compatibility.ts):
-/// the line a paragraph holding only a page break shares with its own
-/// paragraph mark, as an empty paragraph with the paragraph's formatting and
-/// its mark's run properties, for layout to measure with the line breaker.
-/// Only the line counts (#2505 r8-r12 Windows Word controls): space before
-/// and after, borders and the number label need no room and are dropped,
-/// and an auto line needs only its single (natural) height, so an auto
-/// multiple becomes single. Only what measures the line, and the
-/// paragraph's pageBreakBefore, is kept. None where the mark is not shown on
+/// measure the mark as an empty paragraph. Keep space before only for
+/// preserved spaces, and normalize auto spacing to single. The
+/// paragraph's pageBreakBefore is kept. None where the mark is not shown on
 /// that line: hidden (§17.3.2.41), which joins the paragraph to the next one,
 /// in a frame (§17.3.1.11, unmeasured, possibly from the style), and with a
 /// picture-bullet marker (any marker that is not text; unmeasured). The
@@ -6543,7 +6538,7 @@ fn lone_break_split_mark(settings: Option<&crate::types::DocumentSettings>) -> b
 /// only measured source (`break_line_source`), so a deleted mark
 /// (§17.13.5.15), any other revision, container or unknown markup never
 /// reaches here.
-fn page_break_line(paragraph: &DocParagraph) -> Option<DocParagraph> {
+fn page_break_line(paragraph: &DocParagraph, spaces: bool) -> Option<DocParagraph> {
     // A frame may come from the paragraph style, which the source scan does
     // not see.
     // A resolved right-to-left paragraph (§17.3.1.6) is unmeasured: its mark
@@ -6565,7 +6560,7 @@ fn page_break_line(paragraph: &DocParagraph) -> Option<DocParagraph> {
         return None;
     }
     // Copy the paragraph without the content and identity the line does not
-    // measure (a break paragraph's runs are a page break and hints only).
+    // measure, including any space runs.
     let mut line = DocParagraph {
         runs: Vec::new(),
         run_revisions: Default::default(),
@@ -6580,11 +6575,21 @@ fn page_break_line(paragraph: &DocParagraph) -> Option<DocParagraph> {
     };
     line.ends_at_hard_break = None;
     line.continues_paragraph = None;
-    line.space_before = 0.0;
+    line.break_line_spaces = spaces;
+    // The line carries no numbering, so automatic spacing cannot see the
+    // same-list neighbour that suppresses it; a numbered paragraph keeps the
+    // mark-only charge (none) there.
+    let numbered_auto_before =
+        paragraph.numbering.is_some() && paragraph.before_autospacing == Some(true);
+    if !spaces || numbered_auto_before {
+        line.space_before = 0.0;
+        line.before_autospacing = None;
+    }
+    if !spaces {
+        line.contextual_spacing = false;
+    }
     line.space_after = 0.0;
-    line.before_autospacing = None;
     line.after_autospacing = None;
-    line.contextual_spacing = false;
     line.shading = None;
     // page_break_before stays: §17.3.1.23 starts a page for the paragraph
     // before its line is placed (#2505 r12), applied by layout together with
@@ -6864,34 +6869,38 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
-                // word-page-break-line-occupancy: §17.3.1.20
-                // lastRenderedPageBreak is Word's layout cache, not content,
-                // so a paragraph holding a page break and such hints only
-                // holds only the break for its line. Its elements stay those
-                // of the general path below; only the line is added.
-                // Searched only for a break paragraph of the raw scan.
-                let hinted_lone_break = break_source && lone_break.is_none() && {
-                    let mut authored_runs = result.runs.iter().filter(|run| {
-                        !matches!(
+                let paragraph_sect_pr = body_block_section_properties(child);
+                // The raw scan restricts text to preserved spaces. Require
+                // surviving text too: run formatting can hide all of it.
+                let spaces = self.break_line_source == BreakLineSource::SpaceBreakParagraph
+                    && result
+                        .runs
+                        .iter()
+                        .any(|run| matches!(run, DocRun::Text(t) if !t.text.is_empty()))
+                    && matches!(
+                        paragraph_sect_pr
+                            .and_then(read_section_break_type)
+                            .as_deref(),
+                        None | Some("nextPage")
+                    );
+                // Keep the splitter's elements for spaces and layout-cache
+                // hints (§17.3.1.20), including any trailing split mark.
+                let mut break_line = if (break_source || spaces)
+                    && !break_in_field
+                    && !lone_break_split_mark
+                    && result.runs.iter().any(|run| {
+                        matches!(
                             run,
                             DocRun::Break {
-                                break_type: BreakType::RenderedPage,
+                                break_type: BreakType::Page,
                                 ..
                             }
                         )
-                    });
-                    matches!(
-                        (authored_runs.next(), authored_runs.next()),
-                        (
-                            Some(DocRun::Break {
-                                break_type: BreakType::Page,
-                                ..
-                            }),
-                            None
-                        )
-                    )
+                    }) {
+                    page_break_line(&result, spaces).map(Box::new)
+                } else {
+                    None
                 };
-                let paragraph_sect_pr = body_block_section_properties(child);
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6932,12 +6941,6 @@ impl BodyParseCursor {
                         // kept as before: a frame, and a break inside a field.
                         // The elements stay as before; the line is a fact
                         // layout may decline (it then keeps the earlier path).
-                        let mut break_line =
-                            if break_in_field || lone_break_split_mark || !break_source {
-                                None
-                            } else {
-                                page_break_line(&result).map(Box::new)
-                            };
                         if !section_subsumes_page_break {
                             // Mode 15 retains the split mark in the model;
                             // layout drops it only where it places the line.
@@ -6969,16 +6972,6 @@ impl BodyParseCursor {
                         } else {
                             leading_column_break_line(child, &result, style_map, theme)
                                 .map(Box::new)
-                        };
-                        let result = result;
-                        let mut break_line = if hinted_lone_break
-                            && !break_in_field
-                            && !lone_break_split_mark
-                            && break_source
-                        {
-                            page_break_line(&result).map(Box::new)
-                        } else {
-                            None
                         };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
@@ -9464,6 +9457,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         run_revisions,
         complex_field_boundaries,
         measured_text: false,
+        break_line_spaces: false,
         bookmarks,
         comment_marks,
         shading: base_para.shading.clone(),
@@ -31773,6 +31767,91 @@ mod column_tests {
         assert_eq!(body.len(), 1);
         assert!(matches!(body[0], BodyElement::SectionBreak { .. }));
         assert!(line_of(&body[0]).is_some());
+    }
+
+    #[test]
+    fn preserved_spaces_measure_the_mark_without_retaining_a_body_paragraph() {
+        let spaces = r#"<w:t xml:space="preserve">    </w:t>"#;
+        let br = r#"<w:br w:type="page"/>"#;
+        let next = "<w:p><w:r><w:t>NEXT</w:t></w:r></w:p>";
+        for props in [
+            r#"<w:spacing w:line="430" w:lineRule="auto"/>"#,
+            r#"<w:spacing w:before="240"/>"#,
+            r#"<w:rPr><w:sz w:val="48"/></w:rPr>"#,
+            r#"<w:ind w:left="271" w:right="10156"/>"#,
+        ] {
+            let body = streamed_body(&format!(
+                r#"<w:p><w:pPr>{props}</w:pPr><w:r><w:rPr><w:sz w:val="48"/></w:rPr>{spaces}{br}</w:r></w:p>{next}"#
+            ));
+            assert!(
+                matches!(body.as_slice(), [
+                BodyElement::PageBreak { break_line: Some(line), .. },
+                BodyElement::Paragraph(p)
+            ] if line.runs.is_empty() && p.measured_text),
+                "{props}"
+            );
+        }
+        let section = r#"<w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr>"#;
+        let cover = r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Cover Pages"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>COVER</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
+        for prefix in ["", spaces] {
+            let body = streamed_body(&format!(
+                "<w:p>{section}<w:r>{prefix}{br}</w:r></w:p>{next}"
+            ));
+            assert!(
+                matches!(&body[body.len()-2..], [BodyElement::SectionBreak { .. }, BodyElement::Paragraph(p)] if p.measured_text)
+            );
+            if prefix.is_empty() {
+                assert_eq!(body.len(), 2);
+            } else {
+                assert_eq!(body.len(), 3);
+                assert!(matches!(
+                    body[0],
+                    BodyElement::PageBreak {
+                        break_line: Some(_),
+                        ..
+                    }
+                ));
+            }
+            let body = streamed_body(&format!("{cover}<w:p><w:r>{prefix}{br}</w:r></w:p>{next}"));
+            assert!(matches!(
+                body.as_slice(),
+                [
+                    BodyElement::Paragraph(_),
+                    BodyElement::PageBreak {
+                        origin: Some(PageBreakOrigin::Authored),
+                        break_line: Some(_),
+                        ..
+                    },
+                    BodyElement::Paragraph(_)
+                ]
+            ));
+        }
+        for prefix in [
+            "<w:r><w:t>    </w:t></w:r>",
+            r#"<w:r><w:t xml:space="preserve"/></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve">    </w:t></w:r>"#,
+            r#"<w:del w:id="1" w:author="a"><w:r><w:delText xml:space="preserve">    </w:delText></w:r></w:del>"#,
+            r#"<w:r><w:t xml:space="preserve">&#32;</w:t></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"><![CDATA[ ]]></w:t></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve">　</w:t></w:r>"#,
+            "<w:r><w:tab/></w:r>",
+        ] {
+            let body = streamed_body(&format!("<w:p>{prefix}<w:r>{br}</w:r></w:p>{next}"));
+            assert!(
+                matches!(
+                    body.as_slice(),
+                    [
+                        BodyElement::PageBreak {
+                            break_line: None,
+                            ..
+                        },
+                        BodyElement::Paragraph(_)
+                    ]
+                ),
+                "{prefix}"
+            );
+        }
     }
 
     #[test]

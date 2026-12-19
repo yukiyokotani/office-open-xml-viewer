@@ -67,6 +67,7 @@ const sectPr = (extra = '') => `<w:sectPr><w:pgSz w:w="4000" w:h="2800"/>
 type Options = Readonly<{
   mode?: 12 | 14 | 15;
   splitMark?: boolean;
+  fixedSpacing?: boolean;
   /** Extra children of the final sectPr (columns, document grid). */
   section?: string;
   styles?: string;
@@ -156,10 +157,10 @@ function layoutPages(body: string, options: Options = {}) {
 }
 
 function documentFor(body: string, {
-  mode, splitMark = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
+  mode, splitMark = false, fixedSpacing = false, section = '', styles = '', header, owned = false, ownSection = false, withoutBreakLines = false,
   footnotes, endnotes, numbering, rootAttributes = '',
 }: Options = {}) {
-  const settings = mode !== undefined || splitMark;
+  const settings = mode !== undefined || splitMark || fixedSpacing;
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>'],
     ['word/media/a.png', PNG],
@@ -192,6 +193,7 @@ function documentFor(body: string, {
     </w:docDefaults>${styles}</w:styles>`],
     ...(settings ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
       ${splitMark ? '<w:splitPgBreakAndParaMark/>' : ''}
+      ${fixedSpacing ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}
       ${mode !== undefined ? `<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>` : ''}
     </w:compat></w:settings>`] as [string, string]] : []),
   ]);
@@ -1178,5 +1180,147 @@ describe('font demand of the break line', () => {
     // The same family painted by visible text: the line applies.
     const visible = '<w:p><w:r><w:rPr><w:rFonts w:ascii="MarkOnlyFace" w:hAnsi="MarkOnlyFace"/></w:rPr><w:t>V</w:t></w:r></w:p>';
     expect(layout(`${lines('L', 9)}${visible}${breakPara(markOnly)}${para('TEXT')}`, { mode: 15 })[1]).toBe('');
+  });
+});
+
+describe('preserved spaces before a terminal page break', () => {
+  const spaces = '<w:t xml:space="preserve">    </w:t>';
+  const run = `<w:r>${spaces}</w:r>`;
+  const next = para('NEXT');
+  const ending = (prefix: string, props = '') =>
+    `<w:p><w:pPr>${props}</w:pPr>${prefix}<w:r><w:br w:type="page"/></w:r></w:p>`;
+  const letter = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr>';
+  const options = { mode: 15, ownSection: true } as const;
+  const mark = (size: number) => `<w:rPr>${sz(size)}</w:rPr>`;
+  const before = '<w:spacing w:before="240" w:line="240" w:lineRule="auto"/>';
+
+  it('charges space before and the mark size, ignoring the auto multiple and space font', () => {
+    const large = `<w:r><w:rPr><w:rFonts w:ascii="OnlySpaces"/>${sz(48)}</w:rPr>${spaces}</w:r>`;
+    for (const [prefix, spacing, size, overflow] of [
+      [run, AUTO(430), 22, false], ['', AUTO(430), 22, false],
+      [run, before, 22, true], ['', before, 22, false],
+      [run, AUTO(240), 48, true], [large, AUTO(240), 22, false],
+      [large, before, 22, true],
+    ] as const) {
+      const body = lines('L', 63) + ending(prefix, spacing + mark(size)) + next + letter;
+      expect(layout(body, options), prefix + spacing + size).toEqual([range('L', 63), ...(overflow ? [''] : []), 'NEXT']);
+    }
+  });
+
+  const style = '<w:pStyle w:val="Body"/>';
+  const after = '<w:spacing w:after="240"/>';
+  const autoBefore = '<w:spacing w:before="720" w:beforeAutospacing="1"/>';
+  it.each([
+    ['same-style contextual before', 18, style, style + before + '<w:contextualSpacing/>', false],
+    ['overlapping 12pt margins', 28, after, before, false],
+    ['contextual previous after', 18, style + after + '<w:contextualSpacing/>', style, false],
+    ['automatic before overrides 36pt', 38, '', autoBefore, false],
+    ['automatic before still charges 14pt', 18, '', autoBefore, true],
+    ['automatic before overrides beforeLines', 38, '', '<w:spacing w:beforeLines="500" w:beforeAutospacing="1"/>', false],
+  ] as const)('folds the ordinary paragraph gap for %s', (_, room, previous, props, overflow) => {
+    const count = (648 - room) / 10;
+    const filler = lines('L', count - 1) + para('LAST', previous);
+    const body = filler + ending(run, props + mark(22)) + next + letter;
+    const styles = '<w:style w:type="paragraph" w:styleId="Body"/>';
+    expect(layout(body, { ...options, styles })).toEqual([
+      range('L', count - 1) + ',LAST', ...(overflow ? [''] : []), 'NEXT',
+    ]);
+  });
+
+  it('charges no automatic before on a numbered break paragraph', () => {
+    // Same-list neighbours suppress automatic spacing, which the unnumbered
+    // line cannot see: a numbered paragraph keeps the mark-only charge.
+    const numbering = '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/>'
+      + '<w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>';
+    const numPr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    // 18pt left: the mark fits, the mark and a 14pt automatic before do not.
+    const filler = lines('L', 62) + para('LAST', numPr);
+    const props = numPr + '<w:spacing w:beforeAutospacing="1"/>';
+    expect(layout(filler + ending(run, props + mark(22)) + next + letter, { ...options, numbering }))
+      .toEqual([range('L', 62) + ',1.,LAST', 'NEXT']);
+  });
+
+  it('leaves beforeLines interpretation to the ordinary paragraph parser', () => {
+    // The ordinary parser currently falls back to the absolute before.
+    // Compare fit with an ordinary exact 10pt line, including when that
+    // fallback is absent, without imposing a break-specific conversion.
+    const filler = lines('L', 63);
+    for (const absolute of ['', ' w:before="240"']) {
+      const props = `<w:spacing w:beforeLines="200"${absolute}/>`;
+      const ordinary = layout(filler + para('MARK', props) + letter, options);
+      expect(layout(filler + ending(run, props) + next + letter, options)).toHaveLength(ordinary.length + 1);
+    }
+  });
+
+  it('adds the stored automatic margin under fixed spacing compatibility', () => {
+    // 28pt left before both 12pt margins and the exact 10pt mark.
+    const filler = lines('L', 61) + para('LAST', after);
+    const props = '<w:spacing w:before="240" w:beforeAutospacing="1"/>';
+    expect(layout(filler + ending(run, props) + next + letter, { ...options, fixedSpacing: true }))
+      .toEqual([range('L', 61) + ',LAST', '', 'NEXT']);
+  });
+
+  it('holds the mark at a fresh page top even with more space before than the page can fit', () => {
+    const props = '<w:pageBreakBefore/><w:spacing w:before="14400"/>';
+    expect(layout(para('FIRST') + ending(run, props) + next + letter, options)).toEqual(['FIRST', '', 'NEXT']);
+  });
+
+  it('advances once at a nextPage section and after a Cover Pages building block', () => {
+    const cover = `<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Cover Pages"/></w:docPartObj></w:sdtPr><w:sdtContent>${para('COVER')}</w:sdtContent></w:sdt>`;
+    for (const prefix of ['', run]) {
+      const section = letter.replace('<w:sectPr>', '<w:sectPr><w:type w:val="nextPage"/>');
+      const tail = ending(prefix, AUTO(240) + mark(22) + section) + next + letter;
+      expect(layout(lines('L', 30) + tail, options)).toEqual([range('L', 30), 'NEXT']);
+      expect(layout(lines('L', 64) + tail, options)).toEqual([range('L', 64), '', 'NEXT']);
+      expect(layout(cover + ending(prefix) + next + letter, options)).toEqual(['COVER', 'NEXT']);
+    }
+  });
+
+  it('uses one mark line at both 2.8pt and full width', () => {
+    const a4 = '<w:sectPr><w:pgSz w:w="11906" w:h="16841"/><w:pgMar w:top="1806" w:right="845" w:bottom="1127" w:left="578"/></w:sectPr>';
+    // Fixed filler gives the synthetic 11pt mark 22.9pt or 9.45pt of room.
+    const filler = para('L', '<w:spacing w:line="269" w:lineRule="exact"/>');
+    for (const indent of ['', '<w:ind w:left="271" w:right="10156"/>']) {
+      for (const count of [20, 50, 51]) {
+        const body = filler.repeat(count) + ending(run, AUTO(430) + indent + mark(22)) + next + a4;
+        expect(layout(body, options)).toEqual([Array(count).fill('L').join(','), ...(count === 51 ? [''] : []), 'NEXT']);
+      }
+    }
+  });
+
+  it('keeps the previous flow for excluded sources and inherited frames', () => {
+    const styles = '<w:style w:type="paragraph" w:styleId="F"><w:pPr><w:framePr w:w="1000" w:h="200" w:hRule="exact" w:hAnchor="page" w:vAnchor="page"/></w:pPr></w:style>';
+    for (const prefix of [
+      `<w:del ${REVISION}><w:r><w:delText xml:space="preserve">    </w:delText></w:r></w:del>`,
+      `<w:r><w:rPr><w:vanish/></w:rPr>${spaces}</w:r>`,
+      '<w:r><w:t>    </w:t></w:r>', '<w:r><w:tab/></w:r>', run.replace('    ', ''),
+      ...['\u00a0', '\u3000', '\t', '&#32;', '<![CDATA[ ]]>'].map(text => run.replace('    ', text)),
+      run,
+    ]) {
+      const body = lines('L', 10) + ending(prefix, prefix === run ? '<w:pStyle w:val="F"/>' : '') + next;
+      expect(layout(body, { mode: 15, styles }), prefix).toEqual([range('L', 10), 'NEXT']);
+    }
+  });
+
+  it('declines nonterminal breaks, multiple breaks and non-nextPage section ends', () => {
+    const br = '<w:r><w:br w:type="page"/></w:r>';
+    const full = lines('L', 10);
+    for (const paragraph of [
+      `<w:p>${br}${run}</w:p>`, ending(run + br),
+      ending(run, sectPr('<w:type w:val="continuous"/>')),
+    ]) {
+      const body = full + paragraph + next;
+      expect(geometry(body)).toEqual(geometry(body, { withoutBreakLines: true }));
+    }
+    expect(layout(full + ending(run + run) + next)).toEqual([range('L', 10), '', 'NEXT']);
+  });
+
+  it('keeps the standalone successor spacing and split mark policy', () => {
+    const tail = para('NEXT', '<w:spacing w:before="240"/>');
+    for (const mode of [14, 15] as const) {
+      const opts = { mode, splitMark: true };
+      expect(geometry(room12 + ending(run) + tail, opts)).toEqual(geometry(room12 + BREAK + tail, opts));
+    }
+    expect(layout(room12 + ending(run.replace('    ', ''), before) + next)).toEqual([R12, 'NEXT']);
   });
 });

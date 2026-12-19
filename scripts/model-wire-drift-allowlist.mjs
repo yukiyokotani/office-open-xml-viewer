@@ -161,6 +161,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocParagraph<type=paragraph>.__complexFieldBoundaries: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__indentsFromFloats: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__measuredText: missing-in-ts': 'internal channel',
+    'DocParagraph<type=paragraph>.__breakLineSpaces: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__justifiedCompression: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__lineExtraAbove: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__noHangingIndentTab: missing-in-ts': 'internal channel',
