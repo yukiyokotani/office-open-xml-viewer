@@ -238,6 +238,14 @@ describe('glue protection work bounds', () => {
       };
       const small = read(128);
       expect(read(512) / small).toBeLessThan(6);
+      // The spaces may lead each piece too.
+      const leading = (n: number) => {
+        visits = 0;
+        lines(Array(n).fill(' \u00a0abc'), 240, 1_000_000, { cs: true });
+        return visits;
+      };
+      const smallLeading = leading(128);
+      expect(leading(512) / smallLeading).toBeLessThan(6);
     } finally {
       SegmentQueue.prototype[Symbol.iterator] = iterator;
     }
