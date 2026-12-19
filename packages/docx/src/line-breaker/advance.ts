@@ -216,9 +216,20 @@ function slicedCapacities(
   start: number,
   end: number,
 ): LayoutTextSeg['punctuationCompressionCapacities'] {
-  const sliced = capacities
-    .filter((entry) => entry.end > start && entry.end <= end)
-    .map((entry) => Object.freeze({ ...entry, end: entry.end - start }));
+  // Ascending by `end`: the slice's first entry is found by binary search
+  // and only its own entries are read (a segment broken into many slices
+  // reads each entry about once).
+  let index = 0;
+  let high = capacities.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (capacities[middle]!.end <= start) index = middle + 1;
+    else high = middle;
+  }
+  const sliced: (typeof capacities)[number][] = [];
+  for (; index < capacities.length && capacities[index]!.end <= end; index += 1) {
+    sliced.push(Object.freeze({ ...capacities[index]!, end: capacities[index]!.end - start }));
+  }
   return sliced.length > 0 ? Object.freeze(sliced) : undefined;
 }
 

@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, SectionProps } from './types';
+import { slicedTextMetadata } from './line-breaker/advance.js';
+import type { LayoutTextSeg } from './line-breaker/model.js';
 
 // A text segment far wider than its line is read through a window
 // (line-breaker/overlong-window.ts), so breaking it over many lines costs
@@ -51,7 +53,7 @@ const section: SectionProps = {
 
 /** Line texts of one paragraph in an 80 pt band (eight characters). */
 function lines(runs: readonly (string | Record<string, unknown>)[],
-  paragraphProps: Partial<DocParagraph> = {}, compatibilityMode?: number): string[] {
+  paragraphProps: Partial<DocParagraph> = {}, settings?: number | Record<string, unknown>): string[] {
   const paragraph: DocParagraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
@@ -64,7 +66,7 @@ function lines(runs: readonly (string | Record<string, unknown>)[],
     })) as DocParagraph['runs'],
   };
   const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], section, makeCtx(),
-    {}, compatibilityMode === undefined ? undefined : { compatibilityMode } as never);
+    {}, settings === undefined ? undefined : (typeof settings === 'number' ? { compatibilityMode: settings } : settings) as never);
   return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
     if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
     return node.lines.map((line: LineLayout) => line.placements
@@ -75,29 +77,32 @@ function lines(runs: readonly (string | Record<string, unknown>)[],
 /** The prefix work and the characters measured laying out `runs`, with its
  * line texts. */
 function measured(runs: readonly (string | Record<string, unknown>)[],
-  paragraphProps?: Partial<DocParagraph>, compatibilityMode?: number,
+  paragraphProps?: Partial<DocParagraph>, settings?: number | Record<string, unknown>,
 ): Readonly<{ work: number; measuredCharacters: number; lines: string[] }> {
   work.used = 0;
   work.measured = 0;
-  const result = lines(runs, paragraphProps, compatibilityMode);
+  const result = lines(runs, paragraphProps, settings);
   return { work: work.used, measuredCharacters: work.measured, lines: result };
 }
 
 const ideographs = (n: number) => Array.from({ length: n }, (_, i) => (i % 10 === 9 ? '\u3001' : '\u7532')).join('');
 
 describe('overlong text windows', () => {
-  const scaling: readonly (readonly [string, (n: number) => readonly [readonly (string | Record<string, unknown>)[], Partial<DocParagraph>?, number?]])[] = [
+  const scaling: readonly (readonly [string, (n: number) => readonly [readonly (string | Record<string, unknown>)[], Partial<DocParagraph>?, (number | Record<string, unknown>)?]])[] = [
     ['a single-run word', (n) => [['b'.repeat(n)]]],
     ['a word with a distant hyphen', (n) => [[`${'b'.repeat(n)}-c`]]],
     ['a word with a distant optional hyphen', (n) => [['b'.repeat(n), { text: '', __optionalHyphen: true }, 'c']]],
     ['a justified word (mode 15)', (n) => [['b'.repeat(n)], { alignment: 'both' }, 15]],
     ['a run of ideographs', (n) => [[ideographs(n)]]],
+    ['a run of Thai', (n) => [['\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22'.repeat(Math.ceil(n / 7))]]],
+    ['a run of ideographs ending the paragraph in an ideographic space', (n) => [[`${'\u7532'.repeat(n)}\u3000`]]],
   ];
   for (const [name, input] of scaling) {
     it(`breaks ${name} with work linear in its length`, () => {
       const small = measured(...input(4096));
       const large = measured(...input(16384));
-      expect(large.lines.join('')).toBe(input(16384)[0].map((run) => (typeof run === 'string' ? run : '')).join(''));
+      expect(large.lines.join('')).toBe(input(16384)[0]
+        .map((run) => (typeof run === 'string' ? run : String(run.text ?? ''))).join(''));
       // Linear work grows about 4x; re-reading the rest on every line, 16x.
       expect(large.work).toBeLessThanOrEqual(small.work * 6);
       expect(large.measuredCharacters).toBeLessThan(small.measuredCharacters * 6);
@@ -136,5 +141,35 @@ describe('overlong text windows', () => {
     // overflows whole: the window placed whole hands its rest on.
     const result = lines(['b'.repeat(300), 'c'.repeat(3000)]);
     expect(result.join('')).toBe(`${'b'.repeat(300)}${'c'.repeat(3000)}`);
+  });
+
+  it('reads the rest once when a retraction requeues a piece of a window placed whole', () => {
+    // The joined follower overflows whole; the closing mark later retracts
+    // the character before it into the queue.
+    const runs = [{ text: 'aaaaaaaa', cs: true }, { text: `)${'b'.repeat(255)}\u3002${'b'.repeat(300)}`, cs: true }];
+    expect(lines(runs, { overflowPunct: false } as Partial<DocParagraph>).join('')).toBe(runs.map((run) => run.text).join(''));
+  });
+
+  it('counts no hanging ideographic space as ink', () => {
+    const text = `\u7532${'\u3000'.repeat(300)}\u4e59`;
+    expect(lines([text, ' '], { alignment: 'both' }, 15).join('')).toBe(`${text} `);
+    expect(lines([`${'\u7532'.repeat(8)}${'\u3000'.repeat(300)}\u4e59`]).map((line) => line.length)).toEqual([308, 1]);
+  });
+
+  it('reads only the marks of a slice from a long run\'s deferred compression', () => {
+    // Every window slices its source's capacities: reading them all each
+    // time is quadratic down a run of marks.
+    let reads = 0;
+    const entries = Array.from({ length: 10_000 }, (_, index) => Object.freeze({ end: index + 1, adjustmentPt: -5 }));
+    const capacities = new Proxy(entries, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/u.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const segment = { text: '\u3001'.repeat(10_000), punctuationCompressionCapacities: capacities } as unknown as LayoutTextSeg;
+    const sliced = slicedTextMetadata(segment, 9_000, 9_010).punctuationCompressionCapacities;
+    expect(sliced?.map((entry) => entry.end)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reads).toBeLessThan(100);
   });
 });
