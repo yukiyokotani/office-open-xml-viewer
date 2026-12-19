@@ -91,7 +91,9 @@ function measured(runs: readonly (string | Record<string, unknown>)[],
 
 const ideographs = (n: number) => Array.from({ length: n }, (_, i) => (i % 10 === 9 ? '\u3001' : '\u7532')).join('');
 
-describe('overlong text windows', () => {
+// The cases lay out 16k-character paragraphs and judge counted work, not
+// time; a slow runner only needs longer.
+describe('overlong text windows', { timeout: 60_000 }, () => {
   const scaling: readonly (readonly [string, (n: number) => readonly [readonly (string | Record<string, unknown>)[], Partial<DocParagraph>?, (number | Record<string, unknown>)?]])[] = [
     ['a single-run word', (n) => [['b'.repeat(n)]]],
     ['a word with a distant hyphen', (n) => [[`${'b'.repeat(n)}-c`]]],
