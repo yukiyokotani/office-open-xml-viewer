@@ -1,3 +1,4 @@
+import { holdsUnreadText } from './overlong-window.js';
 import { textBreakOffsetAt } from './text-break-window.js';
 import { rubyCellOf } from './ruby-cell.js';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
@@ -132,6 +133,10 @@ export function measureJoinedTextUnit(
   };
   let groupW = w;
   let groupTrail = s.fitTextRegionIndex === undefined ? trailingSpaceW : 0;
+  // Unread text of an overlong source follows `s` (overlong-window.ts): the
+  // queue's next segment follows that text, and the unit, already wider
+  // than a line, goes on inside `s`'s source as a prefix unit does.
+  if (holdsUnreadText(s)) return { width: groupW, trailingSpace: groupTrail, next: s, pieces };
   let index = 0;
   let next: LayoutSeg | undefined;
   for (const f of following) {

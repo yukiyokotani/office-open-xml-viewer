@@ -1,7 +1,7 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
 import { isTopLineInkless } from './top-line-punctuation.js';
-import { wholeOverlongRest } from './overlong-window.js';
+import { holdsUnreadText, wholeOverlongRest } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -361,7 +361,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   // The character before this piece, across the joined pieces of the unit.
   let previousText: string | undefined;
   let count = [...prefix].length;
-  for (let next = items.next(); prefix === segment.text && !next.done
+  // Unread text of an overlong source follows a window (overlong-window.ts).
+  for (let next = items.next(); prefix === segment.text && !holdsUnreadText(segment) && !next.done
     && 'text' in next.value && next.value.joinPrev === true; next = items.next()) {
     before += operationState.strAdvance(segment, prefix);
     previousText = lastCharacterOf(prefix) ?? previousText;

@@ -242,4 +242,28 @@ describe('overlong text windows', () => {
       section = saved;
     }
   });
+
+  it('takes a window\'s minimal unit past its end', () => {
+    // 2 pt available: the ideograph and its hanging spaces are one unit.
+    expect(lines([`\u7532${'\u3000'.repeat(255)}\u4e59`], { indentLeft: 78 }).map((line) => line.length)).toEqual([256, 1]);
+    expect(lines([`\u7532${'\u3000'.repeat(1000)}\u4e59`], { indentLeft: 78 }).map((line) => line.length)).toEqual([1001, 1]);
+    expect(lines([`\u7532${'\u3000'.repeat(256)}`], { indentLeft: 78 }).join('')).toBe(`\u7532${'\u3000'.repeat(256)}`);
+  });
+
+  it('measures a joined follower after explicit breaks once', () => {
+    const input = (n: number) => ['bbbbbbb-'.repeat(n / 8) + 'b', { text: 'c'.repeat(n), cs: true }];
+    const small = measured(input(4096));
+    const large = measured(input(16384));
+    expect(large.lines.join('')).toBe(`${'bbbbbbb-'.repeat(2048)}b${'c'.repeat(16384)}`);
+    expect(large.work).toBeLessThan(small.work * 6);
+  });
+
+  it('collects a justified unit up to a window\'s unread text', () => {
+    const input = (n: number) => measured(['b'.repeat(n + 4), { text: 'c'.repeat(n), cs: true }], { alignment: 'both' }, 15);
+    const small = input(2048);
+    const large = input(8192);
+    expect(large.lines.join('')).toBe(`${'b'.repeat(8196)}${'c'.repeat(8192)}`);
+    expect(large.measuredCharacters).toBeLessThan(small.measuredCharacters * 6);
+    expect(large.work).toBeLessThan(small.work * 6);
+  });
 });

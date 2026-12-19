@@ -38,6 +38,7 @@ export interface OverlongWindowContext {
   readonly reservePrefixWork: (utf16Units: number) => void;
   readonly breakerState: {
     justifiedUnitEnd: LayoutSeg | undefined;
+    readonly queue: { unshift(segment: LayoutSeg): void };
   };
 }
 
@@ -94,7 +95,19 @@ function ownedWindow(segment: LayoutTextSeg): Readonly<{ window: OverlongWindow;
 /** Whether text of `segment`'s source follows it unread: the queue's next
  * segment follows that text, not `segment`, so no unit joins across. */
 export function holdsUnreadText(segment: LayoutSeg): boolean {
-  return 'text' in segment && ownedWindow(segment) !== undefined;
+  if (!('text' in segment)) return false;
+  const owned = ownedWindow(segment);
+  return owned !== undefined && owned.window.end < owned.window.source.text.length;
+}
+
+/** The first character after `segment` in its source, when text of the
+ * source follows it unread (holdsUnreadText): lookahead past `segment`
+ * reads it there, not in the queue. Null when no text of `segment`'s source
+ * is unread. */
+export function unreadFollowingCharacter(segment: LayoutSeg): string | null {
+  if (!holdsUnreadText(segment)) return null;
+  const window = (segment as LayoutTextSeg).overlongWindow!;
+  return String.fromCodePoint(window.source.text.codePointAt(window.end)!);
 }
 
 function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
@@ -196,9 +209,13 @@ export function windowOverlongText(context: OverlongWindowContext, segment: Layo
       // the whole rest after it.
       windowed = wholeOverlongRest(segment)!;
     } else {
-      const end = windowEnd(context, segment, window.source, start);
-      windowed = sourceSlice(segment, window.source, start, end ?? window.source.text.length);
-      if (end !== undefined) windowed.overlongWindow = { ...window, end };
+      const length = window.source.text.length;
+      const found = windowEnd(context, segment, window.source, start);
+      // A window widened from this start keeps at least its widened end.
+      const widened = window.minStart === start && window.minEnd !== undefined;
+      const end = widened ? Math.max(found ?? length, window.minEnd!) : found ?? length;
+      windowed = sourceSlice(segment, window.source, start, end);
+      if (end < length || widened) windowed.overlongWindow = { ...window, end };
       else windowed.withinWindowInk = windowInkBound(context);
     }
   } else {
@@ -218,6 +235,27 @@ export function windowOverlongText(context: OverlongWindowContext, segment: Layo
   // which now goes on as its window.
   if (context.breakerState.justifiedUnitEnd === segment) context.breakerState.justifiedUnitEnd = windowed;
   return windowed;
+}
+
+/** Queue `segment` again as a window twice as long, when it is the piece
+ * holding a window's end and a split was about to place it whole: the
+ * window's end is no line break, so its minimal unit (a cluster with its
+ * hanging spaces, kinsoku marks or combining marks) may go on past it. The
+ * caller ends its processing of `segment` before changing any line state.
+ * Lengths double, so a unit of n code units is found reading O(n). */
+export function requeueWiderWindow(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
+  const owned = ownedWindow(segment);
+  if (owned === undefined) return false;
+  const { window, start } = owned;
+  const source = window.source;
+  if (window.end >= source.text.length || !source.text.startsWith(segment.text, start)) return false;
+  const minEnd = boundaryFrom(context, source.text, start, start + 2 * Math.max(FIRST_WINDOW, window.end - start))
+    ?? source.text.length;
+  const wider = sourceSlice(segment, source, start, minEnd);
+  wider.overlongWindow = { ...window, end: minEnd, minEnd, minStart: start };
+  if (context.breakerState.justifiedUnitEnd === segment) context.breakerState.justifiedUnitEnd = wider;
+  context.breakerState.queue.unshift(wider);
+  return true;
 }
 
 /** The whole rest of the source from `segment`, when `segment` is the piece

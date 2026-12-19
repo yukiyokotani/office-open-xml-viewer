@@ -4,7 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
-import { holdsUnreadText, windowOverlongText } from './overlong-window.js';
+import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, windowOverlongText } from './overlong-window.js';
 import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -320,6 +320,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     // A segment that goes on past the cluster and fits is placed whole as
     // it is by the paths below.
     if (continuation > 0 && (whole || !fitsLineWidth(breakerState.currentWidth + prospectiveWidth, availW()))) {
+      if (whole && requeueWiderWindow(context, s)) return;
       const head = s.text.slice(0, continuation);
       const headWidth = whole ? w : context.strNaturalAdvance(s, head);
       const headSegment: LayoutTextSeg = whole ? s : {
@@ -619,7 +620,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       trailingOverflowCharacter,
       () => trimmed.length < s.text.length
         ? String.fromCodePoint(s.text.codePointAt(trimmed.length)!)
-        : queuedFollowingCharacter(context),
+        : queuedFollowingCharacter(context, s),
       context.kinsoku,
       s.verticalRun === true,
     ) &&
@@ -1325,7 +1326,9 @@ function processTabSegment(
 /** The first character of the next queued text, or `undefined` when no text
  * segment follows (a tab, drawing or break starts no text). Empty pieces are
  * skipped. */
-function queuedFollowingCharacter(context: BreakOpportunityIteratorContext): string | undefined {
+function queuedFollowingCharacter(context: BreakOpportunityIteratorContext, segment?: LayoutSeg): string | undefined {
+  const unread = segment === undefined ? null : unreadFollowingCharacter(segment);
+  if (unread !== null) return unread;
   for (const follower of context.breakerState.queue) {
     if (!('text' in follower)) return undefined;
     if (follower.text.length > 0) return String.fromCodePoint(follower.text.codePointAt(0)!);
@@ -1361,7 +1364,9 @@ function mixedSeamCandidate(
   fitWidth: number,
 ): MixedSpaceCandidate {
   const pieces: { segment: LayoutTextSeg; text: string }[] = [{ segment, text }];
-  if (text !== segment.text || text.length === 0 || text.endsWith(' ')) return { pieces, fitWidth };
+  // Unread text of an overlong source goes on after `segment`
+  // (overlong-window.ts): the candidate, already wider than a line, ends here.
+  if (text !== segment.text || text.length === 0 || text.endsWith(' ') || holdsUnreadText(segment)) return { pieces, fitWidth };
   const { kinsoku, strAdvance } = context;
   const pairIllegal = (previous: string, next: string): boolean => kinsoku.enabled && (
     kinsoku.lineEndForbidden.has(previous.codePointAt(0)!) ||
@@ -1661,6 +1666,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     const room = availW() - breakerState.currentWidth;
     const semanticSplit = explicitTextSplit(s, room);
     const split = semanticSplit || emergencyTextSplit(s, room);
+    // A window's end is no break: its unit may go on past it.
+    if (split >= s.text.length && requeueWiderWindow(context, s)) return;
     // An explicit hyphen/URL opportunity is a legal break; any other split is forced,
     // and so is a retained prefix (even one whole grapheme) wider than the gap.
     if ((semanticSplit === 0 && split < s.text.length)
@@ -1723,6 +1730,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // advance, not on the follower's standalone width.
       const remaining = availW() - breakerState.currentWidth - leadingSeamPair;
       const split = emergencyTextSplit(s, remaining, true);
+      if ((remaining > 0 || s.hardJoinPrev === true) && split >= s.text.length && requeueWiderWindow(context, s)) return;
       // Splitting a glued member, or letting it overflow, forces its unit.
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
         ? s.text.slice(0, split) : s.text;
@@ -1785,6 +1793,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       && wordTabGlueUnit(s, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
       const remaining = availW() - breakerState.currentWidth;
       const split = emergencyTextSplit(s, remaining);
+      if (split >= s.text.length && requeueWiderWindow(context, s)) return;
       if (split < s.text.length || placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
         context.forcedPlacement(breakerState.currentWidth + context.minimalLegalTextWidth(s), 0);
       }
@@ -1988,9 +1997,7 @@ function prepareAtomicTextFit(
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !(s.seaBreaks && s.seaBreaks.length > 0))
   ) {
-    // Unread text of an overlong source follows `s` (the queue's next segment
-    // follows that text): the unit, wider than a line either way, ends at `s`.
-    const group = measureJoinedTextUnit(s, holdsUnreadText(s) ? [] : breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix');
+    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix');
     const groupFitWidth = fitWidthFor(group.width, group.trailingSpace, group.next, group.pieces);
     // WORD_OVERLONG_HEAD_AFTER_ANCHOR: a line holding only inkless items
     // (anchor characters, mark metrics) is still the unit's empty line. The
@@ -2037,7 +2044,8 @@ function prepareAtomicTextFit(
     let chunkTrail = trailingSpaceW;
     const chunkTail: { segment: LayoutSeg }[] = [{ segment: s }];
     let next = breakerState.queue.peek();
-    if (!s.text.endsWith(' ')) {
+    // Unread text of an overlong source follows `s` (overlong-window.ts).
+    if (!s.text.endsWith(' ') && !holdsUnreadText(s)) {
       const following = breakerState.queue[Symbol.iterator]();
       for (let step = following.next(); !step.done; step = following.next()) {
         const f = step.value;
@@ -2196,7 +2204,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       !wordCjkClosingMarkHangRefused(
         context.cjkClosingMarkHang,
         allChars[split]!,
-        () => split + 1 < allChars.length ? allChars[split + 1] : queuedFollowingCharacter(context),
+        () => split + 1 < allChars.length ? allChars[split + 1] : queuedFollowingCharacter(context, s),
         context.kinsoku,
         s.verticalRun === true,
       );
@@ -2397,6 +2405,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     // (kinsoku pair with the next character, here or in a following run).
     const nextCharacter = (head: string): string | undefined => {
       if (head.length < s.text.length) return [...s.text.slice(head.length)][0];
+      const unread = unreadFollowingCharacter(s);
+      if (unread !== null) return unread;
       for (const follower of breakerState.queue) {
         if (!('text' in follower)) return undefined;
         if (follower.text.length > 0) return [...follower.text][0];
@@ -2450,6 +2460,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       punctuationOverflow = Math.max(0, punctuationOverflowOf!(inside(prefix)));
     }
   }
+  // A window's end is no break: the head's unit may go on past it.
+  if (prefix.length >= s.text.length && requeueWiderWindow(context, s)) return;
   if (breakerState.currentLine.length === 0) {
     // minSplit keeps progress on an empty line even when no legal prefix
     // fits; that retained prefix is forced unless a legal one exists.
@@ -2535,6 +2547,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const legalForcedUtf16 =
       legalTextSplitAtOrBefore(s, forcedUtf16) || emergencyTextSplit(s, availW(), true);
     const firstChar = s.text.slice(0, legalForcedUtf16);
+    if (firstChar.length >= s.text.length && requeueWiderWindow(context, s)) return;
     if (firstChar) {
       const fw = strNaturalAdvance(s, firstChar);
       const headSeg: LayoutTextSeg = {
@@ -2612,6 +2625,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // round-off slack (fitsLineWidth).
   const fitAvailable = available + LINE_FIT_EPSILON_PX;
   const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
+  if (split >= s.text.length && requeueWiderWindow(context, s)) return;
   if (split > 0 && breakerState.currentLine.length === 0
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
     context.forcedPlacement(context.minimalLegalTextWidth(s));
@@ -2682,6 +2696,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     let gsplit = fitSeaWordPrefix(firstWord, graphemes, 0, fitAvailable, measureSub, monotone);
     if (gsplit <= 0) gsplit = graphemes.length > 0 ? graphemes[0] : firstWord.length;
     gsplit = legalTextSplitAtOrBefore(s, gsplit) || emergencyTextSplit(s, available, true);
+    if (gsplit >= s.text.length && requeueWiderWindow(context, s)) return;
     const prefix = s.text.slice(0, gsplit);
     const pw = strNaturalAdvance(s, prefix);
     addToLine(

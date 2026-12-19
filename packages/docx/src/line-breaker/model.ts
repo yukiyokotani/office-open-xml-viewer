@@ -27,6 +27,11 @@ export interface OverlongWindow {
   readonly sourceSegIndex: number;
   readonly sourceCharOffset: number;
   readonly end: number;
+  /** The end no window starting at {@link minStart} falls short of, after a
+   * split found its minimal unit reaching a window's end there
+   * (overlong-window.ts). */
+  readonly minEnd?: number;
+  readonly minStart?: number;
 }
 
 export interface LineBoundary {
