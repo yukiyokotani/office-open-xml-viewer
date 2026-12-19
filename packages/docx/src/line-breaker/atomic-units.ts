@@ -1,4 +1,4 @@
-import { holdsUnreadText } from './overlong-window.js';
+import { holdsUnreadText, inkAdvance } from './overlong-window.js';
 import { textBreakOffsetAt } from './text-break-window.js';
 import { rubyCellOf } from './ruby-cell.js';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
@@ -112,6 +112,10 @@ export function measureFitTextUnit(
 export function measureJoinedTextUnit(
   s: LayoutTextSeg, following: Iterable<LayoutSeg>, measurement: AtomicTextMeasurement,
   w = measurement.segAdvance(s), trailingSpaceW = 0, startIndex = 0, atLineStart = false, mode: 'prefix' | 'whole-word' | 'whole-leader' = 'prefix',
+  /** Stop once the unit's ink (inkAdvance) exceeds this, with `next` the
+   * last piece's segment, as a prefix unit stops: no line admits the unit,
+   * so its rest changes no decision (overlong-window.ts WINDOW_LINES). */
+  stopPastInkPx = Infinity,
 ): Readonly<{
   width: number;
   trailingSpace: number;
@@ -137,6 +141,7 @@ export function measureJoinedTextUnit(
   // queue's next segment follows that text, and the unit, already wider
   // than a line, goes on inside `s`'s source as a prefix unit does.
   if (holdsUnreadText(s)) return { width: groupW, trailingSpace: groupTrail, next: s, pieces };
+  let ink = stopPastInkPx === Infinity ? 0 : inkAdvance(firstText, w);
   let index = 0;
   let next: LayoutSeg | undefined;
   for (const f of following) {
@@ -172,6 +177,10 @@ export function measureJoinedTextUnit(
     groupTrail = trimmed.length === 0 && groupTrail > 0 ? groupTrail + trailing : trailing;
     if (end < f.text.length || !fixedCell && explicitEnd !== undefined && hardEnd === undefined) break;
     next = undefined;
+    if (stopPastInkPx !== Infinity) {
+      ink += inkAdvance(prefix, fw);
+      if (ink > stopPastInkPx) { next = f; break; }
+    }
   }
   return { width: groupW, trailingSpace: groupTrail, next, pieces };
 }

@@ -1,4 +1,4 @@
-import { holdsUnreadText } from './overlong-window.js';
+import { holdsUnreadText, inkAdvance } from './overlong-window.js';
 import { lineEndSpaceCharged, rtlLineEndSpaceHangsAt, trailingSpaceSuffixWidth } from './atomic-units.js';
 import { computeLineVisualOrder } from '../bidi-line.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -37,8 +37,15 @@ export function placeOptionalHyphenPrefix(
   if (!first.optionalHyphenWord || first.joinPrev && context.breakerState.currentLine.length > 0) return false;
   context.reservePrefixWork(first.text.length + 1);
   const members = [first];
+  // Past a line's width of the word's non-space advance no marker fits and
+  // no space compression admits the word, so the scan stops there: a word
+  // broken between graphemes over many lines is scanned once per line.
+  const memberInk = (member: LayoutTextSeg) => member.optionalHyphen ? 0 : inkAdvance(member.text, context.segAdvance(member));
+  let ink = memberInk(first);
   for (const next of holdsUnreadText(first) ? [] : context.breakerState.queue) {
     if (!('text' in next) || !next.joinPrev) break;
+    if (ink > context.availW()) break;
+    ink += memberInk(next);
     context.reservePrefixWork(next.text.length + 1);
     members.push(next);
   }

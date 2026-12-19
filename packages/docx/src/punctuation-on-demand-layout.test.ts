@@ -246,6 +246,17 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe(`${'甲'.repeat(19)}1111）`);
   });
 
+  it('breaks a joined unit the marks cannot admit at its hyphen', () => {
+    // a abc-def）） in an 89pt band: the whole unit overflows by more than
+    // its marks can give, so the line ends at the hyphen.
+    const lead = run('a ').replace('<w:sz w:val="40"/>', '<w:sz w:val="16"/>');
+    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89 });
+    const node = layout(body, '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+    expect(texts).toEqual(['a abc-', 'def））']);
+  });
+
   it('admits a joined unit by the pieces it measured, not their whole segments', () => {
     // 1111 and ） (joined across a kerning seam) overflow a 216pt band by
     // more than the room of the one mark inside the unit; the 、 later in

@@ -4,7 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
-import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, windowOverlongText } from './overlong-window.js';
+import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
 import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -1734,7 +1734,22 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // fits the actual remaining band. This bases the decision on the group
       // advance, not on the follower's standalone width.
       const remaining = availW() - breakerState.currentWidth - leadingSeamPair;
-      const split = emergencyTextSplit(s, remaining, true);
+      // A seam between grapheme clusters of one word (a formatting seam) is
+      // no break opportunity, but a word wider than the line breaks between
+      // graphemes anyway, at this seam too when none of the member fits
+      // (the whole-word rule of §17.3.1 has no break left to offer). Seams
+      // inside a cluster, hard joins, a member led by a line-start-forbidden
+      // character, fitText cells, tate-chu-yoko cells (set on one line
+      // whole, §17.3.2.10) and a member that fits as placed keep the member
+      // on the line.
+      const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
+        && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
+        && lineClusterContinuation(breakerState.currentLine, s) === 0
+        && !context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1)
+        && placedAdvanceExceeds(context, s, s.text);
+      let split = emergencyTextSplit(s, remaining, !seamBreakable);
+      // A line with nothing visible on it still takes a grapheme.
+      if (split === 0 && seamBreakable && !(breakerState.currentWidth > 0)) split = emergencyTextSplit(s, remaining, true);
       if ((remaining > 0 || s.hardJoinPrev === true) && split >= s.text.length && requeueWiderWindow(context, s)) return;
       // Splitting a glued member, or letting it overflow, forces its unit.
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
@@ -1751,6 +1766,30 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           lineAdvanceFrom(breakerState.currentLine, unitStart) - suffix + minimal,
           unitStart,
         );
+      }
+      if (seamBreakable && split < s.text.length) {
+        // The line ends at the split; the rest leads the next line, where it
+        // is admitted afresh instead of measuring the joined chain again.
+        if (split > 0) {
+          const prefix = s.text.slice(0, split);
+          const pw = strNaturalAdvance(s, prefix);
+          addToLine(
+            {
+              ...s,
+              ...RESET_SLICED_TEXT_MEASUREMENT,
+              text: prefix,
+              measuredWidth: pw,
+              ...slicedTextMetadata(s, 0, prefix.length),
+            },
+            pw,
+            h,
+            asc,
+            desc,
+          );
+        }
+        flush(undefined, false, advanceLineBoundary(s.src!, split));
+        queueEmergencyTail(s, split);
+        return;
       }
       if ((remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length) {
         const prefix = s.text.slice(0, split);
@@ -1855,6 +1894,13 @@ function decideLineStartCompression(context: BreakOpportunityIteratorContext, s:
  * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a line led by a compressed mark is
  * laid out as in a measure wider by its half cell, and nothing else changes,
  * so its decisions about what a whole line holds see that measure too. */
+/** Lookahead bound of a joined unit's admission: WINDOW_LINES of the widest
+ * measure it is compared against, the band, the whole line (kinsoku
+ * retraction) or the unnarrowed line (WORD_OVERLONG_HEAD_AFTER_ANCHOR). */
+function joinedUnitInkBound(context: BreakOpportunityIteratorContext): number {
+  return WINDOW_LINES * Math.max(context.availW(), wholeLineMeasure(context), context.maxWidth);
+}
+
 function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
   const { breakerState } = context;
   return lineFitWidth(context, breakerState.lineMaxWidth) + breakerState.lineStartCompressionPx;
@@ -1971,7 +2017,8 @@ function prepareAtomicTextFit(
   // full segment fits but the next legal follower prefix does not, select
   // that opportunity before placing the leader; otherwise the tail forces overflow.
   if (!preferWholeWord && s.explicitBreaks && follower?.joinPrev) {
-    const whole = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'whole-leader');
+    const whole = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'whole-leader',
+      joinedUnitInkBound(context));
     const wholeFitWidth = fitWidthFor(whole.width, whole.trailingSpace, whole.next, whole.pieces);
     if (!fitsLineWidth(breakerState.currentWidth + wholeFitWidth, availW())
       && onDemandUnitOverflow(context, whole.pieces, wholeFitWidth) === undefined) {
@@ -2007,7 +2054,8 @@ function prepareAtomicTextFit(
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !(s.seaBreaks && s.seaBreaks.length > 0))
   ) {
-    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix');
+    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix',
+      joinedUnitInkBound(context));
     const groupFitWidth = fitWidthFor(group.width, group.trailingSpace, group.next, group.pieces);
     // WORD_OVERLONG_HEAD_AFTER_ANCHOR: a line holding only inkless items
     // (anchor characters, mark metrics) is still the unit's empty line. The

@@ -338,7 +338,8 @@ it('keeps multi-seam words on their existing slot path without repeated full-tai
     // Exactly the two distinct one-scalar shapes are measured and cached.
     // This retains the baseline placement/measurement path, rather than
     // repeatedly native-shaping each remaining joined word tail.
-    expect(lines).toHaveLength(1);
+    // A word wider than the 12pt line breaks between graphemes at its seams.
+    expect(lines.length).toBeGreaterThan(1);
     expect(measuredUnits).toBe(2);
   }
 });

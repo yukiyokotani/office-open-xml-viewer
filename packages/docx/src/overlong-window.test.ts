@@ -279,7 +279,7 @@ describe('overlong text windows', { timeout: 60_000 }, () => {
     expect(hyphen[0]).toBe('');
   });
 
-  it('reads block-snapped grid text whole', () => {
+  it('windows block-snapped grid text by its natural advance', () => {
     const saved = section;
     section = { ...section, docGridType: 'snapToChars', docGridLinePitch: 20, docGridCharSpace: 0 } as SectionProps;
     try {

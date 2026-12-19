@@ -691,17 +691,19 @@ export function condensedSpacingMayFloor(
  * whole with its signed pitch until a unit floors, so ligatures and kerning
  * wider than a unit's context can make a longer prefix slightly narrower; the
  * search tolerates that: it returns only a prefix it measured to fit, and at
- * worst ends such a line a little early. Measuring every offset instead is
- * quadratic down a long run and exhausts the prefix-work quota. Outside the
- * floor (§17.3.2.14 fitText with a negative gap) the signed per-gap
- * arithmetic shrinks a longer prefix by design, and callers keep the exact
- * full scan. */
+ * worst ends such a line a little early. Negative run pitch that a grid
+ * delta outweighs (condensedSpacingMayFloor false) still adds a non-negative
+ * pitch after each character. Measuring every offset instead is quadratic
+ * down a long run and exhausts the prefix-work quota. Outside the floor
+ * (§17.3.2.14 fitText with a negative gap) the signed per-gap arithmetic
+ * shrinks a longer prefix by design, and callers keep the exact full scan;
+ * so does tate-chu-yoko, which owns its allocation. */
 export function canBisectPrefixFit(
   seg: LayoutTextSeg,
-  grid: DocGridCtx | undefined,
+  _grid: DocGridCtx | undefined,
   scale: number,
 ): boolean {
-  return charSpacingDeltaPx(seg, scale) >= 0 || condensedSpacingMayFloor(seg, grid, scale);
+  return charSpacingDeltaPx(seg, scale) >= 0 || seg.fitTextPerGapPx === undefined && seg.tateChuYoko !== true;
 }
 
 

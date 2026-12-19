@@ -164,11 +164,18 @@ export function candidateUnitIsSingleton(first: LayoutSeg, next: LayoutSeg | und
 
 /** A complete next text unit, including its separator runs. Opaque cells are
  * indivisible units of their own. No following-word eligibility lookahead. */
-export function candidateUnit(first: LayoutSeg, queue: Iterable<LayoutSeg>): LayoutSeg[] {
+export function candidateUnit(
+  first: LayoutSeg, queue: Iterable<LayoutSeg>,
+  /** Stop once the members' ink exceeds `bound` (overlong-window.ts
+   * WINDOW_LINES): no compression admits the unit past it. */
+  stopPastInk?: Readonly<{ bound: number; ink: (segment: LayoutTextSeg) => number }>,
+): LayoutSeg[] {
   const segments = [first];
   if (!('text' in first) || rubyCellOf(first) || first.fitTextRegionIndex !== undefined) return segments;
   let hasSeparator = first.text.endsWith(' ');
+  let ink = stopPastInk ? stopPastInk.ink(first) : 0;
   for (const next of queue) {
+    if (stopPastInk && ink > stopPastInk.bound) break;
     // Unread text of an overlong source follows the last member
     // (overlong-window.ts); the queue's next segment follows that text.
     if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)) break;
@@ -176,6 +183,7 @@ export function candidateUnit(first: LayoutSeg, queue: Iterable<LayoutSeg>): Lay
     // The shared stop predicate already excluded every non-text follower.
     const nextText = (next as LayoutTextSeg).text;
     if (nextText.length > 0) hasSeparator = nextText.endsWith(' ');
+    if (stopPastInk) ink += stopPastInk.ink(next as LayoutTextSeg);
   }
   return segments;
 }

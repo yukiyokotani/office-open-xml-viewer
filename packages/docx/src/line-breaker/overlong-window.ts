@@ -45,8 +45,20 @@ export interface OverlongWindowContext {
 /** The shortest segment worth a window, in UTF-16 code units. */
 const FIRST_WINDOW = 256;
 
-/** Lines of ink a window holds beyond its start. */
-const WINDOW_LINES = 4;
+/** Lines of ink a window holds beyond its start. Lookahead through a word
+ * joined from several runs stops at as many lines of ink (atomic-units.ts,
+ * line-gaps.ts): no compression shrinks ink by that factor and only one
+ * character hangs, so no line admits what lies past it. */
+export const WINDOW_LINES = 4;
+
+/** The ink a lookahead bound counts for a piece of advance `advance`: all
+ * of it, or none when the piece holds a U+0020 or U+3000 space, which may
+ * hang or compress at a line end. Counting less ink only reads further, and
+ * a piece is measured only as the contiguous range it is (a space-stripped
+ * string is no range of its segment). */
+export function inkAdvance(text: string, advance: number): number {
+  return /[ \u3000]/u.test(text) ? 0 : advance;
+}
 
 /** The ascending break offsets inside (start, end], rebased to `start`,
  * reading only those (a source broken into many windows reads each once). */
@@ -113,15 +125,18 @@ export function unreadFollowingCharacter(segment: LayoutSeg): string | null {
 function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
   return segment.text.length > FIRST_WINDOW && segment.src !== undefined && !(segment.withinWindowInk !== undefined && segment.withinWindowInk <= windowInkBound(context))
     && placedUnitOf(segment) === undefined && segment.fitTextRegionIndex === undefined
-    && !segment.tateChuYoko && !segment.verticalRun && segment.metricOnly !== true && !segment.optionalHyphen
+    && !segment.tateChuYoko && segment.metricOnly !== true && !segment.optionalHyphen
     // Signed spacing outside the advance floor (a negative fitText gap) can
     // make a longer prefix narrower: no prefix bounds what follows it.
-    && canBisectPrefixFit(segment, context.characterGrid, context.scale)
-    // A snapped Latin or complex-script block rounds up as a whole
-    // (snapToCharsAllocatedWidthPx): the advances of its pieces do not add
-    // up to its own, so no sum of them bounds a window's ink. Such text is
-    // read whole, as before windows.
-    && !['latin', 'complexScript'].includes(snapToCharsClass(segment, context.characterGrid) ?? '');
+    && canBisectPrefixFit(segment, context.characterGrid, context.scale);
+}
+
+/** A snapped Latin or complex-script block rounds up as a whole
+ * (snapToCharsAllocatedWidthPx): its pieces' snapped advances do not add up
+ * to its own. Its natural advance does, and its allocation in any line block
+ * is at least that natural advance less one cell of the block's slack. */
+function blockSnapped(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
+  return ['latin', 'complexScript'].includes(snapToCharsClass(segment, context.characterGrid) ?? '');
 }
 
 /** A window holds more ink than this, past its last cluster. */
@@ -144,7 +159,8 @@ function isHangingSpace(code: number): boolean {
  * as it is placed. */
 function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, source: LayoutTextSeg, start: number): number | undefined {
   const text = source.text;
-  const bound = windowInkBound(context);
+  const block = blockSnapped(context, source);
+  const bound = windowInkBound(context) + (block ? (context.characterGrid?.characterPitchPt ?? 0) * context.scale : 0);
   let ink = 0;
   let position = start;
   while (position < text.length) {
@@ -158,7 +174,8 @@ function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, sourc
     if (stretchEnd <= position) break;
     context.reservePrefixWork(stretchEnd - position);
     const stretch = sourceSlice(segment, source, position, stretchEnd);
-    ink += context.prospectiveSnapAdvance(stretch, context.strNaturalAdvance(stretch, stretch.text));
+    const natural = context.strNaturalAdvance(stretch, stretch.text);
+    ink += block ? natural : context.prospectiveSnapAdvance(stretch, natural);
     position = stretchEnd;
     if (ink > bound) {
       // The ink so far ends at the first cluster boundary from here; the
