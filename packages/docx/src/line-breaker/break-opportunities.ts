@@ -56,6 +56,7 @@ import {
 import {
   extendThroughTrailingIdeographicSpaces,
   hasCJKBreakOpportunity,
+  isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
@@ -121,6 +122,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'lineEdgeRules'
   | 'strNaturalAdvance'
   | 'retractCurrentLineForLeadingKinsoku'
+  | 'retractCurrentLineBeforeGlue'
   | 'retractLineEndForbidden'
   | 'keepLeadingKinsokuWithCurrentLine'
   | 'explicitTextSplit'
@@ -149,6 +151,25 @@ function joinedUnitStart(line: readonly LayoutSeg[]): number {
     index -= 1;
   }
   return Math.max(0, index);
+}
+
+/** The line's text ends in a glue character, U+0020 aside. */
+function lineEndsWithGlue(line: readonly LayoutSeg[]): boolean {
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item)) return false;
+    for (let at = item.text.length - 1; at >= 0; at -= 1) {
+      const code = item.text.charCodeAt(at);
+      if (code !== 0x20) return isWordGlueCodeUnit(code);
+    }
+  }
+  return false;
+}
+
+/** WORD_GLUE_CHARACTER_NO_BREAK: a glue character on either side of the
+ * seam before `next`, U+0020 aside, joins it to the line. */
+function gluedSeam(line: readonly LayoutSeg[], next: LayoutTextSeg): boolean {
+  return isWordGlueCodeUnit(next.text.charCodeAt(0)) || lineEndsWithGlue(line);
 }
 
 /** The single rollback predicate of a narrowed gap: the head unit's placed
@@ -1713,6 +1734,23 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       return;
     }
     if (s.joinPrev) {
+      // WORD_GLUE_CHARACTER_NO_BREAK: a member glued by a glue character
+      // takes its unit down from the line's last break before it (a space or
+      // a CJK boundary: joined-unit admission does not judge a unit led by
+      // CJK text, nor one whose earlier members fitted). With no such break
+      // the unit is wider than a line and is broken between graphemes below.
+      const glued = s.breakBefore !== false && s.hardJoinPrev !== true && s.fitTextRegionIndex === undefined
+        && gluedSeam(breakerState.currentLine, s)
+        && lineClusterContinuation(breakerState.currentLine, s) === 0;
+      if (glued) {
+        const retraction = context.retractCurrentLineBeforeGlue(s);
+        if (retraction.kind === 'retracted') {
+          flush(undefined, false, retraction.tail.src);
+          breakerState.queue.unshift(s);
+          queueRetraction(breakerState.queue, retraction);
+          return;
+        }
+      }
       // LB14 and the other UAX glue rules prohibit a line boundary at this
       // source seam. If the complete glued group is wider than the fresh
       // line, split this member at the widest legal grapheme boundary that
@@ -1753,6 +1791,15 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           desc,
         );
         queueEmergencyTail(s, split);
+        return;
+      }
+      // WORD_GLUE_CHARACTER_NO_BREAK: a unit glued by a glue character that
+      // is wider than a line is broken between graphemes, at this seam too
+      // when none of the member fits beside the unit's start.
+      if (glued) {
+        // The member leads the fresh line, outside the unit it continued.
+        flush(undefined, false, s.src);
+        queueEmergencyTail(s, 0);
         return;
       }
       // A scalar span that continues the preceding grapheme (or another

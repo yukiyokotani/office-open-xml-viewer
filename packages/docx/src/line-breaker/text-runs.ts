@@ -1,6 +1,6 @@
 import type { DocxTextRun, FieldRun } from '../types';
 import type { NumberFormat } from '@silurus/ooxml-core';
-import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch } from '@silurus/ooxml-core';
+import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch, lineBreakClass } from '@silurus/ooxml-core';
 import type { ParagraphLayoutRun } from '../layout/text.js';
 import { RTL_PRIMARY_SUBTAGS } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
@@ -534,13 +534,30 @@ export function splitDigitGroups(text: string): string[] {
 }
 
 
+/** A UAX #14 glue (GL) or word-joiner (WJ) character, which
+ * WORD_GLUE_CHARACTER_NO_BREAK keeps attached on both sides. */
+export function isWordGlueCodeUnit(code: number): boolean {
+  if (Number.isNaN(code)) return false;
+  const cls = lineBreakClass(code);
+  return cls === 'GL' || cls === 'WJ';
+}
+
+/** Words of `text`, each with its trailing U+0020 sequence: the line's
+ * ordinary break opportunities. A space sequence beside a glue character
+ * (WORD_GLUE_CHARACTER_NO_BREAK) breaks nothing and stays inside its word. */
 export function splitTextForLayout(text: string): string[] {
   const result: string[] = [];
   let i = 0;
   while (i < text.length) {
     let j = i;
-    while (j < text.length && text[j] !== ' ') j++;
-    while (j < text.length && text[j] === ' ') j++;
+    for (;;) {
+      while (j < text.length && text[j] !== ' ') j++;
+      const spaces = j;
+      while (j < text.length && text[j] === ' ') j++;
+      if (j < text.length && (isWordGlueCodeUnit(text.charCodeAt(j))
+        || (spaces > 0 && isWordGlueCodeUnit(text.charCodeAt(spaces - 1))))) continue;
+      break;
+    }
     if (j > i) result.push(text.slice(i, j));
     i = j;
   }
