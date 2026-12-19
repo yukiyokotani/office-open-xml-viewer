@@ -30,7 +30,7 @@ function makeCtx(): CanvasRenderingContext2D {
 }
 
 // A 200 pt band: twenty characters per line.
-const section: SectionProps = {
+let section: SectionProps = {
   pageWidth: 240, pageHeight: 4000,
   marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
   headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
@@ -173,5 +173,18 @@ describe('words of several runs wider than the line', () => {
     const result = lines(['abcdefgh', `${cluster}b`], narrow);
     expect(result.join('')).toBe(`abcdefgh${cluster}b`);
     for (const line of result) expect(line.startsWith('\u0301')).toBe(false);
+  }, 60_000);
+
+  it('reaches a distant hyphen of a long joined member on a character grid', () => {
+    const saved = section;
+    section = { ...section, docGridType: 'snapToChars', docGridLinePitch: 20, docGridCharSpace: 0 } as SectionProps;
+    try {
+      const tail = 'b'.repeat(16384);
+      expect(lines(['abcdefgh', `${tail}-c`, 'd'], narrow).join('')).toBe(`abcdefgh${tail}-cd`);
+      const optional = lines(['abcdefgh', tail.slice(8192), { text: '', __optionalHyphen: true }, 'c'], narrow);
+      expect(optional.join('').replace(/-/gu, '')).toBe(`abcdefgh${tail.slice(8192)}c`);
+    } finally {
+      section = saved;
+    }
   }, 60_000);
 });

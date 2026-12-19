@@ -128,12 +128,15 @@ function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boole
     && !segment.tateChuYoko && !segment.verticalRun && segment.metricOnly !== true && !segment.optionalHyphen
     // Signed spacing outside the advance floor (a negative fitText gap) can
     // make a longer prefix narrower: no prefix bounds what follows it.
-    && canBisectPrefixFit(segment, context.characterGrid, context.scale)
-    // A snapped Latin or complex-script block rounds up as a whole
-    // (snapToCharsAllocatedWidthPx): the advances of its pieces do not add
-    // up to its own, so no sum of them bounds a window's ink. Such text is
-    // read whole, as before windows.
-    && !['latin', 'complexScript'].includes(snapToCharsClass(segment, context.characterGrid) ?? '');
+    && canBisectPrefixFit(segment, context.characterGrid, context.scale);
+}
+
+/** A snapped Latin or complex-script block rounds up as a whole
+ * (snapToCharsAllocatedWidthPx): its pieces' snapped advances do not add up
+ * to its own. Its natural advance does, and its allocation in any line block
+ * is at least that natural advance less one cell of the block's slack. */
+function blockSnapped(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
+  return ['latin', 'complexScript'].includes(snapToCharsClass(segment, context.characterGrid) ?? '');
 }
 
 /** A window holds more ink than this, past its last cluster. */
@@ -156,7 +159,8 @@ function isHangingSpace(code: number): boolean {
  * as it is placed. */
 function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, source: LayoutTextSeg, start: number): number | undefined {
   const text = source.text;
-  const bound = windowInkBound(context);
+  const block = blockSnapped(context, source);
+  const bound = windowInkBound(context) + (block ? (context.characterGrid?.characterPitchPt ?? 0) * context.scale : 0);
   let ink = 0;
   let position = start;
   while (position < text.length) {
@@ -170,7 +174,8 @@ function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, sourc
     if (stretchEnd <= position) break;
     context.reservePrefixWork(stretchEnd - position);
     const stretch = sourceSlice(segment, source, position, stretchEnd);
-    ink += context.prospectiveSnapAdvance(stretch, context.strNaturalAdvance(stretch, stretch.text));
+    const natural = context.strNaturalAdvance(stretch, stretch.text);
+    ink += block ? natural : context.prospectiveSnapAdvance(stretch, natural);
     position = stretchEnd;
     if (ink > bound) {
       // The ink so far ends at the first cluster boundary from here; the
