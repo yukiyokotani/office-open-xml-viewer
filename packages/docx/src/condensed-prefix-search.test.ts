@@ -3,12 +3,12 @@ import { layoutBodyModel } from './test-support/document-layout.test-support.js'
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxTextRun, SectionProps } from './types';
 
-// prefixAdvanceMonotone: long condensed runs (negative w:spacing, §17.3.2.35,
-// under WORD_CONDENSED_SPACING_ADVANCE_FLOOR) are fitted without measuring
-// every legal offset of the remaining run on every line (cubic work that
-// exhausted the prefix-search quota on a few thousand characters): the fit
-// takes prefixes in order up to the first that overflows and bisects among
-// the floored ones (fit-search.ts condensedFittingPrefixIndex).
+// canBisectPrefixFit: long condensed runs (negative w:spacing, §17.3.2.35,
+// under WORD_CONDENSED_SPACING_ADVANCE_FLOOR) are fitted by bracketing and
+// bisecting their legal offsets, not by measuring every legal offset of the
+// remaining run on every line (cubic work that exhausted the prefix-search
+// quota on a few thousand characters). Where this library's measure makes a
+// longer prefix narrower, the line ends within its band, possibly early.
 
 /** Stub glyph advance: 'i' is 0.2 em, every other character 0.5 em. */
 function makeCtx(): CanvasRenderingContext2D {
@@ -129,14 +129,30 @@ describe('prefix search across the condensed floor boundary', () => {
   // 20 pt glyphs at -6 pt pitch: the 0.5 em characters advance 4 pt and the
   // 0.2 em one floors. Eight leading characters measure 32 pt + 4 pt as one
   // string, but the prefix reaching the floored ninth sums its units: 32 pt.
-  // Within 33 pt the line ends before the first overflowing prefix, the eighth,
-  // as a character-by-character pen does, although the ninth would fit.
-  it('ends an emergency split at the first overflowing prefix', () => {
+  // Within 33 pt the line ends at a prefix measured to fit.
+  it('ends a line within its band where a longer prefix measures narrower', () => {
     expect(firstLineAt(`${'f'.repeat(8)}i${'f'.repeat(8)}`, -6, 33, makeContextualCtx('f', 'i', 0.2)))
       .toBe('f'.repeat(7));
   });
 
-  it('bisects the floored prefixes once the signed ones fit', () => {
+  it('keeps every character where an earlier hyphen overflows and a later one fits', () => {
+    const text = `${'a'.repeat(4100)}ffffffff-ii-aaa`;
+    const paragraph: DocParagraph = {
+      alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs: [{ ...run(text, -0.8), fontSize: 2 } as DocParagraph['runs'][number]],
+      defaultFontSize: 2, defaultFontFamily: 'NotInMetrics',
+    };
+    const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement],
+      { ...section, pageWidth: 862.1 }, makeContextualCtx('f', 'i', 0.6));
+    const lines = layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
+      if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+      return [...node.lines];
+    }));
+    expect(lines.map(lineText).join('')).toBe(text);
+  }, 30_000);
+
+  it('fills a line of floored prefixes', () => {
     // Without the excess the signed prefixes all fit, and the floored ones
     // (4 pt per letter, 0 for each 'i') fill 33 pt with eight letters.
     expect(firstLineAt(`${'fi'.repeat(30)}`, -6, 33, makeContextualCtx('f', 'i', 0)))

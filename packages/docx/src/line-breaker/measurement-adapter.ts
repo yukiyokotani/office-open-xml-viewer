@@ -10,7 +10,6 @@ import {
   charScaleFactor,
   CONDENSED_CONTEXT_GRAPHEMES,
   condensedCharacterAdjustments,
-  condensedFloorBoundary,
   condensedSpacingMayFloor,
   contextualGraphemeAdvances,
   segLetterSpacingPx,
@@ -442,27 +441,6 @@ export class LineMeasurementAdapter {
     LayoutTextSeg,
     Readonly<{ text: string; clusters: readonly NaturalClusterAdvance[] }>
   >();
-
-  private readonly floorBoundaryCache = new WeakMap<
-    Readonly<{ clusters: readonly NaturalClusterAdvance[] }>,
-    Readonly<{ grid: DocGridCtx | undefined; boundary: number | undefined }>
-  >();
-
-  /** {@link condensedFloorBoundary} of a horizontal segment whose
-   * whole-segment units a prefix probe of {@link condensedAdvanceUnits}
-   * already acquired, at no further charge (the units are retained and the
-   * boundary is memoised with them); `undefined` without such units (a
-   * vertical run, or no probe yet), as when no unit floors. */
-  acquiredCondensedFloorBoundary(segment: LayoutTextSeg, grid: DocGridCtx | undefined): number | undefined {
-    if (segment.verticalRun && this.verticalGlyphMeasurement) return undefined;
-    const whole = this.condensedClusterCache.get(segment);
-    if (!whole || whole.text !== segment.text) return undefined;
-    const cached = this.floorBoundaryCache.get(whole);
-    if (cached && cached.grid === grid) return cached.boundary;
-    const boundary = condensedFloorBoundary(segment, grid, this.scale, { kind: 'natural-clusters', clusters: whole.clusters });
-    this.floorBoundaryCache.set(whole, { grid, boundary });
-    return boundary;
-  }
 
   private contextualClusters(
     segment: LayoutTextSeg,

@@ -460,9 +460,10 @@ function codePointEndingAt(text: string, o: number): number | undefined {
  * Myanmar/Tibetan (#961), whose `offsets` are EVERY grapheme boundary (dense: one
  * per cluster), where a per-line full scan would be O(n²) down a long run. This
  * matches the monotone assumption {@link fitCJKPrefix} already makes for CJK. Do
- * NOT set it for a run whose caller's advance model can shrink a longer prefix
- * (negative spacing without a per-character advance floor); the dictionary
- * path keeps the safe full scan.
+ * NOT set it for a run whose caller's advance model shrinks a longer prefix by
+ * design (signed per-gap spacing without a per-character advance floor); the
+ * search returns only a prefix it measured to fit, and the dictionary path
+ * keeps the full scan.
  *
  * `offsets` MUST be sorted ascending (as produced by {@link seaWordBreakOffsets}
  * or {@link graphemeClusterOffsets}). `measure` supplies the caller's exact

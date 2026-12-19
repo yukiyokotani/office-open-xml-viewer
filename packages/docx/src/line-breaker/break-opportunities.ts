@@ -38,7 +38,7 @@ import {
   RESET_SLICED_TEXT_MEASUREMENT,
   charScaleFactor,
   charSpacingDeltaPx,
-  prefixAdvanceMonotone,
+  canBisectPrefixFit,
   leadingAutoSpacePx,
   legalTextSplitAtOrBefore,
   segAdvanceWidth,
@@ -59,9 +59,9 @@ import {
   hasCJKBreakOpportunity,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { LINE_FIT_EPSILON_PX, condensedFittingPrefixIndex, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, segmentFloorBoundary, type PassOperationState } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -2598,29 +2598,16 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   const measureSub = (sub: string): number => strAdvance(s, sub);
   // Grapheme-fill runs (Myanmar/Tibetan) have DENSE offsets (one per cluster),
   // so use the monotone binary-search fit — a per-line full scan would be O(n²)
-  // down a long run (a condensed run: prefixAdvanceMonotone). Dictionary runs
-  // keep the full scan.
+  // down a long run. A floored negative pitch is bisected too
+  // (canBisectPrefixFit). Dictionary runs keep the full scan.
   const monotone =
     isGraphemeFillText(s.text) &&
-    prefixAdvanceMonotone(s, characterGrid, scale) &&
+    canBisectPrefixFit(s, characterGrid, scale) &&
     snapToCharsClass(s, characterGrid) !== 'latin';
   // fitSeaWordPrefix compares exactly; DOCX admits a fit within the line-fit
-  // round-off slack (fitsLineWidth). A grapheme-fill run with a negative run
-  // pitch is fitted as condensedFittingPrefixIndex describes.
+  // round-off slack (fitsLineWidth).
   const fitAvailable = available + LINE_FIT_EPSILON_PX;
-  const condensed = monotone && charSpacingDeltaPx(s, scale) < 0;
-  const fitSeaPrefix = (text: string, offsets: readonly number[]): number => {
-    if (!condensed) return fitSeaWordPrefix(text, offsets, 0, fitAvailable, measureSub, monotone);
-    const legal = [...offsets.filter((offset) => offset > 0 && offset < text.length), text.length];
-    const index = condensedFittingPrefixIndex(
-      legal.length,
-      (i) => legal[i]!,
-      (i) => measureSub(text.slice(0, legal[i]!)) <= fitAvailable,
-      () => segmentFloorBoundary(context, s),
-    );
-    return index < 0 ? 0 : legal[index]!;
-  };
-  const split = fitSeaPrefix(s.text, s.seaBreaks);
+  const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
   if (split > 0 && breakerState.currentLine.length === 0
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
     context.forcedPlacement(context.minimalLegalTextWidth(s));
@@ -2688,7 +2675,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const firstWordEnd = s.seaBreaks[0] ?? s.text.length;
     const firstWord = s.text.slice(0, firstWordEnd);
     const graphemes = graphemeClusterOffsets(firstWord);
-    let gsplit = fitSeaPrefix(firstWord, graphemes);
+    let gsplit = fitSeaWordPrefix(firstWord, graphemes, 0, fitAvailable, measureSub, monotone);
     if (gsplit <= 0) gsplit = graphemes.length > 0 ? graphemes[0] : firstWord.length;
     gsplit = legalTextSplitAtOrBefore(s, gsplit) || emergencyTextSplit(s, available, true);
     const prefix = s.text.slice(0, gsplit);

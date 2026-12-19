@@ -28,52 +28,6 @@ export function fitsLineWidth(used: number, available: number): boolean {
   return used <= available + LINE_FIT_EPSILON_PX;
 }
 
-/** Bracket close to the line band; probing a whole suffix midpoint on
- * every queued line repeats long measurements for dense sparse breaks. */
-export function lastFittingMonotoneIndex(count: number, fits: (index: number) => boolean): number {
-  if (!count || !fits(0)) return -1;
-  let lower = 0, upper = 1;
-  while (upper < count && fits(upper)) {
-    lower = upper;
-    upper = upper * 2 + 1;
-  }
-  upper = Math.min(upper, count);
-  while (lower + 1 < upper) {
-    const middle = Math.floor((lower + upper) / 2);
-    if (fits(middle)) lower = middle;
-    else upper = middle;
-  }
-  return lower;
-}
-
-/** The fitting prefix of a run under WORD_CONDENSED_SPACING_ADVANCE_FLOOR,
- * as the index of ascending legal prefix offsets, or -1. A prefix reaching
- * `floorBoundary()` (advance.ts condensedFloorBoundary) sums its floored units
- * and never measures narrower than a shorter one of those, so they are
- * bracketed and bisected. A shorter prefix is measured whole with its signed
- * pitch, and shaping that spans more than a unit's context (a ligature, a
- * kerning pair) can make a longer one narrower: those are taken in order up
- * to the first that overflows, as a character-by-character pen ends its line
- * there. Where no prefix shrinks this is the longest fitting prefix. */
-export function condensedFittingPrefixIndex(
-  count: number,
-  offsetAt: (index: number) => number,
-  fits: (index: number) => boolean,
-  floorBoundary: () => number | undefined,
-): number {
-  // The boundary is read after the first probe, which acquires the units it
-  // comes from.
-  if (count === 0 || !fits(0)) return -1;
-  const boundary = floorBoundary();
-  let index = 1;
-  for (; index < count && (boundary === undefined || offsetAt(index) < boundary); index += 1) {
-    if (!fits(index)) return index - 1;
-  }
-  if (index === count) return count - 1;
-  const start = index;
-  return start + lastFittingMonotoneIndex(count - start, (offset) => fits(start + offset));
-}
-
 export function fitCJKPrefix(
   ctx: MeasurementTextContext,
   text: string,

@@ -662,16 +662,20 @@ export function condensedSpacingMayFloor(
 }
 
 
-/** Whether a line fit of `seg` may skip legal prefix offsets instead of
- * measuring every one. With non-negative pitch every character adds advance,
- * so the fit brackets and bisects (a negative grid delta alone keeps that
- * search). A negative run pitch under WORD_CONDENSED_SPACING_ADVANCE_FLOOR is
- * fitted by fit-search.ts condensedFittingPrefixIndex, which
- * takes prefixes in order up to the first that overflows and bisects only
- * among those that sum floored units. Outside the floor (§17.3.2.14 fitText
- * with a negative gap) the signed per-gap arithmetic can shrink a longer
- * prefix, and callers keep the exact full scan. */
-export function prefixAdvanceMonotone(
+/** Whether a line fit of `seg` may bracket and bisect its legal prefix
+ * offsets instead of measuring every one. Non-negative pitch adds advance
+ * after each character. Under WORD_CONDENSED_SPACING_ADVANCE_FLOOR Word's own
+ * condensed advance is a sum of per-character advances floored at zero, so it
+ * never shrinks as the prefix grows either. This library measures a prefix
+ * whole with its signed pitch until a unit floors, so ligatures and kerning
+ * wider than a unit's context can make a longer prefix slightly narrower; the
+ * search tolerates that: it returns only a prefix it measured to fit, and at
+ * worst ends such a line a little early. Measuring every offset instead is
+ * quadratic down a long run and exhausts the prefix-work quota. Outside the
+ * floor (§17.3.2.14 fitText with a negative gap) the signed per-gap
+ * arithmetic shrinks a longer prefix by design, and callers keep the exact
+ * full scan. */
+export function canBisectPrefixFit(
   seg: LayoutTextSeg,
   grid: DocGridCtx | undefined,
   scale: number,
@@ -775,33 +779,6 @@ export function condensedUnitsFloor(
   return units.kind === 'vertical-cells'
     ? units.cells.some((cell) => cell.floored === true)
     : advances.some((advance) => advance < 0);
-}
-
-
-/** End offset (in `seg.text`) of the first unit that reaches the
- * WORD_CONDENSED_SPACING_ADVANCE_FLOOR, or `undefined` when none does. A
- * prefix reaching it sums its floored units, which never makes a longer
- * prefix narrower (a cluster's context never looks forward, and each unit
- * adds at least zero). A shorter prefix is measured whole with its signed
- * pitch, where shaping beyond a unit's context can. */
-export function condensedFloorBoundary(
-  seg: LayoutTextSeg,
-  grid: DocGridCtx | undefined,
-  scale: number,
-  units: CondensedAdvanceUnits | undefined,
-): number | undefined {
-  if (!units) return undefined;
-  const advances = condensedUnitAdvancesPx(seg, grid, scale, units);
-  let end = 0;
-  const list = units.kind === 'natural-clusters' ? units.clusters : units.cells;
-  for (let index = 0; index < list.length; index += 1) {
-    end += list[index]!.text.length;
-    const floored = units.kind === 'vertical-cells'
-      ? units.cells[index]!.floored === true
-      : advances[index]! < 0;
-    if (floored) return end;
-  }
-  return undefined;
 }
 
 

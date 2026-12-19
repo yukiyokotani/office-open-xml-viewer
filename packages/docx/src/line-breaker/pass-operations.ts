@@ -68,7 +68,7 @@ import {
   segLetterSpacingPx,
   charSpacingDeltaPx,
   condensedSpacingMayFloor,
-  prefixAdvanceMonotone,
+  canBisectPrefixFit,
   condensedUnitAdvancesPx,
   type CondensedAdvanceUnits,
   protectedNoBreakOffsets,
@@ -90,7 +90,7 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
-import { condensedFittingPrefixIndex, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, lastFittingMonotoneIndex } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
 import {
   keepLeadingKinsoku,
@@ -2035,32 +2035,6 @@ function verticalDesignBoxPerEm(operationState: PassOperationState, s: LayoutTex
   return emPx > 0 ? (corrected.ascent + corrected.descent) / emPx : 0;
 }
 
-/** The segment's floor boundary (advance.ts condensedFloorBoundary), from the whole-segment
- * units its prefix probes acquired (no further charge). */
-export function segmentFloorBoundary(
-  operationState: Pick<PassOperationState, 'measurement' | 'characterGrid'>,
-  s: LayoutTextSeg,
-): number | undefined {
-  return operationState.measurement.acquiredCondensedFloorBoundary(s, operationState.characterGrid);
-}
-
-/** The fitting index of a segment's ascending legal prefix offsets (or -1)
- * where {@link prefixAdvanceMonotone} lets the fit skip offsets: bracketing
- * and bisection where the run pitch is not negative (a negative grid delta
- * alone keeps that search), condensedFittingPrefixIndex for a negative run
- * pitch under WORD_CONDENSED_SPACING_ADVANCE_FLOOR. */
-export function fittingPrefixIndex(
-  operationState: Pick<PassOperationState, 'measurement' | 'characterGrid' | 'reservePrefixWork' | 'scale'>,
-  segment: LayoutTextSeg,
-  count: number,
-  offsetAt: (index: number) => number,
-  fits: (index: number) => boolean,
-): number {
-  return charSpacingDeltaPx(segment, operationState.scale) < 0
-    ? condensedFittingPrefixIndex(count, offsetAt, fits, () => segmentFloorBoundary(operationState, segment))
-    : lastFittingMonotoneIndex(count, fits);
-}
-
 /** WORD_CONDENSED_SPACING_ADVANCE_FLOOR units for `text` (a slice of `s` at
  * `start`), only when the segment can reach the zero floor. */
 function condensedNaturalClusters(
@@ -3158,6 +3132,23 @@ export function performTabFollowingMetrics(operationState: PassOperationState, p
   return { totalWidth, decimalPrefixWidth, ...(physicalDecimalOffset === undefined ? {} : { physicalDecimalOffset }) };
 }
 
+/** Bracket close to the line band; probing a whole suffix midpoint on
+ * every queued line repeats long measurements for dense sparse breaks. */
+function lastFittingMonotoneIndex(count: number, fits: (index: number) => boolean): number {
+  if (!count || !fits(0)) return -1;
+  let lower = 0, upper = 1;
+  while (upper < count && fits(upper)) {
+    lower = upper;
+    upper = upper * 2 + 1;
+  }
+  upper = Math.min(upper, count);
+  while (lower + 1 < upper) {
+    const middle = Math.floor((lower + upper) / 2);
+    if (fits(middle)) lower = middle;
+    else upper = middle;
+  }
+  return lower;
+}
 
 export function performEmergencyTextSplit(
   operationState: PassOperationState,
@@ -3218,13 +3209,13 @@ export function performEmergencyTextSplit(
             .filter((offset) => offset <= fitted && !protectedOffsets.has(offset))
             .at(-1) ?? 0;
       });
-    } else if (prefixAdvanceMonotone(segment, characterGrid, scale)) {
+    } else if (canBisectPrefixFit(segment, characterGrid, scale)) {
       // A Latin block's ceil((activeNatural + prefixNatural) / pitch) * pitch
       // minus its fixed allocation is monotone in the retained natural width;
-      // a condensed run is fitted by fittingPrefixIndex. Use that exact
-      // active-block allocator, rather than standalone rounding.
+      // a floored negative pitch is bisected too (canBisectPrefixFit). Use that
+      // exact active-block allocator, rather than standalone rounding.
       const legal = graphemeOffsets.filter(offset => offset > 0 && !protectedOffsets.has(offset));
-      const index = fittingPrefixIndex(operationState, segment, legal.length, i => legal[i]!, i => {
+      const index = lastFittingMonotoneIndex(legal.length, i => {
         operationState.reservePrefixWork(legal[i]!);
         const natural = strNaturalAdvance(segment, segment.text.slice(0, legal[i]!));
         return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
@@ -3269,17 +3260,17 @@ export function performExplicitTextSplit(
     const natural = strNaturalAdvance(segment, segment.text.slice(0, offset));
     return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
   };
-  // Use the emergency splitter's monotone-allocation contract
-  // (prefixAdvanceMonotone). Signed spacing outside the advance floor retains
-  // exact candidate evaluation. Latin snap allocation is a monotone ceil map of
+  // Use the emergency splitter's bisection contract (canBisectPrefixFit).
+  // Signed spacing outside the advance floor retains exact candidate
+  // evaluation. Latin snap allocation is a monotone ceil map of
   // the same natural-prefix authority, even with an existing block; fits() uses
   // its actual prospective allocation.
-  if (!prefixAdvanceMonotone(segment, characterGrid, scale)) {
+  if (!canBisectPrefixFit(segment, characterGrid, scale)) {
     let selected = 0;
     for (let i = 0; i < count; i++) if (fits(i)) selected = textBreakOffsetAt(window, i);
     return selected;
   }
-  const index = fittingPrefixIndex(operationState, segment, count, (i) => textBreakOffsetAt(window, i), fits);
+  const index = lastFittingMonotoneIndex(count, fits);
   return index < 0 ? 0 : textBreakOffsetAt(window, index);
 }
 
