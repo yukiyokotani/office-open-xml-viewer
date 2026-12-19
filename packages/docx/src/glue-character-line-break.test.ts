@@ -174,6 +174,12 @@ describe('overlong glued units', () => {
       .toEqual(['xxxxxx ', '中\u00a0abcd\u00a0 efgh\u00a0j']);
   });
 
+  it('moves an opening bracket down with an overlong hyphenated word', () => {
+    // §17.3.1.16: the bracket fits beside the word's first hyphen piece.
+    const result = lines(['functionName(anti-inflammatory-medicat', 'ion'], 170);
+    expect(result).toEqual(['functionName', '(anti-', 'inflammatory-', 'medication']);
+  });
+
   it('leaves no opening bracket at the end of an emergency break', () => {
     const result = lines(['漢字（文', '\u00a0英語表記'], 80);
     expect(result.join('')).toBe('漢字（文\u00a0英語表記');

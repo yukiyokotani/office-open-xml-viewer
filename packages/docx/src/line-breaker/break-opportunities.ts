@@ -2141,11 +2141,17 @@ function prepareAtomicTextFit(
       // it beside the unit's emergency prefix instead.
       if (split <= 0 && s.joinPrev !== true && breakerState.lineHasInk
         && !breakerState.currentLine.every(isListLabelItem)) {
-        if (!endLineBefore(context, s, wholeFitWidth)) {
+        // §17.3.1.16: a line-end-forbidden end moves down when it fits
+        // beside the leader's first legal piece, as the leader may break
+        // there on the fresh line.
+        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s))) return true;
+        // A forbidden end that cannot move kept the line open: the leader
+        // goes on to its emergency split beside it.
+        if (breakerState.currentLine.length === 0) {
           s.leadingWordBoundaryPx = undefined;
           breakerState.queue.unshift(s);
+          return true;
         }
-        return true;
       }
     }
   }
