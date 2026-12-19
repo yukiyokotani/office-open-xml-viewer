@@ -54,14 +54,16 @@ export const WINDOW_LINES = 4;
 /** The ink a lookahead bound counts for a piece of advance `advance`: all
  * of it, or, when the piece holds a U+0020 or U+3000 space (which may hang
  * or compress at a line end), the advance of its first run of other
- * characters: the difference of two contiguous prefixes of the piece
+ * characters that starts with a visible one (a default-ignorable code point,
+ * such as U+2060 WORD JOINER, has no advance and starts no run): the
+ * difference of two contiguous prefixes of the piece
  * (`prefixAdvance`; a space-stripped string is no range of its segment).
  * Counting less ink only reads further. A unit whose every piece holds a
  * space (glue characters protect the spaces beside them) still counts its
  * words' ink, so its lookahead stays bounded. */
 export function inkAdvance(text: string, advance: number, prefixAdvance: (end: number) => number): number {
   if (!/[ \u3000]/u.test(text)) return advance;
-  const start = text.search(/[^ \u3000]/u);
+  const start = text.search(/[^ \u3000\p{Default_Ignorable_Code_Point}]/u);
   if (start < 0) return 0;
   const length = text.slice(start).search(/[ \u3000]/u);
   const end = length < 0 ? text.length : start + length;

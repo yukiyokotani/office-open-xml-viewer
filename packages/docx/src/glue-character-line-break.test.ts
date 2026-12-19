@@ -11,7 +11,9 @@ import type { BodyElement, DocParagraph, SectionProps } from './types';
 // U+2007, U+2011 (UAX #14 GL), U+2060 or U+FEFF (WJ), nor at an ordinary
 // space beside one.
 
-/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt); a
+ * default-ignorable code point none while `ignorablesHaveNoAdvance`. */
+let ignorablesHaveNoAdvance = false;
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
@@ -22,7 +24,7 @@ function makeCtx(): CanvasRenderingContext2D {
     measureText: (s: string) => {
       const p = px();
       return {
-        width: [...s].length * p * 0.5,
+        width: [...s].filter((c) => !ignorablesHaveNoAdvance || !/\p{Default_Ignorable_Code_Point}/u.test(c)).length * p * 0.5,
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
       } as TextMetrics;
@@ -246,6 +248,19 @@ describe('glue protection work bounds', () => {
       };
       const smallLeading = leading(128);
       expect(leading(512) / smallLeading).toBeLessThan(6);
+      // A word joiner before the space has no advance, as in real fonts.
+      ignorablesHaveNoAdvance = true;
+      try {
+        const joined = (n: number) => {
+          visits = 0;
+          lines(Array(n).fill('\u2060 abc'), 240, 1_000_000, { cs: true });
+          return visits;
+        };
+        const smallJoined = joined(128);
+        expect(joined(512) / smallJoined).toBeLessThan(6);
+      } finally {
+        ignorablesHaveNoAdvance = false;
+      }
     } finally {
       SegmentQueue.prototype[Symbol.iterator] = iterator;
     }
