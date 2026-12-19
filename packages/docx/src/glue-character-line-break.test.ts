@@ -174,6 +174,12 @@ describe('overlong glued units', () => {
       .toEqual(['xxxxxx ', '中\u00a0abcd\u00a0 efgh\u00a0j']);
   });
 
+  it('leaves no opening bracket at the end of an emergency break', () => {
+    const result = lines(['漢字（文', '\u00a0英語表記'], 80);
+    expect(result.join('')).toBe('漢字（文\u00a0英語表記');
+    expect(result.some((line) => line.endsWith('（'))).toBe(false);
+  });
+
   it('never cuts a Latin word in kinsoku retraction', () => {
     const result = lines(['Introduction Tokyo\u00a0コ', 'ート']);
     expect(result).toEqual(['Introduction ', 'Tokyo\u00a0コート']);

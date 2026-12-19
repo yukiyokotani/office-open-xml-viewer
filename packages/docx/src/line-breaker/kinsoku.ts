@@ -369,7 +369,14 @@ export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKins
       }
       if (protectedOffsets.has(point.offset)) continue;
     }
-    if (splitsCluster(line, point, codePointLeadingAt(line, point, ''))) continue;
+    const lead = codePointLeadingAt(line, point, '');
+    if (splitsCluster(line, point, lead)) continue;
+    // §17.3.1.16: the emergency boundary leaves no line-end-forbidden
+    // character ending the line and no line-start-forbidden one leading the
+    // next.
+    const end = codePointEndingAt(line, point);
+    if (context.kinsoku.enabled && (end !== undefined && context.kinsoku.lineEndForbidden.has(end)
+      || lead !== undefined && context.kinsoku.lineStartForbidden.has(lead))) continue;
     return retractLineFrom(context, point);
   }
   return { kind: 'blocked' };

@@ -85,4 +85,14 @@ describe('noBreakHyphen retraction in ASCII text', () => {
     const text = lineText(r(t('abcde')) + `<w:r><w:rPr><w:b/></w:rPr>${nbh}${t('x')}</w:r>`, 2880 + 36 * 20);
     expect(text.replace(/\|/gu, '')).toBe('abcde-x');
   });
+
+  it('moves an opening bracket down with an overlong noBreakHyphen word', () => {
+    // §17.3.1.16: the bracket must not end a line; the word after it is
+    // wider than a line, so it breaks between letters on the next line.
+    for (const band of [24, 30, 36]) {
+      const text = lineText(r(t('abc（X')) + `<w:r><w:rPr><w:b/></w:rPr>${nbh}${t('abcd')}</w:r>`, 2880 + band * 20);
+      expect(text.replace(/\|/gu, '')).toBe('abc（X-abcd');
+      expect(text.split('|').some((line) => line.endsWith('（'))).toBe(false);
+    }
+  });
 });

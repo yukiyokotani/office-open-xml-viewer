@@ -1941,10 +1941,29 @@ function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
  * line-end-forbidden end (its trailing openers, whichever runs they are of)
  * moves with it when both fit a whole line. Returns true when content was
  * retracted: `s` is then queued again behind it, and the caller is done. */
-function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
+function lineEndsForbidden(context: BreakOpportunityIteratorContext): boolean {
+  if (!context.kinsoku.enabled) return false;
+  const last = context.breakerState.currentLine.at(-1);
+  if (last === undefined || !('text' in last) || typeof last.text !== 'string' || last.text.length === 0) return false;
+  const end = Array.from(last.text.slice(-2)).at(-1)!.codePointAt(0);
+  return end !== undefined && context.kinsoku.lineEndForbidden.has(end);
+}
+
+function endLineBefore(
+  context: BreakOpportunityIteratorContext,
+  s: LayoutTextSeg,
+  unitWidth: number,
+  emergencyLeadWidth?: number,
+): boolean {
   const { breakerState } = context;
+  // `emergencyLeadWidth`: the unit may break after its first legal piece,
+  // so the forbidden end also moves down when it fits beside that piece.
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, wholeLineMeasure(context)));
+    retractedPx + unitWidth, wholeLineMeasure(context))
+    || (emergencyLeadWidth !== undefined && context.fitsMeasuredWidth(retractedPx + emergencyLeadWidth, wholeLineMeasure(context))));
+  // A forbidden end that cannot move (it is all the line holds) stays
+  // beside the unit's emergency prefix rather than ending the line alone.
+  if (emergencyLeadWidth !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)) return false;
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') {
     // `s` goes on to lead the fresh line without being processed again.
@@ -2118,6 +2137,8 @@ function prepareAtomicTextFit(
       // the line's last break is the one before the leader. The leader is
       // judged again at the fresh line's start, where one may fit, before
       // its joined unit is broken between graphemes.
+      // §17.3.1.16: a line ending in a line-end-forbidden character keeps
+      // it beside the unit's emergency prefix instead.
       if (split <= 0 && s.joinPrev !== true && breakerState.lineHasInk
         && !breakerState.currentLine.every(isListLabelItem)) {
         if (!endLineBefore(context, s, wholeFitWidth)) {
@@ -2169,7 +2190,11 @@ function prepareAtomicTextFit(
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
         && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined)
     ) {
-      if (endLineBefore(context, s, groupFitWidth)) return true;
+      // A hard seam (an authored noBreakHyphen, glue) joins the unit, but an
+      // overlong unit still breaks at its emergency boundaries, so a
+      // line-end-forbidden end moves down beside the unit's first piece.
+      const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
+      if (endLineBefore(context, s, groupFitWidth, hardUnit ? context.minimalLegalTextWidth(s) : undefined)) return true;
     }
   }
 
