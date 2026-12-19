@@ -442,7 +442,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  for a non-link run. */
   hyperlink?: HyperlinkTarget;
   /** Parser-independent UTF-16 ranges occupied by authored
-   * `<w:noBreakHyphen/>` glyphs. Neither edge is a legal line boundary. */
+   * `<w:noBreakHyphen/>` glyphs, ascending by start. Neither edge is a legal
+   * line boundary. */
   noBreakRanges?: readonly Readonly<{ start: number; end: number }>[];
   /** Legal ordinary-hyphen and registered URL breaks, as segment-local UTF-16 offsets. */
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
@@ -588,6 +589,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  Intl.Segmenter unavailable (falls back to grapheme-safe emergency split). */
   /** A window of an overlong segment (overlong-window.ts). */
   overlongWindow?: OverlongWindow;
+  /** The text holds no more than a window's ink (overlong-window.ts), nor
+   * does any piece cut from it: it is never searched for a window again. */
+  withinWindowInk?: true;
   seaBreaks?: readonly number[];
 }
 

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, SectionProps } from './types';
-import { slicedTextMetadata } from './line-breaker/advance.js';
+import { slicedNoBreakRanges, slicedTextMetadata } from './line-breaker/advance.js';
 import type { LayoutTextSeg } from './line-breaker/model.js';
 
 // A text segment far wider than its line is read through a window
@@ -24,7 +24,10 @@ vi.mock('./line-breaker/prefix-work-budget.js', async (importOriginal) => {
   };
 });
 
-/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+/** Stub glyph advance in em: every character 0.5 em (10 pt at 20 pt)
+ * unless a test widens some. */
+let advanceEm = (_character: string): number => 0.5;
+
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
@@ -36,7 +39,7 @@ function makeCtx(): CanvasRenderingContext2D {
       work.measured += s.length;
       const p = px();
       return {
-        width: [...s].length * p * 0.5,
+        width: [...s].reduce((sum, character) => sum + advanceEm(character) * p, 0),
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
       } as TextMetrics;
@@ -95,14 +98,21 @@ describe('overlong text windows', () => {
     ['a justified word (mode 15)', (n) => [['b'.repeat(n)], { alignment: 'both' }, 15]],
     ['a run of ideographs', (n) => [[ideographs(n)]]],
     ['a run of Thai', (n) => [['\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22'.repeat(Math.ceil(n / 7))]]],
+    ['a word with a distant optional hyphen before a formatting seam',
+      // The hyphen fits after the word's last line (a joined follower that
+      // overflows a full line whole is the joined-word emergency split's).
+      (n) => [['b'.repeat(n + 4), { text: '', __optionalHyphen: true }, { text: 'c'.repeat(n), cs: true }]]],
     ['a run of ideographs ending the paragraph in an ideographic space', (n) => [[`${'\u7532'.repeat(n)}\u3000`]]],
   ];
   for (const [name, input] of scaling) {
     it(`breaks ${name} with work linear in its length`, () => {
       const small = measured(...input(4096));
       const large = measured(...input(16384));
-      expect(large.lines.join('')).toBe(input(16384)[0]
-        .map((run) => (typeof run === 'string' ? run : String(run.text ?? ''))).join(''));
+      // A selected optional hyphen draws its glyph at the line end.
+      const runs = input(16384)[0];
+      const drawn = runs.some((run) => typeof run !== 'string' && run.__optionalHyphen)
+        ? large.lines.map((line) => line.replace(/-$/u, '')) : large.lines;
+      expect(drawn.join('')).toBe(runs.map((run) => (typeof run === 'string' ? run : String(run.text ?? ''))).join(''));
       // Linear work grows about 4x; re-reading the rest on every line, 16x.
       expect(large.work).toBeLessThanOrEqual(small.work * 6);
       expect(large.measuredCharacters).toBeLessThan(small.measuredCharacters * 6);
@@ -170,6 +180,35 @@ describe('overlong text windows', () => {
     const segment = { text: '\u3001'.repeat(10_000), punctuationCompressionCapacities: capacities } as unknown as LayoutTextSeg;
     const sliced = slicedTextMetadata(segment, 9_000, 9_010).punctuationCompressionCapacities;
     expect(sliced?.map((entry) => entry.end)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(reads).toBeLessThan(100);
+  });
+
+  it('counts the advance of the spaces it leaves out, not of other characters', () => {
+    // An ideographic space a full em wide among half-em characters.
+    advanceEm = (character) => (character === '\u3000' ? 1 : 0.5);
+    try {
+      expect(lines([`\u7532${'\u3000'.repeat(300)}\u4e59`]).map((line) => line.length)).toEqual([301, 1]);
+    } finally {
+      advanceEm = () => 0.5;
+    }
+  });
+
+  it('searches a run of paragraph-final ideographic spaces for a window once', () => {
+    const text = `\u7532${'\u3000'.repeat(8192)}`;
+    expect(lines([text]).join('')).toBe(text);
+  });
+
+  it('reads only the no-break ranges of a slice', () => {
+    let reads = 0;
+    const entries = Array.from({ length: 10_000 }, (_, index) => Object.freeze({ start: index * 2, end: index * 2 + 1 }));
+    const ranges = new Proxy(entries, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/u.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const segment = { text: '\u2011a'.repeat(10_000), noBreakRanges: ranges } as unknown as LayoutTextSeg;
+    expect(slicedNoBreakRanges(segment, 18_000, 18_006)).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }]);
     expect(reads).toBeLessThan(100);
   });
 });

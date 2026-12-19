@@ -91,8 +91,14 @@ function ownedWindow(segment: LayoutTextSeg): Readonly<{ window: OverlongWindow;
   return start >= 0 && start + segment.text.length === window.end ? { window, start } : undefined;
 }
 
+/** Whether text of `segment`'s source follows it unread: the queue's next
+ * segment follows that text, not `segment`, so no unit joins across. */
+export function holdsUnreadText(segment: LayoutSeg): boolean {
+  return 'text' in segment && ownedWindow(segment) !== undefined;
+}
+
 function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boolean {
-  return segment.text.length > FIRST_WINDOW && segment.src !== undefined
+  return segment.text.length > FIRST_WINDOW && segment.src !== undefined && segment.withinWindowInk !== true
     && placedUnitOf(segment) === undefined && segment.fitTextRegionIndex === undefined
     && !segment.tateChuYoko && !segment.verticalRun && segment.metricOnly !== true && !segment.optionalHyphen
     // Signed spacing outside the advance floor (a negative fitText gap) can
@@ -100,31 +106,51 @@ function eligible(context: OverlongWindowContext, segment: LayoutTextSeg): boole
     && canBisectPrefixFit(segment, context.characterGrid, context.scale);
 }
 
+/** Longest stretch of visible text measured as one piece, in UTF-16 units. */
+const INK_CHUNK = 256;
+
+function isHangingSpace(code: number): boolean {
+  return code === 0x20 || code === 0x3000;
+}
+
 /** The end of the shortest window from `start` holding more than
- * WINDOW_LINES lines of ink, or undefined when the rest holds no more. */
+ * WINDOW_LINES lines of ink, or undefined when the rest holds no more.
+ * Ink is the advance of the visible text: spaces (U+0020, U+3000) may hang
+ * past the line end or compress, so they count for none. Each stretch of
+ * visible text is measured as its own slice of the source, so it is shaped
+ * as it is placed. */
 function windowEnd(context: OverlongWindowContext, segment: LayoutTextSeg, source: LayoutTextSeg, start: number): number | undefined {
   const text = source.text;
   const bound = WINDOW_LINES * Math.max(context.maxWidth, context.availW());
-  for (let length = FIRST_WINDOW; start + length < text.length; length *= 2) {
-    // A cluster boundary depends on the text on both sides of it: read past
-    // the candidate end and keep only boundaries inside the read text.
-    const readEnd = Math.min(text.length, start + length * 2);
-    context.reservePrefixWork(readEnd - start);
-    const read = text.slice(start, readEnd);
-    const boundaries = graphemeClusterOffsets(read).filter((offset) => offset > 0 && offset <= length && offset < read.length);
-    if (boundaries.length < 2) continue;
-    const end = boundaries.at(-1)!;
-    const inkEnd = boundaries.at(-2)!;
-    const candidate = sourceSlice(segment, source, start, start + end);
-    // Spaces (U+0020, U+3000) may hang past the line end or compress
-    // without limit: they count for no ink.
-    const ink = read.slice(0, inkEnd);
-    const spaces = ink.length - ink.replaceAll(' ', '').length;
-    const ideographicSpaces = ink.length - ink.replaceAll('\u3000', '').length;
-    const natural = context.strNaturalAdvance(candidate, ink)
-      - (spaces > 0 ? spaces * context.strNaturalAdvance(candidate, ' ') : 0)
-      - (ideographicSpaces > 0 ? ideographicSpaces * context.strNaturalAdvance(candidate, '\u3000') : 0);
-    if (context.prospectiveSnapAdvance(candidate, natural) > bound) return start + end;
+  let ink = 0;
+  let position = start;
+  while (position < text.length) {
+    while (position < text.length && isHangingSpace(text.charCodeAt(position))) position += 1;
+    let stretchEnd = position;
+    const limit = Math.min(text.length, position + INK_CHUNK);
+    while (stretchEnd < limit && !isHangingSpace(text.charCodeAt(stretchEnd))) stretchEnd += 1;
+    // Never measure half of a surrogate pair.
+    if (stretchEnd < text.length && stretchEnd > position
+      && (text.charCodeAt(stretchEnd - 1) & 0xfc00) === 0xd800) stretchEnd += 1;
+    if (stretchEnd <= position) break;
+    context.reservePrefixWork(stretchEnd - position);
+    const stretch = sourceSlice(segment, source, position, stretchEnd);
+    ink += context.prospectiveSnapAdvance(stretch, context.strNaturalAdvance(stretch, stretch.text));
+    position = stretchEnd;
+    if (ink > bound) {
+      // End the window at the first cluster boundary from here, read from
+      // the window's start (itself a boundary): a boundary depends on the
+      // text on both sides of it, so only those inside the text read count.
+      for (let extra = 64; ; extra *= 2) {
+        const readEnd = Math.min(text.length, position + extra);
+        context.reservePrefixWork(readEnd - start);
+        const read = text.slice(start, readEnd);
+        const boundary = graphemeClusterOffsets(read)
+          .find((offset) => offset >= position - start && offset > 0 && (offset < read.length || readEnd === text.length));
+        if (boundary !== undefined) return start + boundary < text.length ? start + boundary : undefined;
+        if (readEnd === text.length) return undefined;
+      }
+    }
   }
   return undefined;
 }
@@ -145,15 +171,20 @@ export function windowOverlongText(context: OverlongWindowContext, segment: Layo
       const end = windowEnd(context, segment, window.source, start);
       windowed = sourceSlice(segment, window.source, start, end ?? window.source.text.length);
       if (end !== undefined) windowed.overlongWindow = { ...window, end };
+      else windowed.withinWindowInk = true;
     }
   } else {
     if (!eligible(context, segment)) return segment;
     const end = windowEnd(context, segment, segment, 0);
-    if (end === undefined) return segment;
-    windowed = sourceSlice(segment, segment, 0, end);
-    windowed.overlongWindow = {
-      source: segment, sourceSegIndex: segment.src!.segIndex, sourceCharOffset: segment.src!.charOffset, end,
-    };
+    if (end === undefined) {
+      // Pieces cut from it hold less ink still: none is searched again.
+      windowed = { ...segment, withinWindowInk: true };
+    } else {
+      windowed = sourceSlice(segment, segment, 0, end);
+      windowed.overlongWindow = {
+        source: segment, sourceSegIndex: segment.src!.segIndex, sourceCharOffset: segment.src!.charOffset, end,
+      };
+    }
   }
   // A refused justified unit ends with this member (fitJustifiedCompression),
   // which now goes on as its window.

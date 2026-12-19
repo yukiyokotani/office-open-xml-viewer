@@ -287,13 +287,23 @@ export function slicedNoBreakRanges(
 ): LayoutTextSeg['noBreakRanges'] {
   // (A run with no-break ranges is never in a text sequence, so its
   // segments cross no language ranges and are never split per stretch.)
-  const sliced = seg.noBreakRanges
-    ?.filter((range) => range.start >= start && range.end <= end)
-    .map((range) => Object.freeze({
-      start: range.start - start,
-      end: range.end - start,
-    }));
-  return sliced && sliced.length > 0 ? Object.freeze(sliced) : undefined;
+  // Ascending by start (LayoutTextSeg.noBreakRanges): the slice's first range
+  // is found by binary search and only the ranges starting inside it are read.
+  const ranges = seg.noBreakRanges;
+  if (!ranges) return undefined;
+  let index = 0;
+  let high = ranges.length;
+  while (index < high) {
+    const middle = (index + high) >>> 1;
+    if (ranges[middle]!.start < start) index = middle + 1;
+    else high = middle;
+  }
+  const sliced: { start: number; end: number }[] = [];
+  for (; index < ranges.length && ranges[index]!.start < end; index += 1) {
+    const range = ranges[index]!;
+    if (range.end <= end) sliced.push(Object.freeze({ start: range.start - start, end: range.end - start }));
+  }
+  return sliced.length > 0 ? Object.freeze(sliced) : undefined;
 }
 
 
