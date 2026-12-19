@@ -183,6 +183,8 @@ describe('overlong glued units', () => {
   it('hangs the spaces after a glue character when its unit breaks there', () => {
     // U+0020 hangs past a line end: the visible text stays inside the band.
     expect(lines(['a\u00a0     bc'], 90)).toEqual(['a\u00a0     ', 'bc']);
+    // Across a page boundary the rest continues after the run.
+    expect(lines(['a\u00a0     bc'], 90, 70)).toEqual(['a\u00a0     ', 'bc']);
   });
 
   it('leaves no opening bracket at the end of an emergency break', () => {

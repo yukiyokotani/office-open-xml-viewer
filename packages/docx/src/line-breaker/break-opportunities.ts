@@ -1775,16 +1775,18 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           // U+0020 hangs past a line end: a space run leading the member
           // ends this line rather than leading the next.
           const spaces = /^ +/u.exec(s.text)?.[0].length ?? 0;
-          let rest = s;
           if (spaces > 0 && spaces < s.text.length) {
             const head = s.text.slice(0, spaces);
             const width = strNaturalAdvance(s, head);
             addToLine({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: head, measuredWidth: width,
               ...slicedTextMetadata(s, 0, spaces) }, width, h, asc, desc);
-            rest = { ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: s.text.slice(spaces), ...slicedTextMetadata(s, spaces, s.text.length) };
+            // The rest continues after the run (its source boundary too).
+            queueEmergencyTail(s, spaces);
+            flush(undefined, false, breakerState.queue.peek()!.src);
+            return;
           }
-          flush(undefined, false, rest.src);
-          breakerState.queue.unshift({ ...rest, joinPrev: undefined, hardJoinPrev: undefined });
+          flush(undefined, false, s.src);
+          breakerState.queue.unshift({ ...s, joinPrev: undefined, hardJoinPrev: undefined });
           return;
         }
       }
