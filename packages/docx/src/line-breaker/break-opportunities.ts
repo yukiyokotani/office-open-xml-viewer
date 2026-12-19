@@ -4,7 +4,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
-import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, windowOverlongText } from './overlong-window.js';
+import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, windowOverlongText } from './overlong-window.js';
 import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
@@ -1784,13 +1784,18 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // Word's LTR controls with consecutive decimal tabs, a hanging indent
     // and an unbroken Latin cell retain that line; cells with a separator
     // continue through the measured aligned fit-back path.
+    // The cell after the tab, and the word glued to it, run on through the
+    // unread text of an overlong source (a line holding only tabs takes
+    // this branch once per cell).
+    const tabsOnly = breakerState.currentLine.every((item) => 'isTab' in item && !item.ptab);
+    const cellText = tabsOnly ? wholeOverlongRest(s) ?? s : s;
     const lastTab = breakerState.currentLine.at(-1);
     const unmeasuredDecimalFallback = lastTab !== undefined && 'isTab' in lastTab
-      && lastTab.resolvedAlignment === 'decimal' && !s.text.includes('.')
+      && lastTab.resolvedAlignment === 'decimal' && !cellText.text.includes('.')
       && !alignedCellHasDecimalSeparator(context);
     if (!unmeasuredDecimalFallback
-      && breakerState.currentLine.every((item) => 'isTab' in item && !item.ptab) && !glueLineNarrowed(context)
-      && wordTabGlueUnit(s, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
+      && tabsOnly && !glueLineNarrowed(context)
+      && wordTabGlueUnit(cellText, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
       const remaining = availW() - breakerState.currentWidth;
       const split = emergencyTextSplit(s, remaining);
       if (split >= s.text.length && requeueWiderWindow(context, s)) return;

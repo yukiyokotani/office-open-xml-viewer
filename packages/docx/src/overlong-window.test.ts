@@ -266,4 +266,13 @@ describe('overlong text windows', () => {
     expect(large.measuredCharacters).toBeLessThan(small.measuredCharacters * 6);
     expect(large.work).toBeLessThan(small.work * 6);
   });
+
+  it('reads the cell after a tab through a window\'s unread text', () => {
+    // A decimal separator, and an explicit hyphen, past the first window.
+    const decimal = lines(['\t', `${'1'.repeat(300)}.55`], { tabStops: [{ pos: 40, alignment: 'decimal', leader: 'none' }] } as Partial<DocParagraph>, 15);
+    expect(decimal[0]!.length).toBe(8);
+    expect(decimal).toHaveLength(38);
+    const hyphen = lines(['\t', `${'a'.repeat(300)}-b`], { tabStops: [{ pos: 40, alignment: 'left', leader: 'none' }] } as Partial<DocParagraph>, 15);
+    expect(hyphen[0]).toBe('');
+  });
 });
