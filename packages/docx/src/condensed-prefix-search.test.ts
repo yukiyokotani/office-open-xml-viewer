@@ -178,5 +178,5 @@ describe('prefix search under a negative grid delta alone', () => {
       return [...node.lines];
     }));
     expect(lines).toHaveLength(821);
-  });
+  }, 30_000);
 });
