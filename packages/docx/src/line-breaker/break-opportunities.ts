@@ -14,6 +14,7 @@ import {
   isDictionarySeaText,
   fitSeaWordPrefix,
   graphemeClusterOffsets,
+  isCjkBreakChar,
   SYNTHETIC_ASCENT_EM,
   SYNTHETIC_DESCENT_EM,
 } from '@silurus/ooxml-core';
@@ -42,6 +43,7 @@ import {
   canBisectPrefixFit,
   leadingAutoSpacePx,
   legalTextSplitAtOrBefore,
+  protectedNoBreakOffsets,
   segAdvanceWidth,
   segmentCharacterGridDeltaPx,
   slicedTextMetadata,
@@ -58,6 +60,7 @@ import {
 import {
   extendThroughTrailingIdeographicSpaces,
   hasCJKBreakOpportunity,
+  isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
@@ -123,6 +126,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'lineEdgeRules'
   | 'strNaturalAdvance'
   | 'retractCurrentLineForLeadingKinsoku'
+  | 'retractToUnprotectedBoundary'
   | 'retractLineEndForbidden'
   | 'keepLeadingKinsokuWithCurrentLine'
   | 'explicitTextSplit'
@@ -1747,6 +1751,46 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         && lineClusterContinuation(breakerState.currentLine, s) === 0
         && !context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1)
         && placedAdvanceExceeds(context, s, s.text);
+      // A hard-joined member (WORD_GLUE_CHARACTER_NO_BREAK, an authored
+      // noBreakHyphen) of a unit wider than its line, none of whose
+      // graphemes fits: the unit breaks at the line's last unprotected
+      // grapheme boundary, never at the protected seam.
+      if (s.hardJoinPrev === true && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
+        && placedUnitOf(s) === undefined && lineClusterContinuation(breakerState.currentLine, s) === 0
+        && placedAdvanceExceeds(context, s, s.text) && emergencyTextSplit(s, remaining, false) === 0) {
+        const unitStart = joinedUnitStart(breakerState.currentLine);
+        context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + context.minimalLegalTextWidth(s), unitStart);
+        const retraction = context.retractToUnprotectedBoundary();
+        if (retraction.kind === 'retracted') {
+          flush(undefined, false, retraction.tail.src);
+          breakerState.queue.unshift(s);
+          queueRetraction(breakerState.queue, retraction);
+          return;
+        }
+        // Every boundary back to the line's start is protected: a unit glued
+        // by glue characters breaks at this seam rather than forcing a
+        // grapheme past the band. An authored noBreakHyphen keeps its unit
+        // whole past the band.
+        if (breakerState.lineHasInk && glueSeam(breakerState.currentLine, s)) {
+          // U+0020 hangs past a line end (unless lineEndSpaceCharged): a
+          // space run leading the member ends this line rather than leading
+          // the next.
+          const spaces = lineEndSpaceCharged(context) ? 0 : /^ +/u.exec(s.text)?.[0].length ?? 0;
+          if (spaces > 0 && spaces < s.text.length) {
+            const head = s.text.slice(0, spaces);
+            const width = strNaturalAdvance(s, head);
+            addToLine({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: head, measuredWidth: width,
+              ...slicedTextMetadata(s, 0, spaces) }, width, h, asc, desc);
+            // The rest continues after the run (its source boundary too).
+            queueEmergencyTail(s, spaces);
+            flush(undefined, false, breakerState.queue.peek()!.src);
+            return;
+          }
+          flush(undefined, false, s.src);
+          breakerState.queue.unshift({ ...s, joinPrev: undefined, hardJoinPrev: undefined });
+          return;
+        }
+      }
       let split = emergencyTextSplit(s, remaining, !seamBreakable);
       // A line with nothing visible on it still takes a grapheme.
       if (split === 0 && seamBreakable && !(breakerState.currentWidth > 0)) split = emergencyTextSplit(s, remaining, true);
@@ -1911,10 +1955,29 @@ function wholeLineMeasure(context: BreakOpportunityIteratorContext): number {
  * line-end-forbidden end (its trailing openers, whichever runs they are of)
  * moves with it when both fit a whole line. Returns true when content was
  * retracted: `s` is then queued again behind it, and the caller is done. */
-function endLineBefore(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, unitWidth: number): boolean {
+function lineEndsForbidden(context: BreakOpportunityIteratorContext): boolean {
+  if (!context.kinsoku.enabled) return false;
+  const last = context.breakerState.currentLine.at(-1);
+  if (last === undefined || !('text' in last) || typeof last.text !== 'string' || last.text.length === 0) return false;
+  const end = Array.from(last.text.slice(-2)).at(-1)!.codePointAt(0);
+  return end !== undefined && context.kinsoku.lineEndForbidden.has(end);
+}
+
+function endLineBefore(
+  context: BreakOpportunityIteratorContext,
+  s: LayoutTextSeg,
+  unitWidth: number,
+  emergencyLeadWidth?: number,
+): boolean {
   const { breakerState } = context;
+  // `emergencyLeadWidth`: the unit may break after its first legal piece,
+  // so the forbidden end also moves down when it fits beside that piece.
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, wholeLineMeasure(context)));
+    retractedPx + unitWidth, wholeLineMeasure(context))
+    || (emergencyLeadWidth !== undefined && context.fitsMeasuredWidth(retractedPx + emergencyLeadWidth, wholeLineMeasure(context))));
+  // A forbidden end that cannot move (it is all the line holds) stays
+  // beside the unit's emergency prefix rather than ending the line alone.
+  if (emergencyLeadWidth !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)) return false;
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') {
     // `s` goes on to lead the fresh line without being processed again.
@@ -1999,6 +2062,59 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   if (!endLineBefore(context, s, unitWidth)) breakerState.queue.unshift(s);
 }
 
+/** A CJK (or SEA) leader hard-joined to the text after it (an authored
+ * noBreakHyphen, WORD_GLUE_CHARACTER_NO_BREAK) breaks between its own
+ * characters as usual: only its text after its last break opportunity
+ * belongs to the joined unit. When the unit does not fit beside the line's
+ * content, the leader is cut there; its head is admitted as ordinary text and
+ * its tail leads the unit, which moves whole. The opportunity is the last
+ * grapheme boundary beside a CJK character (or a SEA break) that is neither
+ * protected nor kinsoku-illegal. */
+/** The hard seam before `s` is a glue seam (WORD_GLUE_CHARACTER_NO_BREAK):
+ * a glue character or a space protected beside one meets it. */
+function glueSeam(line: readonly LayoutSeg[], s: LayoutTextSeg): boolean {
+  const last = line.at(-1);
+  const before = last !== undefined && 'text' in last ? last.text.charCodeAt(last.text.length - 1) : NaN;
+  const after = s.text.charCodeAt(0);
+  return isWordGlueCodeUnit(after) || isWordGlueCodeUnit(before) || after === 0x20 || before === 0x20;
+}
+
+function splitBreakableLeaderOfHardUnit(
+  context: BreakOpportunityIteratorContext,
+  s: LayoutTextSeg,
+  follower: LayoutTextSeg | undefined,
+): boolean {
+  const { breakerState, availW } = context;
+  if (s.joinPrev || follower?.hardJoinPrev !== true || !breakerState.lineHasInk
+    || placedUnitOf(s) !== undefined || s.fitTextRegionIndex !== undefined || s.tateChuYoko === true
+    || !(s.seaBreaks?.length || hasCJKBreakOpportunity(s.text))) return false;
+  const unit = measureJoinedTextUnit(s, breakerState.queue, context, context.segAdvance(s), 0, 0, false, 'whole-leader',
+    joinedUnitInkBound(context));
+  if (fitsLineWidth(breakerState.currentWidth + unit.width, availW())) return false;
+  const protectedOffsets = protectedNoBreakOffsets(s);
+  const rules = context.lineEdgeRules;
+  const text = s.text;
+  const endingAt = (offset: number): number => {
+    const low = text.charCodeAt(offset - 1);
+    return low >= 0xdc00 && low <= 0xdfff && offset >= 2 ? text.codePointAt(offset - 2)! : low;
+  };
+  const opportunities = s.seaBreaks ?? graphemeClusterOffsets(text).filter((offset) =>
+    offset < text.length && (isCjkBreakChar(endingAt(offset)) || isCjkBreakChar(text.codePointAt(offset)!)));
+  let cut = 0;
+  for (let index = opportunities.length - 1; index >= 0 && cut === 0; index -= 1) {
+    const offset = opportunities[index]!;
+    if (offset <= 0 || offset >= text.length || protectedOffsets.has(offset)) continue;
+    const after = text.codePointAt(offset)!;
+    if (rules.enabled && (rules.lineStartForbidden.has(after) || rules.lineEndForbidden.has(endingAt(offset)))) continue;
+    cut = offset;
+  }
+  if (cut === 0) return false;
+  context.queueEmergencyTail(s, cut);
+  breakerState.queue.unshift({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT,
+    text: text.slice(0, cut), ...slicedTextMetadata(s, 0, cut) });
+  return true;
+}
+
 function prepareAtomicTextFit(
   context: BreakOpportunityIteratorContext,
   frame: {
@@ -2031,6 +2147,26 @@ function prepareAtomicTextFit(
           text: s.text.slice(0, split), ...slicedTextMetadata(s, 0, split) });
         return true;
       }
+      // None of the leader's authored breaks fits beside the line's ink, so
+      // the line's last break is the one before the leader. The leader is
+      // judged again at the fresh line's start, where one may fit, before
+      // its joined unit is broken between graphemes.
+      // §17.3.1.16: a line ending in a line-end-forbidden character keeps
+      // it beside the unit's emergency prefix instead.
+      if (split <= 0 && s.joinPrev !== true && breakerState.lineHasInk
+        && !breakerState.currentLine.every(isListLabelItem)) {
+        // §17.3.1.16: a line-end-forbidden end moves down when it fits
+        // beside the leader's first legal piece, as the leader may break
+        // there on the fresh line.
+        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s))) return true;
+        // A forbidden end that cannot move kept the line open: the leader
+        // goes on to its emergency split beside it.
+        if (breakerState.currentLine.length === 0) {
+          s.leadingWordBoundaryPx = undefined;
+          breakerState.queue.unshift(s);
+          return true;
+        }
+      }
     }
   }
   // The body's first word on a line holding only a list label is fitted in
@@ -2040,6 +2176,7 @@ function prepareAtomicTextFit(
     && breakerState.currentWidth < availW()
     && breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
+  if (splitBreakableLeaderOfHardUnit(context, s, follower)) return true;
   if (
     !s.joinPrev &&
     // A ruby cell is admitted whole by placeRubyCell.
@@ -2073,7 +2210,11 @@ function prepareAtomicTextFit(
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
         && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined)
     ) {
-      if (endLineBefore(context, s, groupFitWidth)) return true;
+      // A hard seam (an authored noBreakHyphen, glue) joins the unit, but an
+      // overlong unit still breaks at its emergency boundaries, so a
+      // line-end-forbidden end moves down beside the unit's first piece.
+      const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
+      if (endLineBefore(context, s, groupFitWidth, hardUnit ? context.minimalLegalTextWidth(s) : undefined)) return true;
     }
   }
 

@@ -18,6 +18,18 @@ export const WORD_STORY_BREAK_LINE_ADVANCE = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.3.1 defines page and column breaks for the main document flow and does not say what one does inside a header or note, and [MS-OI29500] has no note on br. In a header or footnote paragraph Word adds no page or column for such a break but ends the line at it, as a textWrapping break does; the parser (StoryFlow::Fixed breaks_end_lines) turns the break into a textWrapping break there. Evidence: public corpus specimen docx-086 (issue #2274), Word for Windows and Word for Mac PDF exports, both pages: the header paragraph "Header text" + page break + column break, with exact 12pt lines and no text after the breaks, puts the next paragraph 36pt (three lines) below the first line, and the footnote "Note text" + page break + column break + "and after the breaks" puts its second text line 24pt (two lines) below the first. Unmeasured, and kept as ignored characters: footers (the docx-086 footer is missing from both PDFs), endnotes, framed paragraphs (§17.18.4 ignores page breaks in frames), table cells and text boxes. Also unmeasured: the height of the empty line with mixed font sizes or auto line spacing.',
 });
 
+export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
+  id: 'word-glue-character-no-break',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'glue-character-line-break-sweep',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'UAX #14 classes U+00A0, U+202F, U+2007 and U+2011 as GL and U+2060 and U+FEFF as WJ: no break on either side, except that LB12a allows one after a space before GL. Word never breaks beside any of the six, and keeps an ordinary space beside one from breaking too. Evidence: Windows Word 16.0.20625 PDF exports (Calibri 11pt, 200pt text width, the token moved across the line end in 13 two-point steps): 10\u00a0kg, 10\u202fkg, abcdef\u00a0ghijkl and abcd + each of the six + efgh move to the next line whole, both inside one run and with the character in a run of its own or at either edge of a differently formatted run; abcd \u00a0efgh and abcd\u00a0 efgh also move whole (no break at their U+0020); a chain of eight seven-letter words joined by U+00A0 or U+2060 wider than the line starts a new line and is then broken at a letter, not at a joiner. Library policy, unmeasured: a glue character beside CJK text keeps the CJK character next to it on its line (the CJK text back to its last break moves down with the glued unit); kinsoku retraction never ends a line beside a glue character; a glued unit wider than its line breaks at its last grapheme boundary that is not beside a glue character (the controls never filled a line exactly at a joiner), and only a unit leading its line with no such boundary that fits breaks beside one rather than overflowing, ending the line after a U+0020 run beside the glue (it hangs) when the text before the run fits.',
+});
+
 export const WORD_SECTION_NOTE_NUMBERING = defineCompatibilityRule({
   id: 'word-section-note-numbering',
   evidence: {

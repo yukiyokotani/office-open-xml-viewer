@@ -68,6 +68,7 @@ import {
   splitDigitGroups,
   splitSmallCapsCase,
   splitTextForLayout,
+  isWordGlueCodeUnit,
 } from './text-runs.js';
 import {
   indexedFontMetrics,
@@ -780,6 +781,7 @@ export function finalizeBuiltSegments(
   // Project acquisition-owned no-break ranges through the display case
   // transform and onto the single-font layout segments produced above.
   projectNoBreakRanges(runs, segs);
+  protectGlueCharacters(segs);
 
   // ECMA-376 §17.3.3.18 permits ordinary U+002D breaks, including numeric
   // identifiers. This DOCX tailoring overrides LB25 only inside a word:
@@ -898,17 +900,21 @@ export function finalizeBuiltSegments(
       cursor += segment.text.length;
     }
     const legalOffsets = new Set<number>();
+    // Tokens come in source order: a cursor over the sorted offsets reads
+    // each protected offset once.
+    const protectedSorted = [...protectedOffsets].sort((a, b) => a - b);
+    let protectedCursor = 0;
     for (const match of groupText.matchAll(/\S+/gu)) {
       const token = match[0];
       const tokenStart = match.index;
       const graphemeBoundaries = new Set(
         graphemeClusterOffsets(token).map((offset) => tokenStart + offset),
       );
-      const tokenProtected = new Set(
-        [...protectedOffsets]
-          .filter((offset) => offset > tokenStart && offset <= tokenStart + token.length)
-          .map((offset) => offset - tokenStart),
-      );
+      while (protectedCursor < protectedSorted.length && protectedSorted[protectedCursor]! <= tokenStart) protectedCursor += 1;
+      const tokenProtected = new Set<number>();
+      for (let at = protectedCursor; at < protectedSorted.length && protectedSorted[at]! <= tokenStart + token.length; at += 1) {
+        tokenProtected.add(protectedSorted[at]! - tokenStart);
+      }
       const tokenGraphemes = new Set([...graphemeBoundaries].map((offset) => offset - tokenStart));
       for (const offset of wordExternalLinkSyntaxBreakOffsets(
         token,
@@ -3033,6 +3039,60 @@ function appendRunsToSegments(
         sequenceOffset = end;
       }
     }
+  }
+}
+
+/** WORD_GLUE_CHARACTER_NO_BREAK: a UAX #14 glue (GL) or word-joiner (WJ)
+ * character, and an ordinary space sequence that touches one, is protected
+ * like an authored noBreakHyphen glyph: a no-break range of its own in its
+ * segment, so neither of its edges is a line boundary, and a hard seam where
+ * it meets another segment. Every split path (CJK, SEA, hyphen and URL
+ * opportunities, emergency grapheme splits, kinsoku retraction) already
+ * honours those. Text across a non-text segment is not contiguous. */
+function protectGlueCharacters(segs: LayoutSeg[]): void {
+  for (let start = 0; start < segs.length;) {
+    if (!('text' in segs[start]!)) { start += 1; continue; }
+    let end = start;
+    while (end < segs.length && 'text' in segs[end]!) end += 1;
+    const block = segs.slice(start, end) as LayoutTextSeg[];
+    const text = block.map((segment) => segment.text).join('');
+    let glue = false;
+    for (let at = 0; at < text.length && !glue; at += 1) glue = isWordGlueCodeUnit(text.charCodeAt(at));
+    if (glue) protectGlueBlock(block, text);
+    start = end;
+  }
+}
+
+function protectGlueBlock(block: readonly LayoutTextSeg[], text: string): void {
+  const protectedAt = new Uint8Array(text.length);
+  for (let at = 0; at < text.length;) {
+    if (isWordGlueCodeUnit(text.charCodeAt(at))) { protectedAt[at] = 1; at += 1; continue; }
+    if (text.charCodeAt(at) !== 0x20) { at += 1; continue; }
+    let spacesEnd = at;
+    while (spacesEnd < text.length && text.charCodeAt(spacesEnd) === 0x20) spacesEnd += 1;
+    if (at > 0 && isWordGlueCodeUnit(text.charCodeAt(at - 1))
+      || spacesEnd < text.length && isWordGlueCodeUnit(text.charCodeAt(spacesEnd))) protectedAt.fill(1, at, spacesEnd);
+    at = spacesEnd;
+  }
+  let origin = 0;
+  for (const segment of block) {
+    const length = segment.text.length;
+    if (origin > 0 && length > 0 && (protectedAt[origin] === 1 || protectedAt[origin - 1] === 1)) {
+      segment.joinPrev = true;
+      segment.hardJoinPrev = true;
+    }
+    const ranges: { start: number; end: number }[] = [];
+    for (let at = 0; at < length; at += 1) {
+      if (protectedAt[origin + at] === 1) ranges.push({ start: at, end: at + 1 });
+    }
+    if (ranges.length > 0) {
+      const merged = [...(segment.noBreakRanges ?? []), ...ranges]
+        // Ascending by start, as slicedNoBreakRanges reads them.
+        .sort((a, b) => a.start - b.start || a.end - b.end)
+        .map((range) => Object.freeze({ ...range }));
+      segment.noBreakRanges = Object.freeze(merged);
+    }
+    origin += length;
   }
 }
 

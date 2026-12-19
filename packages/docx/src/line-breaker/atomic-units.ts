@@ -141,7 +141,7 @@ export function measureJoinedTextUnit(
   // queue's next segment follows that text, and the unit, already wider
   // than a line, goes on inside `s`'s source as a prefix unit does.
   if (holdsUnreadText(s)) return { width: groupW, trailingSpace: groupTrail, next: s, pieces };
-  let ink = stopPastInkPx === Infinity ? 0 : inkAdvance(firstText, w);
+  let ink = stopPastInkPx === Infinity ? 0 : inkAdvance(firstText, w, (end) => strAdvance(s, firstText.slice(0, end)));
   let index = 0;
   let next: LayoutSeg | undefined;
   for (const f of following) {
@@ -178,7 +178,7 @@ export function measureJoinedTextUnit(
     if (end < f.text.length || !fixedCell && explicitEnd !== undefined && hardEnd === undefined) break;
     next = undefined;
     if (stopPastInkPx !== Infinity) {
-      ink += inkAdvance(prefix, fw);
+      ink += inkAdvance(prefix, fw, (end) => strAdvance(f, prefix.slice(0, end)));
       if (ink > stopPastInkPx) { next = f; break; }
     }
   }

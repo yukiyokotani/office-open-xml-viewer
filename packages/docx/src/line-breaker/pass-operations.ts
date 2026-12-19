@@ -92,11 +92,12 @@ import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
-import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
+import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   retractLeadingKinsoku,
   retractLineEndForbidden,
+  retractToUnprotectedBoundary,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
 } from './kinsoku.js';
@@ -183,6 +184,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
   readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
+  readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
     admits: (retractedAdvancePx: number) => boolean,
@@ -2589,7 +2591,8 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   // many lines).
   const members = candidateUnit(first, breaker.queue, {
     bound: WINDOW_LINES * state.availW(),
-    ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment)),
+    ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment),
+      (end) => state.strAdvance(segment, segment.text.slice(0, end))),
   });
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
@@ -3170,6 +3173,15 @@ function lastFittingMonotoneIndex(count: number, fits: (index: number) => boolea
   return lower;
 }
 
+/** Every protected range of `segment` holds a glue character or a space
+ * (WORD_GLUE_CHARACTER_NO_BREAK), none an authored noBreakHyphen glyph. */
+function glueProtectedOnly(segment: LayoutTextSeg): boolean {
+  return segment.noBreakRanges?.every((range) => {
+    const code = segment.text.charCodeAt(range.start);
+    return code === 0x20 || isWordGlueCodeUnit(code);
+  }) ?? false;
+}
+
 export function performEmergencyTextSplit(
   operationState: PassOperationState,
   segment: LayoutTextSeg,
@@ -3195,11 +3207,11 @@ export function performEmergencyTextSplit(
     operationState.reservePrefixWork(segment.text.length);
     return forceAtLeastOne || strAdvance(segment, segment.text) <= available + LINE_FIT_EPSILON_PX ? segment.text.length : 0;
   }
-  const protectedOffsets = protectedNoBreakOffsets(segment);
+  let protectedOffsets = protectedNoBreakOffsets(segment);
   // The search reads a window from the text's start and widens it only while
   // the whole window fits, so a word broken over many lines is read about
   // once per line rather than whole on every line.
-  const splitWithin = (text: string, truncated: boolean): Readonly<{ split: number; lastLegal: number }> => {
+  const splitWithin = (text: string, truncated: boolean): Readonly<{ split: number; lastLegal: number; fitted: boolean }> => {
     operationState.reservePrefixWork(text.length);
     const graphemeOffsets = [...new Set([0, ...graphemeClusterOffsets(text), text.length])]
       // A window's end may cut a cluster: only the whole text's end is legal there.
@@ -3266,12 +3278,13 @@ export function performEmergencyTextSplit(
         }
       }
     }
+    const fitted = split > 0;
     if (split <= 0 && forceAtLeastOne) {
       split =
         graphemeOffsets.find((offset) => offset > 0 && !protectedOffsets.has(offset)) ??
         text.length;
     }
-    return { split, lastLegal };
+    return { split, lastLegal, fitted };
   };
   // Signed spacing outside the advance floor can make prefix advances
   // non-monotone (the exhaustive branch above): it reads the whole text.
@@ -3285,6 +3298,28 @@ export function performEmergencyTextSplit(
     && (result.lastLegal === 0 || result.split >= result.lastLegal && available > 0)) {
     windowLength = Math.min(segment.text.length, windowLength * 4);
     result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
+  }
+  // Text leading its line with no fitting boundary that glue characters
+  // leave open (WORD_GLUE_CHARACTER_NO_BREAK: a long stretch of them and the
+  // spaces beside them) is broken between graphemes rather than overflowing.
+  // An authored noBreakHyphen keeps its unit whole past the band.
+  if ((result.lastLegal === 0 || !result.fitted) && protectedOffsets.size > 0 && !operationState.breakerState.lineHasInk
+    && glueProtectedOnly(segment)) {
+    protectedOffsets = new Set();
+    result = splitWithin(segment.text, false);
+    // U+0020 hangs past a line end (unless lineEndSpaceCharged): the line
+    // ends after a protected space run when the text before the run fits.
+    // Prefixes only grow, so the scan stops at the first run whose text does
+    // not fit.
+    const text = segment.text;
+    if (!lineEndSpaceCharged(operationState)) for (const match of text.slice(result.split).matchAll(/ +(?=[^ ])/gu)) {
+      const before = result.split + match.index;
+      if (before === 0) continue;
+      operationState.reservePrefixWork(before);
+      const natural = strNaturalAdvance(segment, text.slice(0, before));
+      if (!fitsLineWidth(prospectiveSnapAdvance(segment, natural), available)) break;
+      result = { ...result, split: before + match[0].length };
+    }
   }
   let split = result.split;
   // Preserve the existing JLReq/Word line-end hanging rule after switching
@@ -3357,6 +3392,12 @@ export function performRetractCurrentLineForLeadingKinsoku(
   next: LayoutTextSeg,
 ): CrossRunKinsokuRetraction {
   return retractLeadingKinsoku(kinsokuLine(operationState), next);
+}
+
+export function performRetractToUnprotectedBoundary(
+  operationState: PassOperationState,
+): CrossRunKinsokuRetraction {
+  return retractToUnprotectedBoundary(kinsokuLine(operationState));
 }
 
 export function performRetractLineEndForbidden(
