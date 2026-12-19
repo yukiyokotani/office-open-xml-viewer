@@ -1,3 +1,4 @@
+import { holdsUnreadText } from './overlong-window.js';
 import { lineEndSpaceCharged, rtlLineEndSpaceHangsAt, trailingSpaceSuffixWidth } from './atomic-units.js';
 import { computeLineVisualOrder } from '../bidi-line.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -36,7 +37,7 @@ export function placeOptionalHyphenPrefix(
   if (!first.optionalHyphenWord || first.joinPrev && context.breakerState.currentLine.length > 0) return false;
   context.reservePrefixWork(first.text.length + 1);
   const members = [first];
-  for (const next of context.breakerState.queue) {
+  for (const next of holdsUnreadText(first) ? [] : context.breakerState.queue) {
     if (!('text' in next) || !next.joinPrev) break;
     context.reservePrefixWork(next.text.length + 1);
     members.push(next);

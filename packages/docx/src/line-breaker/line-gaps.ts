@@ -1,3 +1,4 @@
+import { holdsUnreadText } from './overlong-window.js';
 import { enumerateGaps, type GapScanState, type LineGap, type DistributeOptions } from '@silurus/ooxml-core';
 import { rubyCellOf } from './ruby-cell.js';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
@@ -168,7 +169,9 @@ export function candidateUnit(first: LayoutSeg, queue: Iterable<LayoutSeg>): Lay
   if (!('text' in first) || rubyCellOf(first) || first.fitTextRegionIndex !== undefined) return segments;
   let hasSeparator = first.text.endsWith(' ');
   for (const next of queue) {
-    if (candidateUnitStopsBefore(next, hasSeparator)) break;
+    // Unread text of an overlong source follows the last member
+    // (overlong-window.ts); the queue's next segment follows that text.
+    if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)) break;
     segments.push(next);
     // The shared stop predicate already excluded every non-text follower.
     const nextText = (next as LayoutTextSeg).text;

@@ -19,6 +19,21 @@ export interface NoteNumbering {
   readonly formats?: ReadonlyMap<string, string>;
 }
 
+/** The source an overlong text segment is read from (overlong-window.ts):
+ * the piece whose text ends at `end` in `source.text` holds the rest. */
+export interface OverlongWindow {
+  readonly source: LayoutTextSeg;
+  /** `source.src`, which locates every piece cut from it. */
+  readonly sourceSegIndex: number;
+  readonly sourceCharOffset: number;
+  readonly end: number;
+  /** The end no window starting at {@link minStart} falls short of, after a
+   * split found its minimal unit reaching a window's end there
+   * (overlong-window.ts). */
+  readonly minEnd?: number;
+  readonly minStart?: number;
+}
+
 export interface LineBoundary {
   segIndex: number;
   charOffset: number;
@@ -432,7 +447,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  for a non-link run. */
   hyperlink?: HyperlinkTarget;
   /** Parser-independent UTF-16 ranges occupied by authored
-   * `<w:noBreakHyphen/>` glyphs. Neither edge is a legal line boundary. */
+   * `<w:noBreakHyphen/>` glyphs, ascending by start. Neither edge is a legal
+   * line boundary. */
   noBreakRanges?: readonly Readonly<{ start: number; end: number }>[];
   /** Legal ordinary-hyphen and registered URL breaks, as segment-local UTF-16 offsets. */
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
@@ -576,6 +592,12 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  path breaks such a segment only at one of these boundaries (never mid-word)
    *  and re-queues the tail with the offsets rebased. Absent ⇒ not SEA text, or
    *  Intl.Segmenter unavailable (falls back to grapheme-safe emergency split). */
+  /** A window of an overlong segment (overlong-window.ts). */
+  overlongWindow?: OverlongWindow;
+  /** The ink bound (overlong-window.ts) the text, and so any piece cut from
+   * it, was found to hold no more than: it is not searched for a window again
+   * while the bound is no smaller. */
+  withinWindowInk?: number;
   seaBreaks?: readonly number[];
 }
 

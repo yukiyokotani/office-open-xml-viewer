@@ -3066,6 +3066,8 @@ function projectNoBreakRanges(runs: readonly ParagraphLayoutRun[], segs: LayoutS
       }
       const local = displayedRanges
         .filter((range) => range.start >= displayedCursor && range.end <= segmentEnd)
+        // Ascending by start, as slicedNoBreakRanges reads them.
+        .sort((a, b) => a.start - b.start || a.end - b.end)
         .map((range) =>
           Object.freeze({
             start: range.start - displayedCursor,
