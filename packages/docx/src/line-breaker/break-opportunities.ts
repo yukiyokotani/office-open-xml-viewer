@@ -13,7 +13,6 @@ import {
   isDictionarySeaText,
   fitSeaWordPrefix,
   graphemeClusterOffsets,
-  isCjkBreakChar,
   SYNTHETIC_ASCENT_EM,
   SYNTHETIC_DESCENT_EM,
 } from '@silurus/ooxml-core';
@@ -154,46 +153,23 @@ function joinedUnitStart(line: readonly LayoutSeg[]): number {
   return Math.max(0, index);
 }
 
-/** The joined unit ending the line starts it: nothing inked precedes it. */
-function unitLeadsLine(line: readonly LayoutSeg[]): boolean {
-  const start = joinedUnitStart(line);
-  if (line.length === 0 || start === 0 && isInklessLineItem(line[0]!)) return false;
-  for (let index = 0; index < start; index += 1) if (!isInklessLineItem(line[index]!)) return false;
-  return true;
-}
-
-/** The line's text before `next`, back to its last character that is
- * neither U+0020 nor a glue character, and that character; `undefined` past
- * a non-text item. */
-function lineTextTail(line: readonly LayoutSeg[]): { glue: boolean; last: number | undefined } {
-  let glue = false;
+/** The line's text ends in a glue character, U+0020 aside. */
+function lineEndsWithGlue(line: readonly LayoutSeg[]): boolean {
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
-    if (!('text' in item)) return { glue, last: undefined };
+    if (!('text' in item)) return false;
     for (let at = item.text.length - 1; at >= 0; at -= 1) {
       const code = item.text.charCodeAt(at);
-      if (code === 0x20) continue;
-      if (isWordGlueCodeUnit(code)) {
-        glue = true;
-        continue;
-      }
-      return { glue, last: item.text.codePointAt(at > 0 && code >= 0xdc00 && code <= 0xdfff ? at - 1 : at) };
+      if (code !== 0x20) return isWordGlueCodeUnit(code);
     }
   }
-  return { glue, last: undefined };
+  return false;
 }
 
 /** WORD_GLUE_CHARACTER_NO_BREAK: a glue character on either side of the
  * seam before `next`, U+0020 aside, joins it to the line. */
 function gluedSeam(line: readonly LayoutSeg[], next: LayoutTextSeg): boolean {
-  return isWordGlueCodeUnit(next.text.charCodeAt(0)) || lineTextTail(line).glue;
-}
-
-/** WORD_GLUE_CHARACTER_NO_BREAK: `next` is glued to the line's CJK text by
- * a glue character on either side of the seam, U+0020 aside. */
-function gluedToIdeograph(line: readonly LayoutSeg[], next: LayoutTextSeg): boolean {
-  const last = lineTextTail(line).last;
-  return gluedSeam(line, next) && last !== undefined && isCjkBreakChar(last);
+  return isWordGlueCodeUnit(next.text.charCodeAt(0)) || lineEndsWithGlue(line);
 }
 
 /** The single rollback predicate of a narrowed gap: the head unit's placed
@@ -1758,10 +1734,15 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       return;
     }
     if (s.joinPrev) {
-      // WORD_GLUE_CHARACTER_NO_BREAK: a glue character beside CJK text, which
-      // the joined-unit admission does not judge, takes the CJK text back to
-      // its last break down with it.
-      if (gluedToIdeograph(breakerState.currentLine, s)) {
+      // WORD_GLUE_CHARACTER_NO_BREAK: a member glued by a glue character
+      // takes its unit down from the line's last break before it (a space or
+      // a CJK boundary: joined-unit admission does not judge a unit led by
+      // CJK text, nor one whose earlier members fitted). With no such break
+      // the unit is wider than a line and is broken between graphemes below.
+      const glued = s.breakBefore !== false && s.hardJoinPrev !== true && s.fitTextRegionIndex === undefined
+        && gluedSeam(breakerState.currentLine, s)
+        && lineClusterContinuation(breakerState.currentLine, s) === 0;
+      if (glued) {
         const retraction = context.retractCurrentLineBeforeGlue(s);
         if (retraction.kind === 'retracted') {
           flush(undefined, false, retraction.tail.src);
@@ -1815,10 +1796,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // WORD_GLUE_CHARACTER_NO_BREAK: a unit glued by a glue character that
       // is wider than a line is broken between graphemes, at this seam too
       // when none of the member fits beside the unit's start.
-      if (s.breakBefore !== false && s.hardJoinPrev !== true && s.fitTextRegionIndex === undefined
-        && gluedSeam(breakerState.currentLine, s)
-        && lineClusterContinuation(breakerState.currentLine, s) === 0
-        && unitLeadsLine(breakerState.currentLine)) {
+      if (glued) {
         // The member leads the fresh line, outside the unit it continued.
         flush(undefined, false, s.src);
         queueEmergencyTail(s, 0);

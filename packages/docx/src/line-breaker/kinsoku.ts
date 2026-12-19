@@ -367,11 +367,12 @@ export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg)
 }
 
 /** WORD_GLUE_CHARACTER_NO_BREAK: `next`, which does not fit the current
- * line, is glued to the line's end, and that end is CJK text, whose
- * characters are break opportunities (the joined-unit admission judges Latin
- * text before). The line's end back to its last break moves down to lead
- * the next line with `next`. 'blocked' when no break leaves content on the
- * line. */
+ * line, is glued to the line's end by a glue character. The line's end back
+ * to its last break before the glued unit (a space, or a boundary beside CJK
+ * text; never one beside a glue character) moves down to lead the next line
+ * with `next`. 'blocked' when no break leaves content on the line: the unit
+ * leads the line, and the caller breaks it between graphemes and starts a
+ * fresh line, so the uncached search runs once per line. */
 export function retractBeforeGlue(context: KinsokuLine, next: LayoutTextSeg): CrossRunKinsokuRetraction {
   const line = context.breakerState.currentLine;
   if (!isText(line.at(-1))) return { kind: 'none' };

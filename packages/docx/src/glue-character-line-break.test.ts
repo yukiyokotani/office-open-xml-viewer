@@ -112,3 +112,26 @@ describe('splitTextForLayout', () => {
     expect(splitTextForLayout('a b')).toEqual(['a ', 'b']);
   });
 });
+
+describe('glued units that do not lead their line', () => {
+  it('moves a unit led by CJK text whose Latin member fills the line', () => {
+    expect(lines([`ab 中\u00a0${'a'.repeat(15)}\u00a0b`]))
+      .toEqual(['ab ', `中\u00a0${'a'.repeat(15)}\u00a0b`]);
+  });
+
+  it('breaks a long chain led by CJK text on every line', () => {
+    const text = `ab 中${'\u00a0abc'.repeat(128)}`;
+    const result = lines([text]);
+    expect(result.join('')).toBe(text);
+    expect(Math.max(...result.map((line) => line.length))).toBeLessThanOrEqual(20);
+  });
+
+  it('breaks a chain glued to CJK text with spaces after a list label', () => {
+    const text = `中${'\u00a0 '.repeat(256)}b`;
+    const started = performance.now();
+    const result = lines(['1.', ' ', text]);
+    expect(result.join('')).toBe(`1. ${text}`);
+    expect(Math.max(...result.map((line) => line.replace(/ +$/u, '').length))).toBeLessThanOrEqual(20);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+});
