@@ -28,6 +28,49 @@ export function fitsLineWidth(used: number, available: number): boolean {
   return used <= available + LINE_FIT_EPSILON_PX;
 }
 
+/** Bracket close to the line band; probing a whole suffix midpoint on
+ * every queued line repeats long measurements for dense sparse breaks. */
+export function lastFittingMonotoneIndex(count: number, fits: (index: number) => boolean): number {
+  if (!count || !fits(0)) return -1;
+  let lower = 0, upper = 1;
+  while (upper < count && fits(upper)) {
+    lower = upper;
+    upper = upper * 2 + 1;
+  }
+  upper = Math.min(upper, count);
+  while (lower + 1 < upper) {
+    const middle = Math.floor((lower + upper) / 2);
+    if (fits(middle)) lower = middle;
+    else upper = middle;
+  }
+  return lower;
+}
+
+/** The last fitting index of ascending prefix offsets whose advances are
+ * monotone on each side of `floorBoundary` (advance.ts
+ * condensedFloorBoundary), or -1. Offsets reaching the boundary are measured
+ * by floored units and are monotone among themselves: if the first of them
+ * fits, the answer lies among them; otherwise it lies before them. */
+export function lastFittingPrefixIndex(
+  count: number,
+  offsetAt: (index: number) => number,
+  fits: (index: number) => boolean,
+  floorBoundary: number | undefined,
+): number {
+  if (floorBoundary === undefined) return lastFittingMonotoneIndex(count, fits);
+  let first = 0;
+  let last = count;
+  while (first < last) {
+    const middle = (first + last) >> 1;
+    if (offsetAt(middle) >= floorBoundary) last = middle;
+    else first = middle + 1;
+  }
+  if (first < count && fits(first)) {
+    return first + lastFittingMonotoneIndex(count - first, (index) => fits(first + index));
+  }
+  return lastFittingMonotoneIndex(first, fits);
+}
+
 export function fitCJKPrefix(
   ctx: MeasurementTextContext,
   text: string,

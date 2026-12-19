@@ -69,6 +69,7 @@ import {
   charSpacingDeltaPx,
   condensedSpacingMayFloor,
   prefixAdvanceMonotone,
+  condensedFloorBoundary,
   condensedUnitAdvancesPx,
   type CondensedAdvanceUnits,
   protectedNoBreakOffsets,
@@ -90,7 +91,7 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
-import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, lastFittingPrefixIndex } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
 import {
   keepLeadingKinsoku,
@@ -2035,6 +2036,18 @@ function verticalDesignBoxPerEm(operationState: PassOperationState, s: LayoutTex
   return emPx > 0 ? (corrected.ascent + corrected.descent) / emPx : 0;
 }
 
+/** The segment's {@link condensedFloorBoundary}, from its whole-segment
+ * units (computed once and reused by its prefix probes). */
+export function segmentFloorBoundary(
+  operationState: Pick<PassOperationState, 'measurement' | 'characterGrid' | 'reservePrefixWork' | 'scale'>,
+  s: LayoutTextSeg,
+): number | undefined {
+  return condensedFloorBoundary(
+    s, operationState.characterGrid, operationState.scale,
+    condensedNaturalClusters(operationState, s, s.text),
+  );
+}
+
 /** WORD_CONDENSED_SPACING_ADVANCE_FLOOR units for `text` (a slice of `s` at
  * `start`), only when the segment can reach the zero floor. */
 function condensedNaturalClusters(
@@ -3132,23 +3145,6 @@ export function performTabFollowingMetrics(operationState: PassOperationState, p
   return { totalWidth, decimalPrefixWidth, ...(physicalDecimalOffset === undefined ? {} : { physicalDecimalOffset }) };
 }
 
-/** Bracket close to the line band; probing a whole suffix midpoint on
- * every queued line repeats long measurements for dense sparse breaks. */
-function lastFittingMonotoneIndex(count: number, fits: (index: number) => boolean): number {
-  if (!count || !fits(0)) return -1;
-  let lower = 0, upper = 1;
-  while (upper < count && fits(upper)) {
-    lower = upper;
-    upper = upper * 2 + 1;
-  }
-  upper = Math.min(upper, count);
-  while (lower + 1 < upper) {
-    const middle = Math.floor((lower + upper) / 2);
-    if (fits(middle)) lower = middle;
-    else upper = middle;
-  }
-  return lower;
-}
 
 export function performEmergencyTextSplit(
   operationState: PassOperationState,
@@ -3215,11 +3211,11 @@ export function performEmergencyTextSplit(
       // and so is a floored negative pitch (prefixAdvanceMonotone). Use that
       // exact active-block allocator, rather than standalone rounding.
       const legal = graphemeOffsets.filter(offset => offset > 0 && !protectedOffsets.has(offset));
-      const index = lastFittingMonotoneIndex(legal.length, i => {
+      const index = lastFittingPrefixIndex(legal.length, i => legal[i]!, i => {
         operationState.reservePrefixWork(legal[i]!);
         const natural = strNaturalAdvance(segment, segment.text.slice(0, legal[i]!));
         return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
-      });
+      }, segmentFloorBoundary(operationState, segment));
       if (index >= 0) split = legal[index]!;
     } else {
       // Signed spacing outside the advance floor (a negative fitText gap)
@@ -3270,7 +3266,9 @@ export function performExplicitTextSplit(
     for (let i = 0; i < count; i++) if (fits(i)) selected = textBreakOffsetAt(window, i);
     return selected;
   }
-  const index = lastFittingMonotoneIndex(count, fits);
+  const index = lastFittingPrefixIndex(
+    count, (i) => textBreakOffsetAt(window, i), fits, segmentFloorBoundary(operationState, segment),
+  );
   return index < 0 ? 0 : textBreakOffsetAt(window, index);
 }
 

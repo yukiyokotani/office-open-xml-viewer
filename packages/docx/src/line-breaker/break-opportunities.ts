@@ -59,9 +59,9 @@ import {
   hasCJKBreakOpportunity,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, segmentFloorBoundary, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -2604,7 +2604,28 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     isGraphemeFillText(s.text) &&
     prefixAdvanceMonotone(s, characterGrid, scale) &&
     snapToCharsClass(s, characterGrid) !== 'latin';
-  const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, available, measureSub, monotone);
+  // fitSeaWordPrefix compares exactly; DOCX admits a fit within the line-fit
+  // round-off slack (fitsLineWidth), and a floored run's two measurement
+  // authorities meet at its floor boundary, so each side is searched alone
+  // (lastFittingPrefixIndex).
+  const fitAvailable = available + LINE_FIT_EPSILON_PX;
+  const floorBoundary = monotone ? segmentFloorBoundary(context, s) : undefined;
+  let split: number;
+  if (floorBoundary === undefined || floorBoundary >= s.text.length) {
+    split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
+  } else {
+    const firstFloored = s.seaBreaks.find((offset) => offset >= floorBoundary && offset < s.text.length)
+      ?? s.text.length;
+    split = measureSub(s.text.slice(0, firstFloored)) <= fitAvailable
+      ? fitSeaWordPrefix(
+        s.text, s.seaBreaks.filter((offset) => offset > firstFloored), firstFloored, fitAvailable,
+        (sub) => measureSub(s.text.slice(0, firstFloored) + sub), true,
+      )
+      : fitSeaWordPrefix(
+        s.text.slice(0, firstFloored), s.seaBreaks.filter((offset) => offset < firstFloored), 0,
+        fitAvailable, measureSub, true,
+      );
+  }
   if (split > 0 && breakerState.currentLine.length === 0
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
     context.forcedPlacement(context.minimalLegalTextWidth(s));

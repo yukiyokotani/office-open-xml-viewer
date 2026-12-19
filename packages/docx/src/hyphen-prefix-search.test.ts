@@ -3,10 +3,14 @@ import { it, expect } from 'vitest';
 import { createPrefixWorkBudget } from './line-breaker/prefix-work-budget.js';
 import { performExplicitTextSplit, performQueueEmergencyTail, performEmergencyTextSplit, performProspectiveSnapAdvance } from './line-breaker/pass-operations.js';
 import { textBreakWindow } from './line-breaker/text-break-window.js';
+
+// The stubbed measurements carry no floored condensed unit (segmentFloorBoundary).
+const noCondensedUnits = { condensedAdvanceUnits: () => undefined };
+
 it('bounds actual requested prefix work across dense ordinary hyphen queue tails', () => {
   for (const n of [100, 1600]) {
     let calls = 0, units = 0, lines = 0, longestRequest = 0;
-    const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1, strNaturalAdvance: (_segment: any, text: string) => {
+    const state: any = { measurement: noCondensedUnits, reservePrefixWork: createPrefixWorkBudget(), scale: 1, strNaturalAdvance: (_segment: any, text: string) => {
       calls++; units += text.length; longestRequest = Math.max(longestRequest, text.length); return text.length;
     }, prospectiveSnapAdvance: (_s: any, width: number) => width, breakerState: { queue: [] } };
     let segment: any = { src: { segIndex: 0, charOffset: 0 }, text: 'a-'.repeat(n) + 'a',
@@ -26,7 +30,7 @@ it('bounds actual requested prefix work across dense ordinary hyphen queue tails
 // A negative fitText gap (§17.3.2.14) is outside the advance floor, so its
 // prefixes may shrink and the searches keep the exact full scan.
 it('preserves a later fitting opportunity after a signed-spacing overflow', () => {
-  const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1, strNaturalAdvance: (_s: any, text: string) => ({ 2: 8, 4: 12, 6: 4, 8: 13 }[text.length]),
+  const state: any = { measurement: noCondensedUnits, reservePrefixWork: createPrefixWorkBudget(), scale: 1, strNaturalAdvance: (_s: any, text: string) => ({ 2: 8, 4: 12, 6: 4, 8: 13 }[text.length]),
     prospectiveSnapAdvance: (_s: any, width: number) => width };
   expect(performExplicitTextSplit(state, { text: 'a-a-a-a-a', fitTextPerGapPx: -1,
     explicitBreaks: textBreakWindow([2, 4, 6, 8]) } as any, 10)).toBe(6);
@@ -34,7 +38,7 @@ it('preserves a later fitting opportunity after a signed-spacing overflow', () =
 
 it('uses exact active Latin block rounding without exhaustive semantic or emergency fitting', () => {
   let calls = 0, units = 0;
-  const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1,
+  const state: any = { measurement: noCondensedUnits, reservePrefixWork: createPrefixWorkBudget(), scale: 1,
     characterGrid: { type: 'snapToChars', characterPitchPt: 4 }, snapPitchPx: 4,
     breakerState: { snapBlock: { kind: 'latin', naturalWidthPx: 3, allocatedWidthPx: 4 } },
     strNaturalAdvance: (_s: any, text: string) => { calls++; units += text.length; return text.length; },
@@ -54,7 +58,7 @@ it('uses exact active Latin block rounding without exhaustive semantic or emerge
 });
 it('shares a pre-shaping work quota across semantic and emergency searches and isolates later passes', () => {
   let requested = 0;
-  const state: any = { reservePrefixWork: createPrefixWorkBudget(11), scale: 1,
+  const state: any = { measurement: noCondensedUnits, reservePrefixWork: createPrefixWorkBudget(11), scale: 1,
     strNaturalAdvance: (_s: any, text: string) => { requested += text.length; return text.length; },
     prospectiveSnapAdvance: (_s: any, natural: number) => natural,
   };
@@ -69,7 +73,7 @@ it('shares a pre-shaping work quota across semantic and emergency searches and i
 });
 it('bisects a dense floored negative-pitch chain with bounded queued-prefix work', () => {
   let requested = 0;
-  const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1,
+  const state: any = { measurement: noCondensedUnits, reservePrefixWork: createPrefixWorkBudget(), scale: 1,
     strNaturalAdvance: (_s: any, text: string) => { requested += text.length; return text.length; },
     prospectiveSnapAdvance: (_s: any, natural: number) => natural,
     breakerState: { queue: [] },
@@ -87,7 +91,7 @@ it('bisects a dense floored negative-pitch chain with bounded queued-prefix work
 });
 it('fails a dense negative-gap chain before unbounded queued-prefix shaping', () => {
   let requested = 0;
-  const state: any = { reservePrefixWork: createPrefixWorkBudget(), scale: 1,
+  const state: any = { measurement: noCondensedUnits, reservePrefixWork: createPrefixWorkBudget(), scale: 1,
     strNaturalAdvance: (_s: any, text: string) => { requested += text.length; return text.length; },
     prospectiveSnapAdvance: (_s: any, natural: number) => natural,
     breakerState: { queue: [] },

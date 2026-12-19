@@ -84,3 +84,71 @@ describe('prefix search under a floored negative pitch', () => {
     for (const line of lines) expect(lineText(line)).toBe('ai'.repeat(90));
   });
 });
+
+/** A stub whose whole-string measurement disagrees with its bounded-context
+ * cluster advances: eight consecutive `long` characters measure `extraEm`
+ * wider together (as a shaping rule spanning more than a cluster's
+ * context can), and `narrow` is 0.2 em, every other character `em`. */
+function makeContextualCtx(long: string, narrow: string, extraEm: number, em = 0.5): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(v: string) { font = v; },
+    letterSpacing: '0px',
+    measureText: (s: string) => {
+      const p = px();
+      const base = [...s].reduce((sum, ch) => sum + p * (ch === narrow ? 0.2 : em), 0);
+      return {
+        width: base + (s.includes(long.repeat(8)) ? p * extraEm : 0),
+        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
+        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+function firstLineAt(text: string, charSpacing: number, bandPt: number, ctx: CanvasRenderingContext2D): string {
+  const paragraph: DocParagraph = {
+    alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+    runs: [run(text, charSpacing)], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics',
+  };
+  const layout = layoutBodyModel(
+    [{ type: 'paragraph', ...paragraph } as BodyElement],
+    { ...section, pageWidth: bandPt + 40 },
+    ctx,
+  );
+  const node = layout.pages[0]!.layers.body[0]!;
+  if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+  return lineText(node.lines[0]!);
+}
+
+describe('prefix search across the condensed floor boundary', () => {
+  // 20 pt glyphs at -6 pt pitch: the 0.5 em characters advance 4 pt and the
+  // 0.2 em one floors. Eight leading characters measure 32 pt + 4 pt as one
+  // string, but the prefix reaching the floored ninth sums its units: 32 pt.
+  // The longest prefix within 33 pt is the nine-character one, although the
+  // eight-character prefix overflows.
+  it('finds the longest fitting prefix of an emergency split', () => {
+    expect(firstLineAt(`${'f'.repeat(8)}i${'f'.repeat(8)}`, -6, 33, makeContextualCtx('f', 'i', 0.2)))
+      .toBe(`${'f'.repeat(8)}i`);
+  });
+
+  it('finds the longest fitting prefix of a grapheme-fill run', () => {
+    // Kinsoku keeps U+104A off a line start, so the break before it is not a
+    // candidate: prefixes of eight to eleven letters overflow by the 60 pt
+    // whole-string excess, and the twelve letters with the floored sign fit
+    // 48 pt of a 48.5 pt band.
+    expect(firstLineAt(`${'\u1000'.repeat(12)}\u104a${'\u1000'.repeat(8)}`, -6, 48.5,
+      makeContextualCtx('\u1000', '\u104a', 3)))
+      .toBe(`${'\u1000'.repeat(12)}\u104a`);
+  });
+
+  it('admits a grapheme-fill prefix exactly as wide as its band', () => {
+    // Three 0.39 em glyphs sum to 23.400000000000002 pt in binary64: the
+    // round-off of a 23.4 pt band's exact fit.
+    expect(firstLineAt('\u1047'.repeat(6), 0, 23.4, makeContextualCtx('\u1047', '\u104a', 0, 0.39)))
+      .toBe('\u1047'.repeat(3));
+  });
+});
