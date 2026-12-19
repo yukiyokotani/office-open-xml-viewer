@@ -1772,8 +1772,19 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         // grapheme past the band. An authored noBreakHyphen keeps its unit
         // whole past the band.
         if (breakerState.lineHasInk && glueSeam(breakerState.currentLine, s)) {
-          flush(undefined, false, s.src);
-          breakerState.queue.unshift({ ...s, joinPrev: undefined, hardJoinPrev: undefined });
+          // U+0020 hangs past a line end: a space run leading the member
+          // ends this line rather than leading the next.
+          const spaces = /^ +/u.exec(s.text)?.[0].length ?? 0;
+          let rest = s;
+          if (spaces > 0 && spaces < s.text.length) {
+            const head = s.text.slice(0, spaces);
+            const width = strNaturalAdvance(s, head);
+            addToLine({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: head, measuredWidth: width,
+              ...slicedTextMetadata(s, 0, spaces) }, width, h, asc, desc);
+            rest = { ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: s.text.slice(spaces), ...slicedTextMetadata(s, spaces, s.text.length) };
+          }
+          flush(undefined, false, rest.src);
+          breakerState.queue.unshift({ ...rest, joinPrev: undefined, hardJoinPrev: undefined });
           return;
         }
       }

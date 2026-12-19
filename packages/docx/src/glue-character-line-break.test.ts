@@ -180,6 +180,11 @@ describe('overlong glued units', () => {
     expect(result).toEqual(['functionName', '(anti-', 'inflammatory-', 'medication']);
   });
 
+  it('hangs the spaces after a glue character when its unit breaks there', () => {
+    // U+0020 hangs past a line end: the visible text stays inside the band.
+    expect(lines(['a\u00a0     bc'], 90)).toEqual(['a\u00a0     ', 'bc']);
+  });
+
   it('leaves no opening bracket at the end of an emergency break', () => {
     const result = lines(['漢字（文', '\u00a0英語表記'], 80);
     expect(result.join('')).toBe('漢字（文\u00a0英語表記');
