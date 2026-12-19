@@ -69,7 +69,6 @@ import {
   charSpacingDeltaPx,
   condensedSpacingMayFloor,
   prefixAdvanceMonotone,
-  condensedFloorBoundary,
   condensedUnitAdvancesPx,
   type CondensedAdvanceUnits,
   protectedNoBreakOffsets,
@@ -2036,16 +2035,13 @@ function verticalDesignBoxPerEm(operationState: PassOperationState, s: LayoutTex
   return emPx > 0 ? (corrected.ascent + corrected.descent) / emPx : 0;
 }
 
-/** The segment's {@link condensedFloorBoundary}, from its whole-segment
- * units (computed once and reused by its prefix probes). */
+/** The segment's floor boundary (advance.ts condensedFloorBoundary), from the whole-segment
+ * units its prefix probes acquired (no further charge). */
 export function segmentFloorBoundary(
-  operationState: Pick<PassOperationState, 'measurement' | 'characterGrid' | 'reservePrefixWork' | 'scale'>,
+  operationState: Pick<PassOperationState, 'measurement' | 'characterGrid'>,
   s: LayoutTextSeg,
 ): number | undefined {
-  return condensedFloorBoundary(
-    s, operationState.characterGrid, operationState.scale,
-    condensedNaturalClusters(operationState, s, s.text),
-  );
+  return operationState.measurement.acquiredCondensedFloorBoundary(s, operationState.characterGrid);
 }
 
 /** The fitting index of a segment's ascending legal prefix offsets (or -1)
@@ -2061,7 +2057,7 @@ export function fittingPrefixIndex(
   fits: (index: number) => boolean,
 ): number {
   return charSpacingDeltaPx(segment, operationState.scale) < 0
-    ? condensedFittingPrefixIndex(count, offsetAt, fits, segmentFloorBoundary(operationState, segment))
+    ? condensedFittingPrefixIndex(count, offsetAt, fits, () => segmentFloorBoundary(operationState, segment))
     : lastFittingMonotoneIndex(count, fits);
 }
 

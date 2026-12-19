@@ -48,7 +48,7 @@ export function lastFittingMonotoneIndex(count: number, fits: (index: number) =>
 
 /** The fitting prefix of a run under WORD_CONDENSED_SPACING_ADVANCE_FLOOR,
  * as the index of ascending legal prefix offsets, or -1. A prefix reaching
- * `floorBoundary` (advance.ts condensedFloorBoundary) sums its floored units
+ * `floorBoundary()` (advance.ts condensedFloorBoundary) sums its floored units
  * and never measures narrower than a shorter one of those, so they are
  * bracketed and bisected. A shorter prefix is measured whole with its signed
  * pitch, and shaping that spans more than a unit's context (a ligature, a
@@ -59,10 +59,14 @@ export function condensedFittingPrefixIndex(
   count: number,
   offsetAt: (index: number) => number,
   fits: (index: number) => boolean,
-  floorBoundary: number | undefined,
+  floorBoundary: () => number | undefined,
 ): number {
-  let index = 0;
-  for (; index < count && (floorBoundary === undefined || offsetAt(index) < floorBoundary); index += 1) {
+  // The boundary is read after the first probe, which acquires the units it
+  // comes from.
+  if (count === 0 || !fits(0)) return -1;
+  const boundary = floorBoundary();
+  let index = 1;
+  for (; index < count && (boundary === undefined || offsetAt(index) < boundary); index += 1) {
     if (!fits(index)) return index - 1;
   }
   if (index === count) return count - 1;

@@ -5,7 +5,7 @@ import { performExplicitTextSplit, performQueueEmergencyTail, performEmergencyTe
 import { textBreakWindow } from './line-breaker/text-break-window.js';
 
 // The stubbed measurements carry no floored condensed unit (segmentFloorBoundary).
-const noCondensedUnits = { condensedAdvanceUnits: () => undefined };
+const noCondensedUnits = { condensedAdvanceUnits: () => undefined, acquiredCondensedFloorBoundary: () => undefined };
 
 it('bounds actual requested prefix work across dense ordinary hyphen queue tails', () => {
   for (const n of [100, 1600]) {

@@ -180,3 +180,24 @@ describe('prefix search under a negative grid delta alone', () => {
     expect(lines).toHaveLength(821);
   }, 30_000);
 });
+
+describe('prefix search work where only the whole run overflows', () => {
+  it('measures no more than every legal prefix once per line', () => {
+    // 2 pt glyphs at -0.8 pt pitch advance 0.2 pt: every hyphen offset of the
+    // chain fits a 1155.7 pt band but the whole run does not.
+    const paragraph: DocParagraph = {
+      alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs: [{ ...run(`${'a-'.repeat(2889)}${'a'.repeat(20)}`, -0.8), fontSize: 2 } as DocParagraph['runs'][number]],
+      defaultFontSize: 2, defaultFontFamily: 'NotInMetrics',
+    };
+    const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], {
+      ...section, pageWidth: 1195.7,
+    }, makeCtx());
+    const lines = layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
+      if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+      return [...node.lines];
+    }));
+    expect(lines).toHaveLength(2);
+  }, 30_000);
+});

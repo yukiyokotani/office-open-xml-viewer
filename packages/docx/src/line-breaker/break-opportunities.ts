@@ -2616,7 +2616,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       legal.length,
       (i) => legal[i]!,
       (i) => measureSub(text.slice(0, legal[i]!)) <= fitAvailable,
-      segmentFloorBoundary(context, s),
+      () => segmentFloorBoundary(context, s),
     );
     return index < 0 ? 0 : legal[index]!;
   };
