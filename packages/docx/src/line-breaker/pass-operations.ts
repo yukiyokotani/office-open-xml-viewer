@@ -1,7 +1,7 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
 import { isTopLineInkless } from './top-line-punctuation.js';
-import { holdsUnreadText, wholeOverlongRest } from './overlong-window.js';
+import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
@@ -181,7 +181,7 @@ export interface PassOperationState extends LineBreakerPassInput {
     forceAtLeastOne?: boolean,
   ) => number;
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
-  readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number, segmentOverflowed?: boolean) => void;
+  readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
@@ -2584,7 +2584,13 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     if (breaker.justifiedUnitEnd === first) breaker.justifiedUnitEnd = undefined;
     return false;
   }
-  const members = candidateUnit(first, breaker.queue);
+  // A word joined from many runs is collected up to WINDOW_LINES of ink: the
+  // refusal below holds for the whole word (linear in a word broken over
+  // many lines).
+  const members = candidateUnit(first, breaker.queue, {
+    bound: WINDOW_LINES * state.availW(),
+    ink: (segment) => inkAdvance(state, segment, segment.text, state.segAdvance(segment)),
+  });
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
   if (members.some(member => !('text' in member))) return false;
@@ -3273,7 +3279,10 @@ export function performEmergencyTextSplit(
     && !canBisectPrefixFit(segment, characterGrid, scale);
   let windowLength = exhaustive ? segment.text.length : Math.min(segment.text.length, 256);
   let result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
-  while (windowLength < segment.text.length && result.split >= result.lastLegal && available > 0) {
+  // Widen while the whole window fits, and while it holds no legal offset at
+  // all (a forced grapheme may not end at a window cut).
+  while (windowLength < segment.text.length
+    && (result.lastLegal === 0 || result.split >= result.lastLegal && available > 0)) {
     windowLength = Math.min(segment.text.length, windowLength * 4);
     result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
   }
@@ -3317,9 +3326,6 @@ export function performQueueEmergencyTail(
   operationState: PassOperationState,
   segment: LayoutTextSeg,
   split: number,
-  // False where the split was chosen because the joined unit, not the
-  // segment, does not fit: the rest may fit beside the prefix by itself.
-  segmentOverflowed = true,
 ): void {
   const { breakerState } = operationState;
 
@@ -3335,7 +3341,6 @@ export function performQueueEmergencyTail(
     // it onto the tail would make the next line overflow again.
     joinPrev: undefined,
     hardJoinPrev: undefined,
-    emergencyTail: segmentOverflowed ? true : undefined,
     src: advanceLineBoundary(segment.src!, split),
   });
 }

@@ -7,7 +7,9 @@ import type { BodyElement, DocParagraph, SectionProps } from './types';
 // broken between graphemes at the line edge, as a single-run word is: a seam
 // offers no break, but the word has none left to offer either.
 
-/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt), plus
+ * `kerning[pair]` px for each kerned pair in the measured text. */
+let kerning: Record<string, number> = {};
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
@@ -18,7 +20,8 @@ function makeCtx(): CanvasRenderingContext2D {
     measureText: (s: string) => {
       const p = px();
       return {
-        width: [...s].length * p * 0.5,
+        width: [...s].length * p * 0.5
+          + Object.entries(kerning).reduce((sum, [pair, px]) => sum + (s.split(pair).length - 1) * px, 0),
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
       } as TextMetrics;
@@ -138,4 +141,37 @@ describe('words of several runs wider than the line', () => {
     expect(result.join('')).toBe(pieces.join(''));
     expect(widest(result)).toBeLessThanOrEqual(8);
   }, 30_000);
+
+  it('admits the rest of a split member by its own advance', () => {
+    // A positively kerned pair across the split: the whole member overflows,
+    // its prefix and rest together fit, and the glued ')' does not.
+    kerning = { gj: 2 };
+    try {
+      expect(lines(['aaaaaagj', ')'], 121)).toEqual(['aaaaaag', 'j)']);
+    } finally {
+      kerning = {};
+    }
+  });
+
+  it('reaches a distant hyphen of a long joined member within the work quota', () => {
+    const tail = 'b'.repeat(16384);
+    expect(lines(['abcdefgh', `${tail}-c`, 'd'], narrow).join('')).toBe(`abcdefgh${tail}-cd`);
+    const optional = lines(['abcdefgh', tail, { text: '', __optionalHyphen: true }, 'c'], narrow);
+    expect(optional.join('').replace(/-/gu, '')).toBe(`abcdefgh${tail}c`);
+  }, 60_000);
+
+  it('keeps justified compression linear in a word of runs each wider than the line', () => {
+    const pieces = Array.from({ length: 2048 }, () => 'abcdefghijklmnopq');
+    const started = performance.now();
+    const result = lines(pieces, narrow, { alignment: 'both' }, 15);
+    expect(result.join('')).toBe(pieces.join(''));
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 60_000);
+
+  it('never ends a forced grapheme inside a long cluster', () => {
+    const cluster = `a${'\u0301'.repeat(300)}`;
+    const result = lines(['abcdefgh', `${cluster}b`], narrow);
+    expect(result.join('')).toBe(`abcdefgh${cluster}b`);
+    for (const line of result) expect(line.startsWith('\u0301')).toBe(false);
+  }, 60_000);
 });

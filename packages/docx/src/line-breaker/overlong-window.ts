@@ -45,8 +45,20 @@ export interface OverlongWindowContext {
 /** The shortest segment worth a window, in UTF-16 code units. */
 const FIRST_WINDOW = 256;
 
-/** Lines of ink a window holds beyond its start. */
-const WINDOW_LINES = 4;
+/** Lines of ink a window holds beyond its start. Lookahead through a word
+ * joined from several runs stops at as many lines of ink (atomic-units.ts,
+ * line-gaps.ts): no compression shrinks ink by that factor and only one
+ * character hangs, so no line admits what lies past it. */
+export const WINDOW_LINES = 4;
+
+/** The advance of `text` less its U+0020 and U+3000 spaces, which hang or
+ * compress at a line end: the ink a lookahead bound counts. */
+export function inkAdvance(
+  measurement: Readonly<{ strAdvance(segment: LayoutTextSeg, text: string): number }>,
+  segment: LayoutTextSeg, text: string, advance: number,
+): number {
+  return /[ \u3000]/u.test(text) ? measurement.strAdvance(segment, text.replace(/[ \u3000]/gu, '')) : advance;
+}
 
 /** The ascending break offsets inside (start, end], rebased to `start`,
  * reading only those (a source broken into many windows reads each once). */

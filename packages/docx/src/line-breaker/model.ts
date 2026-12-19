@@ -370,11 +370,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * endnoteReference): Word draws its number as one character, so the
    * line breaker never splits it. */
   noteMark?: true;
-  /** The rest of a segment an emergency or explicit split broke. The whole
-   * segment did not fit where it was split, so the rest does not fit beside
-   * the retained prefix either: admission does not measure its joined unit
-   * again there (linear in a word broken over many lines). */
-  emergencyTail?: true;
   doubleStrikethrough?: boolean;
   /** Run effects (§17.3.2.13/.18/.23/.31) of the source run. */
   effects?: DocxRunEffects;
