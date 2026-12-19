@@ -185,6 +185,10 @@ describe('overlong glued units', () => {
     expect(lines(['a\u00a0     bc'], 90)).toEqual(['a\u00a0     ', 'bc']);
     // Across a page boundary the rest continues after the run.
     expect(lines(['a\u00a0     bc'], 90, 70)).toEqual(['a\u00a0     ', 'bc']);
+    // A complex-script run keeps the run in one segment: its emergency split
+    // ends the line after the run too.
+    expect(lines(['a\u00a0     bc'], 90, section.pageHeight, { cs: true })).toEqual(['a\u00a0     ', 'bc']);
+    expect(lines(['a\u00a0     bc'], 90, 70, { cs: true })).toEqual(['a\u00a0     ', 'bc']);
   });
 
   it('leaves no opening bracket at the end of an emergency break', () => {

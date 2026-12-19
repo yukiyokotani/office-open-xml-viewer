@@ -3211,7 +3211,7 @@ export function performEmergencyTextSplit(
   // The search reads a window from the text's start and widens it only while
   // the whole window fits, so a word broken over many lines is read about
   // once per line rather than whole on every line.
-  const splitWithin = (text: string, truncated: boolean): Readonly<{ split: number; lastLegal: number }> => {
+  const splitWithin = (text: string, truncated: boolean): Readonly<{ split: number; lastLegal: number; fitted: boolean }> => {
     operationState.reservePrefixWork(text.length);
     const graphemeOffsets = [...new Set([0, ...graphemeClusterOffsets(text), text.length])]
       // A window's end may cut a cluster: only the whole text's end is legal there.
@@ -3278,12 +3278,13 @@ export function performEmergencyTextSplit(
         }
       }
     }
+    const fitted = split > 0;
     if (split <= 0 && forceAtLeastOne) {
       split =
         graphemeOffsets.find((offset) => offset > 0 && !protectedOffsets.has(offset)) ??
         text.length;
     }
-    return { split, lastLegal };
+    return { split, lastLegal, fitted };
   };
   // Signed spacing outside the advance floor can make prefix advances
   // non-monotone (the exhaustive branch above): it reads the whole text.
@@ -3298,15 +3299,26 @@ export function performEmergencyTextSplit(
     windowLength = Math.min(segment.text.length, windowLength * 4);
     result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
   }
-  // Text leading its line whose every boundary is protected by glue
-  // characters (WORD_GLUE_CHARACTER_NO_BREAK: a long stretch of them and the
-  // spaces beside them) has no legal boundary at all: it is broken between
-  // graphemes rather than overflowing whole. An authored noBreakHyphen keeps
-  // its unit whole past the band.
-  if (result.lastLegal === 0 && protectedOffsets.size > 0 && !operationState.breakerState.lineHasInk
+  // Text leading its line with no fitting boundary that glue characters
+  // leave open (WORD_GLUE_CHARACTER_NO_BREAK: a long stretch of them and the
+  // spaces beside them) is broken between graphemes rather than overflowing.
+  // An authored noBreakHyphen keeps its unit whole past the band.
+  if ((result.lastLegal === 0 || !result.fitted) && protectedOffsets.size > 0 && !operationState.breakerState.lineHasInk
     && glueProtectedOnly(segment)) {
     protectedOffsets = new Set();
     result = splitWithin(segment.text, false);
+    // U+0020 hangs past a line end: the line ends after a protected space
+    // run when the text before the run fits. Prefixes only grow, so the scan
+    // stops at the first run whose text does not fit.
+    const text = segment.text;
+    for (const match of text.slice(result.split).matchAll(/ +(?=[^ ])/gu)) {
+      const before = result.split + match.index;
+      if (before === 0) continue;
+      operationState.reservePrefixWork(before);
+      const natural = strNaturalAdvance(segment, text.slice(0, before));
+      if (!fitsLineWidth(prospectiveSnapAdvance(segment, natural), available)) break;
+      result = { ...result, split: before + match[0].length };
+    }
   }
   let split = result.split;
   // Preserve the existing JLReq/Word line-end hanging rule after switching
