@@ -1772,9 +1772,10 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         // grapheme past the band. An authored noBreakHyphen keeps its unit
         // whole past the band.
         if (breakerState.lineHasInk && glueSeam(breakerState.currentLine, s)) {
-          // U+0020 hangs past a line end: a space run leading the member
-          // ends this line rather than leading the next.
-          const spaces = /^ +/u.exec(s.text)?.[0].length ?? 0;
+          // U+0020 hangs past a line end (unless lineEndSpaceCharged): a
+          // space run leading the member ends this line rather than leading
+          // the next.
+          const spaces = lineEndSpaceCharged(context) ? 0 : /^ +/u.exec(s.text)?.[0].length ?? 0;
           if (spaces > 0 && spaces < s.text.length) {
             const head = s.text.slice(0, spaces);
             const width = strNaturalAdvance(s, head);

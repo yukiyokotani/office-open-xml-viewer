@@ -3307,11 +3307,12 @@ export function performEmergencyTextSplit(
     && glueProtectedOnly(segment)) {
     protectedOffsets = new Set();
     result = splitWithin(segment.text, false);
-    // U+0020 hangs past a line end: the line ends after a protected space
-    // run when the text before the run fits. Prefixes only grow, so the scan
-    // stops at the first run whose text does not fit.
+    // U+0020 hangs past a line end (unless lineEndSpaceCharged): the line
+    // ends after a protected space run when the text before the run fits.
+    // Prefixes only grow, so the scan stops at the first run whose text does
+    // not fit.
     const text = segment.text;
-    for (const match of text.slice(result.split).matchAll(/ +(?=[^ ])/gu)) {
+    if (!lineEndSpaceCharged(operationState)) for (const match of text.slice(result.split).matchAll(/ +(?=[^ ])/gu)) {
       const before = result.split + match.index;
       if (before === 0) continue;
       operationState.reservePrefixWork(before);

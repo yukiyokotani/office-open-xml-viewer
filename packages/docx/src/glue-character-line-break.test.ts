@@ -39,7 +39,9 @@ const section: SectionProps = {
   headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
 };
 
-function lines(runs: readonly string[], pageWidth = 240, pageHeight = section.pageHeight, extra: object = {}): string[] {
+function lines(
+  runs: readonly string[], pageWidth = 240, pageHeight = section.pageHeight, extra: object = {}, paragraphExtra: object = {},
+): string[] {
   const paragraph: DocParagraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
@@ -49,6 +51,7 @@ function lines(runs: readonly string[], pageWidth = 240, pageHeight = section.pa
       fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
       vertAlign: null, hyperlink: null, ...extra,
     })) as DocParagraph['runs'],
+    ...paragraphExtra,
   };
   const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], { ...section, pageWidth, pageHeight }, makeCtx());
   return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
@@ -189,6 +192,11 @@ describe('overlong glued units', () => {
     // ends the line after the run too.
     expect(lines(['a\u00a0     bc'], 90, section.pageHeight, { cs: true })).toEqual(['a\u00a0     ', 'bc']);
     expect(lines(['a\u00a0     bc'], 90, 70, { cs: true })).toEqual(['a\u00a0     ', 'bc']);
+    // wordWrap off charges a line-end space (lineEndSpaceCharged): the run
+    // ends the line only when it fits with it.
+    for (const cs of [false, true]) {
+      expect(lines(['a\u00a0     bc'], 100, section.pageHeight, { cs }, { wordWrap: false })).toEqual(['a\u00a0     ', 'bc']);
+    }
   });
 
   it('leaves no opening bracket at the end of an emergency break', () => {
