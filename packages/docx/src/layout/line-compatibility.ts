@@ -1860,6 +1860,18 @@ export const WORD_OVERLONG_TOKEN_EMERGENCY_BREAK = defineCompatibilityRule({
   description: 'Emergency-break an overlong token at grapheme-safe character boundaries on an empty line so the complete token remains inside the content band. Library policy, no Office measurement: emergency break so an overlong token stays inside the column (PR #564); Word behaviour asserted, not measured.',
 });
 
+export const WORD_DASH_BREAKS = defineCompatibilityRule({
+  id: 'word-dash-breaks',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-dash-breaks',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In en-US controls (Calibri 11pt, 200pt text width), Word filled the remaining line inside standalone runs of 60 hyphen-minuses, 60 en dashes and 40 em dashes. Underscores, equals signs, asterisks and tildes moved whole. Word also broke after two or three hyphen-minuses between words and after a single space-preceded hyphen-minus before a letter. For ordinary displayed text outside paragraphs immediately followed by a section break, add internal breaks in identical runs of at least three U+002D, U+2013 or U+2014 bounded by U+0020 or paragraph edges. Add a break after two or three U+002D between Unicode letters of line-break class AL or HL (except HL to non-HL), or after one U+002D following U+0020 before a Unicode letter. Numeric operands are excluded from the multi-hyphen rule. Respect authored no-break ranges and applicable edge restrictions. Bypass default en-dash line-start protection only without custom rules or East Asian paragraph text, including displayed field results. Leave ordinary single-hyphen breaks unchanged and add no formatting-seam prohibitions. The minimum length, paragraph edges, other scripts, fields and formatting seams are implementation policy beyond the controls.',
+});
+
 export const WORD_EXTERNAL_LINK_SYNTAX_BREAKS = defineCompatibilityRule({
   id: 'word-external-link-syntax-breaks',
   evidence: {

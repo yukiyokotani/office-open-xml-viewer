@@ -150,7 +150,10 @@ function traverseParagraphSources(
       const path = [...prefix, elementIndex];
       if (element.type === 'paragraph') {
         const paragraphSource: SourceRef = { ...root, path };
-        const retained = projections.paragraphAcquisitionInput(element, paragraphSource);
+        const input = projections.paragraphAcquisitionInput(element, paragraphSource);
+        // The parser hoists paragraph sectPr into the following body marker.
+        const retained = body[elementIndex + 1]?.type === 'sectionBreak'
+          ? { ...input, endsSection: true as const } : input;
         const replacement = retain(element, paragraphSource, retained);
         if (replacement) body[elementIndex] = replacement;
 
