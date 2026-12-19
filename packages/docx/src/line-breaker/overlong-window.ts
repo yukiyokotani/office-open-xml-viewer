@@ -51,13 +51,13 @@ const FIRST_WINDOW = 256;
  * character hangs, so no line admits what lies past it. */
 export const WINDOW_LINES = 4;
 
-/** The advance of `text` less its U+0020 and U+3000 spaces, which hang or
- * compress at a line end: the ink a lookahead bound counts. */
-export function inkAdvance(
-  measurement: Readonly<{ strAdvance(segment: LayoutTextSeg, text: string): number }>,
-  segment: LayoutTextSeg, text: string, advance: number,
-): number {
-  return /[ \u3000]/u.test(text) ? measurement.strAdvance(segment, text.replace(/[ \u3000]/gu, '')) : advance;
+/** The ink a lookahead bound counts for a piece of advance `advance`: all
+ * of it, or none when the piece holds a U+0020 or U+3000 space, which may
+ * hang or compress at a line end. Counting less ink only reads further, and
+ * a piece is measured only as the contiguous range it is (a space-stripped
+ * string is no range of its segment). */
+export function inkAdvance(text: string, advance: number): number {
+  return /[ \u3000]/u.test(text) ? 0 : advance;
 }
 
 /** The ascending break offsets inside (start, end], rebased to `start`,

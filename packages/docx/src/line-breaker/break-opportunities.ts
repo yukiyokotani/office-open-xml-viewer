@@ -1739,10 +1739,11 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // graphemes anyway, at this seam too when none of the member fits
       // (the whole-word rule of §17.3.1 has no break left to offer). Seams
       // inside a cluster, hard joins, a member led by a line-start-forbidden
-      // character, fitText cells and a member that fits as placed keep the
-      // member on the line.
+      // character, fitText cells, tate-chu-yoko cells (set on one line
+      // whole, §17.3.2.10) and a member that fits as placed keep the member
+      // on the line.
       const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
-        && s.fitTextRegionIndex === undefined
+        && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && lineClusterContinuation(breakerState.currentLine, s) === 0
         && !context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1)
         && placedAdvanceExceeds(context, s, s.text);

@@ -224,4 +224,31 @@ describe('words of several runs wider than the line', () => {
       section = saved;
     }
   }, 60_000);
+
+  it('bounds lookahead without measuring a space-stripped string', () => {
+    // A condensed run measures only contiguous ranges of its text.
+    const result = lines([{ text: '\u7532\u3000\uff09', charSpacing: -1 }], 240, { alignment: 'both' }, 15);
+    expect(result.join('')).toBe('\u7532\u3000\uff09');
+  });
+
+  it('keeps a tate-chu-yoko cell whole on one line', () => {
+    const saved = section;
+    section = { ...section, textDirection: 'tbRl', pageHeight: 50 } as SectionProps;
+    try {
+      expect(lines(['a', { text: '12', eastAsianVert: true }])).toEqual(['a12']);
+    } finally {
+      section = saved;
+    }
+  });
+
+  it('bisects condensed text whose pitch a grid outweighs', () => {
+    const saved = section;
+    section = { ...section, docGridType: 'linesAndChars', docGridLinePitch: 20, docGridCharSpace: 16384 } as SectionProps;
+    try {
+      const tail = 'b'.repeat(4096);
+      expect(lines(['abcdefgh', { text: tail, charSpacing: -2 }], 152).join('')).toBe(`abcdefgh${tail}`);
+    } finally {
+      section = saved;
+    }
+  }, 60_000);
 });

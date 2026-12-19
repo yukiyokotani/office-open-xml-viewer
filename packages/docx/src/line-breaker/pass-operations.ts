@@ -2589,7 +2589,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   // many lines).
   const members = candidateUnit(first, breaker.queue, {
     bound: WINDOW_LINES * state.availW(),
-    ink: (segment) => inkAdvance(state, segment, segment.text, state.segAdvance(segment)),
+    ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment)),
   });
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
