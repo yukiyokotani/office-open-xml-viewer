@@ -1464,7 +1464,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         let break_line_source = capture
             .scan
             .map_or(BreakLineSource::Unmeasured, BreakLineSourceScan::finish);
-        self.break_line_successor = break_line_source == BreakLineSource::BreakParagraph;
+        self.break_line_successor = matches!(
+            break_line_source,
+            BreakLineSource::BreakParagraph | BreakLineSource::SpaceBreakParagraph
+        );
         if capture.local_name == "tbl" && !captured_table_has_rows(&capture.xml)? {
             self.break_line_successor = false;
             return Ok(None);

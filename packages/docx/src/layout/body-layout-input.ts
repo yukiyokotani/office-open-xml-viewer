@@ -249,6 +249,8 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       /** The next entry is the §14.8.3.38 split mark that the line replaces
        * where layout places it (compatibility mode 15). */
       breakLineSplitMark?: true;
+      /** The splitter discarded preserved spaces before this break. */
+      breakLineSpaces?: true;
     }>
   | Readonly<{
       kind: 'begin-section';

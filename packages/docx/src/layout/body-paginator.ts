@@ -996,6 +996,7 @@ function effectiveBreakLineSuccessor(
   sequence: BodyLayoutInput['sequence'],
   breakIndex: number,
   splitMark: boolean,
+  sectionPageIndex?: number,
 ): number | 'decline' {
   if (splitMark) {
     const mark = sequence[breakIndex + 1];
@@ -1003,7 +1004,16 @@ function effectiveBreakLineSuccessor(
       return 'decline';
     }
   }
-  const index = breakIndex + (splitMark ? 2 : 1);
+  let index = breakIndex + (splitMark ? 2 : 1);
+  // The splitter emits both the page break and its section boundary.
+  // Only pass over a boundary that can stand for the break.
+  const boundary = sequence[index];
+  if (sectionPageIndex !== undefined && boundary?.kind === 'begin-section'
+    && boundary.section.startType === 'nextPage') {
+    const incoming = sectionContextForPage(boundary.section, sectionPageIndex);
+    if (incoming.columns.length > 1 || sectionWritingMode(incoming) !== 'horizontal-tb') return 'decline';
+    index++;
+  }
   const entry = sequence[index];
   if (entry?.kind !== 'body-block') return 'decline';
   const block = entry.block;
@@ -4094,7 +4104,8 @@ function* paginateBodyPassSteps(
         // A page without content holds the line whatever its height.
         if (!state.flow.pageHasContent) return true;
         const location = acquisitionLocation(state);
-        const extent = session.measureLeadingColumnBreakLine(line, source, location);
+        // The shared column-line probe suppresses paragraph spacing.
+        const extent = session.measureLeadingColumnBreakLine(line, source, location) + line.spaceBefore;
         if (!atMostWithinLayoutPrecision(extent, location.availableBounds.heightPt)) {
           yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
         }
@@ -4144,13 +4155,16 @@ function* paginateBodyPassSteps(
       // The line applies only before a measured successor; the same resolved
       // entry is the destination page's standalone start below.
       const successor = entry.break === 'page' && entry.breakLine
-        ? effectiveBreakLineSuccessor(input.sequence, entryIndex, splitMark)
+        ? effectiveBreakLineSuccessor(input.sequence, entryIndex, splitMark,
+          entry.breakLineSpaces ? state.flow.pageIndex : undefined)
         : 'decline';
       const lineApplies = successor !== 'decline'
         && (yield* placeBreakLine(entryIndex, entry.breakLine, entry.breakLineStartsPage === true, entry.source, entry.breakLineFamilies));
       // Compatibility mode 15 ignores the split mark where the line applies
       // (#2505 r9); elsewhere the mark is laid out as before.
       skippedSplitMarkEntryIndex = splitMark && lineApplies ? entryIndex + 1 : -1;
+      // Leave the transition to the section entry when it owns the break.
+      if (lineApplies && typeof successor === 'number' && input.sequence[successor - 1]?.kind === 'begin-section') continue;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
@@ -4182,11 +4196,11 @@ function* paginateBodyPassSteps(
       const standaloneStart = entry.break === 'page'
         && entry.origin === 'authored'
         && entry.parity === undefined
-        && entry.sameSourceParagraphAsPrevious !== true
+        && (entry.sameSourceParagraphAsPrevious !== true || (lineApplies && entry.breakLineSpaces === true))
         && breakTransition.state.pageIndex !== pageIndexBeforeBreak
         ? (lineApplies && typeof successor === 'number' ? successor : entryIndex + 1)
         : null;
-      // Whether the break is standalone is main's decision: a break the
+      // A placed spaces line has no preceding body paragraph. Otherwise a break the
       // paragraph's layout-cache hint split from it (sameSourceParagraphAsPrevious)
       // is not, whether or not its line applies; the hint never changes the
       // successor's spacing. Where the line applies, that is decided before

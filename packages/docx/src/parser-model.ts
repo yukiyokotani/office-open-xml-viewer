@@ -1522,13 +1522,16 @@ function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | 
  * also keeps the earlier single transition. */
 function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: SourceRef) {
   if (!facts) return {};
-  const { line } = facts;
+  const { __breakLineSpaces, ...line } = facts.line as DocParagraph & { __breakLineSpaces?: true };
+  const startsPage = line.pageBreakBefore;
+  line.pageBreakBefore = false;
   return {
+    ...(__breakLineSpaces ? { breakLineSpaces: true as const } : {}),
     breakLine: {
-      ...paragraphAcquisitionInput({ ...line, pageBreakBefore: false }, source),
+      ...paragraphAcquisitionInput(line, source),
       type: 'paragraph' as const,
     },
-    ...(line.pageBreakBefore === true ? { breakLineStartsPage: true as const } : {}),
+    ...(startsPage === true ? { breakLineStartsPage: true as const } : {}),
     ...(facts.splitMark ? { breakLineSplitMark: true as const } : {}),
     breakLineFamilies: breakLineFamilies(line),
   };

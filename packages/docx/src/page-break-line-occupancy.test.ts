@@ -1180,3 +1180,87 @@ describe('font demand of the break line', () => {
     expect(layout(`${lines('L', 9)}${visible}${breakPara(markOnly)}${para('TEXT')}`, { mode: 15 })[1]).toBe('');
   });
 });
+
+describe('preserved spaces before a terminal page break', () => {
+  const spaces = '<w:t xml:space="preserve">    </w:t>';
+  const run = `<w:r>${spaces}</w:r>`;
+  const next = para('NEXT');
+  const ending = (prefix: string, props = '') =>
+    `<w:p><w:pPr>${props}</w:pPr>${prefix}<w:r><w:br w:type="page"/></w:r></w:p>`;
+  const letter = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr>';
+  const options = { mode: 15, ownSection: true } as const;
+  const mark = (size: number) => `<w:rPr>${sz(size)}</w:rPr>`;
+  const before = '<w:spacing w:before="240" w:line="240" w:lineRule="auto"/>';
+
+  it('charges space before and the mark size, ignoring the auto multiple and space font', () => {
+    const large = `<w:r><w:rPr><w:rFonts w:ascii="OnlySpaces"/>${sz(48)}</w:rPr>${spaces}</w:r>`;
+    for (const [prefix, spacing, size, overflow] of [
+      [run, AUTO(430), 22, false], ['', AUTO(430), 22, false],
+      [run, before, 22, true], ['', before, 22, false],
+      [run, AUTO(240), 48, true], [large, AUTO(240), 22, false],
+      [large, before, 22, true],
+    ] as const) {
+      const body = lines('L', 63) + ending(prefix, spacing + mark(size)) + next + letter;
+      expect(layout(body, options), prefix + spacing + size).toEqual([range('L', 63), ...(overflow ? [''] : []), 'NEXT']);
+    }
+  });
+
+  it('advances once at a nextPage section and after a Cover Pages building block', () => {
+    const cover = `<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Cover Pages"/></w:docPartObj></w:sdtPr><w:sdtContent>${para('COVER')}</w:sdtContent></w:sdt>`;
+    for (const prefix of ['', run]) {
+      const section = letter.replace('<w:sectPr>', '<w:sectPr><w:type w:val="nextPage"/>');
+      const tail = ending(prefix, AUTO(240) + mark(22) + section) + next + letter;
+      expect(layout(lines('L', 30) + tail, options)).toEqual([range('L', 30), 'NEXT']);
+      expect(layout(lines('L', 64) + tail, options)).toEqual([range('L', 64), '', 'NEXT']);
+      expect(layout(cover + ending(prefix) + next + letter, options)).toEqual(['COVER', 'NEXT']);
+    }
+  });
+
+  it('uses one mark line at both 2.8pt and full width', () => {
+    const a4 = '<w:sectPr><w:pgSz w:w="11906" w:h="16841"/><w:pgMar w:top="1806" w:right="845" w:bottom="1127" w:left="578"/></w:sectPr>';
+    // Fixed filler gives the synthetic 11pt mark 22.9pt or 9.45pt of room.
+    const filler = para('L', '<w:spacing w:line="269" w:lineRule="exact"/>');
+    for (const indent of ['', '<w:ind w:left="271" w:right="10156"/>']) {
+      for (const count of [20, 50, 51]) {
+        const body = filler.repeat(count) + ending(run, AUTO(430) + indent + mark(22)) + next + a4;
+        expect(layout(body, options)).toEqual([Array(count).fill('L').join(','), ...(count === 51 ? [''] : []), 'NEXT']);
+      }
+    }
+  });
+
+  it('keeps the previous flow for excluded sources and inherited frames', () => {
+    const styles = '<w:style w:type="paragraph" w:styleId="F"><w:pPr><w:framePr w:w="1000" w:h="200" w:hRule="exact" w:hAnchor="page" w:vAnchor="page"/></w:pPr></w:style>';
+    for (const prefix of [
+      `<w:del ${REVISION}><w:r><w:delText xml:space="preserve">    </w:delText></w:r></w:del>`,
+      `<w:r><w:rPr><w:vanish/></w:rPr>${spaces}</w:r>`,
+      '<w:r><w:t>    </w:t></w:r>', '<w:r><w:tab/></w:r>', run.replace('    ', ''),
+      ...['\u00a0', '\u3000', '\t', '&#32;', '<![CDATA[ ]]>'].map(text => run.replace('    ', text)),
+      run,
+    ]) {
+      const body = lines('L', 10) + ending(prefix, prefix === run ? '<w:pStyle w:val="F"/>' : '') + next;
+      expect(layout(body, { mode: 15, styles }), prefix).toEqual([range('L', 10), 'NEXT']);
+    }
+  });
+
+  it('declines nonterminal breaks, multiple breaks and non-nextPage section ends', () => {
+    const br = '<w:r><w:br w:type="page"/></w:r>';
+    const full = lines('L', 10);
+    for (const paragraph of [
+      `<w:p>${br}${run}</w:p>`, ending(run + br),
+      ending(run, sectPr('<w:type w:val="continuous"/>')),
+    ]) {
+      const body = full + paragraph + next;
+      expect(geometry(body)).toEqual(geometry(body, { withoutBreakLines: true }));
+    }
+    expect(layout(full + ending(run + run) + next)).toEqual([range('L', 10), '', 'NEXT']);
+  });
+
+  it('keeps the standalone successor spacing and split mark policy', () => {
+    const tail = para('NEXT', '<w:spacing w:before="240"/>');
+    for (const mode of [14, 15] as const) {
+      const opts = { mode, splitMark: true };
+      expect(geometry(room12 + ending(run) + tail, opts)).toEqual(geometry(room12 + BREAK + tail, opts));
+    }
+    expect(layout(room12 + ending(run.replace('    ', ''), before) + next)).toEqual([R12, 'NEXT']);
+  });
+});
