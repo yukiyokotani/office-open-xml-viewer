@@ -58,7 +58,10 @@ export function prepareBreakQueue(
       // authored optional hyphens can insert a separately shaped glyph.
       facts.mayRetractLine ||= seg.ruby !== undefined || seg.rubyGroup !== undefined
         || seg.seaBreaks !== undefined || seg.optionalHyphen !== undefined
-        || seg.optionalHyphenBreaks !== undefined || needsRetraction.test(seg.text);
+        || seg.optionalHyphenBreaks !== undefined || needsRetraction.test(seg.text)
+        // A protected edge or hard seam retracts an overlong unit to its last
+        // unprotected boundary (retractToUnprotectedBoundary).
+        || seg.hardJoinPrev === true || seg.noBreakRanges !== undefined;
     }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per
     // segment (perf: never per line/char). Only for SEA text; non-SEA segments

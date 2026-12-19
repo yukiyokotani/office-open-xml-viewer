@@ -900,17 +900,21 @@ export function finalizeBuiltSegments(
       cursor += segment.text.length;
     }
     const legalOffsets = new Set<number>();
+    // Tokens come in source order: a cursor over the sorted offsets reads
+    // each protected offset once.
+    const protectedSorted = [...protectedOffsets].sort((a, b) => a - b);
+    let protectedCursor = 0;
     for (const match of groupText.matchAll(/\S+/gu)) {
       const token = match[0];
       const tokenStart = match.index;
       const graphemeBoundaries = new Set(
         graphemeClusterOffsets(token).map((offset) => tokenStart + offset),
       );
-      const tokenProtected = new Set(
-        [...protectedOffsets]
-          .filter((offset) => offset > tokenStart && offset <= tokenStart + token.length)
-          .map((offset) => offset - tokenStart),
-      );
+      while (protectedCursor < protectedSorted.length && protectedSorted[protectedCursor]! <= tokenStart) protectedCursor += 1;
+      const tokenProtected = new Set<number>();
+      for (let at = protectedCursor; at < protectedSorted.length && protectedSorted[at]! <= tokenStart + token.length; at += 1) {
+        tokenProtected.add(protectedSorted[at]! - tokenStart);
+      }
       const tokenGraphemes = new Set([...graphemeBoundaries].map((offset) => offset - tokenStart));
       for (const offset of wordExternalLinkSyntaxBreakOffsets(
         token,

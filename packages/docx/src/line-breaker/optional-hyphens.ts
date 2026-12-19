@@ -40,7 +40,8 @@ export function placeOptionalHyphenPrefix(
   // Past a line's width of the word's non-space advance no marker fits and
   // no space compression admits the word, so the scan stops there: a word
   // broken between graphemes over many lines is scanned once per line.
-  const memberInk = (member: LayoutTextSeg) => member.optionalHyphen ? 0 : inkAdvance(member.text, context.segAdvance(member));
+  const memberInk = (member: LayoutTextSeg) => member.optionalHyphen ? 0 : inkAdvance(member.text, context.segAdvance(member),
+    (end) => context.strAdvance(member, member.text.slice(0, end)));
   let ink = memberInk(first);
   for (const next of holdsUnreadText(first) ? [] : context.breakerState.queue) {
     if (!('text' in next) || !next.joinPrev) break;

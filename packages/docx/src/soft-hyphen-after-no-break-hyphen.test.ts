@@ -77,3 +77,12 @@ describe('#2193 soft hyphen after a no-break-hyphen word', () => {
     expect(lineText(xml, 2880 + 36 * 20)).toBe(narrow);
   });
 });
+
+describe('noBreakHyphen retraction in ASCII text', () => {
+  it('retracts a line of printable ASCII to its last unprotected letter', () => {
+    // The pass records line admissions for a hard seam even without CJK,
+    // ruby or forbidden characters, so the retraction can take them back.
+    const text = lineText(r(t('abcde')) + `<w:r><w:rPr><w:b/></w:rPr>${nbh}${t('x')}</w:r>`, 2880 + 36 * 20);
+    expect(text.replace(/\|/gu, '')).toBe('abcde-x');
+  });
+});

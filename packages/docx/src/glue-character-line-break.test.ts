@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { splitTextForLayout } from './line-breaker/text-runs.js';
+import { SegmentQueue } from './line-breaker/segment-queue.js';
+import { buildSegments } from './line-breaker/segment-builder.js';
+import type { LineLayoutEnvironment } from './line-breaker/model.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, SectionProps } from './types';
 
@@ -34,7 +37,7 @@ const section: SectionProps = {
   headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
 };
 
-function lines(runs: readonly string[], pageWidth = 240): string[] {
+function lines(runs: readonly string[], pageWidth = 240, pageHeight = section.pageHeight, extra: object = {}): string[] {
   const paragraph: DocParagraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
@@ -42,10 +45,10 @@ function lines(runs: readonly string[], pageWidth = 240): string[] {
     runs: runs.map((text, index) => ({
       type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
       fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
-      vertAlign: null, hyperlink: null,
+      vertAlign: null, hyperlink: null, ...extra,
     })) as DocParagraph['runs'],
   };
-  const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], { ...section, pageWidth }, makeCtx());
+  const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], { ...section, pageWidth, pageHeight }, makeCtx());
   return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
     if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
     return node.lines.map((line: LineLayout) => line.placements
@@ -215,4 +218,44 @@ describe('glued units and hyphen breaks', () => {
     expect(result.join('')).toBe('an\u00a0electromagnetically-shielded');
     expect(result.at(-1)).toBe('shielded');
   });
+});
+
+describe('glue protection work bounds', () => {
+  it('bounds the lookahead of a unit whose every piece holds a space', () => {
+    // Glue protects the spaces beside it, so the whole paragraph is one unit
+    // whose pieces all hold a space; their words' ink still bounds the scan.
+    let visits = 0;
+    const iterator = SegmentQueue.prototype[Symbol.iterator];
+    SegmentQueue.prototype[Symbol.iterator] = function* counted(this: SegmentQueue) {
+      for (const item of iterator.call(this)) { visits += 1; yield item; }
+    };
+    try {
+      const read = (n: number) => {
+        visits = 0;
+        const result = lines(Array(n).fill('abc\u00a0 '), 240, 1_000_000, { cs: true });
+        expect(Math.max(...result.map((line) => line.trimEnd().length))).toBeLessThanOrEqual(20);
+        return visits;
+      };
+      const small = read(128);
+      expect(read(512) / small).toBeLessThan(6);
+    } finally {
+      SegmentQueue.prototype[Symbol.iterator] = iterator;
+    }
+  }, 60_000);
+
+  it('projects protected offsets onto external link tokens in linear time', () => {
+    const run = (text: string) => ({
+      type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
+      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: true, background: null,
+      vertAlign: null, hyperlink: { kind: 'external', url: 'https://example.com/' },
+    }) as unknown as Parameters<typeof buildSegments>[0][number];
+    const time = (n: number) => {
+      const started = performance.now();
+      buildSegments([run('12\u00a0kg '.repeat(n))], {} as LineLayoutEnvironment);
+      return performance.now() - started;
+    };
+    time(500);
+    // Quadratic projection took seconds here; linear takes milliseconds.
+    expect(time(32_000)).toBeLessThan(5_000);
+  }, 60_000);
 });
