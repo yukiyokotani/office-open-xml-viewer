@@ -2774,6 +2774,8 @@ function appendRunsToSegments(
         );
         for (let index = emittedStart; index < segs.length; index += 1) {
           segs[index].sourceRunIndex = runIndex;
+          const segment = segs[index];
+          if ('text' in segment) segment.noteMark = true;
         }
         continue;
       }

@@ -335,7 +335,7 @@ describe('numRestart eachPage (pagination fixed point)', () => {
   it.each([1, 0])('settles a lowerRoman page cycle from numStart %i', (start) => {
     // The second reference fits on page 1 as "i". As "ii" it wraps and
     // moves to page 2, where restarting the count would make it fit again.
-    const body = referenceParagraph(1) + `<w:p><w:r><w:t>aaaa aaaaaaa</w:t></w:r>${footnoteRef(2)}</w:p>`
+    const body = referenceParagraph(1) + `<w:p><w:r><w:t>aaaa aaaaaa</w:t></w:r>${footnoteRef(2)}</w:p>`
       + `<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/><w:numStart w:val="${start}"/>${eachPage}</w:footnotePr>`
       + '<w:pgSz w:w="1260" w:h="1620"/>'
       + '<w:pgMar w:top="200" w:right="200" w:bottom="200" w:left="200" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';

@@ -1734,7 +1734,21 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // fits the actual remaining band. This bases the decision on the group
       // advance, not on the follower's standalone width.
       const remaining = availW() - breakerState.currentWidth - leadingSeamPair;
-      const split = emergencyTextSplit(s, remaining, true);
+      // A seam between grapheme clusters of one word (a formatting seam) is
+      // no break opportunity, but a word wider than the line breaks between
+      // graphemes anyway, at this seam too when none of the member fits
+      // (the whole-word rule of §17.3.1 has no break left to offer). Seams
+      // inside a cluster, hard joins, a member led by a line-start-forbidden
+      // character, fitText cells and a member that fits as placed keep the
+      // member on the line.
+      const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
+        && s.fitTextRegionIndex === undefined
+        && lineClusterContinuation(breakerState.currentLine, s) === 0
+        && !context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1)
+        && placedAdvanceExceeds(context, s, s.text);
+      let split = emergencyTextSplit(s, remaining, !seamBreakable);
+      // A line with nothing visible on it still takes a grapheme.
+      if (split === 0 && seamBreakable && !(breakerState.currentWidth > 0)) split = emergencyTextSplit(s, remaining, true);
       if ((remaining > 0 || s.hardJoinPrev === true) && split >= s.text.length && requeueWiderWindow(context, s)) return;
       // Splitting a glued member, or letting it overflow, forces its unit.
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
@@ -1751,6 +1765,34 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           lineAdvanceFrom(breakerState.currentLine, unitStart) - suffix + minimal,
           unitStart,
         );
+      }
+      if (seamBreakable && split < s.text.length) {
+        // The line ends at the split; the rest leads the next line, where it
+        // is admitted afresh instead of measuring the joined chain again.
+        if (split > 0) {
+          const prefix = s.text.slice(0, split);
+          const pw = strNaturalAdvance(s, prefix);
+          addToLine(
+            {
+              ...s,
+              ...RESET_SLICED_TEXT_MEASUREMENT,
+              text: prefix,
+              measuredWidth: pw,
+              ...slicedTextMetadata(s, 0, prefix.length),
+            },
+            pw,
+            h,
+            asc,
+            desc,
+          );
+        }
+        // A justified unit refused on this line stays refused: its later
+        // members are not collected again on the next (linear in the word).
+        const refusedUnitEnd = breakerState.justifiedUnitEnd;
+        flush(undefined, false, advanceLineBoundary(s.src!, split));
+        if (refusedUnitEnd !== undefined && refusedUnitEnd !== s) breakerState.justifiedUnitEnd = refusedUnitEnd;
+        queueEmergencyTail(s, split);
+        return;
       }
       if ((remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length) {
         const prefix = s.text.slice(0, split);
@@ -1979,7 +2021,7 @@ function prepareAtomicTextFit(
       const split = context.explicitTextSplit(s,
         availW() - breakerState.currentWidth - (s.leadingWordBoundaryPx ?? 0));
       if (split > 0 && split < s.text.length) {
-        context.queueEmergencyTail(s, split);
+        context.queueEmergencyTail(s, split, false);
         breakerState.queue.unshift({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT,
           text: s.text.slice(0, split), ...slicedTextMetadata(s, 0, split) });
         return true;
@@ -1994,7 +2036,7 @@ function prepareAtomicTextFit(
     && breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
   if (
-    !s.joinPrev &&
+    !s.joinPrev && s.emergencyTail !== true &&
     // A ruby cell is admitted whole by placeRubyCell.
     placedUnitOf(s) === undefined &&
     !listLabelOnlyLine &&

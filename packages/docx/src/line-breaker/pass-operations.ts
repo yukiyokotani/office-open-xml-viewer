@@ -91,7 +91,7 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
-import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity } from './text-runs.js';
 import {
   keepLeadingKinsoku,
@@ -181,7 +181,7 @@ export interface PassOperationState extends LineBreakerPassInput {
     forceAtLeastOne?: boolean,
   ) => number;
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
-  readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
+  readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number, segmentOverflowed?: boolean) => void;
   readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
@@ -3184,75 +3184,100 @@ export function performEmergencyTextSplit(
     verticalGlyphMeasurement,
   } = operationState;
 
-  operationState.reservePrefixWork(segment.text.length);
+  // A note reference mark is one character to Word: placed whole or not at all.
+  if (segment.noteMark === true) {
+    operationState.reservePrefixWork(segment.text.length);
+    return forceAtLeastOne || strAdvance(segment, segment.text) <= available + LINE_FIT_EPSILON_PX ? segment.text.length : 0;
+  }
   const protectedOffsets = protectedNoBreakOffsets(segment);
-  const graphemeOffsets = [...new Set([0, ...graphemeClusterOffsets(segment.text), segment.text.length])];
-  let split = 0;
-  if (available > 0) {
-    const monotoneAllocation =
-      charSpacingDeltaPx(segment, scale) >= 0 &&
-      snapToCharsClass(segment, characterGrid) !== 'latin';
-    if (monotoneAllocation) {
-      setMeasureFont(
-        buildFont(
-          segment.bold,
-          segment.italic,
-          effectiveFontPx(segment),
-          segment.fontFamily,
-          fontFamilyClasses,
-          segment.fontRoute,
-        ),
-      );
-      measurement.withSegmentKerning(segment, () => {
-        const fitted = fitCJKPrefix(
-          ctx,
-          segment.text,
-          available,
-          segmentCharacterGridDeltaPx(segment, characterGrid, scale),
-          charScaleFactor(segment),
-          charSpacingDeltaPx(segment, scale),
-          segment.verticalRun === true,
-          verticalGlyphMeasurement,
-          (prefix) => {
-            operationState.reservePrefixWork(prefix.length);
-            return strAdvance(segment, prefix);
-          },
-        ).length;
-        split =
-          graphemeOffsets
-            .filter((offset) => offset <= fitted && !protectedOffsets.has(offset))
-            .at(-1) ?? 0;
-      });
-    } else if (canBisectPrefixFit(segment, characterGrid, scale)) {
-      // A Latin block's ceil((activeNatural + prefixNatural) / pitch) * pitch
-      // minus its fixed allocation is monotone in the retained natural width;
-      // a floored negative pitch is bisected too (canBisectPrefixFit). Use that
-      // exact active-block allocator, rather than standalone rounding.
-      const legal = graphemeOffsets.filter(offset => offset > 0 && !protectedOffsets.has(offset));
-      const index = lastFittingMonotoneIndex(legal.length, i => {
-        operationState.reservePrefixWork(legal[i]!);
-        const natural = strNaturalAdvance(segment, segment.text.slice(0, legal[i]!));
-        return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
-      });
-      if (index >= 0) split = legal[index]!;
-    } else {
-      // Signed spacing outside the advance floor (a negative fitText gap)
-      // can make prefix advances non-monotone. Evaluate every legal retained
-      // candidate against the exact prospective line block rather than
-      // binary-searching a standalone approximation.
-      for (const offset of graphemeOffsets) {
-        if (offset <= 0 || protectedOffsets.has(offset)) continue;
-        operationState.reservePrefixWork(offset);
-        const natural = strNaturalAdvance(segment, segment.text.slice(0, offset));
-        if (fitsLineWidth(prospectiveSnapAdvance(segment, natural), available)) split = offset;
+  // The search reads a window from the text's start and widens it only while
+  // the whole window fits, so a word broken over many lines is read about
+  // once per line rather than whole on every line.
+  const splitWithin = (text: string, truncated: boolean): Readonly<{ split: number; lastLegal: number }> => {
+    operationState.reservePrefixWork(text.length);
+    const graphemeOffsets = [...new Set([0, ...graphemeClusterOffsets(text), text.length])]
+      // A window's end may cut a cluster: only the whole text's end is legal there.
+      .filter((offset) => !truncated || offset < text.length);
+    const lastLegal = graphemeOffsets.filter((offset) => offset > 0 && !protectedOffsets.has(offset)).at(-1) ?? 0;
+    let split = 0;
+    if (available > 0) {
+      const monotoneAllocation =
+        charSpacingDeltaPx(segment, scale) >= 0 &&
+        snapToCharsClass(segment, characterGrid) !== 'latin';
+      if (monotoneAllocation) {
+        setMeasureFont(
+          buildFont(
+            segment.bold,
+            segment.italic,
+            effectiveFontPx(segment),
+            segment.fontFamily,
+            fontFamilyClasses,
+            segment.fontRoute,
+          ),
+        );
+        measurement.withSegmentKerning(segment, () => {
+          const fitted = fitCJKPrefix(
+            ctx,
+            text,
+            available,
+            segmentCharacterGridDeltaPx(segment, characterGrid, scale),
+            charScaleFactor(segment),
+            charSpacingDeltaPx(segment, scale),
+            segment.verticalRun === true,
+            verticalGlyphMeasurement,
+            (prefix) => {
+              operationState.reservePrefixWork(prefix.length);
+              return strAdvance(segment, prefix);
+            },
+          ).length;
+          split =
+            graphemeOffsets
+              .filter((offset) => offset <= fitted && !protectedOffsets.has(offset))
+              .at(-1) ?? 0;
+        });
+      } else if (canBisectPrefixFit(segment, characterGrid, scale)) {
+        // A Latin block's ceil((activeNatural + prefixNatural) / pitch) * pitch
+        // minus its fixed allocation is monotone in the retained natural width;
+        // a floored negative pitch is bisected too (canBisectPrefixFit). Use that
+        // exact active-block allocator, rather than standalone rounding.
+        const legal = graphemeOffsets.filter(offset => offset > 0 && !protectedOffsets.has(offset));
+        const index = lastFittingMonotoneIndex(legal.length, i => {
+          operationState.reservePrefixWork(legal[i]!);
+          const natural = strNaturalAdvance(segment, text.slice(0, legal[i]!));
+          return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
+        });
+        if (index >= 0) split = legal[index]!;
+      } else {
+        // Signed spacing outside the advance floor (a negative fitText gap)
+        // can make prefix advances non-monotone. Evaluate every legal retained
+        // candidate against the exact prospective line block rather than
+        // binary-searching a standalone approximation.
+        for (const offset of graphemeOffsets) {
+          if (offset <= 0 || protectedOffsets.has(offset)) continue;
+          operationState.reservePrefixWork(offset);
+          const natural = strNaturalAdvance(segment, text.slice(0, offset));
+          if (fitsLineWidth(prospectiveSnapAdvance(segment, natural), available)) split = offset;
+        }
       }
     }
+    if (split <= 0 && forceAtLeastOne) {
+      split =
+        graphemeOffsets.find((offset) => offset > 0 && !protectedOffsets.has(offset)) ??
+        text.length;
+    }
+    return { split, lastLegal };
+  };
+  // Signed spacing outside the advance floor can make prefix advances
+  // non-monotone (the exhaustive branch above): it reads the whole text.
+  const exhaustive = !(charSpacingDeltaPx(segment, scale) >= 0 && snapToCharsClass(segment, characterGrid) !== 'latin')
+    && !canBisectPrefixFit(segment, characterGrid, scale);
+  let windowLength = exhaustive ? segment.text.length : Math.min(segment.text.length, 256);
+  let result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
+  while (windowLength < segment.text.length && result.split >= result.lastLegal && available > 0) {
+    windowLength = Math.min(segment.text.length, windowLength * 4);
+    result = splitWithin(segment.text.slice(0, windowLength), windowLength < segment.text.length);
   }
-  if (split <= 0 && forceAtLeastOne) {
-    split =
-      graphemeOffsets.find((offset) => offset > 0 && !protectedOffsets.has(offset)) ??
-      segment.text.length;
-  }
+  let split = result.split;
   // Preserve the existing JLReq/Word line-end hanging rule after switching
   // the emergency splitter from code-point indexes to UTF-16 grapheme offsets.
   while (segment.text.startsWith('\u3000', split)) split += 1;
@@ -3292,6 +3317,9 @@ export function performQueueEmergencyTail(
   operationState: PassOperationState,
   segment: LayoutTextSeg,
   split: number,
+  // False where the split was chosen because the joined unit, not the
+  // segment, does not fit: the rest may fit beside the prefix by itself.
+  segmentOverflowed = true,
 ): void {
   const { breakerState } = operationState;
 
@@ -3307,6 +3335,7 @@ export function performQueueEmergencyTail(
     // it onto the tail would make the next line overflow again.
     joinPrev: undefined,
     hardJoinPrev: undefined,
+    emergencyTail: segmentOverflowed ? true : undefined,
     src: advanceLineBoundary(segment.src!, split),
   });
 }

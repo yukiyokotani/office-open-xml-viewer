@@ -1162,8 +1162,11 @@ describe('headers and footers taller than the body area before compatibility mod
   // row the band does not hold stays left out there as well, or the row
   // would ask for a fresh page on every page: a 10pt header row, then a row
   // with a footnote reference, on the 4pt band.
-  const footnoted = (fontSize?: number) => ({ ...cell(''), content: [{
-    ...paragraph(''), runs: [textRun('r', fontSize), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
+  // A tall footnoted line takes its height from an exact line pitch, so the
+  // reference stays beside text that fits the 80pt cell.
+  const footnoted = (lineHeight?: number) => ({ ...cell(''), content: [{
+    ...paragraph(''), ...(lineHeight ? { lineSpacing: { value: lineHeight, rule: 'exact' } } : {}),
+    runs: [textRun('r'), { ...textRun('1'), noteRef: { kind: 'footnote', id: 'f1' }, vertAlign: 'super' }],
   }] });
   const oneFootnote = [{ id: 'f1', content: [paragraph('note')] }];
   it('keeps the header row left out above a clipped row with a footnote', () => {

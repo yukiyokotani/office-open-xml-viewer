@@ -1,0 +1,141 @@
+import { describe, it, expect } from 'vitest';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import type { LineLayout, TextPlacement } from './layout/types.js';
+import type { BodyElement, DocParagraph, SectionProps } from './types';
+
+// A word whose runs (formatting seams) together are wider than the line is
+// broken between graphemes at the line edge, as a single-run word is: a seam
+// offers no break, but the word has none left to offer either.
+
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+function makeCtx(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(v: string) { font = v; },
+    letterSpacing: '0px',
+    measureText: (s: string) => {
+      const p = px();
+      return {
+        width: [...s].length * p * 0.5,
+        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
+        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+// A 200 pt band: twenty characters per line.
+const section: SectionProps = {
+  pageWidth: 240, pageHeight: 4000,
+  marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+};
+
+function lines(runs: readonly (string | Record<string, unknown>)[], pageWidth = 240,
+  paragraphProps: Partial<DocParagraph> = {}, compatibilityMode?: number): string[] {
+  const paragraph: DocParagraph = {
+    alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+    defaultFontSize: 20, defaultFontFamily: 'NotInMetrics',
+    ...paragraphProps,
+    runs: runs.map((run, index) => ({
+      ...(typeof run === 'string' ? { text: run } : run), type: 'text', bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      vertAlign: null, hyperlink: null,
+    })) as DocParagraph['runs'],
+  };
+  const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], { ...section, pageWidth }, makeCtx(),
+    {}, compatibilityMode === undefined ? undefined : { compatibilityMode } as never);
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
+    if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+    return node.lines.map((line: LineLayout) => line.placements
+      .filter((p): p is TextPlacement => p.kind === 'text').map((p) => p.text).join(''));
+  }));
+}
+
+const visible = (line: string) => line.replace(/ +$/u, '');
+const widest = (result: readonly string[]) => Math.max(...result.map((line) => visible(line).length));
+
+describe('words of several runs wider than the line', () => {
+  // A 80 pt band: eight characters per line.
+  const narrow = 120;
+
+  it('breaks a word that does not lead its line between graphemes', () => {
+    const result = lines(['xx inter', 'con', 'nectedness', 'ofthings'], narrow);
+    expect(result.join('')).toBe('xx interconnectednessofthings');
+    expect(widest(result)).toBeLessThanOrEqual(8);
+    expect(result[0]).toBe('xx ');
+  });
+
+  it('breaks a word that leads its line at an exact seam', () => {
+    expect(lines(['abcdefgh', 'ij'], narrow)).toEqual(['abcdefgh', 'ij']);
+  });
+
+  it('breaks a one-grapheme follower onto the next line', () => {
+    expect(lines(['abcdefgh', 'i', 'j'], narrow)).toEqual(['abcdefgh', 'ij']);
+  });
+
+  it('takes no grapheme the remaining band cannot hold', () => {
+    // An 85 pt band: half a character is left after eight.
+    const result = lines(['abcdefgh', 'ij'], 125);
+    expect(result).toEqual(['abcdefgh', 'ij']);
+  });
+
+  it('keeps a word of several runs that fits its line whole', () => {
+    expect(lines(['xx ab', 'cd', 'ef'], narrow)).toEqual(['xx ', 'abcdef']);
+  });
+
+  it('still breaks at a hyphen inside the word', () => {
+    const result = lines(['an e', 'l', 'ectromagnetically-i', 'ntercon', 'nected'], narrow);
+    expect(result.join('')).toBe('an electromagnetically-interconnected');
+    expect(widest(result)).toBeLessThanOrEqual(8);
+  });
+
+  it('lays out a long word of many runs in linear time', () => {
+    const pieces = Array.from({ length: 4096 }, (_, index) => 'abcdefg'.slice(0, 1 + index % 7));
+    const started = performance.now();
+    const result = lines(['xx ', ...pieces], narrow);
+    expect(result.join('')).toBe(`xx ${pieces.join('')}`);
+    expect(widest(result)).toBeLessThanOrEqual(8);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it('never splits a note reference mark wider than the line', () => {
+    const result = lines(['ab', { text: '123456789', noteRef: { kind: 'footnote', id: '' } }], narrow);
+    expect(result).toEqual(['ab', '123456789']);
+  });
+
+  it('keeps justified compression linear in a long word of many runs', () => {
+    const pieces = Array.from({ length: 8192 }, (_, index) => 'ab'[index % 2]!);
+    const started = performance.now();
+    const result = lines(['xx ', ...pieces], 80, { alignment: 'both' }, 15);
+    expect(result.join('')).toBe(`xx ${pieces.join('')}`);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it('keeps an optional hyphen word of many runs linear', () => {
+    const pieces: (string | Record<string, unknown>)[] = Array.from({ length: 8192 }, (_, index) => 'ab'[index % 2]!);
+    pieces.splice(8000, 0, { text: '', __optionalHyphen: true });
+    const text = pieces.filter((piece) => typeof piece === 'string').join('');
+    const started = performance.now();
+    const result = lines(['xx ', ...pieces], narrow);
+    expect(result.join('').replace(/-/gu, '')).toBe(`xx ${text}`);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it('breaks a long joined member within the work quota', () => {
+    const tail = 'b'.repeat(16384);
+    const result = lines(['abcdefgh', tail], narrow);
+    expect(result.join('')).toBe(`abcdefgh${tail}`);
+    expect(widest(result)).toBeLessThanOrEqual(8);
+  }, 30_000);
+
+  it('measures a word of runs each wider than the line once per line', () => {
+    const pieces = Array.from({ length: 2048 }, () => 'abcdefghijklmnopq');
+    const result = lines(pieces, narrow);
+    expect(result.join('')).toBe(pieces.join(''));
+    expect(widest(result)).toBeLessThanOrEqual(8);
+  }, 30_000);
+});

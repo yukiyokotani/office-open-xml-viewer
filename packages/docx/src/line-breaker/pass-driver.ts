@@ -392,8 +392,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   const explicitTextSplit = (segment: LayoutTextSeg, available: number): number =>
     performExplicitTextSplit(operationState, segment, available);
 
-  const queueEmergencyTail = (segment: LayoutTextSeg, split: number): void =>
-    performQueueEmergencyTail(operationState, segment, split);
+  const queueEmergencyTail = (segment: LayoutTextSeg, split: number, segmentOverflowed?: boolean): void =>
+    performQueueEmergencyTail(operationState, segment, split, segmentOverflowed);
 
   /**
    * Move a legal suffix of the current line ahead of a segment whose first

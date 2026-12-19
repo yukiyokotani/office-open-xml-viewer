@@ -377,7 +377,9 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     ['themeTint', '33', '66'], ['themeShade', '33', '66'],
   ])('preserves distinct retained border %s when adjacent public borders match', (attribute, first, second) => {
     const border = (value: string) => `<w:bdr w:val="single" w:sz="8" w:color="000000" w:${attribute}="${value}"/>`;
-    const doc = parsedDocument(['A', 'V'], 'rsid', {}, [border(first), border(second)]);
+    // A band wide enough for the bordered word: this checks border grouping,
+    // not the line break of a word wider than its line.
+    const doc = parsedDocument(['A', 'V'], 'rsid', {}, [border(first), border(second)], { widthPt: 60 });
     const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: context() }));
     const line = paragraphs(layout).find(p => p.source.story === 'body')?.lines[0];
     const facts = line?.placements.flatMap(p => p.kind === 'text' && p.runBorder ? [p.runBorder] : []);
