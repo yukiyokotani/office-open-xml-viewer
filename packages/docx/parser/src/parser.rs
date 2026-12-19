@@ -6985,11 +6985,14 @@ impl BodyParseCursor {
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
                         // #2545: parse_run has removed hidden runs (§17.3.2.41).
-                        // Only remaining text can give the break a space line.
+                        // Keep section ends on the earlier path. Moving a space
+                        // line can advance the page before both the authored
+                        // break and the section transition (§17.6.17).
                         let pieces = split_docx_para_on_page_breaks(
                             result,
                             split_pg_break_and_para_mark,
                             self.break_line_source == BreakLineSource::PreservedTextBreak
+                                && paragraph_sect_pr.is_none()
                                 && !break_in_field,
                         );
                         if let Some(line) = break_line.as_mut() {

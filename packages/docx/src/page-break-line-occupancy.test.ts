@@ -230,6 +230,12 @@ it.each([
 });
 
 // Outside the preserved-space controls, retain the pre-#2545 pagination.
+it.each(['nextPage', 'oddPage'])('keeps NEXT on page three when the space paragraph ends a section before %s', (type) => {
+  const end = `<w:p><w:pPr>${sectPr()}</w:pPr><w:r><w:t xml:space="preserve">    </w:t><w:br w:type="page"/></w:r></w:p>`;
+  const pages = layout(`${lines('L', 10)}${end}${para('NEXT')}`, { mode: 15, section: `<w:type w:val="${type}"/>` });
+  expect(pages).toEqual([range('L', 10), '', 'NEXT']);
+});
+
 it.each([
   ['deleted', `<w:del ${REVISION}><w:r><w:delText xml:space="preserve">    </w:delText></w:r></w:del>`],
   ['inserted', `<w:ins ${REVISION}><w:r><w:t xml:space="preserve">    </w:t></w:r></w:ins>`],
