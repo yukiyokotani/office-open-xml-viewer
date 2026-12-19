@@ -367,8 +367,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * remains atomic even when either side otherwise exposes CJK/SEA breaks. */
   hardJoinPrev?: true;
   /** A note reference mark (§17.11.14 footnoteReference, §17.11.7
-   * endnoteReference): Word draws its number as one character, so the
-   * line breaker never splits it. */
+   * endnoteReference): one reference mark, however many characters its
+   * number takes, so the line breaker never splits it. */
   noteMark?: true;
   doubleStrikethrough?: boolean;
   /** Run effects (§17.3.2.13/.18/.23/.31) of the source run. */
