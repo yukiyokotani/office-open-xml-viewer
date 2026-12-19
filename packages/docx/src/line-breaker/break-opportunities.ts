@@ -39,7 +39,6 @@ import {
   charScaleFactor,
   charSpacingDeltaPx,
   prefixAdvanceMonotone,
-  condensedSpacingMayFloor,
   leadingAutoSpacePx,
   legalTextSplitAtOrBefore,
   segAdvanceWidth,
@@ -2606,22 +2605,22 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     prefixAdvanceMonotone(s, characterGrid, scale) &&
     snapToCharsClass(s, characterGrid) !== 'latin';
   // fitSeaWordPrefix compares exactly; DOCX admits a fit within the line-fit
-  // round-off slack (fitsLineWidth). A condensed grapheme-fill run is fitted
-  // as condensedFittingPrefixIndex describes.
+  // round-off slack (fitsLineWidth). A grapheme-fill run with a negative run
+  // pitch is fitted as condensedFittingPrefixIndex describes.
   const fitAvailable = available + LINE_FIT_EPSILON_PX;
-  let split: number;
-  if (monotone && condensedSpacingMayFloor(s, characterGrid, scale)) {
-    const legal = [...s.seaBreaks.filter((offset) => offset > 0 && offset < s.text.length), s.text.length];
+  const condensed = monotone && charSpacingDeltaPx(s, scale) < 0;
+  const fitSeaPrefix = (text: string, offsets: readonly number[]): number => {
+    if (!condensed) return fitSeaWordPrefix(text, offsets, 0, fitAvailable, measureSub, monotone);
+    const legal = [...offsets.filter((offset) => offset > 0 && offset < text.length), text.length];
     const index = condensedFittingPrefixIndex(
       legal.length,
       (i) => legal[i]!,
-      (i) => measureSub(s.text.slice(0, legal[i]!)) <= fitAvailable,
+      (i) => measureSub(text.slice(0, legal[i]!)) <= fitAvailable,
       segmentFloorBoundary(context, s),
     );
-    split = index < 0 ? 0 : legal[index]!;
-  } else {
-    split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
-  }
+    return index < 0 ? 0 : legal[index]!;
+  };
+  const split = fitSeaPrefix(s.text, s.seaBreaks);
   if (split > 0 && breakerState.currentLine.length === 0
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
     context.forcedPlacement(context.minimalLegalTextWidth(s));
@@ -2689,7 +2688,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const firstWordEnd = s.seaBreaks[0] ?? s.text.length;
     const firstWord = s.text.slice(0, firstWordEnd);
     const graphemes = graphemeClusterOffsets(firstWord);
-    let gsplit = fitSeaWordPrefix(firstWord, graphemes, 0, available, measureSub, monotone);
+    let gsplit = fitSeaPrefix(firstWord, graphemes);
     if (gsplit <= 0) gsplit = graphemes.length > 0 ? graphemes[0] : firstWord.length;
     gsplit = legalTextSplitAtOrBefore(s, gsplit) || emergencyTextSplit(s, available, true);
     const prefix = s.text.slice(0, gsplit);

@@ -3,11 +3,12 @@ import { layoutBodyModel } from './test-support/document-layout.test-support.js'
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxTextRun, SectionProps } from './types';
 
-// prefixAdvanceMonotone: under WORD_CONDENSED_SPACING_ADVANCE_FLOOR a negative
-// w:spacing (§17.3.2.35) never shrinks a longer prefix, so long condensed runs
-// fit each line by bracketing and bisection instead of measuring every legal
-// offset of the remaining run on every line (cubic work that exhausted the
-// prefix-search quota on a few thousand characters).
+// prefixAdvanceMonotone: long condensed runs (negative w:spacing, §17.3.2.35,
+// under WORD_CONDENSED_SPACING_ADVANCE_FLOOR) are fitted without measuring
+// every legal offset of the remaining run on every line (cubic work that
+// exhausted the prefix-search quota on a few thousand characters): the fit
+// takes prefixes in order up to the first that overflows and bisects among
+// the floored ones (fit-search.ts condensedFittingPrefixIndex).
 
 /** Stub glyph advance: 'i' is 0.2 em, every other character 0.5 em. */
 function makeCtx(): CanvasRenderingContext2D {
@@ -157,5 +158,25 @@ describe('prefix search across the condensed floor boundary', () => {
     // round-off of a 23.4 pt band's exact fit.
     expect(firstLineAt('\u1047'.repeat(6), 0, 23.4, makeContextualCtx('\u1047', '\u104a', 0, 0.39)))
       .toBe('\u1047'.repeat(3));
+  });
+});
+
+describe('prefix search under a negative grid delta alone', () => {
+  it('keeps bisecting a dense hyphen chain', () => {
+    // A -1 pt linesAndChars delta with no run spacing: 'a' and '-' advance
+    // 9 pt, and a 36 pt band holds 'a-a-' before each break.
+    const paragraph: DocParagraph = {
+      alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs: [run(`${'a-'.repeat(1640)}a`, 0)], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics',
+    };
+    const layout = layoutBodyModel([{ type: 'paragraph', ...paragraph } as BodyElement], {
+      ...section, pageWidth: 76, docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: -4096,
+    } as SectionProps, makeCtx());
+    const lines = layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
+      if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+      return [...node.lines];
+    }));
+    expect(lines).toHaveLength(821);
   });
 });

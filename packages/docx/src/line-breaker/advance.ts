@@ -664,8 +664,9 @@ export function condensedSpacingMayFloor(
 
 /** Whether a line fit of `seg` may skip legal prefix offsets instead of
  * measuring every one. With non-negative pitch every character adds advance,
- * so the fit brackets and bisects. Where WORD_CONDENSED_SPACING_ADVANCE_FLOOR
- * governs the segment, the fit (fit-search.ts condensedFittingPrefixIndex)
+ * so the fit brackets and bisects (a negative grid delta alone keeps that
+ * search). A negative run pitch under WORD_CONDENSED_SPACING_ADVANCE_FLOOR is
+ * fitted by fit-search.ts condensedFittingPrefixIndex, which
  * takes prefixes in order up to the first that overflows and bisects only
  * among those that sum floored units. Outside the floor (§17.3.2.14 fitText
  * with a negative gap) the signed per-gap arithmetic can shrink a longer

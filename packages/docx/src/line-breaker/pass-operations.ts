@@ -2050,8 +2050,9 @@ export function segmentFloorBoundary(
 
 /** The fitting index of a segment's ascending legal prefix offsets (or -1)
  * where {@link prefixAdvanceMonotone} lets the fit skip offsets: bracketing
- * and bisection where pitch only adds advance, condensedFittingPrefixIndex
- * under WORD_CONDENSED_SPACING_ADVANCE_FLOOR. */
+ * and bisection where the run pitch is not negative (a negative grid delta
+ * alone keeps that search), condensedFittingPrefixIndex for a negative run
+ * pitch under WORD_CONDENSED_SPACING_ADVANCE_FLOOR. */
 export function fittingPrefixIndex(
   operationState: Pick<PassOperationState, 'measurement' | 'characterGrid' | 'reservePrefixWork' | 'scale'>,
   segment: LayoutTextSeg,
@@ -2059,7 +2060,7 @@ export function fittingPrefixIndex(
   offsetAt: (index: number) => number,
   fits: (index: number) => boolean,
 ): number {
-  return condensedSpacingMayFloor(segment, operationState.characterGrid, operationState.scale)
+  return charSpacingDeltaPx(segment, operationState.scale) < 0
     ? condensedFittingPrefixIndex(count, offsetAt, fits, segmentFloorBoundary(operationState, segment))
     : lastFittingMonotoneIndex(count, fits);
 }
