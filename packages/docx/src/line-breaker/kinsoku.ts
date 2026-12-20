@@ -803,6 +803,10 @@ export function retractLeadingKinsoku(
    * unit would fit a line (`unitFits`) or a mark only WORD_KINSOKU_TABLES
    * glue joins it to the line's end. */
   gluedMember?: { readonly unitFits: boolean },
+  /** Whether the text moved down, `retractedAdvancePx` wide, fits a whole
+   * line beside the unit `next` leads (as retractLineEndForbidden's
+   * `admits`): a word moves down with the leader across spaces only then. */
+  admits: (retractedAdvancePx: number) => boolean = () => true,
 ): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
   const line = context.breakerState.currentLine;
@@ -816,7 +820,8 @@ export function retractLeadingKinsoku(
     return { kind: 'none' };
   }
   const point = kinsoku.enabled
-    ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true) : 'none';
+    ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true,
+      (point) => admits(retractedAdvance(context, point))) : 'none';
   if (gluedMember && (typeof point === 'string' || !breakOpportunity(line, point))) return { kind: 'none' };
   // A leader only the Word tables forbid, kept from nothing that can move,
   // begins the line as it did before them (establishedKinsoku).

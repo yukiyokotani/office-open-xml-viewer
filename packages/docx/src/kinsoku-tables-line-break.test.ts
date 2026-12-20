@@ -455,3 +455,12 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     expect(placed.at(-1)!.origin.xPt).toBeGreaterThanOrEqual(160);
   });
 });
+
+describe('a word moved down with a leader across spaces', () => {
+  it('moves only when the word and the leader fit a whole line beside its unit', () => {
+    // `yyyyyyyyy )zzzzzz` fits a line: the word goes down with `)`.
+    expect(lines(['xxxxx yyyyyyyyy )zzzzzz'], language('ja-JP'))).toEqual(['xxxxx ', 'yyyyyyyyy )zzzzzz']);
+    // Thirteen y would not: the line breaks at the space as before.
+    expect(lines(['xxxxx yyyyyyyyyyyyy )zzzzzz'], language('ja-JP'))).toEqual(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz']);
+  });
+});

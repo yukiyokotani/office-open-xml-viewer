@@ -3494,7 +3494,11 @@ export function performRetractCurrentLineForLeadingKinsoku(
   next: LayoutTextSeg,
   gluedMember?: { readonly unitFits: boolean },
 ): CrossRunKinsokuRetraction {
-  return retractLeadingKinsoku(kinsokuLine(operationState), next, gluedMember);
+  const { breakerState } = operationState;
+  const wholeLine = lineFitWidth(operationState, breakerState.lineMaxWidth) + breakerState.lineStartCompressionPx;
+  const unit = operationState.minimalLegalTextWidth(next);
+  return retractLeadingKinsoku(kinsokuLine(operationState), next, gluedMember,
+    (retractedPx) => operationState.fitsMeasuredWidth(retractedPx + unit, wholeLine));
 }
 
 export function performRetractToUnprotectedBoundary(
