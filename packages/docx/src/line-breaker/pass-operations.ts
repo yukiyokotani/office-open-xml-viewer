@@ -1,5 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
+import { materializeOnDemandCompression, onDemandCandidateCellPx, onDemandHangingMark, onDemandLineFacts } from './punctuation-on-demand.js';
 import { isTopLineInkless, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
@@ -31,6 +31,7 @@ import {
   wordJustifiedInterwordCompressionFactor,
   wordJustifiedCompressionExceedsCap,
   wordIsOverflowPunctuation,
+  wordJustifiedPunctuationCompressionAdmits,
   wordLatinLineEndMarkStaysInside,
   lastCharacterOf,
   WORD_RUBY_LINE_ASCENT,
@@ -1193,10 +1194,12 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  * laid out under the per-language tables, is one the established rules
  * would not produce by themselves:
  * - its ink (trailing U+0020 spaces excluded) runs past the width its
- *   admissions used (the band, with any accepted interword compression) by
- *   more than one final mark the paragraph's hanging policy lets hang
- *   (§17.3.1.21 overflowPunct, WORD_JUSTIFICATION_PUNCTUATION_HANG: none
- *   where that policy hangs no mark), or
+ *   admissions used (the band, with any accepted interword and punctuation
+ *   compression) by more than one final mark the paragraph's hanging policy
+ *   lets hang (§17.3.1.21 overflowPunct, WORD_JUSTIFICATION_PUNCTUATION_HANG:
+ *   none where that policy hangs no mark) and the compression of its marks
+ *   WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND admits ({@link onDemandTakes}),
+ *   or
  * - it ends inside a run of Latin letters or digits with no break
  *   opportunity at its end ({@link kinsokuTablesCutWord}).
  * The check is conservative: a line the established rules would produce as
@@ -1205,7 +1208,10 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
 function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku, strAdvance } = operationState;
   if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
-  const allowance = operationState.availW() + breakerState.justifiedCompressionPx;
+  // The punctuation compression already taken is part of what the marks
+  // admit as a whole (onDemandTakes reads the overflow past `band`).
+  const band = operationState.availW() + breakerState.justifiedCompressionPx;
+  const allowance = band + breakerState.punctuationCompressionPx;
   // The closed width bounds the ink: a line that fits with its trailing
   // spaces needs no measuring.
   if (fitsLineWidth(breakerState.currentWidth, allowance)) return false;
@@ -1222,7 +1228,7 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
     }
     if (trimmed.length > 0) { lastInk = item; lastInkText = trimmed; break; }
   }
-  if (fitsLineWidth(ink, allowance)) return false;
+  if (fitsLineWidth(ink, allowance) || onDemandTakes(operationState, ink - band)) return false;
   const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
     lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
   // Only a mark the paragraph lets hang past the band counts, in a paragraph
@@ -1239,7 +1245,21 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   if (operationState.cjkClosingMarkHang === 'none') return true;
   // Prefix advances only: the mark's share of its segment's advance.
   const head = lastInkText.slice(0, lastInkText.length - mark.length);
-  return !fitsLineWidth(ink, allowance + strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0));
+  const share = strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
+  return !fitsLineWidth(ink, allowance + share) && !onDemandTakes(operationState, ink - band - share);
+}
+
+/** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: whether the compression of
+ * the marks on the line about to close admits `overflowPx` past its band
+ * (none where no mark on it may compress). */
+function onDemandTakes(operationState: PassOperationState, overflowPx: number): boolean {
+  const { breakerState, strAdvance } = operationState;
+  if (!breakerState.punctuationMarksSeen) return false;
+  const line = breakerState.currentLine as Parameters<typeof onDemandLineFacts>[0];
+  const { capacity, marks, cells } = onDemandLineFacts(line, operationState.scale, operationState.characterGrid);
+  return marks > 0 && wordJustifiedPunctuationCompressionAdmits({
+    overflow: overflowPx, capacity, marks, cells, cell: onDemandCandidateCellPx(line, strAdvance),
+  });
 }
 
 /** The base character of the grapheme cluster a line ends with, read back

@@ -269,6 +269,23 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe('甲'.repeat(19));
   });
 
+  it('admits a closing mark after spaces by the compression of the line\'s marks', () => {
+    // Bracketed words with kept spaces in a justified paragraph: 甲甲甲（ 幅
+    // ）甲甲、甲甲（ mm ） is 165pt; its ） and 、 compress to keep it inside
+    // a 146-148pt band, so the bracketed word ends line 1, and the paragraph
+    // keeps the per-language tables: （ ends no line (WORD_KINSOKU_TABLES
+    // across U+0020 spaces) but moves down with 1 ）.
+    for (const bandPt of [146, 147, 148]) {
+      const node = layout(paragraph(run10(`甲甲甲（ 幅 ）甲甲、甲甲（ mm ）とする。${'甲'.repeat(9)}（ 1 ）で変わらない。`), { bandPt }), '', settings())[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+      expect(texts).toEqual(['甲甲甲（ 幅 ）甲甲、甲甲（ mm ）', `とする。${'甲'.repeat(9)}`, '（ 1 ）で変わらない。']);
+      const end = Math.max(...node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.origin.xPt + piece.advancePt : 0));
+      expect(end).toBeLessThanOrEqual(72 + bandPt + 1e-6);
+    }
+  });
+
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
     // after the first hold no mark, so their unit and split checks skip the

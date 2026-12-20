@@ -2129,7 +2129,11 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
  * once the mark follows them, or, under a measured CjkClosingMarkHang
  * policy with kinsoku on, a mark that already hangs. Without the second
  * case a pair of closing marks at the band would hang both, and the
- * paragraph would fall back to the established rules (paragraph-measure.ts). */
+ * paragraph would fall back to the established rules (paragraph-measure.ts).
+ * The band is the one the line is set to: with the compression its
+ * admissions accepted, and, for the spaces, with the compression of the
+ * line's marks that WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND admits for
+ * the content before them ({@link spacesFitCompressedLine}). */
 function hangFollowsOverflow(
   context: BreakOpportunityIteratorContext, s: LayoutTextSeg, allChars: readonly string[], split: number,
 ): boolean {
@@ -2137,10 +2141,30 @@ function hangFollowsOverflow(
   const before = split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine);
   if (before === undefined || !perLanguageTables(context.kinsoku)) return false;
   const width = breakerState.currentWidth + context.strAdvance(s, allChars.slice(0, split).join(''));
-  if (before === ' ') return !fitsLineWidth(width, availW());
+  if (before === ' ') {
+    return !fitsLineWidth(width, availW() + breakerState.justifiedCompressionPx + breakerState.punctuationCompressionPx)
+      && !spacesFitCompressedLine(context, s, allChars.slice(0, split).join(''), width);
+  }
   return context.cjkClosingMarkHang !== undefined && context.kinsoku.enabled
     && wordIsOverflowPunctuation(before, s.eastAsiaLanguage, true)
     && !fitsLineWidth(width, availW() + breakerState.punctuationCompressionPx);
+}
+
+/** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: whether the compression of
+ * the marks on the line (and in `head`, the part of `s` before the mark)
+ * admits the content before a mark, `width` wide with the U+0020 spaces it
+ * ends with, inside the band. */
+function spacesFitCompressedLine(
+  context: BreakOpportunityIteratorContext, s: LayoutTextSeg, head: string, width: number,
+): boolean {
+  const { breakerState, availW, strAdvance, scale } = context;
+  if (head.length > 0) return onDemandUnitOverflow(context, [{ segment: s, text: head }], strAdvance(s, head)) !== undefined;
+  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen) return false;
+  const { capacity, marks, cells } = onDemandLineFacts(breakerState.currentLine, scale, context.characterGrid);
+  return wordJustifiedPunctuationCompressionAdmits({
+    overflow: width - availW(), capacity, marks, cells,
+    cell: onDemandCandidateCellPx(breakerState.currentLine as Parameters<typeof onDemandLineFacts>[0], strAdvance),
+  });
 }
 
 /** A CJK (or SEA) leader hard-joined to the text after it (an authored
