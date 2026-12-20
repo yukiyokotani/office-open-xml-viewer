@@ -356,9 +356,8 @@ function withCjkClosingMarkHang(
 export function withoutCjkClosingMarkHang(
   context: ParagraphLayoutContext,
 ): ParagraphLayoutContext {
-  if (context.cjkClosingMarkHang === undefined) return context;
-  const { cjkClosingMarkHang: _policy, ...rest } = context;
-  return rest;
+  if (context.cjkClosingMarkHang === undefined && context.established?.cjkClosingMarkHang === undefined) return context;
+  return mapKinsokuRuleFields(context, ({ cjkClosingMarkHang: _policy, ...fields }) => fields);
 }
 
 function isSectionLineGrid(kind: SectionGridContext['kind']): boolean {
@@ -413,6 +412,33 @@ export interface EstablishedKinsokuFields {
   readonly cjkClosingMarkHang?: CjkClosingMarkHang;
 }
 
+/** A derived paragraph context's kinsoku fields: `transform` applied to the
+ * primary fields and, alike, to the established ones, so the fallback to
+ * the established rules (WORD_KINSOKU_TABLES library policy) describes the
+ * same derived paragraph as the primary rules do. Every derivation that
+ * changes a kinsoku field goes through here. */
+export function mapKinsokuRuleFields(
+  context: ParagraphLayoutContext,
+  transform: (fields: EstablishedKinsokuFields) => EstablishedKinsokuFields,
+): ParagraphLayoutContext {
+  const { lineEdgeRules, documentKinsoku, cjkClosingMarkHang, established, ...rest } = context;
+  return {
+    ...rest,
+    ...transform(kinsokuRuleFields(context)),
+    ...(established === undefined ? {} : { established: transform(established) }),
+  };
+}
+
+function kinsokuRuleFields(from: Pick<ParagraphLayoutContext,
+  'kinsoku' | 'lineEdgeRules' | 'documentKinsoku' | 'cjkClosingMarkHang'>): EstablishedKinsokuFields {
+  return {
+    kinsoku: from.kinsoku,
+    ...(from.lineEdgeRules ? { lineEdgeRules: from.lineEdgeRules } : {}),
+    ...(from.documentKinsoku ? { documentKinsoku: from.documentKinsoku } : {}),
+    ...(from.cjkClosingMarkHang ? { cjkClosingMarkHang: from.cjkClosingMarkHang } : {}),
+  };
+}
+
 /** The context a paragraph has under the document's established kinsoku
  * rules: WORD_KINSOKU_TABLES library policy, which lays out a paragraph the
  * per-language tables would overflow or cut a Latin word in with those
@@ -440,12 +466,7 @@ export function resolveParagraphLayoutContext(
   // Only the paragraph-off admission reads the custom-table fact; when it
   // agrees, the other fields follow from the rules alone (the established
   // rules carry no spaced sets, so the spaced-off view is the rules).
-  const pick = (from: ParagraphLayoutContext): EstablishedKinsokuFields => ({
-    kinsoku: from.kinsoku,
-    ...(from.lineEdgeRules ? { lineEdgeRules: from.lineEdgeRules } : {}),
-    ...(from.documentKinsoku ? { documentKinsoku: from.documentKinsoku } : {}),
-    ...(from.cjkClosingMarkHang ? { cjkClosingMarkHang: from.cjkClosingMarkHang } : {}),
-  });
+  const pick = kinsokuRuleFields;
   if (paragraphOffJapaneseAdmitted(establishedSettings, section, story, paragraph) !== offAdmitted) {
     return { ...context, established: pick(resolveParagraphLayoutContextFor(establishedSettings, section, story, paragraph)) };
   }
