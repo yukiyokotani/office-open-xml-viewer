@@ -1172,12 +1172,13 @@ export function isListLabelItem(segment: LayoutTextSeg | LayoutImageSeg | Layout
   return 'listLabel' in segment && segment.listLabel !== undefined;
 }
 
-/** A letter or digit of a word that breaks only at spaces: any Unicode
- * letter or number outside the scripts that break between characters (CJK)
- * or by dictionary (South-East Asian). */
+/** A letter or digit of a word: any Unicode letter or number outside the
+ * scripts that break between characters (CJK). South-East Asian letters
+ * count too, conservatively: a cut at one of their dictionary breaks only
+ * costs the paragraph a second layout with the established rules. */
 const WORD_LETTER_RE = /[\p{L}\p{N}]/u;
 const NON_WORD_SCRIPT_RE =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Yi}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tai_Tham}\p{Script=New_Tai_Lue}]/u;
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Yi}]/u;
 
 function wordLetter(character: string | undefined): boolean {
   return character !== undefined && !isCjkBreakChar(character.codePointAt(0)!)
