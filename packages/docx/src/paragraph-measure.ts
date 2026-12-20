@@ -1,6 +1,7 @@
 import { layoutLimitScaleOf } from './layout/runtime-state.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
 import { fitsLineWidth } from './line-breaker/fit-search.js';
+import { withOverhangStop } from './line-breaker/overhang-stop.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
 import { uprightResourceOrientation } from './layout/coordinate-space.js';
@@ -825,12 +826,19 @@ export function measureParagraph(
   // which only that layout shows.
   if (context.established !== undefined && lines.some(line => line.kinsokuTablesUnsafe === true
     || line.kinsokuTablesHang === true)) {
-    const fallback = measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer,
-      environment, continuation);
-    if (lines.some(line => line.kinsokuTablesUnsafe === true)) return fallback;
+    const established = establishedParagraphContext(context);
+    const layOut = () => measureParagraph(paragraph, established, placement, measurer, environment, continuation);
+    if (lines.some(line => line.kinsokuTablesUnsafe === true)) return layOut();
     const farthest = (all: readonly LayoutLine[]): number =>
       all.reduce((most, line) => Math.max(most, line.inkOverhangPx ?? 0), 0);
-    if (!fitsLineWidth(farthest(lines), farthest(fallback.lines.map(line => line.layout)))) return fallback;
+    const bound = farthest(lines);
+    // A wrap search lays the lines out more than once, and an unwrapped
+    // paragraph has no band: their established layout is read whole.
+    // Otherwise its one pass stops at the first line that hangs as far.
+    const fallback = placement.wrap === undefined && !placement.noWrap ? withOverhangStop(bound, layOut) : layOut();
+    if (fallback !== 'reached' && !fitsLineWidth(bound, farthest(fallback.lines.map(line => line.layout)))) {
+      return fallback;
+    }
   }
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break

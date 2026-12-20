@@ -92,6 +92,7 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
+import { stopAtOverhang } from './overhang-stop.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
@@ -1540,6 +1541,7 @@ export function performFlush(
     && breakerState.currentLine.every(isListLabelItem);
   const overhang = lineInkOverhang(operationState);
   const unsafe = kinsokuTablesUnsafe(operationState, overhang);
+  if (overhang !== undefined) stopAtOverhang(overhang.overhangPx);
   if (kinsokuTablesCutWord(operationState)) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
     ...(unsafe === true ? { kinsokuTablesUnsafe: true as const } : unsafe === 'hang' ? { kinsokuTablesHang: true as const } : {}),

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { establishedParagraphContext } from './layout-context.js';
+import { withOverhangStop } from './line-breaker/overhang-stop.js';
 import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { TextPlacement } from './layout/types.js';
@@ -35,6 +36,10 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
 // Counted here to check that the guard stays quiet on ordinary text.
 vi.mock('./layout-context.js', { spy: true });
 const fallbackCount = () => vi.mocked(establishedParagraphContext).mock.calls.length;
+// The comparison layout of a paragraph that hangs a mark stops at the first
+// of its lines that hangs as far (paragraph-measure.ts).
+vi.mock('./line-breaker/overhang-stop.js', { spy: true });
+const stops = () => vi.mocked(withOverhangStop).mock.results.map((result) => result.value === 'reached');
 
 /** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
 function makeCtx(): CanvasRenderingContext2D {
@@ -446,6 +451,32 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         established = false;
       }
     }
+  });
+
+  it('stops the comparison layout at its first line that hangs as far', () => {
+    const plain: Case = {
+      runs: [], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP' }, kinsokuOff: false, runLanguage: false,
+      justified: false, overflowPunct: true, band: 200, label: false, indentLeft: 0, indentFirst: 0,
+    };
+    // 。 hangs past the band on the first line under both rules: the
+    // established layout stops there and the tables' layout stands.
+    const hangs = { ...plain, runs: [`${'漢'.repeat(20)}。${'漢'.repeat(30)}`] };
+    const before = stops().length;
+    const tables = overflows(hangs).map((line) => line.text);
+    expect(stops().slice(before)).toEqual([true]);
+    expect(tables).toEqual([`${'漢'.repeat(20)}。`, '漢'.repeat(20), '漢'.repeat(10)]);
+    established = true;
+    try {
+      expect(tables).toEqual(overflows(hangs).map((line) => line.text));
+    } finally {
+      established = false;
+    }
+    // Where no established line hangs as far, the layout runs whole and the
+    // paragraph takes it.
+    const whole = stops().length;
+    overflows({ ...plain, runs: ['ab abc ab abc word ·％なななななな〔﹃'],
+      settings: { eastAsiaLanguage: 'ko-KR', compatibilityMode: 14 } });
+    expect(stops().slice(whole)).toEqual([false]);
   });
 
   it('lays a flagged paragraph in a table cell or a text box out as the established rules do', () => {
