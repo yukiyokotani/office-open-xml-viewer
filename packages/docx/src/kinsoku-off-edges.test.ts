@@ -72,7 +72,7 @@ it('keeps the independent legacy Thai iteration, opening and overflow-off prohib
 it('preserves the previous out-of-scope language and present-empty custom-table geometry', () => {
   for (const lang of ['zh-CN', 'ko-KR']) expect(lines('あい々う', 'left', { compatibilityMode: 15 }, false, lang))
     .toEqual(['あ', 'い々', 'う']);
-  expect(lines('あい。う', 'thaiDistribute', { compatibilityMode: 14, noLineBreaksAfter: '' }, false))
+  expect(lines('あい。う', 'thaiDistribute', { compatibilityMode: 14, kinsokuCustomTables: { noLineBreaksAfter: [{ lang: 'ja-JP', val: '' }] } }, false))
     .toEqual(['あ', 'い。', 'う']);
 });
 

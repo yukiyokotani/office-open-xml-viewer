@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { lineClusterContinuation, queueRetraction } from './kinsoku.js';
+import { cjkSeamLeaderForbidden, lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1751,6 +1751,23 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         && lineClusterContinuation(breakerState.currentLine, s) === 0
         && !context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1)
         && placedAdvanceExceeds(context, s, s.text);
+      // WORD_KINSOKU_TABLES at a run seam beside CJK text: a member led by a
+      // line-start-forbidden character whose first grapheme does not fit
+      // pulls the end of the line down with it, as the same character inside
+      // one run does (retractLeadingKinsoku). When nothing can move it stays
+      // on the line, as below.
+      if (s.hardJoinPrev !== true && placedUnitOf(s) === undefined && s.fitTextRegionIndex === undefined
+        && s.tateChuYoko !== true && cjkSeamLeaderForbidden(breakerState.currentLine, s, context.lineEdgeRules)
+        && placedAdvanceExceeds(context, s,
+          s.text.slice(0, graphemeClusterOffsets(s.text).find((offset) => offset > 0) ?? s.text.length))) {
+        const retraction = context.retractCurrentLineForLeadingKinsoku(s);
+        if (retraction.kind === 'retracted') {
+          flush(undefined, false, retraction.tail.src);
+          breakerState.queue.unshift(s);
+          queueRetraction(breakerState.queue, retraction);
+          return;
+        }
+      }
       // A hard-joined member (WORD_GLUE_CHARACTER_NO_BREAK, an authored
       // noBreakHyphen) of a unit wider than its line, none of whose
       // graphemes fits: the unit breaks at the line's last unprotected

@@ -14,6 +14,7 @@ function sameFontSlots(left: OrdinaryTextRun, right: OrdinaryTextRun): boolean {
 }
 
 const disabledViews = new WeakMap<KinsokuRules, KinsokuRules>();
+const spacedOffViews = new WeakMap<KinsokuRules, KinsokuRules>();
 const japaneseEdges = new WeakMap<KinsokuRules, KinsokuRules>();
 
 /** ECMA-376 §17.3.1.16: explicit paragraph OFF disables its forbidden edges.
@@ -26,6 +27,21 @@ export function paragraphKinsokuDisabled(rules: KinsokuRules): KinsokuRules {
   if (!result) {
     result = Object.freeze({ ...rules, enabled: false });
     disabledViews.set(rules, result);
+  }
+  return result;
+}
+
+/** ECMA-376 §17.3.1.16 off, WORD_KINSOKU_TABLES: the paragraph breaks at
+ * every U+0020 space whatever surrounds it. The view keeps the per-character
+ * tables (their paragraph-off reach is the bounded class above). */
+export function paragraphSpacedKinsokuOff(rules: KinsokuRules): KinsokuRules {
+  if (rules.spacedLineStartForbidden === undefined && rules.spacedLineEndForbidden === undefined) return rules;
+  let result = spacedOffViews.get(rules);
+  if (!result) {
+    result = Object.freeze({
+      enabled: rules.enabled, lineStartForbidden: rules.lineStartForbidden, lineEndForbidden: rules.lineEndForbidden,
+    });
+    spacedOffViews.set(rules, result);
   }
   return result;
 }
@@ -118,13 +134,15 @@ export function paragraphOffLineEdges(
     || paragraph.alignment !== 'thaiDistribute'
     || (settings.characterSpacingControl !== 'compressPunctuation'
       && settings.characterSpacingControl !== 'compressPunctuationAndJapaneseKana')) return undefined;
-  if (paragraph.overflowPunct === false) return settings.kinsoku;
-  let result = japaneseEdges.get(settings.kinsoku);
+  // The paragraph is off: no table applies at its spaces (WORD_KINSOKU_TABLES).
+  const base = paragraphSpacedKinsokuOff(settings.kinsoku);
+  if (paragraph.overflowPunct === false) return base;
+  let result = japaneseEdges.get(base);
   if (!result) {
-    const heads = new Set(settings.kinsoku.lineStartForbidden);
+    const heads = new Set(base.lineStartForbidden);
     for (const character of COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION) heads.delete(character.codePointAt(0)!);
-    result = Object.freeze({ ...settings.kinsoku, lineStartForbidden: heads });
-    japaneseEdges.set(settings.kinsoku, result);
+    result = Object.freeze({ ...base, lineStartForbidden: heads });
+    japaneseEdges.set(base, result);
   }
   return result;
 }

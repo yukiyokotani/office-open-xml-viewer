@@ -1,9 +1,9 @@
-import { isCjkBreakChar } from '@silurus/ooxml-core';
+import { isCjkBreakChar, resolveWordKinsokuRules, type KinsokuRules } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { OFFICE_FAR_EAST_SINGLE_LINE_FACTOR, officeOpenTypeAutoLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { OpenTypeLineMetrics, ResolvedFontMetric } from '@silurus/ooxml-core';
-import type { LineSpacing, TabStop } from '../types.js';
+import type { DocSettings, LineSpacing, TabStop } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
 
 export const WORD_STORY_BREAK_LINE_ADVANCE = defineCompatibilityRule({
@@ -29,6 +29,37 @@ export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
   },
   description: 'UAX #14 classes U+00A0, U+202F, U+2007 and U+2011 as GL and U+2060 and U+FEFF as WJ: no break on either side, except that LB12a allows one after a space before GL. Word never breaks beside any of the six, and keeps an ordinary space beside one from breaking too. Evidence: Windows Word 16.0.20625 PDF exports (Calibri 11pt, 200pt text width, the token moved across the line end in 13 two-point steps): 10\u00a0kg, 10\u202fkg, abcdef\u00a0ghijkl and abcd + each of the six + efgh move to the next line whole, both inside one run and with the character in a run of its own or at either edge of a differently formatted run; abcd \u00a0efgh and abcd\u00a0 efgh also move whole (no break at their U+0020); a chain of eight seven-letter words joined by U+00A0 or U+2060 wider than the line starts a new line and is then broken at a letter, not at a joiner. Library policy, unmeasured: a glue character beside CJK text keeps the CJK character next to it on its line (the CJK text back to its last break moves down with the glued unit); kinsoku retraction never ends a line beside a glue character; a glued unit wider than its line breaks at its last grapheme boundary that is not beside a glue character (the controls never filled a line exactly at a joiner), and only a unit leading its line with no such boundary that fits breaks beside one rather than overflowing, ending the line after a U+0020 run beside the glue (it hangs) when the text before the run fits.',
 });
+
+export const WORD_KINSOKU_TABLES = defineCompatibilityRule({
+  id: 'word-kinsoku-tables',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'kinsoku-table-sweep',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.16 applies the application default sets of characters that may not begin or end a line for the text language, and §17.15.1.58/.59 replace them per w:lang. Word keeps one table per East Asian language (core WORD_KINSOKU_TABLES) and selects it by the document default East Asian language (docDefaults rPrDefault w:lang@w:eastAsia); a document without one, or with any other language (en-US measured), uses the Japanese table. Japanese, Simplified and Traditional Chinese apply their table between two characters and across U+0020 spaces; Korean applies its table only across spaces. Across one or more U+0020 spaces (also when a no-break space joins them) a line does not break when the character after the spaces may not begin a line: the word before the spaces moves to the next line with the mark (aaaaaa )x, aaaaaa .5, aaaaaa %, aaaaaa ¢5, aaaaaa 。); when the character before the spaces may not end a line, the mark moves down with the word after the spaces (( bbbbbb). Members of neither table break at the space as usual (aaaaaa /x, aaaaaa #1, aaaaaa …, aaaaaa ー). A paragraph with w:kinsoku off breaks every mark at the space. A custom table applies only when its w:lang is the selected language and then replaces that direction of the table entirely (a ja-JP start table holding only 」 lets ), ., %, ¢ begin a line after a space); a table for another language (en-US) changes nothing. Evidence: Windows Word 16.0.20625 PDF exports of self-authored one-parameter controls: Latin sweeps put aaaaaa + space + each candidate mark + x after lead words at a 200pt line end; Japanese sweeps put each candidate mark between kana in MS Mincho, for docDefaults eastAsia ja-JP, zh-CN, zh-TW, ko-KR, en-US and absent. Library policy, unmeasured: a character in a run of its own follows the per-character table exactly as inside one run (the controls set each mark inside one run); the language of individual runs (the controls set it with the document default, so the document default selects the table); a Korean custom table keeps the Korean reach (spaces only); the mark and its word move only when they fit a whole line together with the unit after them, never by splitting a word, and otherwise the line breaks at the space as before; intrinsic (AutoFit) minimum widths keep breaking at every space.',
+});
+
+/** {@link WORD_KINSOKU_TABLES}: the document's kinsoku rules, and whether a
+ * custom table replaced a default set. */
+export function wordDocumentKinsoku(
+  settings: Pick<DocSettings, 'eastAsiaLanguage' | 'kinsoku' | 'kinsokuCustomTables'> | undefined,
+): { readonly kinsoku: KinsokuRules; readonly hasCustomKinsokuRules?: true } {
+  // The per-language tables only: the concatenated noLineBreaksBefore/After
+  // strings lose each set's w:lang.
+  const kinsoku = resolveWordKinsokuRules({
+    eastAsiaLanguage: settings?.eastAsiaLanguage,
+    kinsoku: settings?.kinsoku,
+    noLineBreaksBefore: settings?.kinsokuCustomTables?.noLineBreaksBefore,
+    noLineBreaksAfter: settings?.kinsokuCustomTables?.noLineBreaksAfter,
+  });
+  // The default resolutions are shared objects: any other result carries a
+  // custom table of the selected language.
+  const defaults = resolveWordKinsokuRules({ eastAsiaLanguage: settings?.eastAsiaLanguage, kinsoku: settings?.kinsoku });
+  return kinsoku === defaults ? { kinsoku } : { kinsoku, hasCustomKinsokuRules: true };
+}
 
 export const WORD_SECTION_NOTE_NUMBERING = defineCompatibilityRule({
   id: 'word-section-note-numbering',

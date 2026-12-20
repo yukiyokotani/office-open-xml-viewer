@@ -871,6 +871,7 @@ export function measureParagraphIntrinsicWidths(
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
+    kinsoku: context.kinsoku,
   });
   // A VML horizontal rule whose length is a share of the page width
   // (WORD_VML_HORIZONTAL_RULE_PERCENT) asks the cell for no width and may

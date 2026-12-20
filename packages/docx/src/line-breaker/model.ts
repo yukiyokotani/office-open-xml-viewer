@@ -1,5 +1,5 @@
 import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
-import type { CanvasFontRoute, HyperlinkTarget, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
+import type { CanvasFontRoute, HyperlinkTarget, KinsokuRules, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineWindowAdmission,
 } from '../float-layout.js';
@@ -1074,4 +1074,9 @@ export interface LineLayoutEnvironment {
    * the authored frame height remains authoritative even when glyph paint is
    * lowered beyond it. Folded into retained text segments during acquisition. */
   readonly positionExtendsLineBox?: boolean;
+  /** The paragraph's resolved kinsoku rules (WORD_KINSOKU_TABLES). Their
+   * per-character start table glues a non-starter that opens a segment to
+   * the text before it; absent: the Word table of a document without an
+   * East Asian language. */
+  readonly kinsoku?: KinsokuRules;
 }

@@ -1,8 +1,7 @@
-import { paragraphKinsokuDisabled, paragraphOffLineEdges, paragraphOffJapaneseAdmitted } from './layout/kinsoku-off-edges.js';
 import {
-  resolveKinsokuRules,
-  type KinsokuRules,
-} from '@silurus/ooxml-core';
+  paragraphKinsokuDisabled, paragraphOffLineEdges, paragraphOffJapaneseAdmitted, paragraphSpacedKinsokuOff,
+} from './layout/kinsoku-off-edges.js';
+import { type KinsokuRules } from '@silurus/ooxml-core';
 import { EAST_ASIAN_RE } from './layout/text.js';
 import type { ParagraphLayoutSource } from './layout/text.js';
 import {
@@ -20,6 +19,7 @@ import {
   type CjkClosingMarkHang,
   type OverflowPunctuation,
   wordTopLinePunctuationInScope,
+  wordDocumentKinsoku,
 } from './layout/line-compatibility.js';
 import type { NumberingMarkerGeometry } from './layout/numbering-marker.js';
 import type { SectionFlow } from './layout/types.js';
@@ -284,9 +284,7 @@ export function resolveDocumentLayoutSettings(
   const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
   prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
   return {
-    kinsoku: resolveKinsokuRules(document.settings),
-    ...(document.settings?.noLineBreaksBefore !== undefined || document.settings?.noLineBreaksAfter !== undefined
-      ? { hasCustomKinsokuRules: true as const } : {}),
+    ...wordDocumentKinsoku(document.settings),
     defaultTabPt: resolveDefaultTabPt(document.settings),
     characterSpacingControl: document.settings?.characterSpacingControl,
     mathDefJc: document.settings?.mathDefJc,
@@ -492,7 +490,13 @@ export function resolveParagraphLayoutContext(
     tabStops: effectiveParagraphTabStops(paragraph),
     hasRuby: paragraphHasRuby(paragraph),
     hasEastAsianText: paragraphHasEastAsianText(paragraph),
-    kinsoku: paragraphOffAdmitted ? paragraphKinsokuDisabled(settings.kinsoku) : settings.kinsoku,
+    // ECMA-376 §17.3.1.16 off: WORD_KINSOKU_TABLES applies no table at a
+    // space in the paragraph; the per-character tables stay outside the
+    // bounded paragraph-off class (#2079). A right-to-left paragraph keeps
+    // breaking at every space too: the tables were measured on left-to-right
+    // paragraphs only.
+    kinsoku: paragraphOffAdmitted ? paragraphKinsokuDisabled(settings.kinsoku)
+      : paragraph.kinsoku === false || baseRtl ? paragraphSpacedKinsokuOff(settings.kinsoku) : settings.kinsoku,
     ...(paragraphOffAdmitted ? { documentKinsoku: settings.kinsoku } : {}),
     ...withParagraphOffLineEdges(paragraphOffLineEdges(settings, paragraph, paragraphOffAdmitted)),
     defaultTabPt: settings.defaultTabPt,

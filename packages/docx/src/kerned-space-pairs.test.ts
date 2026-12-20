@@ -184,9 +184,9 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
   });
 
   it('keeps the seam pair on a head kept by kinsoku retraction', () => {
-    const result = lines(layout([run('x ABC\u6f22', { kerning: 2 })], 34, 15, 'left',
-      { settings: { kinsoku: true, noLineBreaksBefore: '\u6f22' } }));
-    expect(result.map(line => line.map(p => p.text).join(''))).toEqual(['x AB', 'C\u6f22']);
+    // 、 may not begin a line: 漢 moves down with it, and AB keeps its pair.
+    const result = lines(layout([run('x AB\u6f22\u3001', { kerning: 2 })], 42, 15, 'left'));
+    expect(result.map(line => line.map(p => p.text).join(''))).toEqual(['x AB', '\u6f22\u3001']);
     const head = result[0]!.at(-1)!;
     expect(head.x).toBeCloseTo(9 - 0.75, 6);
     expect(head.advance).toBeCloseTo(17 - 0.75, 6);

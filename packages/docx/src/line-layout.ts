@@ -1,7 +1,7 @@
 import { createLineOrderResolver, type LineOrderResolver } from './bidi-line.js';
 import type { TabStop } from './types';
 import type { KinsokuRules } from '@silurus/ooxml-core';
-import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import { prepareFloatWrap, type PreparedFloatWrap } from './float-layout.js';
 import { cloneSegmentsForLinePass, convergeLineWrap } from './layout/line-wrap-convergence.js';
 import type { MeasurementTextContext, VerticalGlyphMeasurementService } from './layout/measurement-capabilities.js';
@@ -69,9 +69,10 @@ export function layoutLines(
   // Paragraph left-indent in px. Tab-stop positions are measured from the text
   // margin (ECMA-376 §17.3.1.37), but layout is paraX-relative, so subtract this.
   tabOriginPx: number = 0,
-  // ECMA-376 §17.15.1.58–.60 Japanese line-breaking rules. Default kinsoku is
-  // ON; the CJK overflow path retracts the break to a kinsoku-legal position.
-  kinsoku: KinsokuRules = DEFAULT_KINSOKU_RULES,
+  // ECMA-376 §17.3.1.16 kinsoku (WORD_KINSOKU_TABLES). Default: on, with the
+  // Word table of a document without an East Asian language; the CJK
+  // overflow path retracts the break to a kinsoku-legal position.
+  kinsoku: KinsokuRules = resolveWordKinsokuRules({}),
   // ECMA-376 §17.6.5 docGrid CHARACTER grid. The grid kind and pitch travel
   // together so measure, line breaking, and retained paint cannot disagree on
   // whether the delta applies to all characters or East Asian characters only.

@@ -1,0 +1,269 @@
+import { describe, it, expect } from 'vitest';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import type { LineLayout, TextPlacement } from './layout/types.js';
+import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './types';
+
+// WORD_KINSOKU_TABLES: Word's per-language kinsoku tables, applied between
+// characters and across U+0020 spaces.
+
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+function makeCtx(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(v: string) { font = v; },
+    letterSpacing: '0px',
+    measureText: (s: string) => {
+      const p = px();
+      return {
+        width: [...s].length * p * 0.5,
+        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
+        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+// A 200 pt band: twenty characters per line.
+const section: SectionProps = {
+  pageWidth: 240, pageHeight: 40000,
+  marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+};
+
+interface Options {
+  readonly settings?: DocSettings;
+  readonly paragraph?: Partial<DocParagraph>;
+  readonly section?: Partial<SectionProps>;
+}
+
+function lines(runs: readonly string[], options: Options = {}): string[] {
+  const paragraph: DocParagraph = {
+    alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+    defaultFontSize: 20, defaultFontFamily: 'NotInMetrics',
+    // A mark hanging past the line end (§17.3.1.21) is a separate rule.
+    overflowPunct: false,
+    runs: runs.map((text, index) => ({
+      type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      vertAlign: null, hyperlink: null,
+    })) as DocParagraph['runs'],
+    ...options.paragraph,
+  };
+  const layout = layoutBodyModel(
+    [{ type: 'paragraph', ...paragraph } as BodyElement], { ...section, ...options.section }, makeCtx(), {},
+    options.settings,
+  );
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
+    if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+    return node.lines.map((line: LineLayout) => line.placements
+      .filter((p): p is TextPlacement => p.kind === 'text').map((p) => p.text).join(''));
+  }));
+}
+
+/** Thirteen lead characters and a space: `aaaaa ` then fills the line, and
+ * the first character of the token after it does not fit. */
+const LEAD = 'x'.repeat(13) + ' ';
+/** With twelve, `aaaaa ( ` fits and the word after it does not. */
+const OPEN = 'x'.repeat(12) + ' ';
+const language = (eastAsiaLanguage: string): Options => ({ settings: { eastAsiaLanguage } });
+const visible = (line: string) => line.replace(/ +$/u, '').length;
+
+describe('kinsoku across U+0020 spaces', () => {
+  it.each([')x', '.5', '%%', '¢5', '。x', '）x', '◽x', '◾x'])(
+    'moves the word before the spaces with %s', (token) => {
+      expect(lines([`${LEAD}aaaaa ${token}`])).toEqual([LEAD, `aaaaa ${token}`]);
+    },
+  );
+
+  it.each(['/x', '#1', '…x', 'ーx', 'ゃx', '–x', '＃x', '@x', '€x', '"x', "'x"])(
+    'breaks at the space before %s, which may begin a line', (token) => {
+      expect(lines([`${LEAD}aaaaa ${token}`])).toEqual([`${LEAD}aaaaa `, token]);
+    },
+  );
+
+  it('moves an opening mark down with the word after the spaces', () => {
+    expect(lines([`${OPEN}aaaaa ( bbbbbb`])).toEqual([`${OPEN}aaaaa `, '( bbbbbb']);
+    expect(lines([`${OPEN}aaaaa ＄ bbbbbb`])).toEqual([`${OPEN}aaaaa `, '＄ bbbbbb']);
+    // A mark that may end a line stays.
+    expect(lines([`${OPEN}aaaaa # bbbbbb`])).toEqual([`${OPEN}aaaaa # `, 'bbbbbb']);
+  });
+
+  it('treats several spaces, a no-break space and run seams alike', () => {
+    expect(lines([`${LEAD}aaa   )x`])).toEqual([LEAD, 'aaa   )x']);
+    expect(lines([`${LEAD}aaaaa\u00a0)x`])).toEqual([LEAD, 'aaaaa\u00a0)x']);
+    expect(lines([`${LEAD}aaaaa`, ' ', ')x'])).toEqual([LEAD, 'aaaaa )x']);
+    expect(lines([`${LEAD}aaaaa `, ')x'])).toEqual([LEAD, 'aaaaa )x']);
+    expect(lines([`${OPEN}aaaaa (`, ' bbbbbb'])).toEqual([`${OPEN}aaaaa `, '( bbbbbb']);
+  });
+
+  it('moves a chain of words that may not part', () => {
+    // `)y` may not begin a line after `aaa ` either: both words move.
+    expect(lines([`${'x'.repeat(11)} aaa )y )z`])).toEqual([`${'x'.repeat(11)} `, 'aaa )y )z']);
+  });
+
+  it('moves the CJK character before the spaces, not a whole run', () => {
+    expect(lines([`${'あ'.repeat(19)} ）x`])).toEqual(['あ'.repeat(18), 'あ ）x']);
+  });
+
+  it('keeps the established break when the word cannot move', () => {
+    // A single word on the line.
+    expect(lines([`${'x'.repeat(19)} )x`])).toEqual([`${'x'.repeat(19)} `, ')x']);
+    // The moved word and the unit after it do not fit one line together.
+    expect(lines([`xxxx ${'a'.repeat(12)} )${'x'.repeat(8)}`]))
+      .toEqual([`xxxx ${'a'.repeat(12)} `, `)${'x'.repeat(8)}`]);
+    // A word longer than the line still breaks between its letters.
+    const long = lines([`xxxx ${'a'.repeat(30)} )x`]);
+    expect(long.join('')).toBe(`xxxx ${'a'.repeat(30)} )x`);
+    expect(Math.max(...long.map(visible))).toBeLessThanOrEqual(20);
+  });
+
+  it('never moves text past the band', () => {
+    const text = Array.from({ length: 40 }, (_, index) => `${'w'.repeat(1 + (index * 7) % 9)} )`).join(' ');
+    const result = lines([text]);
+    expect(result.join('')).toBe(text);
+    expect(Math.max(...result.map(visible))).toBeLessThanOrEqual(20);
+    // No line starts with the mark.
+    expect(result.slice(1).some((line) => line.startsWith(')'))).toBe(false);
+  });
+
+  it('applies in justified paragraphs and on a character grid', () => {
+    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { alignment: 'both' } })).toEqual([LEAD, 'aaaaa )x']);
+    expect(lines([`${LEAD}aaaaa )x`], {
+      section: { docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: 0 },
+    })).toEqual([LEAD, 'aaaaa )x']);
+  });
+
+  it('breaks at every space in a paragraph with kinsoku off', () => {
+    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { kinsoku: false } })).toEqual([`${LEAD}aaaaa `, ')x']);
+    expect(lines([`${OPEN}aaaaa ( bbbbbb`], { paragraph: { kinsoku: false } }))
+      .toEqual([`${OPEN}aaaaa ( `, 'bbbbbb']);
+  });
+
+  it('keeps right-to-left paragraphs breaking at every space', () => {
+    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { bidi: true } })).toEqual([`${LEAD}aaaaa `, ')x']);
+  });
+});
+
+describe('the table follows the document East Asian language', () => {
+  it('takes the Japanese table without a language or for another one', () => {
+    for (const options of [{}, language('en-us'), language('de-DE')]) {
+      expect(lines([`${LEAD}aaaaa )x`], options)).toEqual([LEAD, 'aaaaa )x']);
+      // • is not a Japanese member.
+      expect(lines([`${LEAD}aaaaa •x`], options)).toEqual([`${LEAD}aaaaa `, '•x']);
+    }
+  });
+
+  it('takes the Traditional Chinese table for zh-TW', () => {
+    expect(lines([`${LEAD}aaaaa •x`], language('zh-tw'))).toEqual([LEAD, 'aaaaa •x']);
+    // % is not a Traditional Chinese member.
+    expect(lines([`${LEAD}aaaaa %%`], language('zh-TW'))).toEqual([`${LEAD}aaaaa `, '%%']);
+  });
+
+  it('takes the Simplified Chinese table for zh-CN', () => {
+    expect(lines([`${LEAD}aaaaa >x`], language('zh-cn'))).toEqual([LEAD, 'aaaaa >x']);
+    expect(lines([`${LEAD}aaaaa >x`])).toEqual([`${LEAD}aaaaa `, '>x']);
+  });
+
+  it('applies the Korean table across spaces only', () => {
+    expect(lines([`${LEAD}aaaaa )x`], language('ko-kr'))).toEqual([LEAD, 'aaaaa )x']);
+    expect(lines([`${OPEN}aaaaa ( bbbbbb`], language('ko-KR'))).toEqual([`${OPEN}aaaaa `, '( bbbbbb']);
+    // Between two characters every mark may begin a line.
+    const kana = 'あ'.repeat(20);
+    expect(lines([`${kana}、い`], language('ko-kr'))).toEqual([kana, '、い']);
+    expect(lines([`${kana}、い`])).toEqual(['あ'.repeat(19), 'あ、い']);
+  });
+});
+
+describe('the Japanese table between characters', () => {
+  const kana = 'あ'.repeat(20);
+
+  it.each(['ゃ', 'ー', '〜', '‐', '–'])('lets %s begin a line', (mark) => {
+    expect(lines([`${kana}${mark}い`])).toEqual([kana, `${mark}い`]);
+  });
+
+  it.each(['、', '¢', '・', '゛', '◽'])('keeps %s from beginning a line', (mark) => {
+    expect(lines([`${kana}${mark}い`])).toEqual(['あ'.repeat(19), `あ${mark}い`]);
+  });
+});
+
+describe('the per-character table at a run seam', () => {
+  const kana = 'あ'.repeat(20);
+  // The same text in one run and with the mark in a run of its own.
+  const both = (mark: string, options: Options = {}) => [
+    lines([`${kana}${mark}い`], options),
+    lines([kana, mark, 'い'], options),
+    lines([kana, `${mark}い`], options),
+  ];
+
+  it.each(['ゃ', 'ー', 'ッ'])('lets %s in its own run begin a line', (mark) => {
+    for (const result of both(mark)) expect(result).toEqual([kana, `${mark}い`]);
+  });
+
+  it.each(['、', '¢', '◽'])('keeps %s in its own run from beginning a line', (mark) => {
+    for (const result of both(mark)) expect(result).toEqual(['あ'.repeat(19), `あ${mark}い`]);
+  });
+
+  it('takes the Simplified Chinese table at a seam', () => {
+    // 〃 is a zh-CN member only.
+    for (const result of both('〃', language('zh-cn'))) expect(result).toEqual(['あ'.repeat(19), 'あ〃い']);
+    for (const result of both('〃')) expect(result).toEqual([kana, '〃い']);
+  });
+
+  it('lets every mark begin a line at a Korean seam', () => {
+    for (const result of both('、', language('ko-kr'))) expect(result).toEqual([kana, '、い']);
+  });
+
+  it('keeps a Latin comma in its own run with its word in every language', () => {
+    for (const options of [{}, language('ko-kr')]) {
+      expect(lines([`${LEAD}aaaaaa`, ',', ' bb'], options)).toEqual([LEAD, 'aaaaaa, bb']);
+    }
+  });
+});
+
+describe('custom tables (§17.15.1.58/.59)', () => {
+  it('replaces the table of the selected language', () => {
+    const settings: DocSettings = { kinsokuCustomTables: { noLineBreaksBefore: [{ lang: 'ja-JP', val: '」' }] } };
+    expect(lines([`${LEAD}aaaaa )x`], { settings })).toEqual([`${LEAD}aaaaa `, ')x']);
+    expect(lines([`${LEAD}aaaaa 」x`], { settings })).toEqual([LEAD, 'aaaaa 」x']);
+    // The other direction keeps its default table.
+    expect(lines([`${OPEN}aaaaa ( bbbbbb`], { settings })).toEqual([`${OPEN}aaaaa `, '( bbbbbb']);
+  });
+
+  it('ignores a table of another language', () => {
+    const settings: DocSettings = { kinsokuCustomTables: { noLineBreaksBefore: [{ lang: 'en-US', val: '」' }] } };
+    expect(lines([`${LEAD}aaaaa )x`], { settings })).toEqual([LEAD, 'aaaaa )x']);
+    const korean: DocSettings = { eastAsiaLanguage: 'ko-kr', kinsokuCustomTables: { noLineBreaksBefore: [{ lang: 'ja-JP', val: '」' }] } };
+    expect(lines([`${LEAD}aaaaa )x`], { settings: korean })).toEqual([LEAD, 'aaaaa )x']);
+  });
+
+  it('selects the table of the document language among several', () => {
+    const settings: DocSettings = {
+      eastAsiaLanguage: 'zh-cn',
+      kinsokuCustomTables: { noLineBreaksBefore: [{ lang: 'ja-JP', val: ')' }, { lang: 'zh-CN', val: '」' }] },
+    };
+    expect(lines([`${LEAD}aaaaa )x`], { settings })).toEqual([`${LEAD}aaaaa `, ')x']);
+  });
+});
+
+describe('work across spaces', () => {
+  it('stays linear in a long paragraph of mark-led words', () => {
+    const paragraph = (pairs: number) => Array.from({ length: pairs }, (_, index) => `w${index % 10} )`).join(' ');
+    // Warm up the shared layout paths.
+    lines([paragraph(200)]);
+    const time = (pairs: number) => {
+      const started = performance.now();
+      const result = lines([paragraph(pairs)]);
+      const elapsed = performance.now() - started;
+      expect(result.join('')).toBe(paragraph(pairs));
+      return elapsed;
+    };
+    const small = Math.max(time(1000), 1);
+    const large = time(4000);
+    // Four times the text: linear work grows about fourfold; a rescan of the
+    // line per space would grow it sixteenfold.
+    expect(large / small).toBeLessThan(10);
+  }, 60_000);
+});

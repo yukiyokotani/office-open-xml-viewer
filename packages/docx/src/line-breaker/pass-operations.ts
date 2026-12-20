@@ -97,6 +97,7 @@ import {
   keepLeadingKinsoku,
   retractLeadingKinsoku,
   retractLineEndForbidden,
+  spacedKinsokuEdges,
   retractToUnprotectedBoundary,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
@@ -989,6 +990,7 @@ export function performRejectGap(
   breakerState.admissions = [];
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
+  breakerState.spacedKinsokuBlockedLength = 0;
   breakerState.latinLineGaps = [];
   breakerState.mixedSpace = createMixedSpaceState();
   breakerState.inHand = undefined;
@@ -1487,6 +1489,7 @@ export function performFlush(
   breakerState.admissions = [];
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
+  breakerState.spacedKinsokuBlockedLength = 0;
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
   breakerState.justifiedCompressionPx = 0;
@@ -3384,7 +3387,11 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   const {
     breakerState, materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
   } = operationState;
-  return { breakerState, kinsoku, materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine };
+  const spaced = spacedKinsokuEdges(kinsoku, operationState.widthPolicy === 'bounded');
+  return {
+    breakerState, kinsoku, ...(spaced ? { spaced } : {}),
+    materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine,
+  };
 }
 
 export function performRetractCurrentLineForLeadingKinsoku(

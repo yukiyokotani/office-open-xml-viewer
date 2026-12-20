@@ -884,6 +884,12 @@ function buildLayoutSourceModelAdapter(
         enabled: documentLayoutSettings.kinsoku.enabled,
         lineStartForbidden: [...documentLayoutSettings.kinsoku.lineStartForbidden].sort((a, b) => a - b),
         lineEndForbidden: [...documentLayoutSettings.kinsoku.lineEndForbidden].sort((a, b) => a - b),
+        ...(documentLayoutSettings.kinsoku.spacedLineStartForbidden ? {
+          spacedLineStartForbidden: [...documentLayoutSettings.kinsoku.spacedLineStartForbidden].sort((a, b) => a - b),
+        } : {}),
+        ...(documentLayoutSettings.kinsoku.spacedLineEndForbidden ? {
+          spacedLineEndForbidden: [...documentLayoutSettings.kinsoku.spacedLineEndForbidden].sort((a, b) => a - b),
+        } : {}),
       },
     }),
     fonts: deepFreezePlainData(fonts),

@@ -11,8 +11,8 @@ import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguage
 import type { HyperlinkTarget, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   canvasFontRouteFaces,
-  DEFAULT_KINSOKU_RULES,
   isUax14NoBreakPair,
+  resolveWordKinsokuRules,
   isUax14QuotationOrInseparableNoBreakPair,
   lineBreakClass,
   containsSeaScript,
@@ -773,6 +773,10 @@ function projectTextBreakOffsets(group: readonly LayoutTextSeg[], offsets: reado
   }
 }
 
+/** UAX #14 LB13: ASCII closing punctuation (CL, CP), exclamation (EX) and
+ * infix separators (IS) that no break may precede. */
+const UAX14_LB13_ASCII_NON_STARTERS: ReadonlySet<number> = new Set([...'!),.:;?]}'].map((ch) => ch.codePointAt(0)!));
+
 export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
@@ -1057,30 +1061,28 @@ export function finalizeBuiltSegments(
   }
 
   // ── UAX#14 LB13 / ECMA-376 §17.15.1.59 (行頭禁則 — line-start-forbidden) ──────
-  // A closing / mid-punctuation code point (comma, period, ; : ! ? ) ] } and
-  // their CJK forms) carries NO line-break opportunity before it, so it may
-  // never BEGIN a line. When such a char OPENS a segment that is glued to the
-  // previous text segment — no intervening whitespace, e.g. a comma authored in
-  // its own run at a formatting seam — mark it
-  // `joinPrev` so the group machinery in layoutLines keeps it with the preceding
-  // word and wraps "system," together instead of orphaning "," at the next
-  // line's head.
+  // A character that may not BEGIN a line and OPENS a segment glued to the
+  // previous text segment — no intervening whitespace, e.g. a comma or a small
+  // kana authored in its own run at a formatting seam — is marked `joinPrev`,
+  // so the group machinery in layoutLines keeps it with the text before it
+  // ("system," wraps together instead of orphaning "," at the next line's
+  // head), exactly as the same character inside one run.
   //
-  // This is a UNIVERSAL Latin/Western rule (UAX#14 LB13), NOT the East-Asian
-  // kinsoku feature, so it consults the application's DEFAULT forbidden table
-  // UNCONDITIONALLY — independent of the document's §17.3.1.16 `w:kinsoku`
-  // toggle and of any custom §17.15.1.59 `w:noLineBreaksBefore` set (which
-  // REPLACES the default East-Asian table for a language and so must NOT be able
-  // to drop the ASCII non-starters and re-orphan a Latin comma). The document's
-  // kinsoku settings still govern the separate per-character CJK retract paths
-  // (kinsokuAdjustedSplit / retractLeadingKinsoku), which read the layout kinsoku argument.
-  // The ASCII non-starters (!),.:;?]}) live in that default table (core
-  // rules.ts), so one membership test covers Latin and (incidentally) CJK forms.
+  // Two sources decide it:
+  // - UAX #14 LB13: the ASCII closing and mid marks !),.:;?]} carry no break
+  //   opportunity before them. That is a Latin rule, independent of the
+  //   §17.3.1.16 `w:kinsoku` toggle and of any custom §17.15.1.59 set (which
+  //   replaces the East Asian table and must not re-orphan a Latin comma).
+  // - The paragraph's per-character kinsoku start table (WORD_KINSOKU_TABLES,
+  //   the same set the CJK retraction paths read): small kana and ー are not
+  //   members in Japanese, Korean has none between characters. As the LB13
+  //   set, it is consulted whatever the toggle says.
+  const seamStarts = (environment.kinsoku ?? resolveWordKinsokuRules({})).lineStartForbidden;
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;
     const firstCp = cur.text.codePointAt(0);
-    if (firstCp === undefined || !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(firstCp)) continue;
+    if (firstCp === undefined || !(UAX14_LB13_ASCII_NON_STARTERS.has(firstCp) || seamStarts.has(firstCp))) continue;
     const prev = segs[i - 1];
     // Only glue across a boundary that is NOT already a break opportunity: the
     // preceding unit must be text that does not end in whitespace (a trailing

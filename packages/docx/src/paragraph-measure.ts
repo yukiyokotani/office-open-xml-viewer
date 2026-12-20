@@ -436,6 +436,7 @@ export function measureParagraph(
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
+    kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
   if (segments.some((segment) => horizontalRuleOf(paragraph, segment) !== undefined)) {

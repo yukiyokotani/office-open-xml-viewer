@@ -2,11 +2,12 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { retractLineItems } from './line-admission.js';
 import { placedUnitOf } from './ruby-cell.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
+import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { rebaseSeaBreaks } from './text-runs.js';
+import { hasCJKBreakOpportunity, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -31,10 +32,40 @@ export function queueRetraction(
 type BreakerState = ReturnType<typeof createLineBreakerState>;
 type LineItem = BreakerState['currentLine'][number];
 
+/** WORD_KINSOKU_TABLES across a run of U+0020 spaces: the character after
+ * the spaces may not begin a line (`start`), the one before them may not end
+ * it (`end`). */
+export interface SpacedKinsokuEdges {
+  readonly start: ReadonlySet<number>;
+  readonly end: ReadonlySet<number>;
+}
+
+const NO_CODE_POINTS: ReadonlySet<number> = new Set();
+const spacedEdgesCache = new WeakMap<KinsokuRules, SpacedKinsokuEdges>();
+
+/** The spaced edges `rules` enforce in a pass: only where kinsoku is on, and
+ * only in bounded layout. Intrinsic (AutoFit) minima keep breaking at every
+ * space (WORD_KINSOKU_TABLES records why). */
+export function spacedKinsokuEdges(rules: KinsokuRules, bounded: boolean): SpacedKinsokuEdges | undefined {
+  if (!bounded || !rules.enabled
+    || (rules.spacedLineStartForbidden === undefined && rules.spacedLineEndForbidden === undefined)) return undefined;
+  let edges = spacedEdgesCache.get(rules);
+  if (!edges) {
+    edges = {
+      start: rules.spacedLineStartForbidden ?? NO_CODE_POINTS,
+      end: rules.spacedLineEndForbidden ?? NO_CODE_POINTS,
+    };
+    spacedEdgesCache.set(rules, edges);
+  }
+  return edges;
+}
+
 /** What a retraction needs of its pass. */
 export interface KinsokuLine {
   readonly breakerState: BreakerState;
   readonly kinsoku: KinsokuRules;
+  /** Present when the pass enforces kinsoku across spaces (spacedKinsokuEdges). */
+  readonly spaced?: SpacedKinsokuEdges;
   readonly materializeLatinSpaceCompression: () => void;
   readonly strAdvance: (
     segment: LayoutTextSeg,
@@ -209,6 +240,157 @@ function contentBefore(line: readonly LineItem[], index: number): boolean {
   return false;
 }
 
+/** The nearest code unit before `point`, through empty text items, is a
+ * U+0020 space: the boundary is a break at a space run. */
+function spaceBefore(line: readonly LineItem[], point: LinePoint): boolean {
+  if (point.offset > 0) return (line[point.index] as LayoutTextSeg).text.charCodeAt(point.offset - 1) === 0x20;
+  for (let index = point.index - 1; index >= 0; index -= 1) {
+    const item = line[index];
+    if (!isText(item)) return false;
+    if (item.text.length > 0) return item.text.charCodeAt(item.text.length - 1) === 0x20;
+  }
+  return false;
+}
+
+/** The character before the run of U+0020 spaces that ends at `point`
+ * (the base of its cluster), through any number of text items; undefined
+ * at the line start or a non-text item. Reads the space run once. */
+function characterBeforeSpaces(line: readonly LineItem[], point: LinePoint): number | undefined {
+  let index = point.index;
+  let offset = point.offset;
+  for (;;) {
+    if (offset === 0) {
+      index -= 1;
+      const item = line[index];
+      if (!isText(item)) return undefined;
+      offset = item.text.length;
+      continue;
+    }
+    if ((line[index] as LayoutTextSeg).text.charCodeAt(offset - 1) !== 0x20) {
+      return codePointEndingAt(line, { index, offset });
+    }
+    offset -= 1;
+  }
+}
+
+/** WORD_KINSOKU_TABLES: the line may not end at `point`, a break after a
+ * run of U+0020 spaces, when the character after the spaces may not begin a
+ * line or the character before them may not end one. */
+function spacedBreakForbidden(
+  line: readonly LineItem[],
+  point: LinePoint,
+  next: string,
+  spaced: SpacedKinsokuEdges,
+): boolean {
+  if (!spaceBefore(line, point)) return false;
+  const lead = codePointLeadingAt(line, point, next);
+  if (lead !== undefined && spaced.start.has(lead)) return true;
+  const before = characterBeforeSpaces(line, point);
+  return before !== undefined && spaced.end.has(before);
+}
+
+/** The per-character table at a boundary beside a CJK character, no space
+ * between: a mark of another script (¢, ◽) that leads its own segment
+ * after kana may not begin the line either (WORD_KINSOKU_TABLES). */
+function cjkSeamLeadForbidden(
+  line: readonly LineItem[],
+  point: LinePoint,
+  next: string,
+  kinsoku: KinsokuRules,
+): boolean {
+  const lead = codePointLeadingAt(line, point, next);
+  if (lead === undefined || !kinsoku.lineStartForbidden.has(lead) || spaceBefore(line, point)) return false;
+  const end = codePointEndingAt(line, point);
+  return isCjkBreakChar(lead) || (end !== undefined && isCjkBreakChar(end));
+}
+
+/** §17.3.1.16 at a source seam: `next`, glued to the line (joinPrev), is led
+ * by a character of the per-character start table beside CJK text, so the
+ * line may not end before it, as it may not inside one run. */
+export function cjkSeamLeaderForbidden(
+  line: readonly LineItem[],
+  next: LayoutTextSeg,
+  kinsoku: KinsokuRules,
+): boolean {
+  return kinsoku.enabled && cjkSeamLeadForbidden(line, { index: line.length, offset: 0 }, next.text, kinsoku);
+}
+
+/** Whether a text item's own boundary at `offset` is one the line breaker
+ * breaks at: a SEA dictionary or script break, any grapheme boundary of
+ * CJK text (the per-character path), an authored hyphen or URL break of
+ * other text, never a protected no-break edge. Decided once per item. */
+const itemOpportunities = new WeakMap<LayoutTextSeg, (offset: number) => boolean>();
+
+function windowHolds(window: TextBreakWindow | undefined, offset: number): boolean {
+  if (!window) return false;
+  let low = window.start;
+  let high = window.end;
+  const target = offset + window.origin;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (window.offsets[middle]! < target) low = middle + 1;
+    else high = middle;
+  }
+  return low < window.end && window.offsets[low] === target;
+}
+
+function itemBreaksAt(item: LayoutTextSeg, offset: number): boolean {
+  let breaksAt = itemOpportunities.get(item);
+  if (!breaksAt) {
+    const protectedOffsets = protectedNoBreakOffsets(item);
+    const sea = item.seaBreaks ? new Set(item.seaBreaks) : undefined;
+    const cjk = sea === undefined && hasCJKBreakOpportunity(item.text);
+    const explicit = item.explicitBreaks;
+    breaksAt = (at) => !protectedOffsets.has(at)
+      && (sea ? sea.has(at) : cjk || windowHolds(explicit, at));
+    itemOpportunities.set(item, breaksAt);
+  }
+  return breaksAt(offset);
+}
+
+/** `point` is a break opportunity of the line: a source seam the segments
+ * mark breakable (no joinPrev or hard join before the item), or an
+ * opportunity inside a text item (itemBreaksAt). */
+function breakOpportunity(line: readonly LineItem[], point: LinePoint): boolean {
+  const item = line[point.index];
+  if (!isText(item)) return true;
+  if (point.offset > 0) return itemBreaksAt(item, point.offset);
+  return item.joinPrev !== true && item.hardJoinPrev !== true;
+}
+
+/** §17.3.1.16 with WORD_KINSOKU_TABLES over the whole line: the last break
+ * opportunity before the line end at which the line may end. At a break
+ * after U+0020 spaces the spaced edges decide (spacedBreakForbidden);
+ * elsewhere the per-character tables. A Latin word is never cut: only the
+ * line's break opportunities are candidates (breakOpportunity). Undefined
+ * when no such boundary leaves content on the line; that search is kept, as
+ * the grapheme search keeps its own (`spacedKinsokuBlockedLength`). */
+function opportunityRetractionPoint(
+  breakerState: BreakerState,
+  kinsoku: KinsokuRules,
+  spaced: SpacedKinsokuEdges,
+  next: string,
+): LinePoint | undefined {
+  const line = breakerState.currentLine;
+  for (let point = previousPoint(line, { index: line.length, offset: 0 });
+    point && point.index >= breakerState.spacedKinsokuBlockedLength; point = previousPoint(line, point)) {
+    const lead = codePointLeadingAt(line, point, next);
+    if (lead === undefined || WHITESPACE_RE.test(String.fromCodePoint(lead))) continue;
+    if (!breakOpportunity(line, point) || splitsCluster(line, point, lead)) continue;
+    if (spaceBefore(line, point)) {
+      if (spacedBreakForbidden(line, point, next, spaced)) continue;
+    } else {
+      if (kinsoku.lineStartForbidden.has(lead)) continue;
+      const end = codePointEndingAt(line, point);
+      if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
+    }
+    if (point.offset === 0 && !contentBefore(line, point.index)) break;
+    return point;
+  }
+  breakerState.spacedKinsokuBlockedLength = line.length;
+  return undefined;
+}
+
 /** §17.3.1.16 over the whole line: the last boundary of the line, at or
  * before its end (`mustMove`: strictly before it, the unit after the line
  * being line-start-forbidden), that leaves no line-end-forbidden character
@@ -218,6 +400,14 @@ function contentBefore(line: readonly LineItem[], index: number): boolean {
  * consecutive openers of different runs move together, and a ruby cell is
  * never cut. 'blocked': no such boundary leaves content on the line.
  *
+ * With `spaced` (WORD_KINSOKU_TABLES) the line end is also illegal at a
+ * forbidden space break or before a forbidden mark of its own segment
+ * beside a CJK character. Where the line ends after U+0020 spaces, the
+ * break opportunities are searched first (opportunityRetractionPoint) for a
+ * point `accepts` takes; when they offer none, or the line ends elsewhere,
+ * the result is the one without `spaced`: the line ends where it does, or at
+ * the grapheme search's point.
+ *
  * A boundary inside the line is legal or not whatever follows the line, so
  * a search that found none need not be repeated: the line's length at that
  * search is kept (`kinsokuBlockedLength`), and a later search over the
@@ -226,20 +416,30 @@ function contentBefore(line: readonly LineItem[], index: number): boolean {
 function lineRetractionPoint(
   breakerState: BreakerState,
   kinsoku: KinsokuRules,
+  spaced: SpacedKinsokuEdges | undefined,
   next: string,
   mustMove: boolean,
+  accepts: (point: LinePoint) => boolean = () => true,
 ): RetractionPoint {
   const line = breakerState.currentLine;
   let point: LinePoint | undefined = { index: line.length, offset: 0 };
-  if (mustMove) point = previousPoint(line, point);
-  else {
-    // The line may end where it does unless that leaves a line-end-forbidden
-    // character there or cuts a grapheme cluster (the text after the line
-    // opens with a mark of the line's last character).
+  // The line may end where it does unless that leaves a line-end-forbidden
+  // character there or cuts a grapheme cluster (the text after the line
+  // opens with a mark of the line's last character).
+  let endLegal = false;
+  if (!mustMove) {
     const end = codePointEndingAt(line, point);
-    if ((end === undefined || !kinsoku.lineEndForbidden.has(end))
-      && !splitsCluster(line, point, codePointLeadingAt(line, point, next))) return 'none';
+    endLegal = (end === undefined || !kinsoku.lineEndForbidden.has(end))
+      && !splitsCluster(line, point, codePointLeadingAt(line, point, next));
+    if (endLegal && !(spaced && (spacedBreakForbidden(line, point, next, spaced)
+      || cjkSeamLeadForbidden(line, point, next, kinsoku)))) return 'none';
   }
+  if (spaced && spaceBefore(line, point)) {
+    const opportunity = opportunityRetractionPoint(breakerState, kinsoku, spaced, next);
+    if (opportunity && accepts(opportunity)) return opportunity;
+    if (endLegal) return 'none';
+  }
+  if (mustMove) point = previousPoint(line, point);
   for (; point && point.index >= breakerState.kinsokuBlockedLength; point = previousPoint(line, point)) {
     const lead = codePointLeadingAt(line, point, next);
     const end = codePointEndingAt(line, point);
@@ -394,7 +594,8 @@ export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg)
   if (firstCp === undefined || !kinsoku.lineStartForbidden.has(firstCp) || !isText(last)) {
     return { kind: 'none' };
   }
-  const point = kinsoku.enabled ? lineRetractionPoint(context.breakerState, kinsoku, next.text, true) : 'none';
+  const point = kinsoku.enabled
+    ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true) : 'none';
   return retractAt(context, point);
 }
 
@@ -404,7 +605,10 @@ export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg)
  * opener, whichever runs they are of, a ruby cell ending in one, or the
  * character whose mark opens `next`) moves with it, provided `admits` the
  * moved advance beside the unit `next` leads on a line; otherwise it cannot
- * be kept from a line edge and stays. */
+ * be kept from a line edge and stays. WORD_KINSOKU_TABLES (`spaced`): nor at
+ * spaces after a line-end-forbidden character or before a
+ * line-start-forbidden one; the word before them moves with the mark when
+ * `admits` it, and otherwise the line ends at the spaces. */
 export function retractLineEndForbidden(
   context: KinsokuLine,
   next: LayoutTextSeg,
@@ -417,9 +621,10 @@ export function retractLineEndForbidden(
   // kinsoku applies; an opener stays when the move does not fit.
   const cutsCluster = splitsCluster(line, end, codePointLeadingAt(line, end, next.text));
   if (!kinsoku.enabled && !cutsCluster) return { kind: 'none' };
-  const point = lineRetractionPoint(context.breakerState, kinsoku, next.text, false);
+  const admitted = (point: LinePoint) => cutsCluster || admits(retractedAdvance(context, point));
+  const point = lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, false, admitted);
   if (typeof point === 'string') return { kind: 'none' };
-  if (!cutsCluster && !admits(retractedAdvance(context, point))) return { kind: 'none' };
+  if (!admitted(point)) return { kind: 'none' };
   const retraction = retractLineFrom(context, point);
   return retraction.kind === 'retracted' ? retraction : { kind: 'none' };
 }

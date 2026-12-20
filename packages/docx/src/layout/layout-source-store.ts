@@ -119,6 +119,8 @@ export interface LayoutSourceDocumentFacts {
     enabled: boolean;
     lineStartForbidden: readonly number[];
     lineEndForbidden: readonly number[];
+    spacedLineStartForbidden?: readonly number[];
+    spacedLineEndForbidden?: readonly number[];
   }>;
   readonly defaultTabPt: number;
   readonly characterSpacingControl?: string;
@@ -667,6 +669,12 @@ function sealLayoutSourceStoreWithBody(
       enabled: input.documentLayoutFacts.kinsoku.enabled,
       lineStartForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.lineStartForbidden),
       lineEndForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.lineEndForbidden),
+      ...(input.documentLayoutFacts.kinsoku.spacedLineStartForbidden ? {
+        spacedLineStartForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.spacedLineStartForbidden),
+      } : {}),
+      ...(input.documentLayoutFacts.kinsoku.spacedLineEndForbidden ? {
+        spacedLineEndForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.spacedLineEndForbidden),
+      } : {}),
     }),
   });
   const store = Object.freeze({

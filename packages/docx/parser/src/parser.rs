@@ -1553,6 +1553,14 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         }
     }
 
+    // §17.7.2 docDefaults East Asian language: it selects the kinsoku tables
+    // the renderer applies (§17.3.1.16 names the language's default sets).
+    if let Some(language) = style_map.doc_default_east_asia_language() {
+        document_settings
+            .get_or_insert_with(Default::default)
+            .east_asia_language = Some(language.to_string());
+    }
+
     // ECMA-376 §17.7.2 — record the document default run fonts on the theme so
     // text-box paragraphs (extract_simple_paragraph_text) can inherit them when a
     // run sets no explicit ascii/eastAsia typeface, exactly like body runs do via
@@ -5134,12 +5142,12 @@ mod note_layout_settings_tests {
 /// - §17.15.1.58 `w:kinsoku` — East-Asian line-breaking toggle (ST_OnOff;
 ///   absence means ON, which the renderer assumes, so we only surface an
 ///   explicit `Some(false)`/`Some(true)`).
-/// - §17.15.1.60 `w:noLineBreaksBefore` / §17.15.1.59 `w:noLineBreaksAfter` —
-///   custom 行頭/行末禁則 character sets. The spec says `w:val` "specifies the
-///   set of characters", i.e. a present element REPLACES the application
-///   default set. A document may emit one element per `w:lang`; we concatenate
-///   the `w:val` strings into one set (the renderer is language-agnostic here
-///   and applies the union to its single CJK break path).
+/// - §17.15.1.59 `w:noLineBreaksBefore` / §17.15.1.58 `w:noLineBreaksAfter` —
+///   custom 行頭/行末禁則 character sets. Each element keeps its own `w:lang`
+///   and `w:val` (`kinsoku_custom_tables`); the renderer applies the one for
+///   the document's East Asian language (`w:val` "specifies the set of
+///   characters", so it REPLACES that language's default set). The
+///   concatenated `w:val` strings stay in `no_line_breaks_before/after`.
 ///
 /// Returns `None` when none of these elements are present, so the renderer
 /// falls back to its built-in Japanese defaults with kinsoku ON.
@@ -5149,26 +5157,32 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
 
     let kinsoku = bool_prop(root, "kinsoku");
 
-    let collect = |tag: &str| -> Option<String> {
-        let mut found = false;
-        let mut acc = String::new();
-        for node in root
+    let collect = |tag: &str| -> Option<Vec<crate::types::KinsokuCustomTable>> {
+        let tables: Vec<_> = root
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == tag)
-        {
-            found = true;
-            if let Some(val) = attr_w(node, "val") {
-                acc.push_str(&val);
-            }
-        }
-        if found {
-            Some(acc)
-        } else {
-            None
-        }
+            .map(|node| crate::types::KinsokuCustomTable {
+                lang: attr_w(node, "lang").map(|lang| lang.to_string()),
+                val: attr_w(node, "val").map(|val| val.to_string()).unwrap_or_default(),
+            })
+            .collect();
+        (!tables.is_empty()).then_some(tables)
     };
-    let no_line_breaks_before = collect("noLineBreaksBefore");
-    let no_line_breaks_after = collect("noLineBreaksAfter");
+    let tables_before = collect("noLineBreaksBefore");
+    let tables_after = collect("noLineBreaksAfter");
+    let concatenated = |tables: &Option<Vec<crate::types::KinsokuCustomTable>>| {
+        tables
+            .as_ref()
+            .map(|tables| tables.iter().map(|table| table.val.as_str()).collect::<String>())
+    };
+    let no_line_breaks_before = concatenated(&tables_before);
+    let no_line_breaks_after = concatenated(&tables_after);
+    let kinsoku_custom_tables = (tables_before.is_some() || tables_after.is_some()).then(|| {
+        crate::types::KinsokuCustomTables {
+            no_line_breaks_before: tables_before,
+            no_line_breaks_after: tables_after,
+        }
+    });
 
     // ECMA-376 §17.15.1.25 `<w:defaultTabStop w:val="…"/>` — the spacing
     // (twips) between automatic tab stops, a direct child of the settings root.
@@ -5280,6 +5294,8 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         kinsoku,
         no_line_breaks_before,
         no_line_breaks_after,
+        kinsoku_custom_tables,
+        east_asia_language: None,
         math_def_jc,
         default_tab_stop,
         character_spacing_control,
@@ -25528,17 +25544,82 @@ mod theme_cs_tests {
           <w:noLineBreaksBefore w:lang="ja-JP" w:val="、。"/>
           <w:noLineBreaksAfter w:lang="ja-JP" w:val="（「"/></w:settings>"#;
         let s = parse_document_settings(xml).unwrap();
+        let table = |lang: &str, val: &str| crate::types::KinsokuCustomTable {
+            lang: Some(lang.to_string()),
+            val: val.to_string(),
+        };
         assert_eq!(s.no_line_breaks_before.as_deref(), Some("、。"));
         assert_eq!(s.no_line_breaks_after.as_deref(), Some("（「"));
+        let tables = s.kinsoku_custom_tables.unwrap();
+        assert_eq!(tables.no_line_breaks_before, Some(vec![table("ja-JP", "、。")]));
+        assert_eq!(tables.no_line_breaks_after, Some(vec![table("ja-JP", "（「")]));
+    }
+
+    fn east_asia_language_package(styles_rpr: &str, settings: Option<&str>) -> Document {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let mut bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+            write_test_content_types(&mut writer);
+            let mut parts = vec![
+                ("word/styles.xml", format!(r#"<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>{styles_rpr}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:lang w:eastAsia="ko-KR"/></w:rPr></w:style></w:styles>"#)),
+                ("word/document.xml", format!(r#"<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p></w:body></w:document>"#)),
+            ];
+            if let Some(settings) = settings {
+                parts.push(("word/settings.xml", format!(r#"<w:settings xmlns:w="{w}">{settings}</w:settings>"#)));
+            }
+            for (path, xml) in parts {
+                writer.start_file(path, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut writer, xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        parse_from_bytes(&bytes).expect("package parses")
     }
 
     #[test]
-    fn document_settings_multiple_lang_no_line_breaks_concatenated() {
+    fn document_default_east_asia_language_is_surfaced_with_settings() {
+        // §17.7.2 docDefaults alone, not the default paragraph style (ko-KR).
+        let document = east_asia_language_package(r#"<w:lang w:val="en-US" w:eastAsia="zh-TW"/>"#, None);
+        let settings = document.settings.expect("language makes settings present");
+        assert_eq!(settings.east_asia_language.as_deref(), Some("zh-tw"));
+        assert_eq!(settings.kinsoku, None);
+        let document = east_asia_language_package(
+            r#"<w:lang w:eastAsia="ja-JP"/>"#,
+            Some(r#"<w:kinsoku w:val="0"/>"#),
+        );
+        let settings = document.settings.unwrap();
+        assert_eq!(settings.east_asia_language.as_deref(), Some("ja-jp"));
+        assert_eq!(settings.kinsoku, Some(false));
+        let document = east_asia_language_package(r#"<w:lang w:val="en-US"/>"#, None);
+        assert!(document.settings.is_none());
+    }
+
+    #[test]
+    fn document_settings_keep_each_language_no_line_breaks() {
+        // One set per w:lang; the renderer selects the document language's.
+        // The concatenated value stays for model consumers.
         let xml = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
           <w:noLineBreaksBefore w:lang="ja-JP" w:val="、"/>
           <w:noLineBreaksBefore w:lang="zh-CN" w:val="。"/></w:settings>"#;
         let s = parse_document_settings(xml).unwrap();
         assert_eq!(s.no_line_breaks_before.as_deref(), Some("、。"));
+        assert_eq!(s.no_line_breaks_after, None);
+        let tables = s.kinsoku_custom_tables.unwrap();
+        assert_eq!(tables.no_line_breaks_after, None);
+        let langs: Vec<_> = tables
+            .no_line_breaks_before
+            .unwrap()
+            .into_iter()
+            .map(|table| (table.lang.unwrap(), table.val))
+            .collect();
+        assert_eq!(
+            langs,
+            vec![
+                ("ja-JP".to_string(), "、".to_string()),
+                ("zh-CN".to_string(), "。".to_string())
+            ]
+        );
     }
 }
 

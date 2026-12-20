@@ -108,7 +108,8 @@ it('fails a dense negative-gap chain before unbounded queued-prefix shaping', ()
 
 it('charges full hard-follower grapheme acquisition before choosing a short admitted prefix', () => {
   const measurement = { baseRtl: false, reservePrefixWork: createPrefixWorkBudget(60),
-    segAdvance: (s: any) => s.text.length, strAdvance: (_s: any, text: string) => text.length };
+    segAdvance: (s: any) => s.text.length, strAdvance: (_s: any, text: string) => text.length,
+    kinsoku: { lineStartForbidden: new Set<number>() } };
   expect(() => measureJoinedTextUnit({ text: 'a-a', explicitBreaks: textBreakWindow([2]) } as any,
     [{ text: 'b'.repeat(100), joinPrev: true, hardJoinPrev: true } as any], measurement,
     3, 0, 0, false, 'whole-leader')).toThrow(RangeError);

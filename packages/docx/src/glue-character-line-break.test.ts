@@ -206,8 +206,9 @@ describe('overlong glued units', () => {
   });
 
   it('never cuts a Latin word in kinsoku retraction', () => {
-    const result = lines(['Introduction Tokyo\u00a0コ', 'ート']);
-    expect(result).toEqual(['Introduction ', 'Tokyo\u00a0コート']);
+    // 、 may not begin a line (WORD_KINSOKU_TABLES; ー may).
+    const result = lines(['Introduction Tokyo\u00a0コ', '、ト']);
+    expect(result).toEqual(['Introduction ', 'Tokyo\u00a0コ、ト']);
   });
 });
 

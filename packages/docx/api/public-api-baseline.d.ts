@@ -1280,6 +1280,14 @@ type DocRunContent = ({
 } | ({
     type: 'ptab';
 } & PTabRun);
+export interface DocKinsokuCustomTable {
+    lang?: string;
+    val: string;
+}
+export interface DocKinsokuCustomTables {
+    noLineBreaksBefore?: DocKinsokuCustomTable[];
+    noLineBreaksAfter?: DocKinsokuCustomTable[];
+}
 export interface DocSettings {
     doNotSuppressIndentation?: boolean;
     ww11IndentRules?: boolean;
@@ -1290,6 +1298,8 @@ export interface DocSettings {
     kinsoku?: boolean;
     noLineBreaksBefore?: string;
     noLineBreaksAfter?: string;
+    kinsokuCustomTables?: DocKinsokuCustomTables;
+    eastAsiaLanguage?: string;
     mathDefJc?: string;
     defaultTabStop?: number;
     characterSpacingControl?: string;
