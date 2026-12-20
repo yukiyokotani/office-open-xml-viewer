@@ -582,7 +582,13 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     && candidateUnitIsSingleton(s, breakerState.queue.peek());
   if (!rubyCell && completeUnitFitApplies && !ordinaryAdmissionCertified
     && fitJustifiedCompression(context, s,
-      context.justifiedCompressionAdmissionOnly === true ? segmentBox : undefined)) return;
+      context.justifiedCompressionAdmissionOnly === true ? segmentBox : undefined,
+      // §17.3.1.16 under the tables: a line ended before a refused unit
+      // moves its line-end-forbidden end down with it, as endLineBefore does
+      // for every other unit.
+      perLanguageTables(context.kinsoku) ? (width, pieces, piecesWidth) => {
+        if (!endLineBefore(context, s, width, undefined, () => ({ pieces, width: piecesWidth }))) breakerState.queue.unshift(s);
+      } : undefined)) return;
   // A declined justified candidate re-measured its box; restore the fitted pair.
   s.leadingWordBoundaryPx = kernedSpacePair === 0 ? undefined : kernedSpacePair;
   s.measuredWidth = w;

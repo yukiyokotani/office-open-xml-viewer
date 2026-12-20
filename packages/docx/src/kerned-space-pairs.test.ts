@@ -290,6 +290,15 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
     expect(maxWidthPt).toBeCloseTo(39 - 0.75, 6);
     expect(lines(layout(runs, maxWidthPt, 15))).toHaveLength(1);
   });
+
+  it('fits the text a kinsoku retraction moves down with the pairs it keeps there', () => {
+    // WORD_KINSOKU_TABLES: ) may not start a line after the space, so A’ and
+    // the space move down with it. The space keeps its ’+space pair on the
+    // line they start: A’ )A is 31.5 pt there and fits the 31.75 pt band.
+    const result = lines(layout([run('x A’ )A', { kerning: 2 })], 31.75, 15, 'left',
+      { settings: { eastAsiaLanguage: 'ja-JP' } }));
+    expect(result.map(line => line.map(piece => piece.text).join(''))).toEqual(['x ', 'A’ )A']);
+  });
 });
 
 function maxContent(runs: DocxTextRun[]): number {

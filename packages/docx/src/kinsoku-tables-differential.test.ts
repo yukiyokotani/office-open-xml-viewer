@@ -36,23 +36,34 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
 vi.mock('./layout-context.js', { spy: true });
 const fallbackCount = () => vi.mocked(establishedParagraphContext).mock.calls.length;
 
-/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). With
+ * kerning, a U+0020 next to a Latin letter or ’ pairs at -0.05 em (the
+ * pairs WORD_KERNED_SPACE_PAIRS acquires). */
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
-  return {
+  const ctx = {
     get font() { return font; },
     set font(v: string) { font = v; },
     letterSpacing: '0px',
+    fontKerning: 'auto',
     measureText: (s: string) => {
       const p = px();
+      const characters = [...s];
+      let pairs = 0;
+      if (ctx.fontKerning === 'normal') {
+        for (let at = 1; at < characters.length; at += 1) {
+          if (/^(?:[a-z’] | [a-z])$/u.test(characters[at - 1]! + characters[at]!)) pairs += 1;
+        }
+      }
       return {
-        width: [...s].length * p * 0.5,
+        width: characters.length * p * 0.5 - pairs * p * 0.05,
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
       } as TextMetrics;
     },
-  } as unknown as CanvasRenderingContext2D;
+  };
+  return ctx as unknown as CanvasRenderingContext2D;
 }
 
 /** mulberry32: a small deterministic generator. */
@@ -88,6 +99,9 @@ interface Case {
   /** Font sizes (half-points) of runs by the source offset of their start;
    * 20 elsewhere. */
   readonly sizeAt?: ReadonlyMap<number, number>;
+  /** §17.3.2.19 kern on every run: U+0020 pairs with the Latin letters and
+   * ’ beside it (makeCtx). */
+  readonly kerning?: boolean;
   readonly settings: DocSettings;
   readonly kinsokuOff: boolean;
   readonly runLanguage: boolean;
@@ -195,7 +209,7 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
       ...noBreakRanges(authored),
       ...(testCase.rubyAt.has(starts[index]!) ? { ruby: { text: 'ア', fontSizePt: testCase.rubyPt ?? 6 } } : {}),
       bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
-      fontSize: testCase.sizeAt?.get(starts[index]!) ?? 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      fontSize: testCase.sizeAt?.get(starts[index]!) ?? 20, ...(testCase.kerning ? { kerning: 2 } : {}), color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
       vertAlign: null, hyperlink: null, ...(testCase.runLanguage ? { langEastAsia: 'ja-jp' } : {}),
     })),
   } as unknown as DocParagraph;
@@ -324,9 +338,11 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
   if (testCase.kinsokuOff || (testCase.runLanguage && testCase.settings.eastAsiaLanguage !== 'ja-JP') || testCase.label || testCase.indentLeft !== 0
     || testCase.indentFirst !== 0 || /[\t\u00a0\u2060\u2011]/u.test(source)) return [];
   const ruby = insideRuby(testCase);
-  // Ruby cells and other sizes leave no fixed advance per character: the
-  // text from a boundary on is laid out, as the line it would start.
-  const laidOut = testCase.grid !== undefined || testCase.rubyAt.size > 0 || (testCase.sizeAt?.size ?? 0) > 0;
+  // Ruby cells, other sizes and kerned pairs leave no fixed advance per
+  // character: the text from a boundary on is laid out, as the line it
+  // would start.
+  const laidOut = testCase.grid !== undefined || testCase.rubyAt.size > 0 || (testCase.sizeAt?.size ?? 0) > 0
+    || testCase.kerning === true;
   let lineStart = 0;
   const rules = resolveWordKinsokuRules({ eastAsiaLanguage: testCase.settings.eastAsiaLanguage });
   const start = rules.spacedLineStartForbidden!;
@@ -443,8 +459,8 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // CJK text, a Latin word, spaces and a closing mark, at every offset to
     // the band, in every table, with and without overflowPunct, in
     // compatibility modes 14 and 15, on character grids too (both kinds,
-    // with narrowed and widened pitches), with ruby cells and mixed font
-    // sizes; and the mark both tables forbid across the spaces on either
+    // with narrowed and widened pitches), with ruby cells, mixed font
+    // sizes and kerned U+0020 pairs; and the mark both tables forbid across the spaces on either
     // side of them, before a Latin word.
     const next = random(2546);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
@@ -467,10 +483,10 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       // gap behind (none at a line start) admits the move.
       const spaces = 1 + Math.floor(next() * 2);
       const tail = 1 + Math.floor(next() * 3);
-      // Marks on both edges follow CJK text or a Latin word and its space;
+      // Marks on both edges follow CJK text or Latin words and a space;
       // the word after the spaces is led by a mark or not.
       const text = bothEdges
-        ? `${next() < 0.5 ? pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * 3)) : 'ab '}${pick([...table.end])}${' '.repeat(spaces)}`
+        ? `${next() < 0.5 ? pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * 3)) : pick(['ab ', 'x a’ '])}${pick([...table.end])}${' '.repeat(spaces)}`
           + `${next() < 0.5 ? pick([...table.start]) : ''}${'xyz'.slice(0, tail)}${next() < 0.5 ? ` ${word}` : ''}`
         : !autoSpace
         ? `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`
@@ -498,7 +514,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         }
       }
       const testCase: Case = {
-        runs, rubyAt, sizeAt, rubyPt: pick([5, 6]), settings: { ...(language ? { eastAsiaLanguage: language } : {}),
+        runs, rubyAt, sizeAt, rubyPt: pick([5, 6]), kerning: next() < 0.3, settings: { ...(language ? { eastAsiaLanguage: language } : {}),
           compatibilityMode: next() < 0.5 ? 14 : 15 },
         // The gap needs the run's East Asian language (ja-JP documents only,
         // so the table is the document's).
@@ -574,6 +590,19 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     expect(laid(['xxxxx yyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx ', 'yyyyyyyyy )zzzzzz']);
     expect(laid(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz']);
     expect(fallbackCount()).toBe(before);
+  });
+
+  it('moves a line-end-forbidden end down before a unit justified compression refuses', () => {
+    // The kerned pair in 'xyz ' makes the refused unit restart on a fresh
+    // line; '＄' may not end a line, so it moves down with the unit, as
+    // without the pair.
+    const laid = (kerning: boolean) => overflows({
+      runs: ['한한한＄ xyz ab'], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 },
+      kinsokuOff: false, runLanguage: false, justified: true, overflowPunct: true, band: 65,
+      label: false, indentLeft: 0, indentFirst: 0, kerning,
+    }).map((line) => line.text);
+    expect(laid(true)).toEqual(laid(false));
+    expect(laid(true)).toEqual(['한한한', '＄ xyz ', 'ab']);
   });
 
   it('lays a paragraph the guard flags out exactly as the established rules do', () => {

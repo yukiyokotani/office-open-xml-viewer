@@ -1802,6 +1802,85 @@ export function performProspectiveSnapAdvance(
     ?? naturalWidth;
 }
 
+/** Where an item lands on a line: what performAddToLine commits for it, and
+ * what WORD_KINSOKU_TABLES' line-start measure (performLineStartAdvance)
+ * folds over the items a retraction moves. One computation for both, so
+ * the measure cannot drift from placement. */
+interface LinePlacement {
+  /** The width the line's pen advances by. */
+  readonly penAdvancePx: number;
+  /** The advance the item commits (before a list label's shift). */
+  readonly committedPx: number;
+  /** Text: its width with the automatic gap and the seam pair it takes
+   * there, before a character grid allocates it. */
+  readonly widthPx: number;
+  /** Text with an automatic gap: the gap it takes there. */
+  readonly autoSpaceLeadingPx?: number;
+  /** Text: the WORD_KERNED_SPACE_PAIRS seam pair it takes there. */
+  readonly seamPairPx: number;
+  /** Text on a snapToChars grid: its natural width and allocation. */
+  readonly naturalPx: number;
+  readonly snap?: SnapPlacement;
+  /** The open script block after the item. */
+  readonly block: SnapBlockSummary | null;
+}
+
+/** The placement of `s`, `w` wide as fitted (with the automatic gap and the
+ * seam pair its fields record as applied), after `previous`, the item
+ * ending the line (none at a line start), with the open script block
+ * `block`. Reads only: performAddToLine commits it. */
+function linePlacement(
+  operationState: PassOperationState,
+  s: LayoutSeg,
+  w: number,
+  previous: LayoutSeg | undefined,
+  block: SnapBlockSummary | null,
+): LinePlacement {
+  if (!('text' in s)) {
+    return { penAdvancePx: labelPenAdvance(s, w), committedPx: w, widthPx: w, seamPairPx: 0, naturalPx: w, block: null };
+  }
+  let width = w;
+  let autoSpaceLeadingPx: number | undefined;
+  if (s.autoSpaceBeforePt !== undefined) {
+    // The gap the segment applies at placement: the same-line value after
+    // text, nothing at a line start. Keeps the committed width and the
+    // retained glyph shift in agreement.
+    const applied = leadingAutoSpacePx(operationState, s);
+    autoSpaceLeadingPx = previous !== undefined && 'text' in previous && operationState.characterGrid?.type !== 'snapToChars'
+      ? (s.autoSpaceLeadingPx ?? s.autoSpaceBeforePt * operationState.scale)
+      : 0;
+    width += autoSpaceLeadingPx - applied;
+  }
+  // WORD_KERNED_SPACE_PAIRS: the cross-space pair against the actual
+  // predecessor, so every placement path (a fitted width, a fresh line
+  // after a pre-flush, a re-measured box) commits the same width that
+  // retained paint shifts the glyph origin by.
+  const appliedPair = s.leadingWordBoundaryPx ?? 0;
+  const seamPairPx = seamPairAdvance(operationState, previous, s, width - appliedPair);
+  width += seamPairPx - appliedPair;
+  const naturalPx = s.snapGridNaturalWidthPx ?? width;
+  const snap = snapPlacement(operationState, block, s, naturalPx);
+  const committedPx = snap?.advancePx ?? width;
+  return {
+    penAdvancePx: labelPenAdvance(s, committedPx), committedPx, widthPx: width,
+    ...(autoSpaceLeadingPx !== undefined ? { autoSpaceLeadingPx } : {}),
+    seamPairPx, naturalPx, ...(snap ? { snap } : {}), block: snap?.block ?? null,
+  };
+}
+
+/** WORD_KINSOKU_TABLES: the width each text item was placed with
+ * (performAddToLine's `w`, the fitted width linePlacement starts from),
+ * before any later change to its measured width (compressed spaces a line
+ * materializes), for performLineStartAdvance. */
+const placedFitWidth = new WeakMap<LayoutTextSeg, number>();
+
+/** An end- or centre-aligned list label starts its width (or half of it)
+ * before the label position, so the pen advances only by the rest. */
+function labelPenAdvance(s: LayoutSeg, committedPx: number): number {
+  return ('text' in s || 'imagePath' in s) && (s.listLabel === 'end' || s.listLabel === 'center')
+    ? committedPx * (s.listLabel === 'end' ? 0 : 0.5) : committedPx;
+}
+
 export function performAddToLine(
   operationState: PassOperationState,
   s: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg,
@@ -1842,30 +1921,15 @@ export function performAddToLine(
     whole.measuredWidth = w;
     s = whole;
   }
-  let committedWidth = w;
-  if ('text' in s && s.autoSpaceBeforePt !== undefined) {
-    const delta = resolveAutoSpaceAtPlacement(operationState, s);
-    if (delta !== 0) {
-      w += delta;
-      committedWidth = w;
-    }
-  }
+  const placed = linePlacement(operationState, s, w, breakerState.currentLine.at(-1), breakerState.snapBlock);
+  const committedWidth = placed.committedPx;
   if ('text' in s) {
-    // WORD_KERNED_SPACE_PAIRS: re-resolve the cross-space pair against the
-    // actual predecessor, so every placement path (a fitted width, a fresh
-    // line after a pre-flush, a re-measured box) commits the same width that
-    // retained paint shifts the glyph origin by.
-    const applied = s.leadingWordBoundaryPx ?? 0;
-    const desired = kernedSpacePairAdvance(operationState, s, w - applied);
-    s.leadingWordBoundaryPx = desired === 0 ? undefined : desired;
-    if (desired !== applied) {
-      w += desired - applied;
-      committedWidth = w;
-    }
-  }
-  if ('text' in s) {
-    const naturalWidth = s.snapGridNaturalWidthPx ?? w;
-    const placement = snapPlacement(operationState, breakerState.snapBlock, s, naturalWidth);
+    if (perLanguageTables(operationState.lineEdgeRules)) placedFitWidth.set(s, w);
+    if (placed.autoSpaceLeadingPx !== undefined) s.autoSpaceLeadingPx = placed.autoSpaceLeadingPx;
+    s.leadingWordBoundaryPx = placed.seamPairPx === 0 ? undefined : placed.seamPairPx;
+    w = placed.widthPx;
+    const naturalWidth = placed.naturalPx;
+    const placement = placed.snap;
     if (placement) {
       const open = breakerState.snapBlock;
       if (placement.joinedLeadingPadPx !== undefined && open) {
@@ -1881,7 +1945,6 @@ export function performAddToLine(
       s.snapGridLeadingPadPx = placement.leadingPadPx;
       s.snapGridTrailingPadPx = placement.trailingPadPx;
       s.measuredWidth = placement.measuredPx;
-      committedWidth = placement.advancePx;
       breakerState.snapBlock = placement.block
         ? { ...placement.block, first: placement.joinedLeadingPadPx !== undefined && open ? open.first : s, last: s }
         : null;
@@ -1899,14 +1962,8 @@ export function performAddToLine(
   }
   commitMixedLineItem(breakerState, s, scale);
   if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
-  breakerState.currentWidth += committedWidth;
-  // An end- or centre-aligned list label starts its width (or half of it)
-  // before the label position, so the pen advances only by the rest.
-  if (('text' in s || 'imagePath' in s) && (s.listLabel === 'end' || s.listLabel === 'center')) {
-    const shift = committedWidth * (s.listLabel === 'end' ? 1 : 0.5);
-    breakerState.currentWidth -= shift;
-    breakerState.lineLabelShiftPx += shift;
-  }
+  breakerState.currentWidth += placed.penAdvancePx;
+  breakerState.lineLabelShiftPx += committedWidth - placed.penAdvancePx;
   // The admission-only capability builds its prefix at the first actual
   // contraction test. Once acquired it follows committed additions exactly;
   // the default full-plan capability retains eager expansion acquisition.
@@ -2205,23 +2262,6 @@ export function lineEndCharacter(line: readonly object[]): string | undefined {
 export function lineEndsWithText(line: readonly LayoutSeg[]): boolean {
   const last = line.at(-1);
   return last !== undefined && 'text' in last;
-}
-
-/** Resolve the gap a segment applies at placement: the same-line value after
- * text, nothing at a line start. Keeps the committed width and the retained
- * glyph shift in agreement. Returns the width change. */
-function resolveAutoSpaceAtPlacement(
-  operationState: Pick<PassOperationState, 'characterGrid' | 'scale' | 'breakerState'>,
-  s: LayoutTextSeg,
-): number {
-  if (s.autoSpaceBeforePt === undefined) return 0;
-  const applied = leadingAutoSpacePx(operationState, s);
-  const sameLine = lineEndsWithText(operationState.breakerState.currentLine);
-  const desired = sameLine && operationState.characterGrid?.type !== 'snapToChars'
-    ? (s.autoSpaceLeadingPx ?? s.autoSpaceBeforePt * operationState.scale)
-    : 0;
-  s.autoSpaceLeadingPx = desired;
-  return desired - applied;
 }
 
 /** The piece's allocation on a line it starts (no open script block). */
@@ -2711,8 +2751,13 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
 export function fitJustifiedCompression(state: Pick<PassOperationState,
   'justifiedCompression' | 'justifiedCompressionAdmissionOnly' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
   | 'segAdvance' | 'strAdvance' | 'availW' | 'textSegmentBox' | 'addToLine' | 'scale' | 'measurement' | 'flush'
-  | 'reservePrefixWork'>, first: LayoutTextSeg,
-  rawFirstBox?: ReturnType<PassOperationState['textSegmentBox']>): boolean {
+  | 'reservePrefixWork' | 'lineFit'>, first: LayoutTextSeg,
+  rawFirstBox?: ReturnType<PassOperationState['textSegmentBox']>,
+  /** Ends the line before `first`, which leads the unit `pieces` on the
+   * next line, `width` wide there as it fits (its line-end U+0020 left
+   * out) and `piecesWidth` measured; in place of a plain flush. */
+  endLineBefore?: (width: number, pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[], piecesWidth: number) => void,
+): boolean {
   if (!justifiedCompressionApplies(state) || first.fitTextRegionIndex !== undefined) return false;
   const { breakerState: breaker } = state;
   if (breaker.justifiedUnitEnd) {
@@ -2803,6 +2848,18 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     // An adjusted candidate that was refused must be reconsidered at a fresh
     // line origin; the ordinary isolated-width path cannot override this fit.
     if (boundaries.some(delta => delta !== 0) && breaker.currentLine.length > 0) {
+      if (endLineBefore) {
+        // At the fresh origin the first member takes no pair; the others
+        // keep theirs.
+        const textMembers = members as LayoutTextSeg[];
+        const piecesWidth = boxes.reduce((sum, box, index) => sum + box.width + (index > 0 ? boundaries[index]! : 0), 0);
+        const last = textMembers.at(-1)!;
+        const trimmed = last.text.replace(/ +$/u, '');
+        const trailing = trimmed.length < last.text.length && !lineEndSpaceCharged(state)
+          ? boxes.at(-1)!.width - state.strAdvance(last, trimmed) : 0;
+        endLineBefore(piecesWidth - trailing, textMembers.map((segment) => ({ segment, text: segment.text })), piecesWidth);
+        return true;
+      }
       state.flush(undefined, false, first.src);
       breaker.queue.unshift(first);
       return true;
@@ -3532,14 +3589,17 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
 }
 
 /** WORD_KINSOKU_TABLES: the advance of `leader`, the items of `line` from
- * `from` on and then `unit` as the start of a line, every item measured as
- * the line builder places it there (performAddToLine): `leader` takes its
- * own measure, less the half cell WORD_TOP_LINE_PUNCTUATION_COMPRESSION
- * widens the line by (`following` being what follows it), each later item
- * its natural advance as placed after its predecessor (a ruby cell's pieces
- * whole, their widening included), and a snapToChars grid allocates the
- * text by script blocks opened at the line's start (snapPlacement); an item
- * that is no text closes the block. */
+ * `from` on and then `unit` as the start of a line: linePlacement, the one
+ * computation performAddToLine commits, folded over them from a line start
+ * (no predecessor, no open script block), each item with the width it was
+ * placed with (`leader` with its own measure, as a slice that leads a line
+ * keeps no automatic gap), less the half cell
+ * WORD_TOP_LINE_PUNCTUATION_COMPRESSION widens the line by (`following`
+ * being what follows `leader`). On a snapToChars grid the unit's pieces
+ * follow, each with the width placement would be given (a text piece its natural advance, a ruby
+ * cell's pieces whole, their widening included), and what its caller's fit
+ * adds to or takes from their measure (spaces it charges or leaves
+ * hanging) applies after them. */
 export function performLineStartAdvance(
   operationState: PassOperationState,
   leader: LayoutSeg,
@@ -3548,44 +3608,39 @@ export function performLineStartAdvance(
   unit: FollowingUnit,
   following: Iterable<LayoutSeg>,
 ): number {
+  let previous: LayoutSeg | undefined;
   let block: SnapBlockSummary | null = null;
   let total = 0;
-  const placeText = (segment: LayoutTextSeg, naturalPx: number): void => {
-    const placement = snapPlacement(operationState, block, segment, naturalPx);
-    total += placement?.advancePx ?? naturalPx;
-    block = placement?.block ?? null;
+  const place = (item: LayoutSeg, w: number): void => {
+    const placed = linePlacement(operationState, item, w, previous, block);
+    total += placed.penAdvancePx;
+    block = placed.block;
+    previous = item;
   };
-  // An item that is no text keeps its advance and closes the block.
-  const place = (item: LayoutSeg, naturalPx: number): void => {
-    if ('text' in item) placeText(item, naturalPx);
-    else {
-      total += naturalPx;
-      block = null;
-    }
-  };
-  place(leader, 'text' in leader ? operationState.segNaturalAdvance(leader) : leader.measuredWidth ?? 0);
+  place(leader, 'text' in leader ? operationState.segNaturalAdvance(leader) + (leader.leadingWordBoundaryPx ?? 0)
+    : leader.measuredWidth ?? 0);
   for (let index = from; index < line.length; index += 1) {
     const item = line[index]!;
-    place(item, 'text' in item ? item.snapGridNaturalWidthPx ?? item.measuredWidth : item.measuredWidth ?? 0);
+    place(item, ('text' in item ? placedFitWidth.get(item) : undefined) ?? item.measuredWidth ?? 0);
   }
-  // Without a snapToChars grid every piece takes its own advance: the
-  // unit's width is theirs.
-  if (operationState.snapPitchPx == null) total += unit.width;
-  else {
-    const text = unit.text();
-    for (const piece of text.pieces) {
-      if ('naturalPx' in piece) place(piece.segment, piece.naturalPx);
-      // A placed unit's member (a ruby cell's piece) is placed whole, its
-      // widening included.
-      else if (placedUnitOf(piece.segment) && piece.text === piece.segment.text) {
-        placeText(piece.segment, operationState.segNaturalAdvance(piece.segment));
-      } else {
-        placeText(measurementProbe(piece.segment, piece.text), operationState.strNaturalAdvance(piece.segment, piece.text));
-      }
+  // Without a snapToChars grid the unit's own placement is unchanged: it
+  // follows the same item (the last moved one) as where it was measured,
+  // so it takes the same gap and pair, and its width is its advance.
+  if (operationState.snapPitchPx == null) return total + unit.width - topLineAllowance(leader, following, operationState);
+  const text = unit.text();
+  for (const piece of text.pieces) {
+    if ('naturalPx' in piece) place(piece.segment, piece.naturalPx);
+    // A placed unit's member (a ruby cell's piece) is placed whole, its
+    // widening included.
+    else if (placedUnitOf(piece.segment) && piece.text === piece.segment.text) {
+      place(piece.segment, operationState.segNaturalAdvance(piece.segment) + (piece.segment.leadingWordBoundaryPx ?? 0));
+    } else {
+      const whole = piece.text === piece.segment.text;
+      const probe = whole ? piece.segment : { ...measurementProbe(piece.segment, piece.text), snapGridNaturalWidthPx: undefined };
+      place(probe, operationState.strNaturalAdvance(piece.segment, piece.text) + (probe.leadingWordBoundaryPx ?? 0));
     }
-    total += unit.width - text.width;
   }
-  return total - topLineAllowance(leader, following, operationState);
+  return total + unit.width - text.width - topLineAllowance(leader, following, operationState);
 }
 
 export function performRetractCurrentLineForLeadingKinsoku(
