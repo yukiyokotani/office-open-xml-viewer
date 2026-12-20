@@ -993,7 +993,6 @@ export function performRejectGap(
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.spacedKinsokuBlockedLength = 0;
-  breakerState.establishedKinsokuBlockedLength = 0;
   breakerState.latinLineGaps = [];
   breakerState.mixedSpace = createMixedSpaceState();
   breakerState.inHand = undefined;
@@ -1181,16 +1180,12 @@ function wordLetter(cp: number | undefined): boolean {
   return cp !== undefined && !isCjkBreakChar(cp) && WORD_LETTER_CLASSES.has(lineBreakClass(cp));
 }
 
-/** Classes of a mark that may hang past the line end (UAX #14 closing,
- * mid-sentence and postfix punctuation, non-starters, quotation). */
-const HANGING_MARK_CLASSES: ReadonlySet<string> = new Set(['CL', 'CP', 'IS', 'EX', 'NS', 'PO', 'QU']);
-
 /** WORD_KINSOKU_TABLES library policy: whether the line about to close,
  * laid out under the per-language tables, is one the established rules
  * would not produce by themselves:
  * - its ink (trailing U+0020 spaces excluded) is wider than the width its
  *   admissions used (the band, with any accepted interword compression) by
- *   more than one final hanging mark, or
+ *   more than one final mark §17.3.1.21 lets hang, or
  * - it ends inside a run of Latin letters or digits with no break
  *   opportunity at its end ({@link kinsokuTablesCutWord}).
  * The check is conservative: a line the established rules would produce as
@@ -1216,11 +1211,15 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   let allowance = operationState.availW() + breakerState.justifiedCompressionPx;
   const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
     lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
-  if (lastInk !== undefined && lastCp !== undefined && (HANGING_MARK_CLASSES.has(lineBreakClass(lastCp))
-    || kinsoku.spacedLineStartForbidden.has(lastCp) || kinsoku.lineStartForbidden.has(lastCp) || lastCp === 0x3000
-    || wordIsOverflowPunctuation(String.fromCodePoint(lastCp), lastInk.eastAsiaLanguage,
-      lastInk.overflowPunctuationEastAsianRun === true, lastInk.script === 'ascii' || lastInk.script === 'highAnsi',
-      lastInk.script === 'complexScript', lastInk.overflowPunctuationBidiLanguage))) {
+  // Only a mark §17.3.1.21 lets hang past the band counts, in a paragraph
+  // with overflowPunct on: a forbidden leader kept on the line past it is a
+  // placement the established rules decide (and keep, where their table
+  // names it too).
+  if (operationState.overflowPunct && lastInk !== undefined && lastCp !== undefined
+    && wordIsOverflowPunctuation(String.fromCodePoint(lastCp),
+    lastInk.eastAsiaLanguage, lastInk.overflowPunctuationEastAsianRun === true,
+    lastInk.script === 'ascii' || lastInk.script === 'highAnsi', lastInk.script === 'complexScript',
+    lastInk.overflowPunctuationBidiLanguage)) {
     // Prefix advances only: the mark's share of its segment's advance.
     const head = lastInkText.slice(0, lastInkText.length - String.fromCodePoint(lastCp).length);
     allowance += strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
@@ -1579,7 +1578,6 @@ export function performFlush(
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.spacedKinsokuBlockedLength = 0;
-  breakerState.establishedKinsokuBlockedLength = 0;
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
   breakerState.justifiedCompressionPx = 0;

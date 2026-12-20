@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { establishedKinsoku, lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden } from './kinsoku.js';
+import { lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1765,15 +1765,12 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // WORD_KINSOKU_TABLES: a member led by a mark of the table whose first
       // grapheme does not fit pulls the end of the line down with it, as the
       // same character inside one run does (retractLeadingKinsoku). When
-      // nothing on the line can move, or kinsoku is off, the seam keeps the
-      // placement it had before the Word tables: a member the established
-      // table glued and names (establishedKinsoku) stays on the line, any
-      // other breaks at the seam as any grapheme boundary of an overlong
-      // unit, so the tables never run a member past the band.
-      const lead = s.text.codePointAt(0) ?? -1;
-      const tableLeader = context.lineEdgeRules.lineStartForbidden.has(lead);
-      const headOverflows = tableLeader && perLanguageTables(context.kinsoku) && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules));
-      if (headOverflows && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
+      // nothing on the line can move the member stays on the line, which the
+      // paragraph's fallback to the established rules then decides
+      // (paragraph-measure.ts).
+      const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
+      if (tableLeader && perLanguageTables(context.kinsoku)
+        && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
         if (retraction.kind === 'retracted') {
@@ -1783,12 +1780,10 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           return;
         }
       }
-      const keptByTable = tableLeader
-        && (!headOverflows || establishedKinsoku(context.lineEdgeRules).lineStartForbidden.has(lead));
       const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && lineClusterContinuation(breakerState.currentLine, s) === 0
-        && !keptByTable
+        && !tableLeader
         && placedAdvanceExceeds(context, s, s.text);
       // A hard-joined member (WORD_GLUE_CHARACTER_NO_BREAK, an authored
       // noBreakHyphen) of a unit wider than its line, none of whose
@@ -2105,17 +2100,15 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   const leaderForbidden = context.lineEdgeRules.enabled
     && context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
   const retraction = leaderForbidden ? context.retractCurrentLineForLeadingKinsoku(s) : undefined;
-  // The cell begins the next line where the leader may begin it after all:
-  // after U+0020 spaces the across-space table allows, or a leader only the
-  // Word tables forbid when nothing can move (retractLeadingKinsoku answers
-  // 'none' after a text item for both). After an item that is not text
-  // (a tab, an inline object) nothing is retracted either: the cell stays
-  // past the line end only for a leader the established table forbids too
-  // (establishedKinsoku), as before the Word tables.
+  // Under the per-language tables the cell begins the next line where the
+  // leader may begin it after all (retractLeadingKinsoku answers 'none'
+  // after a text item): after U+0020 spaces the across-space table allows,
+  // where no word can move with it. After an item that is not text (a tab,
+  // an inline object) nothing is retracted and the cell keeps its place, as
+  // a forbidden leader of a text segment does there.
   const last = breakerState.currentLine.at(-1);
-  const keepsAfterObject = !(last !== undefined && 'text' in last)
-    && establishedKinsoku(context.lineEdgeRules).lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-  if (retraction && (retraction.kind !== 'none' || keepsAfterObject || !perLanguageTables(context.kinsoku))) {
+  const afterObject = !(last !== undefined && 'text' in last);
+  if (retraction && (retraction.kind !== 'none' || afterObject || !perLanguageTables(context.kinsoku))) {
     if (retraction.kind !== 'retracted') {
       const unitStart = joinedUnitStart(breakerState.currentLine);
       context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + unitWidth, unitStart);
@@ -2130,11 +2123,13 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   if (!endLineBefore(context, s, unitWidth)) breakerState.queue.unshift(s);
 }
 
-/** §17.3.1.21: the content before the mark at `split` of `s` (the line
- * and the segment's prefix) runs past the band, where a mark may not hang
- * after it: U+0020 spaces, which stop trailing once the mark follows them,
- * or, under a measured CjkClosingMarkHang policy with kinsoku on, a mark
- * that already hangs (with kinsoku off the measured policies chain marks). */
+/** §17.3.1.21 under the per-language tables: the content before the mark
+ * at `split` of `s` (the line and the segment's prefix) runs past the band,
+ * where a mark may not hang after it: U+0020 spaces, which stop trailing
+ * once the mark follows them, or, under a measured CjkClosingMarkHang
+ * policy with kinsoku on, a mark that already hangs. Without the second
+ * case a pair of closing marks at the band would hang both, and the
+ * paragraph would fall back to the established rules (paragraph-measure.ts). */
 function hangFollowsOverflow(
   context: BreakOpportunityIteratorContext, s: LayoutTextSeg, allChars: readonly string[], split: number,
 ): boolean {
@@ -2186,34 +2181,14 @@ function splitBreakableLeaderOfHardUnit(
   };
   const opportunities = s.seaBreaks ?? graphemeClusterOffsets(text).filter((offset) =>
     offset < text.length && (isCjkBreakChar(endingAt(offset)) || isCjkBreakChar(text.codePointAt(offset)!)));
-  const lastLegal = (table: typeof rules): number => {
-    for (let index = opportunities.length - 1; index >= 0; index -= 1) {
-      const offset = opportunities[index]!;
-      if (offset <= 0 || offset >= text.length || protectedOffsets.has(offset)) continue;
-      const after = text.codePointAt(offset)!;
-      if (table.enabled && (table.lineStartForbidden.has(after) || table.lineEndForbidden.has(endingAt(offset)))) continue;
-      return offset;
-    }
-    return 0;
-  };
-  // WORD_KINSOKU_TABLES: where the tables leave no cut, the established
-  // table decides, as it did before them (establishedKinsoku). A cut the
-  // tables choose whose head does not fit beside the line would force that
-  // head past the band; there the leader is cut as before the tables, by
-  // DEFAULT_KINSOKU_RULES (the head then fits, or the unit moves whole).
-  const established = establishedKinsoku(rules);
-  let cut = lastLegal(rules);
-  if (cut !== 0 && established !== rules
-    && !fitsLineWidth(breakerState.currentWidth + context.strAdvance(s, text.slice(0, cut)), availW())) {
-    return splitLeaderAt(context, s, lastLegal({ ...DEFAULT_KINSOKU_RULES, enabled: rules.enabled }));
+  let cut = 0;
+  for (let index = opportunities.length - 1; index >= 0 && cut === 0; index -= 1) {
+    const offset = opportunities[index]!;
+    if (offset <= 0 || offset >= text.length || protectedOffsets.has(offset)) continue;
+    const after = text.codePointAt(offset)!;
+    if (rules.enabled && (rules.lineStartForbidden.has(after) || rules.lineEndForbidden.has(endingAt(offset)))) continue;
+    cut = offset;
   }
-  cut ||= lastLegal(established);
-  return splitLeaderAt(context, s, cut);
-}
-
-function splitLeaderAt(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, cut: number): boolean {
-  const { breakerState } = context;
-  const text = s.text;
   if (cut === 0) return false;
   context.queueEmergencyTail(s, cut);
   breakerState.queue.unshift({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT,
@@ -2508,7 +2483,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       // trailing once it follows them, so they must fit inside the band with
       // the content before them; otherwise the line breaks as usual. Under a
       // measured policy with kinsoku on, no mark hangs after one already past
-      // the band (WORD_KINSOKU_TABLES let such a follower begin the next line).
+      // the band.
       !hangFollowsOverflow(context, s, allChars, split) &&
       // word-justification-punctuation-hang (the following character may
       // sit in a later queued segment).

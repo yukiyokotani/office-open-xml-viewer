@@ -5,14 +5,15 @@ import { layoutBodyModel } from './test-support/document-layout.test-support.js'
 import type { TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './types';
 
-// WORD_KINSOKU_TABLES never runs a line past the band where the established
-// table (the JIS X 4051 set that decided every break before the Word
-// tables, with no rule across spaces) keeps the same text inside it: a
-// decision of the tables either retracts to a point that fits or keeps the
-// established placement. Seeded paragraphs mix Latin words, spaces, tabs,
-// glue characters, authored noBreakHyphens, ruby cells, CJK text and the
-// members of all four tables, in random run splits, at
-// several band widths, with kinsoku on and off.
+// WORD_KINSOKU_TABLES never runs a line past the band by more than one
+// mark, nor cuts a Latin word, where the established table (the JIS X 4051
+// set that decided every break before the Word tables, with no rule across
+// spaces) keeps the same text inside it: a decision of the tables either
+// fits, or the paragraph is laid out with the established rules. Seeded
+// paragraphs mix Latin words, spaces, tabs, glue characters, authored
+// noBreakHyphens, ruby cells, CJK text and the members of all four tables,
+// in random run splits, at several band widths, with kinsoku on and off,
+// list labels, indents and document grids.
 
 let established = false;
 vi.mock('@silurus/ooxml-core', async (importOriginal) => {
@@ -205,8 +206,11 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
       const placed = line.placements.filter((p): p is TextPlacement => p.kind === 'text' && p.role !== 'numbering-marker');
       let over = 0;
       for (const p of placed) {
+        // Trailing spaces by their share of the advance (a character grid
+        // widens every character's pitch alike).
         const hanging = /[ ]*$/u.exec(p.text)![0].length;
-        if (hanging < p.text.length) over = Math.max(over, p.origin.xPt + p.advancePt - hanging * 10 - 20 - testCase.band);
+        const share = p.advancePt / [...p.text].length;
+        if (hanging < p.text.length) over = Math.max(over, p.origin.xPt + p.advancePt - hanging * share - 20 - testCase.band);
       }
       // §17.3.1.21: one closing mark ending the line may hang past the band.
       const last = [...placed.map((p) => p.text).join('').trimEnd()].at(-1);
@@ -325,11 +329,13 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // the usual sentence marks, and Japanese, Chinese and Korean sentences
     // with theirs, in every table, band, grid and list setting the corpus
     // above uses; no token is wider than its line. A fallback there comes
-    // from a conflict the tables cannot place (two closing marks that both
-    // may not begin a line, with nothing before them that moves), about one
-    // paragraph in three hundred over 10,000 seeded paragraphs. The bound,
-    // one in two hundred, leaves room for that and fails if the guard
-    // starts firing on ordinary breaks.
+    // from a closing mark both tables forbid at a line start kept past the
+    // band with nothing before it that moves (without overflowPunct only a
+    // mark §17.3.1.21 hangs is allowed past it), which the established rules
+    // mostly lay out the same way: about one paragraph in 140 over 10,000
+    // seeded paragraphs, most of them giving identical lines. The bound, one
+    // in a hundred, leaves room for that and fails if the guard starts
+    // firing on ordinary breaks.
     const next = random(1211);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const latin = ['a', 'an', 'the', 'word', 'line', 'break', 'table', 'mark', 'font', 'text'];
@@ -360,6 +366,53 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       overflows({ ...base, runs, rubyAt: new Set() });
       if (fallbackCount() > before) fell += 1;
     }
-    expect(fell / total).toBeLessThanOrEqual(1 / 200);
+    expect(fell / total).toBeLessThanOrEqual(1 / 100);
   }, 120_000);
+
+  it('moves a word down with a leader in a run of its own only where both fit a line', () => {
+    // retractLeadingKinsoku moves the word before the spaces only when it
+    // fits a whole line beside the unit the leader leads; otherwise the line
+    // breaks at the spaces under the tables, with no fallback.
+    const before = fallbackCount();
+    const laid = (runs: string[]) => overflows({
+      runs, rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP' },
+      kinsokuOff: false, runLanguage: false, justified: false, overflowPunct: false, band: 200,
+      label: false, indentLeft: 0, indentFirst: 0,
+    }).map((line) => line.text);
+    expect(laid(['xxxxx yyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx ', 'yyyyyyyyy )zzzzzz']);
+    expect(laid(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz']);
+    expect(fallbackCount()).toBe(before);
+  });
+
+  it('lays a paragraph the guard flags out exactly as the established rules do', () => {
+    const plain: Case = {
+      runs: [], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP' }, kinsokuOff: false, runLanguage: false,
+      justified: false, overflowPunct: false, band: 200, label: false, indentLeft: 0, indentFirst: 0,
+    };
+    const flagged: Case[] = [
+      // Round-8 repros: a Latin word before spaces and marks on a Korean
+      // character grid, and a mark pair after a space in mode 14.
+      { ...plain, runs: ['abcdefghijklmnop   ›°》'], settings: { eastAsiaLanguage: 'ko-KR' }, overflowPunct: true,
+        grid: { type: 'linesAndChars', charSpace: 0 } },
+      { ...plain, runs: ['hello banana 。¢banana'], settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 }, band: 140 },
+      // A table member in a run of its own after a number it would cut.
+      { ...plain, runs: ['12345678901234567890', '%'] },
+      // A member the table glues at a seam of a paragraph with kinsoku off.
+      { ...plain, runs: ['12345678901234567890', '¢'], kinsokuOff: true },
+      // The same with a list label, an indent and a justified line.
+      { ...plain, runs: ['abcdefghijklmn 1234', '%xx'], label: true, indentLeft: 15, justified: true },
+    ];
+    for (const testCase of flagged) {
+      const before = fallbackCount();
+      const tables = overflows(testCase).map((line) => line.text);
+      expect(fallbackCount(), testCase.runs.join('')).toBeGreaterThan(before);
+      established = true;
+      try {
+        expect(tables, testCase.runs.join('')).toEqual(overflows(testCase).map((line) => line.text));
+      } finally {
+        established = false;
+      }
+    }
+  });
 });
+

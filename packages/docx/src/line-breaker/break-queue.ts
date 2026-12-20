@@ -483,8 +483,5 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The same for the break-opportunity search across spaces
      * (WORD_KINSOKU_TABLES, kinsoku.ts). */
     spacedKinsokuBlockedLength: 0,
-    /** The same for the established table's search (kinsoku.ts
-     * establishedKinsoku). */
-    establishedKinsokuBlockedLength: 0,
   };
 }

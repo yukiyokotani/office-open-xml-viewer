@@ -42,11 +42,6 @@ export interface SpacedKinsokuEdges {
 
 const NO_CODE_POINTS: ReadonlySet<number> = new Set();
 
-/** `spaced` carries WORD_KINSOKU_TABLES members (a paragraph with kinsoku
- * off keeps empty spaced tables, and the placement it had before them). */
-function wordTablesApply(spaced: SpacedKinsokuEdges | undefined): spaced is SpacedKinsokuEdges {
-  return spaced !== undefined && (spaced.start.size > 0 || spaced.end.size > 0);
-}
 const spacedEdgesCache = new WeakMap<KinsokuRules, SpacedKinsokuEdges>();
 
 /** The spaced edges `rules` enforce in a pass: only where kinsoku is on, and
@@ -418,13 +413,12 @@ function opportunityRetractionPoint(
  * forbidden space break or before a forbidden mark of its own segment
  * beside a CJK character. Where the line ends after U+0020 spaces, the
  * break opportunities are searched first (opportunityRetractionPoint) for a
- * point `accepts` takes; when they offer none, or the line ends elsewhere,
- * the result is the one without `spaced`: the line ends where it does, or at
- * the grapheme search's point. Where no opportunity after spaces can move,
- * the established table decides that boundary alone (no Latin word is cut
- * for a member only the Word tables name). Where the Word tables leave no point at all,
- * the established table searches the line again (establishedKinsoku), so a
- * table member never keeps the line past its end where that table would not.
+ * point `accepts` takes; when they offer none, the line breaks at the
+ * spaces ('none'). Where the line ends elsewhere, the grapheme search
+ * decides, and a point of it inside a word gives way to an earlier
+ * opportunity `accepts` takes. A line these rules cannot make legal is left
+ * to the paragraph's fallback to the established rules (paragraph-measure.ts),
+ * which a line that overflows or cuts a Latin word triggers.
  *
  * A boundary inside the line is legal or not whatever follows the line, so
  * a search that found none need not be repeated: the line's length at that
@@ -460,17 +454,10 @@ function lineRetractionPoint(
   if (spaced && spaceBefore(line, point)) {
     const opportunity = opportunityRetractionPoint(breakerState, kinsoku, spaced, next);
     if (opportunity && accepts(opportunity)) return opportunity;
-    if (endLegal) return 'none';
-    // No break opportunity can move: the spaced rule is dropped for this
-    // boundary and the established table decides it, as before the Word
-    // tables. A leader it allows begins the next line after the space, and
-    // the Latin word before the spaces is not cut for WORD_KINSOKU_TABLES.
-    // (A mark that opens `next` and joins the space keeps the cluster rule.)
-    const leader = codePointLeadingAt(line, point, next);
-    if (!splitsCluster(line, point, leader)) {
-      if (leader === undefined || !establishedKinsoku(kinsoku).lineStartForbidden.has(leader)) return 'none';
-      return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
-    }
+    // No word can move with the mark (none can, or it would not fit a whole
+    // line beside the unit after it): the line breaks at the spaces. A mark
+    // that opens `next` and joins the space keeps the cluster rule.
+    if (!splitsCluster(line, point, codePointLeadingAt(line, point, next))) return 'none';
   }
   if (mustMove) point = previousPoint(line, point);
   const found = graphemeRetractionPoint(line, point, next, kinsoku, breakerState.kinsokuBlockedLength);
@@ -478,17 +465,14 @@ function lineRetractionPoint(
     if (!spaced || breakOpportunity(line, found)) return found;
     // A point inside a word (no break opportunity there): the word-keeping
     // search decides instead, so an earlier U+0020 or CJK opportunity takes
-    // the word down whole; where none moves, the established table decides.
+    // the word down whole; where none moves, the point stands.
     const opportunity = opportunityRetractionPoint(breakerState, kinsoku, spaced, next);
-    if (opportunity && accepts(opportunity)) return opportunity;
-    return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
+    return opportunity && accepts(opportunity) ? opportunity : found;
   }
   // Only a search that found no legal point at all is kept: a protected
   // edge blocks for what follows it now.
   if (found === undefined) breakerState.kinsokuBlockedLength = line.length;
-  // WORD_KINSOKU_TABLES: where the tables leave no legal point, the
-  // established table decides, as it did before them (establishedKinsoku).
-  return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
+  return 'blocked';
 }
 
 /** lineRetractionPoint under the established rules: the last boundary at
@@ -520,25 +504,6 @@ function establishedLineRetractionPoint(
     return point;
   }
   breakerState.kinsokuBlockedLength = line.length;
-  return 'blocked';
-}
-
-/** lineRetractionPoint by the established table (establishedKinsoku), the
- * placement the line had before WORD_KINSOKU_TABLES. */
-function establishedRetractionPoint(
-  breakerState: BreakerState,
-  kinsoku: KinsokuRules,
-  next: string,
-  mustMove: boolean,
-): RetractionPoint {
-  const line = breakerState.currentLine;
-  const established = establishedKinsoku(kinsoku);
-  if (established === kinsoku) return 'blocked';
-  const start = mustMove ? previousPoint(line, { index: line.length, offset: 0 }) : { index: line.length, offset: 0 };
-  const fallback = graphemeRetractionPoint(line, start, next, established, breakerState.establishedKinsokuBlockedLength);
-  // The established table may let the line end where it does.
-  if (typeof fallback === 'object') return fallback.index === line.length ? 'none' : fallback;
-  if (fallback === undefined) breakerState.establishedKinsokuBlockedLength = line.length;
   return 'blocked';
 }
 
@@ -585,38 +550,6 @@ function graphemeRetractionPoint(
   return insideGlued ?? (protectedLegal ? 'protected' : undefined);
 }
 
-const establishedViews = new WeakMap<KinsokuRules, KinsokuRules>();
-
-/** WORD_KINSOKU_TABLES: the rules a placement falls back to where the Word
- * tables leave no legal one. A character is forbidden only where both the
- * Word table and the established JIS X 4051 table (DEFAULT_KINSOKU_RULES,
- * which decided every break before the Word tables) forbid it, and no table
- * applies across spaces: wherever the established table finds a point, so
- * do these, and where these keep a character past the line end, the
- * established table kept it too. */
-export function establishedKinsoku(rules: KinsokuRules): KinsokuRules {
-  let view = establishedViews.get(rules);
-  if (!view) {
-    // Rules without the across-space sets are no Word table (a caller's
-    // own table): they are what decides, the fallback included.
-    view = rules.spacedLineStartForbidden === undefined && rules.spacedLineEndForbidden === undefined
-      ? rules
-      : Object.freeze({
-        enabled: rules.enabled,
-        lineStartForbidden: intersection(rules.lineStartForbidden, DEFAULT_KINSOKU_RULES.lineStartForbidden),
-        lineEndForbidden: intersection(rules.lineEndForbidden, DEFAULT_KINSOKU_RULES.lineEndForbidden),
-      });
-    establishedViews.set(rules, view);
-  }
-  return view;
-}
-
-function intersection(left: ReadonlySet<number>, right: ReadonlySet<number>): ReadonlySet<number> {
-  const out = new Set<number>();
-  for (const member of left) if (right.has(member)) out.add(member);
-  return out;
-}
-
 /** `next` is glued (joinPrev) to the line's end through a member that only
  * WORD_KINSOKU_TABLES glue (a mark of the table that DEFAULT_KINSOKU_RULES
  * lets begin a line): the unit then moves with the line's end, as a
@@ -628,21 +561,6 @@ function gluedByTablesOnly(line: readonly LineItem[], next: LayoutTextSeg, kinso
     if (!isText(item) || item.joinPrev !== true || item.hardJoinPrev === true) return false;
     const lead = item.text.codePointAt(0);
     if (lead !== undefined && kinsoku.lineStartForbidden.has(lead) && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(lead)) return true;
-  }
-  return false;
-}
-
-/** The queued text after a leader was, before WORD_KINSOKU_TABLES, glued to
- * it up to a hard seam: each segment is glued (joinPrev) or opens with a
- * DEFAULT_KINSOKU_RULES line-start-forbidden character, until a hard-joined
- * one (hardJoinPrev). */
-function leadsFormerlyGluedUnit(queue: Iterable<unknown>): boolean {
-  for (const item of queue) {
-    if (!isText(item as LineItem)) return false;
-    const segment = item as LayoutTextSeg;
-    if (segment.hardJoinPrev === true) return true;
-    const lead = segment.text.codePointAt(0);
-    if (segment.joinPrev !== true && (lead === undefined || !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(lead))) return false;
   }
   return false;
 }
@@ -748,11 +666,7 @@ function retractAt(context: KinsokuLine, point: RetractionPoint): CrossRunKinsok
  * keeping content on the line; the text after it moves down. 'blocked' when
  * there is none. Only the protected stretch before the line's end is read. */
 export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKinsokuRetraction {
-  const point = unprotectedBoundary(context.breakerState.currentLine, context.kinsoku)
-    // WORD_KINSOKU_TABLES: where the tables leave none, the established
-    // table decides, as it did before them (establishedKinsoku).
-    ?? (establishedKinsoku(context.kinsoku) === context.kinsoku
-      ? undefined : unprotectedBoundary(context.breakerState.currentLine, establishedKinsoku(context.kinsoku)));
+  const point = unprotectedBoundary(context.breakerState.currentLine, context.kinsoku);
   return point ? retractLineFrom(context, point) : { kind: 'blocked' };
 }
 
@@ -792,8 +706,7 @@ function unprotectedBoundary(line: readonly LineItem[], kinsoku: KinsokuRules): 
 /** §17.3.1.16: `next`, which does not fit the current line, would lead the
  * next line with a line-start-forbidden character. The end of the current
  * line moves down to lead it instead (cross-run 追い出し). 'blocked' when
- * nothing can move and the established table forbids the leader too: the
- * caller keeps the leader on the current line. */
+ * nothing can move: the caller keeps the leader on the current line. */
 export function retractLeadingKinsoku(
   context: KinsokuLine,
   next: LayoutTextSeg,
@@ -823,23 +736,6 @@ export function retractLeadingKinsoku(
     ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true,
       (point) => admits(retractedAdvance(context, point))) : 'none';
   if (gluedMember && (typeof point === 'string' || !breakOpportunity(line, point))) return { kind: 'none' };
-  // A leader only the Word tables forbid, kept from nothing that can move,
-  // begins the line as it did before them (establishedKinsoku).
-  if (point === 'blocked' && !establishedKinsoku(kinsoku).lineStartForbidden.has(firstCp)) return { kind: 'none' };
-  // A leader both tables forbid after U+0020 spaces with no word to move,
-  // which leads a unit hard-joined by glue (WORD_GLUE_CHARACTER_NO_BREAK)
-  // through marks DEFAULT_KINSOKU_RULES glued and WORD_KINSOKU_TABLES leave
-  // unglued: the last space moves down with it, as that unit's emergency
-  // boundary did before the tables (retractToUnprotectedBoundary), rather
-  // than the leader being forced past the band.
-  if (point === 'blocked' && wordTablesApply(context.spaced) && leadsFormerlyGluedUnit(context.breakerState.queue)) {
-    const end = { index: line.length, offset: 0 };
-    const space = previousPoint(line, end);
-    if (space && spaceBefore(line, end) && (space.offset > 0 || contentBefore(line, space.index))
-      && WHITESPACE_RE.test(String.fromCodePoint(codePointLeadingAt(line, space, next.text) ?? 0x61))) {
-      return retractAt(context, space);
-    }
-  }
   return retractAt(context, point);
 }
 

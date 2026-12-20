@@ -109,10 +109,11 @@ describe('kinsoku across U+0020 spaces', () => {
     // the spaces could only be forced past the band; the unit moves whole.
     expect(lines([`a${' '.repeat(12)}。ゃ\u00a0漢`], { section: { pageWidth: 160 } }))
       .toEqual([`a${' '.repeat(12)}`, '。ゃ\u00a0漢']);
-    // 、 and ° glued before the tables: the last space moves with the unit.
+    // A unit hard-joined after the spaces that nothing before them can join:
+    // it begins the next line after the spaces, within the band.
     const glued: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings, section: { pageWidth: 160 },
       run: { langEastAsia: 'ja-jp', noBreakRanges: [{ start: 16, end: 17 }] } };
-    expect(lines([`a${' '.repeat(13)}､°-な`], glued)).toEqual([`a${' '.repeat(12)}`, ' ､°-な']);
+    expect(lines([`a${' '.repeat(13)}､°-な`], glued)).toEqual([`a${' '.repeat(13)}`, '､°-な']);
   });
 
   it('retracts to a word boundary, never inside a Latin word', () => {
@@ -377,7 +378,7 @@ describe('deprecated noLineBreaksBefore/After strings', () => {
   });
 });
 
-describe('placements the tables cannot make legal (main\'s placement kept)', () => {
+describe('placements the tables cannot make legal', () => {
   const full = '12345678901234567890';
 
   it('breaks before an LB13 mark a custom table leaves out of an overlong word', () => {
@@ -399,10 +400,10 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     expect(lines([ideographs, '’'], language('zh-CN'))).toEqual(['漢'.repeat(19), '漢’']);
   });
 
-  it('falls back to the established table where a tab stops the search across spaces', () => {
-    // `%` after a tab may not begin a line in the Japanese table, and no
-    // retraction crosses the tab: the established table moves `% 。`.
-    expect(lines(['xxxxxxxxxxxxxxx\t% 。'])).toEqual(['xxxxxxxxxxxxxxx', '% 。']);
+  it('keeps a forbidden leader after a tab, which no retraction crosses', () => {
+    // `%` may not begin a line in the Japanese table: it keeps its place
+    // after the tab, where it fits, and `。` follows the space.
+    expect(lines(['xxxxxxxxxxxxxxx\t% 。'])).toEqual(['xxxxxxxxxxxxxxx% ', '。']);
   });
 
   it('retracts before a glued group rather than at its protected edge', () => {
@@ -425,7 +426,7 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     expect(lines(['漢'.repeat(19), '◽\u2060x'])).toEqual(['漢'.repeat(18), '漢◽\u2060x']);
   });
 
-  it('moves a ruby cell after a tab whose leader only the Word table forbids', () => {
+  it('keeps a ruby cell after a tab in its place only where the established rules do', () => {
     // A 185pt band: the tab ends at 180pt and the cell does not fit after it.
     const tabbed = {
       type: 'text', text: 'xxxxxxxxxxxxxxx\t', bold: false, italic: false, underline: false, strikethrough: false,
@@ -434,8 +435,10 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     } as unknown as DocParagraph['runs'][number];
     const ruby = { ruby: { text: 'セント', fontSizePt: 6 } };
     const section = { pageWidth: 225 };
+    // Nothing retracts past the tab: the cell would stay past the band, so
+    // the paragraph takes the established placement, which keeps only a
+    // leader its own table names too (`’`, not `¢`).
     expect(lines(['¢'], { leading: [tabbed], run: ruby, section })).toEqual(['xxxxxxxxxxxxxxx', '¢']);
-    // `’` is forbidden by the established table too: the cell keeps its place.
     expect(lines(['’'], { leading: [tabbed], run: ruby, section })).toEqual(['xxxxxxxxxxxxxxx’']);
   });
 
@@ -462,5 +465,39 @@ describe('a word moved down with a leader across spaces', () => {
     expect(lines(['xxxxx yyyyyyyyy )zzzzzz'], language('ja-JP'))).toEqual(['xxxxx ', 'yyyyyyyyy )zzzzzz']);
     // Thirteen y would not: the line breaks at the space as before.
     expect(lines(['xxxxx yyyyyyyyyyyyy )zzzzzz'], language('ja-JP'))).toEqual(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz']);
+  });
+});
+
+/** How far a line's ink (trailing U+0020 spaces excluded) runs past the
+ * band starting at the 20 pt margin. */
+function inkOverflow(line: LineLayout, bandPt: number): number {
+  let right = 20;
+  for (const placement of line.placements) {
+    if (placement.kind !== 'text') continue;
+    const trailing = /[ ]*$/u.exec(placement.text)![0].length;
+    if (trailing === placement.text.length) continue;
+    const share = placement.advancePt / [...placement.text].length;
+    right = Math.max(right, placement.origin.xPt + placement.advancePt - trailing * share);
+  }
+  return right - 20 - bandPt;
+}
+
+describe('the established rules lay out what the tables would overflow or cut', () => {
+  it('keeps a Latin word whole before spaces and marks on a Korean character grid', () => {
+    const options: Options = {
+      settings: { eastAsiaLanguage: 'ko-KR' }, paragraph: { overflowPunct: true },
+      section: { docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: 0 },
+    };
+    const laid = layoutLines(['abcdefghijklmnop   ›°》'], options);
+    expect(lines(['abcdefghijklmnop   ›°》'], options)).toEqual(['abcdefghijklmnop   ', '›°》']);
+    // One closing mark may hang past the band (§17.3.1.21), no more.
+    for (const line of laid) expect(inkOverflow(line, 200)).toBeLessThanOrEqual(10);
+  });
+
+  it('keeps both words whole around a mark pair after a space in compatibility mode 14', () => {
+    const options: Options = { settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 }, section: { pageWidth: 180 } };
+    const result = lines(['hello banana 。¢banana'], options);
+    expect(result).toEqual(['hello banana 。', '¢banana']);
+    for (const line of layoutLines(['hello banana 。¢banana'], options)) expect(inkOverflow(line, 140)).toBeLessThanOrEqual(0);
   });
 });
