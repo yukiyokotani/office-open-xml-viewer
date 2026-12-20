@@ -415,4 +415,3 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     }
   });
 });
-

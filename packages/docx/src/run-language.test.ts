@@ -2294,16 +2294,17 @@ describe('Canvas lang at measure and paint', () => {
 
   it('measures a kinsoku-retracted suffix\'s balanced spaces at the suffix\'s own ranges', async () => {
     // Width balance on a fixed Russian East Asian axis, a Serbian-to-Russian
-    // seam between the two trailing spaces of 'ab␣␣', and a line-start
-    // forbidden '）' that cannot hang: the production cross-run retraction
-    // moves 'b␣␣' to the next line. Each space replaces its own range's
+    // seam between the two trailing spaces of 'a b␣␣', and '）', which may
+    // not begin a line after spaces and cannot hang: the production
+    // cross-run retraction moves the word 'b␣␣' down with it (both fit a
+    // line, WORD_KINSOKU_TABLES). Each space replaces its own range's
     // natural advance, read at the suffix's offset in the run context.
     const fixedCell = { langEastAsia: 'ru-ru', fontSize: 10 };
     const tails = async (forbidden: DocxTextRun) => {
       kinsokuTails.tails.length = 0;
       const { canvas } = recordingCanvas();
-      const document = documentOf([run('ab ', { ...fixedCell, lang: 'sr-rs' }), run(' ', { ...fixedCell, lang: 'ru-ru' }), forbidden]);
-      document.section.pageWidth = 12;
+      const document = documentOf([run('a b ', { ...fixedCell, lang: 'sr-rs' }), run(' ', { ...fixedCell, lang: 'ru-ru' }), forbidden]);
+      document.section.pageWidth = 20;
       (document.body[0] as unknown as { overflowPunct: boolean }).overflowPunct = false;
       (document as unknown as { settings: unknown }).settings = { balanceSingleByteDoubleByteWidth: true };
       await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 12 });

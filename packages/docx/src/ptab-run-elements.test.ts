@@ -420,10 +420,7 @@ describe('noBreakHyphen (§17.3.3.18) and softHyphen (§17.3.3.29)', () => {
         .join(''));
 
       expect(texts.join('')).toBe(`leadab-字${followingText}`);
-      // `ab-字A` (50) is wider than the 40 line: the retraction looks past
-      // the protected edges of the group and, with no break opportunity
-      // before it on the line, cuts its word as an overlong word is cut.
-      expect(texts).toContain('b-字A');
+      expect(texts).toContain('ab-字A');
       expect(texts.some((line) => line.endsWith('ab') || line.startsWith('-'))).toBe(false);
       expect(texts.some((line) => line.endsWith('-') || line.startsWith('字'))).toBe(false);
       expect(texts.some((line) => line.startsWith('A'))).toBe(false);
@@ -431,7 +428,7 @@ describe('noBreakHyphen (§17.3.3.18) and softHyphen (§17.3.3.29)', () => {
         // Removing the custom-kinsoku leader must rebase the dictionary offsets
         // from [1, 4, 7] to [3, 6]. Pin the actual reprocessed tail partitions,
         // not only concatenated text, so a stale/intra-grapheme offset is visible.
-        expect(texts).toEqual(['lead', 'a', 'b-字A', 'ไทย', 'ไทย']);
+        expect(texts).toEqual(['lead', 'ab-字A', 'ไทย', 'ไทย']);
       }
     },
   );

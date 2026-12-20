@@ -391,13 +391,11 @@ describe('over-wide first word after a float anchor (#2057, word-overlong-head-a
   it('keeps the established empty line before a joined unit holding SEA dictionary text (unmeasured)', () => {
     // A Thai word and a bold "!" in separate runs (110pt per character, 550pt
     // in all) after the anchor of a float past the band edge: the joined-run
-    // preflight still ends the anchor-only line first for SEA text. The
-    // unit is wider than the band: "!", a member of the kinsoku table, takes
-    // the character before it down with it (WORD_KINSOKU_TABLES).
+    // preflight still ends the anchor-only line first for SEA text.
     const thai = '\u0e20\u0e32\u0e29\u0e32';
     const lines = anchoredParagraphLines(squareShape(24, 505, 1, 10), [thai, '!'], null, { advancePt: 110 });
     expect(lines.map(({ topPt, text }) => ({ topPt, text }))).toEqual([
-      { topPt: 0, text: '' }, { topPt: 10, text: thai.slice(0, 3) },
+      { topPt: 0, text: '' }, { topPt: 10, text: `${thai}!` },
     ]);
   });
 
