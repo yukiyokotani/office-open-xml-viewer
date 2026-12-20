@@ -5182,12 +5182,12 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     };
     let no_line_breaks_before = concatenated(&tables_before);
     let no_line_breaks_after = concatenated(&tables_after);
-    let kinsoku_custom_tables = (tables_before.is_some() || tables_after.is_some()).then(|| {
+    let kinsoku_custom_tables = (tables_before.is_some() || tables_after.is_some()).then_some(
         crate::types::KinsokuCustomTables {
             no_line_breaks_before: tables_before,
             no_line_breaks_after: tables_after,
-        }
-    });
+        },
+    );
 
     // ECMA-376 §17.15.1.25 `<w:defaultTabStop w:val="…"/>` — the spacing
     // (twips) between automatic tab stops, a direct child of the settings root.
