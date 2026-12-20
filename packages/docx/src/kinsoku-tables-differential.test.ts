@@ -9,8 +9,8 @@ import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './typ
 // tables, with no rule across spaces) keeps the same text inside it: a
 // decision of the tables either retracts to a point that fits or keeps the
 // established placement. Seeded paragraphs mix Latin words, spaces, tabs,
-// glue characters, authored noBreakHyphens, CJK text and the members of all
-// four tables, in random run splits, at
+// glue characters, authored noBreakHyphens, ruby cells, CJK text and the
+// members of all four tables, in random run splits, at
 // several band widths, with kinsoku on and off.
 
 let established = false;
@@ -71,6 +71,8 @@ const GLUE = ['\u00a0', '\u2060', NO_BREAK_HYPHEN];
 
 interface Case {
   readonly runs: readonly string[];
+  /** Source offsets of the runs that carry a ruby annotation (§17.3.3.25). */
+  readonly rubyAt: ReadonlySet<number>;
   readonly settings: DocSettings;
   readonly kinsokuOff: boolean;
   readonly runLanguage: boolean;
@@ -88,7 +90,7 @@ function generate(next: () => number): Case {
   if (next() < 0.25) {
     const ideograph = pick(IDEOGRAPHS);
     text = (next() < 0.5 ? ideograph : 'x').repeat(band / 10 - Math.floor(next() * 5))
-      + pick(GLUE) + (next() < 0.5 ? ideograph : pick(MARKS)) + pick(MARKS) + (next() < 0.5 ? pick(MARKS) : '');
+      + (next() < 0.3 ? '\t' : pick(GLUE)) + (next() < 0.5 ? ideograph : pick(MARKS)) + pick(MARKS) + (next() < 0.5 ? pick(MARKS) : '');
   }
   for (let count = text ? Math.floor(next() * 4) : 8 + Math.floor(next() * 14); count > 0; count -= 1) {
     const kind = next();
@@ -103,14 +105,19 @@ function generate(next: () => number): Case {
     else text += pick(MARKS);
   }
   const runs: string[] = [];
+  const rubyAt = new Set<number>();
   for (let rest = text; rest.length > 0;) {
     const cut = next() < 0.4 ? rest.length : next() < 0.3 ? 1 : 1 + Math.floor(next() * rest.length);
-    runs.push(rest.slice(0, cut));
+    const run = rest.slice(0, cut);
+    // Short runs of visible text become ruby cells now and then.
+    if (run.length <= 2 && !/[\s\u2060\u2011]/u.test(run) && next() < 0.3) rubyAt.add(text.length - rest.length);
+    runs.push(run);
     rest = rest.slice(cut);
   }
   const language = pick(LANGUAGES);
   return {
     runs,
+    rubyAt,
     settings: language ? { eastAsiaLanguage: language } : {},
     kinsokuOff: next() < 0.3,
     runLanguage: next() < 0.5,
@@ -128,7 +135,8 @@ function noBreakRanges(text: string): { noBreakRanges?: { start: number; end: nu
 }
 
 /** How far each line's ink runs past the band (trailing U+0020 hang). */
-function overflows(testCase: Case, runs: readonly string[] = testCase.runs): { text: string; over: number }[] {
+function overflows(testCase: Case, runs: readonly string[] = testCase.runs, start = 0): { text: string; over: number }[] {
+  const starts = runs.map((_, index) => start + runs.slice(0, index).join('').length);
   const paragraph = {
     type: 'paragraph', alignment: testCase.justified ? 'both' : 'left',
     indentLeft: 0, indentRight: 0, indentFirst: 0, spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
@@ -137,6 +145,7 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs): { t
     runs: runs.map((authored, index) => ({
       type: 'text', text: authored.replaceAll(NO_BREAK_HYPHEN, '-'),
       ...noBreakRanges(authored),
+      ...(testCase.rubyAt.has(starts[index]!) ? { ruby: { text: 'ア', fontSizePt: 6 } } : {}),
       bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
       fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
       vertAlign: null, hyperlink: null, ...(testCase.runLanguage ? { langEastAsia: 'ja-jp' } : {}),
@@ -161,7 +170,7 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs): { t
 }
 
 /** The runs from the start of line `index` on (tabs are not text placements). */
-function runsFrom(runs: readonly string[], lines: readonly { text: string }[], index: number): string[] {
+function runsFrom(runs: readonly string[], lines: readonly { text: string }[], index: number): [string[], number] {
   const source = runs.join('');
   let position = 0;
   for (const line of lines.slice(0, index)) {
@@ -177,7 +186,7 @@ function runsFrom(runs: readonly string[], lines: readonly { text: string }[], i
     if (end > position) rest.push(run.slice(Math.max(0, position - start)));
     start = end;
   }
-  return rest;
+  return [rest, position];
 }
 
 describe('WORD_KINSOKU_TABLES against the established table', () => {
@@ -185,7 +194,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     const next = random(2545);
     const failures: unknown[] = [];
     let overflowing = 0;
-    for (let index = 0; index < 2000; index += 1) {
+    for (let index = 0; index < Number(process.env.KD_N ?? 2000); index += 1) {
       const testCase = generate(next);
       const lines = overflows(testCase);
       let whole: { text: string; over: number }[] | undefined;
@@ -199,7 +208,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         try {
           whole ??= overflows(testCase);
           const reference = whole.find((other) => other.text === line.text)
-            ?? overflows(testCase, runsFrom(testCase.runs, lines, lineIndex))[0];
+            ?? overflows(testCase, ...runsFrom(testCase.runs, lines, lineIndex))[0];
           if (!reference || reference.over < line.over - 0.01) {
             failures.push({ index, testCase, line, reference });
           }

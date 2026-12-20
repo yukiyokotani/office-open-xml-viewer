@@ -368,6 +368,20 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     expect(lines(['漢'.repeat(19), '◽\u2060x'])).toEqual(['漢'.repeat(18), '漢◽\u2060x']);
   });
 
+  it('moves a ruby cell after a tab whose leader only the Word table forbids', () => {
+    // A 185pt band: the tab ends at 180pt and the cell does not fit after it.
+    const tabbed = {
+      type: 'text', text: 'xxxxxxxxxxxxxxx\t', bold: false, italic: false, underline: false, strikethrough: false,
+      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      vertAlign: null, hyperlink: null,
+    } as unknown as DocParagraph['runs'][number];
+    const ruby = { ruby: { text: 'セント', fontSizePt: 6 } };
+    const section = { pageWidth: 225 };
+    expect(lines(['¢'], { leading: [tabbed], run: ruby, section })).toEqual(['xxxxxxxxxxxxxxx', '¢']);
+    // `’` is forbidden by the established table too: the cell keeps its place.
+    expect(lines(['’'], { leading: [tabbed], run: ruby, section })).toEqual(['xxxxxxxxxxxxxxx’']);
+  });
+
   it('keeps the established break at spaces inside a narrowed float gap', () => {
     // A 40pt-wide drawing 100pt from the margin: a 100pt and a 60pt gap.
     const drawing = {

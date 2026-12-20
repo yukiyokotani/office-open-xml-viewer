@@ -2088,9 +2088,14 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   // The cell begins the next line where the leader may begin it after all:
   // after U+0020 spaces the across-space table allows, or a leader only the
   // Word tables forbid when nothing can move (retractLeadingKinsoku answers
-  // 'none' after a text item for both).
+  // 'none' after a text item for both). After an item that is not text
+  // (a tab, an inline object) nothing is retracted either: the cell stays
+  // past the line end only for a leader the established table forbids too
+  // (establishedKinsoku), as before the Word tables.
   const last = breakerState.currentLine.at(-1);
-  if (retraction && (retraction.kind !== 'none' || !(last !== undefined && 'text' in last))) {
+  const keepsAfterObject = !(last !== undefined && 'text' in last)
+    && establishedKinsoku(context.lineEdgeRules).lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
+  if (retraction && (retraction.kind !== 'none' || keepsAfterObject)) {
     if (retraction.kind !== 'retracted') {
       const unitStart = joinedUnitStart(breakerState.currentLine);
       context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + unitWidth, unitStart);
@@ -2143,14 +2148,19 @@ function splitBreakableLeaderOfHardUnit(
   };
   const opportunities = s.seaBreaks ?? graphemeClusterOffsets(text).filter((offset) =>
     offset < text.length && (isCjkBreakChar(endingAt(offset)) || isCjkBreakChar(text.codePointAt(offset)!)));
-  let cut = 0;
-  for (let index = opportunities.length - 1; index >= 0 && cut === 0; index -= 1) {
-    const offset = opportunities[index]!;
-    if (offset <= 0 || offset >= text.length || protectedOffsets.has(offset)) continue;
-    const after = text.codePointAt(offset)!;
-    if (rules.enabled && (rules.lineStartForbidden.has(after) || rules.lineEndForbidden.has(endingAt(offset)))) continue;
-    cut = offset;
-  }
+  const lastLegal = (table: typeof rules): number => {
+    for (let index = opportunities.length - 1; index >= 0; index -= 1) {
+      const offset = opportunities[index]!;
+      if (offset <= 0 || offset >= text.length || protectedOffsets.has(offset)) continue;
+      const after = text.codePointAt(offset)!;
+      if (table.enabled && (table.lineStartForbidden.has(after) || table.lineEndForbidden.has(endingAt(offset)))) continue;
+      return offset;
+    }
+    return 0;
+  };
+  // WORD_KINSOKU_TABLES: where the tables leave no cut, the established
+  // table decides, as it did before them (establishedKinsoku).
+  const cut = lastLegal(rules) || lastLegal(establishedKinsoku(rules));
   if (cut === 0) return false;
   context.queueEmergencyTail(s, cut);
   breakerState.queue.unshift({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT,
