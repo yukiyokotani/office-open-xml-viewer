@@ -1,4 +1,4 @@
-import { isCjkBreakChar, resolveWordKinsokuRules, wordKinsokuLanguage, type KinsokuRules } from '@silurus/ooxml-core';
+import { isCjkBreakChar, resolveKinsokuRules, resolveWordKinsokuRules, wordKinsokuLanguage, type KinsokuRules } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { OFFICE_FAR_EAST_SINGLE_LINE_FACTOR, officeOpenTypeAutoLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
@@ -67,6 +67,19 @@ export function wordDocumentKinsoku(
   // custom table of the selected language.
   const defaults = resolveWordKinsokuRules({ eastAsiaLanguage: settings?.eastAsiaLanguage, kinsoku: settings?.kinsoku });
   return kinsoku === defaults ? { kinsoku } : { kinsoku, hasCustomKinsokuRules: true };
+}
+
+/** The established kinsoku resolution of a document's settings: the
+ * application default table, or the concatenated §17.15.1.58/.59 strings
+ * whatever their `w:lang` (WORD_KINSOKU_TABLES library policy). */
+export function establishedDocumentKinsoku(
+  settings: Pick<DocSettings, 'kinsoku' | 'noLineBreaksBefore' | 'noLineBreaksAfter'> | undefined,
+): { readonly kinsoku: KinsokuRules; readonly hasCustomKinsokuRules?: true } {
+  return {
+    kinsoku: resolveKinsokuRules(settings),
+    ...(settings?.noLineBreaksBefore !== undefined || settings?.noLineBreaksAfter !== undefined
+      ? { hasCustomKinsokuRules: true as const } : {}),
+  };
 }
 
 export const WORD_SECTION_NOTE_NUMBERING = defineCompatibilityRule({

@@ -20,6 +20,7 @@ import {
   type OverflowPunctuation,
   wordTopLinePunctuationInScope,
   wordDocumentKinsoku,
+  establishedDocumentKinsoku,
 } from './layout/line-compatibility.js';
 import type { NumberingMarkerGeometry } from './layout/numbering-marker.js';
 import type { SectionFlow } from './layout/types.js';
@@ -40,6 +41,11 @@ import type {
 export interface DocumentLayoutSettings {
   readonly kinsoku: KinsokuRules;
   readonly hasCustomKinsokuRules?: true;
+  /** The established kinsoku resolution of the same settings
+   * (`resolveKinsokuRules`, one concatenated custom table), which lays out
+   * a paragraph the per-language tables would overflow or cut a Latin word
+   * in (WORD_KINSOKU_TABLES library policy, paragraph-measure.ts). */
+  readonly establishedKinsoku?: Readonly<{ kinsoku: KinsokuRules; hasCustomKinsokuRules?: true }>;
   /** Positive internal sealed-source capability; never parser/public wire. */
   readonly paragraphOffBodySource?: (paragraph: ParagraphLayoutSource) => boolean;
   readonly defaultTabPt: number;
@@ -224,6 +230,11 @@ export interface ParagraphLayoutContext {
   readonly lineEdgeRules?: KinsokuRules;
   /** Document-base rules for a compatibility textbox, never its host OFF toggle. */
   readonly documentKinsoku?: KinsokuRules;
+  /** The kinsoku fields this paragraph resolves to under the document's
+   * established rules (DocumentLayoutSettings.establishedKinsoku); present
+   * when `kinsoku` is a per-language table. {@link establishedParagraphContext}
+   * applies them. */
+  readonly established?: EstablishedKinsokuFields;
   readonly defaultTabPt: number;
   /** ECMA-376 §17.3.1.21 — omission on the source paragraph resolves true. */
   readonly overflowPunct?: OverflowPunctuation;
@@ -285,6 +296,7 @@ export function resolveDocumentLayoutSettings(
   prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
   return {
     ...wordDocumentKinsoku(document.settings),
+    establishedKinsoku: establishedDocumentKinsoku(document.settings),
     defaultTabPt: resolveDefaultTabPt(document.settings),
     characterSpacingControl: document.settings?.characterSpacingControl,
     mathDefJc: document.settings?.mathDefJc,
@@ -393,7 +405,63 @@ function hasTableCellContainer(story: StoryContext): boolean {
   return story.containers.some((container) => container.kind === 'tableCell');
 }
 
+/** The kinsoku-dependent fields of a {@link ParagraphLayoutContext}. */
+export interface EstablishedKinsokuFields {
+  readonly kinsoku: KinsokuRules;
+  readonly lineEdgeRules?: KinsokuRules;
+  readonly documentKinsoku?: KinsokuRules;
+  readonly cjkClosingMarkHang?: CjkClosingMarkHang;
+}
+
+/** The context a paragraph has under the document's established kinsoku
+ * rules: WORD_KINSOKU_TABLES library policy, which lays out a paragraph the
+ * per-language tables would overflow or cut a Latin word in with those
+ * rules (paragraph-measure.ts). */
+export function establishedParagraphContext(context: ParagraphLayoutContext): ParagraphLayoutContext {
+  const {
+    established, lineEdgeRules: _lineEdgeRules, documentKinsoku: _documentKinsoku,
+    cjkClosingMarkHang: _cjkClosingMarkHang, ...rest
+  } = context;
+  return established === undefined ? context : { ...rest, ...established };
+}
+
 export function resolveParagraphLayoutContext(
+  settings: DocumentLayoutSettings,
+  section: SectionLayoutContext,
+  story: StoryContext,
+  paragraph: ParagraphLayoutSource,
+): ParagraphLayoutContext {
+  const context = resolveParagraphLayoutContextFor(settings, section, story, paragraph);
+  const { establishedKinsoku, ...documentSettings } = settings;
+  if (establishedKinsoku === undefined || context.kinsoku.spacedLineStartForbidden === undefined) return context;
+  const { hasCustomKinsokuRules: _hasCustom, ...withoutCustom } = documentSettings;
+  const establishedSettings: DocumentLayoutSettings = { ...withoutCustom, ...establishedKinsoku };
+  const offAdmitted = paragraphOffJapaneseAdmitted(settings, section, story, paragraph);
+  // Only the paragraph-off admission reads the custom-table fact; when it
+  // agrees, the other fields follow from the rules alone (the established
+  // rules carry no spaced sets, so the spaced-off view is the rules).
+  const pick = (from: ParagraphLayoutContext): EstablishedKinsokuFields => ({
+    kinsoku: from.kinsoku,
+    ...(from.lineEdgeRules ? { lineEdgeRules: from.lineEdgeRules } : {}),
+    ...(from.documentKinsoku ? { documentKinsoku: from.documentKinsoku } : {}),
+    ...(from.cjkClosingMarkHang ? { cjkClosingMarkHang: from.cjkClosingMarkHang } : {}),
+  });
+  if (paragraphOffJapaneseAdmitted(establishedSettings, section, story, paragraph) !== offAdmitted) {
+    return { ...context, established: pick(resolveParagraphLayoutContextFor(establishedSettings, section, story, paragraph)) };
+  }
+  const established = establishedKinsoku.kinsoku;
+  return {
+    ...context,
+    established: pick({
+      ...context,
+      kinsoku: offAdmitted ? paragraphKinsokuDisabled(established) : established,
+      ...(offAdmitted ? { documentKinsoku: established } : { documentKinsoku: undefined }),
+      lineEdgeRules: paragraphOffLineEdges(establishedSettings, paragraph, offAdmitted),
+    }),
+  };
+}
+
+function resolveParagraphLayoutContextFor(
   settings: DocumentLayoutSettings,
   section: SectionLayoutContext,
   story: StoryContext,

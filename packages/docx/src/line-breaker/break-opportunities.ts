@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { establishedKinsoku, lineClusterContinuation, queueRetraction, seamLeadForbidden } from './kinsoku.js';
+import { establishedKinsoku, lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1772,7 +1772,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // unit, so the tables never run a member past the band.
       const lead = s.text.codePointAt(0) ?? -1;
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(lead);
-      const headOverflows = tableLeader && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules));
+      const headOverflows = tableLeader && perLanguageTables(context.kinsoku) && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules));
       if (headOverflows && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
@@ -1834,7 +1834,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // a mark only WORD_KINSOKU_TABLES glue, moves its unit down with the
       // line's end (retractLeadingKinsoku) before it is cut as an overlong
       // unit: no Latin word is cut where the line has an earlier opportunity.
-      if (s.hardJoinPrev !== true && placedUnitOf(s) === undefined
+      if (perLanguageTables(context.kinsoku) && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         // (A line holding list labels keeps no admissions to retract.)
         && !breakerState.currentLine.some(isListLabelItem)) {
@@ -2115,7 +2115,7 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   const last = breakerState.currentLine.at(-1);
   const keepsAfterObject = !(last !== undefined && 'text' in last)
     && establishedKinsoku(context.lineEdgeRules).lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-  if (retraction && (retraction.kind !== 'none' || keepsAfterObject)) {
+  if (retraction && (retraction.kind !== 'none' || keepsAfterObject || !perLanguageTables(context.kinsoku))) {
     if (retraction.kind !== 'retracted') {
       const unitStart = joinedUnitStart(breakerState.currentLine);
       context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + unitWidth, unitStart);
@@ -2140,7 +2140,7 @@ function hangFollowsOverflow(
 ): boolean {
   const { breakerState, availW } = context;
   const before = split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine);
-  if (before === undefined) return false;
+  if (before === undefined || !perLanguageTables(context.kinsoku)) return false;
   const width = breakerState.currentWidth + context.strAdvance(s, allChars.slice(0, split).join(''));
   if (before === ' ') return !fitsLineWidth(width, availW());
   return context.cjkClosingMarkHang !== undefined && context.kinsoku.enabled

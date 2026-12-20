@@ -279,13 +279,14 @@ describe('cross-pass retained table memo', () => {
       }
     }
     const kinsoku = adapted.documentLayoutSettings.kinsoku;
+    const { establishedKinsoku: _established, ...documentSettings } = adapted.documentLayoutSettings;
     const aliased = sealLayoutSourceStore({
       bodyLayoutInput: adapted.bodyLayoutInput,
       blockRepository: { body, stories: [], footnotes: [], endnotes: [] },
       acquisitionFacts: { paragraphs, tables },
       section: adapted.section,
       documentLayoutFacts: {
-        ...adapted.documentLayoutSettings,
+        ...documentSettings,
         kinsoku: {
           enabled: kinsoku.enabled,
           lineStartForbidden: [...kinsoku.lineStartForbidden],

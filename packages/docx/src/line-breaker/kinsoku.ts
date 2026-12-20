@@ -364,6 +364,14 @@ function breakOpportunity(line: readonly LineItem[], point: LinePoint): boolean 
   return item.joinPrev !== true && item.hardJoinPrev !== true;
 }
 
+/** Whether `rules` are per-language tables (WORD_KINSOKU_TABLES), which
+ * always carry the across-space sets, rather than the established rules a
+ * paragraph falls back to (paragraph-measure.ts), which carry none. Every
+ * rule the tables add applies under the former only. */
+export function perLanguageTables(rules: Pick<KinsokuRules, 'spacedLineStartForbidden'>): boolean {
+  return rules.spacedLineStartForbidden !== undefined;
+}
+
 /** §17.3.1.16 with WORD_KINSOKU_TABLES over the whole line: the last break
  * opportunity before the line end at which the line may end. At a break
  * after U+0020 spaces the spaced edges decide (spacedBreakForbidden);
@@ -431,6 +439,7 @@ function lineRetractionPoint(
   mustMove: boolean,
   accepts: (point: LinePoint) => boolean = () => true,
 ): RetractionPoint {
+  if (!perLanguageTables(kinsoku)) return establishedLineRetractionPoint(breakerState, kinsoku, next, mustMove);
   const line = breakerState.currentLine;
   let point: LinePoint | undefined = { index: line.length, offset: 0 };
   // At a break after U+0020 spaces only the spaced tables decide: the
@@ -480,6 +489,38 @@ function lineRetractionPoint(
   // WORD_KINSOKU_TABLES: where the tables leave no legal point, the
   // established table decides, as it did before them (establishedKinsoku).
   return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
+}
+
+/** lineRetractionPoint under the established rules: the last boundary at
+ * or before the line end (`mustMove`: strictly before it) that leaves no
+ * line-end-forbidden character ending the line, no line-start-forbidden
+ * character or space leading the next and no grapheme cluster cut. */
+function establishedLineRetractionPoint(
+  breakerState: BreakerState,
+  kinsoku: KinsokuRules,
+  next: string,
+  mustMove: boolean,
+): RetractionPoint {
+  const line = breakerState.currentLine;
+  let point: LinePoint | undefined = { index: line.length, offset: 0 };
+  if (mustMove) point = previousPoint(line, point);
+  else {
+    const end = codePointEndingAt(line, point);
+    if ((end === undefined || !kinsoku.lineEndForbidden.has(end))
+      && !splitsCluster(line, point, codePointLeadingAt(line, point, next))) return 'none';
+  }
+  for (; point && point.index >= breakerState.kinsokuBlockedLength; point = previousPoint(line, point)) {
+    const lead = codePointLeadingAt(line, point, next);
+    const end = codePointEndingAt(line, point);
+    if (splitsCluster(line, point, lead)) continue;
+    if (lead !== undefined
+      && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || kinsoku.lineStartForbidden.has(lead))) continue;
+    if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
+    if (point.offset === 0 && !contentBefore(line, point.index)) break;
+    return point;
+  }
+  breakerState.kinsokuBlockedLength = line.length;
+  return 'blocked';
 }
 
 /** lineRetractionPoint by the established table (establishedKinsoku), the

@@ -1077,10 +1077,12 @@ export function finalizeBuiltSegments(
   //   characters (seamLeadForbidden). A glued member that cannot fit is placed by
   //   break-opportunities.ts, which never lets the table run it past the band.
   //   With kinsoku off no retraction can make room for a glued group, so the
-  //   seams glue exactly as they did before the Word tables: by the
-  //   established table (DEFAULT_KINSOKU_RULES).
+  //   seams glue by the established table (DEFAULT_KINSOKU_RULES), as they
+  //   also do under the established rules (rules without spaced sets, which
+  //   a paragraph falls back to: paragraph-measure.ts).
   const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
-  const seamRules = wordRules.enabled ? wordRules : DEFAULT_KINSOKU_RULES;
+  const seamRules = wordRules.enabled && wordRules.spacedLineStartForbidden !== undefined
+    ? wordRules : DEFAULT_KINSOKU_RULES;
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;

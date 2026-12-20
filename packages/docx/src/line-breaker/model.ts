@@ -797,6 +797,11 @@ export type LayoutSeg = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutL
 
 
 export interface LayoutLine {
+  /** Set by a pass under the per-language kinsoku tables when this line
+   * overflows its band or cuts a Latin word (WORD_KINSOKU_TABLES,
+   * pass-operations.ts kinsokuTablesUnsafe). The paragraph is then laid out
+   * again with the established rules, which never set it. */
+  kinsokuTablesUnsafe?: true;
   /** A list-label line (`LayoutSegSource.listLabel`) after the paragraph's
    * first: it still starts at the first-line indent because the body has
    * not begun on an earlier line. */

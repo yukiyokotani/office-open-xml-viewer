@@ -12,7 +12,9 @@ import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
-import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
+import {
+  enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, lineBreakClass, type LineGap,
+} from '@silurus/ooxml-core';
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
@@ -1172,6 +1174,89 @@ export function isListLabelItem(segment: LayoutTextSeg | LayoutImageSeg | Layout
   return 'listLabel' in segment && segment.listLabel !== undefined;
 }
 
+/** Classes of a Latin word's letters and digits (UAX #14 AL, HL, NU). */
+const WORD_LETTER_CLASSES: ReadonlySet<string> = new Set(['AL', 'HL', 'NU']);
+
+function wordLetter(cp: number | undefined): boolean {
+  return cp !== undefined && !isCjkBreakChar(cp) && WORD_LETTER_CLASSES.has(lineBreakClass(cp));
+}
+
+/** Classes of a mark that may hang past the line end (UAX #14 closing,
+ * mid-sentence and postfix punctuation, non-starters, quotation). */
+const HANGING_MARK_CLASSES: ReadonlySet<string> = new Set(['CL', 'CP', 'IS', 'EX', 'NS', 'PO', 'QU']);
+
+/** WORD_KINSOKU_TABLES library policy: whether the line about to close,
+ * laid out under the per-language tables, is one the established rules
+ * would not produce by themselves:
+ * - its ink (trailing U+0020 spaces excluded) is wider than the width its
+ *   admissions used (the band, with any accepted interword compression) by
+ *   more than one final hanging mark, or
+ * - it ends inside a run of Latin letters or digits with no break
+ *   opportunity at its end ({@link kinsokuTablesCutWord}).
+ * The check is conservative: a line the established rules would produce as
+ * well only costs the paragraph a second layout with those rules
+ * (paragraph-measure.ts). Bounded passes under the tables only. */
+function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
+  const { breakerState, kinsoku, strAdvance } = operationState;
+  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  const line = breakerState.currentLine;
+  // Ink width: the closed width less the trailing spaces.
+  let ink = breakerState.currentWidth;
+  let lastInk: LayoutTextSeg | undefined;
+  let lastInkText = '';
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item)) break;
+    const trimmed = item.text.replace(/ +$/, '');
+    if (trimmed.length < item.text.length) {
+      ink -= strAdvance(item, item.text) - (trimmed.length > 0 ? strAdvance(item, trimmed) : 0);
+    }
+    if (trimmed.length > 0) { lastInk = item; lastInkText = trimmed; break; }
+  }
+  let allowance = operationState.availW() + breakerState.justifiedCompressionPx;
+  const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
+    lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
+  if (lastInk !== undefined && lastCp !== undefined && (HANGING_MARK_CLASSES.has(lineBreakClass(lastCp))
+    || kinsoku.spacedLineStartForbidden.has(lastCp) || kinsoku.lineStartForbidden.has(lastCp) || lastCp === 0x3000
+    || wordIsOverflowPunctuation(String.fromCodePoint(lastCp), lastInk.eastAsiaLanguage,
+      lastInk.overflowPunctuationEastAsianRun === true, lastInk.script === 'ascii' || lastInk.script === 'highAnsi',
+      lastInk.script === 'complexScript', lastInk.overflowPunctuationBidiLanguage))) {
+    // Prefix advances only: the mark's share of its segment's advance.
+    const head = lastInkText.slice(0, lastInkText.length - String.fromCodePoint(lastCp).length);
+    allowance += strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
+  }
+  return !fitsLineWidth(ink, allowance);
+}
+
+/** The text item a line ends with, and the one it begins with (list labels
+ * skipped), when both are text. */
+function lineEndText(line: readonly LayoutSeg[]): string | undefined {
+  const last = line.at(-1);
+  return last !== undefined && 'text' in last ? last.text : undefined;
+}
+
+function lineStartText(line: readonly LayoutSeg[]): string | undefined {
+  const first = line.find((item) => !isListLabelItem(item as LayoutTextSeg));
+  return first !== undefined && 'text' in first ? first.text : undefined;
+}
+
+/** WORD_KINSOKU_TABLES library policy, the second half of
+ * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
+ * inside a run of Latin letters or digits that this line goes on with (no
+ * break opportunity lies between two such letters). Read when the next line
+ * closes, as a retraction queues its tail only after the line ends. */
+function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
+  const { breakerState, kinsoku } = operationState;
+  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  const previous = breakerState.lines.at(-1);
+  if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
+  const end = lineEndText(previous.segments);
+  const start = lineStartText(breakerState.currentLine);
+  if (end === undefined || start === undefined || end.length === 0) return false;
+  return wordLetter(end.codePointAt(end.length - (/[\uDC00-\uDFFF]$/.test(end) ? 2 : 1)))
+    && wordLetter(start.codePointAt(0));
+}
+
 export function performFlush(
   operationState: PassOperationState,
   forceHeight?: number,
@@ -1400,7 +1485,10 @@ export function performFlush(
   // next line: label lines keep it through the body's first line.
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
+  const unsafe = kinsokuTablesUnsafe(operationState);
+  if (kinsokuTablesCutWord(operationState)) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
+    ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
       ? { numberingFirstLine: breakerState.numberingFirstLine } : {}),
     ...(breakerState.isFirst && breakerState.lines.length > 0

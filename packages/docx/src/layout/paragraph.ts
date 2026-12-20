@@ -8089,6 +8089,13 @@ function paragraphAcquisitionKey(
       // compatibility textbox children even when this host is paragraph-OFF.
       ...(context.lineEdgeRules ? [['line-edge-rules', cache.kinsokuKey(context.lineEdgeRules)]] : []),
       ...(context.documentKinsoku ? [['textbox-document-rules', cache.kinsokuKey(context.documentKinsoku)]] : []),
+      // The established rules a paragraph falls back to (WORD_KINSOKU_TABLES,
+      // paragraph-measure.ts) are derived from the same settings but not
+      // from the per-language tables alone.
+      ...(context.established ? [['established-rules', cache.kinsokuKey(context.established.kinsoku),
+        context.established.lineEdgeRules ? cache.kinsokuKey(context.established.lineEdgeRules) : null,
+        context.established.documentKinsoku ? cache.kinsokuKey(context.established.documentKinsoku) : null,
+        context.established.cjkClosingMarkHang ?? null]] : []),
       context.defaultTabPt,
       context.overflowPunct ?? true,
       context.cjkClosingMarkHang ?? null,

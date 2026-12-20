@@ -87,7 +87,8 @@ export function prepareBreakQueue(
         || (spacedStart !== undefined && spacedStart.test(previousUnit + seg.text))
         // A glued member led by a mark of the kinsoku start table pulls the
         // line end down with it (WORD_KINSOKU_TABLES, break-opportunities.ts).
-        || (seg.joinPrev === true && kinsoku.enabled && kinsoku.lineStartForbidden.has(seg.text.codePointAt(0) ?? -1));
+        || (seg.joinPrev === true && kinsoku.enabled && kinsoku.spacedLineStartForbidden !== undefined
+          && kinsoku.lineStartForbidden.has(seg.text.codePointAt(0) ?? -1));
       previousUnit = seg.text.slice(-1);
     }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per

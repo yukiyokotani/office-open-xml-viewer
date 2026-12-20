@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
+import { DEFAULT_KINSOKU_RULES, WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './types';
@@ -330,11 +330,17 @@ describe('a table member in its own run after other text', () => {
   const full = '12345678901234567890';
 
   it.each(['%', '¢', '‰', '′', '℃', '°'])('takes the character before %s down with it, or breaks before it', (mark) => {
+    const ideographs = '漢'.repeat(20);
     for (const lang of ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const) {
       const table = WORD_KINSOKU_TABLES[lang];
       const forbidden = table.perCharacter && table.start.includes(mark);
-      expect(lines([full, mark], language(lang)), lang)
-        .toEqual(forbidden ? [full.slice(0, -1), `0${mark}`] : [full, mark]);
+      expect(lines([ideographs, mark], language(lang)), lang)
+        .toEqual(forbidden ? [ideographs.slice(0, -1), `漢${mark}`] : [ideographs, mark]);
+      // Taking a digit down would cut the number: the paragraph keeps the
+      // established rules' placement (WORD_KINSOKU_TABLES library policy),
+      // where a member of the established table stays glued on the line.
+      expect(lines([full, mark], language(lang)), lang).toEqual(
+        forbidden && DEFAULT_KINSOKU_RULES.lineStartForbidden.has(mark.codePointAt(0)!) ? [full + mark] : [full, mark]);
     }
   });
 

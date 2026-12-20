@@ -4,6 +4,7 @@ import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
 import { uprightResourceOrientation } from './layout/coordinate-space.js';
 import {
+  establishedParagraphContext,
   paragraphGridRightAdjustmentPt,
   type ParagraphLayoutContext,
 } from './layout-context.js';
@@ -812,6 +813,13 @@ export function measureParagraph(
     context.lineEdgeRules,
     layoutLimitScaleOf(environment.layoutServices),
   );
+  // WORD_KINSOKU_TABLES library policy: a paragraph (or continuation
+  // fragment) whose lines under the per-language tables overflow their band
+  // or cut a Latin word is laid out whole with the document's established
+  // rules instead, segments included (their seams depend on the rules).
+  if (context.established !== undefined && lines.some((line) => line.kinsokuTablesUnsafe === true)) {
+    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment, continuation);
+  }
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is

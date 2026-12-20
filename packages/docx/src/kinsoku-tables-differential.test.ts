@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { establishedParagraphContext } from './layout-context.js';
 import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { TextPlacement } from './layout/types.js';
@@ -26,6 +27,13 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
       ? (settings.kinsoku === false ? off : on) : core.resolveWordKinsokuRules(settings),
   };
 });
+
+// WORD_KINSOKU_TABLES library policy: a paragraph the tables would overflow
+// or cut a Latin word in is laid out with the established rules
+// (paragraph-measure.ts, layout-context.ts establishedParagraphContext).
+// Counted here to check that the guard stays quiet on ordinary text.
+vi.mock('./layout-context.js', { spy: true });
+const fallbackCount = () => vi.mocked(establishedParagraphContext).mock.calls.length;
 
 /** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
 function makeCtx(): CanvasRenderingContext2D {
@@ -63,6 +71,7 @@ const WORDS = ['ab', 'xxxx', 'aaaaaa', 'word', 'x'.repeat(15)];
 const IDEOGRAPHS = [...'漢字かなカナ中文한글'];
 const LANGUAGES = ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR', undefined];
 const BANDS = [120, 160, 200, 230];
+const GRIDS = ['lines', 'linesAndChars', 'snapToChars'] as const;
 /** An authored `<w:noBreakHyphen/>` in the generated text: laid out as `-`
  * with its protected range (noBreakRanges). */
 const NO_BREAK_HYPHEN = '\u2011';
@@ -80,6 +89,12 @@ interface Case {
   /** §17.3.1.21 overflowPunct: a closing mark may hang past the band. */
   readonly overflowPunct: boolean;
   readonly band: number;
+  /** §17.6.5 docGrid of the section. */
+  readonly grid?: Readonly<{ type: 'lines' | 'linesAndChars' | 'snapToChars'; charSpace: number }>;
+  /** A §17.9 list label before the text. */
+  readonly label: boolean;
+  readonly indentLeft: number;
+  readonly indentFirst: number;
 }
 
 function generate(next: () => number): Case {
@@ -141,6 +156,10 @@ function generate(next: () => number): Case {
     justified: next() < 0.2,
     overflowPunct: next() < 0.3,
     band,
+    ...(next() < 0.3 ? { grid: { type: pick(GRIDS), charSpace: pick([0, -4096, 8192]) } } : {}),
+    label: next() < 0.2,
+    indentLeft: next() < 0.3 ? 15 : 0,
+    indentFirst: pick([0, 0, 0, 20, -10]),
   };
 }
 
@@ -157,8 +176,13 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
   const starts = runs.map((_, index) => start + runs.slice(0, index).join('').length);
   const paragraph = {
     type: 'paragraph', alignment: testCase.justified ? 'both' : 'left',
-    indentLeft: 0, indentRight: 0, indentFirst: 0, spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
-    numbering: null, tabStops: [], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: testCase.overflowPunct,
+    indentLeft: testCase.indentLeft + (testCase.indentFirst < 0 ? 10 : 0), indentRight: 0,
+    indentFirst: testCase.indentFirst, spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
+    numbering: testCase.label ? {
+      numId: 3, level: 0, format: 'decimal', text: '12.', indentLeft: testCase.indentLeft + 20, tab: 20, suff: 'tab',
+      jc: 'left', fontFamily: 'NotInMetrics', fontFamilyEastAsia: 'NotInMetrics',
+    } : null,
+    tabStops: [], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: testCase.overflowPunct,
     ...(testCase.kinsokuOff ? { kinsoku: false } : {}),
     runs: runs.map((authored, index) => ({
       type: 'text', text: authored.replaceAll(NO_BREAK_HYPHEN, '-'),
@@ -173,11 +197,12 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
     pageWidth: testCase.band + 40, pageHeight: 40000,
     marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
     headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+    ...(testCase.grid ? { docGridType: testCase.grid.type, docGridLinePitch: 24, docGridCharSpace: testCase.grid.charSpace } : {}),
   };
   const layout = layoutBodyModel([paragraph as BodyElement], section, makeCtx(), {}, { ...testCase.settings });
   return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'paragraph' ? [...node.lines] : []))
     .map((line) => {
-      const placed = line.placements.filter((p): p is TextPlacement => p.kind === 'text');
+      const placed = line.placements.filter((p): p is TextPlacement => p.kind === 'text' && p.role !== 'numbering-marker');
       let over = 0;
       for (const p of placed) {
         const hanging = /[ ]*$/u.exec(p.text)![0].length;
@@ -293,5 +318,48 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     expect(cuts).toEqual([]);
     // The corpus does reach overflowing units (a check of the check).
     expect(overflowing).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('leaves ordinary text to the tables: the fallback stays rare', () => {
+    // Ordinary text: space-delimited Latin words of up to five letters with
+    // the usual sentence marks, and Japanese, Chinese and Korean sentences
+    // with theirs, in every table, band, grid and list setting the corpus
+    // above uses; no token is wider than its line. A fallback there comes
+    // from a conflict the tables cannot place (two closing marks that both
+    // may not begin a line, with nothing before them that moves), about one
+    // paragraph in three hundred over 10,000 seeded paragraphs. The bound,
+    // one in two hundred, leaves room for that and fails if the guard
+    // starts firing on ordinary breaks.
+    const next = random(1211);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+    const latin = ['a', 'an', 'the', 'word', 'line', 'break', 'table', 'mark', 'font', 'text'];
+    const cjk = ['日本語の文章', '中文句子', '한국어 문장', '漢字かな交じり', 'カタカナ'];
+    let fell = 0;
+    const total = Number(process.env.KD_ORDINARY_N ?? 1000);
+    for (let index = 0; index < total; index += 1) {
+      let text = '';
+      for (let count = 6 + Math.floor(next() * 20); count > 0; count -= 1) {
+        const kind = next();
+        if (kind < 0.5) {
+          const mark = next() < 0.15 ? pick([',', '.', ';', ':', '!', '?']) : '';
+          text += `${text === '' || text.endsWith(' ') ? '' : ' '}${pick(latin)}${mark} `;
+        } else if (kind < 0.85) text += pick(cjk) + (next() < 0.5 ? pick(['、', '。', '，', '！', '？']) : '');
+        else text += pick(['「', '（', '“']) + pick(cjk) + pick(['」', '）', '”']) + (next() < 0.5 ? '。' : '');
+      }
+      const generated = generate(next);
+      // A list label shortens the first line: at the narrowest band a
+      // five-letter word would be wider than what is left of it.
+      const base = generated.band < 160 ? { ...generated, label: false } : generated;
+      const runs: string[] = [];
+      for (let rest = text; rest.length > 0;) {
+        const cut = next() < 0.6 ? rest.length : 1 + Math.floor(next() * rest.length);
+        runs.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      const before = fallbackCount();
+      overflows({ ...base, runs, rubyAt: new Set() });
+      if (fallbackCount() > before) fell += 1;
+    }
+    expect(fell / total).toBeLessThanOrEqual(1 / 200);
   }, 120_000);
 });
