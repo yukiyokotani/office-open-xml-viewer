@@ -4544,7 +4544,7 @@ function computeTablePtLayout(
   // this table from an identical acquisition state (retained-table-pass-cache).
   const passKey = preparedColumns
     ? preparedPassKey
-    : retainedTablePassKey(state, sourceIndex, contentWPt);
+    : retainedTablePassKey(state, sourceIndex, contentWPt, [table]);
   const passServices = state.layoutServices;
   const memoized = passKey !== undefined && passServices
     ? retainedTableFromPassMemo(passServices, table, passKey)
@@ -4612,7 +4612,12 @@ function computeAdjacentTablePtLayouts(
   // member's columns and decision derive from the whole logical table. The
   // member's own source index keeps a table object that a source reuses for
   // two occurrences from receiving the other occurrence's acquisition.
-  const stateKey = retainedTablePassKey(state, -1, contentWPt);
+  const stateKey = retainedTablePassKey(
+    state,
+    -1,
+    contentWPt,
+    members.map(({ table }) => table),
+  );
   const groupPassKey = stateKey === undefined
     ? undefined
     : `${stateKey}|adjacent:${members.map(({ sourceIndex }) => sourceIndex).join(',')}`;
