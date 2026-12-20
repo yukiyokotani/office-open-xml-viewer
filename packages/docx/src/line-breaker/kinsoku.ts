@@ -315,11 +315,6 @@ export function seamLeadForbidden(lead: number, kinsoku: Pick<KinsokuRules, 'lin
   return UAX14_LB13_ASCII_NON_STARTERS.has(lead) || kinsoku.lineStartForbidden.has(lead);
 }
 
-/** UAX #14 LB13 for an ASCII mark: no break before it in any script. */
-export function isUax14Lb13AsciiNonStarter(lead: number): boolean {
-  return UAX14_LB13_ASCII_NON_STARTERS.has(lead);
-}
-
 /** Whether a text item's own boundary at `offset` is one the line breaker
  * breaks at: a SEA dictionary or script break, any grapheme boundary of
  * CJK text (the per-character path), an authored hyphen or URL break of

@@ -37,31 +37,37 @@ interface Options {
   readonly settings?: DocSettings;
   readonly paragraph?: Partial<DocParagraph>;
   readonly section?: Partial<SectionProps>;
+  /** Properties of every text run. */
+  readonly run?: Readonly<Record<string, unknown>>;
+  /** Runs before the text runs (an anchored drawing). */
+  readonly leading?: DocParagraph['runs'];
 }
 
-function lines(runs: readonly string[], options: Options = {}): string[] {
+function layoutLines(runs: readonly string[], options: Options = {}): LineLayout[] {
   const paragraph: DocParagraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
     defaultFontSize: 20, defaultFontFamily: 'NotInMetrics',
     // A mark hanging past the line end (§17.3.1.21) is a separate rule.
     overflowPunct: false,
-    runs: runs.map((text, index) => ({
+    runs: [...options.leading ?? [], ...runs.map((text, index) => ({
       type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
       fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
-      vertAlign: null, hyperlink: null,
-    })) as DocParagraph['runs'],
+      vertAlign: null, hyperlink: null, ...options.run,
+    }))] as DocParagraph['runs'],
     ...options.paragraph,
   };
   const layout = layoutBodyModel(
     [{ type: 'paragraph', ...paragraph } as BodyElement], { ...section, ...options.section }, makeCtx(), {},
     options.settings,
   );
-  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => {
-    if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
-    return node.lines.map((line: LineLayout) => line.placements
-      .filter((p): p is TextPlacement => p.kind === 'text').map((p) => p.text).join(''));
-  }));
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) =>
+    node.kind === 'paragraph' ? [...node.lines] : []));
+}
+
+function lines(runs: readonly string[], options: Options = {}): string[] {
+  return layoutLines(runs, options).map((line) => line.placements
+    .filter((p): p is TextPlacement => p.kind === 'text').map((p) => p.text).join(''));
 }
 
 /** Thirteen lead characters and a space: `aaaaa ` then fills the line, and
@@ -311,5 +317,37 @@ describe('deprecated noLineBreaksBefore/After strings', () => {
     // The per-language tables win when both are present.
     const both: DocSettings = { noLineBreaksBefore: '」', kinsokuCustomTables: {} };
     expect(lines([`${LEAD}aaaaa )x`], { settings: both })).toEqual([LEAD, 'aaaaa )x']);
+  });
+});
+
+describe('placements the tables cannot make legal (main\'s placement kept)', () => {
+  const full = '12345678901234567890';
+
+  it('breaks before an LB13 mark a custom table leaves out of an overlong word', () => {
+    const settings: DocSettings = { kinsokuCustomTables: { noLineBreaksBefore: [{ lang: 'ja-JP', val: '」' }] } };
+    expect(lines([full, ')'], { settings })).toEqual([full, ')']);
+  });
+
+  it('breaks before a table member in a run of its own in a paragraph with kinsoku off', () => {
+    for (const mark of ['%', '¢', '◽']) {
+      const result = lines([full, mark], { paragraph: { kinsoku: false }, run: { langEastAsia: 'ja-jp', bold: false } });
+      expect(result, mark).toEqual([full, mark]);
+    }
+  });
+
+  it('keeps the established break at spaces inside a narrowed float gap', () => {
+    // A 40pt-wide drawing 100pt from the margin: a 100pt and a 60pt gap.
+    const drawing = {
+      type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 40, heightPt: 100,
+      anchor: true, anchorYFromPara: true, anchorYRelativeFrom: 'paragraph', anchorYPt: 0,
+      anchorXPt: 100, anchorXFromMargin: true, anchorXRelativeFrom: 'margin',
+      wrapMode: 'square', wrapSide: 'bothSides', distTop: 0, distBottom: 0, distLeft: 0, distRight: 0,
+    } as unknown as DocParagraph['runs'][number];
+    // Left gap 'xxx aaaaa ', right gap ')x': no physical line starts with ')'.
+    const physical = layoutLines(['xxx aaaaa )x'], { leading: [drawing] });
+    expect(physical).toHaveLength(1);
+    const placed = physical[0]!.placements.filter((p): p is TextPlacement => p.kind === 'text');
+    expect(placed.map((p) => p.text).join('')).toBe('xxx aaaaa )x');
+    expect(placed.at(-1)!.origin.xPt).toBeGreaterThanOrEqual(160);
   });
 });

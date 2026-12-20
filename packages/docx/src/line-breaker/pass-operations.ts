@@ -1,6 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
-import { isTopLineInkless } from './top-line-punctuation.js';
+import { isTopLineInkless, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
@@ -3387,7 +3387,12 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   const {
     breakerState, materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
   } = operationState;
-  const spaced = spacedKinsokuEdges(kinsoku, operationState.widthPolicy === 'bounded');
+  // WORD_KINSOKU_TABLES across spaces moves a word only where its whole-line
+  // fit describes the line it moves to: no float exclusion can reach the
+  // paragraph (a narrowed gap or a later narrower line would take it
+  // instead), as the top-line allowance reads the same fact.
+  const spaced = spacedKinsokuEdges(kinsoku,
+    operationState.widthPolicy === 'bounded' && topLineAllowanceAvailable(operationState.wrapCtx));
   return {
     breakerState, kinsoku, ...(spaced ? { spaced } : {}),
     materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine,
