@@ -5163,7 +5163,9 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
             .filter(|n| n.is_element() && n.tag_name().name() == tag)
             .map(|node| crate::types::KinsokuCustomTable {
                 lang: attr_w(node, "lang").map(|lang| lang.to_string()),
-                val: attr_w(node, "val").map(|val| val.to_string()).unwrap_or_default(),
+                val: attr_w(node, "val")
+                    .map(|val| val.to_string())
+                    .unwrap_or_default(),
             })
             .collect();
         (!tables.is_empty()).then_some(tables)
@@ -5171,9 +5173,12 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let tables_before = collect("noLineBreaksBefore");
     let tables_after = collect("noLineBreaksAfter");
     let concatenated = |tables: &Option<Vec<crate::types::KinsokuCustomTable>>| {
-        tables
-            .as_ref()
-            .map(|tables| tables.iter().map(|table| table.val.as_str()).collect::<String>())
+        tables.as_ref().map(|tables| {
+            tables
+                .iter()
+                .map(|table| table.val.as_str())
+                .collect::<String>()
+        })
     };
     let no_line_breaks_before = concatenated(&tables_before);
     let no_line_breaks_after = concatenated(&tables_after);
@@ -25551,8 +25556,14 @@ mod theme_cs_tests {
         assert_eq!(s.no_line_breaks_before.as_deref(), Some("、。"));
         assert_eq!(s.no_line_breaks_after.as_deref(), Some("（「"));
         let tables = s.kinsoku_custom_tables.unwrap();
-        assert_eq!(tables.no_line_breaks_before, Some(vec![table("ja-JP", "、。")]));
-        assert_eq!(tables.no_line_breaks_after, Some(vec![table("ja-JP", "（「")]));
+        assert_eq!(
+            tables.no_line_breaks_before,
+            Some(vec![table("ja-JP", "、。")])
+        );
+        assert_eq!(
+            tables.no_line_breaks_after,
+            Some(vec![table("ja-JP", "（「")])
+        );
     }
 
     fn east_asia_language_package(styles_rpr: &str, settings: Option<&str>) -> Document {
@@ -25562,14 +25573,29 @@ mod theme_cs_tests {
             let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
             write_test_content_types(&mut writer);
             let mut parts = vec![
-                ("word/styles.xml", format!(r#"<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>{styles_rpr}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:lang w:eastAsia="ko-KR"/></w:rPr></w:style></w:styles>"#)),
-                ("word/document.xml", format!(r#"<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p></w:body></w:document>"#)),
+                (
+                    "word/styles.xml",
+                    format!(
+                        r#"<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>{styles_rpr}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:lang w:eastAsia="ko-KR"/></w:rPr></w:style></w:styles>"#
+                    ),
+                ),
+                (
+                    "word/document.xml",
+                    format!(
+                        r#"<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p></w:body></w:document>"#
+                    ),
+                ),
             ];
             if let Some(settings) = settings {
-                parts.push(("word/settings.xml", format!(r#"<w:settings xmlns:w="{w}">{settings}</w:settings>"#)));
+                parts.push((
+                    "word/settings.xml",
+                    format!(r#"<w:settings xmlns:w="{w}">{settings}</w:settings>"#),
+                ));
             }
             for (path, xml) in parts {
-                writer.start_file(path, zip::write::SimpleFileOptions::default()).unwrap();
+                writer
+                    .start_file(path, zip::write::SimpleFileOptions::default())
+                    .unwrap();
                 std::io::Write::write_all(&mut writer, xml.as_bytes()).unwrap();
             }
             writer.finish().unwrap();
@@ -25580,7 +25606,8 @@ mod theme_cs_tests {
     #[test]
     fn document_default_east_asia_language_is_surfaced_with_settings() {
         // §17.7.2 docDefaults alone, not the default paragraph style (ko-KR).
-        let document = east_asia_language_package(r#"<w:lang w:val="en-US" w:eastAsia="zh-TW"/>"#, None);
+        let document =
+            east_asia_language_package(r#"<w:lang w:val="en-US" w:eastAsia="zh-TW"/>"#, None);
         let settings = document.settings.expect("language makes settings present");
         assert_eq!(settings.east_asia_language.as_deref(), Some("zh-tw"));
         assert_eq!(settings.kinsoku, None);
