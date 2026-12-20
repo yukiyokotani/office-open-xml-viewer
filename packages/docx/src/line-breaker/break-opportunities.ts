@@ -2,7 +2,7 @@ import { candidateUnitIsSingleton } from './line-gaps.js';
 import { topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
-import { isInklessLineItem } from './break-queue.js';
+import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
 import { lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
@@ -1769,8 +1769,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-      if (tableLeader && perLanguageTables(context.kinsoku)
-        && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
+      if (tableLeader && gluedMemberMayRetract(s, context.kinsoku)
+        && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
         if (retraction.kind === 'retracted') {
@@ -1829,7 +1829,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // a mark only WORD_KINSOKU_TABLES glue, moves its unit down with the
       // line's end (retractLeadingKinsoku) before it is cut as an overlong
       // unit: no Latin word is cut where the line has an earlier opportunity.
-      if (perLanguageTables(context.kinsoku) && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
+      if (gluedMemberMayRetract(s, context.kinsoku) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         // (A line holding list labels keeps no admissions to retract.)
         && !breakerState.currentLine.some(isListLabelItem)) {
@@ -2023,9 +2023,10 @@ function endLineBefore(
   const { breakerState } = context;
   // `emergencyLeadWidth`: the unit may break after its first legal piece,
   // so the forbidden end also moves down when it fits beside that piece.
-  // The moved text leads a whole continuation line, its own line-start
-  // allowance read with it (KinsokuLine.lineLeaderAdvance).
-  const nextLine = lineFitWidth(context, breakerState.lineMaxWidth);
+  // The moved text leads a whole continuation line, under the tables its
+  // own line-start allowance read with it (KinsokuLine.lineLeaderAdvance).
+  const nextLine = perLanguageTables(context.kinsoku)
+    ? lineFitWidth(context, breakerState.lineMaxWidth) : wholeLineMeasure(context);
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
     retractedPx + unitWidth, nextLine)
     || (emergencyLeadWidth !== undefined && context.fitsMeasuredWidth(retractedPx + emergencyLeadWidth, nextLine)));
@@ -2750,7 +2751,10 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const legalBreakAfter = (head: string): boolean => {
       if (!kinsoku.enabled || head.length === 0) return true;
       const next = nextCharacter(head);
-      return next === undefined || !textBreakForbidden(head, next.codePointAt(0), kinsoku, spaced);
+      if (next === undefined) return true;
+      if (perLanguageTables(kinsoku)) return !textBreakForbidden(head, next.codePointAt(0), kinsoku, spaced);
+      return !kinsoku.lineStartForbidden.has(next.codePointAt(0)!)
+        && !kinsoku.lineEndForbidden.has([...head].at(-1)!.codePointAt(0)!);
     };
     const admittedHead = (head: string): boolean => !needsShrink(head) || (
       legalBreakAfter(head) &&

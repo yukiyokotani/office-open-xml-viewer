@@ -53,6 +53,18 @@ function spacedStartRetractionPattern(kinsoku: KinsokuRules): RegExp | undefined
   return spacedStartPattern;
 }
 
+/** WORD_KINSOKU_TABLES: a glued member may move the end of its line down
+ * with it (retractLeadingKinsoku), whatever characters it holds. Both the
+ * requests for that retraction and the pass's admission tracking
+ * (`mayRetractLine`) read this one predicate. */
+export function gluedMemberMayRetract(
+  segment: Pick<LayoutTextSeg, 'joinPrev' | 'hardJoinPrev'>,
+  kinsoku: Pick<KinsokuRules, 'enabled' | 'spacedLineStartForbidden'>,
+): boolean {
+  return kinsoku.enabled && kinsoku.spacedLineStartForbidden !== undefined
+    && segment.joinPrev === true && segment.hardJoinPrev !== true;
+}
+
 /** Prepare source-anchored break opportunities and the resumable queue.
  * SEA dictionary boundaries, protected ranges, paragraph-final hanging spaces,
  * and fitText allocation are resolved once per pass at the requested scale. */
@@ -85,10 +97,8 @@ export function prepareBreakQueue(
         // unprotected boundary (retractToUnprotectedBoundary).
         || seg.hardJoinPrev === true || seg.noBreakRanges !== undefined
         || (spacedStart !== undefined && spacedStart.test(previousUnit + seg.text))
-        // A glued member led by a mark of the kinsoku start table pulls the
-        // line end down with it (WORD_KINSOKU_TABLES, break-opportunities.ts).
-        || (seg.joinPrev === true && kinsoku.enabled && kinsoku.spacedLineStartForbidden !== undefined
-          && kinsoku.lineStartForbidden.has(seg.text.codePointAt(0) ?? -1));
+        // A glued member may pull the line end down with it.
+        || gluedMemberMayRetract(seg, kinsoku);
       previousUnit = seg.text.slice(-1);
     }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per

@@ -5,7 +5,7 @@ import type { KinsokuRules } from '@silurus/ooxml-core';
 import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
 import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
-import { isInklessLineItem, type createLineBreakerState } from './break-queue.js';
+import { gluedMemberMayRetract, isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
 import { hasCJKBreakOpportunity, rebaseSeaBreaks } from './text-runs.js';
 
@@ -315,6 +315,12 @@ function edgesForbidBreak(
   }
   return (lead !== undefined && kinsoku.lineStartForbidden.has(lead))
     || (!acrossSpaces && end !== undefined && kinsoku.lineEndForbidden.has(end));
+}
+
+/** The established rules' check of a boundary between `end` and `lead`,
+ * spaces or not. */
+function establishedBreakForbidden(end: number | undefined, lead: number | undefined, kinsoku: KinsokuRules): boolean {
+  return (end !== undefined && kinsoku.lineEndForbidden.has(end)) || (lead !== undefined && kinsoku.lineStartForbidden.has(lead));
 }
 
 /** edgesForbidBreak at `point` of the line. */
@@ -634,8 +640,11 @@ function requeued(
     ...slicedTextMetadata(item, start, item.text.length),
   };
   // WORD_EAST_ASIAN_AUTO_SPACE: a segment that starts the line owes no gap
-  // to the text it followed.
-  if (leadsLine && slice.autoSpaceBeforePt !== undefined) slice.autoSpaceLeadingPx = 0;
+  // to the text it followed (under the tables; the established rules a
+  // paragraph falls back to keep their own measure).
+  if (leadsLine && slice.autoSpaceBeforePt !== undefined && perLanguageTables(context.kinsoku)) {
+    slice.autoSpaceLeadingPx = 0;
+  }
   return {
     ...slice,
     measuredWidth: context.strAdvance(slice, text, true),
@@ -649,13 +658,24 @@ function requeued(
 }
 
 /** The advance of the line from `point` on, as it would lead the next line:
- * its first item measured as a line's leader (no automatic gap or kerning
- * pair toward the text it leaves, its own allocation on a character grid,
- * less the half cell a compressed opening mark gains the line), the items
- * after it as placed, after the same predecessors. */
+ * under the tables its first item measured as a line's leader (no automatic
+ * gap or kerning pair toward the text it leaves, its own allocation on a
+ * character grid, less the half cell a compressed opening mark gains the
+ * line), the items after it as placed, after the same predecessors. The
+ * established rules a paragraph falls back to (paragraph-measure.ts)
+ * re-measure only an item the point cuts. */
 function retractedAdvance(context: KinsokuLine, point: LinePoint): number {
   const line = context.breakerState.currentLine;
   let total = 0;
+  if (!perLanguageTables(context.kinsoku)) {
+    for (let index = point.index; index < line.length; index += 1) {
+      const item = line[index] as LayoutTextSeg;
+      total += index === point.index && point.offset > 0
+        ? requeued(context, item, point.offset, true).measuredWidth
+        : item.measuredWidth;
+    }
+    return total;
+  }
   for (let index = point.index; index < line.length; index += 1) {
     const item = line[index] as LayoutTextSeg;
     if (index > point.index) {
@@ -770,8 +790,9 @@ function unprotectedBoundary(
     if (splitsCluster(line, point, lead)) continue;
     // §17.3.1.16: the emergency boundary leaves no line-end-forbidden
     // character ending the line and no line-start-forbidden one leading the
-    // next (lineBreakForbidden, across spaces too).
-    if (kinsoku.enabled && lineBreakForbidden(line, point, '', kinsoku, spaced, lead)) continue;
+    // next (lineBreakForbidden, across spaces too, under the tables).
+    if (kinsoku.enabled && (perLanguageTables(kinsoku) ? lineBreakForbidden(line, point, '', kinsoku, spaced, lead)
+      : establishedBreakForbidden(codePointEndingAt(line, point), lead, kinsoku))) continue;
     return point;
   }
   return undefined;
@@ -801,9 +822,8 @@ export function retractLeadingKinsoku(
   const last = line.at(-1);
   if (firstCp === undefined || !isText(last)
     || !kinsoku.lineStartForbidden.has(firstCp)
-      && !(gluedMember && kinsoku.enabled && context.spaced !== undefined
-        && (gluedMember.unitFits && next.joinPrev === true && next.hardJoinPrev !== true
-          || gluedByTablesOnly(line, next, kinsoku)))) {
+      && !(gluedMember && context.spaced !== undefined && gluedMemberMayRetract(next, kinsoku)
+        && (gluedMember.unitFits || gluedByTablesOnly(line, next, kinsoku)))) {
     return { kind: 'none' };
   }
   const point = kinsoku.enabled

@@ -580,4 +580,28 @@ describe('a mark hanging past the band under the tables', () => {
       paragraph: { overflowPunct: true }, section: { pageWidth: 100 }, run: { langEastAsia: 'ja-jp' } };
     expect(lines(['word ·％'], percent)).toEqual(['word ', '·％']);
   });
+
+  it('lays out a word glued across ASCII runs on a character grid', () => {
+    const grid: Options = {
+      settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 } as DocSettings,
+      section: { pageWidth: 90, docGridType: 'snapToChars', docGridLinePitch: 24, docGridCharSpace: 0 },
+      run: { langEastAsia: 'ja-jp' },
+    };
+    // The glued member may move its unit down (retractLeadingKinsoku): the
+    // pass tracks admissions for it although the text is printable ASCII.
+    expect(lines(['x ', 'a', 'b', 'c ', 'abcdef'], grid)).toEqual(['x abc', ' ', 'abcde', 'f']);
+  });
+
+  it('measures an opening mark moved down as compressed at the line start only under the tables', () => {
+    const options: Options = {
+      settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 } as DocSettings,
+      paragraph: { topLinePunct: true }, section: { pageWidth: 85 }, run: { langEastAsia: 'ja-jp' },
+    };
+    // A 45 pt band: （ moves down with abcd, the half cell it loses leading
+    // the line (§17.3.1.43) making room for both.
+    expect(lines(['漢漢漢（abcd xxxx'], options)).toEqual(['漢漢漢', '（abcd ', 'xxxx']);
+    // A Latin word cut later makes the paragraph fall back to the established
+    // rules, which measure the mark as placed and keep it at the line end.
+    expect(lines(['漢漢漢（abcd xxxxx'], options)).toEqual(['漢漢漢（', 'abcd ', 'xxxx', 'x']);
+  });
 });

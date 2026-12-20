@@ -96,6 +96,7 @@ import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_E
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
+  perLanguageTables,
   movedLineAdvance,
   retractLeadingKinsoku,
   retractLineEndForbidden,
@@ -3525,12 +3526,14 @@ export function performRetractCurrentLineForLeadingKinsoku(
   next: LayoutTextSeg,
   gluedMember?: { readonly unitStart: number },
 ): CrossRunKinsokuRetraction {
-  const { breakerState } = operationState;
+  const line = kinsokuLine(operationState);
+  // The established rules a paragraph falls back to (paragraph-measure.ts)
+  // retract for a forbidden leader only, wherever the line can end.
+  if (!perLanguageTables(operationState.lineEdgeRules)) return retractLeadingKinsoku(line, next);
   // The line the text moves to: a whole continuation line, its own
   // line-start allowance read with the moved text (lineLeaderAdvance).
-  const wholeLine = lineFitWidth(operationState, breakerState.lineMaxWidth);
+  const wholeLine = lineFitWidth(operationState, operationState.breakerState.lineMaxWidth);
   const unit = operationState.minimalLegalTextWidth(next);
-  const line = kinsokuLine(operationState);
   // A glued member's unit would fit that line, led by its first item.
   const unitFits = gluedMember && operationState.fitsMeasuredWidth(
     movedLineAdvance(line, gluedMember.unitStart) + operationState.strAdvance(next, next.text), wholeLine);
