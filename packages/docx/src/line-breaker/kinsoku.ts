@@ -447,8 +447,10 @@ function lineRetractionPoint(
   }
   if (mustMove) point = previousPoint(line, point);
   const found = graphemeRetractionPoint(line, point, next, kinsoku, breakerState.kinsokuBlockedLength);
-  if (found) return found;
-  breakerState.kinsokuBlockedLength = line.length;
+  if (typeof found === 'object') return found;
+  // Only a search that found no legal point at all is kept: a protected
+  // edge blocks for what follows it now.
+  if (found === undefined) breakerState.kinsokuBlockedLength = line.length;
   // WORD_KINSOKU_TABLES: where the tables leave no legal point, the
   // established table decides, as it did before them (establishedKinsoku).
   const established = establishedKinsoku(kinsoku);
@@ -456,22 +458,34 @@ function lineRetractionPoint(
   const start = mustMove ? previousPoint(line, { index: line.length, offset: 0 }) : { index: line.length, offset: 0 };
   const fallback = graphemeRetractionPoint(line, start, next, established, breakerState.establishedKinsokuBlockedLength);
   // The established table may let the line end where it does.
-  if (fallback) return fallback.index === line.length ? 'none' : fallback;
-  breakerState.establishedKinsokuBlockedLength = line.length;
+  if (typeof fallback === 'object') return fallback.index === line.length ? 'none' : fallback;
+  if (fallback === undefined) breakerState.establishedKinsokuBlockedLength = line.length;
   return 'blocked';
 }
 
 /** The last boundary from `point` back to `floor` at which `rules` let the
  * line end, crossing grapheme clusters and indivisible units, never a space
- * leading the next line; undefined when none leaves content on the line. */
+ * leading the next line; undefined when none leaves content on the line,
+ * 'protected' when a protected edge is the only one left. */
 function graphemeRetractionPoint(
   line: readonly LineItem[],
   point: LinePoint | undefined,
   next: string,
   rules: KinsokuRules,
   floor: number,
-): LinePoint | undefined {
+): LinePoint | 'protected' | undefined {
+  // A hard source seam or a protected no-break edge is no boundary the line
+  // can end at (retractLineFrom): the search goes on before the glued group
+  // to the group's own break opportunity. Where none is left, the line ends
+  // at the group's last legal boundary inside a word (an overlong word's
+  // cut) rather than running the line past its end; 'protected' when only
+  // protected edges were legal.
+  let glued = false;
+  let insideGlued: LinePoint | undefined;
+  let protectedLegal = false;
   for (; point && point.index >= floor; point = previousPoint(line, point)) {
+    const isProtected = point.index < line.length && protectedBoundary(line, point);
+    if (isProtected) glued = true;
     const lead = codePointLeadingAt(line, point, next);
     const end = codePointEndingAt(line, point);
     if (splitsCluster(line, point, lead)) continue;
@@ -479,9 +493,17 @@ function graphemeRetractionPoint(
       && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || rules.lineStartForbidden.has(lead))) continue;
     if (end !== undefined && rules.lineEndForbidden.has(end)) continue;
     if (point.offset === 0 && !contentBefore(line, point.index)) break;
+    if (isProtected) {
+      protectedLegal = true;
+      continue;
+    }
+    if (glued && !breakOpportunity(line, point)) {
+      insideGlued ??= point;
+      continue;
+    }
     return point;
   }
-  return undefined;
+  return insideGlued ?? (protectedLegal ? 'protected' : undefined);
 }
 
 const establishedViews = new WeakMap<KinsokuRules, KinsokuRules>();
@@ -496,9 +518,9 @@ const establishedViews = new WeakMap<KinsokuRules, KinsokuRules>();
 export function establishedKinsoku(rules: KinsokuRules): KinsokuRules {
   let view = establishedViews.get(rules);
   if (!view) {
+    // Rules without the across-space sets are no Word table (a caller's
+    // own table): they are what decides, the fallback included.
     view = rules.spacedLineStartForbidden === undefined && rules.spacedLineEndForbidden === undefined
-      && subsetOf(rules.lineStartForbidden, DEFAULT_KINSOKU_RULES.lineStartForbidden)
-      && subsetOf(rules.lineEndForbidden, DEFAULT_KINSOKU_RULES.lineEndForbidden)
       ? rules
       : Object.freeze({
         enabled: rules.enabled,
@@ -508,11 +530,6 @@ export function establishedKinsoku(rules: KinsokuRules): KinsokuRules {
     establishedViews.set(rules, view);
   }
   return view;
-}
-
-function subsetOf(set: ReadonlySet<number>, of: ReadonlySet<number>): boolean {
-  for (const member of set) if (!of.has(member)) return false;
-  return true;
 }
 
 function intersection(left: ReadonlySet<number>, right: ReadonlySet<number>): ReadonlySet<number> {
@@ -569,15 +586,21 @@ function retractedAdvance(context: KinsokuLine, point: LinePoint): number {
  * an item cut by the point has its head admitted again, so the line's
  * extents, grid allocation and gaps are those of the content it keeps.
  * Blocked without cutting when the point is a protected source seam. */
+/** Moving a whole segment would cut the hard source seam immediately
+ * before it. A protected no-break edge is equally indivisible. */
+function protectedBoundary(line: readonly LineItem[], point: LinePoint): boolean {
+  const cut = line[point.index];
+  if (!isText(cut)) return false;
+  if (point.offset === 0) return cut.hardJoinPrev === true;
+  // protectedNoBreakOffsets, without building its set per boundary.
+  return cut.noBreakRanges?.some((range) => range.start === point.offset || range.end === point.offset) === true;
+}
+
 function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsokuRetraction {
   const { breakerState } = context;
   const line = breakerState.currentLine;
   const cut = line[point.index] as LayoutTextSeg;
-  // Moving a whole segment would cut the hard source seam immediately
-  // before it. A protected no-break edge is equally indivisible.
-  if (point.offset === 0 ? cut.hardJoinPrev === true : protectedNoBreakOffsets(cut).has(point.offset)) {
-    return { kind: 'blocked' };
-  }
+  if (protectedBoundary(line, point)) return { kind: 'blocked' };
   context.materializeLatinSpaceCompression();
   const admission = breakerState.admissions[point.index]!;
   const taken = retractLineItems(breakerState, point.index) as LayoutTextSeg[];
@@ -616,7 +639,15 @@ function retractAt(context: KinsokuLine, point: RetractionPoint): CrossRunKinsok
  * keeping content on the line; the text after it moves down. 'blocked' when
  * there is none. Only the protected stretch before the line's end is read. */
 export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKinsokuRetraction {
-  const line = context.breakerState.currentLine;
+  const point = unprotectedBoundary(context.breakerState.currentLine, context.kinsoku)
+    // WORD_KINSOKU_TABLES: where the tables leave none, the established
+    // table decides, as it did before them (establishedKinsoku).
+    ?? (establishedKinsoku(context.kinsoku) === context.kinsoku
+      ? undefined : unprotectedBoundary(context.breakerState.currentLine, establishedKinsoku(context.kinsoku)));
+  return point ? retractLineFrom(context, point) : { kind: 'blocked' };
+}
+
+function unprotectedBoundary(line: readonly LineItem[], kinsoku: KinsokuRules): LinePoint | undefined {
   let protectedIndex = -1;
   let protectedOffsets: ReadonlySet<number> = new Set();
   for (let point = previousPoint(line, { index: line.length, offset: 0 }); point; point = previousPoint(line, point)) {
@@ -642,11 +673,11 @@ export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKins
     // character ending the line and no line-start-forbidden one leading the
     // next.
     const end = codePointEndingAt(line, point);
-    if (context.kinsoku.enabled && (end !== undefined && context.kinsoku.lineEndForbidden.has(end)
-      || lead !== undefined && context.kinsoku.lineStartForbidden.has(lead))) continue;
-    return retractLineFrom(context, point);
+    if (kinsoku.enabled && (end !== undefined && kinsoku.lineEndForbidden.has(end)
+      || lead !== undefined && kinsoku.lineStartForbidden.has(lead))) continue;
+    return point;
   }
-  return { kind: 'blocked' };
+  return undefined;
 }
 
 /** §17.3.1.16: `next`, which does not fit the current line, would lead the

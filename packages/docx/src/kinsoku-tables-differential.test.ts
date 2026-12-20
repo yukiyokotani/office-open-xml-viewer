@@ -9,7 +9,8 @@ import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './typ
 // tables, with no rule across spaces) keeps the same text inside it: a
 // decision of the tables either retracts to a point that fits or keeps the
 // established placement. Seeded paragraphs mix Latin words, spaces, tabs,
-// CJK text and the members of all four tables, in random run splits, at
+// glue characters, authored noBreakHyphens, CJK text and the members of all
+// four tables, in random run splits, at
 // several band widths, with kinsoku on and off.
 
 let established = false;
@@ -62,6 +63,11 @@ const WORDS = ['ab', 'xxxx', 'aaaaaa', 'word', 'x'.repeat(15)];
 const IDEOGRAPHS = [...'漢字かなカナ中文한글'];
 const LANGUAGES = ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR', undefined];
 const BANDS = [120, 160, 200, 230];
+/** An authored `<w:noBreakHyphen/>` in the generated text: laid out as `-`
+ * with its protected range (noBreakRanges). */
+const NO_BREAK_HYPHEN = '\u2011';
+/** WORD_GLUE_CHARACTER_NO_BREAK glue (NBSP, WORD JOINER) and noBreakHyphen. */
+const GLUE = ['\u00a0', '\u2060', NO_BREAK_HYPHEN];
 
 interface Case {
   readonly runs: readonly string[];
@@ -74,12 +80,25 @@ interface Case {
 
 function generate(next: () => number): Case {
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+  const band = pick(BANDS);
   let text = '';
-  for (let count = 8 + Math.floor(next() * 14); count > 0; count -= 1) {
+  // A quarter of the cases end a near-full line of one script with a glued
+  // group led by a mark: the boundaries before and inside the group are
+  // the protected and forbidden ones a retraction must look past.
+  if (next() < 0.25) {
+    const ideograph = pick(IDEOGRAPHS);
+    text = (next() < 0.5 ? ideograph : 'x').repeat(band / 10 - Math.floor(next() * 5))
+      + pick(GLUE) + (next() < 0.5 ? ideograph : pick(MARKS)) + pick(MARKS) + (next() < 0.5 ? pick(MARKS) : '');
+  }
+  for (let count = text ? Math.floor(next() * 4) : 8 + Math.floor(next() * 14); count > 0; count -= 1) {
     const kind = next();
     if (kind < 0.22) text += pick(WORDS);
     else if (kind < 0.4) text += ' ';
     else if (kind < 0.44) text += '\t';
+    // A protected seam right after a tab is left out: no retraction crosses
+    // a tab, so such a unit runs past the band with the established table
+    // too, wherever the line breaks before it.
+    else if (kind < 0.5) text += text.endsWith('\t') ? pick(WORDS) : pick(GLUE);
     else if (kind < 0.66) text += pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * (next() < 0.2 ? 20 : 6)));
     else text += pick(MARKS);
   }
@@ -96,8 +115,16 @@ function generate(next: () => number): Case {
     kinsokuOff: next() < 0.3,
     runLanguage: next() < 0.5,
     justified: next() < 0.2,
-    band: pick(BANDS),
+    band,
   };
+}
+
+function noBreakRanges(text: string): { noBreakRanges?: { start: number; end: number }[] } {
+  const ranges: { start: number; end: number }[] = [];
+  for (let at = text.indexOf(NO_BREAK_HYPHEN); at >= 0; at = text.indexOf(NO_BREAK_HYPHEN, at + 1)) {
+    ranges.push({ start: at, end: at + 1 });
+  }
+  return ranges.length > 0 ? { noBreakRanges: ranges } : {};
 }
 
 /** How far each line's ink runs past the band (trailing U+0020 hang). */
@@ -107,8 +134,10 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs): { t
     indentLeft: 0, indentRight: 0, indentFirst: 0, spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
     numbering: null, tabStops: [], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: false,
     ...(testCase.kinsokuOff ? { kinsoku: false } : {}),
-    runs: runs.map((text, index) => ({
-      type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+    runs: runs.map((authored, index) => ({
+      type: 'text', text: authored.replaceAll(NO_BREAK_HYPHEN, '-'),
+      ...noBreakRanges(authored),
+      bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
       fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
       vertAlign: null, hyperlink: null, ...(testCase.runLanguage ? { langEastAsia: 'ja-jp' } : {}),
     })),

@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { establishedKinsoku, lineClusterContinuation, queueRetraction } from './kinsoku.js';
+import { establishedKinsoku, lineClusterContinuation, queueRetraction, seamLeadForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -16,6 +16,7 @@ import {
   graphemeClusterOffsets,
   isCjkBreakChar,
   SYNTHETIC_ASCENT_EM,
+  type KinsokuRules,
   SYNTHETIC_DESCENT_EM,
 } from '@silurus/ooxml-core';
 import { EAST_ASIAN_RE, LIST_LABEL_PICTURE_INSET_PT } from '../layout/text.js';
@@ -160,6 +161,20 @@ function joinedUnitStart(line: readonly LayoutSeg[]): number {
 /** The single rollback predicate of a narrowed gap: the head unit's placed
  * advance (from the line start, joined followers included, collapsible
  * U+0020 suffix excluded unless lineEndSpaceCharged) exceeds the fragment. */
+/** The head a member led by a kinsoku mark keeps on its line: its first
+ * grapheme and every following grapheme no break may precede, being a mark
+ * that may not begin a line either (seamLeadForbidden) or behind a
+ * protected edge (a glue character, an authored noBreakHyphen). */
+function forbiddenHead(segment: LayoutTextSeg, kinsoku: KinsokuRules): string {
+  const { text } = segment;
+  const bounds = [...graphemeClusterOffsets(text).filter((offset) => offset > 0), text.length];
+  const protectedOffsets = protectedNoBreakOffsets(segment);
+  let index = 0;
+  while (bounds[index]! < text.length && (protectedOffsets.has(bounds[index]!)
+    || seamLeadForbidden(text.codePointAt(bounds[index]!)!, kinsoku))) index += 1;
+  return text.slice(0, bounds[index]);
+}
+
 function placedAdvanceExceeds(
   context: BreakOpportunityIteratorContext,
   segment: LayoutTextSeg,
@@ -1756,8 +1771,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // unit, so the tables never run a member past the band.
       const lead = s.text.codePointAt(0) ?? -1;
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(lead);
-      const headOverflows = tableLeader && placedAdvanceExceeds(context, s,
-        s.text.slice(0, graphemeClusterOffsets(s.text).find((offset) => offset > 0) ?? s.text.length));
+      const headOverflows = tableLeader && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules));
       if (headOverflows && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);

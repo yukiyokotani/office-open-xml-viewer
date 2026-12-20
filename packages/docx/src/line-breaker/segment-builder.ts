@@ -1,5 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
-import { seamLeadForbidden } from './kinsoku.js';
+import { establishedKinsoku, seamLeadForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -1076,7 +1076,10 @@ export function finalizeBuiltSegments(
   //   characters. As the LB13 set, it is consulted whatever the toggle says
   //   (seamLeadForbidden). A glued member that cannot fit is placed by
   //   break-opportunities.ts, which never lets the table run it past the band.
-  const seamRules = environment.kinsoku ?? resolveWordKinsokuRules({});
+  //   With kinsoku off no retraction can make room for a glued group, so the
+  //   seams glue as they did before the Word tables (establishedKinsoku).
+  const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
+  const seamRules = wordRules.enabled ? wordRules : establishedKinsoku(wordRules);
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;

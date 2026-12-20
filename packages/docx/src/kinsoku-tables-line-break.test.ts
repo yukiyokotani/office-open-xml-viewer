@@ -348,6 +348,26 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     expect(lines(['xxxxxxxxxxxxxxx\t% 。'])).toEqual(['xxxxxxxxxxxxxxx', '% 。']);
   });
 
+  it('retracts before a glued group rather than at its protected edge', () => {
+    const lead = '漢'.repeat(18);
+    expect(lines([`${lead}\u00a0漢〃`], language('zh-CN'))).toEqual(['漢'.repeat(17), '漢\u00a0漢〃']);
+    expect(lines([`${lead}\u00a0漢￠`])).toEqual(['漢'.repeat(17), '漢\u00a0漢￠']);
+    // An authored noBreakHyphen (§17.3.3.18) protects both its edges.
+    const run = { noBreakRanges: [{ start: 18, end: 19 }] };
+    expect(lines([`${lead}-漢〃`], { ...language('zh-CN'), run })).toEqual(['漢'.repeat(17), '漢-漢〃']);
+  });
+
+  it('lets the established table end an overlong noBreakHyphen unit', () => {
+    // 30pt band: the Japanese table keeps ¢ from a line start, the
+    // established one does not.
+    const run = { noBreakRanges: [{ start: 2, end: 3 }], bold: false };
+    expect(lines(['5¢-9¢'], { run, section: { pageWidth: 70 } })).toEqual(['5', '¢-9', '¢']);
+  });
+
+  it('takes a glue character after a mark in a run of its own into the mark\'s head', () => {
+    expect(lines(['漢'.repeat(19), '◽\u2060x'])).toEqual(['漢'.repeat(18), '漢◽\u2060x']);
+  });
+
   it('keeps the established break at spaces inside a narrowed float gap', () => {
     // A 40pt-wide drawing 100pt from the margin: a 100pt and a 60pt gap.
     const drawing = {
