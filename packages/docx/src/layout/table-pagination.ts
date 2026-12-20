@@ -16,6 +16,7 @@ import {
   ExactConvergenceError,
   convergeExactState,
 } from './convergence.js';
+import { isProcessedPlainDataRoot, sealPlainData } from './plain-data.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
@@ -3107,7 +3108,7 @@ function materializeFragment(
         keepsOverBand, rowMarginsPt(row.input), context.availableHeightPt,
       ) > EPSILON_PT)
   ));
-  const fragment: TableFragmentLayout = Object.freeze({
+  const rawFragment: TableFragmentLayout = {
     ...laidOut,
     flowBounds,
     ...(emptyBand ? {
@@ -3148,7 +3149,20 @@ function materializeFragment(
     ...(context.floatingTableRegistry ? {
       resolvedFloatingTableCoordinateSpace: context.floatingTableRegistry.coordinateSpace,
     } : {}),
-  });
+  };
+  // Seal the fragment as a verified processed root when `source.layout` is a
+  // processed root and no floating-table aliases are carried into the fragment,
+  // so body occurrence projection shares its payload via `ownedProjectionOf`
+  // instead of deep-cloning every row and paragraph. Fragments with unsealed
+  // sources or floating-table aliases fall back to shallow-freezing the outer
+  // fragment (preserving every inner freeze and never mutating or trusting
+  // caller-owned registry/occurrence objects).
+  const canSeal = isProcessedPlainDataRoot(source.layout)
+    && floatingTables.length === 0
+    && resolvedFloatingTables.length === 0;
+  const fragment: TableFragmentLayout = canSeal
+    ? (sealPlainData(rawFragment, 'TableFragmentLayout') as TableFragmentLayout)
+    : Object.freeze(rawFragment);
   return { fragment, pastBandPt };
 }
 

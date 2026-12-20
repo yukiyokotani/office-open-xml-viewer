@@ -26,6 +26,13 @@ export function isDeepFrozenPlainDataRoot(value: object): boolean {
   return frozenPlainData.has(value) || processedPlainData.has(value);
 }
 
+/** Whether `value` is a root verified and sealed as plain data by
+ * {@link snapshotPlainData} or {@link sealPlainData} (distinct from a
+ * freeze-only `deepFreezePlainData` root). */
+export function isProcessedPlainDataRoot(value: object): boolean {
+  return processedPlainData.has(value);
+}
+
 function assertPlainData(
   value: unknown,
   path: string,
@@ -83,7 +90,7 @@ export function deepFreezePlainData<T>(
   value: T,
   seen = new WeakSet<object>(),
 ): DeepReadonly<T> {
-  const frozen = freezePlainDataGraph(value, seen, [], false);
+  const frozen = freezePlainDataGraph(value, seen, [], false, false);
   if (value !== null && typeof value === 'object' && Object.isFrozen(value)) frozenPlainData.add(value);
   return frozen;
 }
@@ -100,7 +107,7 @@ export function deepFreezePlainDataWithFrozenAliases<T>(
   if (!frozenPlainData.has(source) && !processedPlainData.has(source)) {
     return deepFreezePlainData(value, seen);
   }
-  const frozen = freezePlainDataGraph(value, seen, [], true);
+  const frozen = freezePlainDataGraph(value, seen, [], true, false);
   if (value !== null && typeof value === 'object' && Object.isFrozen(value)) frozenPlainData.add(value);
   return frozen;
 }
@@ -118,8 +125,15 @@ function freezePlainDataGraph<T>(
   seen: WeakSet<object>,
   frozenAncestors: object[],
   skipFrozenAliases: boolean,
+  verifyPlain: boolean,
 ): DeepReadonly<T> {
   if (value === null || typeof value !== 'object' || seen.has(value)) {
+    if (
+      verifyPlain
+      && (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint')
+    ) {
+      throw new PlainDataContractError('must be structured-clone-safe plain data');
+    }
     // Non-finite geometry is fatal state; the check rides the walk that always
     // runs so it cannot be disabled with the development-only pre-pass.
     if (typeof value === 'number' && !Number.isFinite(value)) {
@@ -127,10 +141,16 @@ function freezePlainDataGraph<T>(
     }
     return value as DeepReadonly<T>;
   }
-  if (processedPlainData.has(value) || frozenPlainData.has(value)) {
+  if (processedPlainData.has(value) || (!verifyPlain && frozenPlainData.has(value))) {
     return value as DeepReadonly<T>;
   }
   if (skipFrozenAliases && Object.isFrozen(value)) return value as DeepReadonly<T>;
+  if (verifyPlain && !Array.isArray(value)) {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new PlainDataContractError('must be structured-clone-safe plain data');
+    }
+  }
   // Already-frozen descendants may be shared by many independent roots. A
   // traversal-local ancestry stack still terminates frozen cycles without
   // allocating a WeakSet entry on every repeat visit. Mutable descendants
@@ -147,20 +167,32 @@ function freezePlainDataGraph<T>(
   // array-per-node is pure garbage on a hot path.
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index += 1) {
-      freezePlainDataGraph(value[index], seen, frozenAncestors, skipFrozenAliases);
+      freezePlainDataGraph(value[index], seen, frozenAncestors, skipFrozenAliases, verifyPlain);
     }
     // Plain-data arrays carry index properties only; walking any stray extra
     // property too (rather than assuming the contract) means its subgraph can
     // never be left unfrozen when the development pre-pass did not run.
     for (const key in value) {
       if (!isWalkedArrayIndex(key, value.length) && Object.prototype.hasOwnProperty.call(value, key)) {
-        freezePlainDataGraph((value as unknown as Record<string, unknown>)[key], seen, frozenAncestors, skipFrozenAliases);
+        freezePlainDataGraph(
+          (value as unknown as Record<string, unknown>)[key],
+          seen,
+          frozenAncestors,
+          skipFrozenAliases,
+          verifyPlain,
+        );
       }
     }
   } else {
     for (const key in value) {
       if (Object.prototype.hasOwnProperty.call(value, key)) {
-        freezePlainDataGraph((value as Record<string, unknown>)[key], seen, frozenAncestors, skipFrozenAliases);
+        freezePlainDataGraph(
+          (value as Record<string, unknown>)[key],
+          seen,
+          frozenAncestors,
+          skipFrozenAliases,
+          verifyPlain,
+        );
       }
     }
   }
@@ -297,14 +329,44 @@ export function snapshotPlainData<T>(value: T, label: string, ownedProjectionOf?
   }
 }
 
+function sealPlainDataGraph<T>(value: T, label: string, skipFrozenAliases: boolean): DeepReadonly<T> {
+  if (typeof value === 'object' && value !== null && processedPlainData.has(value)) {
+    return value as DeepReadonly<T>;
+  }
+  if (documentLayoutValidationEnabled()) validatePlainData(value, label);
+  try {
+    const sealed = freezePlainDataGraph(value, new WeakSet<object>(), [], skipFrozenAliases, true);
+    if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
+      processedPlainData.add(value);
+    }
+    return sealed;
+  } catch (error) {
+    const reason = error instanceof PlainDataContractError
+      ? error.message
+      : 'must be structured-clone-safe plain data';
+    throw new TypeError(`${label} ${reason}`);
+  }
+}
+
 /** Validate and recursively seal builder-owned plain data in place. Unlike
  * snapshotPlainData this has no second structured-clone peak; callers must own
- * the supplied graph and must not expose it for later mutation. */
+ * the supplied graph and must not expose it for later mutation. Rejects
+ * functions, symbols, bigints, non-finite numbers, and foreign prototypes even
+ * when strict development validation is disabled, and stops only at
+ * already-processed roots. */
 export function sealPlainData<T>(value: T, label: string): DeepReadonly<T> {
-  if (documentLayoutValidationEnabled()) validatePlainData(value, label);
-  const sealed = deepFreezePlainData(value);
-  if (value !== null && typeof value === 'object') processedPlainData.add(value);
-  return sealed;
+  return sealPlainDataGraph(value, label, false);
+}
+
+/** Seal a builder-owned projection whose frozen aliases come exclusively from
+ * an already-processed root (`source`). Falls back to a full verified walk
+ * when `source` is not a processed root. */
+export function sealPlainDataWithFrozenAliases<T>(
+  value: T,
+  label: string,
+  source: object,
+): DeepReadonly<T> {
+  return sealPlainDataGraph(value, label, processedPlainData.has(source));
 }
 
 function validatePlainData(value: unknown, label: string): void {

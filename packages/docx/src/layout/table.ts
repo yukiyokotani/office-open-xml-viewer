@@ -1,7 +1,7 @@
 import { resolveBorderConflict, type BorderCandidate } from '../cell-border-conflict.js';
 import { retainedBorderTreatment } from './border-treatment.js';
 import { paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
-import { snapshotPlainData } from './plain-data.js';
+import { sealPlainData, snapshotPlainData } from './plain-data.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { firstAuthoredTableBorder } from './table-border-layer.js';
 import { unionLayoutRects } from './rect-union.js';
@@ -1685,9 +1685,13 @@ export function layoutTable(
   };
   // The table layout is its own verified root, so consumers that retain only
   // `.layout` (body occurrence projection, table acquisition) hold a branded
-  // immutable graph and can share it instead of copying it again.
-  return snapshotPlainData({
-    layout: snapshotPlainData(layout, 'TableLayoutResult.layout'),
+  // immutable graph and can share it instead of copying it again. `input` is
+  // already a processed snapshot and every wrapper node in `layout` is built
+  // here; `sealPlainData` walks all unbranded nodes (including freshly built
+  // shallow-frozen clip bounds) while skipping already-processed cell layouts.
+  const sealedLayout = sealPlainData(layout, 'TableLayoutResult.layout') as TableLayout;
+  return sealPlainData({
+    layout: sealedLayout,
     nextCursor: { xPt: placement.cursor.xPt, yPt: placement.cursor.yPt + heightPt },
   }, 'TableLayoutResult') as BlockLayoutResult<TableLayout>;
 }

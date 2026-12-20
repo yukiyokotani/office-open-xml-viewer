@@ -122,6 +122,10 @@ import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
   isDeepFrozenPlainDataRoot,
+  isProcessedPlainDataRoot,
+  sealPlainData,
+  sealPlainDataWithFrozenAliases,
+  snapshotPlainData,
 } from './plain-data.js';
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
@@ -2664,9 +2668,12 @@ export function layoutParagraph(input: AcquiredParagraphLayoutInput, frozenSourc
 }
 
 /** Slice construction supplies only admitted/rebased lines, while the original
- * vector remains the authority for absolute source ranges and advance. */
+ * vector remains the authority for absolute source ranges and advance.
+ * External callers of {@link layoutParagraph} stay on the freeze-only path so
+ * untrusted inputs (getters, proxies, unrelated frozenSource) are never branded
+ * as verified processed roots; internal engine builders pass `sealProcessed`. */
 function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSource?: ParagraphLayout,
-  selectedLines?: readonly LineLayout[]): ParagraphLayout {
+  selectedLines?: readonly LineLayout[], sealProcessed = false): ParagraphLayout {
   const lineStart = input.continuation?.lineStart ?? 0;
   const lineEnd = input.continuation?.lineEnd ?? input.lines.length;
   const lines = selectedLines ?? input.lines.slice(lineStart, lineEnd);
@@ -2708,8 +2715,18 @@ function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSour
       : {}),
     ...(input.anchorFrames ? { anchorFrames: input.anchorFrames } : {}),
     ...(input.paragraphMark ? { paragraphMark: input.paragraphMark } : {}),
-    ...(input.continuation ? { continuation: input.continuation } : {}),
+    ...(input.continuation ? {
+      continuation: sealProcessed
+        ? snapshotPlainData(input.continuation, 'ParagraphLayout.continuation')
+        : input.continuation,
+    } : {}),
   };
+  if (sealProcessed) {
+    if (frozenSource) {
+      return sealPlainDataWithFrozenAliases(node, 'ParagraphLayout', frozenSource);
+    }
+    return sealPlainData(node, 'ParagraphLayout');
+  }
   if (frozenSource) {
     // Continuation metadata is the only retained object supplied by this call
     // rather than inherited from the already sealed acquired paragraph.
@@ -9617,8 +9634,19 @@ function projectAcquiredParagraph(
     : [];
   const trailingExtentPt = options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
   const cellContainmentBounds = unionLayoutRects(cellContainmentRects);
+  const retainedSource: SourceRef = {
+    story: options.source.story,
+    storyInstance: options.source.storyInstance,
+    path: [...options.source.path],
+  };
+  const externalExclusions = options.exclusions.length > 0
+    ? snapshotPlainData(options.exclusions, 'ParagraphLayout.exclusions')
+    : options.exclusions;
+  const externalAnchorCollisions = options.anchorCollisions?.length
+    ? snapshotPlainData(options.anchorCollisions, 'ParagraphLayout.anchorCollisions')
+    : (options.anchorCollisions ?? []);
   const retainedInput: AcquiredParagraphLayoutInput = {
-    kind: 'paragraph', id: options.id, source: options.source,
+    kind: 'paragraph', id: options.id, source: retainedSource,
     ...(paragraph.paragraphId !== undefined ? { paragraphId: paragraph.paragraphId } : {}),
     // `word-section-tblrv-line-strip`: lines of a vertical-lr page frame are
     // reflected across their own block band at projection.
@@ -9626,7 +9654,7 @@ function projectAcquiredParagraph(
     flowDomainId: options.flowDomainId, ordinaryFlow: options.ordinaryFlow,
     ...(paragraph.styleId !== undefined ? { styleId: paragraph.styleId } : {}),
     ...(!options.continuesFromPrevious && paragraph.bookmarks?.length
-      ? { bookmarkStarts: paragraph.bookmarks }
+      ? { bookmarkStarts: [...paragraph.bookmarks] }
       : {}),
     flowBounds: {
       xPt: options.placement.paragraphXPt, yPt: options.placement.startYPt,
@@ -9652,10 +9680,10 @@ function projectAcquiredParagraph(
     lines, borders: borderSegments,
     shading: paragraph.shading ? { color: `#${paragraph.shading}` } : undefined,
     resources, drawings, textBoxes, events,
-    exclusions: mergeParagraphExclusions(options.exclusions, anchorExclusions),
+    exclusions: mergeParagraphExclusions(externalExclusions, anchorExclusions),
     ...(cellContainmentBounds ? { cellContainmentBounds } : {}),
     anchorCollisions: mergeAnchorCollisions(
-      options.anchorCollisions ?? [],
+      externalAnchorCollisions,
       anchorCollisions,
     ),
     ...(anchorResults.length ? { anchorFrames: anchorResults } : {}),
@@ -9667,7 +9695,7 @@ function projectAcquiredParagraph(
       bounds: { xPt: paragraphXPt, yPt: measured.contentStartYPt, widthPt: 0, heightPt: contentHeightPt },
     } : undefined,
   };
-  return layoutParagraph(retainedInput);
+  return finalizeParagraphLayout(retainedInput, undefined, undefined, true);
 }
 
 const translatePointY = (point: PointPt, yPt: number): PointPt =>
@@ -9916,7 +9944,7 @@ export function sliceParagraphLayout(
           } }
         : {}),
     continuation,
-  }, acquired, rebasedSelected);
+  }, acquired, rebasedSelected, isProcessedPlainDataRoot(acquired));
 }
 
 

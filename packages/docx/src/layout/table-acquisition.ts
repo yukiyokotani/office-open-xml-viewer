@@ -13,7 +13,11 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
-import { snapshotPlainData } from './plain-data.js';
+import {
+  isProcessedPlainDataRoot,
+  sealPlainDataWithFrozenAliases,
+  snapshotPlainData,
+} from './plain-data.js';
 import {
   leadingCellOwnerCarrier,
   tableRowsElectCarriers,
@@ -668,18 +672,24 @@ function orientRotatedCellBlocks(
   mode: TableCellVerticalMode,
 ): (ParagraphLayout | TableLayout)[] {
   if (mode !== 'eaVert') return [...layouts];
-  return layouts.map((layout) => layout.kind !== 'paragraph' ? layout : {
-    ...layout,
-    lines: layout.lines.map((line) => ({
-      ...line,
-      placements: line.placements.map((placement) => placement.kind === 'text'
-        ? {
-            ...placement,
-            paintOps: eastAsianUprightPaintOps(placement, false, uprightFrameSidewaysOffsetPt(placement)),
-            ...(placement.ruby ? { ruby: uprightFrameRuby(placement) } : {}),
-          }
-        : placement),
-    })),
+  return layouts.map((layout) => {
+    if (layout.kind !== 'paragraph') return layout;
+    const oriented: ParagraphLayout = {
+      ...layout,
+      lines: layout.lines.map((line) => ({
+        ...line,
+        placements: line.placements.map((placement) => placement.kind === 'text'
+          ? {
+              ...placement,
+              paintOps: eastAsianUprightPaintOps(placement, false, uprightFrameSidewaysOffsetPt(placement)),
+              ...(placement.ruby ? { ruby: uprightFrameRuby(placement) } : {}),
+            }
+          : placement),
+      })),
+    };
+    return isProcessedPlainDataRoot(layout)
+      ? (sealPlainDataWithFrozenAliases(oriented, 'ParagraphLayout', layout) as ParagraphLayout)
+      : oriented;
   });
 }
 

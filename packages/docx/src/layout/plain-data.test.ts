@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { setDocumentLayoutValidation } from '../testing/validation-policy.js';
 import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
+  isProcessedPlainDataRoot,
   sealPlainData,
+  sealPlainDataWithFrozenAliases,
   snapshotPlainData,
 } from './plain-data.js';
 
@@ -220,5 +223,47 @@ describe('plain layout data snapshots', () => {
     define(value);
     expect(() => sealPlainData(value, 'layout payload'))
       .toThrow(/enumerable|string|data property/i);
+  });
+
+  it('seals projections over processed roots without re-entering aliases and falls back for freeze-only roots', () => {
+    const processed = sealPlainData({ shared: { values: [1, 2] }, xPt: 0 }, 'layout payload');
+    const projected = sealPlainDataWithFrozenAliases(
+      { ...processed, xPt: 10, extra: { yPt: 5 } },
+      'layout payload',
+      processed,
+    );
+    expect(isProcessedPlainDataRoot(projected)).toBe(true);
+    expect(projected.shared).toBe(processed.shared);
+    expect(Object.isFrozen(projected.extra)).toBe(true);
+
+    const frozenInvalid = deepFreezePlainData({ bad: new Date() });
+    expect(() => sealPlainDataWithFrozenAliases({ ...frozenInvalid, xPt: 1 }, 'layout payload', frozenInvalid))
+      .toThrow(/structured-clone-safe plain data/i);
+
+    // Prove alias skipping avoids re-entering already-frozen subgraphs when
+    // `source` is a processed root (strict validation off so the getter trap is
+    // visited only by the freeze walk itself).
+    let reads = 0;
+    const shared = Object.freeze({
+      get value() {
+        reads += 1;
+        return 42;
+      },
+    });
+    setDocumentLayoutValidation(false);
+    try {
+      const sourceWithAlias = sealPlainData({ shared, xPt: 0 }, 'layout payload');
+      expect(reads).toBe(1);
+      const aliased = sealPlainDataWithFrozenAliases(
+        { ...sourceWithAlias, xPt: 1 },
+        'layout payload',
+        sourceWithAlias,
+      );
+      expect(isProcessedPlainDataRoot(aliased)).toBe(true);
+      expect(aliased.shared).toBe(shared);
+      expect(reads).toBe(1);
+    } finally {
+      setDocumentLayoutValidation(true);
+    }
   });
 });
