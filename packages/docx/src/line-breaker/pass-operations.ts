@@ -40,6 +40,7 @@ import {
 import {
   type LayoutImageSeg,
   type LayoutMathSeg,
+  type LayoutLine,
   type LayoutSeg,
   type LayoutTabSeg,
   type LayoutTextSeg,
@@ -1198,7 +1199,7 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  * The check is conservative: a line the established rules would produce as
  * well only costs the paragraph a second layout with those rules
  * (paragraph-measure.ts). Bounded passes under the tables only. */
-function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
+function kinsokuTablesUnsafe(operationState: PassOperationState): boolean | NonNullable<LayoutLine['kinsokuTablesHang']> {
   const { breakerState, kinsoku, strAdvance } = operationState;
   if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
   const line = breakerState.currentLine;
@@ -1206,32 +1207,40 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   let ink = breakerState.currentWidth;
   let lastInk: LayoutTextSeg | undefined;
   let lastInkText = '';
+  let spaceAfter = false;
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
     if (!('text' in item)) break;
     const trimmed = item.text.replace(/ +$/, '');
+    spaceAfter ||= trimmed.length < item.text.length;
     if (trimmed.length < item.text.length) {
       ink -= strAdvance(item, item.text) - (trimmed.length > 0 ? strAdvance(item, trimmed) : 0);
     }
     if (trimmed.length > 0) { lastInk = item; lastInkText = trimmed; break; }
   }
-  let allowance = operationState.availW() + breakerState.justifiedCompressionPx;
+  const allowance = operationState.availW() + breakerState.justifiedCompressionPx;
+  if (fitsLineWidth(ink, allowance)) return false;
   const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
     lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
   // Only a mark §17.3.1.21 lets hang past the band counts, in a paragraph
   // with overflowPunct on: a forbidden leader kept on the line past it is a
   // placement the established rules decide (and keep, where their table
   // names it too).
-  if (operationState.overflowPunct && lastInk !== undefined && lastCp !== undefined
-    && wordIsOverflowPunctuation(String.fromCodePoint(lastCp),
+  if (!operationState.overflowPunct || lastInk === undefined || lastCp === undefined) return true;
+  const mark = String.fromCodePoint(lastCp);
+  if (!wordIsOverflowPunctuation(mark,
     lastInk.eastAsiaLanguage, lastInk.overflowPunctuationEastAsianRun === true,
     lastInk.script === 'ascii' || lastInk.script === 'highAnsi', lastInk.script === 'complexScript',
-    lastInk.overflowPunctuationBidiLanguage)) {
-    // Prefix advances only: the mark's share of its segment's advance.
-    const head = lastInkText.slice(0, lastInkText.length - String.fromCodePoint(lastCp).length);
-    allowance += strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
+    lastInk.overflowPunctuationBidiLanguage)) return true;
+  // Prefix advances only: the mark's share of its segment's advance.
+  const head = lastInkText.slice(0, lastInkText.length - mark.length);
+  if (!fitsLineWidth(ink, allowance + strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0))) {
+    return true;
   }
-  return !fitsLineWidth(ink, allowance);
+  // The hang stands only where the established rules would hang the same
+  // mark before the text the next line begins with (paragraph-measure.ts
+  // decides once the lines are known).
+  return { mark, spaceAfter, verticalRun: lastInk.verticalRun === true };
 }
 
 /** The base character of the grapheme cluster a line ends with, read back
@@ -1507,7 +1516,7 @@ export function performFlush(
   const unsafe = kinsokuTablesUnsafe(operationState);
   if (kinsokuTablesCutWord(operationState)) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
-    ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
+    ...(unsafe === true ? { kinsokuTablesUnsafe: true as const } : unsafe ? { kinsokuTablesHang: unsafe } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
       ? { numberingFirstLine: breakerState.numberingFirstLine } : {}),
     ...(breakerState.isFirst && breakerState.lines.length > 0

@@ -332,10 +332,11 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // from a closing mark both tables forbid at a line start kept past the
     // band with nothing before it that moves (without overflowPunct only a
     // mark §17.3.1.21 hangs is allowed past it), which the established rules
-    // mostly lay out the same way: about one paragraph in 140 over 10,000
-    // seeded paragraphs, most of them giving identical lines. The bound, one
-    // in a hundred, leaves room for that and fails if the guard starts
-    // firing on ordinary breaks.
+    // mostly lay out the same way, or from a mark hung before one the
+    // established rules would carry down with it (a closing bracket hung
+    // with 。 beginning the next line): 130 paragraphs in 10,000 seeded
+    // ones. The bound, one in fifty, leaves room for that and fails if the
+    // guard starts firing on ordinary breaks.
     const next = random(1211);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const latin = ['a', 'an', 'the', 'word', 'line', 'break', 'table', 'mark', 'font', 'text'];
@@ -366,7 +367,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       overflows({ ...base, runs, rubyAt: new Set() });
       if (fallbackCount() > before) fell += 1;
     }
-    expect(fell / total).toBeLessThanOrEqual(1 / 100);
+    expect(fell / total).toBeLessThanOrEqual(1 / 50);
   }, 120_000);
 
   it('moves a word down with a leader in a run of its own only where both fit a line', () => {
@@ -409,6 +410,68 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       established = true;
       try {
         expect(tables, testCase.runs.join('')).toEqual(overflows(testCase).map((line) => line.text));
+      } finally {
+        established = false;
+      }
+    }
+  });
+
+  it('lays a flagged paragraph in a table cell or a text box out as the established rules do', () => {
+    const run = (text: string) => ({
+      type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
+      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      vertAlign: null, hyperlink: null,
+    });
+    const paragraphOf = (runs: unknown[]) => ({
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: true, runs,
+    });
+    const nobody = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+    // The round-8 mark pair after a space (compatibility mode 14), 140 pt wide.
+    const texts = ['hello banana 。', '¢banana'];
+    const cell = {
+      type: 'table', colWidths: [140], borders: nobody, jc: 'left', layout: 'fixed',
+      cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      rows: [{ rowHeight: null, rowHeightRule: 'auto', isHeader: false, cells: [{
+        content: [paragraphOf(texts.map(run))], colSpan: 1, vMerge: null, borders: nobody,
+        background: null, vAlign: 'top', widthPt: 140,
+      }] }],
+    };
+    const box = paragraphOf([{
+      type: 'shape', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
+      widthPt: 140, heightPt: 100, textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      textVert: null, textBlocks: [{ text: texts.join(''), fontSizePt: 20, alignment: 'left',
+        runs: texts.map((text) => ({ text, fontSizePt: 20, fontFamily: 'NotInMetrics' })) }],
+    }]);
+    const section: SectionProps = {
+      pageWidth: 240, pageHeight: 40000, marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+      headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+    };
+    const numberLines = (body: unknown): string[][] => {
+      const found: string[][] = [];
+      const seen = new Set<object>();
+      const walk = (value: unknown): void => {
+        if (value === null || typeof value !== 'object' || seen.has(value)) return;
+        seen.add(value);
+        const node = value as { kind?: string; lines?: { placements: { kind: string; text?: string }[] }[] };
+        if (node.kind === 'paragraph' && Array.isArray(node.lines)) {
+          const lines = node.lines.map((line) => line.placements.filter((p) => p.kind === 'text').map((p) => p.text).join(''));
+          if (lines.join('').startsWith('hello')) found.push(lines);
+        }
+        for (const child of Object.values(value)) walk(child);
+      };
+      walk(layoutBodyModel([body as BodyElement], section, makeCtx(), {}, { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 }).pages);
+      return found;
+    };
+    for (const [name, body] of [['cell', cell], ['text box', box]] as const) {
+      const before = fallbackCount();
+      const tables = numberLines(body);
+      expect(tables, name).toHaveLength(1);
+      expect(fallbackCount(), name).toBeGreaterThan(before);
+      established = true;
+      try {
+        expect(tables, name).toEqual(numberLines(body));
       } finally {
         established = false;
       }

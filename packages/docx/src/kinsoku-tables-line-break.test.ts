@@ -97,12 +97,13 @@ describe('kinsoku across U+0020 spaces', () => {
     expect(lines(['價格調整後每件每件每 ￠'], hang)).toEqual(['價格調整後每件每件每 ￠']);
   });
 
-  it('hangs no second mark after one already past the band', () => {
-    // ˇ hangs (§17.3.1.21) and ％ may begin a line in the Chinese
-    // (Traditional) table: it does not hang after ˇ.
+  it('hangs no mark the established rules would carry down with the next', () => {
+    // ˇ would hang (§17.3.1.21) with ％ beginning the next line, which the
+    // Chinese (Traditional) table allows; the established table glues ％ to
+    // ˇ, which then begins the next line with it.
     const hang: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings,
       paragraph: { overflowPunct: true }, section: { pageWidth: 200 } };
-    expect(lines(['xxxxxxxxxxxxxxx ˇ％'], hang)).toEqual(['xxxxxxxxxxxxxxx ˇ', '％']);
+    expect(lines(['xxxxxxxxxxxxxxx ˇ％'], hang)).toEqual(['xxxxxxxxxxxxxxx ', 'ˇ％']);
   });
 
   it('keeps a glued unit whole where a cut only the tables allow would force its head', () => {
@@ -512,5 +513,16 @@ describe('a Latin word with combining marks', () => {
     const options: Options = { settings: { eastAsiaLanguage: 'zh-TW' }, section: { pageWidth: 180 },
       run: { langEastAsia: 'ja-jp' } };
     expect(lines(['ab expe\u0301rience ¢x'], options)).toEqual(['ab expe\u0301rience ', '¢x']);
+  });
+});
+
+describe('a mark hanging past the band under the tables', () => {
+  it('hangs only where the established rules would hang it too', () => {
+    // ヾ may begin a line in the Chinese (Simplified) table but not in the
+    // established one, whose closing-mark policy then refuses to hang ’
+    // before it: the paragraph takes the established placement.
+    const options: Options = { settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 },
+      paragraph: { overflowPunct: true } };
+    expect(lines(['ab hello hello word ’ヾゝ'], options)).toEqual(['ab hello hello word ', '’ヾゝ']);
   });
 });

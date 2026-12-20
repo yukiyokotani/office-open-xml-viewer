@@ -802,6 +802,12 @@ export interface LayoutLine {
    * pass-operations.ts kinsokuTablesUnsafe). The paragraph is then laid out
    * again with the established rules, which never set it. */
   kinsokuTablesUnsafe?: true;
+  /** Set beside a line that fits its band only by a final mark hanging past
+   * it under the per-language tables: the mark, from which the paragraph
+   * decides with the next line's first character, or the U+0020 spaces
+   * after the mark (`spaceAfter`), whether the established rules would hang
+   * it too (paragraph-measure.ts). */
+  kinsokuTablesHang?: Readonly<{ mark: string; spaceAfter: boolean; verticalRun: boolean }>;
   /** A list-label line (`LayoutSegSource.listLabel`) after the paragraph's
    * first: it still starts at the first-line indent because the body has
    * not begun on an earlier line. */
