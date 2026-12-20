@@ -97,12 +97,11 @@ describe('kinsoku across U+0020 spaces', () => {
     expect(lines(['價格調整後每件每件每 ￠'], hang)).toEqual(['價格調整後每件每件每 ￠']);
   });
 
-  it('hangs no mark the established rules would carry down with the next', () => {
-    // ˇ would hang (§17.3.1.21) with ％ beginning the next line, which the
-    // Chinese (Traditional) table allows; the established table glues ％ to
-    // ˇ, which then begins the next line with it.
+  it('hangs no mark outside the paragraph language\'s hanging set', () => {
+    // ˇ is no mark the Chinese (Traditional) set hangs (§17.3.1.21): the
+    // line breaks at the spaces, with ％ glued to it.
     const hang: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings,
-      paragraph: { overflowPunct: true }, section: { pageWidth: 200 } };
+      paragraph: { overflowPunct: true }, section: { pageWidth: 200 }, run: { langEastAsia: 'zh-tw' } };
     expect(lines(['xxxxxxxxxxxxxxx ˇ％'], hang)).toEqual(['xxxxxxxxxxxxxxx ', 'ˇ％']);
   });
 
@@ -517,13 +516,49 @@ describe('a Latin word with combining marks', () => {
 });
 
 describe('a mark hanging past the band under the tables', () => {
-  it('hangs a mark no farther than the established layout does', () => {
-    // ヾ may begin a line in the Chinese (Simplified) table but not in the
-    // established one, whose closing-mark policy then refuses to hang ’
-    // before it: no line of the established layout hangs, and the paragraph
-    // takes it.
+  it('hangs no mark in compatibility mode 15', () => {
+    // A left-aligned paragraph hangs no mark (WORD_JUSTIFICATION_PUNCTUATION_HANG):
+    // a hang the tables would make takes the established placement.
     const options: Options = { settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 },
       paragraph: { overflowPunct: true } };
     expect(lines(['ab hello hello word ’ヾゝ'], options)).toEqual(['ab hello hello word ', '’ヾゝ']);
+  });
+
+  it('hangs exactly one final mark of the hanging set by its advance in compatibility mode 14', () => {
+    const japanese = (compatibilityMode: number): Options => ({
+      settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode } as DocSettings,
+      paragraph: { overflowPunct: true }, section: { pageWidth: 120 }, run: { langEastAsia: 'ja-jp' },
+    });
+    // An 80 pt band: 。 after kana hangs one advance in mode 14.
+    const hung = layoutLines(['なななななななな。なな'], japanese(14));
+    expect(lines(['なななななななな。なな'], japanese(14))).toEqual(['なななななななな。', 'なな']);
+    expect(inkOverflow(hung[0]!, 80)).toBe(10);
+    // Mode 15 hangs nothing: the mark moves down with the kana before it.
+    expect(lines(['なななななななな。なな'], japanese(15))).toEqual(['ななななななな', 'な。なな']);
+    // After another mark (zh-TW, kinsoku off): 。 hangs after ╴, which
+    // never hangs itself.
+    const traditional = (pageWidth: number): Options => ({
+      settings: { eastAsiaLanguage: 'zh-TW', compatibilityMode: 14 } as DocSettings,
+      paragraph: { overflowPunct: true, kinsoku: false }, section: { pageWidth }, run: { langEastAsia: 'zh-tw' },
+    });
+    const after = layoutLines(['word word ・╴。'], traditional(160));
+    expect(lines(['word word ・╴。'], traditional(160))).toEqual(['word word ・╴。']);
+    expect(inkOverflow(after[0]!, 120)).toBe(10);
+    for (const line of layoutLines(['word word ・╴。'], traditional(150))) {
+      expect(inkOverflow(line, 110)).toBeLessThanOrEqual(0);
+    }
+    // On a Korean character grid only 】 hangs, ﹒」 inside the band.
+    const grid: Options = {
+      settings: { eastAsiaLanguage: 'ko-KR', compatibilityMode: 14 } as DocSettings, paragraph: { overflowPunct: true },
+      section: { pageWidth: 110, docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: 0 },
+      run: { langEastAsia: 'ko-kr' },
+    };
+    const korean = layoutLines(['word ﹒」】'], grid);
+    expect(lines(['word ﹒」】'], grid)).toEqual(['word ﹒」】']);
+    expect(inkOverflow(korean[0]!, 70)).toBe(10);
+    // ％ is no mark the Japanese set hangs: it never runs past the band.
+    const percent: Options = { settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 } as DocSettings,
+      paragraph: { overflowPunct: true }, section: { pageWidth: 100 }, run: { langEastAsia: 'ja-jp' } };
+    expect(lines(['word ·％'], percent)).toEqual(['word ', '·％']);
   });
 });

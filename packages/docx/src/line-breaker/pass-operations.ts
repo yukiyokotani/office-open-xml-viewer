@@ -92,7 +92,6 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
-import { stopAtOverhang } from './overhang-stop.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
@@ -1190,67 +1189,43 @@ function wordLetter(character: string | undefined): boolean {
  * Extend, ZWJ, SpacingMark: marks, joiners, variation selectors, tags). */
 const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]$/u;
 
-/** The ink of the bounded line about to close past the width its admissions
- * used (the band, with any accepted interword compression): its closed width
- * less the trailing U+0020 spaces. Undefined where the line fits, or the pass
- * is not bounded. The last text with ink, and whether spaces follow it, come
- * with it. */
-interface LineInkOverhang {
-  readonly overhangPx: number;
-  readonly lastInk: LayoutTextSeg | undefined;
-  readonly lastInkText: string;
-  readonly spaceAfter: boolean;
-}
-
-function lineInkOverhang(operationState: PassOperationState): LineInkOverhang | undefined {
-  const { breakerState, strAdvance } = operationState;
-  if (operationState.widthPolicy !== 'bounded') return undefined;
+/** WORD_KINSOKU_TABLES library policy: whether the line about to close,
+ * laid out under the per-language tables, is one the established rules
+ * would not produce by themselves:
+ * - its ink (trailing U+0020 spaces excluded) runs past the width its
+ *   admissions used (the band, with any accepted interword compression) by
+ *   more than one final mark the paragraph's hanging policy lets hang
+ *   (§17.3.1.21 overflowPunct, WORD_JUSTIFICATION_PUNCTUATION_HANG: none
+ *   where that policy hangs no mark), or
+ * - it ends inside a run of Latin letters or digits with no break
+ *   opportunity at its end ({@link kinsokuTablesCutWord}).
+ * The check is conservative: a line the established rules would produce as
+ * well only costs the paragraph a second layout with those rules
+ * (paragraph-measure.ts). Bounded passes under the tables only. */
+function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
+  const { breakerState, kinsoku, strAdvance } = operationState;
+  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
   const allowance = operationState.availW() + breakerState.justifiedCompressionPx;
   // The closed width bounds the ink: a line that fits with its trailing
   // spaces needs no measuring.
-  if (fitsLineWidth(breakerState.currentWidth, allowance)) return undefined;
+  if (fitsLineWidth(breakerState.currentWidth, allowance)) return false;
   const line = breakerState.currentLine;
   let ink = breakerState.currentWidth;
   let lastInk: LayoutTextSeg | undefined;
   let lastInkText = '';
-  let spaceAfter = false;
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
     if (!('text' in item)) break;
     const trimmed = item.text.replace(/ +$/, '');
-    spaceAfter ||= trimmed.length < item.text.length;
     if (trimmed.length < item.text.length) {
       ink -= strAdvance(item, item.text) - (trimmed.length > 0 ? strAdvance(item, trimmed) : 0);
     }
     if (trimmed.length > 0) { lastInk = item; lastInkText = trimmed; break; }
   }
-  if (fitsLineWidth(ink, allowance)) return undefined;
-  return { overhangPx: ink - allowance, lastInk, lastInkText, spaceAfter };
-}
-
-/** WORD_KINSOKU_TABLES library policy: whether the line about to close,
- * laid out under the per-language tables, is one the established rules
- * would not produce by themselves:
- * - its ink overflows the width its admissions used ({@link lineInkOverhang})
- *   by more than one final mark §17.3.1.21 lets hang, or
- * - it ends inside a run of Latin letters or digits with no break
- *   opportunity at its end ({@link kinsokuTablesCutWord}).
- * A line that fits only by such a hanging mark is returned as a hang:
- * the paragraph keeps it only where its overhang is no larger than the
- * largest the established rules lay out for the same paragraph
- * (paragraph-measure.ts). The check is conservative: a line the established
- * rules would produce as well only costs the paragraph a second layout with
- * those rules. Bounded passes under the tables only. */
-function kinsokuTablesUnsafe(
-  operationState: PassOperationState,
-  overhang: LineInkOverhang | undefined,
-): boolean | 'hang' {
-  const { kinsoku, strAdvance } = operationState;
-  if (overhang === undefined || kinsoku.spacedLineStartForbidden === undefined) return false;
-  const { lastInk, lastInkText } = overhang;
+  if (fitsLineWidth(ink, allowance)) return false;
   const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
     lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
-  // Only a mark §17.3.1.21 lets hang past the band counts, in a paragraph
+  // Only a mark the paragraph lets hang past the band counts, in a paragraph
   // with overflowPunct on: a forbidden leader kept on the line past it is a
   // placement the established rules decide (and keep, where their table
   // names it too).
@@ -1260,13 +1235,11 @@ function kinsokuTablesUnsafe(
     lastInk.eastAsiaLanguage, lastInk.overflowPunctuationEastAsianRun === true,
     lastInk.script === 'ascii' || lastInk.script === 'highAnsi', lastInk.script === 'complexScript',
     lastInk.overflowPunctuationBidiLanguage)) return true;
+  // A paragraph whose hanging policy hangs no mark grants none.
+  if (operationState.cjkClosingMarkHang === 'none') return true;
   // Prefix advances only: the mark's share of its segment's advance.
   const head = lastInkText.slice(0, lastInkText.length - mark.length);
-  if (!fitsLineWidth(overhang.overhangPx,
-    strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0))) {
-    return true;
-  }
-  return 'hang';
+  return !fitsLineWidth(ink, allowance + strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0));
 }
 
 /** The base character of the grapheme cluster a line ends with, read back
@@ -1539,13 +1512,10 @@ export function performFlush(
   // next line: label lines keep it through the body's first line.
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
-  const overhang = lineInkOverhang(operationState);
-  const unsafe = kinsokuTablesUnsafe(operationState, overhang);
-  if (overhang !== undefined) stopAtOverhang(overhang.overhangPx);
+  const unsafe = kinsokuTablesUnsafe(operationState);
   if (kinsokuTablesCutWord(operationState)) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
-    ...(unsafe === true ? { kinsokuTablesUnsafe: true as const } : unsafe === 'hang' ? { kinsokuTablesHang: true as const } : {}),
-    ...(overhang !== undefined ? { inkOverhangPx: overhang.overhangPx } : {}),
+    ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
       ? { numberingFirstLine: breakerState.numberingFirstLine } : {}),
     ...(breakerState.isFirst && breakerState.lines.length > 0

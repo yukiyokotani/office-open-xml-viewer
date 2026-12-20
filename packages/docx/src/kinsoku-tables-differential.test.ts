@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 import { establishedParagraphContext } from './layout-context.js';
-import { withOverhangStop } from './line-breaker/overhang-stop.js';
 import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { TextPlacement } from './layout/types.js';
@@ -36,10 +35,6 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
 // Counted here to check that the guard stays quiet on ordinary text.
 vi.mock('./layout-context.js', { spy: true });
 const fallbackCount = () => vi.mocked(establishedParagraphContext).mock.calls.length;
-// The comparison layout of a paragraph that hangs a mark stops at the first
-// of its lines that hangs as far (paragraph-measure.ts).
-vi.mock('./line-breaker/overhang-stop.js', { spy: true });
-const stops = () => vi.mocked(withOverhangStop).mock.results.map((result) => result.value === 'reached');
 
 /** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
 function makeCtx(): CanvasRenderingContext2D {
@@ -329,19 +324,18 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     expect(overflowing).toBeGreaterThan(0);
   }, 120_000);
 
-  it('leaves ordinary text to the tables: a second layout stays rare', () => {
+  it('leaves ordinary text to the tables: the fallback stays rare', () => {
     // Ordinary text: space-delimited Latin words of up to five letters with
     // the usual sentence marks, and Japanese, Chinese and Korean sentences
     // with theirs, in every table, band, grid and list setting the corpus
-    // above uses; no token is wider than its line. A paragraph is laid out a
-    // second time with the established rules where a closing mark both
-    // tables forbid at a line start is kept past the band with nothing
-    // before it that moves (without overflowPunct only a mark §17.3.1.21
-    // hangs is allowed past it), and, with overflowPunct on (three cases in
-    // ten here), wherever a mark hangs past the band, to compare how far:
-    // 672 paragraphs in 10,000 seeded ones, 598 of them for a hang, of which
-    // 22 take the established layout. The bound, one in ten, leaves room for
-    // that and fails if the guard starts firing on ordinary breaks.
+    // above uses; no token is wider than its line. A fallback there comes
+    // from a closing mark both tables forbid at a line start kept past the
+    // band with nothing before it that moves (only one final mark the
+    // paragraph's hanging policy hangs is allowed past it), which the
+    // established rules mostly lay out the same way: 74 paragraphs in 10,000
+    // seeded ones (123 with overflowPunct on in all). The bound, one in
+    // fifty, leaves room for that and fails if the guard starts firing on
+    // ordinary breaks.
     const next = random(1211);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const latin = ['a', 'an', 'the', 'word', 'line', 'break', 'table', 'mark', 'font', 'text'];
@@ -372,7 +366,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       overflows({ ...base, runs, rubyAt: new Set() });
       if (fallbackCount() > before) fell += 1;
     }
-    expect(fell / total).toBeLessThanOrEqual(1 / 10);
+    expect(fell / total).toBeLessThanOrEqual(1 / 50);
   }, 120_000);
 
   it('moves a word down with a leader in a run of its own only where both fit a line', () => {
@@ -421,64 +415,6 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     }
   });
 
-  it('hangs no mark farther than the established layout of the same paragraph', () => {
-    // A mark hung past the band under the tables, where the segments and
-    // admissions of the established rules build a line before it that keeps
-    // everything inside the band (a Latin word glued to a leader, a cut
-    // forced at a seam): the paragraph takes the established layout.
-    const plain: Case = {
-      runs: [], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ko-KR', compatibilityMode: 14 }, kinsokuOff: false,
-      runLanguage: false, justified: false, overflowPunct: true, band: 200, label: false, indentLeft: 0, indentFirst: 0,
-    };
-    const hung: Case[] = [
-      { ...plain, runs: ['ab abc ab abc word ·％なななななな〔﹃'] },
-      { ...plain, runs: ['abc ab w', 'ord ﹒', '」】'], settings: { eastAsiaLanguage: 'ko-KR' }, runLanguage: true,
-        grid: { type: 'snapToChars', charSpace: 8192 }, band: 160, indentLeft: 15, indentFirst: -10 },
-      { ...plain, runs: ['word wo', 'rd ・╴。'], settings: { eastAsiaLanguage: 'zh-TW' }, kinsokuOff: true,
-        band: 120, indentFirst: -10 },
-    ];
-    const farthest = (lines: readonly { over: number }[]) => Math.max(0, ...lines.map((line) => line.over));
-    for (const testCase of hung) {
-      const before = fallbackCount();
-      const tables = overflows(testCase);
-      expect(fallbackCount(), testCase.runs.join('')).toBeGreaterThan(before);
-      established = true;
-      try {
-        const reference = overflows(testCase);
-        expect(tables.map((line) => line.text), testCase.runs.join('')).toEqual(reference.map((line) => line.text));
-        expect(farthest(tables)).toBeLessThanOrEqual(farthest(reference));
-      } finally {
-        established = false;
-      }
-    }
-  });
-
-  it('stops the comparison layout at its first line that hangs as far', () => {
-    const plain: Case = {
-      runs: [], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP' }, kinsokuOff: false, runLanguage: false,
-      justified: false, overflowPunct: true, band: 200, label: false, indentLeft: 0, indentFirst: 0,
-    };
-    // 。 hangs past the band on the first line under both rules: the
-    // established layout stops there and the tables' layout stands.
-    const hangs = { ...plain, runs: [`${'漢'.repeat(20)}。${'漢'.repeat(30)}`] };
-    const before = stops().length;
-    const tables = overflows(hangs).map((line) => line.text);
-    expect(stops().slice(before)).toEqual([true]);
-    expect(tables).toEqual([`${'漢'.repeat(20)}。`, '漢'.repeat(20), '漢'.repeat(10)]);
-    established = true;
-    try {
-      expect(tables).toEqual(overflows(hangs).map((line) => line.text));
-    } finally {
-      established = false;
-    }
-    // Where no established line hangs as far, the layout runs whole and the
-    // paragraph takes it.
-    const whole = stops().length;
-    overflows({ ...plain, runs: ['ab abc ab abc word ·％なななななな〔﹃'],
-      settings: { eastAsiaLanguage: 'ko-KR', compatibilityMode: 14 } });
-    expect(stops().slice(whole)).toEqual([false]);
-  });
-
   it('lays a flagged paragraph in a table cell or a text box out as the established rules do', () => {
     const run = (text: string) => ({
       type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
@@ -491,8 +427,11 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: true, runs,
     });
     const nobody = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
-    // The round-8 mark pair after a space (compatibility mode 14), 140 pt wide.
+    // 140 pt wide, compatibility mode 14. In the cell, whose policy hangs no
+    // mark, the round-8 mark pair after a space; in the text box, two marks
+    // after the spaces, of which at most one may hang.
     const texts = ['hello banana 。', '¢banana'];
+    const boxTexts = ['xxxxxxxxxxxxx 。', '」x'];
     const cell = {
       type: 'table', colWidths: [140], borders: nobody, jc: 'left', layout: 'fixed',
       cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
@@ -504,8 +443,8 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     const box = paragraphOf([{
       type: 'shape', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
       widthPt: 140, heightPt: 100, textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
-      textVert: null, textBlocks: [{ text: texts.join(''), fontSizePt: 20, alignment: 'left',
-        runs: texts.map((text) => ({ text, fontSizePt: 20, fontFamily: 'NotInMetrics' })) }],
+      textVert: null, textBlocks: [{ text: boxTexts.join(''), fontSizePt: 20, alignment: 'left',
+        runs: boxTexts.map((text) => ({ text, fontSizePt: 20, fontFamily: 'NotInMetrics' })) }],
     }]);
     const section: SectionProps = {
       pageWidth: 240, pageHeight: 40000, marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
@@ -520,7 +459,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         const node = value as { kind?: string; lines?: { placements: { kind: string; text?: string }[] }[] };
         if (node.kind === 'paragraph' && Array.isArray(node.lines)) {
           const lines = node.lines.map((line) => line.placements.filter((p) => p.kind === 'text').map((p) => p.text).join(''));
-          if (lines.join('').startsWith('hello')) found.push(lines);
+          if (/^(hello|xxx)/u.test(lines.join(''))) found.push(lines);
         }
         for (const child of Object.values(value)) walk(child);
       };

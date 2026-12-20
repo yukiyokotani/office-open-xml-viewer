@@ -1,7 +1,5 @@
 import { layoutLimitScaleOf } from './layout/runtime-state.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
-import { fitsLineWidth } from './line-breaker/fit-search.js';
-import { withOverhangStop } from './line-breaker/overhang-stop.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
 import { uprightResourceOrientation } from './layout/coordinate-space.js';
@@ -818,27 +816,10 @@ export function measureParagraph(
   // WORD_KINSOKU_TABLES library policy: a paragraph (or continuation
   // fragment) whose lines under the per-language tables overflow their band
   // or cut a Latin word is laid out whole with the document's established
-  // rules instead, segments included (their seams depend on the rules). Where
-  // lines fit only by a final mark hanging past the band, the established
-  // layout is measured too and the tables' layout kept only if none of its
-  // lines hangs farther than the farthest line of that layout: whether a
-  // mark hangs depends on the whole line its segments and admissions build,
-  // which only that layout shows.
-  if (context.established !== undefined && lines.some(line => line.kinsokuTablesUnsafe === true
-    || line.kinsokuTablesHang === true)) {
-    const established = establishedParagraphContext(context);
-    const layOut = () => measureParagraph(paragraph, established, placement, measurer, environment, continuation);
-    if (lines.some(line => line.kinsokuTablesUnsafe === true)) return layOut();
-    const farthest = (all: readonly LayoutLine[]): number =>
-      all.reduce((most, line) => Math.max(most, line.inkOverhangPx ?? 0), 0);
-    const bound = farthest(lines);
-    // A wrap search lays the lines out more than once, and an unwrapped
-    // paragraph has no band: their established layout is read whole.
-    // Otherwise its one pass stops at the first line that hangs as far.
-    const fallback = placement.wrap === undefined && !placement.noWrap ? withOverhangStop(bound, layOut) : layOut();
-    if (fallback !== 'reached' && !fitsLineWidth(bound, farthest(fallback.lines.map(line => line.layout)))) {
-      return fallback;
-    }
+  // rules instead, segments included (their seams depend on the rules).
+  if (context.established !== undefined && lines.some(line => line.kinsokuTablesUnsafe === true)) {
+    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
+      continuation);
   }
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
