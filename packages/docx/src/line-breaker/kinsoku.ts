@@ -406,7 +406,9 @@ function opportunityRetractionPoint(
  * break opportunities are searched first (opportunityRetractionPoint) for a
  * point `accepts` takes; when they offer none, or the line ends elsewhere,
  * the result is the one without `spaced`: the line ends where it does, or at
- * the grapheme search's point. Where the Word tables leave no point at all,
+ * the grapheme search's point. Where no opportunity after spaces can move,
+ * the established table decides that boundary alone (no Latin word is cut
+ * for a member only the Word tables name). Where the Word tables leave no point at all,
  * the established table searches the line again (establishedKinsoku), so a
  * table member never keeps the line past its end where that table would not.
  *
@@ -444,6 +446,16 @@ function lineRetractionPoint(
     const opportunity = opportunityRetractionPoint(breakerState, kinsoku, spaced, next);
     if (opportunity && accepts(opportunity)) return opportunity;
     if (endLegal) return 'none';
+    // No break opportunity can move: the spaced rule is dropped for this
+    // boundary and the established table decides it, as before the Word
+    // tables. A leader it allows begins the next line after the space, and
+    // the Latin word before the spaces is not cut for WORD_KINSOKU_TABLES.
+    // (A mark that opens `next` and joins the space keeps the cluster rule.)
+    const leader = codePointLeadingAt(line, point, next);
+    if (!splitsCluster(line, point, leader)) {
+      if (leader === undefined || !establishedKinsoku(kinsoku).lineStartForbidden.has(leader)) return 'none';
+      return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
+    }
   }
   if (mustMove) point = previousPoint(line, point);
   const found = graphemeRetractionPoint(line, point, next, kinsoku, breakerState.kinsokuBlockedLength);
@@ -453,6 +465,18 @@ function lineRetractionPoint(
   if (found === undefined) breakerState.kinsokuBlockedLength = line.length;
   // WORD_KINSOKU_TABLES: where the tables leave no legal point, the
   // established table decides, as it did before them (establishedKinsoku).
+  return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
+}
+
+/** lineRetractionPoint by the established table (establishedKinsoku), the
+ * placement the line had before WORD_KINSOKU_TABLES. */
+function establishedRetractionPoint(
+  breakerState: BreakerState,
+  kinsoku: KinsokuRules,
+  next: string,
+  mustMove: boolean,
+): RetractionPoint {
+  const line = breakerState.currentLine;
   const established = establishedKinsoku(kinsoku);
   if (established === kinsoku) return 'blocked';
   const start = mustMove ? previousPoint(line, { index: line.length, offset: 0 }) : { index: line.length, offset: 0 };

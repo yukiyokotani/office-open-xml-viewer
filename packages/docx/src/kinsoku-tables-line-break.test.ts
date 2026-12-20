@@ -79,6 +79,32 @@ const language = (eastAsiaLanguage: string): Options => ({ settings: { eastAsiaL
 const visible = (line: string) => line.replace(/ +$/u, '').length;
 
 describe('kinsoku across U+0020 spaces', () => {
+
+  it('hangs a mark only when the spaces before it fit inside the band', () => {
+    // A 120pt band. The spaces after 件 would end at 140pt once ￠ follows
+    // them, so ￠ may not hang (§17.3.1.21); the Word table then moves 件.
+    const hang: Options = { settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 14 } as DocSettings,
+      paragraph: { overflowPunct: true }, section: { pageWidth: 160 }, run: { langEastAsia: 'zh-cn' } };
+    expect(lines(['價格調整後每件', '       ￠', '5'], hang)).toEqual(['價格調整後每', '件       ￠5']);
+    expect(lines(['價格調整後每件       ￠5'], hang)).toEqual(['價格調整後每', '件       ￠5']);
+    // At the paragraph end too.
+    expect(lines(['價格調整後每件', '       ￠'], hang)).toEqual(['價格調整後每', '件       ￠']);
+    // Spaces that fit leave the hang alone.
+    expect(lines(['價格調整後每件每件每 ￠'], hang)).toEqual(['價格調整後每件每件每 ￠']);
+  });
+
+  it('hangs no second mark after one already past the band', () => {
+    // ˇ hangs (§17.3.1.21) and ％ may begin a line in the Chinese
+    // (Traditional) table: it does not hang after ˇ.
+    const hang: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings,
+      paragraph: { overflowPunct: true }, section: { pageWidth: 200 } };
+    expect(lines(['xxxxxxxxxxxxxxx ˇ％'], hang)).toEqual(['xxxxxxxxxxxxxxx ˇ', '％']);
+  });
+
+  it('breaks at the space when the word before it cannot move', () => {
+    expect(lines(['internationalization ￠5'], language('zh-CN'))).toEqual(['internationalization ', '￠5']);
+  });
+
   it.each([')x', '.5', '%%', '¢5', '。x', '）x', '◽x', '◾x'])(
     'moves the word before the spaces with %s', (token) => {
       expect(lines([`${LEAD}aaaaa ${token}`])).toEqual([LEAD, `aaaaa ${token}`]);

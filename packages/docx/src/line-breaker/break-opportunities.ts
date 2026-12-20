@@ -2110,6 +2110,24 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   if (!endLineBefore(context, s, unitWidth)) breakerState.queue.unshift(s);
 }
 
+/** §17.3.1.21: the content before the mark at `split` of `s` (the line
+ * and the segment's prefix) runs past the band, where a mark may not hang
+ * after it: U+0020 spaces, which stop trailing once the mark follows them,
+ * or, under a measured CjkClosingMarkHang policy with kinsoku on, a mark
+ * that already hangs (with kinsoku off the measured policies chain marks). */
+function hangFollowsOverflow(
+  context: BreakOpportunityIteratorContext, s: LayoutTextSeg, allChars: readonly string[], split: number,
+): boolean {
+  const { breakerState, availW } = context;
+  const before = split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine);
+  if (before === undefined) return false;
+  const width = breakerState.currentWidth + context.strAdvance(s, allChars.slice(0, split).join(''));
+  if (before === ' ') return !fitsLineWidth(width, availW());
+  return context.cjkClosingMarkHang !== undefined && context.kinsoku.enabled
+    && wordIsOverflowPunctuation(before, s.eastAsiaLanguage, true)
+    && !fitsLineWidth(width, availW() + breakerState.punctuationCompressionPx);
+}
+
 /** A CJK (or SEA) leader hard-joined to the text after it (an authored
  * noBreakHyphen, WORD_GLUE_CHARACTER_NO_BREAK) breaks between its own
  * characters as usual: only its text after its last break opportunity
@@ -2451,6 +2469,12 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       (context.cjkClosingMarkHang !== 'one-from-fitting-prefix'
         || fitsLineWidth(breakerState.currentWidth, availW())) &&
       (breakerState.currentLine.length > 0 || split > 0) &&
+      // §17.3.1.21: only the mark hangs. U+0020 spaces before it stop
+      // trailing once it follows them, so they must fit inside the band with
+      // the content before them; otherwise the line breaks as usual. Under a
+      // measured policy with kinsoku on, no mark hangs after one already past
+      // the band (WORD_KINSOKU_TABLES let such a follower begin the next line).
+      !hangFollowsOverflow(context, s, allChars, split) &&
       // word-justification-punctuation-hang (the following character may
       // sit in a later queued segment).
       !wordCjkClosingMarkHangRefused(

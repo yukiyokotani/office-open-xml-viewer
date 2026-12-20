@@ -77,6 +77,8 @@ interface Case {
   readonly kinsokuOff: boolean;
   readonly runLanguage: boolean;
   readonly justified: boolean;
+  /** §17.3.1.21 overflowPunct: a closing mark may hang past the band. */
+  readonly overflowPunct: boolean;
   readonly band: number;
 }
 
@@ -118,10 +120,11 @@ function generate(next: () => number): Case {
   return {
     runs,
     rubyAt,
-    settings: language ? { eastAsiaLanguage: language } : {},
+    settings: { ...(language ? { eastAsiaLanguage: language } : {}), ...(next() < 0.3 ? { compatibilityMode: 14 } : {}) },
     kinsokuOff: next() < 0.3,
     runLanguage: next() < 0.5,
     justified: next() < 0.2,
+    overflowPunct: next() < 0.3,
     band,
   };
 }
@@ -140,7 +143,7 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
   const paragraph = {
     type: 'paragraph', alignment: testCase.justified ? 'both' : 'left',
     indentLeft: 0, indentRight: 0, indentFirst: 0, spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
-    numbering: null, tabStops: [], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: false,
+    numbering: null, tabStops: [], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: testCase.overflowPunct,
     ...(testCase.kinsokuOff ? { kinsoku: false } : {}),
     runs: runs.map((authored, index) => ({
       type: 'text', text: authored.replaceAll(NO_BREAK_HYPHEN, '-'),
@@ -165,6 +168,9 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
         const hanging = /[ ]*$/u.exec(p.text)![0].length;
         if (hanging < p.text.length) over = Math.max(over, p.origin.xPt + p.advancePt - hanging * 10 - 20 - testCase.band);
       }
+      // §17.3.1.21: one closing mark ending the line may hang past the band.
+      const last = [...placed.map((p) => p.text).join('').trimEnd()].at(-1);
+      if (testCase.overflowPunct && last !== undefined && MARKS.includes(last)) over = Math.max(0, over - 10);
       return { text: placed.map((p) => p.text).join(''), over };
     });
 }
