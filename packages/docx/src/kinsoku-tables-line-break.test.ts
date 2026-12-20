@@ -42,6 +42,8 @@ interface Options {
   readonly run?: Readonly<Record<string, unknown>>;
   /** Runs before the text runs (an anchored drawing). */
   readonly leading?: DocParagraph['runs'];
+  /** Properties of the text run at each index. */
+  readonly perRun?: readonly (Readonly<Record<string, unknown>> | undefined)[];
 }
 
 function layoutLines(runs: readonly string[], options: Options = {}): LineLayout[] {
@@ -54,7 +56,7 @@ function layoutLines(runs: readonly string[], options: Options = {}): LineLayout
     runs: [...options.leading ?? [], ...runs.map((text, index) => ({
       type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
       fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
-      vertAlign: null, hyperlink: null, ...options.run,
+      vertAlign: null, hyperlink: null, ...options.run, ...options.perRun?.[index],
     }))] as DocParagraph['runs'],
     ...options.paragraph,
   };
@@ -629,5 +631,15 @@ describe('a mark hanging past the band under the tables', () => {
     expect(lines(['aaaaaa글글中中中カタカナab12', 'abcdef《xxxx◾xxxx・︹｀｡中abcdef-‰ ab﹞'], kana)).toEqual([
       'aaaaaa글글中中', '中カタカナ', 'ab12abcdef', '《xxxx◾xxxx・︹', '｀｡中abcdef-‰ ', 'ab﹞',
     ]);
+    // A ruby cell after the moved text, or among it, is placed whole and
+    // joins the line's Latin block: ( and its spaces move down with xyz
+    // (72 pt at a 18 pt pitch, not 81 pt with the cell allocated alone).
+    const ruby = { ruby: { text: 'ア', fontSizePt: 5 } };
+    const snap = (pageWidth: number): Options => ({
+      settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 } as DocSettings,
+      section: { pageWidth, docGridType: 'snapToChars', docGridLinePitch: 24, docGridCharSpace: -4096 },
+    });
+    expect(lines(['ab (   ', 'xyz'], { ...snap(115), perRun: [undefined, ruby] })).toEqual(['ab ', '(   xyz']);
+    expect(lines(['漢', '(', '   xyz'], { ...snap(115), perRun: [undefined, ruby] })).toEqual(['漢', '(   xyz']);
   });
 });

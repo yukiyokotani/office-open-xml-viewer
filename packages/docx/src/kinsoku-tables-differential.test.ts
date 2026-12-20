@@ -83,6 +83,11 @@ interface Case {
   readonly runs: readonly string[];
   /** Source offsets of the runs that carry a ruby annotation (§17.3.3.25). */
   readonly rubyAt: ReadonlySet<number>;
+  /** The ruby annotation's size in points (6 by default). */
+  readonly rubyPt?: number;
+  /** Font sizes (half-points) of runs by the source offset of their start;
+   * 20 elsewhere. */
+  readonly sizeAt?: ReadonlyMap<number, number>;
   readonly settings: DocSettings;
   readonly kinsokuOff: boolean;
   readonly runLanguage: boolean;
@@ -188,9 +193,9 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
     runs: runs.map((authored, index) => ({
       type: 'text', text: authored.replaceAll(NO_BREAK_HYPHEN, '-'),
       ...noBreakRanges(authored),
-      ...(testCase.rubyAt.has(starts[index]!) ? { ruby: { text: 'ア', fontSizePt: 6 } } : {}),
+      ...(testCase.rubyAt.has(starts[index]!) ? { ruby: { text: 'ア', fontSizePt: testCase.rubyPt ?? 6 } } : {}),
       bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
-      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      fontSize: testCase.sizeAt?.get(starts[index]!) ?? 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
       vertAlign: null, hyperlink: null, ...(testCase.runLanguage ? { langEastAsia: 'ja-jp' } : {}),
     })),
   } as unknown as DocParagraph;
@@ -268,24 +273,61 @@ function runsFrom(runs: readonly string[], lines: readonly { text: string }[], i
   return [rest, position];
 }
 
-/** The paragraph's text from a boundary on (`rest`), laid out in
- * `testCase`'s paragraph, starts with `head` on its first line, inside the
- * band: the line the boundary would start holds it. */
-function startsLineWith(testCase: Case, rest: string, head: string): boolean {
-  const [first] = overflows({ ...testCase, runs: [rest], rubyAt: new Set() });
+/** The paragraph's text from source offset `position` on, its runs
+ * keeping their ruby and size, laid out in `testCase`'s paragraph, starts
+ * with `head` on its first line, inside the band: the line a boundary at
+ * `position` would start holds it. */
+function startsLineWith(testCase: Case, position: number, head: string): boolean {
+  const runs: string[] = [];
+  const rubyAt = new Set<number>();
+  const sizeAt = new Map<number, number>();
+  let start = 0;
+  let length = 0;
+  for (const run of testCase.runs) {
+    const end = start + run.length;
+    if (end > position) {
+      const size = testCase.sizeAt?.get(start);
+      if (size !== undefined) sizeAt.set(length, size);
+      if (start >= position && testCase.rubyAt.has(start)) rubyAt.add(length);
+      runs.push(run.slice(Math.max(0, position - start)));
+      length += runs.at(-1)!.length;
+    }
+    start = end;
+  }
+  // A retraction fits the moved text and the unit after it in a whole line
+  // as they stand: without a justified line's interword compression and
+  // without a mark hanging past the line's end.
+  const [first] = overflows({ ...testCase, runs, rubyAt, sizeAt, justified: false, overflowPunct: false });
   return first !== undefined && first.text.startsWith(head) && first.over <= 0.01;
+}
+
+/** The source offsets inside a ruby run (not at its start): no line
+ * breaks there, the cell is placed whole. */
+function insideRuby(testCase: Case): Set<number> {
+  const inside = new Set<number>();
+  let start = 0;
+  for (const run of testCase.runs) {
+    if (testCase.rubyAt.has(start)) for (let at = start + 1; at < start + run.length; at += 1) inside.add(at);
+    start += run.length;
+  }
+  return inside;
 }
 
 /** The U+0020 breaks a line ends at that the spaced table forbids although
  * an earlier boundary of the line was legal and the text from it, with the
  * first unit of the next line, fits a line: the cases are those the check
  * can read off the placed text (kinsoku on, the document's table, no
- * label, indent, tab, glue, noBreakHyphen or ruby). */
+ * label, indent, tab, glue or noBreakHyphen). */
 function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]): string[][] {
   const source = testCase.runs.join('');
   // A run language is read only where it names the document's table.
   if (testCase.kinsokuOff || (testCase.runLanguage && testCase.settings.eastAsiaLanguage !== 'ja-JP') || testCase.label || testCase.indentLeft !== 0
-    || testCase.indentFirst !== 0 || testCase.rubyAt.size > 0 || /[\t\u00a0\u2060\u2011]/u.test(source)) return [];
+    || testCase.indentFirst !== 0 || /[\t\u00a0\u2060\u2011]/u.test(source)) return [];
+  const ruby = insideRuby(testCase);
+  // Ruby cells and other sizes leave no fixed advance per character: the
+  // text from a boundary on is laid out, as the line it would start.
+  const laidOut = testCase.grid !== undefined || testCase.rubyAt.size > 0 || (testCase.sizeAt?.size ?? 0) > 0;
+  let lineStart = 0;
   const rules = resolveWordKinsokuRules({ eastAsiaLanguage: testCase.settings.eastAsiaLanguage });
   const start = rules.spacedLineStartForbidden!;
   const end = rules.spacedLineEndForbidden!;
@@ -294,6 +336,8 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
   const found: string[][] = [];
   lines.forEach((line, index) => {
     const following = lines[index + 1];
+    const from = lineStart;
+    lineStart += line.text.length;
     if (!following || !/ $/u.test(line.text) || following.text.startsWith(' ')) return;
     const characters = [...line.text];
     const ink = [...line.text.trimEnd()];
@@ -303,7 +347,8 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
     for (let at = ink.length - 1; at > 0; at -= 1) {
       const before = characters[at - 1]!;
       const after = characters[at]!;
-      if (after === ' ') continue;
+      const position = from + characters.slice(0, at).join('').length;
+      if (after === ' ' || ruby.has(position)) continue;
       let legal: boolean;
       if (before === ' ') {
         const base = [...line.text.slice(0, characters.slice(0, at).join('').length).trimEnd()].at(-1);
@@ -313,12 +358,9 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
           && !rules.lineStartForbidden.has(cp(after)!) && !rules.lineEndForbidden.has(cp(before)!);
       }
       // The line's spaces move with the text and no longer trail.
-      // On a character grid the text from the boundary on is laid out, as
-      // the line it would start.
       const moved = characters.slice(at).join('');
-      if (legal && (testCase.grid
-        ? startsLineWith(testCase, moved + lines.slice(index + 1).map((other) => other.text).join(''),
-          moved + [...following.text].slice(0, unit).join(''))
+      if (legal && (laidOut
+        ? startsLineWith(testCase, position, moved + [...following.text].slice(0, unit).join(''))
         : (characters.length - at + unit) * 10 <= testCase.band)) {
         found.push([line.text, following.text]);
         return;
@@ -401,8 +443,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // CJK text, a Latin word, spaces and a closing mark, at every offset to
     // the band, in every table, with and without overflowPunct, in
     // compatibility modes 14 and 15, on character grids too (both kinds,
-    // with narrowed and widened pitches); and the mark both tables forbid
-    // across the spaces on either side of them, before a Latin word.
+    // with narrowed and widened pitches), with ruby cells and mixed font
+    // sizes; and the mark both tables forbid across the spaces on either
+    // side of them, before a Latin word.
     const next = random(2546);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const found: unknown[] = [];
@@ -424,9 +467,11 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       // gap behind (none at a line start) admits the move.
       const spaces = 1 + Math.floor(next() * 2);
       const tail = 1 + Math.floor(next() * 3);
+      // Marks on both edges follow CJK text or a Latin word and its space;
+      // the word after the spaces is led by a mark or not.
       const text = bothEdges
-        ? `${pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * 3))}${pick([...table.end])}${' '.repeat(spaces)}`
-          + `${pick([...table.start])}${'xyz'.slice(0, tail)}${next() < 0.5 ? ` ${word}` : ''}`
+        ? `${next() < 0.5 ? pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * 3)) : 'ab '}${pick([...table.end])}${' '.repeat(spaces)}`
+          + `${next() < 0.5 ? pick([...table.start]) : ''}${'xyz'.slice(0, tail)}${next() < 0.5 ? ` ${word}` : ''}`
         : !autoSpace
         ? `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`
         : `${pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * (spaces + tail)))}${'a'.repeat(band / 10 - spaces - 1 - tail)}`
@@ -437,8 +482,23 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         runs.push(rest.slice(0, cut));
         rest = rest.slice(cut);
       }
+      // Most cases run each word after spaces apart, and some of those runs
+      // carry ruby (a cell placed whole) or other font sizes: the moved text
+      // and the unit after it are then no fixed number of characters.
+      const rubyAt = new Set<number>();
+      const sizeAt = new Map<number, number>();
+      if (next() < 0.7) {
+        runs.splice(0, runs.length, ...runs.flatMap((run) => run.split(/(?<= )(?=[^ ])/u)));
+        const sized = next() < 0.5;
+        let start = 0;
+        for (const run of runs) {
+          if (run.length <= 3 && !run.includes(' ') && next() < 0.6) rubyAt.add(start);
+          if (sized) sizeAt.set(start, pick([16, 20, 24, 28]));
+          start += run.length;
+        }
+      }
       const testCase: Case = {
-        runs, rubyAt: new Set(), settings: { ...(language ? { eastAsiaLanguage: language } : {}),
+        runs, rubyAt, sizeAt, rubyPt: pick([5, 6]), settings: { ...(language ? { eastAsiaLanguage: language } : {}),
           compatibilityMode: next() < 0.5 ? 14 : 15 },
         // The gap needs the run's East Asian language (ja-JP documents only,
         // so the table is the document's).

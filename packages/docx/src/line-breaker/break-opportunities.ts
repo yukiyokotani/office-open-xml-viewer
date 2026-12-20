@@ -431,12 +431,16 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     );
     if (currentLineHasVisibleText) {
       let trailingTailWidth = w;
+      const tail: LineStartPiece[] = [{ segment: s, text: s.text }];
       for (const candidate of breakerState.queue) {
         if (!('text' in candidate) || candidate.paragraphFinalIdeographicSpaceTail !== true) break;
         trailingTailWidth += segAdvance(candidate);
+        tail.push({ segment: candidate, text: candidate.text });
       }
       if (!fitsLineWidth(breakerState.currentWidth + trailingTailWidth, availW())) {
-        if (!endLineBefore(context, s, trailingTailWidth)) breakerState.queue.unshift(s);
+        if (!endLineBefore(context, s, trailingTailWidth, undefined, () => ({ pieces: tail, width: trailingTailWidth }))) {
+          breakerState.queue.unshift(s);
+        }
         return;
       }
     }
@@ -455,7 +459,9 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
         !fitsLineWidth(breakerState.currentWidth + regionWidth, availW()) &&
         !recordOnDemandFixedUnit(context, regionWidth)
       ) {
-        if (endLineBefore(context, s, regionWidth)) return;
+        // The region is one fixed cell, off the grid's blocks.
+        if (endLineBefore(context, s, regionWidth, undefined,
+          () => ({ pieces: [{ segment: s, naturalPx: regionWidth }], width: regionWidth }))) return;
       }
       // The region is one fixed cell: it cannot be forced into a narrower gap.
       if (breakerState.currentLine.length === 0 && !context.fitsMeasuredWidth(regionWidth, availW())) {
@@ -2029,21 +2035,14 @@ function minimalUnit(context: BreakOpportunityIteratorContext, s: LayoutTextSeg,
   return () => ({ pieces: [{ segment: s, text: context.minimalLegalText(s) }], width });
 }
 
-/** The pieces of a unit that is all text, as endLineBefore measures them. */
-function linePieces(
-  pieces: readonly Readonly<{ segment: LayoutSeg; text: string }>[],
-): readonly LineStartPiece[] | undefined {
-  return pieces.every((piece) => 'text' in piece.segment) ? pieces as readonly LineStartPiece[] : undefined;
-}
-
 function endLineBefore(
   context: BreakOpportunityIteratorContext,
   s: LayoutTextSeg,
   unitWidth: number,
-  emergencyLeadWidth?: number,
-  /** The text of the unit `unitWidth` fits, where it is all text, with the
-   * width its caller measured it before that fit. */
-  unitText?: () => UnitText,
+  emergencyLeadWidth: number | undefined,
+  /** The pieces of the unit `unitWidth` fits, with the width its caller
+   * measured them before that fit. */
+  unitText: () => UnitText,
 ): boolean {
   const { breakerState } = context;
   // `emergencyLeadWidth`: the unit may break after its first legal piece,
@@ -2053,10 +2052,9 @@ function endLineBefore(
   // (KinsokuLine.lineStartAdvance).
   const tables = perLanguageTables(context.kinsoku);
   const nextLine = tables ? lineFitWidth(context, breakerState.lineMaxWidth) : wholeLineMeasure(context);
-  const unit = { width: unitWidth, ...(tables && unitText ? { text: unitText } : {}) };
-  const emergencyLead = emergencyLeadWidth === undefined ? undefined : {
-    width: emergencyLeadWidth, ...(tables ? { text: minimalUnit(context, s, emergencyLeadWidth) } : {}),
-  };
+  const unit = { width: unitWidth, text: unitText };
+  const emergencyLead = emergencyLeadWidth === undefined ? undefined
+    : { width: emergencyLeadWidth, text: minimalUnit(context, s, emergencyLeadWidth) };
   const retraction = context.retractLineEndForbidden(s, (moved) => context.fitsMeasuredWidth(moved(unit), nextLine)
     || (emergencyLead !== undefined && context.fitsMeasuredWidth(moved(emergencyLead), nextLine)));
   // A forbidden end that cannot move (it is all the line holds) stays
@@ -2105,10 +2103,14 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
     if (!('text' in follower) || placedUnitOf(follower) !== unit) break;
     followers.push(follower);
   }
-  const unitWidth = context.prospectiveCellAdvance([
+  const pieces = [
     { segment: s, naturalPx: w },
     ...followers.map((follower) => ({ segment: follower, naturalPx: context.segNaturalAdvance(follower) })),
-  ]) - (context.prospectiveSnapAdvance(s, w) - wForFit);
+  ];
+  const cellAdvance = context.prospectiveCellAdvance(pieces);
+  const unitWidth = cellAdvance - (context.prospectiveSnapAdvance(s, w) - wForFit);
+  // The cell as the line it would start places it.
+  const cell = { width: unitWidth, text: () => ({ pieces, width: cellAdvance }) };
   if (fitsMeasuredWidth(breakerState.currentWidth + unitWidth, availW())
     || (breakerState.currentLine.length > 0 && recordOnDemandFixedUnit(context, unitWidth))) {
     admit();
@@ -2130,7 +2132,7 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   // with the cell when both fit a whole line. The cell itself is never split.
   const leaderForbidden = context.lineEdgeRules.enabled
     && context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-  const retraction = leaderForbidden ? context.retractCurrentLineForLeadingKinsoku(s) : undefined;
+  const retraction = leaderForbidden ? context.retractCurrentLineForLeadingKinsoku(s, undefined, cell) : undefined;
   // Under the per-language tables the cell begins the next line where the
   // leader may begin it after all (retractLeadingKinsoku answers 'none'
   // after a text item): after U+0020 spaces the across-space table allows,
@@ -2151,7 +2153,7 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
     queueRetraction(breakerState.queue, retraction);
     return;
   }
-  if (!endLineBefore(context, s, unitWidth)) breakerState.queue.unshift(s);
+  if (!endLineBefore(context, s, unitWidth, undefined, cell.text)) breakerState.queue.unshift(s);
 }
 
 /** §17.3.1.21 under the per-language tables: whether a mark at `split` of
@@ -2300,7 +2302,7 @@ function prepareAtomicTextFit(
         // §17.3.1.16: a line-end-forbidden end moves down when it fits
         // beside the leader's first legal piece, as the leader may break
         // there on the fresh line.
-        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s), () => ({ pieces: linePieces(whole.pieces), width: whole.width }))) return true;
+        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s), () => whole)) return true;
         // A forbidden end that cannot move kept the line open: the leader
         // goes on to its emergency split beside it.
         if (breakerState.currentLine.length === 0) {
@@ -2357,7 +2359,7 @@ function prepareAtomicTextFit(
       // line-end-forbidden end moves down beside the unit's first piece.
       const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
       if (endLineBefore(context, s, groupFitWidth, hardUnit ? context.minimalLegalTextWidth(s) : undefined,
-        () => ({ pieces: linePieces(group.pieces), width: group.width }))) return true;
+        () => group)) return true;
     }
   }
 
@@ -2384,7 +2386,7 @@ function prepareAtomicTextFit(
   ) {
     let chunkW = w;
     let chunkTrail = trailingSpaceW;
-    const chunkTail: { segment: LayoutSeg }[] = [{ segment: s }];
+    const chunkTail: { segment: LayoutTextSeg }[] = [{ segment: s }];
     let next = breakerState.queue.peek();
     // Unread text of an overlong source follows `s` (overlong-window.ts).
     if (!s.text.endsWith(' ') && !holdsUnreadText(s)) {
@@ -2413,7 +2415,7 @@ function prepareAtomicTextFit(
       fitsLineWidth(chunkWForFit, wholeLineMeasure(context))
     ) {
       if (endLineBefore(context, s, chunkWForFit, undefined,
-        () => ({ pieces: linePieces(chunkTail.map(({ segment }) => ({ segment, text: (segment as LayoutTextSeg).text }))), width: chunkW }))) return true;
+        () => ({ pieces: chunkTail.map(({ segment }) => ({ segment, text: segment.text })), width: chunkW }))) return true;
     }
   }
   return false;

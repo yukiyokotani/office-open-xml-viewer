@@ -27,7 +27,7 @@ import {
 import { createLineBreakerState, prepareBreakQueue } from './break-queue.js';
 import { SegmentQueue } from './segment-queue.js';
 import { buildFont } from './font-routes.js';
-import { type CrossRunKinsokuRetraction, type MovedAdvance } from './kinsoku.js';
+import { type CrossRunKinsokuRetraction, type FollowingUnit, type MovedAdvance } from './kinsoku.js';
 import { iterateBreakOpportunities } from './break-opportunities.js';
 import { finalizeRetainedLineShapes } from './line-finalize.js';
 import {
@@ -411,8 +411,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
    * leader on the current line instead of weakening the authored constraint.
    */
   const retractCurrentLineForLeadingKinsoku = (
-    next: LayoutTextSeg, gluedMember?: { readonly unitStart: number },
-  ): CrossRunKinsokuRetraction => performRetractCurrentLineForLeadingKinsoku(operationState, next, gluedMember);
+    next: LayoutTextSeg, gluedMember?: { readonly unitStart: number }, nextUnit?: FollowingUnit,
+  ): CrossRunKinsokuRetraction => performRetractCurrentLineForLeadingKinsoku(operationState, next, gluedMember, nextUnit);
   const retractToUnprotectedBoundary = (): CrossRunKinsokuRetraction =>
     performRetractToUnprotectedBoundary(operationState);
   const retractLineEndForbidden = (

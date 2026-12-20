@@ -86,26 +86,28 @@ export interface KinsokuLine {
   ) => number;
 }
 
-/** Text of a segment, measured as it would be placed. */
-export interface LineStartPiece {
-  readonly segment: LayoutTextSeg;
-  readonly text: string;
-}
+/** A piece of the unit that follows moved text, as the line builder places
+ * it (performAddToLine): text of a segment, measured as it would be
+ * placed, or a whole item with the natural width its placement is given (a
+ * ruby cell's pieces, a fixed fitText region). */
+export type LineStartPiece =
+  | Readonly<{ segment: LayoutTextSeg; text: string }>
+  | Readonly<{ segment: LayoutSeg; naturalPx: number }>;
 
 /** The unit that follows text a retraction moves down, `width` wide as its
- * caller fits it. With its `text` (the pieces, read on demand, and the
- * width its caller measured them before that fit), the line it starts
- * measures the pieces after the moved text (a character grid allocates them
- * in the same blocks), and what the fit adds to or takes from that measure
- * (spaces it charges or leaves hanging) applies after them. */
+ * caller fits it. Its `text` (the pieces, read on demand, and the width its
+ * caller measured them before that fit) is measured on the line it starts
+ * after the moved text (a character grid allocates them in the same
+ * blocks), and what the fit adds to or takes from that measure (spaces it
+ * charges or leaves hanging) applies after them. */
 export interface FollowingUnit {
   readonly width: number;
-  readonly text?: () => UnitText;
+  readonly text: () => UnitText;
 }
 
-/** The text of a {@link FollowingUnit}: its pieces where it is all text. */
+/** The pieces of a {@link FollowingUnit}. */
 export interface UnitText {
-  readonly pieces: readonly LineStartPiece[] | undefined;
+  readonly pieces: readonly LineStartPiece[];
   readonly width: number;
 }
 
