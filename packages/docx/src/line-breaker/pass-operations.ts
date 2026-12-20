@@ -12,9 +12,7 @@ import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
-import {
-  enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, lineBreakClass, type LineGap,
-} from '@silurus/ooxml-core';
+import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
@@ -1173,12 +1171,21 @@ export function isListLabelItem(segment: LayoutTextSeg | LayoutImageSeg | Layout
   return 'listLabel' in segment && segment.listLabel !== undefined;
 }
 
-/** Classes of a Latin word's letters and digits (UAX #14 AL, HL, NU). */
-const WORD_LETTER_CLASSES: ReadonlySet<string> = new Set(['AL', 'HL', 'NU']);
+/** A letter or digit of a word that breaks only at spaces: any Unicode
+ * letter or number outside the scripts that break between characters (CJK)
+ * or by dictionary (South-East Asian). */
+const WORD_LETTER_RE = /[\p{L}\p{N}]/u;
+const NON_WORD_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Yi}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tai_Tham}\p{Script=New_Tai_Lue}]/u;
 
-function wordLetter(cp: number | undefined): boolean {
-  return cp !== undefined && !isCjkBreakChar(cp) && WORD_LETTER_CLASSES.has(lineBreakClass(cp));
+function wordLetter(character: string | undefined): boolean {
+  return character !== undefined && !isCjkBreakChar(character.codePointAt(0)!)
+    && WORD_LETTER_RE.test(character) && !NON_WORD_SCRIPT_RE.test(character);
 }
+
+/** A character that extends the grapheme cluster before it (UAX #29
+ * Extend, ZWJ, SpacingMark: marks, joiners, variation selectors, tags). */
+const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]$/u;
 
 /** WORD_KINSOKU_TABLES library policy: whether the line about to close,
  * laid out under the per-language tables, is one the established rules
@@ -1227,16 +1234,29 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   return !fitsLineWidth(ink, allowance);
 }
 
-/** The text item a line ends with, and the one it begins with (list labels
- * skipped), when both are text. */
-function lineEndText(line: readonly LayoutSeg[]): string | undefined {
-  const last = line.at(-1);
-  return last !== undefined && 'text' in last ? last.text : undefined;
+/** The base character of the grapheme cluster a line ends with, read back
+ * over extending characters across text segments; undefined where an item
+ * that is not text ends the line. */
+function lineEndBase(line: readonly LayoutSeg[]): string | undefined {
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item)) return undefined;
+    const characters = [...item.text];
+    for (let at = characters.length - 1; at >= 0; at -= 1) {
+      if (!CLUSTER_EXTEND_RE.test(characters[at]!)) return characters[at];
+    }
+  }
+  return undefined;
 }
 
-function lineStartText(line: readonly LayoutSeg[]): string | undefined {
-  const first = line.find((item) => !isListLabelItem(item as LayoutTextSeg));
-  return first !== undefined && 'text' in first ? first.text : undefined;
+/** The character a line begins with (list labels skipped), when text. */
+function lineStartCharacter(line: readonly LayoutSeg[]): string | undefined {
+  for (const item of line) {
+    if (isListLabelItem(item as LayoutTextSeg)) continue;
+    if (!('text' in item)) return undefined;
+    if (item.text.length > 0) return String.fromCodePoint(item.text.codePointAt(0)!);
+  }
+  return undefined;
 }
 
 /** WORD_KINSOKU_TABLES library policy, the second half of
@@ -1249,11 +1269,11 @@ function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
   if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
   const previous = breakerState.lines.at(-1);
   if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
-  const end = lineEndText(previous.segments);
-  const start = lineStartText(breakerState.currentLine);
-  if (end === undefined || start === undefined || end.length === 0) return false;
-  return wordLetter(end.codePointAt(end.length - (/[\uDC00-\uDFFF]$/.test(end) ? 2 : 1)))
-    && wordLetter(start.codePointAt(0));
+  // The base of the cluster the line ends with, and the line's lead: a
+  // mark extending that cluster continues the word too.
+  const start = lineStartCharacter(breakerState.currentLine);
+  return wordLetter(lineEndBase(previous.segments))
+    && (wordLetter(start) || (start !== undefined && CLUSTER_EXTEND_RE.test(start)));
 }
 
 export function performFlush(

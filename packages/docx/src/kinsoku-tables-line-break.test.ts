@@ -7,7 +7,8 @@ import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './typ
 // WORD_KINSOKU_TABLES: Word's per-language kinsoku tables, applied between
 // characters and across U+0020 spaces.
 
-/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt), combining
+ * marks none. */
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
@@ -18,7 +19,7 @@ function makeCtx(): CanvasRenderingContext2D {
     measureText: (s: string) => {
       const p = px();
       return {
-        width: [...s].length * p * 0.5,
+        width: [...s.replace(/\p{M}/gu, '')].length * p * 0.5,
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
       } as TextMetrics;
@@ -499,5 +500,17 @@ describe('the established rules lay out what the tables would overflow or cut', 
     const result = lines(['hello banana 。¢banana'], options);
     expect(result).toEqual(['hello banana 。', '¢banana']);
     for (const line of layoutLines(['hello banana 。¢banana'], options)) expect(inkOverflow(line, 140)).toBeLessThanOrEqual(0);
+  });
+});
+
+describe('a Latin word with combining marks', () => {
+  it('reads the cut at the base of the last grapheme cluster', () => {
+    // A zh-TW document with a ja-JP run: ¢ may not begin a line after the
+    // space, and the word before it cannot move; e + U+0301 has no advance
+    // of its own. The tables would end the line after the mark, inside the
+    // word: the paragraph takes the established placement.
+    const options: Options = { settings: { eastAsiaLanguage: 'zh-TW' }, section: { pageWidth: 180 },
+      run: { langEastAsia: 'ja-jp' } };
+    expect(lines(['ab expe\u0301rience ¢x'], options)).toEqual(['ab expe\u0301rience ', '¢x']);
   });
 });
