@@ -16,6 +16,21 @@ import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './typ
 // list labels, indents and document grids.
 
 let established = false;
+// The inert shortcut (kinsokuTablesInert), switchable, and how often it
+// admitted a paragraph.
+let inertShortcut = true;
+let inertAdmitted = 0;
+vi.mock('./line-breaker/kinsoku-inert.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./line-breaker/kinsoku-inert.js')>();
+  return {
+    ...actual,
+    kinsokuTablesInert: (...args: Parameters<typeof actual.kinsokuTablesInert>) => {
+      const inert = inertShortcut && actual.kinsokuTablesInert(...args);
+      if (inert) inertAdmitted += 1;
+      return inert;
+    },
+  };
+});
 vi.mock('@silurus/ooxml-core', async (importOriginal) => {
   const core = await importOriginal<typeof import('@silurus/ooxml-core')>();
   // Shared per toggle, as the Word defaults are: a document without a custom
@@ -647,42 +662,60 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     }
   });
 
-  it('lays text no rule set reads out as the established rules do, without their second layout', () => {
-    // kinsokuTablesInert: words of ASCII letters split into runs only at
-    // spaces, or letters and digits in any runs with no space (digit groups
-    // and other script slots are segments of their own, glued to the
-    // letters); the tables flag none of their lines.
+  it('lays text the inert shortcut admits out as the guard does without it', () => {
+    // kinsokuTablesInert skips the guard only where the tables and the
+    // established rules agree: text from every table member of every
+    // language, Latin letters, digits and combining marks, in any runs,
+    // under each language and custom tables, lays out alike with the
+    // shortcut and without it (the guard then decides).
     const next = random(2669);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
-    const word = (characters: string) => Array.from({ length: 1 + Math.floor(next() * 14) },
-      () => pick([...characters])).join('');
-    for (let index = 0; index < 300; index += 1) {
-      const spaced = next() < 0.5;
-      const text = spaced
-        ? Array.from({ length: 1 + Math.floor(next() * 6) }, () => word('abcxyz'))
-          .join(' '.repeat(1 + Math.floor(next() * 2)))
-        : word('abcxyz0129éß').repeat(1 + Math.floor(next() * 4));
-      const runs = spaced ? text.split(/(?<= )(?=[^ ])/u) : [];
-      for (let rest = text; !spaced && rest.length > 0;) {
-        const cut = 1 + Math.floor(next() * rest.length);
+    const members = [...new Set(Object.values(WORD_KINSOKU_TABLES).flatMap((table) => [...table.start, ...table.end]))];
+    const plain = [...'abcxyzAB0129', 'e\u0301', 'ß'];
+    const layout = (testCase: Case, shortcut: boolean) => {
+      inertShortcut = shortcut;
+      try {
+        return overflows(testCase).map((line) => line.text);
+      } finally {
+        inertShortcut = true;
+      }
+    };
+    let admitted = 0;
+    for (let index = 0; index < 600; index += 1) {
+      const pool = next() < 0.5 ? plain : [...plain, ...Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(members))];
+      const word = () => Array.from({ length: 1 + Math.floor(next() * 12) }, () => pick(pool)).join('');
+      const text = next() < 0.5 ? Array.from({ length: 1 + Math.floor(next() * 5) }, word).join(' ') : word().repeat(1 + Math.floor(next() * 3));
+      const runs: string[] = [];
+      for (let rest = text; rest.length > 0;) {
+        const cut = next() < 0.4 ? rest.length : 1 + Math.floor(next() * rest.length);
         runs.push(rest.slice(0, cut));
         rest = rest.slice(cut);
       }
+      const language = pick(LANGUAGES);
+      const custom = next() < 0.3 ? { kinsokuCustomTables: {
+        [pick(['noLineBreaksBefore', 'noLineBreaksAfter'] as const)]: [{ lang: language ?? 'ja-JP', val: `${pick(plain)}${pick(members)}` }],
+      } } : {};
       const testCase: Case = {
-        runs, rubyAt: new Set(), settings: { eastAsiaLanguage: pick(['ja-JP', 'zh-CN', 'ko-KR']), compatibilityMode: pick([14, 15]) },
-        kinsokuOff: false, runLanguage: false, justified: next() < 0.3, overflowPunct: next() < 0.5, band: pick(BANDS),
+        runs, rubyAt: new Set(), settings: { ...(language ? { eastAsiaLanguage: language } : {}), compatibilityMode: pick([14, 15]), ...custom },
+        kinsokuOff: false, runLanguage: false, justified: next() < 0.3, overflowPunct: next() < 0.5, band: pick([50, ...BANDS]),
         label: false, indentLeft: 0, indentFirst: 0,
         ...(next() < 0.3 ? { grid: { type: pick(['snapToChars', 'linesAndChars'] as const), charSpace: pick([-4096, 0, 4096]) } } : {}),
       };
-      const before = fallbackCount();
-      const tables = overflows(testCase).map((line) => line.text);
-      expect(fallbackCount(), text).toBe(before);
-      established = true;
-      try {
-        expect(tables, text).toEqual(overflows(testCase).map((line) => line.text));
-      } finally {
-        established = false;
-      }
+      const before = inertAdmitted;
+      const shortcut = layout(testCase, true);
+      if (inertAdmitted === before) continue;
+      admitted += 1;
+      expect(shortcut, `${index} ${text}`).toEqual(layout(testCase, false));
+    }
+    expect(admitted).toBeGreaterThan(100);
+    // A line-start-forbidden letter of the zh-CN table (ˇ, ˉ) is no inert text.
+    for (const mark of ['ˇ', 'ˉ']) {
+      const testCase: Case = {
+        runs: [`hello${mark}`], rubyAt: new Set(), settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 },
+        kinsokuOff: false, runLanguage: false, justified: false, overflowPunct: false, band: 50,
+        label: false, indentLeft: 0, indentFirst: 0,
+      };
+      expect(layout(testCase, true)).toEqual(['hello', mark]);
     }
   });
 

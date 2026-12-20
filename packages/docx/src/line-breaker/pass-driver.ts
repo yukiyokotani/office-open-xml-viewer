@@ -72,7 +72,6 @@ import {
   performRetractLineEndForbidden,
   performProspectiveCellAdvance,
   performKeepLeadingKinsokuWithCurrentLine,
-  kinsokuTablesInert,
 } from './pass-operations.js';
 import type { PassOperationState } from './pass-operations.js';
 
@@ -439,8 +438,6 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     ...input,
     lineEdgeRules,
     paragraphFirstIndent: input.firstIndent,
-    kinsokuTablesInert: widthPolicy === 'bounded' && kinsoku.spacedLineStartForbidden !== undefined
-      && kinsokuTablesInert(segs),
     reservePrefixWork: createPrefixWorkBudget(scaleInternalLimit(PREFIX_WORK_LIMIT_UTF16, input.internalLimitScale)),
     probeHeights,
     probeFloors,

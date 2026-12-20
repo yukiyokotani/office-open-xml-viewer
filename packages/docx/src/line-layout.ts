@@ -17,6 +17,7 @@ export { docGridLineCells, eastAsianGridCountSinglePx, lineBoxHeight, emptyLineN
 export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, findNearbyFontSize, resolveFieldText, hasCJKBreakOpportunity, isRtlBidiLang, splitByComplexScript, splitByEastAsia, splitDigitGroups, splitTextForLayout } from './line-breaker/text-runs.js';
 export { fitCJKPrefix } from './line-breaker/fit-search.js';
 export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
+export { kinsokuTablesInert } from './line-breaker/kinsoku-inert.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';
 export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builder.js';
 
