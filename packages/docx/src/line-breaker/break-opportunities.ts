@@ -2123,31 +2123,37 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   if (!endLineBefore(context, s, unitWidth)) breakerState.queue.unshift(s);
 }
 
-/** §17.3.1.21 under the per-language tables: the content before the mark
- * at `split` of `s` (the line and the segment's prefix) runs past the band,
- * where a mark may not hang after it: U+0020 spaces, which stop trailing
- * once the mark follows them, or, under a measured CjkClosingMarkHang
- * policy with kinsoku on, a mark that already hangs. Without the second
- * case a pair of closing marks at the band would hang both, and the
- * paragraph would fall back to the established rules (paragraph-measure.ts).
- * The band is the one the line is set to: with the compression its
- * admissions accepted, and, for the spaces, with the compression of the
- * line's marks that WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND admits for
- * the content before them ({@link spacesFitCompressedLine}). */
-function hangFollowsOverflow(
+/** §17.3.1.21 under the per-language tables: whether a mark at `split` of
+ * `s` may hang after the content before it (the line and the segment's
+ * prefix), and the punctuation compression that content then takes: none
+ * where it may not, 0 where the line takes no more than it already did.
+ * A mark may not hang where that content runs past the band after U+0020
+ * spaces, which stop trailing once the mark follows them, or, under a
+ * measured CjkClosingMarkHang policy with kinsoku on, after a mark that
+ * already hangs. Without the second case a pair of closing marks at the
+ * band would hang both, and the paragraph would fall back to the
+ * established rules (paragraph-measure.ts). The band is the one the line is
+ * set to: with the compression its admissions accepted, and, for the
+ * spaces, with the compression of the line's marks that
+ * WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND admits for the content before
+ * them, which the line then takes (the commit records it, and the closed
+ * line materializes it). */
+function markHangCompression(
   context: BreakOpportunityIteratorContext, s: LayoutTextSeg, allChars: readonly string[], split: number,
-): boolean {
+): number | undefined {
   const { breakerState, availW } = context;
   const before = split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine);
-  if (before === undefined || !perLanguageTables(context.kinsoku)) return false;
-  const width = breakerState.currentWidth + context.strAdvance(s, allChars.slice(0, split).join(''));
+  if (before === undefined || !perLanguageTables(context.kinsoku)) return 0;
+  const head = allChars.slice(0, split).join('');
+  const width = breakerState.currentWidth + context.strAdvance(s, head);
   if (before === ' ') {
-    return !fitsLineWidth(width, availW() + breakerState.justifiedCompressionPx + breakerState.punctuationCompressionPx)
-      && !spacesFitCompressedLine(context, s, allChars.slice(0, split).join(''), width);
+    const needed = Math.max(0, width - availW() - breakerState.justifiedCompressionPx);
+    if (fitsLineWidth(needed, breakerState.punctuationCompressionPx)) return 0;
+    return spacesFitCompressedLine(context, s, head, width) ? needed : undefined;
   }
   return context.cjkClosingMarkHang !== undefined && context.kinsoku.enabled
     && wordIsOverflowPunctuation(before, s.eastAsiaLanguage, true)
-    && !fitsLineWidth(width, availW() + breakerState.punctuationCompressionPx);
+    && !fitsLineWidth(width, availW() + breakerState.punctuationCompressionPx) ? undefined : 0;
 }
 
 /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: whether the compression of
@@ -2491,7 +2497,11 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     }
     return codePointsBefore[kinsokuAdjustedSplit(clusters, whole, kinsoku, minimum)]!;
   };
+  // The punctuation compression a prefix ending with a hanging mark makes
+  // the line take (markHangCompression), by that prefix.
+  const hangCompressions = new Map<string, number>();
   const proposedPrefixFor = (split: number, extensions: boolean): string => {
+    let hangCompression: number | undefined;
     const hangingCandidate =
       extensions &&
       overflowPunct &&
@@ -2505,10 +2515,11 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       (breakerState.currentLine.length > 0 || split > 0) &&
       // §17.3.1.21: only the mark hangs. U+0020 spaces before it stop
       // trailing once it follows them, so they must fit inside the band with
-      // the content before them; otherwise the line breaks as usual. Under a
+      // the content before them (the marks' compression the line then takes
+      // included); otherwise the line breaks as usual. Under a
       // measured policy with kinsoku on, no mark hangs after one already past
       // the band.
-      !hangFollowsOverflow(context, s, allChars, split) &&
+      (hangCompression = markHangCompression(context, s, allChars, split)) !== undefined &&
       // word-justification-punctuation-hang (the following character may
       // sit in a later queued segment).
       !wordCjkClosingMarkHangRefused(
@@ -2548,7 +2559,12 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         )
       : adjusted;
     const proposedPrefix = allChars.slice(0, proposedSplit).join('').length;
-    return s.text.slice(0, legalTextSplitAtOrBefore(s, proposedPrefix, minSplit > 0 ? 1 : 0));
+    const prefix = s.text.slice(0, legalTextSplitAtOrBefore(s, proposedPrefix, minSplit > 0 ? 1 : 0));
+    if (typeof hangingSplit === 'number' && (hangCompression ?? 0) > 0
+      && prefix.length >= allChars.slice(0, hangingSplit).join('').length) {
+      hangCompressions.set(prefix, hangCompression!);
+    }
+    return prefix;
   };
   let mixedSpaceExtended = false;
   const naturalRawSplit = [...rawPrefix].length;
@@ -2787,6 +2803,9 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       context.markMixedSpacesCompressed();
     }
     if (justifiedOverflow > 0) breakerState.justifiedCompressionPx = justifiedOverflow;
+    // A mark hanging after spaces the marks' compression keeps inside the
+    // band: the line takes that compression.
+    punctuationOverflow = Math.max(punctuationOverflow, hangCompressions.get(prefix) ?? 0);
     if (punctuationOverflow > 0) breakerState.punctuationCompressionPx = punctuationOverflow;
     // Grid advance for the head piece — the same model as the line box / draw.
     const pw = strNaturalAdvance(s, prefix);

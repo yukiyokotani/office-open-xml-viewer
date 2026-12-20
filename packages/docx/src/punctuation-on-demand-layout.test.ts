@@ -105,8 +105,12 @@ function layout(body: string, sectPr = '', settings?: string) {
   return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages;
 }
 
+/** Marks whose ink ends a quarter em into their cell when they end a text. */
+let inkEndsEarly = /[、）]$/u;
+
 /** Ideographs and marks a full em, ASCII half an em; the ink of a trailing 、
- * or ） ends a quarter em into its cell. */
+ * or ） (and of the marks of {@link inkEndsEarly}) ends a quarter em into
+ * its cell. */
 function measureContext(): CanvasRenderingContext2D {
   let font = '10px serif';
   return {
@@ -121,7 +125,7 @@ function measureContext(): CanvasRenderingContext2D {
       return {
         width,
         actualBoundingBoxLeft: 0,
-        actualBoundingBoxRight: /[、）]$/u.test(text) ? width - 0.75 * px : width,
+        actualBoundingBoxRight: inkEndsEarly.test(text) ? width - 0.75 * px : width,
         fontBoundingBoxAscent: px * 0.8,
         fontBoundingBoxDescent: px * 0.2,
         actualBoundingBoxAscent: px * 0.8,
@@ -283,6 +287,30 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       expect(texts).toEqual(['甲甲甲（ 幅 ）甲甲、甲甲（ mm ）', `とする。${'甲'.repeat(9)}`, '（ 1 ）で変わらない。']);
       const end = Math.max(...node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.origin.xPt + piece.advancePt : 0));
       expect(end).toBeLessThanOrEqual(72 + bandPt + 1e-6);
+    }
+  });
+
+  it('hangs a mark after spaces only with the compression the line takes', () => {
+    // （ mm ） （ mm ）。 （ 幅 ） in an 81pt band (overflowPunct on): the line
+    // paints at most its one hanging final mark past the band, never content
+    // the marks' compression would admit but the line does not take.
+    inkEndsEarly = /[、）。]$/u;
+    try {
+      const node = layout(paragraph(run10('（ mm ） （ mm ）。 （ 幅 ）'), { bandPt: 81 }), '', settings())[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      const lines = node.lines.map((line) => line.placements
+        .filter((piece) => piece.kind === 'text' && piece.text.trim().length > 0));
+      for (const line of lines) {
+        // Ink end of the line, less its trailing spaces and one final mark.
+        const last = line.at(-1)!;
+        if (last.kind !== 'text') continue;
+        const end = last.origin.xPt + last.advancePt * last.text.trimEnd().length / last.text.length;
+        const markPt = /[）。]$/u.test(last.text.trimEnd()) ? 10 : 0;
+        expect(end - markPt).toBeLessThanOrEqual(72 + 81 + 1e-6);
+      }
+    } finally {
+      inkEndsEarly = /[、）]$/u;
     }
   });
 
