@@ -604,4 +604,30 @@ describe('a mark hanging past the band under the tables', () => {
     // rules, which measure the mark as placed and keep it at the line end.
     expect(lines(['漢漢漢（abcd xxxxx'], options)).toEqual(['漢漢漢（', 'abcd ', 'xxxx', 'x']);
   });
+
+  it('fits text a retraction moves down on a character grid as the line it starts', () => {
+    const grid = (docGridType: 'snapToChars' | 'linesAndChars', docGridCharSpace: number): Options => ({
+      settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 } as DocSettings,
+      section: { pageWidth: 125, docGridType, docGridLinePitch: 24, docGridCharSpace },
+    });
+    // An 85 pt band: neither the spaces after ‘ nor those before ‖ may end
+    // the line. ‘ moves down with its spaces, and on a snapToChars grid the
+    // line it starts allocates ‘, the spaces, ‖ and xyz as one Latin block
+    // (72 pt at a 18 pt pitch), not by the cells they took after 漢 or
+    // each alone.
+    expect(lines(['漢‘  ‖xyz'], grid('snapToChars', -4096))).toEqual(['漢', '‘  ‖xyz']);
+    expect(lines(['漢‘  ‖xyz'], grid('snapToChars', 4096))).toEqual(['漢', '‘  ‖xyz']);
+    expect(lines(['漢‘  ‖xyz'], grid('linesAndChars', -4096))).toEqual(['漢‘  ‖xyz']);
+    expect(lines(['漢‘  ‖xyz'], grid('linesAndChars', 4096))).toEqual(['漢', '‘  ‖xyz']);
+    // The unit after the moved 《 is a glued group whose last piece is the
+    // head of a segment: only that head's cells are allocated, so 《 moves
+    // down and leads the group.
+    const kana: Options = {
+      settings: { compatibilityMode: 15 } as DocSettings, paragraph: { overflowPunct: true, indentLeft: 15 },
+      section: { pageWidth: 200, docGridType: 'snapToChars', docGridLinePitch: 24, docGridCharSpace: -4096 },
+    };
+    expect(lines(['aaaaaa글글中中中カタカナab12', 'abcdef《xxxx◾xxxx・︹｀｡中abcdef-‰ ab﹞'], kana)).toEqual([
+      'aaaaaa글글中中', '中カタカナ', 'ab12abcdef', '《xxxx◾xxxx・︹', '｀｡中abcdef-‰ ', 'ab﹞',
+    ]);
+  });
 });

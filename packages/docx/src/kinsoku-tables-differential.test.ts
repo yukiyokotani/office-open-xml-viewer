@@ -268,15 +268,23 @@ function runsFrom(runs: readonly string[], lines: readonly { text: string }[], i
   return [rest, position];
 }
 
+/** The paragraph's text from a boundary on (`rest`), laid out in
+ * `testCase`'s paragraph, starts with `head` on its first line, inside the
+ * band: the line the boundary would start holds it. */
+function startsLineWith(testCase: Case, rest: string, head: string): boolean {
+  const [first] = overflows({ ...testCase, runs: [rest], rubyAt: new Set() });
+  return first !== undefined && first.text.startsWith(head) && first.over <= 0.01;
+}
+
 /** The U+0020 breaks a line ends at that the spaced table forbids although
  * an earlier boundary of the line was legal and the text from it, with the
  * first unit of the next line, fits a line: the cases are those the check
- * can read off the placed text (kinsoku on, the document's table, no grid,
+ * can read off the placed text (kinsoku on, the document's table, no
  * label, indent, tab, glue, noBreakHyphen or ruby). */
 function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]): string[][] {
   const source = testCase.runs.join('');
   // A run language is read only where it names the document's table.
-  if (testCase.kinsokuOff || (testCase.runLanguage && testCase.settings.eastAsiaLanguage !== 'ja-JP') || testCase.grid || testCase.label || testCase.indentLeft !== 0
+  if (testCase.kinsokuOff || (testCase.runLanguage && testCase.settings.eastAsiaLanguage !== 'ja-JP') || testCase.label || testCase.indentLeft !== 0
     || testCase.indentFirst !== 0 || testCase.rubyAt.size > 0 || /[\t\u00a0\u2060\u2011]/u.test(source)) return [];
   const rules = resolveWordKinsokuRules({ eastAsiaLanguage: testCase.settings.eastAsiaLanguage });
   const start = rules.spacedLineStartForbidden!;
@@ -305,7 +313,13 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
           && !rules.lineStartForbidden.has(cp(after)!) && !rules.lineEndForbidden.has(cp(before)!);
       }
       // The line's spaces move with the text and no longer trail.
-      if (legal && (characters.length - at + unit) * 10 <= testCase.band) {
+      // On a character grid the text from the boundary on is laid out, as
+      // the line it would start.
+      const moved = characters.slice(at).join('');
+      if (legal && (testCase.grid
+        ? startsLineWith(testCase, moved + lines.slice(index + 1).map((other) => other.text).join(''),
+          moved + [...following.text].slice(0, unit).join(''))
+        : (characters.length - at + unit) * 10 <= testCase.band)) {
         found.push([line.text, following.text]);
         return;
       }
@@ -386,7 +400,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // the mark, spaces, a short word, spaces, a closing mark, more text, or
     // CJK text, a Latin word, spaces and a closing mark, at every offset to
     // the band, in every table, with and without overflowPunct, in
-    // compatibility modes 14 and 15.
+    // compatibility modes 14 and 15, on character grids too (both kinds,
+    // with narrowed and widened pitches); and the mark both tables forbid
+    // across the spaces on either side of them, before a Latin word.
     const next = random(2546);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const found: unknown[] = [];
@@ -394,18 +410,24 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     for (let index = 0; index < Number(process.env.KD_SPACE_N ?? 2000); index += 1) {
       const language = pick(LANGUAGES);
       const table = WORD_KINSOKU_TABLES[(language ?? 'ja-JP') as WordKinsokuLanguage];
-      const band = pick(BANDS);
-      const lead = pick(IDEOGRAPHS).repeat(Math.max(1, band / 10 - 6 + Math.floor(next() * 6)));
-      const word = pick([pick(IDEOGRAPHS), 'ab', pick(IDEOGRAPHS).repeat(2)]);
       // Half the cases glue a Latin word to the CJK text before the spaces
       // (WORD_EAST_ASIAN_AUTO_SPACE puts a gap there, none at a line start).
       const autoSpace = next() < 0.5;
+      const bothEdges = !autoSpace && next() < 0.6;
+      // Marks on both edges are tried on short lines at every band in 5 pt
+      // steps, where a grid's cells round the most.
+      const band = bothEdges ? 60 + 5 * Math.floor(next() * 13) : pick(BANDS);
+      const lead = pick(IDEOGRAPHS).repeat(Math.max(1, band / 10 - 6 + Math.floor(next() * 6)));
+      const word = pick([pick(IDEOGRAPHS), 'ab', pick(IDEOGRAPHS).repeat(2)]);
       // With the gap, the Latin word, its spaces, the mark and the text after
       // it fill exactly a line once moved there: only a fit that leaves the
       // gap behind (none at a line start) admits the move.
       const spaces = 1 + Math.floor(next() * 2);
       const tail = 1 + Math.floor(next() * 3);
-      const text = !autoSpace
+      const text = bothEdges
+        ? `${pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * 3))}${pick([...table.end])}${' '.repeat(spaces)}`
+          + `${pick([...table.start])}${'xyz'.slice(0, tail)}${next() < 0.5 ? ` ${word}` : ''}`
+        : !autoSpace
         ? `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`
         : `${pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * (spaces + tail)))}${'a'.repeat(band / 10 - spaces - 1 - tail)}`
           + `${' '.repeat(spaces)}${pick([...table.start])}${'d'.repeat(tail)}`;
@@ -422,6 +444,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         // so the table is the document's).
         kinsokuOff: false, runLanguage: autoSpace && language === 'ja-JP', justified: next() < 0.2, overflowPunct: next() < 0.5, band,
         label: false, indentLeft: 0, indentFirst: 0,
+        ...(next() < (bothEdges ? 0.8 : 0.4) ? { grid: { type: pick(['snapToChars', 'linesAndChars'] as const), charSpace: pick([-4096, 0, 4096, 8192]) } } : {}),
       };
       const before = fallbackCount();
       const lines = overflows(testCase);

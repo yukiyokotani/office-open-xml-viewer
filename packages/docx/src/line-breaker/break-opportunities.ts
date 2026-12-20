@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
+import { type LineStartPiece, type UnitText, lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -135,6 +135,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'queueEmergencyTail'
   | 'forcedPlacement'
   | 'minimalLegalTextWidth'
+  | 'minimalLegalText'
 >;
 
 /** Transaction hooks for WORD_FLOAT_GAP_FLOW admission (#1670). */
@@ -670,7 +671,8 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       !breakerState.latinLineFace ||
       !sameLatinSpaceFace(s, breakerState.latinLineFace))
   ) {
-    if (!endLineBefore(context, s, wForFit)) breakerState.queue.unshift(s);
+    if (!endLineBefore(context, s, wForFit, undefined,
+      () => ({ pieces: [{ segment: s, text: s.text }], width: prospectiveWidth }))) breakerState.queue.unshift(s);
     return;
   }
 
@@ -681,6 +683,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     asc,
     desc,
     wForFit,
+    prospectiveWidth,
     paragraphFinalIdeographicSpaceTail,
     admitsTrailingOverflowPunctuation,
   });
@@ -1363,6 +1366,9 @@ interface TextFitFrame {
   readonly asc: number;
   readonly desc: number;
   readonly wForFit: number;
+  /** `w` as it would be placed on the line (prospectiveSnapAdvance), the
+   * width `wForFit` is fitted from. */
+  readonly prospectiveWidth: number;
   readonly paragraphFinalIdeographicSpaceTail: boolean;
   readonly admitsTrailingOverflowPunctuation: boolean | undefined;
 }
@@ -1465,7 +1471,9 @@ function settleLineStartAutoSpace(
   }
   const leading = leadingAutoSpacePx(context, s);
   s.autoSpaceLeadingPx = 0;
-  return leading === 0 ? frame : { ...frame, w: frame.w - leading, wForFit: frame.wForFit - leading };
+  return leading === 0 ? frame : {
+    ...frame, w: frame.w - leading, wForFit: frame.wForFit - leading, prospectiveWidth: frame.prospectiveWidth - leading,
+  };
 }
 
 /** A pre-flush can likewise leave a segment fitted with its
@@ -1969,7 +1977,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // whole column — the empty-line branch above breaks it at the character level
     // (overflow-wrap). Re-queueing rather than force-adding is what lets that
     // over-long-word path run instead of letting the word spill the column.
-    if (!endLineBefore(context, s, wForFit)) breakerState.queue.unshift(s);
+    if (!endLineBefore(context, s, wForFit, undefined,
+      () => ({ pieces: [{ segment: s, text: s.text }], width: frame.prospectiveWidth }))) breakerState.queue.unshift(s);
   }
 }
 
@@ -2014,22 +2023,42 @@ function lineEndsForbidden(context: BreakOpportunityIteratorContext): boolean {
   return end !== undefined && context.kinsoku.lineEndForbidden.has(end);
 }
 
+/** The smallest legal line head of `s`, `width` wide, as endLineBefore's
+ * unit text. */
+function minimalUnit(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, width: number): () => UnitText {
+  return () => ({ pieces: [{ segment: s, text: context.minimalLegalText(s) }], width });
+}
+
+/** The pieces of a unit that is all text, as endLineBefore measures them. */
+function linePieces(
+  pieces: readonly Readonly<{ segment: LayoutSeg; text: string }>[],
+): readonly LineStartPiece[] | undefined {
+  return pieces.every((piece) => 'text' in piece.segment) ? pieces as readonly LineStartPiece[] : undefined;
+}
+
 function endLineBefore(
   context: BreakOpportunityIteratorContext,
   s: LayoutTextSeg,
   unitWidth: number,
   emergencyLeadWidth?: number,
+  /** The text of the unit `unitWidth` fits, where it is all text, with the
+   * width its caller measured it before that fit. */
+  unitText?: () => UnitText,
 ): boolean {
   const { breakerState } = context;
   // `emergencyLeadWidth`: the unit may break after its first legal piece,
   // so the forbidden end also moves down when it fits beside that piece.
-  // The moved text leads a whole continuation line, under the tables its
-  // own line-start allowance read with it (KinsokuLine.lineLeaderAdvance).
-  const nextLine = perLanguageTables(context.kinsoku)
-    ? lineFitWidth(context, breakerState.lineMaxWidth) : wholeLineMeasure(context);
-  const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, nextLine)
-    || (emergencyLeadWidth !== undefined && context.fitsMeasuredWidth(retractedPx + emergencyLeadWidth, nextLine)));
+  // The moved text leads a whole continuation line; under the tables the
+  // moved text and the unit are measured as that line's start
+  // (KinsokuLine.lineStartAdvance).
+  const tables = perLanguageTables(context.kinsoku);
+  const nextLine = tables ? lineFitWidth(context, breakerState.lineMaxWidth) : wholeLineMeasure(context);
+  const unit = { width: unitWidth, ...(tables && unitText ? { text: unitText } : {}) };
+  const emergencyLead = emergencyLeadWidth === undefined ? undefined : {
+    width: emergencyLeadWidth, ...(tables ? { text: minimalUnit(context, s, emergencyLeadWidth) } : {}),
+  };
+  const retraction = context.retractLineEndForbidden(s, (moved) => context.fitsMeasuredWidth(moved(unit), nextLine)
+    || (emergencyLead !== undefined && context.fitsMeasuredWidth(moved(emergencyLead), nextLine)));
   // A forbidden end that cannot move (it is all the line holds) stays
   // beside the unit's emergency prefix rather than ending the line alone.
   if (emergencyLeadWidth !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)) return false;
@@ -2271,7 +2300,7 @@ function prepareAtomicTextFit(
         // §17.3.1.16: a line-end-forbidden end moves down when it fits
         // beside the leader's first legal piece, as the leader may break
         // there on the fresh line.
-        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s))) return true;
+        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s), () => ({ pieces: linePieces(whole.pieces), width: whole.width }))) return true;
         // A forbidden end that cannot move kept the line open: the leader
         // goes on to its emergency split beside it.
         if (breakerState.currentLine.length === 0) {
@@ -2327,7 +2356,8 @@ function prepareAtomicTextFit(
       // overlong unit still breaks at its emergency boundaries, so a
       // line-end-forbidden end moves down beside the unit's first piece.
       const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
-      if (endLineBefore(context, s, groupFitWidth, hardUnit ? context.minimalLegalTextWidth(s) : undefined)) return true;
+      if (endLineBefore(context, s, groupFitWidth, hardUnit ? context.minimalLegalTextWidth(s) : undefined,
+        () => ({ pieces: linePieces(group.pieces), width: group.width }))) return true;
     }
   }
 
@@ -2382,7 +2412,8 @@ function prepareAtomicTextFit(
       !fitsLineWidth(breakerState.currentWidth + chunkWForFit, availW()) &&
       fitsLineWidth(chunkWForFit, wholeLineMeasure(context))
     ) {
-      if (endLineBefore(context, s, chunkWForFit)) return true;
+      if (endLineBefore(context, s, chunkWForFit, undefined,
+        () => ({ pieces: linePieces(chunkTail.map(({ segment }) => ({ segment, text: (segment as LayoutTextSeg).text }))), width: chunkW }))) return true;
     }
   }
   return false;
@@ -2862,8 +2893,9 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       flush(undefined, false, retraction.tail.src);
       breakerState.queue.unshift(s);
       queueRetraction(breakerState.queue, retraction);
-    } else if (!endLineBefore(context, s, context.minimalLegalTextWidth(s))) {
-      breakerState.queue.unshift(s);
+    } else {
+      const minimal = context.minimalLegalTextWidth(s);
+      if (!endLineBefore(context, s, minimal, undefined, minimalUnit(context, s, minimal))) breakerState.queue.unshift(s);
     }
   } else {
     // Empty line and not even one char fits — force-fit one char to guarantee progress
@@ -3020,8 +3052,9 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       flush(undefined, false, retraction.tail.src);
       breakerState.queue.unshift(s);
       queueRetraction(breakerState.queue, retraction);
-    } else if (!endLineBefore(context, s, context.minimalLegalTextWidth(s))) {
-      breakerState.queue.unshift(s);
+    } else {
+      const minimal = context.minimalLegalTextWidth(s);
+      if (!endLineBefore(context, s, minimal, undefined, minimalUnit(context, s, minimal))) breakerState.queue.unshift(s);
     }
   } else {
     // Empty line and the first dictionary word is wider than the whole

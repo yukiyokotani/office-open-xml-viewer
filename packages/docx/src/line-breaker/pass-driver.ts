@@ -27,7 +27,7 @@ import {
 import { createLineBreakerState, prepareBreakQueue } from './break-queue.js';
 import { SegmentQueue } from './segment-queue.js';
 import { buildFont } from './font-routes.js';
-import { type CrossRunKinsokuRetraction } from './kinsoku.js';
+import { type CrossRunKinsokuRetraction, type MovedAdvance } from './kinsoku.js';
 import { iterateBreakOpportunities } from './break-opportunities.js';
 import { finalizeRetainedLineShapes } from './line-finalize.js';
 import {
@@ -39,6 +39,7 @@ import {
   performLineHeadRequirement,
   performForcedPlacement,
   performMinimalLegalTextWidth,
+  minimalLegalTextPrefix,
   performRejectGap,
   performCaptureGapSnapshot,
   performSameLatinSpaceFace,
@@ -189,6 +190,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performForcedPlacement(operationState, requiredWidth, unitStart);
   const minimalLegalTextWidth = (segment: LayoutTextSeg): number =>
     performMinimalLegalTextWidth(operationState, segment);
+  const minimalLegalText = (segment: LayoutTextSeg): string => minimalLegalTextPrefix(operationState, segment);
 
   // Compute wrap constraints for a new line fragment about to start. Mutates
   // lineXOffset/lineMaxWidth/currentLineTopY. `requirement` seeds the gap
@@ -415,7 +417,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performRetractToUnprotectedBoundary(operationState);
   const retractLineEndForbidden = (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number) => boolean,
+    admits: (moved: MovedAdvance) => boolean,
   ): CrossRunKinsokuRetraction => performRetractLineEndForbidden(operationState, next, admits);
 
   /** Keep one otherwise-forbidden line-start grapheme with the current line.
@@ -446,6 +448,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     startLine,
     forcedPlacement,
     minimalLegalTextWidth,
+    minimalLegalText,
     availW,
     fitsMeasuredWidth,
     bidiCustomStopsPx,

@@ -78,11 +78,40 @@ export interface KinsokuLine {
   /** The pass's one admission (performAddToLine): the head of a split item
    * is admitted again through it. */
   readonly addToLine: (segment: LineItem, width: number, height: number, ascent: number, descent: number) => void;
-  /** The advance `segment` takes leading a line, followed by `following`:
-   * its allocation on a line it starts (performSegAdvance), less the half
-   * cell WORD_TOP_LINE_PUNCTUATION_COMPRESSION widens that line by. */
-  readonly lineLeaderAdvance: (segment: LayoutTextSeg, following: Iterable<LayoutSeg>) => number;
+  /** The advance of `leader`, the items of `line` from `from` on and then
+   * `unit` as the start of a line (performLineStartAdvance); `following` is
+   * what follows `leader`. */
+  readonly lineStartAdvance: (
+    leader: LayoutSeg, line: readonly LayoutSeg[], from: number, unit: FollowingUnit, following: Iterable<LayoutSeg>,
+  ) => number;
 }
+
+/** Text of a segment, measured as it would be placed. */
+export interface LineStartPiece {
+  readonly segment: LayoutTextSeg;
+  readonly text: string;
+}
+
+/** The unit that follows text a retraction moves down, `width` wide as its
+ * caller fits it. With its `text` (the pieces, read on demand, and the
+ * width its caller measured them before that fit), the line it starts
+ * measures the pieces after the moved text (a character grid allocates them
+ * in the same blocks), and what the fit adds to or takes from that measure
+ * (spaces it charges or leaves hanging) applies after them. */
+export interface FollowingUnit {
+  readonly width: number;
+  readonly text?: () => UnitText;
+}
+
+/** The text of a {@link FollowingUnit}: its pieces where it is all text. */
+export interface UnitText {
+  readonly pieces: readonly LineStartPiece[] | undefined;
+  readonly width: number;
+}
+
+/** The advance of the text a retraction moves down followed by a unit, as
+ * the line it would start. */
+export type MovedAdvance = (unit: FollowingUnit) => number;
 
 /** A boundary of the current line: before item `index`, or `offset` UTF-16
  * units into that text item. The line end is `{ index: line.length, offset: 0 }`. */
@@ -657,40 +686,39 @@ function requeued(
   };
 }
 
-/** The advance of the line from `point` on, as it would lead the next line:
- * under the tables its first item measured as a line's leader (no automatic
- * gap or kerning pair toward the text it leaves, its own allocation on a
- * character grid, less the half cell a compressed opening mark gains the
- * line), the items after it as placed, after the same predecessors. The
- * established rules a paragraph falls back to (paragraph-measure.ts)
- * re-measure only an item the point cuts. */
-function retractedAdvance(context: KinsokuLine, point: LinePoint): number {
+/** The advance of the line from `point` on followed by a unit, as it would
+ * lead the next line: under the tables measured as the start of that line
+ * (KinsokuLine.lineStartAdvance), its first item as the line's leader (no
+ * automatic gap or kerning pair toward the text it leaves, less the half
+ * cell a compressed opening mark gains the line) and a character grid's
+ * blocks opened afresh. The established rules a paragraph falls back to
+ * (paragraph-measure.ts) re-measure only an item the point cuts and add the
+ * unit's own width. */
+function retractedAdvance(context: KinsokuLine, point: LinePoint): MovedAdvance {
   const line = context.breakerState.currentLine;
-  let total = 0;
   if (!perLanguageTables(context.kinsoku)) {
+    let total = 0;
     for (let index = point.index; index < line.length; index += 1) {
       const item = line[index] as LayoutTextSeg;
       total += index === point.index && point.offset > 0
         ? requeued(context, item, point.offset, true).measuredWidth
         : item.measuredWidth;
     }
-    return total;
+    return (unit) => total + unit.width;
   }
-  for (let index = point.index; index < line.length; index += 1) {
-    const item = line[index] as LayoutTextSeg;
-    if (index > point.index) {
-      total += item.measuredWidth;
-      continue;
+  let leader: LayoutSeg | undefined;
+  return (unit) => {
+    if (leader === undefined) {
+      const first = line[point.index]!;
+      leader = (isText(first) && first.text.length > 0 ? requeued(context, first, point.offset, true) : first) as LayoutSeg;
     }
-    const leader = isText(item) ? requeued(context, item, point.offset, true) : undefined;
-    total += leader === undefined || placedUnitOf(leader) || leader.text.length === 0 ? item.measuredWidth
-      : context.lineLeaderAdvance(leader, followingItems(line, index + 1, context.breakerState.queue));
-  }
-  return total;
+    return context.lineStartAdvance(leader, line as readonly LayoutSeg[], point.index + 1, unit,
+      followingItems(line, point.index + 1, context.breakerState.queue));
+  };
 }
 
 /** {@link retractedAdvance} of the line from item `index` on. */
-export function movedLineAdvance(context: KinsokuLine, index: number): number {
+export function movedLineAdvance(context: KinsokuLine, index: number): MovedAdvance {
   return retractedAdvance(context, { index, offset: 0 });
 }
 
@@ -811,10 +839,11 @@ export function retractLeadingKinsoku(
    * unit would fit a line (`unitFits`) or a mark only WORD_KINSOKU_TABLES
    * glue joins it to the line's end. */
   gluedMember?: { readonly unitFits: boolean },
-  /** Whether the text moved down, `retractedAdvancePx` wide, fits a whole
-   * line beside the unit `next` leads (as retractLineEndForbidden's
-   * `admits`): a word moves down with the leader across spaces only then. */
-  admits: (retractedAdvancePx: number) => boolean = () => true,
+  /** Whether the text moved down (`moved`, its advance with a unit after
+   * it) fits a whole line beside the unit `next` leads (as
+   * retractLineEndForbidden's `admits`): a word moves down with the leader
+   * across spaces only then. */
+  admits: (moved: MovedAdvance) => boolean = () => true,
 ): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
   const line = context.breakerState.currentLine;
@@ -846,7 +875,7 @@ export function retractLeadingKinsoku(
 export function retractLineEndForbidden(
   context: KinsokuLine,
   next: LayoutTextSeg,
-  admits: (retractedAdvancePx: number) => boolean,
+  admits: (moved: MovedAdvance) => boolean,
 ): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
   const line = context.breakerState.currentLine;

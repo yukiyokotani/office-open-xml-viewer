@@ -90,13 +90,15 @@ import {
   segmentIntendedSingleLinePx,
 } from './font-routes.js';
 import { rubyAscentReservePx } from './ruby-metrics.js';
-import { rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
+import { placedUnitOf, rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   perLanguageTables,
+  type FollowingUnit,
+  type MovedAdvance,
   movedLineAdvance,
   retractLeadingKinsoku,
   retractLineEndForbidden,
@@ -125,6 +127,8 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly forcedPlacement: (requiredWidth: number, unitStart?: number) => void;
   /** Smallest legal line-head advance of a text segment under placement rules. */
   readonly minimalLegalTextWidth: (segment: LayoutTextSeg) => number;
+  /** The text {@link minimalLegalTextWidth} measures. */
+  readonly minimalLegalText: (segment: LayoutTextSeg) => string;
   readonly availW: () => number;
   readonly fitsMeasuredWidth: (used: number, available: number) => boolean;
   readonly bidiCustomStopsPx: {
@@ -193,7 +197,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number) => boolean,
+    admits: (moved: MovedAdvance) => boolean,
   ) => CrossRunKinsokuRetraction;
   readonly keepLeadingKinsokuWithCurrentLine: (
     segment: LayoutTextSeg,
@@ -315,7 +319,7 @@ export function performMinimalLegalTextWidth(
 }
 
 /** The prefix {@link performMinimalLegalTextWidth} measures. */
-function minimalLegalTextPrefix(operationState: PassOperationState, segment: LayoutTextSeg): string {
+export function minimalLegalTextPrefix(operationState: PassOperationState, segment: LayoutTextSeg): string {
   const { lineEdgeRules: kinsoku } = operationState;
   const text = segment.text;
   let end = text.length;
@@ -2373,9 +2377,17 @@ export function performStrAdvance(
   retainTrailingPunctuationCompression = false,
 ): number {
   const { standaloneSnapAdvance, strNaturalAdvance } = operationState;
+  return standaloneSnapAdvance(
+    measurementProbe(s, text, retainTrailingPunctuationCompression),
+    strNaturalAdvance(s, text, retainTrailingPunctuationCompression),
+  );
+}
 
+/** `text` of `s` as a segment of its own for snap-cell acquisition
+ * (performStrAdvance). */
+function measurementProbe(s: LayoutTextSeg, text: string, retainTrailingPunctuationCompression = false): LayoutTextSeg {
   const start = retainTrailingPunctuationCompression ? s.text.length - text.length : 0;
-  const candidate = {
+  return {
     ...s,
     text,
     // Snap-cell acquisition can remeasure this candidate, so it needs the
@@ -2392,10 +2404,6 @@ export function performStrAdvance(
     ),
     shapedClusters: text === s.text ? s.shapedClusters : undefined,
   };
-  return standaloneSnapAdvance(
-    candidate,
-    strNaturalAdvance(s, text, retainTrailingPunctuationCompression),
-  );
 }
 
 export function performFitHomogeneousLatinSpaces(
@@ -3506,7 +3514,6 @@ export function performQueueEmergencyTail(
 function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   const {
     breakerState, materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
-    segAdvance,
   } = operationState;
   // WORD_KINSOKU_TABLES across spaces moves a word only where its whole-line
   // fit describes the line it moves to: no float exclusion can reach the
@@ -3517,8 +3524,59 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   return {
     breakerState, kinsoku, ...(spaced ? { spaced } : {}),
     materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine,
-    lineLeaderAdvance: (segment, following) => segAdvance(segment) - topLineAllowance(segment, following, operationState),
+    lineStartAdvance: (leader, line, from, unit, following) =>
+      performLineStartAdvance(operationState, leader, line, from, unit, following),
   };
+}
+
+/** WORD_KINSOKU_TABLES: the advance of `leader`, the items of `line` from
+ * `from` on and then `unit` as the start of a line, measured as the line
+ * builder places them there (performAddToLine): `leader` takes its own
+ * measure, less the half cell WORD_TOP_LINE_PUNCTUATION_COMPRESSION widens
+ * the line by (`following` being what follows it), each later text item its
+ * natural advance as placed after its predecessor, and a snapToChars grid
+ * allocates them by script blocks opened at the line's start
+ * (snapPlacement). A unit given only by its width starts a block of its
+ * own. */
+export function performLineStartAdvance(
+  operationState: PassOperationState,
+  leader: LayoutSeg,
+  line: readonly LayoutSeg[],
+  from: number,
+  unit: FollowingUnit,
+  following: Iterable<LayoutSeg>,
+): number {
+  let block: SnapBlockSummary | null = null;
+  let total = 0;
+  const placeText = (segment: LayoutTextSeg, naturalPx: number): void => {
+    const placement = snapPlacement(operationState, block, segment, naturalPx);
+    total += placement?.advancePx ?? naturalPx;
+    block = placement?.block ?? null;
+  };
+  // A line item that is no text, or a placed unit's member, keeps its
+  // placed advance and closes the block.
+  const place = (item: LayoutSeg, naturalPx: (segment: LayoutTextSeg) => number): void => {
+    if ('text' in item && !placedUnitOf(item)) placeText(item, naturalPx(item));
+    else {
+      total += (item as { measuredWidth?: number }).measuredWidth ?? 0;
+      block = null;
+    }
+  };
+  place(leader, operationState.segNaturalAdvance);
+  for (let index = from; index < line.length; index += 1) {
+    place(line[index]!, (item) => item.snapGridNaturalWidthPx ?? item.measuredWidth);
+  }
+  // Without a snapToChars grid every piece takes its own advance: the
+  // unit's width is theirs.
+  const text = operationState.snapPitchPx == null ? undefined : unit.text?.();
+  if (text?.pieces === undefined) total += unit.width;
+  else {
+    for (const { segment, text: pieceText } of text.pieces) {
+      placeText(measurementProbe(segment, pieceText), operationState.strNaturalAdvance(segment, pieceText));
+    }
+    total += unit.width - text.width;
+  }
+  return total - topLineAllowance(leader, following, operationState);
 }
 
 export function performRetractCurrentLineForLeadingKinsoku(
@@ -3530,15 +3588,18 @@ export function performRetractCurrentLineForLeadingKinsoku(
   // The established rules a paragraph falls back to (paragraph-measure.ts)
   // retract for a forbidden leader only, wherever the line can end.
   if (!perLanguageTables(operationState.lineEdgeRules)) return retractLeadingKinsoku(line, next);
-  // The line the text moves to: a whole continuation line, its own
-  // line-start allowance read with the moved text (lineLeaderAdvance).
+  // The line the text moves to: a whole continuation line, the moved text
+  // and the unit after it measured as its start (lineStartAdvance).
   const wholeLine = lineFitWidth(operationState, operationState.breakerState.lineMaxWidth);
-  const unit = operationState.minimalLegalTextWidth(next);
+  const text = operationState.minimalLegalText(next);
+  const width = operationState.strAdvance(next, text);
+  const unit = { width, text: () => ({ pieces: [{ segment: next, text }], width }) };
   // A glued member's unit would fit that line, led by its first item.
-  const unitFits = gluedMember && operationState.fitsMeasuredWidth(
-    movedLineAdvance(line, gluedMember.unitStart) + operationState.strAdvance(next, next.text), wholeLine);
+  const nextWidth = operationState.strAdvance(next, next.text);
+  const unitFits = gluedMember && operationState.fitsMeasuredWidth(movedLineAdvance(line, gluedMember.unitStart)(
+    { width: nextWidth, text: () => ({ pieces: [{ segment: next, text: next.text }], width: nextWidth }) }), wholeLine);
   return retractLeadingKinsoku(line, next, gluedMember ? { unitFits: unitFits === true } : undefined,
-    (retractedPx) => operationState.fitsMeasuredWidth(retractedPx + unit, wholeLine));
+    (moved) => operationState.fitsMeasuredWidth(moved(unit), wholeLine));
 }
 
 export function performRetractToUnprotectedBoundary(
@@ -3550,7 +3611,7 @@ export function performRetractToUnprotectedBoundary(
 export function performRetractLineEndForbidden(
   operationState: PassOperationState,
   next: LayoutTextSeg,
-  admits: (retractedAdvancePx: number) => boolean,
+  admits: (moved: MovedAdvance) => boolean,
 ): CrossRunKinsokuRetraction {
   return operationState.breakerState.mayRetractLine
     ? retractLineEndForbidden(kinsokuLine(operationState), next, admits) : { kind: 'none' };
