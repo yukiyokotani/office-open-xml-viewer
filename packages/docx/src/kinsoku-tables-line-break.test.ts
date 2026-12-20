@@ -151,6 +151,16 @@ describe('kinsoku across U+0020 spaces', () => {
     expect(lines([`${OPEN}aaaaa # bbbbbb`])).toEqual([`${OPEN}aaaaa # `, 'bbbbbb']);
   });
 
+  it('ends no line at spaces after an opening mark when the grapheme search retracts', () => {
+    // 漢漢漢（ 幅 ） in a 70pt band, overflowPunct on in mode 14: ） may not
+    // begin the line, and the line may not end at the spaces after （
+    // either; （ moves down with 幅.
+    const hang: Options = { settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 } as DocSettings,
+      paragraph: { overflowPunct: true }, section: { pageWidth: 110 }, run: { langEastAsia: 'ja-jp' } };
+    expect(lines(['漢漢漢（ 幅 ） 漢'], hang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
+    expect(lines(['漢漢漢（ ', '幅 ） 漢'], hang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
+  });
+
   it('treats several spaces, a no-break space and run seams alike', () => {
     expect(lines([`${LEAD}aaa   )x`])).toEqual([LEAD, 'aaa   )x']);
     expect(lines([`${LEAD}aaaaa\u00a0)x`])).toEqual([LEAD, 'aaaaa\u00a0)x']);

@@ -1,11 +1,11 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
-import { topLineAllowance } from './top-line-punctuation.js';
+import { topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden } from './kinsoku.js';
+import { lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -2480,6 +2480,10 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // the source-protection step then moves the break to the cluster start
   // without the line edge being checked again. Text whose every code point
   // is a cluster of its own takes the code-point path unchanged.
+  // A segment holds U+0020 only at its end (splitTextForLayout; spaces
+  // beside glue break nothing), so a boundary inside it is never one across
+  // spaces: the per-character tables decide it, as edgesForbidBreak
+  // (kinsoku.ts) does there. The boundary at its end is the line's.
   const kinsokuSplit = (split: number, minimum: number): number => {
     if (split <= 0 || split >= allChars.length) return split;
     // Retraction only looks left and inspects the first scalar at the break.
@@ -2739,13 +2743,13 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       }
       return undefined;
     };
+    // The pass's spaced edges, as kinsokuLine (pass-operations.ts) reads them.
+    const spaced = spacedKinsokuEdges(kinsoku,
+      context.widthPolicy === 'bounded' && topLineAllowanceAvailable(context.wrapCtx));
     const legalBreakAfter = (head: string): boolean => {
       if (!kinsoku.enabled || head.length === 0) return true;
       const next = nextCharacter(head);
-      return next === undefined || (
-        !kinsoku.lineStartForbidden.has(next.codePointAt(0)!) &&
-        !kinsoku.lineEndForbidden.has([...head].at(-1)!.codePointAt(0)!)
-      );
+      return next === undefined || !textBreakForbidden(head, next.codePointAt(0), kinsoku, spaced);
     };
     const admittedHead = (head: string): boolean => !needsShrink(head) || (
       legalBreakAfter(head) &&

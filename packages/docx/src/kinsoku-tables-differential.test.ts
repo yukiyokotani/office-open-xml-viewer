@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { establishedParagraphContext } from './layout-context.js';
-import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
+import { WORD_KINSOKU_TABLES, resolveWordKinsokuRules, type WordKinsokuLanguage } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './types';
@@ -268,15 +268,69 @@ function runsFrom(runs: readonly string[], lines: readonly { text: string }[], i
   return [rest, position];
 }
 
+/** The U+0020 breaks a line ends at that the spaced table forbids although
+ * an earlier boundary of the line was legal and the text from it, with the
+ * first unit of the next line, fits a line: the cases are those the check
+ * can read off the placed text (kinsoku on, the document's table, no grid,
+ * label, indent, tab, glue, noBreakHyphen or ruby). */
+function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]): string[][] {
+  const source = testCase.runs.join('');
+  if (testCase.kinsokuOff || testCase.runLanguage || testCase.grid || testCase.label || testCase.indentLeft !== 0
+    || testCase.indentFirst !== 0 || testCase.rubyAt.size > 0 || /[\t\u00a0\u2060\u2011]/u.test(source)) return [];
+  const rules = resolveWordKinsokuRules({ eastAsiaLanguage: testCase.settings.eastAsiaLanguage });
+  const start = rules.spacedLineStartForbidden!;
+  const end = rules.spacedLineEndForbidden!;
+  const cp = (character: string | undefined) => character?.codePointAt(0);
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+  const found: string[][] = [];
+  lines.forEach((line, index) => {
+    const following = lines[index + 1];
+    if (!following || !/ $/u.test(line.text) || following.text.startsWith(' ')) return;
+    const characters = [...line.text];
+    const ink = [...line.text.trimEnd()];
+    if (ink.length === 0) return;
+    if (!start.has(cp([...following.text][0])!) && !end.has(cp(ink.at(-1))!)) return;
+    const unit = [...following.text.replace(/ .*$/su, '')].length;
+    for (let at = ink.length - 1; at > 0; at -= 1) {
+      const before = characters[at - 1]!;
+      const after = characters[at]!;
+      if (after === ' ') continue;
+      let legal: boolean;
+      if (before === ' ') {
+        const base = [...line.text.slice(0, characters.slice(0, at).join('').length).trimEnd()].at(-1);
+        legal = base !== undefined && !start.has(cp(after)!) && !end.has(cp(base)!);
+      } else {
+        legal = (cjk.test(before) || cjk.test(after))
+          && !rules.lineStartForbidden.has(cp(after)!) && !rules.lineEndForbidden.has(cp(before)!);
+      }
+      if (legal && (characters.length - at - (characters.length - ink.length) + unit) * 10 <= testCase.band) {
+        found.push([line.text, following.text]);
+        return;
+      }
+    }
+  });
+  return found;
+}
+
 describe('WORD_KINSOKU_TABLES against the established table', () => {
   it('runs no line past the band that the established table keeps inside it', () => {
     const next = random(2545);
     const failures: unknown[] = [];
     const cuts: unknown[] = [];
+    // No line ends at a U+0020 break the spaced table forbids where an
+    // earlier legal boundary could take the line's end down (the
+    // retraction searches decide by edgesForbidBreak, kinsoku.ts).
+    const spaceBreaks: unknown[] = [];
     let overflowing = 0;
     for (let index = 0; index < Number(process.env.KD_N ?? 2000); index += 1) {
       const testCase = generate(next);
+      const laidBefore = fallbackCount();
       const lines = overflows(testCase);
+      // A paragraph the guard lays out with the established rules has no
+      // rule across spaces.
+      if (fallbackCount() === laidBefore) {
+        for (const pair of forbiddenSpaceBreaks(testCase, lines)) spaceBreaks.push({ index, testCase, pair });
+      }
       let whole: { text: string; over: number }[] | undefined;
       // No line ends inside a Latin word that the line could have broken
       // before at a space, unless the established table cuts that word too,
@@ -320,8 +374,47 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     }
     expect(failures).toEqual([]);
     expect(cuts).toEqual([]);
+    expect(spaceBreaks).toEqual([]);
     // The corpus does reach overflowing units (a check of the check).
     expect(overflowing).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('ends no line at a U+0020 break the spaced table forbids when a legal boundary moves it', () => {
+    // A mark at either edge of spaced words near the band's end: CJK text,
+    // the mark, spaces, a short word, spaces, a closing mark, more text, at
+    // every offset to the band, in every table, with and without
+    // overflowPunct and compatibility mode 14.
+    const next = random(2546);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+    const found: unknown[] = [];
+    let checked = 0;
+    for (let index = 0; index < Number(process.env.KD_SPACE_N ?? 2000); index += 1) {
+      const language = pick(LANGUAGES);
+      const table = WORD_KINSOKU_TABLES[(language ?? 'ja-JP') as WordKinsokuLanguage];
+      const band = pick(BANDS);
+      const lead = pick(IDEOGRAPHS).repeat(Math.max(1, band / 10 - 6 + Math.floor(next() * 6)));
+      const word = pick([pick(IDEOGRAPHS), 'ab', pick(IDEOGRAPHS).repeat(2)]);
+      const text = `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`;
+      const runs: string[] = [];
+      for (let rest = text; rest.length > 0;) {
+        const cut = next() < 0.6 ? rest.length : 1 + Math.floor(next() * rest.length);
+        runs.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      const testCase: Case = {
+        runs, rubyAt: new Set(), settings: { ...(language ? { eastAsiaLanguage: language } : {}),
+          ...(next() < 0.5 ? { compatibilityMode: 14 } : {}) },
+        kinsokuOff: false, runLanguage: false, justified: next() < 0.2, overflowPunct: next() < 0.5, band,
+        label: false, indentLeft: 0, indentFirst: 0,
+      };
+      const before = fallbackCount();
+      const lines = overflows(testCase);
+      if (fallbackCount() > before) continue;
+      checked += 1;
+      for (const pair of forbiddenSpaceBreaks(testCase, lines)) found.push({ index, testCase, pair });
+    }
+    expect(found).toEqual([]);
+    expect(checked).toBeGreaterThan(0);
   }, 120_000);
 
   it('leaves ordinary text to the tables: the fallback stays rare', () => {
