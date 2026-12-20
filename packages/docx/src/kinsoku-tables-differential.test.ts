@@ -324,19 +324,19 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     expect(overflowing).toBeGreaterThan(0);
   }, 120_000);
 
-  it('leaves ordinary text to the tables: the fallback stays rare', () => {
+  it('leaves ordinary text to the tables: a second layout stays rare', () => {
     // Ordinary text: space-delimited Latin words of up to five letters with
     // the usual sentence marks, and Japanese, Chinese and Korean sentences
     // with theirs, in every table, band, grid and list setting the corpus
-    // above uses; no token is wider than its line. A fallback there comes
-    // from a closing mark both tables forbid at a line start kept past the
-    // band with nothing before it that moves (without overflowPunct only a
-    // mark §17.3.1.21 hangs is allowed past it), which the established rules
-    // mostly lay out the same way, or from a mark hung before one the
-    // established rules would carry down with it (a closing bracket hung
-    // with 。 beginning the next line): 130 paragraphs in 10,000 seeded
-    // ones. The bound, one in fifty, leaves room for that and fails if the
-    // guard starts firing on ordinary breaks.
+    // above uses; no token is wider than its line. A paragraph is laid out a
+    // second time with the established rules where a closing mark both
+    // tables forbid at a line start is kept past the band with nothing
+    // before it that moves (without overflowPunct only a mark §17.3.1.21
+    // hangs is allowed past it), and, with overflowPunct on (three cases in
+    // ten here), wherever a mark hangs past the band, to compare how far:
+    // 672 paragraphs in 10,000 seeded ones, 598 of them for a hang, of which
+    // 22 take the established layout. The bound, one in ten, leaves room for
+    // that and fails if the guard starts firing on ordinary breaks.
     const next = random(1211);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const latin = ['a', 'an', 'the', 'word', 'line', 'break', 'table', 'mark', 'font', 'text'];
@@ -367,7 +367,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       overflows({ ...base, runs, rubyAt: new Set() });
       if (fallbackCount() > before) fell += 1;
     }
-    expect(fell / total).toBeLessThanOrEqual(1 / 50);
+    expect(fell / total).toBeLessThanOrEqual(1 / 10);
   }, 120_000);
 
   it('moves a word down with a leader in a run of its own only where both fit a line', () => {
@@ -410,6 +410,38 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       established = true;
       try {
         expect(tables, testCase.runs.join('')).toEqual(overflows(testCase).map((line) => line.text));
+      } finally {
+        established = false;
+      }
+    }
+  });
+
+  it('hangs no mark farther than the established layout of the same paragraph', () => {
+    // A mark hung past the band under the tables, where the segments and
+    // admissions of the established rules build a line before it that keeps
+    // everything inside the band (a Latin word glued to a leader, a cut
+    // forced at a seam): the paragraph takes the established layout.
+    const plain: Case = {
+      runs: [], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ko-KR', compatibilityMode: 14 }, kinsokuOff: false,
+      runLanguage: false, justified: false, overflowPunct: true, band: 200, label: false, indentLeft: 0, indentFirst: 0,
+    };
+    const hung: Case[] = [
+      { ...plain, runs: ['ab abc ab abc word ·％なななななな〔﹃'] },
+      { ...plain, runs: ['abc ab w', 'ord ﹒', '」】'], settings: { eastAsiaLanguage: 'ko-KR' }, runLanguage: true,
+        grid: { type: 'snapToChars', charSpace: 8192 }, band: 160, indentLeft: 15, indentFirst: -10 },
+      { ...plain, runs: ['word wo', 'rd ・╴。'], settings: { eastAsiaLanguage: 'zh-TW' }, kinsokuOff: true,
+        band: 120, indentFirst: -10 },
+    ];
+    const farthest = (lines: readonly { over: number }[]) => Math.max(0, ...lines.map((line) => line.over));
+    for (const testCase of hung) {
+      const before = fallbackCount();
+      const tables = overflows(testCase);
+      expect(fallbackCount(), testCase.runs.join('')).toBeGreaterThan(before);
+      established = true;
+      try {
+        const reference = overflows(testCase);
+        expect(tables.map((line) => line.text), testCase.runs.join('')).toEqual(reference.map((line) => line.text));
+        expect(farthest(tables)).toBeLessThanOrEqual(farthest(reference));
       } finally {
         established = false;
       }

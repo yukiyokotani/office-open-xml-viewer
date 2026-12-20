@@ -803,11 +803,15 @@ export interface LayoutLine {
    * again with the established rules, which never set it. */
   kinsokuTablesUnsafe?: true;
   /** Set beside a line that fits its band only by a final mark hanging past
-   * it under the per-language tables: the mark, from which the paragraph
-   * decides with the next line's first character, or the U+0020 spaces
-   * after the mark (`spaceAfter`), whether the established rules would hang
-   * it too (paragraph-measure.ts). */
-  kinsokuTablesHang?: Readonly<{ mark: string; spaceAfter: boolean; verticalRun: boolean }>;
+   * it under the per-language tables. The paragraph keeps such lines only
+   * where none hangs farther ({@link inkOverhangPx}) than the established
+   * rules' own layout of it does (paragraph-measure.ts). */
+  kinsokuTablesHang?: true;
+  /** px by which a bounded line's ink (trailing U+0020 spaces excluded) runs
+   * past the width its admissions used; absent where it fits. Read only to
+   * compare a paragraph's layouts under the per-language kinsoku tables and
+   * the established rules (WORD_KINSOKU_TABLES). */
+  inkOverhangPx?: number;
   /** A list-label line (`LayoutSegSource.listLabel`) after the paragraph's
    * first: it still starts at the first-line indent because the body has
    * not begun on an earlier line. */

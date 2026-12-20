@@ -517,10 +517,11 @@ describe('a Latin word with combining marks', () => {
 });
 
 describe('a mark hanging past the band under the tables', () => {
-  it('hangs only where the established rules would hang it too', () => {
+  it('hangs a mark no farther than the established layout does', () => {
     // ヾ may begin a line in the Chinese (Simplified) table but not in the
     // established one, whose closing-mark policy then refuses to hang ’
-    // before it: the paragraph takes the established placement.
+    // before it: no line of the established layout hangs, and the paragraph
+    // takes it.
     const options: Options = { settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 },
       paragraph: { overflowPunct: true } };
     expect(lines(['ab hello hello word ’ヾゝ'], options)).toEqual(['ab hello hello word ', '’ヾゝ']);

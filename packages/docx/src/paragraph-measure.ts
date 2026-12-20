@@ -1,13 +1,12 @@
-import { DEFAULT_KINSOKU_RULES, isCjkBreakChar } from '@silurus/ooxml-core';
 import { layoutLimitScaleOf } from './layout/runtime-state.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
+import { fitsLineWidth } from './line-breaker/fit-search.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
 import { uprightResourceOrientation } from './layout/coordinate-space.js';
 import {
   establishedParagraphContext,
   paragraphGridRightAdjustmentPt,
-  type EstablishedKinsokuFields,
   type ParagraphLayoutContext,
 } from './layout-context.js';
 import {
@@ -46,7 +45,6 @@ import {
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
   wordJustifiedPunctuationOnDemandApplies,
-  wordCjkClosingMarkHangRefused,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
@@ -819,14 +817,20 @@ export function measureParagraph(
   // WORD_KINSOKU_TABLES library policy: a paragraph (or continuation
   // fragment) whose lines under the per-language tables overflow their band
   // or cut a Latin word is laid out whole with the document's established
-  // rules instead, segments included (their seams depend on the rules). A
-  // line that fits only by a hanging mark counts unless those rules would
-  // hang the same mark (establishedRulesHang).
-  const established = context.established;
-  if (established !== undefined && lines.some((line, index) => line.kinsokuTablesUnsafe === true
-    || (line.kinsokuTablesHang !== undefined
-      && !establishedRulesHang(established, line.kinsokuTablesHang, lineLeadCharacter(lines[index + 1]))))) {
-    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment, continuation);
+  // rules instead, segments included (their seams depend on the rules). Where
+  // lines fit only by a final mark hanging past the band, the established
+  // layout is measured too and the tables' layout kept only if none of its
+  // lines hangs farther than the farthest line of that layout: whether a
+  // mark hangs depends on the whole line its segments and admissions build,
+  // which only that layout shows.
+  if (context.established !== undefined && lines.some(line => line.kinsokuTablesUnsafe === true
+    || line.kinsokuTablesHang === true)) {
+    const fallback = measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer,
+      environment, continuation);
+    if (lines.some(line => line.kinsokuTablesUnsafe === true)) return fallback;
+    const farthest = (all: readonly LayoutLine[]): number =>
+      all.reduce((most, line) => Math.max(most, line.inkOverhangPx ?? 0), 0);
+    if (!fitsLineWidth(farthest(lines), farthest(fallback.lines.map(line => line.layout)))) return fallback;
   }
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
@@ -1033,43 +1037,4 @@ function producerJustifiedCompression(paragraph: Readonly<{ alignment?: string |
   const alignment = paragraph.alignment;
   return (paragraph as { readonly __justifiedCompression?: boolean }).__justifiedCompression === true
     && (alignment === 'both' || alignment === 'justify' || alignment === 'distribute');
-}
-
-/** WORD_KINSOKU_TABLES library policy: whether the established rules would
- * hang `hang.mark` past the band as the tables did. Conservative: the line
- * must end in spaces after the mark, or before nothing, a space, or with a
- * CJK character on either side (each breaks on its own), never inside a
- * word the mark leads into; and the character after it must
- * neither glue to the mark under those rules (a member of their start
- * table, of their observed line-edge table, or of DEFAULT_KINSOKU_RULES,
- * which glues seams without the tables), nor make their closing-mark policy
- * refuse the hang. */
-function establishedRulesHang(
-  established: EstablishedKinsokuFields,
-  hang: NonNullable<LayoutLine['kinsokuTablesHang']>,
-  following: string | undefined,
-): boolean {
-  // U+0020 spaces after the mark: the line breaks there whatever follows.
-  if (hang.spaceAfter) {
-    return !wordCjkClosingMarkHangRefused(established.cjkClosingMarkHang, hang.mark, () => ' ',
-      established.kinsoku, hang.verticalRun);
-  }
-  const lead = following?.codePointAt(0);
-  if (lead !== undefined && (!(/^\s$/u.test(following!) || isCjkBreakChar(lead) || isCjkBreakChar(hang.mark.codePointAt(0)!))
-    || established.kinsoku.lineStartForbidden.has(lead)
-    || established.lineEdgeRules?.lineStartForbidden.has(lead) === true
-    || DEFAULT_KINSOKU_RULES.lineStartForbidden.has(lead))) return false;
-  return !wordCjkClosingMarkHangRefused(established.cjkClosingMarkHang, hang.mark, () => following,
-    established.kinsoku, hang.verticalRun);
-}
-
-/** The character a line begins with (list labels skipped); undefined after
- * the last line or where an item that is not text leads. */
-function lineLeadCharacter(line: LayoutLine | undefined): string | undefined {
-  for (const item of line?.segments ?? []) {
-    if ('listLabel' in item && item.listLabel !== undefined) continue;
-    if (!('text' in item)) return undefined;
-    if (item.text.length > 0) return String.fromCodePoint(item.text.codePointAt(0)!);
-  }
-  return undefined;
 }
