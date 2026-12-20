@@ -1833,10 +1833,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         // (A line holding list labels keeps no admissions to retract.)
         && !breakerState.currentLine.some(isListLabelItem)) {
-        const unitFits = fitsLineWidth(
-          lineAdvanceFrom(breakerState.currentLine, joinedUnitStart(breakerState.currentLine)) + context.strAdvance(s, s.text),
-          availW());
-        const retraction = context.retractCurrentLineForLeadingKinsoku(s, { unitFits });
+        const retraction = context.retractCurrentLineForLeadingKinsoku(s,
+          { unitStart: joinedUnitStart(breakerState.currentLine) });
         if (retraction.kind === 'retracted') {
           flush(undefined, false, retraction.tail.src);
           breakerState.queue.unshift(s);
@@ -2025,9 +2023,12 @@ function endLineBefore(
   const { breakerState } = context;
   // `emergencyLeadWidth`: the unit may break after its first legal piece,
   // so the forbidden end also moves down when it fits beside that piece.
+  // The moved text leads a whole continuation line, its own line-start
+  // allowance read with it (KinsokuLine.lineLeaderAdvance).
+  const nextLine = lineFitWidth(context, breakerState.lineMaxWidth);
   const retraction = context.retractLineEndForbidden(s, (retractedPx) => context.fitsMeasuredWidth(
-    retractedPx + unitWidth, wholeLineMeasure(context))
-    || (emergencyLeadWidth !== undefined && context.fitsMeasuredWidth(retractedPx + emergencyLeadWidth, wholeLineMeasure(context))));
+    retractedPx + unitWidth, nextLine)
+    || (emergencyLeadWidth !== undefined && context.fitsMeasuredWidth(retractedPx + emergencyLeadWidth, nextLine)));
   // A forbidden end that cannot move (it is all the line holds) stays
   // beside the unit's emergency prefix rather than ending the line alone.
   if (emergencyLeadWidth !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)) return false;

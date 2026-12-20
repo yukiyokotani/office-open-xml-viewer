@@ -4,7 +4,7 @@ import { placedUnitOf } from './ruby-cell.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
 import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
 import type { TextBreakWindow } from './text-break-window.js';
-import { type LayoutImageSeg, type LayoutMathSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
+import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
 import { hasCJKBreakOpportunity, rebaseSeaBreaks } from './text-runs.js';
@@ -78,6 +78,10 @@ export interface KinsokuLine {
   /** The pass's one admission (performAddToLine): the head of a split item
    * is admitted again through it. */
   readonly addToLine: (segment: LineItem, width: number, height: number, ascent: number, descent: number) => void;
+  /** The advance `segment` takes leading a line, followed by `following`:
+   * its allocation on a line it starts (performSegAdvance), less the half
+   * cell WORD_TOP_LINE_PUNCTUATION_COMPRESSION widens that line by. */
+  readonly lineLeaderAdvance: (segment: LayoutTextSeg, following: Iterable<LayoutSeg>) => number;
 }
 
 /** A boundary of the current line: before item `index`, or `offset` UTF-16
@@ -629,6 +633,9 @@ function requeued(
     text,
     ...slicedTextMetadata(item, start, item.text.length),
   };
+  // WORD_EAST_ASIAN_AUTO_SPACE: a segment that starts the line owes no gap
+  // to the text it followed.
+  if (leadsLine && slice.autoSpaceBeforePt !== undefined) slice.autoSpaceLeadingPx = 0;
   return {
     ...slice,
     measuredWidth: context.strAdvance(slice, text, true),
@@ -641,17 +648,35 @@ function requeued(
   };
 }
 
-/** The advance of the line from `point` on, as it would lead the next line. */
+/** The advance of the line from `point` on, as it would lead the next line:
+ * its first item measured as a line's leader (no automatic gap or kerning
+ * pair toward the text it leaves, its own allocation on a character grid,
+ * less the half cell a compressed opening mark gains the line), the items
+ * after it as placed, after the same predecessors. */
 function retractedAdvance(context: KinsokuLine, point: LinePoint): number {
   const line = context.breakerState.currentLine;
   let total = 0;
   for (let index = point.index; index < line.length; index += 1) {
     const item = line[index] as LayoutTextSeg;
-    total += index === point.index && point.offset > 0
-      ? requeued(context, item, point.offset, true).measuredWidth
-      : item.measuredWidth;
+    if (index > point.index) {
+      total += item.measuredWidth;
+      continue;
+    }
+    const leader = isText(item) ? requeued(context, item, point.offset, true) : undefined;
+    total += leader === undefined || placedUnitOf(leader) || leader.text.length === 0 ? item.measuredWidth
+      : context.lineLeaderAdvance(leader, followingItems(line, index + 1, context.breakerState.queue));
   }
   return total;
+}
+
+/** {@link retractedAdvance} of the line from item `index` on. */
+export function movedLineAdvance(context: KinsokuLine, index: number): number {
+  return retractedAdvance(context, { index, offset: 0 });
+}
+
+function* followingItems(line: readonly LineItem[], from: number, queue: Iterable<LayoutSeg>): Iterable<LayoutSeg> {
+  for (let index = from; index < line.length; index += 1) yield line[index]! as LayoutSeg;
+  yield* queue;
 }
 
 /** End the current line at `point`: everything after it is taken back, in

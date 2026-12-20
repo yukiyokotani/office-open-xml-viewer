@@ -409,7 +409,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
    * leader on the current line instead of weakening the authored constraint.
    */
   const retractCurrentLineForLeadingKinsoku = (
-    next: LayoutTextSeg, gluedMember?: { readonly unitFits: boolean },
+    next: LayoutTextSeg, gluedMember?: { readonly unitStart: number },
   ): CrossRunKinsokuRetraction => performRetractCurrentLineForLeadingKinsoku(operationState, next, gluedMember);
   const retractToUnprotectedBoundary = (): CrossRunKinsokuRetraction =>
     performRetractToUnprotectedBoundary(operationState);

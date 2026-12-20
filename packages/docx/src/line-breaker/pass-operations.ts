@@ -1,6 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
-import { isTopLineInkless, topLineAllowanceAvailable } from './top-line-punctuation.js';
+import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
 import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
@@ -96,6 +96,7 @@ import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_E
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
+  movedLineAdvance,
   retractLeadingKinsoku,
   retractLineEndForbidden,
   spacedKinsokuEdges,
@@ -185,7 +186,9 @@ export interface PassOperationState extends LineBreakerPassInput {
   ) => number;
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
   readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
-  readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg, gluedMember?: { readonly unitFits: boolean }) => CrossRunKinsokuRetraction;
+  /** `gluedMember`: `next` is a glued member of the unit that starts at
+   * line item `unitStart` (retractLeadingKinsoku). */
+  readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg, gluedMember?: { readonly unitStart: number }) => CrossRunKinsokuRetraction;
   readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
@@ -3502,6 +3505,7 @@ export function performQueueEmergencyTail(
 function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   const {
     breakerState, materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
+    segAdvance,
   } = operationState;
   // WORD_KINSOKU_TABLES across spaces moves a word only where its whole-line
   // fit describes the line it moves to: no float exclusion can reach the
@@ -3512,18 +3516,25 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   return {
     breakerState, kinsoku, ...(spaced ? { spaced } : {}),
     materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine,
+    lineLeaderAdvance: (segment, following) => segAdvance(segment) - topLineAllowance(segment, following, operationState),
   };
 }
 
 export function performRetractCurrentLineForLeadingKinsoku(
   operationState: PassOperationState,
   next: LayoutTextSeg,
-  gluedMember?: { readonly unitFits: boolean },
+  gluedMember?: { readonly unitStart: number },
 ): CrossRunKinsokuRetraction {
   const { breakerState } = operationState;
-  const wholeLine = lineFitWidth(operationState, breakerState.lineMaxWidth) + breakerState.lineStartCompressionPx;
+  // The line the text moves to: a whole continuation line, its own
+  // line-start allowance read with the moved text (lineLeaderAdvance).
+  const wholeLine = lineFitWidth(operationState, breakerState.lineMaxWidth);
   const unit = operationState.minimalLegalTextWidth(next);
-  return retractLeadingKinsoku(kinsokuLine(operationState), next, gluedMember,
+  const line = kinsokuLine(operationState);
+  // A glued member's unit would fit that line, led by its first item.
+  const unitFits = gluedMember && operationState.fitsMeasuredWidth(
+    movedLineAdvance(line, gluedMember.unitStart) + operationState.strAdvance(next, next.text), wholeLine);
+  return retractLeadingKinsoku(line, next, gluedMember ? { unitFits: unitFits === true } : undefined,
     (retractedPx) => operationState.fitsMeasuredWidth(retractedPx + unit, wholeLine));
 }
 

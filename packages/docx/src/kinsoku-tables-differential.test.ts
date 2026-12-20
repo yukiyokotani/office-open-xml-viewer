@@ -275,7 +275,8 @@ function runsFrom(runs: readonly string[], lines: readonly { text: string }[], i
  * label, indent, tab, glue, noBreakHyphen or ruby). */
 function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]): string[][] {
   const source = testCase.runs.join('');
-  if (testCase.kinsokuOff || testCase.runLanguage || testCase.grid || testCase.label || testCase.indentLeft !== 0
+  // A run language is read only where it names the document's table.
+  if (testCase.kinsokuOff || (testCase.runLanguage && testCase.settings.eastAsiaLanguage !== 'ja-JP') || testCase.grid || testCase.label || testCase.indentLeft !== 0
     || testCase.indentFirst !== 0 || testCase.rubyAt.size > 0 || /[\t\u00a0\u2060\u2011]/u.test(source)) return [];
   const rules = resolveWordKinsokuRules({ eastAsiaLanguage: testCase.settings.eastAsiaLanguage });
   const start = rules.spacedLineStartForbidden!;
@@ -303,7 +304,8 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
         legal = (cjk.test(before) || cjk.test(after))
           && !rules.lineStartForbidden.has(cp(after)!) && !rules.lineEndForbidden.has(cp(before)!);
       }
-      if (legal && (characters.length - at - (characters.length - ink.length) + unit) * 10 <= testCase.band) {
+      // The line's spaces move with the text and no longer trail.
+      if (legal && (characters.length - at + unit) * 10 <= testCase.band) {
         found.push([line.text, following.text]);
         return;
       }
@@ -381,9 +383,10 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
 
   it('ends no line at a U+0020 break the spaced table forbids when a legal boundary moves it', () => {
     // A mark at either edge of spaced words near the band's end: CJK text,
-    // the mark, spaces, a short word, spaces, a closing mark, more text, at
-    // every offset to the band, in every table, with and without
-    // overflowPunct and compatibility mode 14.
+    // the mark, spaces, a short word, spaces, a closing mark, more text, or
+    // CJK text, a Latin word, spaces and a closing mark, at every offset to
+    // the band, in every table, with and without overflowPunct, in
+    // compatibility modes 14 and 15.
     const next = random(2546);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const found: unknown[] = [];
@@ -394,7 +397,18 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       const band = pick(BANDS);
       const lead = pick(IDEOGRAPHS).repeat(Math.max(1, band / 10 - 6 + Math.floor(next() * 6)));
       const word = pick([pick(IDEOGRAPHS), 'ab', pick(IDEOGRAPHS).repeat(2)]);
-      const text = `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`;
+      // Half the cases glue a Latin word to the CJK text before the spaces
+      // (WORD_EAST_ASIAN_AUTO_SPACE puts a gap there, none at a line start).
+      const autoSpace = next() < 0.5;
+      // With the gap, the Latin word, its spaces, the mark and the text after
+      // it fill exactly a line once moved there: only a fit that leaves the
+      // gap behind (none at a line start) admits the move.
+      const spaces = 1 + Math.floor(next() * 2);
+      const tail = 1 + Math.floor(next() * 3);
+      const text = !autoSpace
+        ? `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`
+        : `${pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * (spaces + tail)))}${'a'.repeat(band / 10 - spaces - 1 - tail)}`
+          + `${' '.repeat(spaces)}${pick([...table.start])}${'d'.repeat(tail)}`;
       const runs: string[] = [];
       for (let rest = text; rest.length > 0;) {
         const cut = next() < 0.6 ? rest.length : 1 + Math.floor(next() * rest.length);
@@ -403,8 +417,10 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       }
       const testCase: Case = {
         runs, rubyAt: new Set(), settings: { ...(language ? { eastAsiaLanguage: language } : {}),
-          ...(next() < 0.5 ? { compatibilityMode: 14 } : {}) },
-        kinsokuOff: false, runLanguage: false, justified: next() < 0.2, overflowPunct: next() < 0.5, band,
+          compatibilityMode: next() < 0.5 ? 14 : 15 },
+        // The gap needs the run's East Asian language (ja-JP documents only,
+        // so the table is the document's).
+        kinsokuOff: false, runLanguage: autoSpace && language === 'ja-JP', justified: next() < 0.2, overflowPunct: next() < 0.5, band,
         label: false, indentLeft: 0, indentFirst: 0,
       };
       const before = fallbackCount();

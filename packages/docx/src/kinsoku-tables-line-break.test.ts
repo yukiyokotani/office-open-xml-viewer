@@ -161,6 +161,15 @@ describe('kinsoku across U+0020 spaces', () => {
     expect(lines(['漢漢漢（ ', '幅 ） 漢'], hang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
   });
 
+  it('fits a word it moves down as it leads the next line, without the gap it leaves', () => {
+    // 漢漢漢abc  ”def in a 90pt band, mode 15: ” may not begin a line after
+    // the spaces, and abc  ”def fills exactly a line once moved, where abc
+    // starts the line with no WORD_EAST_ASIAN_AUTO_SPACE gap before it.
+    const autoSpaced: Options = { settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 } as DocSettings,
+      section: { pageWidth: 130 }, run: { langEastAsia: 'ja-jp' } };
+    expect(lines(['漢漢漢abc  ”def'], autoSpaced)).toEqual(['漢漢漢', 'abc  ”def']);
+  });
+
   it('treats several spaces, a no-break space and run seams alike', () => {
     expect(lines([`${LEAD}aaa   )x`])).toEqual([LEAD, 'aaa   )x']);
     expect(lines([`${LEAD}aaaaa\u00a0)x`])).toEqual([LEAD, 'aaaaa\u00a0)x']);
