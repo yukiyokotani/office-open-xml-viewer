@@ -2035,12 +2035,25 @@ function lineEndsForbidden(context: BreakOpportunityIteratorContext): boolean {
   return end !== undefined && context.kinsoku.lineEndForbidden.has(end);
 }
 
+/** The width of the smallest legal line head of `s` as endLineBefore's
+ * unit: under the tables with the WORD_KERNED_SPACE_PAIRS pair it takes with
+ * the item ending the line, which moves down with any retracted end. */
+function minimalLeadWidth(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): number {
+  const width = context.minimalLegalTextWidth(s);
+  return perLanguageTables(context.kinsoku) ? width + kernedSpacePairAdvance(context, s, width) : width;
+}
+
 /** The smallest legal line head of `s`, `width` wide, as endLineBefore's
  * unit text. */
 function minimalUnit(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, width: number): () => UnitText {
   return () => ({ pieces: [{ segment: s, text: context.minimalLegalText(s) }], width });
 }
 
+/** `unitWidth`, `emergencyLeadWidth` and the unit text's width are the
+ * unit's placement where it stands, after the item ending the line: with
+ * the automatic gap and the WORD_KERNED_SPACE_PAIRS pair it takes there.
+ * That item stays its predecessor when the line's end moves down, so the
+ * line-start measure (KinsokuLine.lineStartAdvance) keeps them. */
 function endLineBefore(
   context: BreakOpportunityIteratorContext,
   s: LayoutTextSeg,
@@ -2308,7 +2321,7 @@ function prepareAtomicTextFit(
         // §17.3.1.16: a line-end-forbidden end moves down when it fits
         // beside the leader's first legal piece, as the leader may break
         // there on the fresh line.
-        if (endLineBefore(context, s, wholeFitWidth, context.minimalLegalTextWidth(s), () => whole)) return true;
+        if (endLineBefore(context, s, wholeFitWidth, minimalLeadWidth(context, s), () => whole)) return true;
         // A forbidden end that cannot move kept the line open: the leader
         // goes on to its emergency split beside it.
         if (breakerState.currentLine.length === 0) {
@@ -2364,7 +2377,7 @@ function prepareAtomicTextFit(
       // overlong unit still breaks at its emergency boundaries, so a
       // line-end-forbidden end moves down beside the unit's first piece.
       const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
-      if (endLineBefore(context, s, groupFitWidth, hardUnit ? context.minimalLegalTextWidth(s) : undefined,
+      if (endLineBefore(context, s, groupFitWidth, hardUnit ? minimalLeadWidth(context, s) : undefined,
         () => group)) return true;
     }
   }
@@ -2902,7 +2915,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       breakerState.queue.unshift(s);
       queueRetraction(breakerState.queue, retraction);
     } else {
-      const minimal = context.minimalLegalTextWidth(s);
+      const minimal = minimalLeadWidth(context, s);
       if (!endLineBefore(context, s, minimal, undefined, minimalUnit(context, s, minimal))) breakerState.queue.unshift(s);
     }
   } else {
@@ -3061,7 +3074,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       breakerState.queue.unshift(s);
       queueRetraction(breakerState.queue, retraction);
     } else {
-      const minimal = context.minimalLegalTextWidth(s);
+      const minimal = minimalLeadWidth(context, s);
       if (!endLineBefore(context, s, minimal, undefined, minimalUnit(context, s, minimal))) breakerState.queue.unshift(s);
     }
   } else {

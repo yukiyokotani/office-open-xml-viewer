@@ -2753,9 +2753,10 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   | 'segAdvance' | 'strAdvance' | 'availW' | 'textSegmentBox' | 'addToLine' | 'scale' | 'measurement' | 'flush'
   | 'reservePrefixWork' | 'lineFit'>, first: LayoutTextSeg,
   rawFirstBox?: ReturnType<PassOperationState['textSegmentBox']>,
-  /** Ends the line before `first`, which leads the unit `pieces` on the
-   * next line, `width` wide there as it fits (its line-end U+0020 left
-   * out) and `piecesWidth` measured; in place of a plain flush. */
+  /** Ends the line before `first`, which leads the unit `pieces`, `width`
+   * wide as it fits (its line-end U+0020 left out) and `piecesWidth`
+   * measured, both as placed after the line's last item; in place of a
+   * plain flush. */
   endLineBefore?: (width: number, pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[], piecesWidth: number) => void,
 ): boolean {
   if (!justifiedCompressionApplies(state) || first.fitTextRegionIndex !== undefined) return false;
@@ -2849,10 +2850,11 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     // line origin; the ordinary isolated-width path cannot override this fit.
     if (boundaries.some(delta => delta !== 0) && breaker.currentLine.length > 0) {
       if (endLineBefore) {
-        // At the fresh origin the first member takes no pair; the others
-        // keep theirs.
+        // The unit as placed where it stands, every member with its pair
+        // (the first one's predecessor moves down with a retracted end),
+        // and no compression: that is this admission's own.
         const textMembers = members as LayoutTextSeg[];
-        const piecesWidth = boxes.reduce((sum, box, index) => sum + box.width + (index > 0 ? boundaries[index]! : 0), 0);
+        const piecesWidth = boxes.reduce((sum, box, index) => sum + box.width + boundaries[index]!, 0);
         const last = textMembers.at(-1)!;
         const trimmed = last.text.replace(/ +$/u, '');
         const trailing = trimmed.length < last.text.length && !lineEndSpaceCharged(state)
@@ -3658,16 +3660,22 @@ export function performRetractCurrentLineForLeadingKinsoku(
   // The line the text moves to: a whole continuation line, the moved text
   // and the unit after it measured as its start (lineStartAdvance).
   const wholeLine = lineFitWidth(operationState, operationState.breakerState.lineMaxWidth);
-  // The unit `next` leads, measured once a boundary is tried.
+  // The unit `next` leads, measured once a boundary is tried, as placed
+  // after the line's last item (with the WORD_KERNED_SPACE_PAIRS pair it
+  // takes there): that item stays its predecessor on the next line.
+  const placedWidth = (text: string): number => {
+    const width = operationState.strAdvance(next, text);
+    return width + kernedSpacePairAdvance(operationState, next, width);
+  };
   let unit = nextUnit;
   const leadUnit = (): FollowingUnit => unit ??= (() => {
     const text = operationState.minimalLegalText(next);
-    const width = operationState.strAdvance(next, text);
+    const width = placedWidth(text);
     return { width, text: () => ({ pieces: [{ segment: next, text }], width }) };
   })();
   // A glued member's unit would fit that line, led by its first item.
   const unitFits = (unitStart: number): boolean => {
-    const width = operationState.strAdvance(next, next.text);
+    const width = placedWidth(next.text);
     return operationState.fitsMeasuredWidth(movedLineAdvance(line, unitStart)(
       { width, text: () => ({ pieces: [{ segment: next, text: next.text }], width }) }), wholeLine);
   };

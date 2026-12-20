@@ -474,8 +474,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       const autoSpace = next() < 0.5;
       const bothEdges = !autoSpace && next() < 0.6;
       // Marks on both edges are tried on short lines at every band in 5 pt
-      // steps, where a grid's cells round the most.
-      const band = bothEdges ? 60 + 5 * Math.floor(next() * 13) : pick(BANDS);
+      // steps, where a grid's cells round the most, and 1 pt short of them,
+      // where a kerned pair (-1 pt) decides the fit.
+      const band = bothEdges ? 60 + 5 * Math.floor(next() * 13) - (next() < 0.3 ? 1 : 0) : pick(BANDS);
       const lead = pick(IDEOGRAPHS).repeat(Math.max(1, band / 10 - 6 + Math.floor(next() * 6)));
       const word = pick([pick(IDEOGRAPHS), 'ab', pick(IDEOGRAPHS).repeat(2)]);
       // With the gap, the Latin word, its spaces, the mark and the text after
@@ -487,7 +488,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       // the word after the spaces is led by a mark or not.
       const text = bothEdges
         ? `${next() < 0.5 ? pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * 3)) : pick(['ab ', 'x a’ '])}${pick([...table.end])}${' '.repeat(spaces)}`
-          + `${next() < 0.5 ? pick([...table.start]) : ''}${'xyz'.slice(0, tail)}${next() < 0.5 ? ` ${word}` : ''}`
+          + `${next() < 0.5 ? pick([...table.start]) : ''}${'xyzxyz'.slice(0, 2 * tail - Math.floor(next() * 2))}${next() < 0.5 ? ` ${word}` : ''}`
         : !autoSpace
         ? `${lead}${pick([...table.end])} ${word} ${pick([...table.start])}${next() < 0.5 ? ' ' : ''}${pick(IDEOGRAPHS)}`
         : `${pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * (spaces + tail)))}${'a'.repeat(band / 10 - spaces - 1 - tail)}`
@@ -518,7 +519,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
           compatibilityMode: next() < 0.5 ? 14 : 15 },
         // The gap needs the run's East Asian language (ja-JP documents only,
         // so the table is the document's).
-        kinsokuOff: false, runLanguage: autoSpace && language === 'ja-JP', justified: next() < 0.2, overflowPunct: next() < 0.5, band,
+        // Justified lines refuse a unit their interword compression cannot
+        // fit, and end the line before it on a path of their own.
+        kinsokuOff: false, runLanguage: autoSpace && language === 'ja-JP', justified: next() < (bothEdges ? 0.4 : 0.2), overflowPunct: next() < 0.5, band,
         label: false, indentLeft: 0, indentFirst: 0,
         ...(next() < (bothEdges ? 0.8 : 0.4) ? { grid: { type: pick(['snapToChars', 'linesAndChars'] as const), charSpace: pick([-4096, 0, 4096, 8192]) } } : {}),
       };
@@ -603,6 +606,14 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     }).map((line) => line.text);
     expect(laid(true)).toEqual(laid(false));
     expect(laid(true)).toEqual(['한한한', '＄ xyz ', 'ab']);
+    // The unit keeps its pair with the space before it, which moves down
+    // with the mark: '＄ xyzxyz' is 79 pt.
+    const moved = overflows({
+      runs: ['漢漢漢＄ xyzxyz'], rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 },
+      kinsokuOff: false, runLanguage: false, justified: true, overflowPunct: false, band: 79,
+      label: false, indentLeft: 0, indentFirst: 0, kerning: true,
+    }).map((line) => line.text);
+    expect(moved).toEqual(['漢漢漢', '＄ xyzxyz']);
   });
 
   it('lays a paragraph the guard flags out exactly as the established rules do', () => {
