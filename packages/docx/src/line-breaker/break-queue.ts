@@ -84,7 +84,10 @@ export function prepareBreakQueue(
         // A protected edge or hard seam retracts an overlong unit to its last
         // unprotected boundary (retractToUnprotectedBoundary).
         || seg.hardJoinPrev === true || seg.noBreakRanges !== undefined
-        || (spacedStart !== undefined && spacedStart.test(previousUnit + seg.text));
+        || (spacedStart !== undefined && spacedStart.test(previousUnit + seg.text))
+        // A glued member led by a mark of the kinsoku start table pulls the
+        // line end down with it (WORD_KINSOKU_TABLES, break-opportunities.ts).
+        || (seg.joinPrev === true && kinsoku.enabled && kinsoku.lineStartForbidden.has(seg.text.codePointAt(0) ?? -1));
       previousUnit = seg.text.slice(-1);
     }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per

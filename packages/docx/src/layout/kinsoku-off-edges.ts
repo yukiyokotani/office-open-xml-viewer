@@ -15,6 +15,7 @@ function sameFontSlots(left: OrdinaryTextRun, right: OrdinaryTextRun): boolean {
 
 const disabledViews = new WeakMap<KinsokuRules, KinsokuRules>();
 const spacedOffViews = new WeakMap<KinsokuRules, KinsokuRules>();
+const NO_SPACED_EDGES: ReadonlySet<number> = new Set();
 const japaneseEdges = new WeakMap<KinsokuRules, KinsokuRules>();
 
 /** ECMA-376 §17.3.1.16: explicit paragraph OFF disables its forbidden edges.
@@ -32,14 +33,18 @@ export function paragraphKinsokuDisabled(rules: KinsokuRules): KinsokuRules {
 }
 
 /** ECMA-376 §17.3.1.16 off, WORD_KINSOKU_TABLES: the paragraph breaks at
- * every U+0020 space whatever surrounds it. The view keeps the per-character
- * tables (their paragraph-off reach is the bounded class above). */
+ * every U+0020 space whatever surrounds it: its spaced tables are empty, so
+ * no per-character table decides a break at a space either (kinsoku.ts
+ * lineRetractionPoint). The view keeps the per-character tables between
+ * characters (their paragraph-off reach is the bounded class above). */
 export function paragraphSpacedKinsokuOff(rules: KinsokuRules): KinsokuRules {
   if (rules.spacedLineStartForbidden === undefined && rules.spacedLineEndForbidden === undefined) return rules;
+  if (rules.spacedLineStartForbidden?.size === 0 && rules.spacedLineEndForbidden?.size === 0) return rules;
   let result = spacedOffViews.get(rules);
   if (!result) {
     result = Object.freeze({
       enabled: rules.enabled, lineStartForbidden: rules.lineStartForbidden, lineEndForbidden: rules.lineEndForbidden,
+      spacedLineStartForbidden: NO_SPACED_EDGES, spacedLineEndForbidden: NO_SPACED_EDGES,
     });
     spacedOffViews.set(rules, result);
   }

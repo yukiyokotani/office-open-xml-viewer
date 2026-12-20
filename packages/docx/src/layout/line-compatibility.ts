@@ -1,4 +1,4 @@
-import { isCjkBreakChar, resolveWordKinsokuRules, type KinsokuRules } from '@silurus/ooxml-core';
+import { isCjkBreakChar, resolveWordKinsokuRules, wordKinsokuLanguage, type KinsokuRules } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { OFFICE_FAR_EAST_SINGLE_LINE_FACTOR, officeOpenTypeAutoLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
@@ -39,21 +39,29 @@ export const WORD_KINSOKU_TABLES = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.16 applies the application default sets of characters that may not begin or end a line for the text language, and §17.15.1.58/.59 replace them per w:lang. Word keeps one table per East Asian language (core WORD_KINSOKU_TABLES) and selects it by the document default East Asian language (docDefaults rPrDefault w:lang@w:eastAsia); a document without one, or with any other language (en-US measured), uses the Japanese table. Japanese, Simplified and Traditional Chinese apply their table between two characters and across U+0020 spaces; Korean applies its table only across spaces. Across one or more U+0020 spaces (also when a no-break space joins them) a line does not break when the character after the spaces may not begin a line: the word before the spaces moves to the next line with the mark (aaaaaa )x, aaaaaa .5, aaaaaa %, aaaaaa ¢5, aaaaaa 。); when the character before the spaces may not end a line, the mark moves down with the word after the spaces (( bbbbbb). Members of neither table break at the space as usual (aaaaaa /x, aaaaaa #1, aaaaaa …, aaaaaa ー). A paragraph with w:kinsoku off breaks every mark at the space. A custom table applies only when its w:lang is the selected language and then replaces that direction of the table entirely (a ja-JP start table holding only 」 lets ), ., %, ¢ begin a line after a space); a table for another language (en-US) changes nothing. Evidence: Windows Word 16.0.20625 PDF exports of self-authored one-parameter controls: Latin sweeps put aaaaaa + space + each candidate mark + x after lead words at a 200pt line end; Japanese sweeps put each candidate mark between kana in MS Mincho, for docDefaults eastAsia ja-JP, zh-CN, zh-TW, ko-KR, en-US and absent. Library policy, unmeasured: a character in a run of its own follows the per-character table exactly as inside one run (the controls set each mark inside one run); the language of individual runs (the controls set it with the document default, so the document default selects the table); a Korean custom table keeps the Korean reach (spaces only); the mark and its word move only when they fit a whole line together with the unit after them, never by splitting a word, and otherwise the line breaks at the space as before; intrinsic (AutoFit) minimum widths keep breaking at every space.',
+  description: 'ECMA-376 §17.3.1.16 applies the application default sets of characters that may not begin or end a line for the text language, and §17.15.1.58/.59 replace them per w:lang. Word keeps one table per East Asian language (core WORD_KINSOKU_TABLES) and selects it by the document default East Asian language (docDefaults rPrDefault w:lang@w:eastAsia); a document without one, or with any other language (en-US measured), uses the Japanese table. Japanese, Simplified and Traditional Chinese apply their table between two characters and across U+0020 spaces; Korean applies its table only across spaces. Across one or more U+0020 spaces (also when a no-break space joins them) a line does not break when the character after the spaces may not begin a line: the word before the spaces moves to the next line with the mark (aaaaaa )x, aaaaaa .5, aaaaaa %, aaaaaa ¢5, aaaaaa 。); when the character before the spaces may not end a line, the mark moves down with the word after the spaces (( bbbbbb). Members of neither table break at the space as usual (aaaaaa /x, aaaaaa #1, aaaaaa …, aaaaaa ー). A paragraph with w:kinsoku off breaks every mark at the space. A custom table applies only when its w:lang is the selected language and then replaces that direction of the table entirely (a ja-JP start table holding only 」 lets ), ., %, ¢ begin a line after a space); a table for another language (en-US) changes nothing. Evidence: Windows Word 16.0.20625 PDF exports of self-authored one-parameter controls: Latin sweeps put aaaaaa + space + each candidate mark + x after lead words at a 200pt line end; Japanese sweeps put each candidate mark between kana in MS Mincho, for docDefaults eastAsia ja-JP, zh-CN, zh-TW, ko-KR, en-US and absent. Library policy, unmeasured: a character in a run of its own follows the per-character table exactly as inside one run (the controls set each mark inside one run): when it does not fit, the character before it moves down with it (12345678901234567890 + % in a run of its own breaks before 0), and it stays past the line end only when nothing on the line can move; at a break after U+0020 spaces only the across-space table decides, so a paragraph with kinsoku off breaks there for every mark; the language of individual runs (the controls set it with the document default, so the document default selects the table); a Korean custom table keeps the Korean reach (spaces only); the mark and its word move only when they fit a whole line together with the unit after them, never by splitting a word, and otherwise the line breaks at the space as before; intrinsic (AutoFit) minimum widths keep breaking at every space.',
 });
 
 /** {@link WORD_KINSOKU_TABLES}: the document's kinsoku rules, and whether a
  * custom table replaced a default set. */
 export function wordDocumentKinsoku(
-  settings: Pick<DocSettings, 'eastAsiaLanguage' | 'kinsoku' | 'kinsokuCustomTables'> | undefined,
+  settings: Pick<DocSettings,
+    'eastAsiaLanguage' | 'kinsoku' | 'kinsokuCustomTables' | 'noLineBreaksBefore' | 'noLineBreaksAfter'> | undefined,
 ): { readonly kinsoku: KinsokuRules; readonly hasCustomKinsokuRules?: true } {
-  // The per-language tables only: the concatenated noLineBreaksBefore/After
-  // strings lose each set's w:lang.
+  // The per-language tables. A settings object without them (built before
+  // they existed) keeps its concatenated strings as the tables of the
+  // document's language.
+  const language = wordKinsokuLanguage(settings?.eastAsiaLanguage);
+  const asTables = (val: string | undefined) => val === undefined ? undefined : [{ lang: language, val }];
+  const tables = settings?.kinsokuCustomTables ?? {
+    noLineBreaksBefore: asTables(settings?.noLineBreaksBefore),
+    noLineBreaksAfter: asTables(settings?.noLineBreaksAfter),
+  };
   const kinsoku = resolveWordKinsokuRules({
     eastAsiaLanguage: settings?.eastAsiaLanguage,
     kinsoku: settings?.kinsoku,
-    noLineBreaksBefore: settings?.kinsokuCustomTables?.noLineBreaksBefore,
-    noLineBreaksAfter: settings?.kinsokuCustomTables?.noLineBreaksAfter,
+    noLineBreaksBefore: tables.noLineBreaksBefore,
+    noLineBreaksAfter: tables.noLineBreaksAfter,
   });
   // The default resolutions are shared objects: any other result carries a
   // custom table of the selected language.

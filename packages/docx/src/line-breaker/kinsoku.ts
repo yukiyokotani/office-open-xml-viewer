@@ -304,15 +304,20 @@ function cjkSeamLeadForbidden(
   return isCjkBreakChar(lead) || (end !== undefined && isCjkBreakChar(end));
 }
 
-/** §17.3.1.16 at a source seam: `next`, glued to the line (joinPrev), is led
- * by a character of the per-character start table beside CJK text, so the
- * line may not end before it, as it may not inside one run. */
-export function cjkSeamLeaderForbidden(
-  line: readonly LineItem[],
-  next: LayoutTextSeg,
-  kinsoku: KinsokuRules,
-): boolean {
-  return kinsoku.enabled && cjkSeamLeadForbidden(line, { index: line.length, offset: 0 }, next.text, kinsoku);
+/** UAX #14 LB13: ASCII closing punctuation (CL, CP), exclamation (EX) and
+ * infix separators (IS) that no break may precede, in any script. */
+const UAX14_LB13_ASCII_NON_STARTERS: ReadonlySet<number> = new Set([...'!),.:;?]}'].map((ch) => ch.codePointAt(0)!));
+
+/** Whether a source seam before `lead`, with no space between, is no line
+ * break: UAX #14 LB13 for the ASCII marks whatever kinsoku says, and the
+ * per-character kinsoku table (WORD_KINSOKU_TABLES), as inside one run. */
+export function seamLeadForbidden(lead: number, kinsoku: Pick<KinsokuRules, 'lineStartForbidden'>): boolean {
+  return UAX14_LB13_ASCII_NON_STARTERS.has(lead) || kinsoku.lineStartForbidden.has(lead);
+}
+
+/** UAX #14 LB13 for an ASCII mark: no break before it in any script. */
+export function isUax14Lb13AsciiNonStarter(lead: number): boolean {
+  return UAX14_LB13_ASCII_NON_STARTERS.has(lead);
 }
 
 /** Whether a text item's own boundary at `offset` is one the line breaker
@@ -423,6 +428,10 @@ function lineRetractionPoint(
 ): RetractionPoint {
   const line = breakerState.currentLine;
   let point: LinePoint | undefined = { index: line.length, offset: 0 };
+  // At a break after U+0020 spaces only the spaced tables decide: the
+  // per-character table does not apply across a space (a paragraph with
+  // kinsoku off has empty spaced tables and breaks there).
+  if (mustMove && spaced && spaceBefore(line, point) && !spacedBreakForbidden(line, point, next, spaced)) return 'none';
   // The line may end where it does unless that leaves a line-end-forbidden
   // character there or cuts a grapheme cluster (the text after the line
   // opens with a mark of the line's last character).

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './types';
@@ -266,4 +267,49 @@ describe('work across spaces', () => {
     // line per space would grow it sixteenfold.
     expect(large / small).toBeLessThan(10);
   }, 60_000);
+});
+
+describe('a table member in its own run after other text', () => {
+  const full = '12345678901234567890';
+
+  it.each(['%', '¢', '‰', '′', '℃', '°'])('takes the character before %s down with it, or breaks before it', (mark) => {
+    for (const lang of ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const) {
+      const table = WORD_KINSOKU_TABLES[lang];
+      const forbidden = table.perCharacter && table.start.includes(mark);
+      expect(lines([full, mark], language(lang)), lang)
+        .toEqual(forbidden ? [full.slice(0, -1), `0${mark}`] : [full, mark]);
+    }
+  });
+
+  it('never runs a glued unit past the band at a table member', () => {
+    for (const mark of ['%', '¢', '・', '◽']) {
+      for (const runs of [[full, mark], ['abcdefghij\u00a0klmnopqrst', mark], ['xx 1234567\u00a0890123456', `${mark}x`]]) {
+        const result = lines(runs);
+        expect(result.join('')).toBe(runs.join(''));
+        expect(Math.max(...result.map(visible))).toBeLessThanOrEqual(20);
+      }
+    }
+  });
+});
+
+describe('a paragraph with kinsoku off', () => {
+  it('breaks at the space before a mark of the table', () => {
+    for (const mark of ['〃', '）', '、']) {
+      expect(lines([`${LEAD}aaaaa ${mark}x`], { settings: { eastAsiaLanguage: 'zh-CN' }, paragraph: { kinsoku: false } }))
+        .toEqual([`${LEAD}aaaaa `, `${mark}x`]);
+    }
+  });
+});
+
+describe('deprecated noLineBreaksBefore/After strings', () => {
+  it('apply to the document language when no per-language table is given', () => {
+    const settings: DocSettings = { noLineBreaksBefore: '」' };
+    expect(lines([`${LEAD}aaaaa )x`], { settings })).toEqual([`${LEAD}aaaaa `, ')x']);
+    expect(lines([`${LEAD}aaaaa 」x`], { settings })).toEqual([LEAD, 'aaaaa 」x']);
+    const korean: DocSettings = { eastAsiaLanguage: 'ko-kr', noLineBreaksAfter: '' };
+    expect(lines([`${OPEN}aaaaa ( bbbbbb`], { settings: korean })).toEqual([`${OPEN}aaaaa ( `, 'bbbbbb']);
+    // The per-language tables win when both are present.
+    const both: DocSettings = { noLineBreaksBefore: '」', kinsokuCustomTables: {} };
+    expect(lines([`${LEAD}aaaaa )x`], { settings: both })).toEqual([LEAD, 'aaaaa )x']);
+  });
 });

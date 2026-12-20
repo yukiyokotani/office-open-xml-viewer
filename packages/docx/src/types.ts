@@ -151,13 +151,14 @@ export interface DocSettings {
   /** §17.15.1.59 `w:noLineBreaksBefore@w:val` — custom set of characters
    *  that cannot begin a line (行頭禁則); multiple per-`w:lang` elements are
    *  concatenated.
-   *  @deprecated The layout no longer reads it: use
-   *  {@link kinsokuCustomTables}, which keeps each set with its `w:lang`. */
+   *  @deprecated Use {@link kinsokuCustomTables}, which keeps each set with
+   *  its `w:lang`. The layout reads this only when that field is absent, as
+   *  the set of the document's East Asian language. */
   noLineBreaksBefore?: string;
   /** §17.15.1.58 `w:noLineBreaksAfter@w:val` — custom set of characters that
    *  cannot end a line (行末禁則), concatenated as {@link noLineBreaksBefore}.
-   *  @deprecated The layout no longer reads it: use
-   *  {@link kinsokuCustomTables}. */
+   *  @deprecated Use {@link kinsokuCustomTables}; read as
+   *  {@link noLineBreaksBefore} is. */
   noLineBreaksAfter?: string;
   /** §17.15.1.58/.59 custom kinsoku sets, one per `w:lang`. The set for the
    *  document's East Asian language REPLACES that language's default set. */

@@ -1,4 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
+import { seamLeadForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -773,10 +774,6 @@ function projectTextBreakOffsets(group: readonly LayoutTextSeg[], offsets: reado
   }
 }
 
-/** UAX #14 LB13: ASCII closing punctuation (CL, CP), exclamation (EX) and
- * infix separators (IS) that no break may precede. */
-const UAX14_LB13_ASCII_NON_STARTERS: ReadonlySet<number> = new Set([...'!),.:;?]}'].map((ch) => ch.codePointAt(0)!));
-
 export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
@@ -1074,20 +1071,22 @@ export function finalizeBuiltSegments(
   //   §17.3.1.16 `w:kinsoku` toggle and of any custom §17.15.1.59 set (which
   //   replaces the East Asian table and must not re-orphan a Latin comma).
   // - The paragraph's per-character kinsoku start table (WORD_KINSOKU_TABLES,
-  //   the same set the CJK retraction paths read): small kana and ー are not
-  //   members in Japanese, Korean has none between characters. As the LB13
-  //   set, it is consulted whatever the toggle says.
-  const seamStarts = (environment.kinsoku ?? resolveWordKinsokuRules({})).lineStartForbidden;
+  //   the same set the retraction and emergency paths read inside one run):
+  //   small kana and ー are not members in Japanese, Korean has none between
+  //   characters. As the LB13 set, it is consulted whatever the toggle says
+  //   (seamLeadForbidden). A glued member that cannot fit is placed by
+  //   break-opportunities.ts, which never lets the table run it past the band.
+  const seamRules = environment.kinsoku ?? resolveWordKinsokuRules({});
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;
     const firstCp = cur.text.codePointAt(0);
-    if (firstCp === undefined || !(UAX14_LB13_ASCII_NON_STARTERS.has(firstCp) || seamStarts.has(firstCp))) continue;
     const prev = segs[i - 1];
     // Only glue across a boundary that is NOT already a break opportunity: the
     // preceding unit must be text that does not end in whitespace (a trailing
     // space is a legal break, so the mark may legitimately start the line).
-    if (!('text' in prev) || /\s$/.test(prev.text)) continue;
+    if (firstCp === undefined || !('text' in prev) || /\s$/.test(prev.text)
+      || !seamLeadForbidden(firstCp, seamRules)) continue;
     cur.joinPrev = true;
   }
 

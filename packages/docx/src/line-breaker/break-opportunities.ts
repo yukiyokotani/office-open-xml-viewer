@@ -5,7 +5,9 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { cjkSeamLeaderForbidden, lineClusterContinuation, queueRetraction } from './kinsoku.js';
+import {
+  isUax14Lb13AsciiNonStarter, lineClusterContinuation, queueRetraction,
+} from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1746,20 +1748,24 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // character, fitText cells, tate-chu-yoko cells (set on one line
       // whole, §17.3.2.10) and a member that fits as placed keep the member
       // on the line.
+      // WORD_KINSOKU_TABLES: a member led by a character of the kinsoku
+      // start table (not a UAX #14 LB13 mark) whose first grapheme does not
+      // fit pulls the end of the line down with it, as the same character
+      // inside one run does (retractLeadingKinsoku). When nothing on the line
+      // can move, it stays there, as the forbidden leader of the CJK overflow
+      // path does.
+      const lead = s.text.codePointAt(0) ?? -1;
+      const lb13Leader = isUax14Lb13AsciiNonStarter(lead);
+      const tableLeader = !lb13Leader && context.lineEdgeRules.lineStartForbidden.has(lead);
+      const headOverflows = tableLeader && placedAdvanceExceeds(context, s,
+        s.text.slice(0, graphemeClusterOffsets(s.text).find((offset) => offset > 0) ?? s.text.length));
       const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && lineClusterContinuation(breakerState.currentLine, s) === 0
-        && !context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1)
+        && !lb13Leader && !tableLeader
         && placedAdvanceExceeds(context, s, s.text);
-      // WORD_KINSOKU_TABLES at a run seam beside CJK text: a member led by a
-      // line-start-forbidden character whose first grapheme does not fit
-      // pulls the end of the line down with it, as the same character inside
-      // one run does (retractLeadingKinsoku). When nothing can move it stays
-      // on the line, as below.
-      if (s.hardJoinPrev !== true && placedUnitOf(s) === undefined && s.fitTextRegionIndex === undefined
-        && s.tateChuYoko !== true && cjkSeamLeaderForbidden(breakerState.currentLine, s, context.lineEdgeRules)
-        && placedAdvanceExceeds(context, s,
-          s.text.slice(0, graphemeClusterOffsets(s.text).find((offset) => offset > 0) ?? s.text.length))) {
+      if (headOverflows && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
+        && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
         if (retraction.kind === 'retracted') {
           flush(undefined, false, retraction.tail.src);
