@@ -9,6 +9,7 @@ import { establishedKinsoku, lineClusterContinuation, queueRetraction, seamLeadF
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
+  DEFAULT_KINSOKU_RULES,
   kinsokuAdjustedSplit,
   isGraphemeFillText,
   isDictionarySeaText,
@@ -1829,6 +1830,25 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           return;
         }
       }
+      // A glued member whose unit would fit a line, or that is glued through
+      // a mark only WORD_KINSOKU_TABLES glue, moves its unit down with the
+      // line's end (retractLeadingKinsoku) before it is cut as an overlong
+      // unit: no Latin word is cut where the line has an earlier opportunity.
+      if (s.hardJoinPrev !== true && placedUnitOf(s) === undefined
+        && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
+        // (A line holding list labels keeps no admissions to retract.)
+        && !breakerState.currentLine.some(isListLabelItem)) {
+        const unitFits = fitsLineWidth(
+          lineAdvanceFrom(breakerState.currentLine, joinedUnitStart(breakerState.currentLine)) + context.strAdvance(s, s.text),
+          availW());
+        const retraction = context.retractCurrentLineForLeadingKinsoku(s, { unitFits });
+        if (retraction.kind === 'retracted') {
+          flush(undefined, false, retraction.tail.src);
+          breakerState.queue.unshift(s);
+          queueRetraction(breakerState.queue, retraction);
+          return;
+        }
+      }
       let split = emergencyTextSplit(s, remaining, !seamBreakable);
       // A line with nothing visible on it still takes a grapheme.
       if (split === 0 && seamBreakable && !(breakerState.currentWidth > 0)) split = emergencyTextSplit(s, remaining, true);
@@ -2177,8 +2197,23 @@ function splitBreakableLeaderOfHardUnit(
     return 0;
   };
   // WORD_KINSOKU_TABLES: where the tables leave no cut, the established
-  // table decides, as it did before them (establishedKinsoku).
-  const cut = lastLegal(rules) || lastLegal(establishedKinsoku(rules));
+  // table decides, as it did before them (establishedKinsoku). A cut the
+  // tables choose whose head does not fit beside the line would force that
+  // head past the band; there the leader is cut as before the tables, by
+  // DEFAULT_KINSOKU_RULES (the head then fits, or the unit moves whole).
+  const established = establishedKinsoku(rules);
+  let cut = lastLegal(rules);
+  if (cut !== 0 && established !== rules
+    && !fitsLineWidth(breakerState.currentWidth + context.strAdvance(s, text.slice(0, cut)), availW())) {
+    return splitLeaderAt(context, s, lastLegal({ ...DEFAULT_KINSOKU_RULES, enabled: rules.enabled }));
+  }
+  cut ||= lastLegal(established);
+  return splitLeaderAt(context, s, cut);
+}
+
+function splitLeaderAt(context: BreakOpportunityIteratorContext, s: LayoutTextSeg, cut: number): boolean {
+  const { breakerState } = context;
+  const text = s.text;
   if (cut === 0) return false;
   context.queueEmergencyTail(s, cut);
   breakerState.queue.unshift({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT,

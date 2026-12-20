@@ -41,6 +41,12 @@ export interface SpacedKinsokuEdges {
 }
 
 const NO_CODE_POINTS: ReadonlySet<number> = new Set();
+
+/** `spaced` carries WORD_KINSOKU_TABLES members (a paragraph with kinsoku
+ * off keeps empty spaced tables, and the placement it had before them). */
+function wordTablesApply(spaced: SpacedKinsokuEdges | undefined): spaced is SpacedKinsokuEdges {
+  return spaced !== undefined && (spaced.start.size > 0 || spaced.end.size > 0);
+}
 const spacedEdgesCache = new WeakMap<KinsokuRules, SpacedKinsokuEdges>();
 
 /** The spaced edges `rules` enforce in a pass: only where kinsoku is on, and
@@ -459,7 +465,15 @@ function lineRetractionPoint(
   }
   if (mustMove) point = previousPoint(line, point);
   const found = graphemeRetractionPoint(line, point, next, kinsoku, breakerState.kinsokuBlockedLength);
-  if (typeof found === 'object') return found;
+  if (typeof found === 'object') {
+    if (!spaced || breakOpportunity(line, found)) return found;
+    // A point inside a word (no break opportunity there): the word-keeping
+    // search decides instead, so an earlier U+0020 or CJK opportunity takes
+    // the word down whole; where none moves, the established table decides.
+    const opportunity = opportunityRetractionPoint(breakerState, kinsoku, spaced, next);
+    if (opportunity && accepts(opportunity)) return opportunity;
+    return establishedRetractionPoint(breakerState, kinsoku, next, mustMove);
+  }
   // Only a search that found no legal point at all is kept: a protected
   // edge blocks for what follows it now.
   if (found === undefined) breakerState.kinsokuBlockedLength = line.length;
@@ -560,6 +574,36 @@ function intersection(left: ReadonlySet<number>, right: ReadonlySet<number>): Re
   const out = new Set<number>();
   for (const member of left) if (right.has(member)) out.add(member);
   return out;
+}
+
+/** `next` is glued (joinPrev) to the line's end through a member that only
+ * WORD_KINSOKU_TABLES glue (a mark of the table that DEFAULT_KINSOKU_RULES
+ * lets begin a line): the unit then moves with the line's end, as a
+ * forbidden leader does, rather than `next` being cut as an overlong unit. */
+function gluedByTablesOnly(line: readonly LineItem[], next: LayoutTextSeg, kinsoku: KinsokuRules): boolean {
+  if (next.joinPrev !== true || next.hardJoinPrev === true) return false;
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index];
+    if (!isText(item) || item.joinPrev !== true || item.hardJoinPrev === true) return false;
+    const lead = item.text.codePointAt(0);
+    if (lead !== undefined && kinsoku.lineStartForbidden.has(lead) && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(lead)) return true;
+  }
+  return false;
+}
+
+/** The queued text after a leader was, before WORD_KINSOKU_TABLES, glued to
+ * it up to a hard seam: each segment is glued (joinPrev) or opens with a
+ * DEFAULT_KINSOKU_RULES line-start-forbidden character, until a hard-joined
+ * one (hardJoinPrev). */
+function leadsFormerlyGluedUnit(queue: Iterable<unknown>): boolean {
+  for (const item of queue) {
+    if (!isText(item as LineItem)) return false;
+    const segment = item as LayoutTextSeg;
+    if (segment.hardJoinPrev === true) return true;
+    const lead = segment.text.codePointAt(0);
+    if (segment.joinPrev !== true && (lead === undefined || !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(lead))) return false;
+  }
+  return false;
 }
 
 /** A segment as it leads, or follows on, the next line after a retraction. */
@@ -709,19 +753,47 @@ function unprotectedBoundary(line: readonly LineItem[], kinsoku: KinsokuRules): 
  * line moves down to lead it instead (cross-run 追い出し). 'blocked' when
  * nothing can move and the established table forbids the leader too: the
  * caller keeps the leader on the current line. */
-export function retractLeadingKinsoku(context: KinsokuLine, next: LayoutTextSeg): CrossRunKinsokuRetraction {
+export function retractLeadingKinsoku(
+  context: KinsokuLine,
+  next: LayoutTextSeg,
+  /** `next` is a glued member that would otherwise be cut as an overlong
+   * unit: it moves with the line's end only to a break opportunity that keeps
+   * words whole, and also when not led by a forbidden character where its
+   * unit would fit a line (`unitFits`) or a mark only WORD_KINSOKU_TABLES
+   * glue joins it to the line's end. */
+  gluedMember?: { readonly unitFits: boolean },
+): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
   const line = context.breakerState.currentLine;
   const firstCp = next.text.codePointAt(0);
   const last = line.at(-1);
-  if (firstCp === undefined || !kinsoku.lineStartForbidden.has(firstCp) || !isText(last)) {
+  if (firstCp === undefined || !isText(last)
+    || !kinsoku.lineStartForbidden.has(firstCp)
+      && !(gluedMember && kinsoku.enabled && context.spaced !== undefined
+        && (gluedMember.unitFits && next.joinPrev === true && next.hardJoinPrev !== true
+          || gluedByTablesOnly(line, next, kinsoku)))) {
     return { kind: 'none' };
   }
   const point = kinsoku.enabled
     ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true) : 'none';
+  if (gluedMember && (typeof point === 'string' || !breakOpportunity(line, point))) return { kind: 'none' };
   // A leader only the Word tables forbid, kept from nothing that can move,
   // begins the line as it did before them (establishedKinsoku).
   if (point === 'blocked' && !establishedKinsoku(kinsoku).lineStartForbidden.has(firstCp)) return { kind: 'none' };
+  // A leader both tables forbid after U+0020 spaces with no word to move,
+  // which leads a unit hard-joined by glue (WORD_GLUE_CHARACTER_NO_BREAK)
+  // through marks DEFAULT_KINSOKU_RULES glued and WORD_KINSOKU_TABLES leave
+  // unglued: the last space moves down with it, as that unit's emergency
+  // boundary did before the tables (retractToUnprotectedBoundary), rather
+  // than the leader being forced past the band.
+  if (point === 'blocked' && wordTablesApply(context.spaced) && leadsFormerlyGluedUnit(context.breakerState.queue)) {
+    const end = { index: line.length, offset: 0 };
+    const space = previousPoint(line, end);
+    if (space && spaceBefore(line, end) && (space.offset > 0 || contentBefore(line, space.index))
+      && WHITESPACE_RE.test(String.fromCodePoint(codePointLeadingAt(line, space, next.text) ?? 0x61))) {
+      return retractAt(context, space);
+    }
+  }
   return retractAt(context, point);
 }
 

@@ -184,7 +184,7 @@ export interface PassOperationState extends LineBreakerPassInput {
   ) => number;
   readonly explicitTextSplit: (segment: LayoutTextSeg, available: number) => number;
   readonly queueEmergencyTail: (segment: LayoutTextSeg, split: number) => void;
-  readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg) => CrossRunKinsokuRetraction;
+  readonly retractCurrentLineForLeadingKinsoku: (next: LayoutTextSeg, gluedMember?: { readonly unitFits: boolean }) => CrossRunKinsokuRetraction;
   readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
@@ -3404,8 +3404,9 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
 export function performRetractCurrentLineForLeadingKinsoku(
   operationState: PassOperationState,
   next: LayoutTextSeg,
+  gluedMember?: { readonly unitFits: boolean },
 ): CrossRunKinsokuRetraction {
-  return retractLeadingKinsoku(kinsokuLine(operationState), next);
+  return retractLeadingKinsoku(kinsokuLine(operationState), next, gluedMember);
 }
 
 export function performRetractToUnprotectedBoundary(

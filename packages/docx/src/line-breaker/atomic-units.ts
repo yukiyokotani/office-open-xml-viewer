@@ -16,7 +16,7 @@ export interface AtomicTextMeasurement {
   /** The pass's kinsoku rules: their per-character start table, with the
    * established one, names the non-starters a CJK follower glues to the
    * unit before it. */
-  readonly kinsoku: Pick<KinsokuRules, 'lineStartForbidden'>;
+  readonly kinsoku: Pick<KinsokuRules, 'enabled' | 'lineStartForbidden'>;
 }
 
 /** Whether line fitting charges a line-end U+0020: right-to-left lines do
@@ -169,8 +169,10 @@ export function measureJoinedTextUnit(
         // The Word table's members (WORD_KINSOKU_TABLES) and those of the
         // established table: a character either keeps from a line start
         // stays with the leader, so the unit is never narrower than before.
+        // With kinsoku off the established table alone, as before the tables.
         const cp = character.codePointAt(0)!;
-        if (!measurement.kinsoku.lineStartForbidden.has(cp) && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(cp)) break;
+        if (!(measurement.kinsoku.enabled && measurement.kinsoku.lineStartForbidden.has(cp))
+          && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(cp)) break;
         end += character.length;
       }
     }

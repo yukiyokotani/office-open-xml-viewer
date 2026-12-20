@@ -408,8 +408,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
    * either constraint blocks retraction, the caller must keep the forbidden
    * leader on the current line instead of weakening the authored constraint.
    */
-  const retractCurrentLineForLeadingKinsoku = (next: LayoutTextSeg): CrossRunKinsokuRetraction =>
-    performRetractCurrentLineForLeadingKinsoku(operationState, next);
+  const retractCurrentLineForLeadingKinsoku = (
+    next: LayoutTextSeg, gluedMember?: { readonly unitFits: boolean },
+  ): CrossRunKinsokuRetraction => performRetractCurrentLineForLeadingKinsoku(operationState, next, gluedMember);
   const retractToUnprotectedBoundary = (): CrossRunKinsokuRetraction =>
     performRetractToUnprotectedBoundary(operationState);
   const retractLineEndForbidden = (

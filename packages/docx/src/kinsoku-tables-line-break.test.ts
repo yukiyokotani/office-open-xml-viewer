@@ -80,6 +80,9 @@ const visible = (line: string) => line.replace(/ +$/u, '').length;
 
 describe('kinsoku across U+0020 spaces', () => {
 
+
+
+
   it('hangs a mark only when the spaces before it fit inside the band', () => {
     // A 120pt band. The spaces after 件 would end at 140pt once ￠ follows
     // them, so ￠ may not hang (§17.3.1.21); the Word table then moves 件.
@@ -99,6 +102,28 @@ describe('kinsoku across U+0020 spaces', () => {
     const hang: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings,
       paragraph: { overflowPunct: true }, section: { pageWidth: 200 } };
     expect(lines(['xxxxxxxxxxxxxxx ˇ％'], hang)).toEqual(['xxxxxxxxxxxxxxx ˇ', '％']);
+  });
+
+  it('keeps a glued unit whole where a cut only the tables allow would force its head', () => {
+    // 120pt: ゃ may begin a line in the Japanese table, but the head 。 after
+    // the spaces could only be forced past the band; the unit moves whole.
+    expect(lines([`a${' '.repeat(12)}。ゃ\u00a0漢`], { section: { pageWidth: 160 } }))
+      .toEqual([`a${' '.repeat(12)}`, '。ゃ\u00a0漢']);
+    // 、 and ° glued before the tables: the last space moves with the unit.
+    const glued: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings, section: { pageWidth: 160 },
+      run: { langEastAsia: 'ja-jp', noBreakRanges: [{ start: 16, end: 17 }] } };
+    expect(lines([`a${' '.repeat(13)}､°-な`], glued)).toEqual([`a${' '.repeat(12)}`, ' ､°-な']);
+  });
+
+  it('retracts to a word boundary, never inside a Latin word', () => {
+    // 110pt: ¨ may not begin a line in the Chinese (Simplified) table.
+    expect(lines(['hello abc 。¨'], { ...language('zh-CN'), section: { pageWidth: 150 } }))
+      .toEqual(['hello ', 'abc 。¨']);
+    // ･¢!ab is one unit by the Japanese table: it moves with the word before
+    // the space, as ･ may not follow one.
+    expect(lines(['ab hello ab ･¢!ab'], { section: { pageWidth: 200 } })).toEqual(['ab hello ', 'ab ･¢!ab']);
+    // ◾ glued to the ideograph before it: the ideograph moves with the word.
+    expect(lines([`${'漢'.repeat(15)}◾wordaaaaaa`])).toEqual(['漢'.repeat(14), '漢◾wordaaaaaa']);
   });
 
   it('breaks at the space when the word before it cannot move', () => {

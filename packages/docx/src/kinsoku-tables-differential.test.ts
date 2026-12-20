@@ -89,10 +89,25 @@ function generate(next: () => number): Case {
   // A quarter of the cases end a near-full line of one script with a glued
   // group led by a mark: the boundaries before and inside the group are
   // the protected and forbidden ones a retraction must look past.
-  if (next() < 0.25) {
+  const shape = next();
+  if (shape < 0.25) {
     const ideograph = pick(IDEOGRAPHS);
     text = (next() < 0.5 ? ideograph : 'x').repeat(band / 10 - Math.floor(next() * 5))
       + (next() < 0.3 ? '\t' : pick(GLUE)) + (next() < 0.5 ? ideograph : pick(MARKS)) + pick(MARKS) + (next() < 0.5 ? pick(MARKS) : '');
+  } else if (shape < 0.4) {
+    // A short word, spaces up to the band's end, then marks glued on: a cut
+    // inside the marks must not leave a forced head after the spaces.
+    text = pick(WORDS).slice(0, 2) + ' '.repeat(band / 10 - 4 + Math.floor(next() * 6))
+      + pick(MARKS) + pick(MARKS) + pick(GLUE) + pick(IDEOGRAPHS);
+  } else if (shape < 0.55) {
+    // Latin words and spaces, then marks at the band's end: a retraction
+    // for the marks keeps the words whole.
+    for (let width = 0; width < band / 10 - 4 - Math.floor(next() * 4);) {
+      const word = pick(['ab', 'abc', 'hello', 'word']);
+      text += `${word} `;
+      width += word.length + 1;
+    }
+    text += pick(MARKS) + pick(MARKS) + (next() < 0.5 ? pick(MARKS) : '');
   }
   for (let count = text ? Math.floor(next() * 4) : 8 + Math.floor(next() * 14); count > 0; count -= 1) {
     const kind = next();
@@ -175,6 +190,35 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
     });
 }
 
+/** The Latin letter runs the line ends cut, by the source offset of each
+ * run's start, with the text of the line that ends inside it. */
+function latinCuts(testCase: Case, lines: readonly { text: string }[]): Map<number, string> {
+  const source = testCase.runs.join('');
+  const cuts = new Map<number, string>();
+  let position = 0;
+  lines.forEach((line, index) => {
+    for (const character of line.text) {
+      while (source[position] === '\t' && character !== '\t') position += 1;
+      position += character.length;
+    }
+    if (index + 1 === lines.length || !/[a-z]/u.test(source[position - 1] ?? '') || !/[a-z]/u.test(source[position] ?? '')) return;
+    let start = position - 1;
+    while (start > 0 && /[a-z]/u.test(source[start - 1]!)) start -= 1;
+    cuts.set(start, line.text);
+  });
+  return cuts;
+}
+
+/** The source between the U+0020 spaces or tabs around `offset` holds glue. */
+function gluedWord(testCase: Case, offset: number): boolean {
+  const source = testCase.runs.join('');
+  let start = offset;
+  while (start > 0 && !/[ \t]/u.test(source[start - 1]!)) start -= 1;
+  let end = offset;
+  while (end < source.length && !/[ \t]/u.test(source[end]!)) end += 1;
+  return GLUE.some((glue) => source.slice(start, end).includes(glue));
+}
+
 /** The runs from the start of line `index` on (tabs are not text placements). */
 function runsFrom(runs: readonly string[], lines: readonly { text: string }[], index: number): [string[], number] {
   const source = runs.join('');
@@ -199,11 +243,33 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
   it('runs no line past the band that the established table keeps inside it', () => {
     const next = random(2545);
     const failures: unknown[] = [];
+    const cuts: unknown[] = [];
     let overflowing = 0;
     for (let index = 0; index < Number(process.env.KD_N ?? 2000); index += 1) {
       const testCase = generate(next);
       const lines = overflows(testCase);
       let whole: { text: string; over: number }[] | undefined;
+      // No line ends inside a Latin word that the line could have broken
+      // before at a space, unless the established table cuts that word too,
+      // or has to cut a word after a space on a line of its own (kinsoku and
+      // whole words conflict there), or glue (WORD_GLUE_CHARACTER_NO_BREAK)
+      // makes the word's unit one that only an emergency boundary can break.
+      const cut = latinCuts(testCase, lines);
+      if ([...cut.values()].some((line) => /\S +\S/u.test(line))) {
+        established = true;
+        try {
+          whole ??= overflows(testCase);
+          const reference = latinCuts(testCase, whole);
+          const referenceCutsAfterSpace = [...reference.values()].some((line) => /\S +\S/u.test(line));
+          for (const [start, line] of cut) {
+            if (/\S +\S/u.test(line) && !reference.has(start) && !referenceCutsAfterSpace && !gluedWord(testCase, start)) {
+              cuts.push({ index, testCase, line });
+            }
+          }
+        } finally {
+          established = false;
+        }
+      }
       lines.forEach((line, lineIndex) => {
         if (line.over <= 0.01) return;
         overflowing += 1;
@@ -224,6 +290,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       });
     }
     expect(failures).toEqual([]);
+    expect(cuts).toEqual([]);
     // The corpus does reach overflowing units (a check of the check).
     expect(overflowing).toBeGreaterThan(0);
   }, 120_000);
