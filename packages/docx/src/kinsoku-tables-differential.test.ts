@@ -1,0 +1,186 @@
+import { describe, it, expect, vi } from 'vitest';
+import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import type { TextPlacement } from './layout/types.js';
+import type { BodyElement, DocParagraph, DocSettings, SectionProps } from './types';
+
+// WORD_KINSOKU_TABLES never runs a line past the band where the established
+// table (the JIS X 4051 set that decided every break before the Word
+// tables, with no rule across spaces) keeps the same text inside it: a
+// decision of the tables either retracts to a point that fits or keeps the
+// established placement. Seeded paragraphs mix Latin words, spaces, tabs,
+// CJK text and the members of all four tables, in random run splits, at
+// several band widths, with kinsoku on and off.
+
+let established = false;
+vi.mock('@silurus/ooxml-core', async (importOriginal) => {
+  const core = await importOriginal<typeof import('@silurus/ooxml-core')>();
+  // Shared per toggle, as the Word defaults are: a document without a custom
+  // table keeps reading as one.
+  const on = core.resolveKinsokuRules();
+  const off = core.resolveKinsokuRules({ kinsoku: false });
+  return {
+    ...core,
+    resolveWordKinsokuRules: (settings: Parameters<typeof core.resolveWordKinsokuRules>[0]) => established
+      ? (settings.kinsoku === false ? off : on) : core.resolveWordKinsokuRules(settings),
+  };
+});
+
+/** Stub glyph advance: every character 0.5 em (10 pt at 20 pt). */
+function makeCtx(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(v: string) { font = v; },
+    letterSpacing: '0px',
+    measureText: (s: string) => {
+      const p = px();
+      return {
+        width: [...s].length * p * 0.5,
+        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
+        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
+      } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+}
+
+/** mulberry32: a small deterministic generator. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const MARKS = [...new Set(Object.values(WORD_KINSOKU_TABLES).flatMap((table) => [...table.start, ...table.end])
+  .concat([...'ーゃ#/'])) ];
+const WORDS = ['ab', 'xxxx', 'aaaaaa', 'word', 'x'.repeat(15)];
+const IDEOGRAPHS = [...'漢字かなカナ中文한글'];
+const LANGUAGES = ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR', undefined];
+const BANDS = [120, 160, 200, 230];
+
+interface Case {
+  readonly runs: readonly string[];
+  readonly settings: DocSettings;
+  readonly kinsokuOff: boolean;
+  readonly runLanguage: boolean;
+  readonly justified: boolean;
+  readonly band: number;
+}
+
+function generate(next: () => number): Case {
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+  let text = '';
+  for (let count = 8 + Math.floor(next() * 14); count > 0; count -= 1) {
+    const kind = next();
+    if (kind < 0.22) text += pick(WORDS);
+    else if (kind < 0.4) text += ' ';
+    else if (kind < 0.44) text += '\t';
+    else if (kind < 0.66) text += pick(IDEOGRAPHS).repeat(1 + Math.floor(next() * (next() < 0.2 ? 20 : 6)));
+    else text += pick(MARKS);
+  }
+  const runs: string[] = [];
+  for (let rest = text; rest.length > 0;) {
+    const cut = next() < 0.4 ? rest.length : next() < 0.3 ? 1 : 1 + Math.floor(next() * rest.length);
+    runs.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  const language = pick(LANGUAGES);
+  return {
+    runs,
+    settings: language ? { eastAsiaLanguage: language } : {},
+    kinsokuOff: next() < 0.3,
+    runLanguage: next() < 0.5,
+    justified: next() < 0.2,
+    band: pick(BANDS),
+  };
+}
+
+/** How far each line's ink runs past the band (trailing U+0020 hang). */
+function overflows(testCase: Case, runs: readonly string[] = testCase.runs): { text: string; over: number }[] {
+  const paragraph = {
+    type: 'paragraph', alignment: testCase.justified ? 'both' : 'left',
+    indentLeft: 0, indentRight: 0, indentFirst: 0, spaceBefore: 0, spaceAfter: 0, lineSpacing: null,
+    numbering: null, tabStops: [], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', overflowPunct: false,
+    ...(testCase.kinsokuOff ? { kinsoku: false } : {}),
+    runs: runs.map((text, index) => ({
+      type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
+      vertAlign: null, hyperlink: null, ...(testCase.runLanguage ? { langEastAsia: 'ja-jp' } : {}),
+    })),
+  } as unknown as DocParagraph;
+  const section: SectionProps = {
+    pageWidth: testCase.band + 40, pageHeight: 40000,
+    marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+    headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+  };
+  const layout = layoutBodyModel([paragraph as BodyElement], section, makeCtx(), {}, { ...testCase.settings });
+  return layout.pages.flatMap((page) => page.layers.body.flatMap((node) => node.kind === 'paragraph' ? [...node.lines] : []))
+    .map((line) => {
+      const placed = line.placements.filter((p): p is TextPlacement => p.kind === 'text');
+      let over = 0;
+      for (const p of placed) {
+        const hanging = /[ ]*$/u.exec(p.text)![0].length;
+        if (hanging < p.text.length) over = Math.max(over, p.origin.xPt + p.advancePt - hanging * 10 - 20 - testCase.band);
+      }
+      return { text: placed.map((p) => p.text).join(''), over };
+    });
+}
+
+/** The runs from the start of line `index` on (tabs are not text placements). */
+function runsFrom(runs: readonly string[], lines: readonly { text: string }[], index: number): string[] {
+  const source = runs.join('');
+  let position = 0;
+  for (const line of lines.slice(0, index)) {
+    for (const character of line.text) {
+      while (source[position] === '\t' && character !== '\t') position += 1;
+      position += character.length;
+    }
+  }
+  const rest: string[] = [];
+  let start = 0;
+  for (const run of runs) {
+    const end = start + run.length;
+    if (end > position) rest.push(run.slice(Math.max(0, position - start)));
+    start = end;
+  }
+  return rest;
+}
+
+describe('WORD_KINSOKU_TABLES against the established table', () => {
+  it('runs no line past the band that the established table keeps inside it', () => {
+    const next = random(2545);
+    const failures: unknown[] = [];
+    let overflowing = 0;
+    for (let index = 0; index < 2000; index += 1) {
+      const testCase = generate(next);
+      const lines = overflows(testCase);
+      let whole: { text: string; over: number }[] | undefined;
+      lines.forEach((line, lineIndex) => {
+        if (line.over <= 0.01) return;
+        overflowing += 1;
+        // With the established table the same line overflows as far, laid
+        // out in the whole paragraph or from this line on; or the tables
+        // caused it.
+        established = true;
+        try {
+          whole ??= overflows(testCase);
+          const reference = whole.find((other) => other.text === line.text)
+            ?? overflows(testCase, runsFrom(testCase.runs, lines, lineIndex))[0];
+          if (!reference || reference.over < line.over - 0.01) {
+            failures.push({ index, testCase, line, reference });
+          }
+        } finally {
+          established = false;
+        }
+      });
+    }
+    expect(failures).toEqual([]);
+    // The corpus does reach overflowing units (a check of the check).
+    expect(overflowing).toBeGreaterThan(0);
+  }, 120_000);
+});

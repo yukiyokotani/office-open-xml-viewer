@@ -335,6 +335,19 @@ describe('placements the tables cannot make legal (main\'s placement kept)', () 
     }
   });
 
+  it('pulls the character before a mark in a run of its own down, UAX #14 classes too', () => {
+    const ideographs = '漢'.repeat(20);
+    expect(lines([ideographs, '﹐'], language('zh-TW'))).toEqual(['漢'.repeat(19), '漢﹐']);
+    expect(lines([ideographs, '›'], language('zh-CN'))).toEqual(['漢'.repeat(19), '漢›']);
+    expect(lines([ideographs, '’'], language('zh-CN'))).toEqual(['漢'.repeat(19), '漢’']);
+  });
+
+  it('falls back to the established table where a tab stops the search across spaces', () => {
+    // `%` after a tab may not begin a line in the Japanese table, and no
+    // retraction crosses the tab: the established table moves `% 。`.
+    expect(lines(['xxxxxxxxxxxxxxx\t% 。'])).toEqual(['xxxxxxxxxxxxxxx', '% 。']);
+  });
+
   it('keeps the established break at spaces inside a narrowed float gap', () => {
     // A 40pt-wide drawing 100pt from the margin: a 100pt and a 60pt gap.
     const drawing = {

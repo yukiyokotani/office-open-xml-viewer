@@ -991,6 +991,7 @@ export function performRejectGap(
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.spacedKinsokuBlockedLength = 0;
+  breakerState.establishedKinsokuBlockedLength = 0;
   breakerState.latinLineGaps = [];
   breakerState.mixedSpace = createMixedSpaceState();
   breakerState.inHand = undefined;
@@ -1490,6 +1491,7 @@ export function performFlush(
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.spacedKinsokuBlockedLength = 0;
+  breakerState.establishedKinsokuBlockedLength = 0;
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
   breakerState.justifiedCompressionPx = 0;

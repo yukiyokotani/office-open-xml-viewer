@@ -5,9 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import {
-  lineClusterContinuation, queueRetraction,
-} from './kinsoku.js';
+import { establishedKinsoku, lineClusterContinuation, queueRetraction } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -16,7 +14,6 @@ import {
   isDictionarySeaText,
   fitSeaWordPrefix,
   graphemeClusterOffsets,
-  lineBreakClass,
   isCjkBreakChar,
   SYNTHETIC_ASCENT_EM,
   SYNTHETIC_DESCENT_EM,
@@ -163,11 +160,6 @@ function joinedUnitStart(line: readonly LayoutSeg[]): number {
 /** The single rollback predicate of a narrowed gap: the head unit's placed
  * advance (from the line start, joined followers included, collapsible
  * U+0020 suffix excluded unless lineEndSpaceCharged) exceeds the fragment. */
-/** UAX #14 classes no break may precede (LB13, LB19, LB21): closing and
- * infix punctuation, exclamation, symbols allowing a break after, quotation
- * marks and nonstarters. */
-const UAX14_NO_BREAK_BEFORE: ReadonlySet<string> = new Set(['CL', 'CP', 'EX', 'IS', 'SY', 'QU', 'NS']);
-
 function placedAdvanceExceeds(
   context: BreakOpportunityIteratorContext,
   segment: LayoutTextSeg,
@@ -1754,24 +1746,18 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // character, fitText cells, tate-chu-yoko cells (set on one line
       // whole, §17.3.2.10) and a member that fits as placed keep the member
       // on the line.
-      // WORD_KINSOKU_TABLES: a mark UAX #14 itself allows no break before (a
-      // closing mark, `!`, `’`, a nonstarter) stays on the line when it is a
-      // table member, as it always has. Any other member of the table (`%`,
-      // `¢`, `◽`) whose first grapheme does not fit pulls the end of the
-      // line down with it, as the same character inside one run does
-      // (retractLeadingKinsoku); when nothing on the line can move, or
-      // kinsoku is off, the seam breaks as any grapheme boundary of an
-      // overlong unit: the table runs no such member past the band.
+      // WORD_KINSOKU_TABLES: a member led by a mark of the table whose first
+      // grapheme does not fit pulls the end of the line down with it, as the
+      // same character inside one run does (retractLeadingKinsoku). When
+      // nothing on the line can move, or kinsoku is off, the seam keeps the
+      // placement it had before the Word tables: a member the established
+      // table glued and names (establishedKinsoku) stays on the line, any
+      // other breaks at the seam as any grapheme boundary of an overlong
+      // unit, so the tables never run a member past the band.
       const lead = s.text.codePointAt(0) ?? -1;
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(lead);
-      const uaxProtected = tableLeader && UAX14_NO_BREAK_BEFORE.has(lineBreakClass(lead));
-      const headOverflows = tableLeader && !uaxProtected && placedAdvanceExceeds(context, s,
+      const headOverflows = tableLeader && placedAdvanceExceeds(context, s,
         s.text.slice(0, graphemeClusterOffsets(s.text).find((offset) => offset > 0) ?? s.text.length));
-      const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
-        && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
-        && lineClusterContinuation(breakerState.currentLine, s) === 0
-        && (!tableLeader || headOverflows)
-        && placedAdvanceExceeds(context, s, s.text);
       if (headOverflows && s.hardJoinPrev !== true && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
@@ -1782,6 +1768,13 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
           return;
         }
       }
+      const keptByTable = tableLeader
+        && (!headOverflows || establishedKinsoku(context.lineEdgeRules).lineStartForbidden.has(lead));
+      const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
+        && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
+        && lineClusterContinuation(breakerState.currentLine, s) === 0
+        && !keptByTable
+        && placedAdvanceExceeds(context, s, s.text);
       // A hard-joined member (WORD_GLUE_CHARACTER_NO_BREAK, an authored
       // noBreakHyphen) of a unit wider than its line, none of whose
       // graphemes fits: the unit breaks at the line's last unprotected
@@ -2077,8 +2070,13 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   // with the cell when both fit a whole line. The cell itself is never split.
   const leaderForbidden = context.lineEdgeRules.enabled
     && context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-  if (leaderForbidden) {
-    const retraction = context.retractCurrentLineForLeadingKinsoku(s);
+  const retraction = leaderForbidden ? context.retractCurrentLineForLeadingKinsoku(s) : undefined;
+  // The cell begins the next line where the leader may begin it after all:
+  // after U+0020 spaces the across-space table allows, or a leader only the
+  // Word tables forbid when nothing can move (retractLeadingKinsoku answers
+  // 'none' after a text item for both).
+  const last = breakerState.currentLine.at(-1);
+  if (retraction && (retraction.kind !== 'none' || !(last !== undefined && 'text' in last))) {
     if (retraction.kind !== 'retracted') {
       const unitStart = joinedUnitStart(breakerState.currentLine);
       context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + unitWidth, unitStart);
