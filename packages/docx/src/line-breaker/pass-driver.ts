@@ -72,6 +72,7 @@ import {
   performRetractLineEndForbidden,
   performProspectiveCellAdvance,
   performKeepLeadingKinsokuWithCurrentLine,
+  kinsokuTablesInert,
 } from './pass-operations.js';
 import type { PassOperationState } from './pass-operations.js';
 
@@ -120,6 +121,9 @@ export interface LineBreakerPassInput {
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */
   readonly lineFit?: LineFitWidth;
   readonly internalLimitScale?: number;
+  /** Stop with KinsokuTablesUnsafeStop at the first line unsafe under the
+   * tables (layoutLines `stopWhenKinsokuTablesUnsafe`). */
+  readonly stopWhenKinsokuTablesUnsafe?: boolean;
   readonly passContext: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -435,6 +439,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     ...input,
     lineEdgeRules,
     paragraphFirstIndent: input.firstIndent,
+    kinsokuTablesInert: widthPolicy === 'bounded' && kinsoku.spacedLineStartForbidden !== undefined
+      && kinsokuTablesInert(segs),
     reservePrefixWork: createPrefixWorkBudget(scaleInternalLimit(PREFIX_WORK_LIMIT_UTF16, input.internalLimitScale)),
     probeHeights,
     probeFloors,

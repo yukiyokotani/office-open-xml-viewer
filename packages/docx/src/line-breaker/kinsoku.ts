@@ -838,9 +838,9 @@ export function retractLeadingKinsoku(
   /** `next` is a glued member that would otherwise be cut as an overlong
    * unit: it moves with the line's end only to a break opportunity that keeps
    * words whole, and also when not led by a forbidden character where its
-   * unit would fit a line (`unitFits`) or a mark only WORD_KINSOKU_TABLES
-   * glue joins it to the line's end. */
-  gluedMember?: { readonly unitFits: boolean },
+   * unit would fit a line (`unitFits`, asked last: it measures the unit)
+   * or a mark only WORD_KINSOKU_TABLES glue joins it to the line's end. */
+  gluedMember?: { readonly unitFits: () => boolean },
   /** Whether the text moved down (`moved`, its advance with a unit after
    * it) fits a whole line beside the unit `next` leads (as
    * retractLineEndForbidden's `admits`): a word moves down with the leader
@@ -851,16 +851,16 @@ export function retractLeadingKinsoku(
   const line = context.breakerState.currentLine;
   const firstCp = next.text.codePointAt(0);
   const last = line.at(-1);
-  if (firstCp === undefined || !isText(last)
-    || !kinsoku.lineStartForbidden.has(firstCp)
-      && !(gluedMember && context.spaced !== undefined && gluedMemberMayRetract(next, kinsoku)
-        && (gluedMember.unitFits || gluedByTablesOnly(line, next, kinsoku)))) {
+  if (firstCp === undefined || !isText(last)) return { kind: 'none' };
+  const forbidden = kinsoku.lineStartForbidden.has(firstCp);
+  if (!forbidden && !(gluedMember && context.spaced !== undefined && gluedMemberMayRetract(next, kinsoku))) {
     return { kind: 'none' };
   }
   const point = kinsoku.enabled
     ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true,
       (point) => admits(retractedAdvance(context, point))) : 'none';
   if (gluedMember && (typeof point === 'string' || !breakOpportunity(line, point))) return { kind: 'none' };
+  if (!forbidden && !gluedByTablesOnly(line, next, kinsoku) && !gluedMember!.unitFits()) return { kind: 'none' };
   return retractAt(context, point);
 }
 

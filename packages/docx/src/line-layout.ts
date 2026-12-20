@@ -16,6 +16,7 @@ export { quoteAll, ARABIC_TAIL_SANS, sansTail, serifTail, fontFamilyNormalizeCac
 export { docGridLineCells, eastAsianGridCountSinglePx, lineBoxHeight, emptyLineNaturalPx, type MarkLineMetrics, paragraphMarkLineMetrics, paragraphMarkLineHeight, lineBelowBaselinePx, paragraphMarkBelowBaselinePt } from './line-breaker/line-metrics.js';
 export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, findNearbyFontSize, resolveFieldText, hasCJKBreakOpportunity, isRtlBidiLang, splitByComplexScript, splitByEastAsia, splitDigitGroups, splitTextForLayout } from './line-breaker/text-runs.js';
 export { fitCJKPrefix } from './line-breaker/fit-search.js';
+export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';
 export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builder.js';
 
@@ -55,6 +56,7 @@ export function layoutLines(
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
   internalLimitScale?: number,
+  stopWhenKinsokuTablesUnsafe?: boolean,
 ): LayoutLine[];
 
 export function layoutLines(
@@ -114,6 +116,13 @@ export function layoutLines(
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
   internalLimitScale = 1,
+  // WORD_KINSOKU_TABLES library policy: the caller lays the paragraph out
+  // with the established rules once a line is unsafe under the tables
+  // (paragraph-measure.ts), so the pass may stop there
+  // (KinsokuTablesUnsafeStop). Only a pass no float exclusion reaches
+  // stops: every pass of its wrap convergence breaks the same lines, where
+  // with exclusions the final pass alone decides.
+  stopWhenKinsokuTablesUnsafe = false,
   passContext?: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -165,6 +174,7 @@ export function layoutLines(
       bidiOrdering,
       lineEdgeRules,
       internalLimitScale,
+      stopWhenKinsokuTablesUnsafe && wrapCtx?.hasExclusions !== true,
       { probeHeights, probeFloors, probeLeadings, preparedFloatWrap, decimalOrder },
     );
     // DrawingML wrap=none (§21.1.2.1.1) removes only the automatic break at the
@@ -223,6 +233,7 @@ export function layoutLines(
       : justifiedCompression,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,
+    ...(stopWhenKinsokuTablesUnsafe ? { stopWhenKinsokuTablesUnsafe } : {}),
   });
 }
 

@@ -112,6 +112,10 @@ import type { LineBreakerPassInput } from './pass-driver.js';
 
 export interface PassOperationState extends LineBreakerPassInput {
   readonly lineEdgeRules: LineBreakerPassInput['kinsoku'];
+  /** WORD_KINSOKU_TABLES library policy: the paragraph's text holds nothing
+   * either rule set reads (kinsokuTablesInert), so its lines under the
+   * tables are the established rules' lines. */
+  readonly kinsokuTablesInert: boolean;
   /** The paragraph's own first-line offset (`firstIndent` reads the body
    * offset a float window resolved for a numbered first line instead). */
   readonly paragraphFirstIndent: number;
@@ -269,6 +273,15 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
  * narrows it) keeps the established forced-placement behavior, so progress is
  * guaranteed once a unit fits no narrowed gap.
  */
+/** WORD_KINSOKU_TABLES library policy: a line of a pass that may stop
+ * (`stopWhenKinsokuTablesUnsafe`) is unsafe under the tables; its caller
+ * lays the paragraph out with the established rules instead. */
+export class KinsokuTablesUnsafeStop extends Error {
+  constructor() {
+    super('A line is unsafe under the kinsoku tables');
+  }
+}
+
 export class LineGapRejection extends Error {
   constructor(
     /** Lower bound of the forced unit's advance, from placement's own measurement. */
@@ -1214,7 +1227,8 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  * (paragraph-measure.ts). Bounded passes under the tables only. */
 function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku, strAdvance } = operationState;
-  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined
+    || operationState.kinsokuTablesInert) return false;
   const allowance = operationState.availW() + breakerState.justifiedCompressionPx;
   // The closed width bounds the ink: a line that fits with its trailing
   // spaces needs no measuring.
@@ -1252,6 +1266,34 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   return !fitsLineWidth(ink, allowance + strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0));
 }
 
+/** Text no kinsoku rule set reads: letters, marks and digits of scripts
+ * before the CJK blocks, and U+0020. */
+const KINSOKU_INERT_TEXT_RE = /^[\p{L}\p{M}\p{N} ]*$/u;
+const CJK_BLOCKS_RE = /[\u2e80-\u{10ffff}]/u;
+
+/** WORD_KINSOKU_TABLES library policy: `segments` the per-language tables
+ * lay out as the established table does, so no line of them needs the
+ * established rules' second layout: their text holds no member of either
+ * rule set's tables, no CJK text and no mark that may hang, and where a
+ * word glued across runs could move down to an earlier break opportunity
+ * (retractLeadingKinsoku, under the tables only) there is none: no U+0020
+ * and no item that is not text. */
+export function kinsokuTablesInert(segments: readonly LayoutSeg[]): boolean {
+  let glued = false;
+  let opportunity = false;
+  for (const segment of segments) {
+    if (!('text' in segment)) {
+      opportunity = true;
+      continue;
+    }
+    if (!KINSOKU_INERT_TEXT_RE.test(segment.text) || CJK_BLOCKS_RE.test(segment.text)) return false;
+    glued ||= segment.joinPrev === true && segment.hardJoinPrev !== true;
+    opportunity ||= segment.text.includes(' ');
+    if (glued && opportunity) return false;
+  }
+  return true;
+}
+
 /** The base character of the grapheme cluster a line ends with, read back
  * over extending characters across text segments; undefined where an item
  * that is not text ends the line. */
@@ -1284,7 +1326,8 @@ function lineStartCharacter(line: readonly LayoutSeg[]): string | undefined {
  * closes, as a retraction queues its tail only after the line ends. */
 function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku } = operationState;
-  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined
+    || operationState.kinsokuTablesInert) return false;
   const previous = breakerState.lines.at(-1);
   if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
   // The base of the cluster the line ends with, and the line's lead: a
@@ -1523,7 +1566,9 @@ export function performFlush(
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
-  if (kinsokuTablesCutWord(operationState)) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
+  const cutWord = kinsokuTablesCutWord(operationState);
+  if ((unsafe || cutWord) && operationState.stopWhenKinsokuTablesUnsafe) throw new KinsokuTablesUnsafeStop();
+  if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
@@ -3679,7 +3724,7 @@ export function performRetractCurrentLineForLeadingKinsoku(
     return operationState.fitsMeasuredWidth(movedLineAdvance(line, unitStart)(
       { width, text: () => ({ pieces: [{ segment: next, text: next.text }], width }) }), wholeLine);
   };
-  return retractLeadingKinsoku(line, next, gluedMember ? { unitFits: unitFits(gluedMember.unitStart) } : undefined,
+  return retractLeadingKinsoku(line, next, gluedMember ? { unitFits: () => unitFits(gluedMember.unitStart) } : undefined,
     (moved) => operationState.fitsMeasuredWidth(moved(leadUnit()), wholeLine));
 }
 

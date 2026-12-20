@@ -647,6 +647,45 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     }
   });
 
+  it('lays text no rule set reads out as the established rules do, without their second layout', () => {
+    // kinsokuTablesInert: words of ASCII letters split into runs only at
+    // spaces, or letters and digits in any runs with no space (digit groups
+    // and other script slots are segments of their own, glued to the
+    // letters); the tables flag none of their lines.
+    const next = random(2669);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+    const word = (characters: string) => Array.from({ length: 1 + Math.floor(next() * 14) },
+      () => pick([...characters])).join('');
+    for (let index = 0; index < 300; index += 1) {
+      const spaced = next() < 0.5;
+      const text = spaced
+        ? Array.from({ length: 1 + Math.floor(next() * 6) }, () => word('abcxyz'))
+          .join(' '.repeat(1 + Math.floor(next() * 2)))
+        : word('abcxyz0129éß').repeat(1 + Math.floor(next() * 4));
+      const runs = spaced ? text.split(/(?<= )(?=[^ ])/u) : [];
+      for (let rest = text; !spaced && rest.length > 0;) {
+        const cut = 1 + Math.floor(next() * rest.length);
+        runs.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      const testCase: Case = {
+        runs, rubyAt: new Set(), settings: { eastAsiaLanguage: pick(['ja-JP', 'zh-CN', 'ko-KR']), compatibilityMode: pick([14, 15]) },
+        kinsokuOff: false, runLanguage: false, justified: next() < 0.3, overflowPunct: next() < 0.5, band: pick(BANDS),
+        label: false, indentLeft: 0, indentFirst: 0,
+        ...(next() < 0.3 ? { grid: { type: pick(['snapToChars', 'linesAndChars'] as const), charSpace: pick([-4096, 0, 4096]) } } : {}),
+      };
+      const before = fallbackCount();
+      const tables = overflows(testCase).map((line) => line.text);
+      expect(fallbackCount(), text).toBe(before);
+      established = true;
+      try {
+        expect(tables, text).toEqual(overflows(testCase).map((line) => line.text));
+      } finally {
+        established = false;
+      }
+    }
+  });
+
   it('lays a flagged paragraph in a table cell or a text box out as the established rules do', () => {
     const run = (text: string) => ({
       type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
