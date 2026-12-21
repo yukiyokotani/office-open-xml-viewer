@@ -7,6 +7,7 @@ import { createLayoutServices } from './layout-runtime.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
+import { resolveKinsokuRules, type KinsokuRules } from '@silurus/ooxml-core';
 import type { DocParagraph, DocxDocumentModel } from './types.js';
 import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.js';
 
@@ -14,6 +15,7 @@ import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.
 // scalar is 0.5 em wide (10 pt at the 20 pt size below), so a 100 pt band
 // holds exactly ten characters and a line's text shows where it broke.
 
+const NO_KINSOKU: KinsokuRules = { enabled: true, lineStartForbidden: new Set(), lineEndForbidden: new Set() };
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
 beforeAll(async () => {
@@ -252,8 +254,16 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('zz aaaa--bbbb nn'), options)).toBe('zz |aaaa|--bbbb |nn');
   });
 
+  it('keeps the established hyphen breaks under a table that forbids a dash at a line end', () => {
+    const options = { eastAsia: 'ja-JP', settings: '<w:noLineBreaksAfter w:lang="ja-JP" w:val="\u2013\u2014-"/>' };
+    expect(wrapped(r('zz aaaa-bbbb nn'), { ...options, widthPt: 60 })).toBe('zz |aaaa|-bbbb |nn');
+    expect(wrapped(r('zz aaaa-') + r('bbbb', '<w:b/>') + r(' nn'), { ...options, widthPt: 60 })).toBe('zz |aaaa|-bbbb |nn');
+    expect(wrapped(r('zz aaaa-bbbb nn'), { ...options, widthPt: 80 })).toBe('zz aaaa|-bbbb nn');
+    expect(wrapped(r('zz aaaa-') + r('bbbb', '<w:b/>') + r(' nn'), { ...options, widthPt: 80 })).toBe('zz aaaa|-bbbb nn');
+  });
+
   it('gives intrinsic minimum widths the same opportunities', () => {
-    const minimum = (content: string) => {
+    const minimum = (content: string, kinsoku: KinsokuRules = NO_KINSOKU) => {
       const doc = parse(content);
       const paragraph = doc.body[0] as DocParagraph & { type: 'paragraph' };
       const measure = canvas();
@@ -264,7 +274,7 @@ describe('WORD_DASH_LINE_BREAKS', () => {
         physicalIndentLeftPt: 0, physicalIndentRightPt: 0, firstIndentPt: 0,
         lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0, baseRtl: false,
         isJustified: false, stretchLastLine: false, tabStops: [], hasRuby: false, hasEastAsianText: false,
-        kinsoku: { enabled: true, lineStartForbidden: new Set(), lineEndForbidden: new Set() }, defaultTabPt: 36,
+        kinsoku, defaultTabPt: 36,
       };
       return measureParagraphIntrinsicWidths(paragraph, context, 1000, { context: measure, fontFamilyClasses: {} }, {
         pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: false,
@@ -283,6 +293,13 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(minimum(r('aaaa\u2014/bbbb'))).toBeCloseTo(50, 6);
     expect(minimum(runs([...'aaaa\u2014/bbbb']))).toBeCloseTo(40, 6);
     expect(minimum(r('aaaa-/bbbb'))).toBeCloseTo(100, 6);
+    // A table forbidding a dash at a line end vetoes only the added
+    // opportunities: those between word characters stay.
+    const custom = resolveKinsokuRules({ noLineBreaksAfter: '\u2013\u2014-' });
+    expect(minimum(r('aaaa-bbbb'), custom)).toBeCloseTo(50, 6);
+    expect(minimum(r('aaaa-1'), custom)).toBeCloseTo(50, 6);
+    expect(minimum(r('a-a-a-a-a-a'), custom)).toBeCloseTo(20, 6);
+    expect(minimum(r('aaaa--bbbb'), custom)).toBeCloseTo(100, 6);
   });
 
   it('fills every line of long condensed dash runs', () => {

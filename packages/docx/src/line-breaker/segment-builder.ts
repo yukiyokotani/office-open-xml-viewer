@@ -799,7 +799,7 @@ export function finalizeBuiltSegments(
   // U+002D breaks between word characters; LB21a and signs otherwise kept),
   // and no seam before a dash is glued, so no group grows stickier or wider
   // than before. LB9 combining bases and grapheme boundaries use the
-  // complete text. The kinsoku rules of the pass veto an opportunity (the
+  // complete text. The kinsoku rules of the pass veto an added opportunity (the
   // per-language tables, the established or custom concatenated tables of a
   // fallback pass, the established table where kinsoku is off), so a
   // fallback never reopens an end its tables forbid. Atomic cells and
@@ -857,13 +857,17 @@ export function finalizeBuiltSegments(
           const after = text.codePointAt(clusterEnd)!;
           const unprotected = text.codePointAt(clusterEnd - 1) !== 0x200d
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd);
+          // ECMA-376 §17.3.3.18: the established U+002D opportunity between
+          // word characters (LB21a kept), whatever the kinsoku tables say;
+          // their retraction decides its line ends as before.
+          const established = codePoint === 0x2d && unprotected && wordClass(base) && wordClass(after)
+            && !(lineBreakClass(base!) === 'HL' && lineBreakClass(after) !== 'HL');
           // A space after the dash is an ordinary break, not this rule's.
           const spaced = /\s/u.test(String.fromCodePoint(after));
-          if (!spaced && unprotected && wordDashBreaksBefore(base, codePoint, after)
-            && !seamLeadForbidden(after, passRules) && !passRules.lineEndForbidden.has(codePoint)) {
+          if (established || (!spaced && unprotected && wordDashBreaksBefore(base, codePoint, after)
+            && !seamLeadForbidden(after, passRules) && !passRules.lineEndForbidden.has(codePoint))) {
             offsets.push(clusterEnd);
-          } else if (codePoint === 0x2d && !(unprotected && wordClass(base) && wordClass(after)
-            && !(lineBreakClass(base!) === 'HL' && lineBreakClass(after) !== 'HL'))) {
+          } else if (codePoint === 0x2d) {
             gluedSeams.add(clusterEnd);
           }
         }
