@@ -422,17 +422,133 @@ describe('the paint of a piece that holds several runs', () => {
     { widthPt: 200 });
     expect(drawn).toEqual([
       'fill #000000 20..40',
-      'text #000000 aabbccddeeff@0 in ..20',
+      // (Runs of one colour over one background are drawn together.)
+      'text #000000 aabbccddeeff@0 in ..20 40..100',
       // (Automatic text over the black highlight.)
       'text #FFFFFF aabbccddeeff@0 in 20..40',
-      'text #000000 aabbccddeeff@0 in 40..60',
-      'text #000000 aabbccddeeff@0 in 60..100',
       'text #c00000 aabbccddeeff@0 in 100..',
       'rule #000000 40..60',
       // (Runs that share a rule share one stroke; the red run's is its own.)
       'rule #000000 60..100',
       'rule #c00000 100..120',
     ]);
+  });
+
+  it('draws an operation once for each paint it holds, however many runs it is cut into', async () => {
+    const text = 'abcdefghij'.repeat(4);
+    const alternating = await painted(runs([...text], '', COLOUR), { widthPt: 400 });
+    expect(alternating.filter((entry) => entry.startsWith('text'))).toHaveLength(2);
+    // Every run in a colour of its own: once per cluster at most.
+    const rainbow = await painted([...text].map((character, index) =>
+      r(character, `<w:color w:val="${(index * 4099).toString(16).padStart(6, '0')}"/>`)).join(''), { widthPt: 400 });
+    expect(rainbow.filter((entry) => entry.startsWith('text'))).toHaveLength(text.length);
+  });
+
+  it('draws an operation that lies in one run once, unclipped, wherever it stands', async () => {
+    // WORD_CONDENSED_SPACING_ADVANCE_FLOOR: every cluster is an operation of
+    // its own on the one pen. Stretches without extent cannot share the ink
+    // out by position; each operation is its run's.
+    const floored = '<w:spacing w:val="-400"/>';
+    const black = '<w:color w:val="000000"/>';
+    expect(await painted(r('i', floored + black) + r('i', floored + COLOUR), { widthPt: 200 }))
+      .toEqual(['text #000000 i@0', 'text #c00000 i@0']);
+    expect(await painted(r('ii', floored + black), { widthPt: 200 })).toEqual(['text #000000 i@0', 'text #000000 i@0']);
+    const many = await painted(runs([...'i'.repeat(400)], floored, COLOUR), { widthPt: 200 });
+    expect(many).toHaveLength(400);
+    expect(many.some((entry) => entry.includes(' in '))).toBe(false);
+  });
+
+  /** The pixels of the first page, drawn by a canvas that shapes. */
+  async function pixels(xml: string, options: Options): Promise<Uint8ClampedArray> {
+    const surface = new Canvas(1, 1);
+    await renderDocumentToCanvas(parse(xml, options), surface as unknown as HTMLCanvasElement, 0, { dpr: 2, width: 300 });
+    return surface.getContext('2d').getImageData(0, 0, surface.width, surface.height).data as unknown as Uint8ClampedArray;
+  }
+
+  it('draws every bit of ink exactly once, as one run does', async () => {
+    // Two paints of one colour (automatic and explicit black): the page is
+    // that of one run, pixel for pixel. An operation cut by a seam is
+    // clipped on device pixel boundaries, so nothing is drawn twice and no
+    // background shows through where ink crosses the seam.
+    const black = '<w:color w:val="000000"/>';
+    for (const properties of [
+      '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:spacing w:val="-100"/>',
+      '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:kern w:val="2"/>',
+      '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:i/><w:outline/>',
+    ]) {
+      const whole = await pixels(r('iiAVAVfifi', properties), { widthPt: 150 });
+      for (const cut of [1, 2, 5, 9]) {
+        const split = await pixels(r('iiAVAVfifi'.slice(0, cut), properties)
+          + r('iiAVAVfifi'.slice(cut), properties + black), { widthPt: 150 });
+        expect(Buffer.from(split.buffer).equals(Buffer.from(whole.buffer)), `${properties} cut at ${cut}`).toBe(true);
+      }
+    }
+    const rtl = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="40"/>';
+    const options = { widthPt: 150, paragraphProperties: '<w:bidi/>' };
+    const joined = await pixels(r('\u0628\u0628\u0628\u0628', rtl), options);
+    expect(Buffer.from((await pixels(r('\u0628\u0628', rtl) + r('\u0628\u0628', rtl + black), options)).buffer)
+      .equals(Buffer.from(joined.buffer))).toBe(true);
+  });
+
+  it('colours an emphasis mark as the character it stands over, where that is painted', () => {
+    // A right-to-left piece paints its clusters in visual order: the first
+    // run's characters, and their marks, are on the right.
+    const e = '<w:em w:val="dot"/><w:rtl/>';
+    const options = { widthPt: 200, paragraphProperties: '<w:bidi/>' };
+    const marks = (xml: string, context = canvas()) => paragraphLayouts(parse(xml, options), context)[0]!.lines[0]!
+      .placements.flatMap((placement) => placement.kind === 'text' ? (placement.emphasis?.glyphs ?? []).map((glyph) => {
+        const middle = glyph.origin.xPt + (glyph.inkBounds!.xMinPt + glyph.inkBounds!.xMaxPt) / 2 - placement.bounds.xPt;
+        // The paint of the text the mark stands over.
+        const under = placement.paintSpans?.find((span) => span.intervals.some((interval) =>
+          interval.fromPt <= middle && middle < interval.toPt));
+        return { x: Math.round(glyph.origin.xPt * 100) / 100, color: glyph.color, text: under ? under.color : placement.color };
+      }) : []);
+    const real = `${e}<w:szCs w:val="40"/><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>`;
+    for (const [properties, context] of [[e, canvas()], [real, new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D]] as const) {
+      const split = marks(r('\u05d0\u05d1', properties + COLOUR) + r('\u05d2\u05d3', properties), context);
+      expect(split).toHaveLength(4);
+      for (const mark of split) expect(mark.color).toEqual(mark.text);
+      expect(split.map((mark) => mark.color.kind)).toEqual(['explicit', 'explicit', 'default', 'default']);
+      // In source order the marks run from the right, as the text does.
+      expect(split.map((mark) => mark.x)).toEqual(split.map((mark) => mark.x).sort((left, right) => right - left));
+      // The marks stand where those of one run do, and (the probe font's
+      // bold is no wider) where those of runs that are pieces of their own do.
+      expect(split.map((mark) => mark.x)).toEqual(marks(r('\u05d0\u05d1\u05d2\u05d3', properties), context).map((mark) => mark.x));
+      if (properties === e) expect(split.map((mark) => mark.x)).toEqual(
+        marks(r('\u05d0\u05d1', properties) + r('\u05d2\u05d3', `${properties}<w:bCs/>`), context).map((mark) => mark.x)
+          .sort((left, right) => right - left));
+    }
+  });
+
+  it('gives a stretch on a character grid the cells of its characters', () => {
+    // §17.6.5 snapToChars: a character is drawn centred in its cells. The
+    // highlight and the rule of the first run cover its two cells, as those
+    // of a run that is a piece of its own do: not the lead of the next
+    // cell, and every stroke of the rule ends with the ink of the last
+    // character (word-snap-to-chars-terminal-underline).
+    const options = { widthPt: 200, eastAsia: 'ja-JP',
+      sectionProperties: '<w:docGrid w:type="snapToChars" w:linePitch="600" w:charSpace="40960"/>' };
+    const u = '<w:u w:val="double"/><w:highlight w:val="yellow"/>';
+    const first = (xml: string, context: CanvasRenderingContext2D) => {
+      const placement = paragraphLayouts(parse(xml, options), context)[0]!.lines[0]!.placements
+        .find((candidate): candidate is TextPlacement => candidate.kind === 'text')!;
+      return {
+        highlight: placement.highlightFragments?.map((fragment) => [fragment.rect.xPt, fragment.rect.xPt + fragment.rect.widthPt]),
+        rules: placement.decorations.map((decoration) => [decoration.kind, decoration.from.xPt, decoration.to.xPt]),
+        spans: placement.paintSpans?.map((span) => span.intervals),
+      };
+    };
+    for (const [font, context] of [['', canvas()], ['<w:rFonts w:ascii="Hiragino Sans" w:eastAsia="Hiragino Sans"/>',
+      new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D]] as const) {
+      const split = first(r('\u3042\u3044', font + u) + r('\u3046\u3048', font), context);
+      const apart = first(r('\u3042\u3044', font + u) + r('\u3046\u3048', `${font}<w:b/>`), context);
+      expect(split.spans).toEqual([[{ fromPt: 0, toPt: 60 }], [{ fromPt: 60, toPt: 120 }]]);
+      expect(split.highlight).toEqual([[0, 60]]);
+      expect(split.highlight).toEqual(apart.highlight);
+      expect(split.rules).toHaveLength(2);
+      expect(split.rules).toEqual(apart.rules);
+      expect(split.rules[0]![2]).toBeLessThan(60);
+    }
   });
 });
 

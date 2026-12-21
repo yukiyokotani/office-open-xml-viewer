@@ -36,7 +36,7 @@ export const FORMATTING_SEAM_NO_BREAK = defineCompatibilityRule({
     kind: 'library-policy',
     reference: 'packages/docx/src/seam-break-parity-differential.test.ts#lays %s out the same however it is cut into runs',
   },
-  description: 'ECMA-376 §17.3.2 runs carry formatting, and UAX #14 finds line-break opportunities in text: a boundary between two runs is no opportunity of its own. Library policy: adjacent text runs that differ only in paint (the allow-list of text-sequence.ts paintKey) are one text for shaping, measuring, breaking, tabs, justification, reordering and intrinsic sizing, as one run is. The retained piece keeps that geometry and is never shaped in parts: paint draws it once per run, clipped to the stretch that run owns (TextPlacement.paintSpans). A run that begins with U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE) and a seam where any other property differs stay segment boundaries.',
+  description: 'ECMA-376 §17.3.2 runs carry formatting, and UAX #14 finds line-break opportunities in text: a boundary between two runs is no opportunity of its own. Library policy: adjacent text runs that differ only in paint (the allow-list of text-sequence.ts paintKey) are one text for shaping, measuring, breaking, tabs, justification, reordering and intrinsic sizing, as one run is. The retained piece keeps that geometry and is never shaped in parts: paint draws each of its operations once for every paint it holds, clipped to the stretches of that paint (TextPlacement.paintSpans). A run that begins with U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE) and a seam where any other property differs stay segment boundaries.',
 });
 
 export const WORD_KINSOKU_TABLES = defineCompatibilityRule({

@@ -523,17 +523,27 @@ export interface TextPlacement {
   readonly color: TextColorPolicy;
   /** FORMATTING_SEAM_NO_BREAK: the text of runs that differ only in paint is
    * one shaped text, and this piece holds more than one of their paints.
-   * Its geometry (clusters, operations, advances) is that of the one text;
-   * each span is the stretch of it that takes one run's paint. Paint draws
-   * the piece's operations once per span, in the span's colour, clipped to
-   * its `intervals`: the stretches along the line its clusters are painted
-   * in, from `bounds.xPt`, which together tile the piece (a cluster belongs
-   * to the span that holds its first character, so a ligature of two paints
-   * takes the first; the outermost intervals are open outwards for ink that
-   * overhangs the piece). Never shaped or measured apart: ink that overhangs
-   * a neighbouring cluster of another span is drawn in that span's colour.
-   * `decorations` and `highlightFragments` hold every span's; `color`,
-   * `highlight` and `background` are not read for such a piece. */
+   * Its geometry (clusters, operations, advances) is that of the one text,
+   * never shaped or measured apart; each span is the stretch of it that
+   * takes one run's paint. A cluster belongs to the span that holds its
+   * first character (a ligature of two paints takes the first).
+   *
+   * `intervals` are the stretches along the line the span's clusters stand
+   * in, from `bounds.xPt`; all spans' together tile the piece, and
+   * `decorations` and `highlightFragments` hold every span's over them.
+   *
+   * `draws` is what paint fills in the span's colour: operations of
+   * `paintOps` by index, ascending. An operation whose clusters are all
+   * of one paint is drawn once, whole. One that holds clusters of several
+   * is drawn once per paint under `clip`, the stretches of its own clusters
+   * in that paint (from `bounds.xPt`; an absent bound is open, so the clips
+   * of one operation partition the line and every bit of its ink is drawn
+   * exactly once: ink that overhangs a neighbouring cluster takes that
+   * cluster's paint). Spans of equal colour and background share one draw,
+   * listed with the first of them, so an operation is drawn at most once
+   * per distinct paint and per cluster it holds.
+   *
+   * `color`, `highlight` and `background` are not read for such a piece. */
   readonly paintSpans?: readonly Readonly<{
     range: TextRange;
     sourceRunIndex: number;
@@ -541,6 +551,10 @@ export interface TextPlacement {
     /** The highlight, else the run shading, behind the span's text. */
     background?: string;
     intervals: readonly Readonly<{ fromPt: number; toPt: number }>[];
+    draws: readonly Readonly<{
+      op: number;
+      clip?: readonly Readonly<{ fromPt?: number; toPt?: number }>[];
+    }>[];
   }>[];
   /** The route the text was measured through; paint applies its shorthand
    * and its language ({@link CanvasFontRoute.lang}, §17.3.2.20 w:lang). */

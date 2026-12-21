@@ -336,6 +336,10 @@ interface PaintSpanPlan {
    * of the stretch's final glyph (MeasuredTextPlanSegment's
    * decorationTerminalAdvancePt is that of the segment's end). */
   readonly terminalAdvancePt?: number;
+  /** How far before the pen of its first cluster the stretch begins: a
+   * horizontal cluster on a §17.6.5 snapToChars grid is drawn centred in
+   * its cells, and the stretch is the cells. */
+  readonly leadPt?: number;
 }
 
 type RetainedInkMetric = Pick<
@@ -1629,29 +1633,45 @@ function withDecorationClippedAt(placement: TextPlacement, endPt: number): TextP
   };
 }
 
-/** TextPlacement.paintSpans: where the stretches of `placement` that take
- * one span of `spans` each are painted, in order along the line, from
- * `bounds.xPt`. They tile [0, extentPt]: every cluster's stretch runs from
- * where the cluster is painted to where the next one along the line is, the
- * first from the piece's start and the last to its end, and a cluster takes
- * the span that holds its first character. A span of mixed direction has
- * several. Read off the piece's retained clusters: nothing is measured. */
+/** TextPlacement.paintSpans of `placement` for the paints `spans`, read off
+ * the piece's retained clusters (nothing is measured). A cluster takes the
+ * span that holds its first character.
+ *
+ * `stretches`: where the clusters of one span stand, in order along the
+ * line, from `bounds.xPt`. They tile [0, extentPt]: a cluster's stretch runs
+ * from where it is painted to where the next one along the line is, the
+ * first from the piece's start and the last to its end. A span of mixed
+ * direction has several.
+ *
+ * `draws`, by span: the operations paint fills in that span's colour
+ * (TextPlacement.paintSpans). Work and output are linear in the clusters
+ * (and their order along the line). */
 function paintSpanStretches(
   placement: TextPlacement,
-  spans: readonly Readonly<{ range: import('./types.js').TextRange }>[],
+  spans: readonly Pick<PaintSpanPlan, 'range' | 'color' | 'background' | 'leadPt'>[],
   extentPt: number,
-): Readonly<{ span: number; fromPt: number; toPt: number }>[] {
+): Readonly<{
+  stretches: readonly Readonly<{ span: number; fromPt: number; toPt: number }>[];
+  draws: readonly NonNullable<TextPlacement['paintSpans']>[number]['draws'][];
+}> {
   const { clusters } = placement;
   const visual = visualClusters(placement);
   const shiftPt = placement.origin.xPt - placement.bounds.xPt;
-  const startsPt = clusters.map((cluster, index) => visual ? visual.startsPt[index]! : cluster.offset.xPt + shiftPt);
   const owners: number[] = [];
   let span = 0;
   for (const cluster of clusters) {
     while (span < spans.length - 1 && spans[span]!.range.end <= cluster.range.start) span += 1;
     owners.push(span);
   }
-  const order = clusters.map((_, index) => index).sort((left, right) => startsPt[left]! - startsPt[right]! || left - right);
+  const startsPt = clusters.map((cluster, index) => {
+    const startPt = visual ? visual.startsPt[index]! : cluster.offset.xPt + shiftPt;
+    // (The lead lies on the left of a cluster painted left to right.)
+    return index > 0 && owners[index - 1] !== owners[index] && visual?.odd[index] !== true
+      ? startPt - (spans[owners[index]!]!.leadPt ?? 0)
+      : startPt;
+  });
+  const alongLine = (left: number, right: number): number => startsPt[left]! - startsPt[right]! || left - right;
+  const order = clusters.map((_, index) => index).sort(alongLine);
   const stretches: { span: number; fromPt: number; toPt: number }[] = [];
   order.forEach((cluster, at) => {
     const next = order[at + 1];
@@ -1660,7 +1680,65 @@ function paintSpanStretches(
     if (last?.span === owners[cluster]) last.toPt = Math.max(last.toPt, toPt);
     else stretches.push({ span: owners[cluster]!, fromPt: last?.toPt ?? 0, toPt: Math.max(last?.toPt ?? 0, toPt) });
   });
-  return stretches;
+  // Spans of one colour over one background are one paint: the first of
+  // them that owns a cluster draws for all.
+  const firstOfPaint = new Map<string, number>();
+  const paints: number[] = [];
+  for (const owner of owners) {
+    if (paints[owner] !== undefined) continue;
+    const key = JSON.stringify([spans[owner]!.color, spans[owner]!.background ?? null]);
+    if (!firstOfPaint.has(key)) firstOfPaint.set(key, owner);
+    paints[owner] = firstOfPaint.get(key)!;
+  }
+  const draws: NonNullable<TextPlacement['paintSpans']>[number]['draws'][number][][] = spans.map(() => []);
+  placement.paintOps.forEach((operation, op) => {
+    // The operation's clusters (operations need not be in source order).
+    let low = 0;
+    let high = clusters.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (clusters[middle]!.range.end <= operation.range.start) low = middle + 1;
+      else high = middle;
+    }
+    const members: number[] = [];
+    for (let index = low; index < clusters.length && clusters[index]!.range.start < operation.range.end; index += 1) {
+      members.push(index);
+    }
+    const paintOf = (cluster: number): number => paints[owners[cluster]!]!;
+    const first = paintOf(members[0] ?? Math.min(low, clusters.length - 1));
+    if (members.every((member) => paintOf(member) === first)) {
+      draws[first]!.push({ op });
+      return;
+    }
+    // Its clusters in runs of one paint along the line: each run's stretch
+    // begins where its first cluster does. The first is open to the left
+    // and the last to the right; a run without extent draws nothing.
+    members.sort(alongLine);
+    const clips = new Map<number, { fromPt?: number; toPt?: number }[]>();
+    let fromPt: number | undefined;
+    for (let at = 0; at < members.length;) {
+      const paint = paintOf(members[at]!);
+      let end = at + 1;
+      while (end < members.length && paintOf(members[end]!) === paint) end += 1;
+      const toPt = end < members.length ? startsPt[members[end]!]! : undefined;
+      if (fromPt === undefined || toPt === undefined || toPt > fromPt) {
+        const clip = clips.get(paint) ?? [];
+        const prior = clip.at(-1);
+        // (Around a run without extent, two runs of one paint are one.)
+        if (prior && prior.toPt === fromPt && fromPt !== undefined) {
+          if (toPt === undefined) delete prior.toPt;
+          else prior.toPt = toPt;
+        } else {
+          clip.push({ ...(fromPt !== undefined ? { fromPt } : {}), ...(toPt !== undefined ? { toPt } : {}) });
+        }
+        clips.set(paint, clip);
+        fromPt = toPt;
+      }
+      at = end;
+    }
+    for (const [paint, clip] of clips) draws[paint]!.push({ op, clip });
+  });
+  return { stretches, draws };
 }
 
 /** Adjacent underlined source runs form one visual rule. Use a common
@@ -2380,23 +2458,33 @@ export function planLine(input: PlanLineInput): LineLayout {
             ...(retainedGeometry.strike ? { strike: retainedGeometry.strike } : {}),
           })
         : style.decorations;
+      // (A mark takes the colour of the run its cluster is in; the marks are
+      // asked for in source order.)
+      let markSpan = 0;
+      const emphasisGlyphs = (
+        plan: NonNullable<RetainedTextGeometryPlan['emphasis']>,
+        glyphStartsPt?: readonly number[],
+      ) => retainedEmphasisGlyphs({
+        authored: plan.authored,
+        glyph: plan.glyph,
+        origin: {
+          xPt: origin.xPt,
+          yPt: line.baselinePt + baselineOffsetPt,
+        },
+        clusters: textGeometry.clusters,
+        clusterInk: plan.clusterInk,
+        mark: plan.mark,
+        scaleX: segment.basePaintOps[0]?.scaleX ?? 1,
+        ...(glyphStartsPt ? { glyphStartsPt } : {}),
+        ...(paintPlan ? { colorAt: (offset: number) => {
+          if (offset < paintPlan[markSpan]!.range.start) markSpan = 0;
+          while (markSpan < paintPlan.length - 1 && paintPlan[markSpan]!.range.end <= offset) markSpan += 1;
+          return paintPlan[markSpan]!.color;
+        } } : {}),
+      });
       const emphasis = retainedGeometry?.emphasis ? {
         authored: retainedGeometry.emphasis.authored,
-        glyphs: retainedEmphasisGlyphs({
-          authored: retainedGeometry.emphasis.authored,
-          glyph: retainedGeometry.emphasis.glyph,
-          origin: {
-            xPt: origin.xPt,
-            yPt: line.baselinePt + baselineOffsetPt,
-          },
-          clusters: textGeometry.clusters,
-          clusterInk: retainedGeometry.emphasis.clusterInk,
-          mark: retainedGeometry.emphasis.mark,
-          scaleX: segment.basePaintOps[0]?.scaleX ?? 1,
-          // (A mark takes the colour of the run its cluster is in.)
-          ...(paintPlan ? { colorAt: (offset: number) =>
-            (paintPlan.find((span) => offset < span.range.end) ?? paintPlan.at(-1)!).color } : {}),
-        }),
+        glyphs: emphasisGlyphs(retainedGeometry.emphasis),
       } : undefined;
       const highlightFontBox = selectedFaceFontBox ?? retainedGeometry?.base;
       // The run's own font box centres its over-side underline.
@@ -2419,7 +2507,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         widthPt: widthPt + ownedTrailingSlackPt,
         heightPt: line.advancePt,
       };
-      const placed: TextPlacement = {
+      const penOrdered: TextPlacement = {
         ...style,
         kind: 'text',
         origin,
@@ -2466,10 +2554,31 @@ export function planLine(input: PlanLineInput): LineLayout {
           },
         } : {}),
       };
+      // §17.3.2.12: a mark stands over its own character. A piece with
+      // right-to-left text paints its clusters in visual order
+      // (visualClusters), so the marks are placed from where the glyphs are
+      // drawn, not from the logical pens.
+      const painted = emphasis && retainedGeometry?.emphasis ? visualClusters(penOrdered) : null;
+      const placed: TextPlacement = painted && retainedGeometry?.emphasis ? {
+        ...penOrdered,
+        emphasis: {
+          ...emphasis!,
+          // The glyph's left edge: its pen, or in a right-to-left cluster
+          // (drawn from the right of its advance) its advance from there.
+          glyphs: emphasisGlyphs(retainedGeometry.emphasis, penOrdered.clusters.map((cluster, index) => {
+            const startPt = xPt + painted.startsPt[index]!;
+            const advancePt = painted.advancesPt[index]!;
+            return painted.odd[index]
+              ? startPt + advancePt - (cluster.glyphAdvancePt ?? advancePt) - (cluster.glyphOffsetPt ?? 0)
+              : startPt + (cluster.glyphOffsetPt ?? 0);
+          })),
+        },
+      } : penOrdered;
       // FORMATTING_SEAM_NO_BREAK: the piece keeps the geometry of the one
       // text; each run's stretch of it takes that run's colour, decoration
       // and background (TextPlacement.paintSpans).
-      const stretches = paintPlan ? paintSpanStretches(placed, paintPlan, widthPt + ownedTrailingSlackPt) : undefined;
+      const spanLayout = paintPlan ? paintSpanStretches(placed, paintPlan, widthPt + ownedTrailingSlackPt) : undefined;
+      const stretches = spanLayout?.stretches;
       const spanned: TextPlacement = !stretches || !paintPlan ? placed : (() => {
         const spanDecorations: TextDecorationLayout[] = [];
         const fragments: NonNullable<TextPlacement['highlightFragments']>[number][] = [];
@@ -2500,7 +2609,9 @@ export function planLine(input: PlanLineInput): LineLayout {
         }
         // `word-snap-to-chars-terminal-underline` where the piece's text
         // goes on in a run that does not continue the rule.
-        if (direction === 'ltr') {
+        // (Stretches of a piece painted in visual order are not in the
+        // order of the pens the terminal advance counts from.)
+        if (direction === 'ltr' && !visualClusters(placed)) {
           stretches.forEach((stretch, at) => {
             const span = paintPlan[stretch.span]!;
             const terminalPt = span.terminalAdvancePt;
@@ -2508,11 +2619,13 @@ export function planLine(input: PlanLineInput): LineLayout {
             // (§17.15.3.8 ulTrailSpace, as for a piece's end below.)
             if (input.ulTrailSpace === true
               && /\s$/u.test(placed.text.slice(0, span.range.end - placed.range.start))) return;
-            const ended = spanDecorations.findIndex((decoration) => decoration.kind === 'underline'
-              && sameCoordinateWithinFloatingPrecision(decoration.to.xPt, xPt + stretch.toPt));
-            if (ended >= 0) {
-              spanDecorations[ended] = trimTerminalUnderline(spanDecorations[ended]!, stretch.toPt - terminalPt);
-            }
+            // (Every stroke of the rule that ends with the stretch.)
+            spanDecorations.forEach((decoration, index) => {
+              if (decoration.kind === 'underline'
+                && sameCoordinateWithinFloatingPrecision(decoration.to.xPt, xPt + stretch.toPt)) {
+                spanDecorations[index] = trimTerminalUnderline(decoration, stretch.toPt - terminalPt);
+              }
+            });
           });
         }
         const { highlight: _highlight, background: _background, highlightFragments: _fragments, ...unpainted } = placed;
@@ -2534,6 +2647,7 @@ export function planLine(input: PlanLineInput): LineLayout {
               range: span.range, sourceRunIndex: span.sourceRunIndex, color: span.color,
               ...(span.background ? { background: span.background } : {}),
               intervals,
+              draws: spanLayout!.draws[index]!,
             }] : [];
           }),
         };
@@ -4279,6 +4393,9 @@ function textPlanSegment(
   // centred on its origin, so it takes the cell midpoint and the planner's
   // own offset from its planned cell centre.
   const snappedCells = segment.verticalRun === true;
+  /** By source start: how far inside its cells a horizontal cluster's pen
+   * stands (PaintSpanPlan.leadPt). */
+  const cellLeadPt = new Map<number, number>();
   if (segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx) {
     const cellPitchPt = segment.snapGridCellPitchPx;
     const leadPt = (segment.leadingWordBoundaryPx ?? 0) + (segment.autoSpaceLeadingPx ?? 0)
@@ -4327,6 +4444,7 @@ function textPlanSegment(
         advancePt: allocatedAdvancePt,
         ...(snappedCells && centringPt !== 0 ? { glyphOffsetPt: centringPt } : {}),
       };
+      if (!snappedCells && centringPt !== 0) cellLeadPt.set(cluster.range.start, centringPt);
       precedingCells += cells;
       return placed;
     });
@@ -4728,22 +4846,29 @@ function textPlanSegment(
       ? { decorationTerminalAdvancePt: retainedDecorationTerminalAdvancePt }
       : {}),
     ...(retainedGeometry ? { retainedGeometry } : {}),
-    ...(paintPlan ? { paintPlan: characterGrid?.type === 'snapToChars' && segment.textLayoutService
-      && segment.textShapeRequest ? paintPlan.map((span, index) => {
-        if (index === paintPlan.length - 1 || !stretches![index]!.run.underline) return span;
+    ...(paintPlan ? { paintPlan: characterGrid?.type === 'snapToChars' ? (() => {
+      let first = 0;
+      return paintPlan.map((span, index) => {
+        // The stretch's first cluster, for the lead of its cells.
+        while (first < clusters.length - 1 && clusters[first]!.range.start < span.range.start) first += 1;
+        const leadPt = index > 0 ? cellLeadPt.get(clusters[first]!.range.start) : undefined;
+        const led = leadPt ? { ...span, leadPt } : span;
+        if (index === paintPlan.length - 1 || !stretches![index]!.run.underline
+          || !segment.textLayoutService || !segment.textShapeRequest) return led;
         // The stretch's final cluster, shaped alone for its glyph's ink.
         let last = clusters.length - 1;
         while (last > 0 && clusters[last]!.range.start >= span.range.end) last -= 1;
         const cluster = clusters[last]!;
         const start = cluster.range.start - sourceOffset;
         const end = cluster.range.end - sourceOffset;
-        const shape = segment.textLayoutService!.shape({
-          ...sliceTextShapeRequest(segment.textShapeRequest!, start, end), measure: true,
+        const shape = segment.textLayoutService.shape({
+          ...sliceTextShapeRequest(segment.textShapeRequest, start, end), measure: true,
         });
         const inked = !segment.verticalRun && paragraph.bidi !== true && !/\s$/u.test(segment.text.slice(start, end));
-        return { ...span, terminalAdvancePt: cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0)
+        return { ...led, terminalAdvancePt: cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0)
           + (inked ? completeInkBounds(shape).xMaxPt : shape.advancePt) * scaleX };
-      }) : paintPlan } : {}),
+      });
+    })() : paintPlan } : {}),
     ...(segment.autoSpaceBeforePt !== undefined && (segment.autoSpaceLeadingPx ?? 0) > 0
       ? { autoSpace: { appliedPt: segment.autoSpaceLeadingPx!, naturalPt: segment.autoSpaceBeforePt } }
       : {}),
