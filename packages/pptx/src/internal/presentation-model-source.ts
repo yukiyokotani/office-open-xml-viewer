@@ -20,7 +20,7 @@ import type { PptxFontDemandFacts } from '../font-requests.js';
 import { PptxPresentation, type LoadOptions } from '../presentation.js';
 import type { TableRowHeightRule } from '../types.js';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
-import { disposeOnAbort, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { disposeOnAbort, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 
 type MutablePresentation = {
   _metrics: OoxmlResourceMetricsSession;
@@ -72,7 +72,6 @@ export async function loadPptxModelSource(
    * not load(): the caller's settleLoad stays the one settle point. */
   unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<PptxPresentation>,
 ): Promise<PptxPresentation> {
-  const abortCheckpoint = () => { if (signal?.aborted) throw new Error('PPTX presentation load was aborted'); };
   const mode = opts.mode ?? 'main';
   // As PptxPresentation.load: the font-source module loads while the source parses.
   if (mode === 'main' && opts.fonts) void import('../font-source-load.js').catch(() => undefined);
@@ -88,13 +87,13 @@ export async function loadPptxModelSource(
     }
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
-      const response = await fetch(input, { signal });
+      const response = await (signal ? fetch(input, { signal }) : fetch(input));
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
       buffer = await response.arrayBuffer();
     } else {
       buffer = input;
     }
-    abortCheckpoint();
+    throwIfAborted(signal, 'PPTX presentation load was aborted');
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
     const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer));
@@ -125,7 +124,7 @@ export async function loadPptxModelSource(
         presentation = loading;
         // As PptxPresentation.load: an abort destroys the half-built deck.
         releaseAbort = disposeOnAbort(signal, () => loading.destroy());
-        abortCheckpoint();
+        throwIfAborted(signal, 'PPTX presentation load was aborted');
         const state = presentation as unknown as MutablePresentation;
         // As PptxPresentation.load: held until settleLoad's commit (#2674).
         if (signal) state._layoutObservers.holdTerminal();

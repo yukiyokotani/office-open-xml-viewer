@@ -11,7 +11,7 @@ import {
   OoxmlResourceMetricsSession,
   type NormalizedOoxmlResourcePolicy,
 } from '@silurus/ooxml-core/worker';
-import { disposeOnAbort, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { disposeOnAbort, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { beginModelSourceLoad, effectiveModelSources, modelSourceWorker, selectModelSource } from '@silurus/ooxml-core/internal/model-source';
 import { computeMdw, pinXlsxGridGeometry } from '../renderer.js';
 import { respondToHostLayoutRequest } from './host-layout.js';
@@ -46,7 +46,6 @@ export async function loadXlsxModelSource(
    * not load(): the caller's settleLoad stays the one settle point. */
   unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<XlsxWorkbook>,
 ): Promise<XlsxWorkbook> {
-  const abortCheckpoint = () => { if (signal?.aborted) throw new Error('XLSX workbook load was aborted'); };
   const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
   opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
   opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
@@ -64,13 +63,13 @@ export async function loadXlsxModelSource(
     }
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
-      const response = await fetch(input, { signal });
+      const response = await (signal ? fetch(input, { signal }) : fetch(input));
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
       buffer = await response.arrayBuffer();
     } else {
       buffer = input;
     }
-    abortCheckpoint();
+    throwIfAborted(signal, 'XLSX workbook load was aborted');
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
     const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer));
@@ -117,7 +116,7 @@ export async function loadXlsxModelSource(
         workbook = loading;
         // As XlsxWorkbook.load: an abort destroys the half-built workbook.
         releaseAbort = disposeOnAbort(signal, () => loading.destroy());
-        abortCheckpoint();
+        throwIfAborted(signal, 'XLSX workbook load was aborted');
         const state = workbook as unknown as MutableWorkbook;
         state.metrics = metrics;
         await state._load(buffer, opts, resourceOptions.policy, (usage) => metrics.observeUsage(usage), true);

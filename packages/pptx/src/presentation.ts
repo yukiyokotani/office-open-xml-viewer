@@ -67,7 +67,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
-import { createAbortError, disposeOnAbort, settleLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { disposeOnAbort, engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
@@ -491,24 +491,13 @@ export class PptxPresentation {
     source: string | ArrayBuffer,
     options: LoadOptions & LoadSignalOptions = {},
   ): Promise<PptxPresentation> {
-    // Not async: without a signal this is the acquisition itself, and with
-    // one the caller receives settleLoad's promise (core internal/abort.ts).
-    // Every synchronous failure (an option getter) is still a rejection, and
-    // other options are read only after settleLoad's abort check. The signal
-    // is observed only until this load settles; the options object never
-    // holds it.
-    try {
-      const signal = options?.signal;
-      if (!signal) return PptxPresentation._acquire(source, options, undefined);
-      return settleLoad(signal, PPTX_LOAD_ABORTED, (cancellation) => {
-        const { signal: _signal, ...rest } = options;
-        return PptxPresentation._acquire(
-          source, { ...rest, onResourceMetrics: cancellation.guard(rest.onResourceMetrics) }, signal, cancellation,
-        );
-      }, (pres) => pres._layoutObservers.releaseTerminal());
-    } catch (error) {
-      return Promise.reject(error);
-    }
+    // Core engineLoad: without a signal this is the acquisition itself.
+    return engineLoad(
+      options,
+      PPTX_LOAD_ABORTED,
+      (opts, signal, cancellation) => PptxPresentation._acquire(source, opts, signal, cancellation),
+      (pres) => pres._layoutObservers.releaseTerminal(),
+    );
   }
 
   private static async _acquire(
@@ -549,20 +538,20 @@ export class PptxPresentation {
     }
     let buffer: ArrayBuffer;
     if (typeof source === 'string') {
-      const res = await fetch(source, { signal });
+      const res = await (signal ? fetch(source, { signal }) : fetch(source));
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status} ${res.statusText}`);
       buffer = await res.arrayBuffer();
     } else {
       buffer = source;
     }
-    if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
+    throwIfAborted(signal, PPTX_LOAD_ABORTED);
     // Resolve the container on the main thread — before spinning up the worker.
     // A normal ZIP passes through unchanged; an Agile-encrypted CFB is decrypted
     // when `opts.password` is supplied ([MS-OFFCRYPTO]); a password-protected
     // file without a password, or a legacy-binary / unknown CFB, becomes a typed
     // OoxmlError (whose `instanceof` would not survive the worker boundary).
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
-    if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
+    throwIfAborted(signal, PPTX_LOAD_ABORTED);
     metrics.setSourceBytes(buffer.byteLength);
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
@@ -593,7 +582,7 @@ export class PptxPresentation {
       // worker requests reject, and destroy() settles a progressive load's
       // first publication, so the awaits below end.
       releaseAbort = disposeOnAbort(signal, () => loading.destroy());
-      if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
+      throwIfAborted(signal, PPTX_LOAD_ABORTED);
       pres._metrics = metrics;
       if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
         console.warn(

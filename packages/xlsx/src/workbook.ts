@@ -60,7 +60,7 @@ import {
   respondToWorkerSvgDecodeRequest,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
-import { createAbortError, disposeOnAbort, settleLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { disposeOnAbort, engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -476,24 +476,12 @@ export class XlsxWorkbook {
     source: string | ArrayBuffer,
     options: LoadOptions & LoadSignalOptions = {},
   ): Promise<XlsxWorkbook> {
-    // Not async: without a signal this is the acquisition itself, and with
-    // one the caller receives settleLoad's promise (core internal/abort.ts).
-    // Every synchronous failure (an option getter) is still a rejection, and
-    // other options are read only after settleLoad's abort check. The signal
-    // is observed only until this load settles; the options object never
-    // holds it.
-    try {
-      const signal = options?.signal;
-      if (!signal) return XlsxWorkbook.acquire(source, options, undefined);
-      return settleLoad(signal, XLSX_LOAD_ABORTED, (cancellation) => {
-        const { signal: _signal, ...rest } = options;
-        return XlsxWorkbook.acquire(
-          source, { ...rest, onResourceMetrics: cancellation.guard(rest.onResourceMetrics) }, signal, cancellation,
-        );
-      });
-    } catch (error) {
-      return Promise.reject(error);
-    }
+    // Core engineLoad: without a signal this is the acquisition itself.
+    return engineLoad(
+      options,
+      XLSX_LOAD_ABORTED,
+      (opts, signal, cancellation) => XlsxWorkbook.acquire(source, opts, signal, cancellation),
+    );
   }
 
   private static async acquire(
@@ -542,15 +530,15 @@ export class XlsxWorkbook {
     const callerBuffer = typeof source === 'string' ? undefined : source;
     let buffer: ArrayBuffer;
     if (typeof source === 'string') {
-      const res = await fetch(source, { signal });
+      const res = await (signal ? fetch(source, { signal }) : fetch(source));
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status} ${res.statusText}`);
       buffer = await res.arrayBuffer();
     } else {
       buffer = source;
     }
-    if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
+    throwIfAborted(signal, XLSX_LOAD_ABORTED);
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
-    if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
+    throwIfAborted(signal, XLSX_LOAD_ABORTED);
     const preserveCallerBuffer = buffer === callerBuffer;
     metrics.setSourceBytes(buffer.byteLength);
     metrics.checkpoint('container ready');
@@ -581,7 +569,7 @@ export class XlsxWorkbook {
       // An abort tears the half-built workbook down at once, which rejects its
       // pending worker requests so the awaits below end.
       releaseAbort = disposeOnAbort(signal, () => loading.destroy());
-      if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
+      throwIfAborted(signal, XLSX_LOAD_ABORTED);
       wb.metrics = metrics;
       await wb._load(
         buffer,

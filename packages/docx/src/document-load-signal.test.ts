@@ -428,6 +428,40 @@ describe('DocxDocument.load settle boundary', () => {
     expect(messages).toEqual([]);
   });
 
+  it('observes an async onResourceMetrics that rejects, on success and on abort', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      installMainModeParse(3);
+      const onResourceMetrics = async () => { throw new Error('metrics failed'); };
+      const engine = await DocxDocument.load(new ArrayBuffer(0), { signal: new AbortController().signal, onResourceMetrics });
+      engine.destroy();
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+      const controller = new AbortController();
+      const loading = DocxDocument.load('http://localhost/a.docx', { signal: controller.signal, onResourceMetrics });
+      controller.abort();
+      expectLoadAbort(await loading.catch((e: unknown) => e));
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('rejects an invalid onResourceMetrics before fetching, with or without a signal', async () => {
+    installWorker();
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    for (const signal of [undefined, new AbortController().signal]) {
+      const error = await DocxDocument.load('http://localhost/a.docx', {
+        signal, onResourceMetrics: {} as never,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TypeError);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {
     installWorker();
     const { controller, live } = countedSignal();

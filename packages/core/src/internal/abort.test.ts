@@ -29,29 +29,28 @@ describe('settleLoad', () => {
 
   it('reports the bound metrics session before rejecting and nothing after', async () => {
     const events: string[] = [];
+    const session = () => new OoxmlResourceMetricsSession({
+      enabled: true,
+      format: 'docx',
+      mode: 'main',
+      policy: { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 1, maxArchiveEntries: 1, internalLimitScale: 1 },
+      onMetrics: (metrics) => { events.push(`metrics:${metrics.status}`); },
+    });
     const controller = new AbortController();
-    let fail!: (error: unknown) => void;
-    let report!: (metrics: { status: string }) => void;
+    let bound!: OoxmlResourceMetricsSession;
+    let late!: () => OoxmlResourceMetricsSession;
     const loading = settleLoad(controller.signal, 'aborted', (cancellation) => {
-      const session = new OoxmlResourceMetricsSession({
-        enabled: true,
-        format: 'docx',
-        mode: 'main',
-        policy: { maxArchiveEntryBytes: 1, maxTotalInflatedBytes: 1, maxArchiveEntries: 1, internalLimitScale: 1 },
-        onMetrics: (report = cancellation.guard((metrics: { status: string }) => {
-          events.push(`metrics:${metrics.status}`);
-        })!),
-      });
-      cancellation.bind(session);
-      return new Promise<{ destroy(): void }>((_resolve, reject) => {
-        fail = (error) => { session.fail(error); reject(error); };
-      });
+      bound = session();
+      cancellation.bind(bound);
+      late = () => { const opened = session(); cancellation.bind(opened); return opened; };
+      return new Promise<{ destroy(): void }>(() => {});
     });
     loading.catch(() => events.push('rejected'));
     controller.abort();
-    // The acquisition's own failure path runs later; its report is silent.
-    fail(new Error('late'));
-    report({ status: 'ok' });
+    // The acquisition's own failure path, and a session opened after the
+    // abort (a nested acquisition), report nothing.
+    bound.fail(new Error('late'));
+    late().fail(new Error('late'));
     await ticks();
     expect(events).toEqual(['metrics:error', 'rejected']);
   });

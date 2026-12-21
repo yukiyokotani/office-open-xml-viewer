@@ -112,7 +112,7 @@ import { layoutDocumentInputAsync } from './layout/document.js';
 import { isProvisionalLayout, markProvisionalLayout } from './review-projection.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
 import { PaginationAbortError, PaginationSuspension } from './layout/pagination-scheduler.js';
-import { settleLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { engineLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { normalizeLayoutOptions, type LayoutOptions } from './layout/options.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { publishDocxLayout } from './document-layout-events.js';
@@ -649,32 +649,23 @@ export class DocxDocument {
     source: string | ArrayBuffer,
     opts: LoadOptions & LoadSignalOptions = {},
   ): Promise<DocxDocument> {
-    // Not async: without a signal this is the acquisition itself, and with
-    // one the caller receives settleLoad's promise (core internal/abort.ts).
-    // Every synchronous failure (an option getter) is still a rejection, and
-    // other options are read only after settleLoad's abort check.
-    // The caller's signal travels as the viewer's internal load control (with
-    // no view toggles) and never in the options object. A viewer load keeps
-    // its own control and ignores a `signal` its options carry.
-    try {
-      const signal = opts?.signal;
-      if (!signal || (opts as { [docxViewerLoadSignal]?: unknown })[docxViewerLoadSignal]) {
-        return DocxDocument._acquire(source, opts);
-      }
-      return settleLoad(signal, DOCX_LOAD_ABORTED, (cancellation) => {
-        const { signal: _signal, ...options } = opts;
-        const control: DocxViewerLoadControl = {
-          signal, requestedView: () => undefined, subscribeViewChange: () => () => {}, cancellation,
-        };
-        return DocxDocument._acquire(source, {
-          ...options,
-          onResourceMetrics: cancellation.guard(options.onResourceMetrics),
-          [docxViewerLoadSignal]: control,
-        } as LoadOptions);
-      }, (doc) => doc._layoutObservers.releaseTerminal());
-    } catch (error) {
-      return Promise.reject(error);
-    }
+    // Core engineLoad: without a signal this is the acquisition itself. The
+    // caller's signal travels as the viewer's internal load control (with no
+    // view toggles) and never in the options object. A viewer load keeps its
+    // own control and ignores a `signal` its options carry.
+    return engineLoad(opts, DOCX_LOAD_ABORTED, (options, signal, cancellation) => DocxDocument._acquire(
+      source,
+      signal
+        ? {
+            ...options,
+            [docxViewerLoadSignal]: {
+              signal, requestedView: () => undefined, subscribeViewChange: () => () => {}, cancellation,
+            } satisfies DocxViewerLoadControl,
+          } as LoadOptions
+        : options,
+    ), (doc) => doc._layoutObservers.releaseTerminal(), (o) => {
+      return (o as { [docxViewerLoadSignal]?: unknown })?.[docxViewerLoadSignal] ? undefined : o?.signal;
+    });
   }
 
   private static async _acquire(source: string | ArrayBuffer, opts: LoadOptions): Promise<DocxDocument> {

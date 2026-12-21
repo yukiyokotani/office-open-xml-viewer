@@ -288,6 +288,54 @@ describe('XlsxWorkbook.load settle boundary', () => {
     expect(messages).toEqual([]);
   });
 
+  it('observes an async onResourceMetrics that rejects, on success and on abort', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      installWorker();
+      vi.spyOn(
+        XlsxWorkbook.prototype as unknown as { _load(): Promise<void> },
+        '_load',
+      ).mockImplementation(async function (this: XlsxWorkbook) {
+        (this as unknown as { parsedWorkbook: unknown }).parsedWorkbook = { workbook: { sheets: [{ name: 'Sheet1' }] } };
+      });
+      const onResourceMetrics = async () => { throw new Error('metrics failed'); };
+      const engine = await XlsxWorkbook.load(new ArrayBuffer(0), { signal: new AbortController().signal, onResourceMetrics });
+      engine.destroy();
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+      const controller = new AbortController();
+      const loading = XlsxWorkbook.load('http://localhost/a.xlsx', { signal: controller.signal, onResourceMetrics });
+      controller.abort();
+      expectLoadAbort(await loading.catch((e: unknown) => e));
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('rejects an invalid onResourceMetrics before fetching, with or without a signal', async () => {
+    installWorker();
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    for (const signal of [undefined, new AbortController().signal]) {
+      const error = await XlsxWorkbook.load('http://localhost/a.xlsx', {
+        signal, onResourceMetrics: {} as never,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TypeError);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('calls fetch with the URL alone for a load without a signal', async () => {
+    installWorker();
+    const fetch = vi.fn((..._args: unknown[]) => Promise.reject(new Error('offline')));
+    vi.stubGlobal('fetch', fetch);
+    await XlsxWorkbook.load('http://localhost/a.xlsx').catch(() => undefined);
+    expect(fetch.mock.calls).toEqual([['http://localhost/a.xlsx']]);
+  });
+
   it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {
     installWorker();
     const { controller, live } = countedSignal();

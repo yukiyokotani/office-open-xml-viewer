@@ -85,30 +85,58 @@ export function settleLoad<T extends { destroy(): void }>(
   });
 }
 
+/** The metrics session of a load, as {@link LoadCancellation} drives it. */
+interface CancellableMetrics {
+  fail(error: unknown): unknown;
+  discard(): void;
+}
+
 /**
  * The resource-metrics side of one engine load given a caller's signal. The
- * load binds its metrics session here and passes its `onResourceMetrics`
- * through {@link guard}. An abort first fails the bound session, so the app
- * receives the `error` report before `load()` rejects (as for any failed
- * load), and after that the guarded callback is silent: nothing reaches the
- * app once the load was cancelled. An abort before any session exists
- * reports nothing, as a load that fails before its session does.
+ * load binds each metrics session it opens here. An abort fails the bound
+ * session, so the app receives the `error` report before `load()` rejects (as
+ * for any failed load), and a session finishes once: nothing more reaches the
+ * app. A session bound after the abort is discarded without a report.
  */
 export class LoadCancellation {
-  private session?: { fail(error: unknown): unknown };
+  private session?: CancellableMetrics;
   private cancelled = false;
 
-  guard<M>(callback: ((metrics: M) => void) | undefined): ((metrics: M) => void) | undefined {
-    return callback && ((metrics) => { if (!this.cancelled) callback(metrics); });
-  }
-
-  bind(session: { fail(error: unknown): unknown }): void {
-    this.session = session;
+  bind(session: CancellableMetrics): void {
+    if (this.cancelled) session.discard();
+    else this.session = session;
   }
 
   cancel(error: Error): void {
-    this.session?.fail(error);
     this.cancelled = true;
+    this.session?.fail(error);
+  }
+}
+
+/**
+ * The public engine `load()` shared by DOCX, PPTX and XLSX. Without a signal
+ * (as `signalOf` reads it) the result is `acquire(options)` itself, so an
+ * ordinary load keeps its timing; with one it is {@link settleLoad}'s promise
+ * and `acquire` receives the options without `signal`. Options other than the
+ * signal are read only after the abort check, and every synchronous failure
+ * (an option getter) is a rejection.
+ */
+export function engineLoad<T extends { destroy(): void }, O extends { readonly signal?: AbortSignal }>(
+  options: O,
+  message: string,
+  acquire: (options: O, signal?: AbortSignal, cancellation?: LoadCancellation) => Promise<T>,
+  commit?: (engine: T) => void,
+  signalOf: (options: O) => AbortSignal | undefined = (o) => o?.signal,
+): Promise<T> {
+  try {
+    const signal = signalOf(options);
+    if (!signal) return acquire(options);
+    return settleLoad(signal, message, (cancellation) => {
+      const { signal: _signal, ...rest } = options;
+      return acquire(rest as O, signal, cancellation);
+    }, commit);
+  } catch (error) {
+    return Promise.reject(error);
   }
 }
 

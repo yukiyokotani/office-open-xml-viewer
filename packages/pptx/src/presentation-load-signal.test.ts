@@ -394,6 +394,54 @@ describe('PptxPresentation.load settle boundary', () => {
     expect(messages).toEqual([]);
   });
 
+  it('observes an async onResourceMetrics that rejects, on success and on abort', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      installWorker();
+      vi.spyOn(
+        PptxPresentation.prototype as unknown as { _parse(): Promise<void> },
+        '_parse',
+      ).mockImplementation(async function (this: PptxPresentation) {
+        (this as unknown as { _preflight: unknown })._preflight = { slideCount: 1, slides: [] };
+      });
+      const onResourceMetrics = async () => { throw new Error('metrics failed'); };
+      const engine = await PptxPresentation.load(new ArrayBuffer(0), { signal: new AbortController().signal, onResourceMetrics });
+      engine.destroy();
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+      const controller = new AbortController();
+      const loading = PptxPresentation.load('http://localhost/a.pptx', { signal: controller.signal, onResourceMetrics });
+      controller.abort();
+      expectLoadAbort(await loading.catch((e: unknown) => e));
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('rejects an invalid onResourceMetrics before fetching, with or without a signal', async () => {
+    installWorker();
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    for (const signal of [undefined, new AbortController().signal]) {
+      const error = await PptxPresentation.load('http://localhost/a.pptx', {
+        signal, onResourceMetrics: {} as never,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TypeError);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('calls fetch with the URL alone for a load without a signal', async () => {
+    installWorker();
+    const fetch = vi.fn((..._args: unknown[]) => Promise.reject(new Error('offline')));
+    vi.stubGlobal('fetch', fetch);
+    await PptxPresentation.load('http://localhost/a.pptx').catch(() => undefined);
+    expect(fetch.mock.calls).toEqual([['http://localhost/a.pptx']]);
+  });
+
   it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {
     installWorker();
     const { controller, live } = countedSignal();
