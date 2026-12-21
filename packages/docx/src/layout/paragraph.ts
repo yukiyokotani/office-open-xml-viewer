@@ -1647,7 +1647,11 @@ function paintSpanStretches(
   placement: TextPlacement,
   spans: readonly Pick<PaintSpanPlan, 'range' | 'color' | 'background' | 'leadPt'>[],
   extentPt: number,
-): readonly Readonly<{ span: number; fromPt: number; toPt: number }>[] {
+): Readonly<{
+  stretches: readonly Readonly<{ span: number; fromPt: number; toPt: number }>[];
+  /** By cluster: its span (ascending). */
+  owners: readonly number[];
+}> {
   const { clusters } = placement;
   const visual = visualClusters(placement);
   const shiftPt = placement.origin.xPt - placement.bounds.xPt;
@@ -1674,7 +1678,7 @@ function paintSpanStretches(
     if (last?.span === owners[cluster]) last.toPt = Math.max(last.toPt, toPt);
     else stretches.push({ span: owners[cluster]!, fromPt: last?.toPt ?? 0, toPt: Math.max(last?.toPt ?? 0, toPt) });
   });
-  return stretches;
+  return { stretches, owners };
 }
 
 /** Adjacent underlined source runs form one visual rule. Use a common
@@ -2513,7 +2517,8 @@ export function planLine(input: PlanLineInput): LineLayout {
       // FORMATTING_SEAM_NO_BREAK: the piece keeps the geometry of the one
       // text; each run's stretch of it takes that run's colour, decoration
       // and background (TextPlacement.paintSpans).
-      const stretches = paintPlan ? paintSpanStretches(placed, paintPlan, widthPt + ownedTrailingSlackPt) : undefined;
+      const spanLayout = paintPlan ? paintSpanStretches(placed, paintPlan, widthPt + ownedTrailingSlackPt) : undefined;
+      const stretches = spanLayout?.stretches;
       const spanned: TextPlacement = !stretches || !paintPlan ? placed : (() => {
         const spanDecorations: TextDecorationLayout[] = [];
         const fragments: NonNullable<TextPlacement['highlightFragments']>[number][] = [];
@@ -2567,7 +2572,12 @@ export function planLine(input: PlanLineInput): LineLayout {
         // (A span that owns no cluster has no stretch and is not published.)
         const intervals: { fromPt: number; toPt: number }[][] = [];
         for (const { span, fromPt, toPt } of stretches) (intervals[span] ??= []).push({ fromPt, toPt });
-        return {
+        // Its clusters, by index in the piece (TextPlacement.paintSpans).
+        const owned: { start: number; end: number }[] = [];
+        spanLayout!.owners.forEach((span, cluster) => {
+          if (owned[span]) owned[span].end = cluster + 1;
+          else owned[span] = { start: cluster, end: cluster + 1 };
+        });        return {
           ...unpainted,
           ...(fragments.length > 0 ? { highlightFragments: fragments } : {}),
           decorations: input.underlineOverSide
@@ -2579,7 +2589,7 @@ export function planLine(input: PlanLineInput): LineLayout {
               )!
             : spanDecorations,
           paintSpans: paintPlan.flatMap((span, index) => intervals[index] ? [{
-            range: span.range, sourceRunIndex: span.sourceRunIndex, color: span.color,
+            clusters: owned[index]!, sourceRunIndex: span.sourceRunIndex, color: span.color,
             ...(span.background ? { background: span.background } : {}),
             intervals: intervals[index],
           }] : []),

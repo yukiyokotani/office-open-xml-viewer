@@ -9,6 +9,7 @@ import type { TextPlacement } from './layout/types.js';
 import type { DocRun } from './types.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import { paintSpanDraws } from './paint/paint-span-draws.js';
+import { visualClusterStartXPt } from './layout/visual-cluster-geometry.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DocxArchive } from './wasm/docx_parser.js';
 import { layoutDocument } from './document-layout.js';
@@ -45,17 +46,24 @@ interface Laid {
 
 const KERNED = '<w:kern w:val="2"/>';
 
-/** Asserts that paint fills every operation of a piece in several paints
- * exactly once: in the order of the operations, each whole, or under clips
- * that partition the line. Returns whether the piece holds several. */
-function expectEveryOperationDrawnOnce(placement: TextPlacement): boolean {
-  if (!placement.paintSpans) return false;
+/** Asserts, for a piece in several paints, that paint fills every operation
+ * exactly once (in the order of the operations, each whole, or under clips
+ * that partition the line), and that every cluster is filled in the paint
+ * of the run its source belongs to: the spans name all the clusters in
+ * order, the run that owns a cluster's source offset (`sourceRuns`, rebased
+ * with the text) is one of its span's, the draw that covers the cluster is
+ * of its span's paint, and (with `runColors`, the paragraph's runs' own
+ * colours) that colour is the run's. Returns whether the piece holds
+ * several paints. */
+function expectEveryOperationDrawnOnce(placement: TextPlacement, runColors?: readonly (string | null)[]): boolean {
+  const spans = placement.paintSpans;
+  if (!spans) return false;
   const draws = paintSpanDraws(placement);
   expect(draws.map((draw) => draw.op)).toEqual([...draws.map((draw) => draw.op)].sort((left, right) => left - right));
   expect([...new Set(draws.map((draw) => draw.op))]).toEqual(placement.paintOps.map((_, index) => index));
   placement.paintOps.forEach((_, op) => {
     const own = draws.filter((draw) => draw.op === op);
-    for (const draw of own) expect(placement.paintSpans![draw.span]).toBeDefined();
+    for (const draw of own) expect(spans[draw.span]).toBeDefined();
     if (own.length === 1 && !own[0]!.clip) return;
     const clips = own.flatMap((draw) => draw.clip!).sort((left, right) =>
       (left.fromPt ?? Number.NEGATIVE_INFINITY) - (right.fromPt ?? Number.NEGATIVE_INFINITY));
@@ -65,6 +73,38 @@ function expectEveryOperationDrawnOnce(placement: TextPlacement): boolean {
       expect(clip.fromPt).toBe(clips[index]!.toPt);
       expect(clip.fromPt).toBeDefined();
     });
+  });
+  expect(spans.flatMap((span) => [span.clusters.start, span.clusters.end]))
+    .toEqual(spans.flatMap((span, index) => [index === 0 ? 0 : spans[index - 1]!.clusters.end,
+      index === spans.length - 1 ? placement.clusters.length : spans[index + 1]!.clusters.start]));
+  const paint = (span: number) => JSON.stringify([spans[span]!.color, spans[span]!.background ?? null]);
+  spans.forEach((span, index) => {
+    for (let at = span.clusters.start; at < span.clusters.end; at += 1) {
+      const cluster = placement.clusters[at]!;
+      const owner = placement.sourceRuns?.find((candidate) =>
+        candidate.range.start <= cluster.range.start && cluster.range.start < candidate.range.end);
+      if (placement.sourceRuns) {
+        expect(owner, `the run of the cluster at ${cluster.range.start}`).toBeDefined();
+        expect(owner!.sourceRunIndex).toBeGreaterThanOrEqual(span.sourceRunIndex);
+        if (spans[index + 1]) expect(owner!.sourceRunIndex).toBeLessThan(spans[index + 1]!.sourceRunIndex);
+        if (runColors) {
+          expect(span.color.kind === 'explicit' ? span.color.color.slice(1).toUpperCase() : null)
+            .toBe(runColors[owner!.sourceRunIndex]?.toUpperCase() ?? null);
+        }
+      }
+      // The draw over the cluster: of its operation, whole, or the one
+      // whose clip holds the middle of where the cluster is painted.
+      const op = placement.paintOps.findIndex((operation) =>
+        operation.range.start <= cluster.range.start && cluster.range.start < operation.range.end);
+      const own = draws.filter((draw) => draw.op === op);
+      const atPt = visualClusterStartXPt(placement, at) - placement.bounds.xPt + cluster.advancePt / 2;
+      const covering = own.filter((draw) => !draw.clip || draw.clip.some((clip) =>
+        (clip.fromPt ?? Number.NEGATIVE_INFINITY) <= atPt && atPt < (clip.toPt ?? Number.POSITIVE_INFINITY)));
+      // (A cluster without extent in an operation cut by a seam stands on
+      // the seam itself: its ink is shared out by position.)
+      if (own.length > 1 && !(cluster.advancePt > 0)) continue;
+      expect(covering.map((draw) => paint(draw.span)), `the paint of the cluster at ${cluster.range.start}`).toEqual([paint(index)]);
+    }
   });
   return true;
 }
@@ -77,7 +117,11 @@ function laid(parts: readonly string[], options: Options, alternate = COLOUR, pr
 
 function laidXml(xml: string, options: Options, text: string, kerned = false): Laid {
   const parts = [text];
-  const paragraphs = paragraphLayouts(parse(xml, options), canvas(kerned));
+  const doc = parse(xml, options);
+  const first = doc.body[0] as { type: string; runs?: readonly { color?: string | null }[] } | undefined;
+  // (The paragraph's runs' own colours; the paragraph of a table is in its cell.)
+  const runColors = first?.type === 'paragraph' ? first.runs?.map((run) => run.color ?? null) : undefined;
+  const paragraphs = paragraphLayouts(doc, canvas(kerned));
   const ends: number[] = [];
   const clusters: string[] = [];
   const ops: string[] = [];
@@ -90,17 +134,17 @@ function laidXml(xml: string, options: Options, text: string, kerned = false): L
       for (const placement of line.placements) {
         if (placement.kind !== 'text') continue;
         const text: TextPlacement = placement;
-        expectEveryOperationDrawnOnce(text);
+        expectEveryOperationDrawnOnce(text, runColors);
         for (const operation of text.paintOps) {
           ops.push(`${row}:${operation.text}:${(text.origin.xPt + operation.offset.xPt).toFixed(4)}`);
         }
-        for (const cluster of text.clusters) {
+        for (const [index, cluster] of text.clusters.entries()) {
           clusters.push(`${row}:${String(cluster.range.start).padStart(5, '0')}:${
             (text.origin.xPt + cluster.offset.xPt).toFixed(4)}:${cluster.advancePt.toFixed(4)}`);
           // What is painted at the middle of the cluster: the colour of the
           // span that holds it, and the rules and backgrounds over it.
           const middle = text.origin.xPt + cluster.offset.xPt + cluster.advancePt / 2;
-          const span = text.paintSpans?.find((candidate) => cluster.range.start < candidate.range.end);
+          const span = text.paintSpans?.find((candidate) => index < candidate.clusters.end);
           const over = (from: number, to: number) => bidi || (from <= middle && middle < to);
           paint.set(cluster.range.start, JSON.stringify([
             span ? span.color : text.color,
@@ -260,7 +304,7 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     const [piece, bold] = paragraphLayouts(parse(r('A', KERNED) + r('VATAR', KERNED + COLOUR) + r('B', `${KERNED}<w:b/>`), options),
       canvas(true))[0]!.lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
     expect(piece!.paintOps.map((operation) => [operation.text, operation.offset.xPt])).toEqual([['AVATAR', 0]]);
-    expect(piece!.paintSpans?.map((span) => [span.range, span.sourceRunIndex, span.color, span.intervals])).toEqual([
+    expect(piece!.paintSpans?.map((span) => [span.clusters, span.sourceRunIndex, span.color, span.intervals])).toEqual([
       [{ start: 0, end: 1 }, 0, { kind: 'default' }, [{ fromPt: 0, toPt: 10 }]],
       [{ start: 1, end: 6 }, 1, { kind: 'explicit', color: '#c00000' }, [{ fromPt: 10, toPt: 56 }]],
     ]);
@@ -399,7 +443,7 @@ describe('a paint seam is laid out as the same position inside one run', () => {
 describe('the paint of a piece that holds several runs', () => {
   /** What a page draws: every text with its fill and the clip it is under,
    * and every filled rectangle and stroked rule. */
-  async function painted(xml: string, options: Options) {
+  async function painted(xml: string, options: Options, page = 0, prepare?: (doc: DocxDocumentModel) => void) {
     const measure = canvas(true);
     const drawn: string[] = [];
     let path: number[][] = [];
@@ -425,10 +469,38 @@ describe('the paint of a piece that holds several runs', () => {
       clearRect() {}, arc() {}, quadraticCurveTo() {}, bezierCurveTo() {}, strokeText() {}, setTransform() {},
       resetTransform() {}, transform() {},
     });
-    await renderDocumentToCanvas(parse(xml, options),
-      { width: 0, height: 0, style: {}, getContext: () => context } as unknown as HTMLCanvasElement, 0, { dpr: 1 });
+    const doc = parse(xml, options);
+    prepare?.(doc);
+    await renderDocumentToCanvas(doc,
+      { width: 0, height: 0, style: {}, getContext: () => context } as unknown as HTMLCanvasElement, page, { dpr: 1 });
     return drawn.filter((entry) => !entry.startsWith('fill #ffffff'));
   }
+
+  it('keeps every run in its paint on a page the paragraph continues on, whatever its source offsets become', async () => {
+    // The PAGE field's result grows from one character to two on the page
+    // the paragraph continues on, so the lines there are laid out again from
+    // a later source offset and their ranges rebased. A span names its
+    // clusters by index, not by source offset.
+    const short = (doc: DocxDocumentModel) => {
+      const section = doc.section as unknown as Record<string, unknown> & { __sectionPlacement?: { pageGeometry?: Record<string, unknown> } };
+      for (const geometry of [section, section.__sectionPlacement?.pageGeometry]) {
+        if (geometry) Object.assign(geometry, { pageHeight: 80, marginTop: 5, marginBottom: 5 });
+      }
+    };
+    const field = `<w:fldSimple w:instr=" PAGE ">${r('9')}</w:fldSimple>`;
+    const options = { widthPt: 85, sectionProperties: '<w:pgNumType w:start="9"/>',
+      paragraphProperties: '<w:widowControl w:val="0"/>' };
+    const text = (xml: string) => painted(xml, options, 1, short).then((drawn) => drawn.filter((entry) => entry.startsWith('text')));
+    const split = await text(field + r(' first line words ') + r('AAA') + r('B', COLOUR) + r(' CCC ') + r('D') + r('E', COLOUR));
+    // The same text in runs that are pieces of their own (bold is no wider
+    // in the probe font): which text is red.
+    const apart = await text(field + r(' first line words ') + r('AAA') + r('B', `${COLOUR}<w:b/>`) + r(' CCC ') + r('D')
+      + r('E', `${COLOUR}<w:b/>`));
+    expect(apart).toEqual(['text #000000 AAA@0', 'text #c00000 B@30', 'text #000000  @40', 'text #000000 CCC @50',
+      'text #000000 D@0', 'text #c00000 E@10']);
+    expect(split).toEqual(['text #000000 AAAB@0 in ..30', 'text #c00000 AAAB@0 in 30..', 'text #000000  @40',
+      'text #000000 CCC @50', 'text #000000 DE@0 in ..10', 'text #c00000 DE@0 in 10..']);
+  });
 
   it('draws the one text once for each run, clipped to the stretch that run owns', async () => {
     const black = '<w:color w:val="000000"/>';

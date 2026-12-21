@@ -20,7 +20,8 @@ const drawsByPlacement = new WeakMap<TextPlacement, readonly PaintSpanDraw[]>();
  * them: whatever projected the piece's operations after layout (a split
  * into glyphs, another orientation), every operation is drawn once.
  *
- * A cluster takes the span that holds its first character. An operation
+ * A cluster takes the span that names it (by index: source offsets may be
+ * rebased, the piece's own clusters are not). An operation
  * whose clusters are all of one paint is drawn once, whole. One that holds
  * clusters of several is drawn once per paint, clipped to the stretches
  * (`intervals`) of the spans that own its clusters: each stretch begins
@@ -42,10 +43,11 @@ export function paintSpanDraws(placement: TextPlacement): readonly PaintSpanDraw
   const spans = placement.paintSpans ?? [];
   const { clusters } = placement;
   const owners: number[] = [];
-  let span = 0;
-  for (const cluster of clusters) {
-    while (span < spans.length - 1 && spans[span]!.range.end <= cluster.range.start) span += 1;
-    owners.push(span);
+  spans.forEach((span, index) => {
+    for (let cluster = span.clusters.start; cluster < span.clusters.end; cluster += 1) owners[cluster] = index;
+  });
+  if (owners.length !== clusters.length || owners.includes(undefined as never)) {
+    throw new Error('Retained paint spans do not cover the clusters of their piece');
   }
   // Spans of one colour over one background are one paint: the first of
   // them that owns a cluster draws for all.

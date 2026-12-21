@@ -526,7 +526,10 @@ export interface TextPlacement {
    * Its geometry (clusters, operations, advances) is that of the one text,
    * never shaped or measured apart; each span is the stretch of it that
    * takes one run's paint. A cluster belongs to the span that holds its
-   * first character (a ligature of two paints takes the first).
+   * first character (a ligature of two paints takes the first), and a span
+   * names its clusters by their indices in `clusters` (`start` to `end`,
+   * exclusive; the spans' together are all of them, in order): ownership
+   * never depends on source offsets, which a continuation rebases.
    *
    * `intervals` are the stretches along the line the span's clusters stand
    * in, from `bounds.xPt`; all spans' together tile the piece, and
@@ -536,7 +539,8 @@ export interface TextPlacement {
    * paint fills its operations as paint-span-draws.ts paintSpanDraws reads
    * them off the placement it is given. */
   readonly paintSpans?: readonly Readonly<{
-    range: TextRange;
+    clusters: Readonly<{ start: number; end: number }>;
+    /** The first of the source runs whose paint this is. */
     sourceRunIndex: number;
     color: TextColorPolicy;
     /** The highlight, else the run shading, behind the span's text. */
