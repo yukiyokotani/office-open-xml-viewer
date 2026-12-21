@@ -557,6 +557,53 @@ describe('graphemeClusterOffsets', () => {
       expect(graphemeClusterOffsets(text)).toEqual(expected(text));
     }
   });
+  it('matches the segmenter across Latin Extended, Greek, Cyrillic, punctuation and symbol fast-path ranges', () => {
+    const native = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const expected = (text: string) => [...native.segment(text)].map((part) => part.index).filter((index) => index > 0);
+    // Cover the included blocks plus their immediate combining/joiner neighbours
+    // (U+0300..U+036F combining marks, U+0483..U+0489 Cyrillic combining marks,
+    // and U+200C..U+200D ZWNJ/ZWJ).
+    const ranges = [
+      [0x0100, 0x052f],
+      [0x2000, 0x206f],
+      [0x20a0, 0x20cf],
+      [0x2100, 0x214f],
+      [0x2200, 0x22ff],
+    ];
+    for (const [first, last] of ranges) {
+      for (let code = first; code <= last; code += 1) {
+        const c = String.fromCharCode(code);
+        const text = `a${c}a${c}${c}`;
+        expect(graphemeClusterOffsets(text)).toEqual(expected(text));
+      }
+    }
+    for (const text of [
+      '\u041f\u0440\u0438\u0432\u0435\u0442 \u2014 \u2116\u202f12 (\u00ab\u0442\u0435\u0441\u0442\u00bb), \u20ac10 \u2264 \u20bd1000',
+      '\u0430\u0483\u0431', // Cyrillic combining titlo (U+0483) stays clustered
+      'e\u0301', // Combining acute accent (U+0301) stays clustered
+      'a\r\n\u0431', // CR LF still joins
+      '\u0391\u03b2\u03b3 \u0104\u0107\u0142\u017c', // Greek + Polish Latin Extended-A
+      '\u203c\u2049\u2122\u2139', // Extended_Pictographic without ZWJ stay separate
+    ]) {
+      expect(graphemeClusterOffsets(text)).toEqual(expected(text));
+    }
+  });
+  it('bypasses Intl.Segmenter on fast-path Cyrillic, Greek, Latin Extended and punctuation runs', () => {
+    const spy = vi.spyOn(Intl.Segmenter.prototype, 'segment');
+    try {
+      const sample = '\u041f\u0440\u0438\u0432\u0435\u0442 \u2014 \u2116\u202f12, \u0391\u03b2\u03b3, \u0104\u0107\u0142\u017c \u2264 \u20ac100';
+      expect(graphemeClusterOffsets(sample)).toHaveLength(sample.length - 1);
+      expect(spy).not.toHaveBeenCalled();
+
+      // Combining marks and CR LF must still fall through to Intl.Segmenter.
+      expect(graphemeClusterOffsets('\u0430\u0483\u0431')).toEqual([2]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(graphemeClusterOffsets('\u0431\r\n\u0431')).toEqual([1, 3]);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it('returns interior offsets only (excludes 0 and length)', () => {
     const offsets = graphemeClusterOffsets('abc');
     for (const o of offsets) {
