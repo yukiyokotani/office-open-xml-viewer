@@ -67,7 +67,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
-import { createAbortError, disposeOnAbort, settleLoad } from '@silurus/ooxml-core/internal/abort';
+import { createAbortError, disposeOnAbort, settleLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
@@ -500,9 +500,11 @@ export class PptxPresentation {
     try {
       const signal = options?.signal;
       if (!signal) return PptxPresentation._acquire(source, options, undefined);
-      return settleLoad(signal, PPTX_LOAD_ABORTED, () => {
+      return settleLoad(signal, PPTX_LOAD_ABORTED, (cancellation) => {
         const { signal: _signal, ...rest } = options;
-        return PptxPresentation._acquire(source, rest, signal);
+        return PptxPresentation._acquire(
+          source, { ...rest, onResourceMetrics: cancellation.guard(rest.onResourceMetrics) }, signal, cancellation,
+        );
       }, (pres) => pres._layoutObservers.releaseTerminal());
     } catch (error) {
       return Promise.reject(error);
@@ -513,6 +515,7 @@ export class PptxPresentation {
     source: string | ArrayBuffer,
     rest: LoadOptions,
     signal: AbortSignal | undefined,
+    cancellation?: LoadCancellation,
   ): Promise<PptxPresentation> {
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
@@ -521,7 +524,8 @@ export class PptxPresentation {
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyPpt !== undefined || opts.odp !== undefined)) {
       const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
       return loadPptxModelSource(
-        source, opts, signal, (buffer, unclaimed) => PptxPresentation._acquire(buffer, unclaimed, signal),
+        source, opts, signal, cancellation,
+        (buffer, unclaimed) => PptxPresentation._acquire(buffer, unclaimed, signal, cancellation),
       );
     }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
@@ -538,6 +542,7 @@ export class PptxPresentation {
       onMetrics: resourceOptions.onResourceMetrics,
       emitToConsole: resourceOptions.debug,
     });
+    cancellation?.bind(metrics);
     try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
@@ -557,6 +562,7 @@ export class PptxPresentation {
     // file without a password, or a legacy-binary / unknown CFB, becomes a typed
     // OoxmlError (whose `instanceof` would not survive the worker boundary).
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
+    if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
     metrics.setSourceBytes(buffer.byteLength);
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so

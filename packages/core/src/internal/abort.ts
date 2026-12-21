@@ -26,7 +26,9 @@ export function throwIfAborted(signal: AbortSignal | undefined, message: string)
  * removed and the caller's promise is resolved or rejected *before* `commit`
  * releases what the engine held (a held onLayoutComplete), so an abort from
  * a released callback is already post-settle and ignored. An engine acquired
- * after the abort is destroyed; a failure after it is swallowed. As in the
+ * after the abort is destroyed (a throwing destroy() included); a failure
+ * after it is swallowed. An abort reports the load's resource metrics first
+ * ({@link LoadCancellation}). As in the
  * `@silurus/ooxml/node` sessions, every abort rejects with one
  * {@link createAbortError}, never the signal's `reason`.
  *
@@ -39,11 +41,12 @@ export function throwIfAborted(signal: AbortSignal | undefined, message: string)
 export function settleLoad<T extends { destroy(): void }>(
   signal: AbortSignal,
   message: string,
-  acquire: () => Promise<T>,
+  acquire: (cancellation: LoadCancellation) => Promise<T>,
   commit?: (engine: T) => void,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) return reject(createAbortError(message));
+    const cancellation = new LoadCancellation();
     let settled = false;
     const settle = (): boolean => {
       if (settled) return false;
@@ -51,23 +54,62 @@ export function settleLoad<T extends { destroy(): void }>(
       signal.removeEventListener('abort', onAbort);
       return true;
     };
-    const onAbort = () => { if (settle()) reject(createAbortError(message)); };
+    const onAbort = () => {
+      if (!settle()) return;
+      const error = createAbortError(message);
+      cancellation.cancel(error);
+      reject(error);
+    };
     signal.addEventListener('abort', onAbort);
     let acquisition: Promise<T>;
     try {
-      acquisition = acquire();
+      acquisition = acquire(cancellation);
     } catch (error) {
       acquisition = Promise.reject(error);
     }
     acquisition.then(
       (engine) => {
-        if (!settle()) return engine.destroy();
-        resolve(engine);
-        commit?.(engine);
+        if (settle()) {
+          resolve(engine);
+          commit?.(engine);
+          return;
+        }
+        try {
+          engine.destroy();
+        } catch {
+          // The load already rejected; a cleanup failure has no reader.
+        }
       },
       (error: unknown) => { if (settle()) reject(error); },
     );
   });
+}
+
+/**
+ * The resource-metrics side of one engine load given a caller's signal. The
+ * load binds its metrics session here and passes its `onResourceMetrics`
+ * through {@link guard}. An abort first fails the bound session, so the app
+ * receives the `error` report before `load()` rejects (as for any failed
+ * load), and after that the guarded callback is silent: nothing reaches the
+ * app once the load was cancelled. An abort before any session exists
+ * reports nothing, as a load that fails before its session does.
+ */
+export class LoadCancellation {
+  private session?: { fail(error: unknown): unknown };
+  private cancelled = false;
+
+  guard<M>(callback: ((metrics: M) => void) | undefined): ((metrics: M) => void) | undefined {
+    return callback && ((metrics) => { if (!this.cancelled) callback(metrics); });
+  }
+
+  bind(session: { fail(error: unknown): unknown }): void {
+    this.session = session;
+  }
+
+  cancel(error: Error): void {
+    this.session?.fail(error);
+    this.cancelled = true;
+  }
 }
 
 /**

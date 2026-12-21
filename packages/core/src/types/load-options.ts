@@ -116,9 +116,11 @@ export interface LoadSignalOptions {
    * are released. Work the browser cannot interrupt (a running layout slice, a
    * pending font load) stops at its next checkpoint or when it settles — a
    * font load at the latest after 15 seconds — and what it acquired
-   * is then released. With a signal, `onLayoutComplete` for layout that
-   * finished while `load()` was pending is delivered when `load()` resolves,
-   * and never for an aborted load. The signal is observed only until `load()`
+   * is then released. As for any failed load, `onResourceMetrics` receives
+   * the load's `error` report before `load()` rejects, and nothing after
+   * (a load that already reported success reports nothing more).
+   * `onLayoutComplete` for layout that finished while `load()` was pending is
+   * delivered when `load()` resolves, and never for an aborted load. The signal is observed only until `load()`
    * settles — with `progressiveLayout`, until it resolves on the first
    * published prefix. After that it is ignored: call `destroy()` on the engine.
    */

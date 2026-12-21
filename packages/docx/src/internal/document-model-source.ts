@@ -101,6 +101,7 @@ export async function loadDocxModelSource(
       onMetrics: resourceOptions.onResourceMetrics,
       emitToConsole: resourceOptions.debug,
     });
+    control?.cancellation?.bind(metrics);
     try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
@@ -148,7 +149,7 @@ export async function loadDocxModelSource(
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
-      if (control?.holdsCompletion) doc._layoutObservers.holdTerminal();
+      if (control?.cancellation) doc._layoutObservers.holdTerminal();
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -378,7 +379,7 @@ export async function loadDocxModelSource(
           // A caller-signal load (#2674) whose document was destroyed (its
           // abort, or destroy()) publishes and notifies nothing more. Other
           // loads keep the previous behaviour.
-          const dropped = control?.holdsCompletion
+          const dropped = control?.cancellation
             ? () => progressiveDocument._lifetimeSignal().aborted
             : () => false;
           const abort = new AbortController();

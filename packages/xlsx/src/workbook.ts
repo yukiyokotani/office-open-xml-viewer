@@ -60,7 +60,7 @@ import {
   respondToWorkerSvgDecodeRequest,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
-import { createAbortError, disposeOnAbort, settleLoad } from '@silurus/ooxml-core/internal/abort';
+import { createAbortError, disposeOnAbort, settleLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -485,9 +485,11 @@ export class XlsxWorkbook {
     try {
       const signal = options?.signal;
       if (!signal) return XlsxWorkbook.acquire(source, options, undefined);
-      return settleLoad(signal, XLSX_LOAD_ABORTED, () => {
+      return settleLoad(signal, XLSX_LOAD_ABORTED, (cancellation) => {
         const { signal: _signal, ...rest } = options;
-        return XlsxWorkbook.acquire(source, rest, signal);
+        return XlsxWorkbook.acquire(
+          source, { ...rest, onResourceMetrics: cancellation.guard(rest.onResourceMetrics) }, signal, cancellation,
+        );
       });
     } catch (error) {
       return Promise.reject(error);
@@ -498,6 +500,7 @@ export class XlsxWorkbook {
     source: string | ArrayBuffer,
     rest: LoadOptions,
     signal: AbortSignal | undefined,
+    cancellation?: LoadCancellation,
   ): Promise<XlsxWorkbook> {
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
@@ -507,7 +510,10 @@ export class XlsxWorkbook {
     opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyXls !== undefined || opts.ods !== undefined)) {
       return (await import('./internal/workbook-model-source.js'))
-        .loadXlsxModelSource(source, opts, XlsxWorkbook, signal, (buffer, unclaimed) => XlsxWorkbook.acquire(buffer, unclaimed, signal));
+        .loadXlsxModelSource(
+          source, opts, XlsxWorkbook, signal, cancellation,
+          (buffer, unclaimed) => XlsxWorkbook.acquire(buffer, unclaimed, signal, cancellation),
+        );
     }
     opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -521,6 +527,7 @@ export class XlsxWorkbook {
       onMetrics: resourceOptions.onResourceMetrics,
       emitToConsole: resourceOptions.debug,
     });
+    cancellation?.bind(metrics);
     try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
@@ -543,6 +550,7 @@ export class XlsxWorkbook {
     }
     if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
+    if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
     const preserveCallerBuffer = buffer === callerBuffer;
     metrics.setSourceBytes(buffer.byteLength);
     metrics.checkpoint('container ready');

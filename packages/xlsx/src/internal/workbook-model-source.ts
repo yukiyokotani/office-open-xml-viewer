@@ -11,7 +11,7 @@ import {
   OoxmlResourceMetricsSession,
   type NormalizedOoxmlResourcePolicy,
 } from '@silurus/ooxml-core/worker';
-import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
+import { disposeOnAbort, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { beginModelSourceLoad, effectiveModelSources, modelSourceWorker, selectModelSource } from '@silurus/ooxml-core/internal/model-source';
 import { computeMdw, pinXlsxGridGeometry } from '../renderer.js';
 import { respondToHostLayoutRequest } from './host-layout.js';
@@ -41,6 +41,7 @@ export async function loadXlsxModelSource(
   // The caller's LoadSignalOptions.signal. Any failure after it aborts is
   // reported by XlsxWorkbook.load as its AbortError.
   signal: AbortSignal | undefined,
+  cancellation: LoadCancellation | undefined,
   /** Continues an input no source claims on the OOXML acquisition itself,
    * not load(): the caller's settleLoad stays the one settle point. */
   unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<XlsxWorkbook>,
@@ -56,6 +57,7 @@ export async function loadXlsxModelSource(
     formatLimits: { xlsxWorksheetLimits: { ...worksheetPolicy.worksheet } },
     onMetrics: resourceOptions.onResourceMetrics, emitToConsole: resourceOptions.debug,
   });
+  cancellation?.bind(metrics);
   try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");

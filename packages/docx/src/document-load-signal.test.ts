@@ -401,6 +401,33 @@ describe('DocxDocument.load settle boundary', () => {
     expect(messages).toEqual([]);
   });
 
+  it('reports resource metrics before an aborted fetch rejects load(), and nothing after', async () => {
+    installWorker();
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('fetch aborted', 'AbortError')), { once: true });
+    })));
+    const events: string[] = [];
+    const controller = new AbortController();
+    const loading = DocxDocument.load('http://localhost/a.docx', {
+      signal: controller.signal,
+      onResourceMetrics: (metrics) => events.push(`metrics:${metrics.status}`),
+    });
+    loading.catch((error: unknown) => events.push((error as Error).name));
+    controller.abort();
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events).toEqual(['metrics:error', 'AbortError']);
+  });
+
+  it('starts no worker once the abort lands during container resolution', async () => {
+    installWorker();
+    const controller = new AbortController();
+    const loading = DocxDocument.load(new ArrayBuffer(0), { signal: controller.signal });
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(messages).toEqual([]);
+  });
+
   it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {
     installWorker();
     const { controller, live } = countedSignal();
