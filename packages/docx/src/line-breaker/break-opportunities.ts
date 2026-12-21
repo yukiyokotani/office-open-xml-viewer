@@ -67,7 +67,7 @@ import {
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, recordEmergencySplit, type PassOperationState } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -1902,8 +1902,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
             desc,
           );
         }
-        // The line ends at the emergency split (performFlush reads it).
-        flush(undefined, false, recordEmergencySplit(breakerState, s, split));
+        flush(undefined, false, advanceLineBoundary(s.src!, split));
         queueEmergencyTail(s, split);
         return;
       }

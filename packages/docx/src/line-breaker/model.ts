@@ -366,10 +366,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Non-negotiable CT_R/noBreakHyphen seam. Unlike kinsoku/UAX glue, this
    * remains atomic even when either side otherwise exposes CJK/SEA breaks. */
   hardJoinPrev?: true;
-  /** WORD_KINSOKU_TABLES: `joinPrev` comes only from a per-language table
-   * member leading the segment, which the established rules (DEFAULT_KINSOKU_RULES,
-   * UAX #14 LB13) would let begin a line (segment-builder.ts). */
-  tablesOnlyGlue?: true;
   /** A note reference mark (§17.11.14 footnoteReference, §17.11.7
    * endnoteReference): one reference mark, however many characters its
    * number takes, so the line breaker never splits it. */

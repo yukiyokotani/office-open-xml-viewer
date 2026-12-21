@@ -94,6 +94,8 @@ interface Case {
   readonly runs: readonly string[];
   /** Source offsets of the runs that carry a ruby annotation (§17.3.3.25). */
   readonly rubyAt: ReadonlySet<number>;
+  /** The ruby annotation's text ('ア' by default). */
+  readonly rubyText?: string;
   /** The ruby annotation's size in points (6 by default). */
   readonly rubyPt?: number;
   /** Font sizes (half-points) of runs by the source offset of their start;
@@ -207,7 +209,7 @@ function overflows(testCase: Case, runs: readonly string[] = testCase.runs, star
     runs: runs.map((authored, index) => ({
       type: 'text', text: authored.replaceAll(NO_BREAK_HYPHEN, '-'),
       ...noBreakRanges(authored),
-      ...(testCase.rubyAt.has(starts[index]!) ? { ruby: { text: 'ア', fontSizePt: testCase.rubyPt ?? 6 } } : {}),
+      ...(testCase.rubyAt.has(starts[index]!) ? { ruby: { text: testCase.rubyText ?? 'ア', fontSizePt: testCase.rubyPt ?? 6 } } : {}),
       bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
       fontSize: testCase.sizeAt?.get(starts[index]!) ?? 20, ...(testCase.kerning ? { kerning: 2 } : {}), color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
       vertAlign: null, hyperlink: null, ...(testCase.runLanguage ? { langEastAsia: 'ja-jp' } : {}),
@@ -584,47 +586,88 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     expect(fell / total).toBeLessThanOrEqual(1 / 50);
   }, 120_000);
 
-  it('keeps a word cut only where the established rules cut that word too', () => {
-    // The guard lets the tables cut a word only where the line is that word
-    // alone, ending at the emergency split of a word wider than the line
-    // (pass-operations.ts endsAtSharedEmergencySplit). So the established
-    // rules cut every word a paragraph keeps cut under the tables. Seeded
-    // paragraphs of words up to four lines long, table members, glue,
-    // decomposed letters, digits, ruby cells and spaces, in random runs.
-    const next = random(22);
+  it('cuts no word under the tables, wherever they shift a line start', () => {
+    // The guard exempts no word cut (pass-operations.ts kinsokuTablesCutWord):
+    // whether the established rules would cut a word too depends on where
+    // their lines start, and the tables shift line starts (a ruby cell or a
+    // mark moved down, a seam only they glue, a line-start mark's
+    // compression, the placement widths of a character grid). So
+    // - a paragraph the tables keep ends no line inside a word, and runs no
+    //   line past the band further than the established rules do;
+    // - any other paragraph is the established layout, line for line.
+    // Seeded paragraphs put what shifts a line start (ruby cells narrower
+    // and wider than their base, table members, decomposed letters, glue)
+    // before words that fill a line exactly, nearly, or more than once, at
+    // the end of a nearly full line, in random runs, on character grids,
+    // justified, in both compatibility modes and every table.
+    const next = random(23);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const letters = [...'abcxyzAB0129'];
-    // The table members a word may hold as a letter or digit (ˇ, ˉ, …):
-    // those an emergency split may leave at a line's edge.
+    // The table members a word may hold as a letter or digit (ˇ, ˉ, …).
     const letterMembers = MARKS.filter((mark) => /^[\p{L}\p{N}]$/u.test(mark) && !/\p{Script=Han}|\p{Script=Hangul}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(mark));
-    const differing: unknown[] = [];
-    let cutLines = 0;
-    for (let index = 0; index < Number(process.env.KD_CUT_N ?? 600); index += 1) {
-      const generated = generate(next);
+    const word = (length: number): string => {
       let text = '';
-      for (let count = 2 + Math.floor(next() * 8); count > 0; count -= 1) {
-        const kind = next();
-        if (kind < 0.45) {
-          // Some words nearly fill a line: a mark moved down before one
-          // makes its unit wider than the line, not the word.
-          const shape = next();
-          const length = shape < 0.4 ? 2 + Math.floor(next() * 50)
-            : shape < 0.7 ? generated.band / 10 - Math.floor(next() * 4) : 2 + Math.floor(next() * 8);
-          for (let left = length; left > 0; left -= 1) {
-            const odd = next();
-            text += odd < 0.05 ? pick(['ß', 'e\u0301']) : odd < 0.1 ? pick(letterMembers) : pick(letters);
-          }
-        } else if (kind < 0.65) text += ' ';
-        else if (kind < 0.85) text += pick(MARKS);
-        else if (kind < 0.92) text += pick(GLUE);
-        else text += pick(IDEOGRAPHS);
+      for (let left = length; left > 0; left -= 1) {
+        const odd = next();
+        text += odd < 0.05 ? pick(['ß', 'e\u0301']) : odd < 0.1 ? pick(letterMembers) : pick(letters);
+      }
+      return text;
+    };
+    const keptCuts: unknown[] = [];
+    const wider: unknown[] = [];
+    const differing: unknown[] = [];
+    let kept = 0;
+    let fell = 0;
+    let referenceCuts = 0;
+    for (let index = 0; index < Number(process.env.KD_CUT_N ?? 600); index += 1) {
+      // The spied module records every call: long sweeps drop the records.
+      vi.clearAllMocks();
+      const generated = generate(next);
+      const cells = generated.band / 10;
+      let text = '';
+      // Runs cut at these offsets, whatever else is cut: the shifting item
+      // is a run (a segment, a ruby cell) of its own.
+      const seams = new Set<number>();
+      const rubyAt = new Set<number>();
+      const shifted = next() < 0.6;
+      if (shifted) {
+        // A line filled to within three cells of its end, the shifting
+        // items, then a word about as wide as a line.
+        const fill = cells - Math.floor(next() * 4);
+        text = next() < 0.6 ? pick(IDEOGRAPHS).repeat(fill)
+          : `${word(Math.max(1, fill - 4))} ${pick(IDEOGRAPHS).repeat(3)}`;
+        for (let count = 1 + Math.floor(next() * 3); count > 0; count -= 1) {
+          seams.add(text.length);
+          const kind = next();
+          const item = kind < 0.35 ? pick(letters) : kind < 0.5 ? 'e\u0301' : kind < 0.7 ? pick(letterMembers)
+            : kind < 0.9 ? pick(MARKS) : pick(GLUE);
+          if (!/[\s\u00a0\u2060\u2011]/u.test(item) && next() < 0.6) rubyAt.add(text.length);
+          text += item;
+        }
+        seams.add(text.length);
+        const shape = next();
+        text += word(shape < 0.6 ? cells - 3 + Math.floor(next() * 5) : shape < 0.8 ? 2 + Math.floor(next() * 50) : 2 + Math.floor(next() * 6));
+        if (next() < 0.5) text += ` ${word(2 + Math.floor(next() * cells))}${next() < 0.5 ? pick(MARKS) : ''}`;
+      } else {
+        for (let count = 2 + Math.floor(next() * 8); count > 0; count -= 1) {
+          const kind = next();
+          if (kind < 0.45) {
+            const shape = next();
+            text += word(shape < 0.4 ? 2 + Math.floor(next() * 50)
+              : shape < 0.7 ? cells - Math.floor(next() * 4) : 2 + Math.floor(next() * 8));
+          } else if (kind < 0.65) text += ' ';
+          else if (kind < 0.85) text += pick(MARKS);
+          else if (kind < 0.92) text += pick(GLUE);
+          else text += pick(IDEOGRAPHS);
+        }
       }
       const runs: string[] = [];
-      const rubyAt = new Set<number>();
       for (let rest = text; rest.length > 0;) {
-        const cut = next() < 0.4 ? rest.length : 1 + Math.floor(next() * Math.min(rest.length, 6));
+        const at = text.length - rest.length;
+        let cut = next() < 0.4 ? rest.length : 1 + Math.floor(next() * Math.min(rest.length, 6));
+        for (let inside = 1; inside < cut; inside += 1) if (seams.has(at + inside)) { cut = inside; break; }
         const run = rest.slice(0, cut);
-        if (run.length <= 2 && !/[\s\u2060\u2011]/u.test(run) && next() < 0.3) rubyAt.add(text.length - rest.length);
+        if (!shifted && run.length <= 2 && !/[\s\u00a0\u2060\u2011]/u.test(run) && next() < 0.3) rubyAt.add(at);
         runs.push(run);
         rest = rest.slice(cut);
       }
@@ -633,48 +676,64 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       const settings = next() < 0.2 ? { ...generated.settings, kinsokuCustomTables: {
         [pick(['noLineBreaksBefore', 'noLineBreaksAfter'] as const)]: [{ lang: language, val: pick(letters) + pick(letterMembers) }],
       } } : generated.settings;
-      // Half the paragraphs are the corpus above as generated: marks and
-      // ruby cells the tables move down before words that nearly fill a line.
-      const testCase: Case = next() < 0.5 ? generated : { ...generated, settings, runs, rubyAt };
+      // The shifted shapes read best without a label or indent; a third of
+      // the rest are the corpus above as generated.
+      const testCase: Case = shifted
+        ? { ...generated, settings, runs, rubyAt, rubyText: pick(['ア', 'アア', 'アアアア']), label: false, indentLeft: 0, indentFirst: 0,
+          kinsokuOff: generated.kinsokuOff && next() < 0.3 }
+        : next() < 0.3 ? generated : { ...generated, settings, runs, rubyAt };
       const before = fallbackCount();
       const lines = overflows(testCase);
-      if (fallbackCount() > before) continue;
+      const fellBack = fallbackCount() > before;
       const source = testCase.runs.join('');
-      // The words (by the offset of their start) the lines cut: a letter or
-      // digit of a word (the generated ones: Latin, digits, the table
-      // members that are letters) on both sides of a line end.
+      // A letter or digit of a word, or a mark extending one, on both sides
+      // of a line end: read off the source, apart from the guard's reading
+      // of the line items.
       const wordCharacter = (character: string | undefined) => character !== undefined
         && /^[\p{L}\p{N}\p{M}]$/u.test(character) && !/[\u3000-\u30ff\uff00-\uffef]/u.test(character)
         && !/\p{Script=Han}|\p{Script=Hangul}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(character);
-      const cutWords = (laid: readonly { text: string }[]): Map<number, number> => {
-        const words = new Map<number, number>();
+      const cutLines = (laid: readonly { text: string }[]): number[] => {
+        const found: number[] = [];
         for (let lineIndex = 0; lineIndex + 1 < laid.length; lineIndex += 1) {
           const [rest, position] = runsFrom(testCase.runs, laid, lineIndex + 1);
           const end = [...source.slice(0, position).replace(/\p{M}+$/u, '')].at(-1);
-          if (rest.length === 0 || !wordCharacter(end) || /\p{M}/u.test(end ?? '')
-            || !wordCharacter(source.slice(position, position + 1))) continue;
-          let start = position;
-          while (start > 0 && wordCharacter(source[start - 1])) start -= 1;
-          words.set(start, lineIndex);
+          if (rest.length > 0 && wordCharacter(end) && !/\p{M}/u.test(end ?? '')
+            && wordCharacter(source.slice(position, position + 1))) found.push(lineIndex);
         }
-        return words;
+        return found;
       };
-      const cut = cutWords(lines);
-      if (cut.size === 0) continue;
       established = true;
+      let reference: { text: string; over: number }[];
       try {
-        const reference = cutWords(overflows(testCase));
-        for (const [word, lineIndex] of cut) {
-          cutLines += 1;
-          if (!reference.has(word)) differing.push({ index, testCase, line: lines[lineIndex] });
+        reference = overflows(testCase);
+        if (fellBack) {
+          fell += 1;
+          if (JSON.stringify(lines) !== JSON.stringify(reference)) differing.push({ index, testCase, lines, reference });
+          continue;
         }
+        kept += 1;
+        referenceCuts += cutLines(reference).length;
+        for (const lineIndex of cutLines(lines)) keptCuts.push({ index, testCase, line: lines[lineIndex], reference });
+        lines.forEach((line, lineIndex) => {
+          if (line.over <= 0.01) return;
+          // The established rules run the same line as far past the band,
+          // in the whole paragraph or laid out from this line on.
+          const same = reference.find((other) => other.text === line.text)
+            ?? overflows(testCase, ...runsFrom(testCase.runs, lines, lineIndex))[0];
+          if (!same || same.over < line.over - 0.01) wider.push({ index, testCase, line, same });
+        });
       } finally {
         established = false;
       }
     }
+    expect(keptCuts).toEqual([]);
+    expect(wider).toEqual([]);
     expect(differing).toEqual([]);
-    // The corpus does reach cuts the tables keep (a check of the check).
-    expect(cutLines).toBeGreaterThan(50);
+    // The corpus reaches both outcomes, and paragraphs the tables keep
+    // whose words the established rules cut (a check of the check).
+    expect(kept).toBeGreaterThan(50);
+    expect(fell).toBeGreaterThan(50);
+    expect(referenceCuts).toBeGreaterThan(0);
   }, 120_000);
 
   it('moves a word down with a leader in a run of its own only where both fit a line', () => {

@@ -1094,7 +1094,6 @@ export function finalizeBuiltSegments(
     if (firstCp === undefined || !('text' in prev) || /\s$/.test(prev.text)
       || !seamLeadForbidden(firstCp, seamRules)) continue;
     cur.joinPrev = true;
-    if (!seamLeadForbidden(firstCp, DEFAULT_KINSOKU_RULES)) cur.tablesOnlyGlue = true;
   }
 
   // Preserve the established Word/JLReq line-end allowance for U+3000 across

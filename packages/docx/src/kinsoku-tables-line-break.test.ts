@@ -591,9 +591,8 @@ describe('a mark hanging past the band under the tables', () => {
     };
     // The glued member may move its unit down (retractLeadingKinsoku): the
     // pass tracks admissions for it although the text is printable ASCII.
-    // On a character grid the overlong word cut after it makes the paragraph
-    // fall back to the established rules (the tables place units on the grid
-    // by their own widths).
+    // The overlong word cut after it makes the paragraph fall back to the
+    // established rules, as every word cut does.
     expect(lines(['x ', 'a', 'b', 'c ', 'abcdef'], grid)).toEqual(['x abc', ' ', 'abcde', 'f']);
   });
 
@@ -605,9 +604,9 @@ describe('a mark hanging past the band under the tables', () => {
     // A 45 pt band: （ moves down with abcd, the half cell it loses leading
     // the line (§17.3.1.43) making room for both.
     expect(lines(['漢漢漢（abcd xxxx'], options)).toEqual(['漢漢漢', '（abcd ', 'xxxx']);
-    // A word wider than the line later is cut where either rule set cuts
-    // it, so the paragraph keeps the tables' layout.
-    expect(lines(['漢漢漢（abcd xxxxx'], options)).toEqual(['漢漢漢', '（abcd ', 'xxxx', 'x']);
+    // A Latin word cut later makes the paragraph fall back to the established
+    // rules, which measure the mark as placed and keep it at the line end.
+    expect(lines(['漢漢漢（abcd xxxxx'], options)).toEqual(['漢漢漢（', 'abcd ', 'xxxx', 'x']);
   });
 
   it('fits text a retraction moves down on a character grid as the line it starts', () => {
@@ -654,5 +653,18 @@ describe('a mark hanging past the band under the tables', () => {
       section: { pageWidth: 60 },
       perRun: [{}, { ruby: { text: 'アア', fontSizePt: 6 } }, {}],
     })).toEqual(['e\u0301a', 'b']);
+  });
+
+  it('falls back where a ruby cell the tables move down makes a later word wider than its line', () => {
+    // The tables start the second line at the ruby cell, where the unit
+    // glued to it no longer fits and would be cut inside its word; the
+    // established rules start that line one cell later and keep the word.
+    const options = (pageWidth: number): Options => ({
+      settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 },
+      section: { pageWidth },
+      perRun: [{}, { ruby: { text: 'アア', fontSizePt: 6 } }, {}, {}],
+    });
+    expect(lines(['漢漢漢', 'a', 'ˇ', 'cat'], options(80))).toEqual(['漢漢漢a', 'ˇcat']);
+    expect(lines(['漢漢漢', 'a', 'e\u0301', 'lan'], options(80))).toEqual(['漢漢漢a', 'e\u0301lan']);
   });
 });

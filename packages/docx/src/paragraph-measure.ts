@@ -769,8 +769,7 @@ export function measureParagraph(
   // or cut a Latin word is laid out whole with the document's established
   // rules instead, segments included (their seams depend on the rules). The
   // pass stops at the first such line.
-  const { established } = context;
-  const fallsBack = established !== undefined;
+  const fallsBack = context.established !== undefined;
   let lines: LayoutLine[];
   try {
     lines = layoutLines(
@@ -822,11 +821,7 @@ export function measureParagraph(
       },
       context.lineEdgeRules,
       layoutLimitScaleOf(environment.layoutServices),
-      established && {
-        stop: true,
-        establishedRules: [established.kinsoku, established.lineEdgeRules, established.documentKinsoku]
-          .filter((rules) => rules !== undefined),
-      },
+      fallsBack,
     );
   } catch (error) {
     if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;

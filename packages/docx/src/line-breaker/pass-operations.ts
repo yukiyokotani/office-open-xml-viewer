@@ -12,7 +12,7 @@ import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
-import { DEFAULT_KINSOKU_RULES, enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
+import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
@@ -96,7 +96,6 @@ import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_E
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
-  lineHoldsEitherRulesBreak,
   perLanguageTables,
   type FollowingUnit,
   type MovedAdvance,
@@ -105,7 +104,6 @@ import {
   retractLineEndForbidden,
   spacedKinsokuEdges,
   retractToUnprotectedBoundary,
-  seamLeadForbidden,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
 } from './kinsoku.js';
@@ -254,6 +252,15 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
   breakerState.latinAppliedPerGap = 0;
 }
 
+/** WORD_KINSOKU_TABLES library policy: a line of a pass that may stop
+ * (`kinsokuTablesStop`) is unsafe under the tables; its caller lays the
+ * paragraph out with the established rules instead. */
+export class KinsokuTablesUnsafeStop extends Error {
+  constructor() {
+    super('A line is unsafe under the kinsoku tables');
+  }
+}
+
 /**
  * WORD_FLOAT_GAP_FLOW (#1670): one physical line may be split into fragments,
  * one per free gap, filled in reading order. ECMA-376 §20.4.2.17–.19 permits
@@ -271,15 +278,6 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
  * narrows it) keeps the established forced-placement behavior, so progress is
  * guaranteed once a unit fits no narrowed gap.
  */
-/** WORD_KINSOKU_TABLES library policy: a line of a pass that may stop
- * (`kinsokuTablesFallback.stop`) is unsafe under the tables; its caller
- * lays the paragraph out with the established rules instead. */
-export class KinsokuTablesUnsafeStop extends Error {
-  constructor() {
-    super('A line is unsafe under the kinsoku tables');
-  }
-}
-
 export class LineGapRejection extends Error {
   constructor(
     /** Lower bound of the forced unit's advance, from placement's own measurement. */
@@ -1292,57 +1290,25 @@ function lineStartCharacter(line: readonly LayoutSeg[]): string | undefined {
  * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
  * inside a run of Latin letters or digits that this line goes on with (no
  * break opportunity lies between two such letters). Read when the next line
- * closes, as a retraction queues its tail only after the line ends. */
+ * closes, as a retraction queues its tail only after the line ends.
+ *
+ * Every such end counts, also the emergency split of a word wider than its
+ * line, which the established rules make as well: whether they would cut
+ * that word there depends on where their own lines start (a ruby cell or a
+ * mark the tables move down shifts every later start), so only their own
+ * layout says. No cut is exempted by evidence local to the line; the pass
+ * stops at the first one (KinsokuTablesUnsafeStop), which bounds the cost
+ * of the second layout by the lines before it. */
 function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku } = operationState;
   if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
   const previous = breakerState.lines.at(-1);
-  if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe
-    || breakerState.previousLineSharedCut) return false;
+  if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
   // The base of the cluster the line ends with, and the line's lead: a
   // mark extending that cluster continues the word too.
   const start = lineStartCharacter(breakerState.currentLine);
   return wordLetter(lineEndBase(previous.segments))
     && (wordLetter(start) || (start !== undefined && CLUSTER_EXTEND_RE.test(start)));
-}
-
-/** WORD_KINSOKU_TABLES library policy: whether the line about to close
- * ends inside a word wider than the line, at the emergency split that cuts
- * it: a cut every rule set makes, wherever its lines start, so not one the
- * tables made ({@link kinsokuTablesCutWord}):
- * - the next line starts at the boundary the split cut at (no retraction
- *   moved the end since), and the split reads widths only
- *   (performEmergencyTextSplit);
- * - the line is that word alone from its start (list labels aside): the
- *   letters and digits of a word (wordLetter) and the marks extending them,
- *   with no point either rule set could end it at
- *   (lineHoldsEitherRulesBreak), so the word is wider than the line;
- * - the line's width is the band, with nothing only the tables give (a
- *   line-start mark's compression, interword compression, the placement
- *   widths a character grid gives units under the tables, linePlacement)
- *   and no float narrowing it;
- * - neither character at the split is one a kinsoku rule of either set
- *   decides (an end-forbidden one before it, a start-forbidden one after
- *   it), which would move the split under one set and not the other. */
-function endsAtSharedEmergencySplit(operationState: PassOperationState, nextStart: LineBoundary | undefined): boolean {
-  const { breakerState, kinsokuTablesFallback } = operationState;
-  const split = breakerState.emergencySplitEnd;
-  const end = nextStart ?? breakerState.queue.peek()?.src;
-  if (kinsokuTablesFallback === undefined || split === undefined || end === undefined
-    || end.segIndex !== split.segIndex || end.charOffset !== split.charOffset
-    || breakerState.lineStartCompressionPx !== 0 || breakerState.justifiedCompressionPx !== 0
-    || breakerState.lineWrapAffected || operationState.characterGrid?.type === 'snapToChars'
-    || operationState.characterGrid?.type === 'linesAndChars') return false;
-  const before = lineEndBase(breakerState.currentLine)?.codePointAt(0);
-  const lead = breakerState.emergencySplitLead;
-  if (before === undefined || lead === undefined) return false;
-  const rules = [operationState.kinsoku, operationState.lineEdgeRules, DEFAULT_KINSOKU_RULES,
-    ...kinsokuTablesFallback.establishedRules];
-  return !seamLeadForbidden(lead, DEFAULT_KINSOKU_RULES)
-    && rules.every((set) => !set.lineStartForbidden.has(lead) && !set.lineEndForbidden.has(before))
-    && breakerState.currentLine.every((item) => isListLabelItem(item as LayoutTextSeg)
-      || ('text' in item && [...item.text].every((character) => wordLetter(character) || CLUSTER_EXTEND_RE.test(character))))
-    && !lineHoldsEitherRulesBreak(breakerState.currentLine);
 }
 
 export function performFlush(
@@ -1575,12 +1541,8 @@ export function performFlush(
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
   const cutWord = kinsokuTablesCutWord(operationState);
-  if ((unsafe || cutWord) && operationState.kinsokuTablesFallback?.stop === true) throw new KinsokuTablesUnsafeStop();
+  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
-  breakerState.previousLineSharedCut = breakerState.emergencySplitEnd !== undefined
-    && endsAtSharedEmergencySplit(operationState, nextStart);
-  breakerState.emergencySplitEnd = undefined;
-  breakerState.emergencySplitLead = undefined;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
@@ -3613,7 +3575,7 @@ export function performQueueEmergencyTail(
 ): void {
   const { breakerState } = operationState;
 
-  const tail: LayoutTextSeg = {
+  breakerState.queue.unshift({
     ...segment,
     ...RESET_SLICED_TEXT_MEASUREMENT,
     text: segment.text.slice(split),
@@ -3626,19 +3588,7 @@ export function performQueueEmergencyTail(
     joinPrev: undefined,
     hardJoinPrev: undefined,
     src: advanceLineBoundary(segment.src!, split),
-  };
-  breakerState.queue.unshift(tail);
-  recordEmergencySplit(breakerState, segment, split);
-}
-
-/** WORD_KINSOKU_TABLES library policy: the boundary an emergency split cuts
- * `segment` at, and the character that leads the next line from it, for
- * the line's close (endsAtSharedEmergencySplit). */
-export function recordEmergencySplit(breakerState: PassOperationState['breakerState'], segment: LayoutTextSeg, split: number): LineBoundary {
-  const end = advanceLineBoundary(segment.src!, split);
-  breakerState.emergencySplitEnd = end;
-  breakerState.emergencySplitLead = segment.text.codePointAt(split);
-  return end;
+  });
 }
 
 function kinsokuLine(operationState: PassOperationState): KinsokuLine {

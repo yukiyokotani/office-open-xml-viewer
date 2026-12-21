@@ -85,16 +85,6 @@ export interface LineFitWidth {
   readonly rtlVisiblePrefix: boolean;
 }
 
-/** WORD_KINSOKU_TABLES library policy: a paragraph laid out under the
- * per-language tables whose caller lays it out with the established rules
- * once a line is unsafe under the tables (paragraph-measure.ts). */
-export interface KinsokuTablesFallback {
-  /** Stop with KinsokuTablesUnsafeStop at the first unsafe line. */
-  readonly stop: boolean;
-  /** The established rule sets the paragraph falls back to. */
-  readonly establishedRules: readonly KinsokuRules[];
-}
-
 export interface LineBreakerPassInput {
   readonly ctx: MeasurementTextContext;
   readonly segs: LayoutSeg[];
@@ -130,9 +120,10 @@ export interface LineBreakerPassInput {
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */
   readonly lineFit?: LineFitWidth;
   readonly internalLimitScale?: number;
-  /** WORD_KINSOKU_TABLES library policy: the paragraph falls back to the
-   * established rules (layoutLines `kinsokuTablesFallback`). */
-  readonly kinsokuTablesFallback?: KinsokuTablesFallback;
+  /** WORD_KINSOKU_TABLES library policy: stop with KinsokuTablesUnsafeStop
+   * at the first line that is unsafe under the tables (layoutLines
+   * `kinsokuTablesStop`). */
+  readonly kinsokuTablesStop?: boolean;
   readonly passContext: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
