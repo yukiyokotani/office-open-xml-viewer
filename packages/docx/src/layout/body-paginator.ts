@@ -123,7 +123,7 @@ import {
   type HostFloatBottomMarginPlan,
   type PageAnchorInputEvent,
 } from './anchor-line-deferral.js';
-import { paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
 import { unionLayoutRects } from './rect-union.js';
 import {
   createFootnotePartitioner,
@@ -6126,7 +6126,9 @@ function truncateStoryToDisplayedExtent(story: StoryLayout, extentPt: number): S
       continue;
     }
     const lastLine = block.lines[lineEnd - 1]!.bounds;
-    kept.push(sliceParagraphLayout(block, { lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true }));
+    kept.push(sliceParagraphLayout(block, engineContinuation({
+      lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
+    })));
     bottomPt = lastLine.yPt + lastLine.heightPt;
   }
   const flowBounds = Object.freeze({ ...story.flowBounds, heightPt: bottomPt - topPt });

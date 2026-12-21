@@ -8,7 +8,7 @@ import {
   wordGridLineAdmissionExtentPt,
   wordVerticalRlFinalLineAdmissionExtentPt,
 } from './body-pagination-compatibility.js';
-import { sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
 import type { ParagraphLayout, WritingMode } from './types.js';
 
 export interface ParagraphFragmentCursor {
@@ -151,12 +151,12 @@ export function selectParagraphFragment(
     && (!Number.isInteger(lineEndLimit) || lineEndLimit < 0 || lineEndLimit >= total)) {
     throw new RangeError('Paragraph line end limit must name a retained line');
   }
-  const slice = (end: number) => sliceParagraphLayout(acquired, {
+  const slice = (end: number) => sliceParagraphLayout(acquired, engineContinuation({
     lineStart: 0,
     lineEnd: end,
     continuesFromPrevious: cursor.boundary !== null,
     continuesOnNext: end < total,
-  });
+  }));
   const reserveFor = (fragment: ParagraphLayout): number => {
     const reserve = additionalReserveFor?.(fragment) ?? 0;
     if (!Number.isFinite(reserve) || reserve < 0) {

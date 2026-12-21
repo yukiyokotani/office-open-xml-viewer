@@ -5,7 +5,12 @@ import {
   deepFreezeDocumentLayout,
 } from './invariants.js';
 import { LayoutInvariantError } from './diagnostics.js';
-import { sealPlainData, snapshotPlainData } from './plain-data.js';
+import {
+  deepFreezePlainData,
+  sealEngineDerivedPlainData,
+  sealPlainData,
+  snapshotPlainData,
+} from './plain-data.js';
 import { setDocumentLayoutValidation } from '../testing/validation-policy.js';
 import type { DocumentLayout } from './types.js';
 
@@ -95,10 +100,20 @@ describe('document layout validation policy', () => {
   });
 
   it('still reports genuinely non-cloneable data while disabled', () => {
-    // The clone remains the backstop: only the precise property path in the
-    // message is development-only.
+    // The clone/seal walk remains the backstop: only the precise property path
+    // in the message is development-only.
     setDocumentLayoutValidation(false);
     expect(() => snapshotPlainData({ fn: () => 1 }, 'test')).toThrow(TypeError);
+    expect(() => sealPlainData({ fn: () => 1 }, 'test')).toThrow(TypeError);
+    expect(() => sealPlainData({ sym: Symbol('x') }, 'test')).toThrow(TypeError);
+    expect(() => sealPlainData({ date: new Date() }, 'test')).toThrow(TypeError);
+    expect(() => sealPlainData(Object.freeze({ bad: Number.POSITIVE_INFINITY }), 'test'))
+      .toThrow(/finite numbers/);
+    // A freeze-only graph is not trusted by sealPlainData or its alias helper.
+    const frozenOnly = deepFreezePlainData({ bad: () => 1 });
+    expect(() => sealPlainData({ nested: frozenOnly }, 'test')).toThrow(TypeError);
+    expect(() => sealEngineDerivedPlainData({ ...frozenOnly, extra: 1 }, 'test', [frozenOnly], true))
+      .toThrow(TypeError);
   });
 
   it('keeps strict accessor diagnostics optional', () => {

@@ -16,12 +16,13 @@ import {
   ExactConvergenceError,
   convergeExactState,
 } from './convergence.js';
+import { hasEngineProvenance, sealEngineDerivedPlainData } from './plain-data.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
 import type { StoryPageFrames } from './story-page-frames.js';
-import { paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
 import {
   continuesMergeFromAbove,
   laidOutTableTracks,
@@ -2104,12 +2105,12 @@ function paragraphSlice(
   const workSource = noteRecoveryOwnerOf(context.services) ?? paragraph.source;
   policy?.chargeWork(workSource, end - start);
   for (let i = start; i < end; i++) policy?.chargeWork(workSource, paragraph.lines[i]!.placements.length);
-  return sliceParagraphLayout(paragraph, {
+  return sliceParagraphLayout(paragraph, engineContinuation({
     lineStart: start,
     lineEnd: end,
     continuesFromPrevious: start > 0,
     continuesOnNext: end < paragraph.lines.length,
-  });
+  }));
 }
 
 function selectParagraph(
@@ -3107,7 +3108,7 @@ function materializeFragment(
         keepsOverBand, rowMarginsPt(row.input), context.availableHeightPt,
       ) > EPSILON_PT)
   ));
-  const fragment: TableFragmentLayout = Object.freeze({
+  const rawFragment: TableFragmentLayout = {
     ...laidOut,
     flowBounds,
     ...(emptyBand ? {
@@ -3148,7 +3149,22 @@ function materializeFragment(
     ...(context.floatingTableRegistry ? {
       resolvedFloatingTableCoordinateSpace: context.floatingTableRegistry.coordinateSpace,
     } : {}),
-  });
+  };
+  // Seal the fragment as a processed root when it is built from engine-built
+  // tables only (hasEngineProvenance) and carries no floating-table aliases,
+  // so body occurrence projection shares its payload via `ownedProjectionOf`
+  // instead of deep-cloning every row and paragraph. Any other fragment
+  // keeps the shallow freeze (preserving every inner freeze and never
+  // mutating or trusting caller-owned registry/occurrence objects).
+  const canSeal = hasEngineProvenance(source.layout)
+    && hasEngineProvenance(laidOut)
+    && floatingTables.length === 0
+    && resolvedFloatingTables.length === 0;
+  const fragment: TableFragmentLayout = canSeal
+    ? (sealEngineDerivedPlainData(
+        rawFragment, 'TableFragmentLayout', [source.layout, laidOut], false,
+      ) as TableFragmentLayout)
+    : Object.freeze(rawFragment);
   return { fragment, pastBandPt };
 }
 

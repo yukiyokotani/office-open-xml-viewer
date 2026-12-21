@@ -123,6 +123,11 @@ import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
   isDeepFrozenPlainDataRoot,
+  acquisitionYieldsOwnedPlainData,
+  hasEngineProvenance,
+  sealEngineBuiltPlainData,
+  sealEngineDerivedPlainData,
+  snapshotPlainData,
 } from './plain-data.js';
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
@@ -2665,9 +2670,15 @@ export function layoutParagraph(input: AcquiredParagraphLayoutInput, frozenSourc
 }
 
 /** Slice construction supplies only admitted/rebased lines, while the original
- * vector remains the authority for absolute source ranges and advance. */
+ * vector remains the authority for absolute source ranges and advance.
+ * `sealProcessed` seals the result in place as processed plain data with
+ * engine provenance. Only a graph the engine itself built may take it:
+ * projectAcquiredParagraph in an engine-issued acquisition, and
+ * sliceParagraphLayout of such a paragraph at an engine continuation. Every
+ * other caller stays on the freeze-only path, whose brand never vouches for
+ * plain data, so a snapshot of its root still copies it. */
 function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSource?: ParagraphLayout,
-  selectedLines?: readonly LineLayout[]): ParagraphLayout {
+  selectedLines?: readonly LineLayout[], sealProcessed = false): ParagraphLayout {
   const lineStart = input.continuation?.lineStart ?? 0;
   const lineEnd = input.continuation?.lineEnd ?? input.lines.length;
   const lines = selectedLines ?? input.lines.slice(lineStart, lineEnd);
@@ -2711,6 +2722,11 @@ function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSour
     ...(input.paragraphMark ? { paragraphMark: input.paragraphMark } : {}),
     ...(input.continuation ? { continuation: input.continuation } : {}),
   };
+  if (sealProcessed) {
+    return frozenSource
+      ? sealEngineDerivedPlainData(node, 'ParagraphLayout', [frozenSource], true)
+      : sealEngineBuiltPlainData(node, 'ParagraphLayout');
+  }
   if (frozenSource) {
     // Continuation metadata is the only retained object supplied by this call
     // rather than inherited from the already sealed acquired paragraph.
@@ -9622,8 +9638,43 @@ function projectAcquiredParagraph(
     : [];
   const trailingExtentPt = options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
   const cellContainmentBounds = unionLayoutRects(cellContainmentRects);
+  // The result is sealed in place as processed plain data only when the
+  // whole acquisition is engine-built (acquisitionYieldsOwnedPlainData).
+  // Everything the retained graph can alias comes from these inputs:
+  //   - options.environment.layoutServices (text/images/math): font routes,
+  //     shaped spans, ink bounds and image/math records are aliased into the
+  //     lines; they must be engine-owned service components.
+  //   - every other object field of `options` (context, including the
+  //     service-derived context.numberingMarkerGeometry; exclusions;
+  //     anchorCollisions; source; placement; anchor frames and maps; ...),
+  //     `paragraph` (runs, bookmarks, shading) and `measured`: these are
+  //     engine-built only when the engine's own layout run issued the
+  //     environment (environment.engineIssued), because that run takes them
+  //     from the sealed source store and its own computation over the same
+  //     services.
+  //   - primitives (id, flowDomainId, ordinaryFlow, trailingExtentPt, ...)
+  //     carry no aliasable data.
+  // A caller-built acquisition fails the check and takes the unsealed path
+  // below, which is main's code: it aliases its inputs with main's timing
+  // and leaves the graph freeze-only, so a later plain-data snapshot copies
+  // it again, reading through accessors and proxies. The sealed path copies
+  // the caller-visible containers first so the processed graph aliases none
+  // of them. A new acquisition input must be classified here and in
+  // service-plain-data-boundary.test.ts.
+  const ownedPlainData = acquisitionYieldsOwnedPlainData(options.environment);
+  const retainedSource: SourceRef = ownedPlainData ? {
+    story: options.source.story,
+    storyInstance: options.source.storyInstance,
+    path: [...options.source.path],
+  } : options.source;
+  const externalExclusions = ownedPlainData && options.exclusions.length > 0
+    ? snapshotPlainData(options.exclusions, 'ParagraphLayout.exclusions')
+    : options.exclusions;
+  const externalAnchorCollisions = ownedPlainData && options.anchorCollisions?.length
+    ? snapshotPlainData(options.anchorCollisions, 'ParagraphLayout.anchorCollisions')
+    : (options.anchorCollisions ?? []);
   const retainedInput: AcquiredParagraphLayoutInput = {
-    kind: 'paragraph', id: options.id, source: options.source,
+    kind: 'paragraph', id: options.id, source: retainedSource,
     ...(paragraph.paragraphId !== undefined ? { paragraphId: paragraph.paragraphId } : {}),
     // `word-section-tblrv-line-strip`: lines of a vertical-lr page frame are
     // reflected across their own block band at projection.
@@ -9631,7 +9682,7 @@ function projectAcquiredParagraph(
     flowDomainId: options.flowDomainId, ordinaryFlow: options.ordinaryFlow,
     ...(paragraph.styleId !== undefined ? { styleId: paragraph.styleId } : {}),
     ...(!options.continuesFromPrevious && paragraph.bookmarks?.length
-      ? { bookmarkStarts: paragraph.bookmarks }
+      ? { bookmarkStarts: ownedPlainData ? [...paragraph.bookmarks] : paragraph.bookmarks }
       : {}),
     flowBounds: {
       xPt: options.placement.paragraphXPt, yPt: options.placement.startYPt,
@@ -9657,10 +9708,10 @@ function projectAcquiredParagraph(
     lines, borders: borderSegments,
     shading: paragraph.shading ? { color: `#${paragraph.shading}` } : undefined,
     resources, drawings, textBoxes, events,
-    exclusions: mergeParagraphExclusions(options.exclusions, anchorExclusions),
+    exclusions: mergeParagraphExclusions(externalExclusions, anchorExclusions),
     ...(cellContainmentBounds ? { cellContainmentBounds } : {}),
     anchorCollisions: mergeAnchorCollisions(
-      options.anchorCollisions ?? [],
+      externalAnchorCollisions,
       anchorCollisions,
     ),
     ...(anchorResults.length ? { anchorFrames: anchorResults } : {}),
@@ -9672,7 +9723,9 @@ function projectAcquiredParagraph(
       bounds: { xPt: paragraphXPt, yPt: measured.contentStartYPt, widthPt: 0, heightPt: contentHeightPt },
     } : undefined,
   };
-  return layoutParagraph(retainedInput);
+  return ownedPlainData
+    ? finalizeParagraphLayout(retainedInput, undefined, undefined, true)
+    : layoutParagraph(retainedInput);
 }
 
 const translatePointY = (point: PointPt, yPt: number): PointPt =>
@@ -9766,6 +9819,18 @@ export function paragraphInSplitRow(paragraph: ParagraphLayout): ParagraphLayout
 }
 
 /** Produces a continuation without reacquiring text or touching a measurer. */
+const engineContinuations = new WeakSet<object>();
+
+/** A continuation the engine builds for sliceParagraphLayout: a fresh literal
+ * of primitives, frozen and recorded so a slice of an engine-built paragraph
+ * at it may be sealed in place. */
+export function engineContinuation(
+  continuation: NonNullable<ParagraphLayout['continuation']>,
+): NonNullable<ParagraphLayout['continuation']> {
+  engineContinuations.add(Object.freeze(continuation));
+  return continuation;
+}
+
 export function sliceParagraphLayout(
   acquired: ParagraphLayout,
   continuation: NonNullable<ParagraphLayout['continuation']>,
@@ -9921,7 +9986,12 @@ export function sliceParagraphLayout(
           } }
         : {}),
     continuation,
-  }, acquired, rebasedSelected);
+  }, acquired, rebasedSelected,
+  // Sealed only when every object it retains is engine-built: the acquired
+  // paragraph has engine provenance and the engine built the continuation
+  // (engineContinuation). A caller's continuation is retained as main
+  // retains it, read through whenever the slice is read.
+  hasEngineProvenance(acquired) && engineContinuations.has(continuation));
 }
 
 

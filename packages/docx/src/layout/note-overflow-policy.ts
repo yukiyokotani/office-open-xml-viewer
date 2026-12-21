@@ -1,5 +1,9 @@
 import type { LayoutServices, SourceRef } from './types.js';
-import { isDeepFrozenPlainDataRoot } from './plain-data.js';
+import {
+  attestEngineOwnedServiceComponent,
+  isDeepFrozenPlainDataRoot,
+  isEngineOwnedServiceComponent,
+} from './plain-data.js';
 import type { TextLayoutService } from './text.js';
 
 type NoteKind = 'footnote' | 'endnote';
@@ -58,6 +62,9 @@ export class NoteOverflowPolicy {
         this.chargeWork(source, Math.max(1, request.text.length));
         return text.shape(request);
       } });
+      // The view only charges work before delegating, so it returns exactly
+      // what `text` does and is engine-owned whenever `text` is.
+      if (isEngineOwnedServiceComponent(text)) attestEngineOwnedServiceComponent(view);
       views.set(key, view);
     }
     return view;

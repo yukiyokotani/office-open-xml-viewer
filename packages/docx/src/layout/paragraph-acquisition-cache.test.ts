@@ -10,8 +10,11 @@ import type { LayoutServices, SourceRef, WrapExclusion } from './types.js';
 import {
   acquireParagraphResult,
   paragraphAcquisitionCacheKey,
+  engineContinuation,
+  sliceParagraphLayout,
   type ParagraphAcquisitionOptions,
 } from './paragraph.js';
+import { ENGINE_ISSUED_ACQUISITION, hasEngineProvenance, isProcessedPlainDataRoot } from './plain-data.js';
 import {
   accessParagraphWrapRegistry,
 } from './paragraph-wrap-registry.js';
@@ -1007,5 +1010,59 @@ describe('paragraph acquisition cache', () => {
     expect(key({ context: { ...base.context, kinsoku } })).toBe(key({}));
     expect(key({ context: { ...base.context, kinsoku: { ...kinsoku, enabled: !kinsoku.enabled } } }))
       .not.toBe(key({}));
+  });
+
+  it('seals acquireParagraphResult and sliceParagraphLayout as processed roots without mutating caller inputs', () => {
+    const services = scopedServices();
+    const callerSource: SourceRef = { story: 'body', storyInstance: 'body', path: [0] };
+    const callerExclusion: WrapExclusion = {
+      id: 'float:caller',
+      wrap: 'square',
+      bounds: { xPt: 200, yPt: 0, widthPt: 40, heightPt: 20 },
+      polygon: [],
+      verticalOwnership: 'host',
+    };
+    const input = paragraphAcquisitionInput(
+      textParagraph('First line of text followed by enough words to wrap onto a second line.'),
+      callerSource,
+    );
+    // As the engine's layout run issues it (paragraphMeasurementEnvironment):
+    // only such an acquisition is sealed in place.
+    const engineOptions = options(services);
+    const acquired = acquireParagraphResult(input, {
+      ...options(services, {
+        environment: { ...engineOptions.environment, engineIssued: ENGINE_ISSUED_ACQUISITION },
+        source: callerSource,
+        exclusions: [callerExclusion],
+        placement: {
+          ...options(services).placement,
+          availableWidthPt: 100,
+        },
+      }),
+    });
+    expect(isProcessedPlainDataRoot(acquired.layout)).toBe(true);
+    expect(Object.isFrozen(callerExclusion)).toBe(false);
+    expect(acquired.layout.lines.length).toBeGreaterThanOrEqual(2);
+
+    // A caller's continuation keeps the slice freeze-only; one the engine
+    // built (engineContinuation) lets it be sealed.
+    const callerContinuation = {
+      lineStart: 0,
+      lineEnd: 1,
+      continuesFromPrevious: false,
+      continuesOnNext: true,
+    };
+    expect(isProcessedPlainDataRoot(sliceParagraphLayout(acquired.layout, callerContinuation))).toBe(false);
+    const slice = sliceParagraphLayout(acquired.layout, engineContinuation({ ...callerContinuation }));
+    expect(isProcessedPlainDataRoot(slice)).toBe(true);
+    expect(hasEngineProvenance(slice)).toBe(true);
+    const origPlacement = acquired.layout.lines[0]?.placements[0];
+    const slicePlacement = slice.lines[0]?.placements[0];
+    expect(origPlacement?.kind).toBe('text');
+    expect(slicePlacement?.kind).toBe('text');
+    if (origPlacement?.kind === 'text' && slicePlacement?.kind === 'text') {
+      expect(slicePlacement.typography).toBe(origPlacement.typography);
+      expect(slicePlacement.paintOps).toBe(origPlacement.paintOps);
+    }
   });
 });
