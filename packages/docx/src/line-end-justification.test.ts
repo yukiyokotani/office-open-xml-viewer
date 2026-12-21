@@ -200,13 +200,19 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     const [fit] = lines(para([textRun('ab', region), textRun('cd', { ...region, ...red })], 'distribute'));
     expect(origins(fit!)).toEqual([20, 40].map((x) => expect.closeTo(x)));
     // Two flags in separate runs are two clusters: the gap opens.
+    // (The runs differ only in paint: they are one piece of two clusters.)
     const [flags] = lines(para([textRun('\u{1F1FA}\u{1F1F8}'), textRun('\u{1F1E8}\u{1F1E6}', red)], 'distribute'));
-    expect(origins(flags!)).toEqual([20, 360].map((x) => expect.closeTo(x)));
+    expect(flags!.placements.flatMap((p) => p.kind === 'text'
+      ? p.clusters.map((cluster) => p.origin.xPt + cluster.offset.xPt) : []))
+      .toEqual([20, 360].map((x) => expect.closeTo(x)));
     // An emoji ZWJ sequence split across runs stays one cluster.
     const [zwj] = lines(para([textRun('\u{1F469}\u200d'), textRun('\u{1F680}ab', red)], 'distribute'));
-    const [woman, rocket] = zwj!.placements.filter((p): p is TextPlacement => p.kind === 'text')
-      .sort((x, y) => x.origin.xPt - y.origin.xPt);
-    expect(rocket!.origin.xPt).toBeCloseTo(woman!.origin.xPt + woman!.advancePt);
+    // (No gap opens before the rocket, whose run differs only in paint.)
+    const clusters = zwj!.placements.flatMap((p) => p.kind === 'text'
+      ? p.clusters.map((cluster) => ({ start: cluster.range.start, xPt: p.origin.xPt + cluster.offset.xPt, advancePt: cluster.advancePt })) : []);
+    const rocket = clusters.find((cluster) => cluster.start === 3)!;
+    const before = clusters.filter((cluster) => cluster.start < 3);
+    expect(rocket.xPt).toBeCloseTo(before[0]!.xPt + before.reduce((sum, cluster) => sum + cluster.advancePt, 0));
   });
 
   it('keeps a right-to-left CJK line whose gaps stay closed at its logical start', () => {

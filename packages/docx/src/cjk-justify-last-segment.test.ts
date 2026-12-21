@@ -154,11 +154,12 @@ describe('CJK justification — even slack distribution across the last segment 
     const firstY = Math.min(...byY.keys());
     const line = byY.get(firstY)!.slice().sort((p, q) => p.x - q.x);
 
-    // Contextual paint remains split only at the authored run boundary: run A
-    // (4) plus the first-line prefix of run B (6). Both retain the same uniform
-    // inter-glyph pitch, including the visually-last segment.
+    // The runs differ only in colour (FORMATTING_SEAM_NO_BREAK): run A (4)
+    // and the first-line prefix of run B (6) are one contextual operation,
+    // drawn once in each colour, so one uniform inter-glyph pitch holds to
+    // the visually-last glyph.
     expect(line.map((operation) => operation.text)).toEqual([
-      'ああああ', 'いいいいいい',
+      'ああああいいいいいい', 'ああああいいいいいい',
     ]);
     expect(line[0].letterSpacing).toBeCloseTo(line[1].letterSpacing, 9);
     expect(line[1].letterSpacing).toBeGreaterThan(-0.5);

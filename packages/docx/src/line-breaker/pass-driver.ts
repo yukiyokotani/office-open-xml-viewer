@@ -274,7 +274,6 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     ...(sourceEnd !== undefined ? { sourceTextStart: sourceEnd } : {}) };
   // (The state records whether a segment crosses language ranges.)
   breakerState.languageRanges = false;
-  breakerState.paintRanges = false;
   breakerState.queue = new SegmentQueue(prepareBreakQueue(segs, startBoundary, lineEdgeRules, scale, measurement, breakerState));
   // ECMA-376 §17.3.3.1: a terminal text-wrapping break opens an empty
   // line. Its preceding line consumes the sentinel, so pagination can resume

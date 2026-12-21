@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { Canvas } from 'skia-canvas';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
   canvas, initParser, paragraphLayouts, parse, r, runs, type Options,
@@ -6,6 +7,7 @@ import {
 import { buildSegments, type LayoutTextSeg } from './line-layout.js';
 import type { TextPlacement } from './layout/types.js';
 import type { DocRun } from './types.js';
+import { renderDocumentToCanvas } from './renderer.js';
 
 // FORMATTING_SEAM_NO_BREAK: runs that differ only in paint (colour, shading,
 // highlight, underline, strike) are one text for layout. Every case lays one
@@ -27,13 +29,10 @@ const NO_OVERFLOW = '<w:overflowPunct w:val="0"/>';
 interface Laid {
   /** Where each line ends in the source, over every page. */
   readonly ends: number[];
-  /** `line:start:x:advance` of every retained cluster, sorted. A line of
-   * text with right-to-left characters gives the sum of its advances
-   * instead: a line is reordered by segment, and a segment of both
-   * directions is one unit of that order (with its line-end space drawn
-   * before its origin) while each of its paint parts is its own, as the
-   * runs were before they were joined. */
+  /** `line:start:x:advance` of every retained cluster. */
   readonly clusters: string[];
+  /** `line:text:x` of every paint operation. */
+  readonly ops: string[];
   /** The paint identity of each source offset a cluster starts at. */
   readonly paint: Map<number, string>;
 }
@@ -51,30 +50,41 @@ function laidXml(xml: string, options: Options, text: string, kerned = false): L
   const paragraphs = paragraphLayouts(parse(xml, options), canvas(kerned));
   const ends: number[] = [];
   const clusters: string[] = [];
+  const ops: string[] = [];
   const paint = new Map<number, string>();
   const bidi = /[\u0590-\u08ff]/u.test(parts.join(''));
   for (const paragraph of paragraphs) {
     for (const line of paragraph.lines) {
       ends.push(line.range.end);
       const row = String(ends.length).padStart(4, '0');
-      let advance = 0;
       for (const placement of line.placements) {
         if (placement.kind !== 'text') continue;
         const text: TextPlacement = placement;
-        const identity = JSON.stringify([text.color, text.highlight ?? null, text.decorations.map((decoration) => decoration.kind)]);
-        advance += text.advancePt;
+        for (const operation of text.paintOps) {
+          ops.push(`${row}:${operation.text}:${(text.origin.xPt + operation.offset.xPt).toFixed(4)}`);
+        }
         for (const cluster of text.clusters) {
-          if (!bidi) {
-            clusters.push(`${row}:${String(cluster.range.start).padStart(5, '0')}:${
-              (text.origin.xPt + cluster.offset.xPt).toFixed(4)}:${cluster.advancePt.toFixed(4)}`);
-          }
-          paint.set(cluster.range.start, identity);
+          clusters.push(`${row}:${String(cluster.range.start).padStart(5, '0')}:${
+            (text.origin.xPt + cluster.offset.xPt).toFixed(4)}:${cluster.advancePt.toFixed(4)}`);
+          // What is painted at the middle of the cluster: the colour of the
+          // span that holds it, and the rules and backgrounds over it.
+          const middle = text.origin.xPt + cluster.offset.xPt + cluster.advancePt / 2;
+          const span = text.paintSpans?.find((candidate) => cluster.range.start < candidate.range.end);
+          const over = (from: number, to: number) => bidi || (from <= middle && middle < to);
+          paint.set(cluster.range.start, JSON.stringify([
+            span ? span.color : text.color,
+            text.highlightFragments?.filter((fragment) => over(fragment.rect.xPt, fragment.rect.xPt + fragment.rect.widthPt))
+              .map((fragment) => fragment.color) ?? [],
+            text.decorations.filter((decoration) => over(decoration.from.xPt, decoration.to.xPt))
+              .map((decoration) => [decoration.kind, decoration.color]),
+            span && !bidi ? span.intervals.some((interval) => over(text.bounds.xPt + interval.fromPt,
+              text.bounds.xPt + interval.toPt)) : true,
+          ]));
         }
       }
-      if (bidi) clusters.push(`${row}:${advance.toFixed(4)}`);
     }
   }
-  return { ends, clusters: clusters.sort(), paint };
+  return { ends, clusters: clusters.sort(), ops: ops.sort(), paint };
 }
 
 /** Asserts that `parts` lay out exactly as their text in one run. */
@@ -83,6 +93,7 @@ function expectAsOneRun(parts: readonly string[], options: Options, alternate = 
   const split = laid(parts, options, alternate, properties);
   expect(split.ends).toEqual(whole.ends);
   expect(split.clusters).toEqual(whole.clusters);
+  expect(split.ops).toEqual(whole.ops);
 }
 
 const TABS = (alignment: string) => `<w:tabs><w:tab w:val="${alignment}" w:pos="2400"/></w:tabs>`;
@@ -190,14 +201,16 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     }
   });
 
-  it('gives every run its own paint, a cluster cut by a seam that of its base', () => {
+  it('gives every run its own paint, cluster by cluster', () => {
     const parts = ['aaa b', 'bb\u6f22', '\u6f22 e', '\u0301cc'];
     const split = laid(parts, { widthPt: 70 });
     const [plain, red] = [split.paint.get(0), split.paint.get(5)];
     expect(red).not.toBe(plain);
-    // (`e` + U+0301 is one cluster: the mark takes the paint of the third run.)
+    // (The probe font gives U+0301 a cluster and a cell of its own, which
+    // its run paints; a mark shaped into its base's cluster is painted with
+    // the base, where it stands.)
     expect([...split.paint].sort((a, b) => a[0] - b[0]).map(([, paint]) => paint === red ? 'r' : paint === plain ? '-' : '?').join(''))
-      .toBe('-----rrr----rr');
+      .toBe('-----rrr---rrr');
     expect(split.clusters).toEqual(laid([parts.join('')], { widthPt: 70 }).clusters);
   });
 
@@ -211,14 +224,57 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     // (Two pairs of 2 pt at 20 pt: `B` starts before the sixth cell ends.)
     expect(whole.clusters.at(-1)).toBe('0001:00006:56.0000:10.0000');
     expect(split.paint.get(1)).not.toBe(split.paint.get(0));
-    // The red part is painted from its pen: under the `A` by the pair, so
-    // its ink ends where `B` starts.
-    const red = paragraphLayouts(parse(r('A', KERNED) + r('VATAR', KERNED + COLOUR) + r('B', `${KERNED}<w:b/>`), options),
-      canvas(true))[0]!.lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text')[1]!;
-    expect([red.text, red.origin.xPt + red.paintOps[0]!.offset.xPt, red.origin.xPt + red.advancePt]).toEqual(['VATAR', 8, 56]);
+    // The two runs are one piece, shaped and painted as one text: the red
+    // run's stretch of it starts where `A` ends inside the kerned pair.
+    const [piece, bold] = paragraphLayouts(parse(r('A', KERNED) + r('VATAR', KERNED + COLOUR) + r('B', `${KERNED}<w:b/>`), options),
+      canvas(true))[0]!.lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
+    expect(piece!.paintOps.map((operation) => [operation.text, operation.offset.xPt])).toEqual([['AVATAR', 0]]);
+    expect(piece!.paintSpans?.map((span) => [span.range, span.sourceRunIndex, span.color, span.intervals])).toEqual([
+      [{ start: 0, end: 1 }, 0, { kind: 'default' }, [{ fromPt: 0, toPt: 10 }]],
+      [{ start: 1, end: 6 }, 1, { kind: 'explicit', color: '#c00000' }, [{ fromPt: 10, toPt: 56 }]],
+    ]);
+    expect([bold!.text, bold!.origin.xPt]).toEqual(['B', 56]);
     for (const marked of ['AV¦AV A¦VA VAV¦A AVA', 'A¦V¦A¦V¦A¦V A¦V¦A', 'TAV¦A-AV¦AT']) {
       for (const paragraphProperties of ['', '<w:jc w:val="both"/>', '<w:jc w:val="distribute"/>']) {
         expectAsOneRun(marked.split('¦'), { widthPt: 70, paragraphProperties }, COLOUR, KERNED);
+      }
+    }
+  });
+
+  it('keeps the joined forms of cursive text across a paint seam', () => {
+    // The probe font narrows a joined U+0628; a real font also draws other
+    // glyphs for it. Neither is reproduced by text shaped in pieces, so the
+    // piece is one text with one operation, in two paints.
+    const k = `${KERNED}<w:rtl/>`;
+    const options = { widthPt: 100, paragraphProperties: '<w:bidi/>' };
+    const whole = laidXml(r('\u0628\u0628\u0628\u0628', k) + r('\u0628', `${k}<w:bCs/>`), options, '', true);
+    const split = laidXml(r('\u0628', k) + r('\u0628\u0628\u0628', k + COLOUR) + r('\u0628', `${k}<w:bCs/>`), options, '', true);
+    expect(split.clusters).toEqual(whole.clusters);
+    expect(split.ops).toEqual(whole.ops);
+    expect(split.ops.filter((operation) => operation.includes('\u0628\u0628\u0628\u0628'))).toHaveLength(1);
+    expect(split.paint.get(1)).not.toBe(split.paint.get(0));
+    // The same with a canvas that shapes: whatever face it draws with.
+    const shaped = (xml: string) => paragraphLayouts(parse(xml, options),
+      new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D)[0]!.lines.map((line) =>
+      line.placements.map((placement) => placement.kind === 'text'
+        ? [placement.text, placement.origin, placement.bounds, placement.clusters, placement.paintOps] : placement.kind));
+    const real = `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="40"/>`;
+    expect(shaped(r('\u0628', real) + r('\u0628\u0628\u0628', real + COLOUR) + r('\u0628', `${real}<w:bCs/>`)))
+      .toEqual(shaped(r('\u0628\u0628\u0628\u0628', real) + r('\u0628', `${real}<w:bCs/>`)));
+  });
+
+  it('keeps condensed spacing and its advance floor across a paint seam', () => {
+    // WORD_CONDENSED_SPACING_ADVANCE_FLOOR works on the clusters of the one
+    // text: no cluster of a later run is floored or moved on its own.
+    const k = `${KERNED}<w:spacing w:val="-180"/>`;
+    const whole = laidXml(r('AVX', k), { widthPt: 200 }, '', true);
+    const split = laidXml(r('A', k) + r('VX', k + COLOUR), { widthPt: 200 }, '', true);
+    expect(whole.clusters).toEqual(['0001:00000:0.0000:1.0000', '0001:00001:1.0000:0.0000', '0001:00002:1.0000:1.0000']);
+    expect(split.clusters).toEqual(whole.clusters);
+    expect(split.ops).toEqual(whole.ops);
+    for (const marked of ['AV¦AV A¦VA VAV¦A AVA', 'A¦V¦A¦V¦A¦V A¦V¦A']) {
+      for (const spacing of [-180, -60, -20, 40]) {
+        expectAsOneRun(marked.split('¦'), { widthPt: 70 }, COLOUR, `${KERNED}<w:spacing w:val="${spacing}"/>`);
       }
     }
   });
@@ -309,6 +365,77 @@ describe('a paint seam is laid out as the same position inside one run', () => {
   });
 });
 
+describe('the paint of a piece that holds several runs', () => {
+  /** What a page draws: every text with its fill and the clip it is under,
+   * and every filled rectangle and stroked rule. */
+  async function painted(xml: string, options: Options) {
+    const measure = canvas(true);
+    const drawn: string[] = [];
+    let path: number[][] = [];
+    let clip: number[][] | undefined;
+    const clips: (number[][] | undefined)[] = [];
+    let line: number[] = [];
+    const context = Object.assign(Object.create(measure) as Record<string, unknown>, {
+      fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, textAlign: 'left', textBaseline: 'alphabetic',
+      direction: 'ltr', globalAlpha: 1, lineCap: 'butt', lineJoin: 'miter',
+      save() { clips.push(clip); }, restore() { clip = clips.pop(); },
+      beginPath() { path = []; line = []; }, closePath() {},
+      rect(x: number, y: number, w: number, h: number) { path.push([x, y, w, h]); },
+      clip() { clip = path; },
+      moveTo(x: number) { line.push(x); }, lineTo(x: number) { line.push(x); },
+      stroke(this: { strokeStyle: string }) { if (line.length > 1) drawn.push(`rule ${this.strokeStyle} ${line[0]}..${line.at(-1)}`); },
+      fillRect(this: { fillStyle: string }, x: number, _y: number, w: number) { drawn.push(`fill ${this.fillStyle} ${x}..${x + w}`); },
+      fillText(this: { fillStyle: string }, text: string, x: number) {
+        // (The clip of a span: within the line, and open past the piece's ends.)
+        const within = clip?.map(([from, , width]) => `${from! < 0 ? '' : from}..${from! + width! > 140 ? '' : from! + width!}`).join(' ');
+        drawn.push(`text ${this.fillStyle} ${text}@${x}${within === undefined ? '' : ` in ${within}`}`);
+      },
+      fill() {}, strokeRect() {}, scale() {}, translate() {}, rotate() {}, setLineDash() {}, drawImage() {},
+      clearRect() {}, arc() {}, quadraticCurveTo() {}, bezierCurveTo() {}, strokeText() {}, setTransform() {},
+      resetTransform() {}, transform() {},
+    });
+    await renderDocumentToCanvas(parse(xml, options),
+      { width: 0, height: 0, style: {}, getContext: () => context } as unknown as HTMLCanvasElement, 0, { dpr: 1 });
+    return drawn.filter((entry) => !entry.startsWith('fill #ffffff'));
+  }
+
+  it('draws the one text once for each run, clipped to the stretch that run owns', async () => {
+    const black = '<w:color w:val="000000"/>';
+    const split = await painted(r('A', KERNED + black) + r('VATAR', `${KERNED}${COLOUR}<w:u w:val="single"/>`)
+      + r('B', `${KERNED}<w:b/>${black}`), { widthPt: 200 });
+    // The red run's glyphs are those of `AVATAR`, kerned to the `A`; its rule
+    // runs under its own stretch, and the bold `B` follows the whole text.
+    expect(split).toEqual([
+      'text #000000 AVATAR@0 in ..10',
+      'text #c00000 AVATAR@0 in 10..',
+      'rule #c00000 10..56',
+      'text #000000 B@56',
+    ]);
+    // One run draws the same text once, unclipped.
+    expect(await painted(r('AVATAR', KERNED + black) + r('B', `${KERNED}<w:b/>${black}`), { widthPt: 200 }))
+      .toEqual(['text #000000 AVATAR@0', 'text #000000 B@56']);
+  });
+
+  it('gives every stretch its own background, rule and automatic contrast', async () => {
+    const drawn = await painted(r('aa') + r('bb', '<w:highlight w:val="black"/>') + r('cc', '<w:strike/>')
+      + r('dd', '<w:u w:val="single"/>') + r('ee', '<w:u w:val="single"/>') + r('ff', `<w:u w:val="single"/>${COLOUR}`),
+    { widthPt: 200 });
+    expect(drawn).toEqual([
+      'fill #000000 20..40',
+      'text #000000 aabbccddeeff@0 in ..20',
+      // (Automatic text over the black highlight.)
+      'text #FFFFFF aabbccddeeff@0 in 20..40',
+      'text #000000 aabbccddeeff@0 in 40..60',
+      'text #000000 aabbccddeeff@0 in 60..100',
+      'text #c00000 aabbccddeeff@0 in 100..',
+      'rule #000000 40..60',
+      // (Runs that share a rule share one stroke; the red run's is its own.)
+      'rule #000000 60..100',
+      'rule #c00000 100..120',
+    ]);
+  });
+});
+
 describe('a run that is a unit of its own beside a paint seam', () => {
   const text = (value: string, extra: object = {}) => ({
     type: 'text', text: value, bold: false, italic: false, underline: false, strikethrough: false, fontSize: 12,
@@ -317,7 +444,8 @@ describe('a run that is a unit of its own beside a paint seam', () => {
   }) as unknown as DocRun;
   const segments = (runs: DocRun[]) => buildSegments(runs, { pageIndex: 0, totalPages: 1 })
     .filter((segment): segment is LayoutTextSeg => 'text' in segment)
-    .map((segment) => [segment.text, segment.color, segment.sourceRunIndex, segment.paintRanges?.map((range) => range.runIndex)]);
+    .map((segment) => [segment.text, segment.color, segment.sourceRunIndex,
+      segment.sourceTextSequence?.map((source) => source.runIndex)]);
 
   it.each<[string, object]>([
     ['a note reference', { noteRef: { kind: 'footnote', id: '1' }, vertAlign: 'superscript' }],
@@ -361,7 +489,7 @@ const CLUSTERS = ['a', '1', '-', '-', '\u2013', '\u2014', '\u2014', '\u5b57', '\
 // words and numbers, CJK words and the marks between them.
 const PHRASES = ['ประเทศไทย', 'ภาษา', 'โรงพยาบาล', 'มหาวิทยาลัย', 'cat', 'Word', 'PDF', '2024', '日本語', '漢字', 'カタカナ',
   ',', '.', ':', '(', ')', '!', '?', '、', '。', ' ', ' ', ' '];
-const KERNING = ['A', 'A', 'V', 'V', 'T', 'a', '-', ' ', ' ', '\u6f22'];
+const KERNING = ['A', 'A', 'V', 'V', 'T', 'a', '-', ' ', ' ', '\u6f22', '\u0628', '\u0628', '\u0628'];
 const LANGUAGES = [undefined, 'ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const;
 
 function random(seed: number): () => number {
@@ -457,7 +585,8 @@ describe('random text cut into runs', () => {
       if (!parts.some((part, at) => part.includes('\u2011') || (at > 0 && part.startsWith(' ')))) {
         exact += 1;
         if (whole.ends.join() !== split.ends.join()) lineEnds += 1;
-        if (whole.ends.join() !== split.ends.join() || whole.clusters.join() !== split.clusters.join()) {
+        if (whole.ends.join() !== split.ends.join() || whole.clusters.join() !== split.clusters.join()
+          || whole.ops.join() !== split.ops.join()) {
           dependent.push(`${index} ${JSON.stringify(parts)} ${JSON.stringify(options)}`);
         }
       }

@@ -12,25 +12,9 @@ export interface TextSequenceSource {
   readonly start: number;
   readonly end: number;
 }
-/** The paint of one stretch of a sequence's displayed text: the fields of
- * its owner run that change no advance, metric or break
- * ({@link paintOf}), and that run. */
-export interface SequencePaintRange {
-  /** UTF-16 end offset in the sequence's displayed text. */
-  readonly end: number;
-  readonly runIndex: number;
-  readonly paint: SequencePaint;
-}
-export type SequencePaint = Readonly<Pick<import('./model.js').LayoutTextSeg,
-  'color' | 'colorAuto' | 'background' | 'highlight' | 'underline' | 'underlineStyle' | 'underlineColor'
-  | 'strikethrough' | 'doubleStrikethrough'>>;
 export interface TextSequence {
   readonly run: Extract<ParagraphTextBearingRun, { type: 'text' }>;
   readonly sources: readonly TextSequenceSource[];
-  /** Present only where the sequence's runs differ in paint
-   * (FORMATTING_SEAM_NO_BREAK): ascending `end`, each boundary a grapheme
-   * cluster boundary of the displayed text. */
-  readonly paintRanges?: readonly SequencePaintRange[];
   readonly optionalHyphens: readonly Readonly<{
     offset: number;
     runIndex: number;
@@ -114,28 +98,23 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
       : value);
 }
 
-/** The paint of `run` as its segments carry it (segment-builder.ts
- * pushSegmentPiece assigns the same values). These are the only run
- * properties that a formatting seam may differ in without ending a text
- * sequence (FORMATTING_SEAM_NO_BREAK): an allow-list, so a property that is
- * not named here always ends one. No line-breaking code reads these from a
- * segment. An emphasis mark is not paint here: native source units read it.
- * (A paragraph rule that reads the underline or strike of the paragraph's
- * runs, as kinsoku-off-edges.ts japaneseOffOrdinarySource does, reads the
- * runs and is no seam.) */
-function paintOf(run: SequenceRun): SequencePaint {
-  return {
-    color: run.color, colorAuto: run.colorAuto ?? false, background: run.background ?? null,
-    highlight: run.highlight ?? null, underline: run.underline, underlineStyle: run.underlineStyle,
-    underlineColor: run.underlineColor, strikethrough: run.strikethrough,
-    doubleStrikethrough: run.doubleStrikethrough ?? false,
-  };
-}
-
-/** Identity of {@link paintOf}, with the one paint input retained paint reads
- * from the run itself: an auto-fill composite picks automatic text colour
- * differently from an equal explicit fill (`wordAutoTextColor`). */
-function paintKey(run: SequenceRun): string {
+/** Identity of the paint of `run`: the only run properties that a formatting
+ * seam may differ in without ending a text sequence
+ * (FORMATTING_SEAM_NO_BREAK). An allow-list, so a property that is not named
+ * here always ends one: colour, shading, highlight, underline, strike, and
+ * the one paint input retained paint reads from the run itself (an auto-fill
+ * composite picks automatic text colour differently from an equal explicit
+ * fill, `wordAutoTextColor`). They change no advance, metric or break, and
+ * no line-breaking code reads them from a segment: the segments of the
+ * sequence carry its first run's, and the retained line gives every run's
+ * text its own paint over the one shaped text (layout/paragraph.ts
+ * paintSpanPlan). An emphasis mark is not paint here: native source units
+ * read it. (A paragraph rule that reads the underline or strike of the
+ * paragraph's runs, as kinsoku-off-edges.ts japaneseOffOrdinarySource does,
+ * reads the runs and is no seam.) */
+export function paintKey(run: Pick<ParagraphTextBearingRun, 'color' | 'colorAuto' | 'background' | 'highlight'
+  | 'underline' | 'underlineStyle' | 'underlineColor' | 'strikethrough' | 'doubleStrikethrough'>
+  & Readonly<{ typographyInput?: RunTypographyAcquisitionInput }>): string {
   // (No value holds the separator: colours, booleans and style tokens.)
   return `${run.color ?? null}\n${run.colorAuto ?? false}\n${run.background ?? null}\n${run.highlight ?? null}\n${
     run.underline}\n${run.underlineStyle ?? null}\n${run.underlineColor ?? null}\n${run.strikethrough}\n${
@@ -259,20 +238,6 @@ interface LanguageStretch {
   readonly run: SequenceRun;
 }
 
-/** Moves every stretch start that falls inside a grapheme cluster of `text`
- * forward to the end of that cluster ({@link languageRanges} states why). */
-function snapStretchesToClusters(text: string, stretches: { start: number }[]): void {
-  if (!stretches.some((stretch) => stretch.start > 0 && stretch.start < text.length
-    && seamMayJoin(text, stretch.start))) return;
-  const clusters = graphemeClusterOffsets(text);
-  let cluster = 0;
-  for (const stretch of stretches) {
-    while (cluster < clusters.length && clusters[cluster]! < stretch.start) cluster += 1;
-    // The first cluster start at or after the stretch (else the text end).
-    if (stretch.start > 0) stretch.start = clusters[cluster] ?? text.length;
-  }
-}
-
 /**
  * The {@link SequenceLanguages} ranges of a sequence's displayed `text`,
  * given its runs' stretches in order.
@@ -290,7 +255,16 @@ function languageRanges(
   stretches: LanguageStretch[],
   firstKey: string,
 ): readonly SequenceLanguageRange[] | undefined {
-  snapStretchesToClusters(text, stretches);
+  if (stretches.some((stretch) => stretch.start > 0 && stretch.start < text.length
+    && seamMayJoin(text, stretch.start))) {
+    const clusters = graphemeClusterOffsets(text);
+    let cluster = 0;
+    for (const stretch of stretches) {
+      while (cluster < clusters.length && clusters[cluster]! < stretch.start) cluster += 1;
+      // The first cluster start at or after the stretch (else the text end).
+      if (stretch.start > 0) stretch.start = clusters[cluster] ?? text.length;
+    }
+  }
   const ranges: { end: number; key: string; run: SequenceRun }[] = [];
   for (const [index, stretch] of stretches.entries()) {
     const end = stretches[index + 1]?.start ?? text.length;
@@ -327,8 +301,7 @@ function languageRanges(
  * so text without languages is acquired exactly as if none existed.
  *
  * Paint is not one either (FORMATTING_SEAM_NO_BREAK): runs differing only in
- * {@link paintOf} are one sequence that records which stretch takes which
- * run's paint ({@link SequencePaintRange}), unless the later run begins with
+ * {@link paintKey} are one sequence, unless the later run begins with
  * U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE keeps that seam).
  */
 export function acquireTextSequences(
@@ -345,19 +318,13 @@ export function acquireTextSequences(
   // languages differ from the sequence's first: a sequence of one language
   // state (every sequence of a document without languages) records nothing.
   let stretches: LanguageStretch[] | undefined;
-  // FORMATTING_SEAM_NO_BREAK: the runs' paint stretches, recorded from the
-  // first run whose paint differs from the one before it.
+  // FORMATTING_SEAM_NO_BREAK: the paint of the run before.
   let paint = '';
-  let paints: { start: number; runIndex: number; run: SequenceRun }[] | undefined;
   let texts: string[] = [];
-  // The displayed text of a sequence with a language or paint seam, for its
-  // ranges: collected from the first seam on (the runs before it are
-  // displayed again then), so a sequence of one state buffers nothing.
+  // The displayed text of a sequence with a language seam, for its ranges:
+  // collected from the first seam on (the runs before it are displayed
+  // again then), so a sequence of one language state buffers nothing.
   let displays: string[] | undefined;
-  const displayedSoFar = (): string[] => sources.filter((source) => source.end > source.start).map((source) => {
-    const prior = visibleTextRun(runs[source.runIndex]!, environment)!;
-    return displayText(prior.text, prior);
-  });
   let sources: TextSequenceSource[] = [];
   let optionalHyphens: TextSequence['optionalHyphens'][number][] = [];
   let offset = 0;
@@ -375,31 +342,15 @@ export function acquireTextSequences(
         const ranges = languageRanges(displays.join(''), stretches, firstLanguages);
         if (ranges) run.languageRanges = ranges;
       }
-      let paintRanges: SequencePaintRange[] | undefined;
-      if (paints && displays) {
-        const displayed = displays.join('');
-        snapStretchesToClusters(displayed, paints);
-        paintRanges = [];
-        for (const [index, stretch] of paints.entries()) {
-          const end = paints[index + 1]?.start ?? displayed.length;
-          if (end > stretch.start) {
-            paintRanges.push(Object.freeze({ end, runIndex: stretch.runIndex, paint: Object.freeze(paintOf(stretch.run)) }));
-          }
-        }
-      }
       sequences.set(start, {
         run: Object.freeze(run),
         sources: Object.freeze(sources),
         optionalHyphens: Object.freeze(optionalHyphens),
-        // (One range of the first run is the paint the sequence run has.)
-        ...(paintRanges?.length && (paintRanges.length > 1 || paintRanges[0]!.runIndex !== start)
-          ? { paintRanges: Object.freeze(paintRanges) } : {}),
       });
     }
     start = -1;
     first = undefined;
     stretches = undefined;
-    paints = undefined;
     texts = [];
     displays = undefined;
     sources = [];
@@ -456,13 +407,6 @@ export function acquireTextSequences(
     if (!visible || nextKey !== key || (nextPaint !== paint && display.charCodeAt(0) === 0x20)) finish();
     key = nextKey;
     if (!visible) continue;
-    if (first && nextPaint !== paint) {
-      if (!paints) {
-        paints = [{ start: 0, runIndex: start, run: first }];
-        displays ??= displayedSoFar();
-      }
-      paints.push({ start: offset, runIndex, run: visible });
-    }
     paint = nextPaint;
     if (!first) {
       start = runIndex;
@@ -474,7 +418,10 @@ export function acquireTextSequences(
       stretches = [{ start: 0, key: firstLanguages, run: first }, { start: offset, key: languages, run: visible }];
       // The sequence so far, displayed again: every source with displayed
       // text is a visible run (an optional hyphen has none).
-      displays ??= displayedSoFar();
+      displays = sources.filter((source) => source.end > source.start).map((source) => {
+        const prior = visibleTextRun(runs[source.runIndex]!, environment)!;
+        return displayText(prior.text, prior);
+      });
     }
     texts.push(visible.text);
     displays?.push(display);

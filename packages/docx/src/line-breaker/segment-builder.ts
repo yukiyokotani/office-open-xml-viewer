@@ -3026,10 +3026,6 @@ function appendRunsToSegments(
           : segment.sourceTextOffset ?? 0;
         const end = sequenceOffset + ('text' in segment ? segment.text.length : 'isTab' in segment ? 1 : 0);
         if ('text' in segment) {
-          if (sequence.paintRanges) {
-            segment.paintRanges = sequence.paintRanges;
-            segment.paintOffset = sequenceOffset;
-          }
           const opportunities: NonNullable<LayoutTextSeg['optionalHyphenBreaks']>[number][] = [];
           while (markerIndex < sequence.optionalHyphens.length
             && sequence.optionalHyphens[markerIndex]!.offset <= end) {

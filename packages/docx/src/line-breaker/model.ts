@@ -603,23 +603,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * while the bound is no smaller. */
   withinWindowInk?: number;
   seaBreaks?: readonly number[];
-  /** FORMATTING_SEAM_NO_BREAK: the paint ranges of the text sequence this
-   * segment belongs to, present only where its runs differ in paint. A paint
-   * seam is never a segment boundary while lines are broken; a closed line
-   * holds each range as its own segment (splitLinePaintParts). */
-  paintRanges?: readonly import('./text-sequence.js').SequencePaintRange[];
-  /** With {@link paintRanges}: the UTF-16 offset of this segment's text in
-   * the sequence's displayed text (slicedTextMetadata advances it). */
-  paintOffset?: number;
-  /** A closed line's part of a segment that crossed {@link paintRanges}:
-   * its {@link shapedClusters} are those it has inside the contiguous
-   * segment (a pair kerned across the seam included), which the
-   * retained-line finalizer keeps. */
-  contiguousShape?: true;
-  /** A closed line's segment cut from a sequence with {@link paintRanges}:
-   * the run whose paint it takes, which retained paint reads the run's
-   * typography from. */
-  paintRunIndex?: number;
 }
 
 

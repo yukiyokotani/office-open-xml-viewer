@@ -241,13 +241,13 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing',
     },
     {
       name: 'a context-dependent cluster after a bracket',
-      body: (pt) => `<w:p>${run('本文）｠ｶ', spaced(pt))}${run('後', spaced(pt, '<w:color w:val="FF0000"/>'))}</w:p>`,
+      body: (pt) => `<w:p>${run('本文）｠ｶ', spaced(pt))}${run('後', spaced(pt, '<w:b/>'))}</w:p>`,
       context: () => kerned(/）｠/gu),
       varying: true,
     },
     {
       name: 'a kerned mark pair',
-      body: (pt) => `<w:p>${run('本文。）次', spaced(pt))}${run('後', spaced(pt, '<w:color w:val="FF0000"/>'))}</w:p>`,
+      body: (pt) => `<w:p>${run('本文。）次', spaced(pt))}${run('後', spaced(pt, '<w:b/>'))}</w:p>`,
       context: () => recording({ closingPunctuationPairKerningPx: 5 }),
     },
     {

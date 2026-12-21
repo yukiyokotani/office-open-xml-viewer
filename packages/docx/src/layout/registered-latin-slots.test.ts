@@ -112,10 +112,10 @@ it('keeps a seam that changes a metric while absorbing paint and identical-forma
   const acquire = (right: DocRun) => buildSegments([run('T'), right], environment())
     .filter((s): s is LayoutTextSeg => 'text' in s);
   expect(acquire(run('é', { bold: true }))).toHaveLength(2);
-  // FORMATTING_SEAM_NO_BREAK: one segment, whose paint ranges name the runs.
+  // FORMATTING_SEAM_NO_BREAK: one segment, whose source sequence names the runs.
   const painted = acquire(run('é', { color: '#ff0000' }));
   expect(painted).toHaveLength(1);
-  expect(painted[0].paintRanges?.map(v => [v.end, v.runIndex, v.paint.color])).toEqual([[1, 0, null], [2, 1, '#ff0000']]);
+  expect(painted[0].sourceTextSequence?.map(v => [v.runIndex, v.start, v.end])).toEqual([[0, 0, 1], [1, 1, 2]]);
   const joined = acquire(run('é'));
   expect(joined).toHaveLength(1);
   expect(joined[0].sourceTextSequence?.map(v => [v.start, v.end])).toEqual([[0, 1], [1, 2]]);

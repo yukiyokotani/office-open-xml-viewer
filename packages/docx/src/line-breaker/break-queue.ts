@@ -75,7 +75,7 @@ export function prepareBreakQueue(
   scale: number,
   measurement: LineMeasurementAdapter,
   /** Pass-wide facts recorded while the source segments are prepared. */
-  facts: { languageRanges: boolean; paintRanges: boolean; mayRetractLine: boolean },
+  facts: { languageRanges: boolean; mayRetractLine: boolean },
 ): LayoutSeg[] {
   startBoundary = startBoundary ? remapSourceBoundary(segs, startBoundary) : undefined;
   const needsRetraction = retractionPattern(kinsoku);
@@ -87,7 +87,6 @@ export function prepareBreakQueue(
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
     if ('text' in seg) {
       if (seg.languageRanges !== undefined) facts.languageRanges = true;
-      if (seg.paintRanges !== undefined) facts.paintRanges = true;
       // Without ruby or CJK/SEA content, only a forbidden end or a cluster
       // seam can retract. Slicing printable ASCII cannot introduce either;
       // authored optional hyphens can insert a separately shaped glyph.
@@ -406,10 +405,6 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      * (LayoutTextSeg.languageRanges); when false a closed line is never
      * examined for language stretches (language-parts.ts). */
     languageRanges: false,
-    /** A source segment belongs to a text sequence whose runs differ in
-     * paint (LayoutTextSeg.paintRanges); when false a closed line is never
-     * scanned for them. */
-    paintRanges: false,
     latinUniformGapCapacity: undefined as number | undefined,
     latinAppliedGapCount: 0,
     latinAppliedPerGap: 0,

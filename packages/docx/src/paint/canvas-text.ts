@@ -446,7 +446,38 @@ function paintLineContents(
         }
       }
     };
-    if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
+    if (placement.paintSpans) {
+      // FORMATTING_SEAM_NO_BREAK: one shaped text in several runs' colours.
+      // Every span draws the whole of it, clipped to the span's stretches;
+      // the piece's outermost edges stay open for overhanging ink.
+      let startPt = Number.POSITIVE_INFINITY;
+      let endPt = Number.NEGATIVE_INFINITY;
+      for (const span of placement.paintSpans) {
+        for (const interval of span.intervals) {
+          startPt = Math.min(startPt, interval.fromPt);
+          endPt = Math.max(endPt, interval.toPt);
+        }
+      }
+      // (Farther than any ink reaches from its piece.)
+      const openPt = 1e5;
+      for (const span of placement.paintSpans) {
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
+        ctx.beginPath();
+        for (const interval of span.intervals) {
+          const fromPt = interval.fromPt <= startPt ? interval.fromPt - openPt : interval.fromPt;
+          const toPt = interval.toPt >= endPt ? interval.toPt + openPt : interval.toPt;
+          ctx.rect(placement.bounds.xPt + fromPt, placement.bounds.yPt - openPt,
+            toPt - fromPt, placement.bounds.heightPt + 2 * openPt);
+        }
+        ctx.clip();
+        const spanColor = resolvedTextColor(span.color, context);
+        ctx.fillStyle = spanColor;
+        if (placement.textEffects) paintTextEffects(placement.textEffects, spanColor, context, paintPass);
+        else paintPass(0, 0, false);
+        ctx.restore();
+      }
+    } else if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
     else paintPass(0, 0, false);
     ctx.letterSpacing = previousLetterSpacing;
     ctx.fontKerning = previousKerning;

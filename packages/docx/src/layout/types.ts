@@ -521,6 +521,27 @@ export interface TextPlacement {
   /** Immutable contextual paint operations. Normally one whole-run operation. */
   readonly paintOps: readonly TextPaintOp[];
   readonly color: TextColorPolicy;
+  /** FORMATTING_SEAM_NO_BREAK: the text of runs that differ only in paint is
+   * one shaped text, and this piece holds more than one of their paints.
+   * Its geometry (clusters, operations, advances) is that of the one text;
+   * each span is the stretch of it that takes one run's paint. Paint draws
+   * the piece's operations once per span, in the span's colour, clipped to
+   * its `intervals`: the stretches along the line its clusters are painted
+   * in, from `bounds.xPt`, which together tile the piece (a cluster belongs
+   * to the span that holds its first character, so a ligature of two paints
+   * takes the first; the outermost intervals are open outwards for ink that
+   * overhangs the piece). Never shaped or measured apart: ink that overhangs
+   * a neighbouring cluster of another span is drawn in that span's colour.
+   * `decorations` and `highlightFragments` hold every span's; `color`,
+   * `highlight` and `background` are not read for such a piece. */
+  readonly paintSpans?: readonly Readonly<{
+    range: TextRange;
+    sourceRunIndex: number;
+    color: TextColorPolicy;
+    /** The highlight, else the run shading, behind the span's text. */
+    background?: string;
+    intervals: readonly Readonly<{ fromPt: number; toPt: number }>[];
+  }>[];
   /** The route the text was measured through; paint applies its shorthand
    * and its language ({@link CanvasFontRoute.lang}, §17.3.2.20 w:lang). */
   readonly fontRoute: CanvasFontRoute;

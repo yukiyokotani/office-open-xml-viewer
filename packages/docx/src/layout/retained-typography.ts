@@ -196,6 +196,9 @@ export function retainedEmphasisGlyphs(input: Readonly<{
   clusterInk: readonly RetainedEmphasisClusterInk[];
   mark: RetainedEmphasisMarkInput;
   scaleX: number;
+  /** The colour of the mark over the cluster at a source offset, where the
+   * piece holds several (TextPlacement.paintSpans). */
+  colorAt?: (offset: number) => RetainedEmphasisMarkInput['color'];
 }>): readonly RetainedGlyphPaintOperation[] {
   const markWidthPt = input.mark.inkBounds.xMaxPt - input.mark.inkBounds.xMinPt;
   const markHeightPt = input.mark.inkBounds.ascentPt + input.mark.inkBounds.descentPt;
@@ -226,7 +229,7 @@ export function retainedEmphasisGlyphs(input: Readonly<{
       fontSizePt: input.mark.fontSizePt,
       fontWeight: input.mark.fontWeight,
       fontStyle: input.mark.fontStyle,
-      color: input.mark.color,
+      color: input.colorAt?.(ink.range.start) ?? input.mark.color,
       inkBounds: input.mark.inkBounds,
     });
   }

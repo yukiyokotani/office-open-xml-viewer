@@ -3,7 +3,7 @@ import { materializeOnDemandCompression, onDemandHangingMark } from './punctuati
 import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationRange, splitLineLanguageParts, splitLinePaintParts, stretchSeaBreaks } from './language-parts.js';
+import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -1386,19 +1386,18 @@ export function performFlush(
   // boundary while lines are broken) becomes one segment per language here,
   // before the visual order and the retained gap plan are taken. A paragraph
   // without such a segment (always, without languages) skips this.
-  const lineStretch = (segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg => ({
-    ...segment,
-    ...RESET_SLICED_TEXT_MEASUREMENT,
-    text: segment.text.slice(start, end),
-    ...slicedTextMetadata(segment, start, end),
-    seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
-    ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
-  });
   if (breakerState.languageRanges && operationState.widthPolicy !== 'intrinsic') {
     breakerState.currentLine = splitLineLanguageParts(
       breakerState.currentLine,
       (stretch) => operationState.strNaturalAdvance(stretch, stretch.text),
-      lineStretch,
+      (segment, start, end) => ({
+        ...segment,
+        ...RESET_SLICED_TEXT_MEASUREMENT,
+        text: segment.text.slice(start, end),
+        ...slicedTextMetadata(segment, start, end),
+        seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
+        ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
+      }),
       uax14SeamJoins,
     );
   }
@@ -1569,35 +1568,6 @@ export function performFlush(
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
   if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
-  // FORMATTING_SEAM_NO_BREAK: the line is decided, on the segments of the
-  // same text in one run. Only now does a segment of runs that differ in
-  // paint become one segment per run, for retained geometry and paint; the
-  // gap opportunities keep their characters. A paragraph without such a
-  // segment (every paragraph whose runs do not differ in paint alone) skips
-  // this.
-  const paintParts = breakerState.paintRanges && operationState.widthPolicy !== 'intrinsic'
-    ? splitLinePaintParts(
-      breakerState.currentLine,
-      (segment) => {
-        if (!segment.textLayoutService || !segment.textShapeRequest) return undefined;
-        operationState.measureText(segment, true);
-        return segment.shapedClusters;
-      },
-      (segment, start, end) => shapeNativeSourceRequest(segment.textLayoutService!, {
-        ...sliceTextShapeRequest(segment.textShapeRequest!, start, end),
-        fontSizePt: operationState.effectiveFontPx(segment),
-        measure: true,
-        clusterGeometry: false,
-      }).advancePt,
-      (segment, end, shapedAdvance) => contiguousPrefixAdvance(operationState, segment, end, shapedAdvance),
-      lineStretch,
-      uax14SeamJoins,
-    ) : undefined;
-  const closedSegments = paintParts?.line ?? breakerState.currentLine;
-  const closedGaps = (gaps: LineGap[]): LineGap[] => paintParts ? gaps.map((gap) => {
-    const [segIndex, cpOffset, trailing] = paintParts.position(gap.segIndex, gap.cpOffset);
-    return { ...gap, segIndex, cpOffset, trailing: trailing ?? gap.trailing };
-  }) : gaps;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
@@ -1627,14 +1597,12 @@ export function performFlush(
           ),
           gapPlan: {
             ...justifiedGapPlan,
-            gaps: closedGaps(justifiedGapPlan.gaps),
-            segmentCount: closedSegments.length,
             // CJK/ideographic/SEA expansion has no proportional measurement.
             // Retain its previous opportunities; family selection lives in core.
-            expansionGaps: closedGaps(withoutLatinIdeographicSpaceGaps(breakerState.currentLine)),
+            expansionGaps: withoutLatinIdeographicSpaceGaps(breakerState.currentLine),
           },
         } : {}),
-    segments: closedSegments,
+    segments: breakerState.currentLine,
     height: h,
     ascent: asc,
     descent: desc,
@@ -2353,28 +2321,6 @@ export function performStandaloneSnapAdvance(
 export function performSegAdvance(operationState: PassOperationState, s: LayoutTextSeg): number {
   const { segNaturalAdvance, standaloneSnapAdvance } = operationState;
   return standaloneSnapAdvance(s, segNaturalAdvance(s));
-}
-
-/** {@link performStrNaturalAdvance} of the first `end` units of `s`, where
- * `shapedAdvance` is the shaped advance those units have inside the whole
- * text of `s` (FORMATTING_SEAM_NO_BREAK: a paint part is not measured apart
- * from its neighbours). Without it the prefix is measured on its own. */
-function contiguousPrefixAdvance(
-  operationState: PassOperationState,
-  s: LayoutTextSeg,
-  end: number,
-  shapedAdvance: number | undefined,
-): number {
-  const text = s.text.slice(0, end);
-  if (shapedAdvance === undefined) return performStrNaturalAdvance(operationState, s, text);
-  const { verticalInkExtra, scale, characterGrid } = operationState;
-  return segAdvanceWidth(
-    { ...s, text },
-    shapedAdvance + verticalInkExtra(s, text, 0),
-    characterGrid,
-    scale,
-    condensedNaturalClusters(operationState, s, text, 0),
-  ) + (text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0);
 }
 
 export function performStrNaturalAdvance(

@@ -16,7 +16,9 @@ export async function initParser(): Promise<void> {
 }
 
 /** The probe canvas. With `kerned`, each `AV` and `VA` pair is 0.1 em
- * narrower while the context's kerning is on, as a font's pair kerning is. */
+ * narrower while the context's kerning is on, as a font's pair kerning is,
+ * and each U+0628 that follows another is 0.2 em narrower, as a cursive
+ * script's joined forms are: text measured in pieces is wider than whole. */
 export function canvas(kerned = false): CanvasRenderingContext2D {
   let font = '10px serif';
   const size = () => Number(/([\d.]+)px/u.exec(font)?.[1] ?? 10);
@@ -26,7 +28,8 @@ export function canvas(kerned = false): CanvasRenderingContext2D {
     measureText(this: CanvasRenderingContext2D, text: string) {
       const p = size();
       const pairs = kerned && this.fontKerning !== 'none' ? text.match(/A(?=V)|V(?=A)/gu)?.length ?? 0 : 0;
-      const width = [...text].length * p * 0.5 - pairs * p * 0.1;
+      const joined = kerned ? text.match(/\u0628(?=\u0628)/gu)?.length ?? 0 : 0;
+      const width = [...text].length * p * 0.5 - pairs * p * 0.1 - joined * p * 0.2;
       return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 } as TextMetrics;
