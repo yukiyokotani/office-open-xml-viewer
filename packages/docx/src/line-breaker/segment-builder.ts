@@ -1,5 +1,6 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { seamLeadForbidden } from './kinsoku.js';
+import { segmentsHaveRtl } from '../bidi-line.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -804,7 +805,17 @@ export function finalizeBuiltSegments(
   // veto an added opportunity, so few passes are thrown away for one. Any
   // change it makes is reported (`added`): the pass may have to be repeated
   // without the rule.
-  const dashRule = environment.wordDashLineBreaks;
+  //
+  // Library scope: a left-to-right paragraph holding right-to-left text is
+  // left without the rule. An item is placed whole, in one direction, so a
+  // right-to-left item draws the spaces that end a line inside it and the
+  // line's ink runs past the band by them: every pass breaks such a line by
+  // its width without those spaces, and the pass's check reads it the same
+  // way, so it would keep a line of the rule that is wider than the one the
+  // paragraph had.
+  // (Decided at the first group that holds a dash.)
+  let dashRule = environment.wordDashLineBreaks;
+  let dashRuleScoped = environment.paragraphRtl === true;
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
@@ -822,6 +833,10 @@ export function finalizeBuiltSegments(
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
       hasDash ||= dashRule ? DASH_RE.test(segment.text) : segment.text.includes('-');
+    }
+    if (hasDash && dashRule && !dashRuleScoped) {
+      dashRuleScoped = true;
+      if (segmentsHaveRtl(segs)) dashRule = undefined;
     }
     if (hasDash) {
       const text = group.map(segment => segment.text).join('');
@@ -868,7 +883,7 @@ export function finalizeBuiltSegments(
           const added = !established && dashRule !== undefined && unprotected
             && !/\s/u.test(String.fromCodePoint(after)) && wordDashBreaksBefore(base, codePoint, after)
             && !seamLeadForbidden(after, tables) && !tables.lineEndForbidden.has(codePoint);
-          if (added) dashRule.added = true;
+          if (added) dashRule!.added = true;
           if (established || added) {
             offsets.push(clusterEnd);
           } else if (codePoint === 0x2d) {

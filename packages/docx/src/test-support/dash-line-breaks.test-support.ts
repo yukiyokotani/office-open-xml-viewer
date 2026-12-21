@@ -101,3 +101,10 @@ export function inkRightPt(line: LineLayout): number {
     return placement.origin.xPt + advance - spaces * (advance / Math.max(1, placement.clusters.length));
   }));
 }
+
+/** The left edge of a line's ink (a right-to-left placement's origin
+ * follows the spaces it draws at its left). */
+export function inkLeftPt(line: LineLayout): number {
+  return Math.min(Infinity, ...line.placements.map(placement =>
+    placement.kind !== 'text' || placement.text.trim() === '' ? Infinity : placement.origin.xPt));
+}

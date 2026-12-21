@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import {
-  initParser, inkRightPt, lineText, paragraphLayouts, parse, r, runs, type Options,
+  initParser, inkLeftPt, inkRightPt, lineText, paragraphLayouts, parse, r, runs, type Options,
 } from './test-support/dash-line-breaks.test-support.js';
 
 // WORD_DASH_LINE_BREAKS is exact by construction: a paragraph either passes
@@ -72,7 +72,7 @@ interface Case {
   readonly custom?: { readonly lang: string; readonly before?: string; readonly after?: string };
 }
 
-function generate(next: () => number, alphabet: readonly string[]): Case {
+function generate(next: () => number, alphabet: readonly string[], rtlParagraph: boolean): Case {
   const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!;
   const length = 3 + Math.floor(next() * 12);
   let text = '';
@@ -101,7 +101,7 @@ function generate(next: () => number, alphabet: readonly string[]): Case {
       widthPt: 30 + 10 * Math.floor(next() * 8),
       ...(eastAsia ? { eastAsia } : {}),
       ...(layout < 0.45 ? { table: true } : layout < 0.6 ? { table: true, autoFit: true } : {}),
-      paragraphProperties: `${kinsokuOff ? '<w:kinsoku w:val="0"/>' : ''}${overflowPunct ? '' : '<w:overflowPunct w:val="0"/>'}`,
+      paragraphProperties: `${rtlParagraph ? '<w:bidi/>' : ''}${kinsokuOff ? '<w:kinsoku w:val="0"/>' : ''}${overflowPunct ? '' : '<w:overflowPunct w:val="0"/>'}`,
       ...(custom ? { settings: custom.after !== undefined
         ? `<w:noLineBreaksAfter w:lang="${custom.lang}" w:val="${custom.after}"/>`
         : `<w:noLineBreaksBefore w:lang="${custom.lang}" w:val="${custom.before}"/>` } : {}),
@@ -113,6 +113,8 @@ interface Laid {
   readonly lines: readonly string[];
   /** Each line's ink edge, its trailing spaces left out. */
   readonly ink: readonly number[];
+  /** Each line's left ink edge (a right-to-left paragraph runs past the band there). */
+  readonly inkLeft: readonly number[];
   readonly intrinsic: readonly number[];
   /** The width the paragraph was laid out in. */
   readonly bandPt: number;
@@ -127,6 +129,7 @@ function layout(testCase: Case, parts: readonly string[], rule: boolean): Laid {
     return {
       lines: lines.map(lineText),
       ink: lines.map(inkRightPt),
+      inkLeft: lines.map(inkLeftPt),
       intrinsic: [...intrinsic],
       bandPt: paragraph?.flowBounds.widthPt ?? 0,
     };
@@ -169,14 +172,16 @@ function faults(testCase: Case, lines: readonly string[]): string[] {
 }
 
 describe('WORD_DASH_LINE_BREAKS against the layout without it', () => {
-  it.each([['mixed', ALPHABET], ['bidirectional', BIDI], ['cluster', CLUSTERS]] as const)('keeps a %s paragraph only where its lines pass the check', (_name, alphabet) => {
+  it.each([
+    ['mixed', ALPHABET, false], ['bidirectional', BIDI, false], ['right-to-left', BIDI, true], ['cluster', CLUSTERS, false],
+  ] as const)('keeps a %s paragraph only where its lines pass the check', (_name, alphabet, rtlParagraph) => {
     const next = random(2545);
     const failures: unknown[] = [];
     let kept = 0;
     const seamDependent = { rule: 0, main: 0 };
     const count = Number(process.env.DASH_N ?? 1500);
     for (let sample = 0; sample < count; sample++) {
-      const testCase = generate(next, alphabet);
+      const testCase = generate(next, alphabet, rtlParagraph);
       const label = { text: testCase.text, parts: testCase.parts, ...testCase.options };
       const whole = { rule: layout(testCase, [testCase.text], true), main: layout(testCase, [testCase.text], false) };
       const split = { rule: layout(testCase, testCase.parts, true), main: layout(testCase, testCase.parts, false) };
@@ -189,10 +194,13 @@ describe('WORD_DASH_LINE_BREAKS against the layout without it', () => {
         kept++;
         // One mark may hang past the band where the paragraph lets it.
         const bound = Math.max(rule.bandPt + (testCase.overflowPunct ? 10 : 0), ...main.ink) + 1e-6;
+        const leftBound = Math.min(testCase.overflowPunct ? -10 : 0, ...main.inkLeft) - 1e-6;
+        if (rule.inkLeft.some(ink => ink < leftBound)) failures.push({ label, form, inkLeft: rule.inkLeft, lines: rule.lines, main: main.lines, mainInkLeft: main.inkLeft });
         if (rule.ink.some(ink => ink > bound)) failures.push({ label, form, ink: rule.ink, band: [rule.bandPt, main.bandPt], mainInk: main.ink, lines: rule.lines, main: main.lines });
         // No fault the layout without the rule does not have at the same line end.
         const established = faults(testCase, main.lines);
-        const found = faults(testCase, rule.lines).filter(fault => !established.includes(fault));
+        // (A right-to-left paragraph's line text is in visual order: its ends are not read.)
+        const found = rtlParagraph ? [] : faults(testCase, rule.lines).filter(fault => !established.includes(fault));
         if (found.length > 0) failures.push({ label, form, found, lines: rule.lines, main: main.lines });
       }
       // Formatting seams: counted, as the layout without the rule depends
@@ -201,8 +209,9 @@ describe('WORD_DASH_LINE_BREAKS against the layout without it', () => {
       if (whole.rule.lines.join('|') !== split.rule.lines.join('|')) seamDependent.rule++;
     }
     expect(failures.slice(0, 20)).toEqual([]);
-    // The rule decides a fair share of the corpus.
-    expect(kept).toBeGreaterThan(count / 10);
+    // The rule decides a share of every corpus (a left-to-right paragraph
+    // with right-to-left text is laid out without it).
+    expect(kept).toBeGreaterThan(count / 50);
     // The rule decides on the complete text, so it adds no dependence on seams.
     expect(seamDependent.rule).toBeLessThanOrEqual(seamDependent.main);
   }, 600_000);

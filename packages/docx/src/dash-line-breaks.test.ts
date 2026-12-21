@@ -82,8 +82,10 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   ])('lead %i + %s', (k, token, expected) => {
     const text = lead(k, token);
     expect(wrapped(r(text))).toBe(expected);
-    // The same break in every formatting partition of the token.
-    for (const parts of partitions(token)) {
+    // The same break in every formatting partition of the token. (A
+    // left-to-right paragraph with right-to-left text is laid out without
+    // the rule: its seams decide as they did.)
+    for (const parts of /\u05d0/u.test(token) ? [] : partitions(token)) {
       // (Each line's characters sorted: bidi reorders Hebrew letters in runs of their own.)
       const sorted = (lines: string) => lines.split('|').map(line => [...line].sort().join('')).join('|');
       expect(sorted(wrapped(r(`${'z'.repeat(k)} `) + runs(parts) + r(' nn'))), parts.join('|')).toBe(sorted(expected));
@@ -190,9 +192,10 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('-((/-)'), cell(40, 'zh-CN'))).toBe('-((/|-)');
   });
 
-  it('reads the ink of a line with right-to-left text where its spaces are drawn', () => {
-    // The space of the right-to-left item is drawn inside the line, so the
-    // line the rule would make is a cell wider than its band.
+  it('leaves a left-to-right paragraph with right-to-left text as without the rule', () => {
+    // The space of a right-to-left item is drawn inside the line, where no
+    // pass reads it: the rule would make a line a cell wider than the one
+    // the paragraph has, so such a paragraph is laid out without the rule.
     const cases: [string, number][] = [['\u6f22n\u2014\u05d0\u05d0- b', 50], ['a"(\u{20BB7}/1\u05d0-\u30fc\u20131b\u05d0 \u{20BB7} \u{20BB7}', 40]];
     for (const [text, widthPt] of cases) {
       const cell = paragraphLayouts(parse(r(text), {
@@ -223,9 +226,12 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   });
 
   it('keeps LB21a after a Hebrew letter before a second hyphen', () => {
-    for (const parts of partitions('\u05d0--bbbb')) {
-      const lines = wrapped(r('zzzzzzz ') + runs(parts) + r(' nn')).split('|');
-      for (const line of lines) expect(line.endsWith('\u05d0-'), parts.join('|')).toBe(false);
+    // In a right-to-left paragraph, where the rule applies: the two hyphens
+    // stay on one line (a line's text is in visual order).
+    for (const parts of partitions('\u05d0--\u05d1\u05d1\u05d1\u05d1')) {
+      const lines = wrapped(r('\u05d2\u05d2\u05d2\u05d2\u05d2\u05d2\u05d2 ') + runs(parts) + r(' \u05d3\u05d3'),
+        { paragraphProperties: '<w:bidi/>' }).split('|');
+      for (const line of lines) expect((line.match(/-/gu) ?? []).length % 2, `${parts.join('|')}: ${lines.join('|')}`).toBe(0);
     }
   });
 

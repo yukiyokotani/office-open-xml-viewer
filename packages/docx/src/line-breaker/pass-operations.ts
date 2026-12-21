@@ -57,7 +57,7 @@ import {
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import { applyBidiTabPostPass } from './tabs.js';
-import { computeLineVisualOrder, segmentsHaveRtl } from '../bidi-line.js';
+import { segmentsHaveRtl } from '../bidi-line.js';
 import {
   eastAsianGridCountSinglePx,
   measuredLineMetrics,
@@ -1234,20 +1234,7 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   let ink = breakerState.currentWidth;
   let lastInk: LayoutTextSeg | undefined;
   let lastInkText = '';
-  // The spaces ending a line hang past the band only where they are drawn
-  // at its far edge. On a left-to-right line holding right-to-left text
-  // that is the last item alone, drawn left to right at the visual end (an
-  // item is placed whole, in one direction: a right-to-left one draws its
-  // spaces inside the line). A right-to-left paragraph charges its line-end
-  // spaces by its own rule (lineEndSpaceCharged).
-  const reordered = !operationState.baseRtl && segmentsHaveRtl(line);
-  let spacesHang = true;
-  if (reordered) {
-    const order = computeLineVisualOrder(line, false);
-    spacesHang = order.rtl[line.length - 1] !== true && order.order.at(-1) === line.length - 1;
-  }
-  for (let index = line.length - 1; index >= 0 && spacesHang; index -= 1) {
-    spacesHang = !reordered;
+  for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
     if (!('text' in item)) break;
     const trimmed = item.text.replace(/ +$/, '');
