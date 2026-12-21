@@ -682,4 +682,17 @@ describe('a mark hanging past the band under the tables', () => {
       run: { langEastAsia: 'zh-tw' },
     })).toEqual(['漢字漢字', '◾（漢）', '﹙﹚']);
   });
+
+  it.each(['\u20DD', '\uFE00'])('reads a line end at the base of its cluster (%j after 『)', (mark) => {
+    // 『 may not end a line in the zh-TW table, with a combining mark or a
+    // variation selector after it as without.
+    const options: Options = {
+      settings: { eastAsiaLanguage: 'zh-TW', compatibilityMode: 15 },
+      section: { pageWidth: 80 },
+      run: { langEastAsia: 'zh-tw' },
+    };
+    expect(lines(['字', '◾', `『${mark}︵《`, '」'], options)).toEqual(['字◾', `『${mark}︵《」`]);
+    // The mark in a run of its own belongs to the same cluster.
+    expect(lines(['字', '◾', '『', `${mark}︵《`, '」'], options)).toEqual(['字◾', `『${mark}︵《」`]);
+  });
 });

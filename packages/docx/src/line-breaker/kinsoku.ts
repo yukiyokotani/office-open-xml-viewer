@@ -194,8 +194,18 @@ function previousPoint(line: readonly LineItem[], point: LinePoint): LinePoint |
   return { index: point.index - 1, offset: item.text.length === 0 ? 0 : clusterStartBefore(item, item.text.length) };
 }
 
+/** The base code point of the grapheme cluster that ends `text`: the
+ * character its combining marks, variation selector or joiner sequence
+ * extend, which is the one the kinsoku tables classify. */
+function clusterBaseEnding(text: string): number | undefined {
+  if (text.length === 0) return undefined;
+  return text.codePointAt(graphemeClusterOffsets(text).filter((bound) => bound < text.length).at(-1) ?? 0);
+}
+
 /** The character that would end the line broken at `point`: the base code
- * point of the last cluster before it. */
+ * point of the last cluster before it, read inside the item that holds it
+ * (the established rules' reading, kept as it is: the paragraph fallback
+ * lays out as they always did). */
 function codePointEndingAt(line: readonly LineItem[], point: LinePoint): number | undefined {
   if (point.offset > 0) {
     const item = line[point.index] as LayoutTextSeg;
@@ -207,6 +217,30 @@ function codePointEndingAt(line: readonly LineItem[], point: LinePoint): number 
     if (item.text.length > 0) return item.text.codePointAt(clusterStartBefore(item, item.text.length));
   }
   return undefined;
+}
+
+/** WORD_KINSOKU_TABLES: codePointEndingAt, also where the cluster's marks
+ * are items of their own (a combining mark or a variation selector in a
+ * run of other formatting): the tables name the base, wherever the runs
+ * are cut. Every check of the tables reads the line's end by it. */
+function clusterBaseEndingAt(line: readonly LineItem[], point: LinePoint): number | undefined {
+  let index = point.index;
+  let offset = point.offset;
+  while (offset === 0) {
+    index -= 1;
+    const item = line[index];
+    if (!isText(item)) return undefined;
+    offset = item.text.length;
+  }
+  const item = line[index] as LayoutTextSeg;
+  const start = clusterStartBefore(item, offset);
+  const base = item.text.codePointAt(start)!;
+  // A cluster that opens its item may go on from the items before it; no
+  // character below U+0300 extends one (splitsCluster).
+  if (start > 0 || base < 0x300) return base;
+  const before = textBefore(line, index);
+  const cluster = item.text.slice(0, offset);
+  return continuationOf(before, cluster) > 0 ? clusterBaseEnding(before + cluster) : base;
 }
 
 /** First scalar after `point`. Kinsoku classifies it and UAX #29 uses it
@@ -303,7 +337,7 @@ function characterBeforeSpaces(line: readonly LineItem[], point: LinePoint): num
       continue;
     }
     if ((line[index] as LayoutTextSeg).text.charCodeAt(offset - 1) !== 0x20) {
-      return codePointEndingAt(line, { index, offset });
+      return clusterBaseEndingAt(line, { index, offset });
     }
     offset -= 1;
   }
@@ -364,7 +398,7 @@ function lineBreakForbidden(
   lead: number | undefined = codePointLeadingAt(line, point, next),
 ): boolean {
   const acrossSpaces = spaceBefore(line, point);
-  const end = !acrossSpaces ? codePointEndingAt(line, point)
+  const end = !acrossSpaces ? clusterBaseEndingAt(line, point)
     : spaced ? characterBeforeSpaces(line, point) : undefined;
   return edgesForbidBreak(end, lead, acrossSpaces, kinsoku, spaced);
 }
@@ -380,8 +414,24 @@ export function textBreakForbidden(
 ): boolean {
   const ink = head.replace(/ +$/u, '');
   const acrossSpaces = ink.length < head.length;
-  const end = ink.length > 0 ? [...ink].at(-1)!.codePointAt(0) : undefined;
-  return edgesForbidBreak(end, lead, acrossSpaces, kinsoku, spaced);
+  return edgesForbidBreak(clusterBaseEnding(ink), lead, acrossSpaces, kinsoku, spaced);
+}
+
+/** edgesForbidBreak at the end of `line`, a line as it closed, before
+ * `lead`, the character leading the next: the check of a committed end
+ * (pass-operations.ts kinsokuTablesForbiddenEnd) by the rule the searches
+ * above decide by. Across spaces only the across-space sets decide, where
+ * the pass enforces them; elsewhere a line breaks at every space. An end at
+ * an item that is not text is none the tables decide. */
+export function lineEndForbidden(
+  line: readonly LineItem[],
+  lead: number,
+  kinsoku: KinsokuRules,
+  spaced: SpacedKinsokuEdges | undefined,
+): boolean {
+  const point = { index: line.length, offset: 0 };
+  if (!isText(line.at(-1)) || (spaced === undefined && spaceBefore(line, point))) return false;
+  return lineBreakForbidden(line, point, '', kinsoku, spaced, lead);
 }
 
 /** The per-character table at a boundary beside a CJK character, no space
@@ -395,7 +445,7 @@ function cjkSeamLeadForbidden(
 ): boolean {
   const lead = codePointLeadingAt(line, point, next);
   if (lead === undefined || !kinsoku.lineStartForbidden.has(lead) || spaceBefore(line, point)) return false;
-  const end = codePointEndingAt(line, point);
+  const end = clusterBaseEndingAt(line, point);
   return isCjkBreakChar(lead) || (end !== undefined && isCjkBreakChar(end));
 }
 
@@ -533,7 +583,7 @@ function lineRetractionPoint(
   // opens with a mark of the line's last character).
   let endLegal = false;
   if (!mustMove) {
-    const end = codePointEndingAt(line, point);
+    const end = clusterBaseEndingAt(line, point);
     endLegal = (end === undefined || !kinsoku.lineEndForbidden.has(end))
       && !splitsCluster(line, point, codePointLeadingAt(line, point, next));
     if (endLegal && !(spaced && (spacedBreakForbidden(line, point, next, spaced)

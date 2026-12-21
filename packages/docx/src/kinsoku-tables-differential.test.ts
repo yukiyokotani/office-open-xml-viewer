@@ -393,10 +393,13 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
 }
 
 /** The line ends the document's table forbids, read off the placed text
- * and the table alone: between two characters the per-character sets,
+ * and the table alone: between two characters (the base of the cluster that
+ * ends the line and the lead of the next) the per-character sets,
  * across the U+0020 spaces that end a line the across-space sets. Ends at a
  * tab, or at spaces after one, are left out (no retraction crosses a tab),
  * as are paragraphs with kinsoku off. */
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 function tableViolations(testCase: Case, lines: readonly { text: string }[]): string[][] {
   if (testCase.kinsokuOff) return [];
   const custom = (testCase.settings as { kinsokuCustomTables?: Record<string, { lang: string; val: string }[]> }).kinsokuCustomTables;
@@ -414,7 +417,9 @@ function tableViolations(testCase: Case, lines: readonly { text: string }[]): st
     if (source[before] === '\t' || source[position] === '\t') continue;
     const head = lines[index]!.text;
     const lead = [...lines[index + 1]!.text][0];
-    const ink = [...head.replace(/ +$/u, '')].at(-1);
+    // The base of the cluster that ends the line: its combining marks and
+    // variation selector are not what the table names.
+    const ink = [...GRAPHEMES.segment(head.replace(/ +$/u, ''))].at(-1)?.segment;
     if (lead === undefined || ink === undefined) continue;
     const forbidden = head.endsWith(' ')
       ? rules.spacedLineStartForbidden!.has(cp(lead)) || rules.spacedLineEndForbidden!.has(cp(ink))
@@ -634,7 +639,8 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // - any other paragraph is the established layout, line for line.
     // Seeded paragraphs put what shifts a line start (ruby cells narrower
     // and wider than their base, table members, decomposed letters, glue)
-    // before words, or chains of table members and ideographs, that fill a
+    // before words, or chains of table members and ideographs (some with a
+    // combining mark or a variation selector after them), that fill a
     // line exactly, nearly, or more than once, at the end of a nearly full
     // line, in random runs, on character grids, justified, in both
     // compatibility modes and every table, down to bands of four cells.
@@ -691,6 +697,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         if (next() < 0.35) {
           for (let left = cells - 2 + Math.floor(next() * 6); left > 0; left -= 1) {
             text += next() < 0.7 ? pick(MARKS) : pick(IDEOGRAPHS);
+            // Now and then a combining mark or a variation selector
+            // extends the member: the table reads its base.
+            if (next() < 0.2) text += pick(['\u20DD', '\uFE00', '\u3099']);
           }
         } else text += word(shape < 0.6 ? cells - 3 + Math.floor(next() * 5) : shape < 0.8 ? 2 + Math.floor(next() * 50) : 2 + Math.floor(next() * 6));
         if (next() < 0.5) text += ` ${word(2 + Math.floor(next() * cells))}${next() < 0.5 ? pick(MARKS) : ''}`;

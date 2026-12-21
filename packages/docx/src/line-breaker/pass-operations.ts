@@ -96,6 +96,7 @@ import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_E
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
+  lineEndForbidden,
   perLanguageTables,
   type FollowingUnit,
   type MovedAdvance,
@@ -103,7 +104,6 @@ import {
   retractLeadingKinsoku,
   retractLineEndForbidden,
   spacedKinsokuEdges,
-  textBreakForbidden,
   retractToUnprotectedBoundary,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
@@ -1315,9 +1315,10 @@ function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
 /** WORD_KINSOKU_TABLES library policy, the third part of
  * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
  * at a boundary the tables forbid, read off the two lines as they closed by
- * the rule every search for a boundary decides by (textBreakForbidden): the
- * character ending the line may not end one or the character leading this
- * line may not begin one, across the U+0020 spaces that end the line by the
+ * the rule every search for a boundary decides by (kinsoku.ts
+ * lineEndForbidden): the character ending the line (the base of its last
+ * grapheme cluster) may not end one or the character leading this line may
+ * not begin one, across the U+0020 spaces that end the line by the
  * across-space sets. A placement no legal boundary was left for commits
  * such an end (an emergency split of a unit wider than its line, which
  * reads widths only; a head forced onto an empty line), and the unit may be
@@ -1331,19 +1332,8 @@ function kinsokuTablesForbiddenEnd(operationState: PassOperationState): boolean 
   const previous = breakerState.lines.at(-1);
   if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
   const lead = lineStartCharacter(breakerState.currentLine);
-  let head = '';
-  for (let index = previous.segments.length - 1; index >= 0; index -= 1) {
-    const item = previous.segments[index]!;
-    if (!('text' in item)) break;
-    head = item.text + head;
-    if (/[^ ]/u.test(item.text)) break;
-  }
-  if (lead === undefined || head.length === 0) return false;
-  // Across spaces only the across-space sets decide, where the pass
-  // enforces them (kinsokuLine): elsewhere a line breaks at every space.
-  const spaced = spacedKinsokuEdges(lineEdgeRules, topLineAllowanceAvailable(operationState.wrapCtx));
-  if (spaced === undefined && head.endsWith(' ')) return false;
-  return textBreakForbidden(head, lead.codePointAt(0), lineEdgeRules, spaced);
+  return lead !== undefined && lineEndForbidden(previous.segments, lead.codePointAt(0)!, lineEdgeRules,
+    spacedKinsokuEdges(lineEdgeRules, topLineAllowanceAvailable(operationState.wrapCtx)));
 }
 
 export function performFlush(
