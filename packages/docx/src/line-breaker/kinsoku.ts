@@ -771,11 +771,6 @@ function retractedAdvance(context: KinsokuLine, point: LinePoint): MovedAdvance 
   };
 }
 
-/** {@link retractedAdvance} of the line from item `index` on. */
-export function movedLineAdvance(context: KinsokuLine, index: number): MovedAdvance {
-  return retractedAdvance(context, { index, offset: 0 });
-}
-
 function* followingItems(line: readonly LineItem[], from: number, queue: Iterable<LayoutSeg>): Iterable<LayoutSeg> {
   for (let index = from; index < line.length; index += 1) yield line[index]! as LayoutSeg;
   yield* queue;
@@ -891,8 +886,13 @@ export function retractLeadingKinsoku(
    * unit: it moves with the line's end only to a break opportunity that keeps
    * words whole, and also when not led by a forbidden character where its
    * unit would fit a line (`unitFits`, asked last: it measures the unit)
-   * or a mark only WORD_KINSOKU_TABLES glue joins it to the line's end. */
-  gluedMember?: { readonly unitFits: () => boolean },
+   * or a mark only WORD_KINSOKU_TABLES glue joins it to the line's end.
+   * The unit begins at the line's item `unitStart` and is measured from
+   * there. FORMATTING_SEAM_NO_BREAK: a formatting slice goes on with a
+   * segment the line already holds the start of, so what has to fit is
+   * what moves (`moved`: the line from the boundary, with `next` after
+   * it), as for the one segment a single run holds its piece in. */
+  gluedMember?: { readonly unitStart: number; readonly unitFits: (moved: MovedAdvance) => boolean },
   /** Whether the text moved down (`moved`, its advance with a unit after
    * it) fits a whole line beside the unit `next` leads (as
    * retractLineEndForbidden's `admits`): a word moves down with the leader
@@ -912,7 +912,12 @@ export function retractLeadingKinsoku(
     ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true,
       (point) => admits(retractedAdvance(context, point))) : 'none';
   if (gluedMember && (typeof point === 'string' || !breakOpportunity(line, point))) return { kind: 'none' };
-  if (!forbidden && !gluedByTablesOnly(line, next, kinsoku) && !gluedMember!.unitFits()) return { kind: 'none' };
+  if (!forbidden && !gluedByTablesOnly(line, next, kinsoku)) {
+    const { unitStart, unitFits } = gluedMember!;
+    const from = next.continuesPiece === true && (point as LinePoint).index >= unitStart
+      ? point as LinePoint : { index: unitStart, offset: 0 };
+    if (!unitFits(retractedAdvance(context, from))) return { kind: 'none' };
+  }
   return retractAt(context, point);
 }
 

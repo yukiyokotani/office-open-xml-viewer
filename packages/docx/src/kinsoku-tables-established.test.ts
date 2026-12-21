@@ -180,7 +180,8 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // FORMATTING_SEAM_NO_BREAK did (a run seam breaks as the same position
     // inside one run, under these rules as under the tables, and with
     // overflowPunct off a leader glued after CJK or South-East Asian text
-    // no longer stays past the line end).
-    expect(digest(lines.join('\n\n'))).toBe('5fe48c10');
+    // no longer stays past the line end; a formatting slice is placed as
+    // the rest of the one segment a single run holds its piece in).
+    expect(digest(lines.join('\n\n'))).toBe('0be6662b');
   }, 120_000);
 });

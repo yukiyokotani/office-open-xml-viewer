@@ -109,6 +109,39 @@ describe('a unit wider than its line', () => {
     }
   });
 
+  it.each<[string, number, string[], Options?]>([
+    // The slice that does not fit moves down with what the line's last
+    // break leaves of its unit, where that fits a line: the unit is not
+    // measured from its start, which stays on the line.
+    ['日本語¦:¦English', 90, ['日本', '語:English'], { eastAsia: 'zh-TW', paragraphProperties: NO_OVERFLOW }],
+    ['日本語¦:¦Eng¦lish', 90, ['日本', '語:English'], { eastAsia: 'zh-TW', paragraphProperties: NO_OVERFLOW }],
+    ['日本語¦:¦English', 90, ['日本', '語:English']],
+    // One mark may run past the text extent, and only the mark that ends
+    // its segment: marks cut into runs of their own do not hang one by one.
+    ['hello¦…¦!¦!¦!¦world', 70, ['hello…!', '!!world']],
+    ['hello¦…¦!¦!¦!¦world', 70, ['hello…!', '!!world'], { table: true }],
+    ['hello¦…¦!¦!¦!', 70, ['hello', '…!!!']],
+    // A glued leader is cut by width with its slices.
+    ['“word”¦.¦.¦.¦next', 70, ['“word”.', '..next']],
+    ['“word”¦.¦.¦.¦next', 70, ['“word”.', '..next'], { paragraphProperties: NO_OVERFLOW }],
+  ])('lays %s out inside the band as in one run', (marked, widthPt, expected, extra = {}) => {
+    const parts = marked.split('¦');
+    const options = { widthPt, ...extra };
+    expect(lines(parts, options)).toEqual({ text: expected, fits: true });
+    expect(lines([parts.join('')], options)).toEqual({ text: expected, fits: true });
+  });
+
+  it('keeps the slices of a glued leader that begins past the line end with it, as one run does', () => {
+    // The leader `...next` begins where the band ends: one run keeps it
+    // whole past the line end (no word is cut for a mark), and so do its
+    // slices, instead of leading a line with a full stop and cutting `next`.
+    for (const paragraphProperties of ['', NO_OVERFLOW]) {
+      const options = { widthPt: 50, paragraphProperties };
+      expect(lines(['“word”', '.', '.', '.', 'next'], options).text).toEqual(['“word”...next']);
+      expect(lines(['“word”...next'], options).text).toEqual(['“word”...next']);
+    }
+  });
+
   it('breaks a formatting slice led by a forbidden character by width where the paragraph lets punctuation overflow', () => {
     // `-` and `a` may not begin a line by the custom table; the unit is
     // wider than the line and one run cuts it there all the same.
@@ -127,8 +160,12 @@ describe('a unit wider than its line', () => {
 // spaces by U+00A0 or a noBreakHyphen, slot seams beside a formatting seam,
 // cluster marks in a run of their own. Each corpus has a ceiling for those
 // rather than zero. The ceilings are the measured counts: lower them with a
-// fix, never raise them. A larger run also reports what each layout shows
-// that a reader would call a fault (faults), for one run and for runs.
+// fix, never raise them.
+// Every case is also judged on its own: the layout of the runs shows no
+// fault (faults) the layout of one run does not show. A larger run has a
+// ceiling for those too (units of noBreakHyphen runs and of cluster marks
+// wider than their line; each was no fault the line breaker did not show
+// for the same runs before the pieces).
 
 const WORDS = ['a', 'a', 'b', '1', '-', '-', '\u2013', '\u2014', ' '];
 const LATIN = ['a', 'a', 'b', 'n', '1', '2', '-', '-', '\u2013', '\u2014', ' ', ' ', ')', '(', '/', '>', '<', '_', ',', '.',
@@ -196,77 +233,89 @@ function generate(next: () => number, alphabet: readonly string[], rtlParagraph:
 
 const FAULTS = ['overflow', 'forbidden', 'cut'] as const;
 
-/** What a layout of a random case shows that a reader would call a fault,
- * counted for a larger run (the corpora hold units wider than their line,
- * so none of these is zero): ink past the band by more than the one mark
- * overflowPunct lets hang, a line edge the paragraph's kinsoku tables
- * forbid, and a Latin word or number cut between two lines. */
-function faults(testCase: ReturnType<typeof generate>, parts: readonly string[]): Record<typeof FAULTS[number], boolean> {
+/** One layout of a random case: where its lines end in the source, and
+ * what it shows that a reader would call a fault (the corpora hold units
+ * wider than their line, so none of these is zero over a corpus): ink past
+ * the band by more than the one mark overflowPunct lets hang, a line edge
+ * the paragraph's kinsoku tables forbid, and a Latin word or number cut
+ * between two lines. */
+function laid(testCase: ReturnType<typeof generate>, parts: readonly string[]): {
+  ends: number[]; faults: Record<typeof FAULTS[number], boolean>;
+} {
   const paragraph = paragraphLayouts(parse(runs(parts, '', COLOUR), testCase.options))[0];
-  const laid = paragraph?.lines ?? [];
+  const rows = paragraph?.lines ?? [];
   const hang = testCase.overflowPunct ? 10 : 0;
-  const found = {
-    overflow: laid.some((line) => inkRightPt(line) > paragraph!.flowBounds.widthPt + hang + 1e-6 || inkLeftPt(line) < -hang - 1e-6),
+  const faults = {
+    overflow: rows.some((line) => inkRightPt(line) > paragraph!.flowBounds.widthPt + hang + 1e-6 || inkLeftPt(line) < -hang - 1e-6),
     forbidden: false,
     cut: false,
   };
+  const ends = rows.map((line) => line.range.end);
   // (A line's text is in visual order: with right-to-left text its ends are not the source's.)
-  if (testCase.rtlParagraph) return found;
+  if (testCase.rtlParagraph) return { ends, faults };
   const rules = resolveWordKinsokuRules(testCase.tables);
   const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const base = (cluster: string) => cluster.codePointAt(0)!;
-  for (let index = 0; index + 1 < laid.length; index += 1) {
-    const head = lineText(laid[index]!);
-    const following = lineText(laid[index + 1]!);
+  for (let index = 0; index + 1 < rows.length; index += 1) {
+    const head = lineText(rows[index]!);
+    const following = lineText(rows[index + 1]!);
     if (/\u05d0/u.test(head + following)) continue;
     const end = [...graphemes.segment(head.replace(/ +$/u, ''))].at(-1)?.segment;
     const lead = [...graphemes.segment(following)][0]?.segment;
     if (end === undefined || lead === undefined) continue;
     const spaced = head.endsWith(' ');
-    if (!spaced && /^[a-z0-9]/u.test(lead) && /^[a-z0-9]/u.test(end)) found.cut = true;
+    if (!spaced && /^[a-z0-9]/u.test(lead) && /^[a-z0-9]/u.test(end)) faults.cut = true;
     if (!testCase.kinsokuOff && (spaced
       ? rules.spacedLineStartForbidden!.has(base(lead)) || rules.spacedLineEndForbidden!.has(base(end))
-      : rules.lineStartForbidden.has(base(lead)) || rules.lineEndForbidden.has(base(end)))) found.forbidden = true;
+      : rules.lineStartForbidden.has(base(lead)) || rules.lineEndForbidden.has(base(end)))) faults.forbidden = true;
   }
-  return found;
+  return { ends, faults };
 }
 
 /** Cases per corpus: 150 by default, SEAM_PARITY_CASES for a larger run. */
 const CASES = Number(process.env.SEAM_PARITY_CASES ?? 150);
 
 describe('random text cut into runs', () => {
-  it.each<[string, readonly string[], boolean, boolean, number, number]>([
+  it.each<[string, readonly string[], boolean, boolean, number, number, number]>([
     // name, alphabet, right-to-left paragraph, whether settled cases are
     // exact at every size (they are at the default size in every corpus),
     // then the ceilings of all seam-dependent cases: of the 150 default
     // cases, and per thousand of a run of any other size (measured on 6000;
-    // 17 to 163 per thousand before the pieces).
-    ['words', WORDS, false, true, 1, 1],
-    ['latin', LATIN, false, true, 4, 21],
-    ['cjk', CJK, false, false, 0, 5],
-    ['mixed', MIXED, false, true, 1, 12],
-    ['thai', THAI, false, false, 8, 58],
-    ['bidirectional', BIDI, false, false, 0, 4],
-    ['right-to-left', BIDI, true, false, 0, 4],
-    ['cluster', CLUSTERS, false, false, 2, 12],
-  ])('bounds the run-split dependence of %s text and never cuts a grapheme cluster', (name, alphabet, rtl, settledExact, ceiling, perThousand) => {
+    // 17 to 163 per thousand before the pieces), and per thousand of the
+    // cases whose runs show a fault one run does not (none of the 150).
+    ['words', WORDS, false, true, 1, 1, 0],
+    ['latin', LATIN, false, true, 3, 14, 2],
+    ['cjk', CJK, false, false, 0, 5, 1],
+    ['mixed', MIXED, false, true, 1, 9, 1],
+    ['thai', THAI, false, false, 6, 49, 1],
+    ['bidirectional', BIDI, false, false, 0, 3, 0],
+    ['right-to-left', BIDI, true, false, 0, 3, 0],
+    // (The one cluster case, 4361 of 6000: marks in a run of their own after
+    // a dash that a custom table keeps from a line end, in a cell three
+    // characters wide. The marks have an advance only in this probe font,
+    // and stay with their base past the band, where one run cuts before it.)
+    ['cluster', CLUSTERS, false, false, 2, 12, 1],
+  ])('bounds the run-split dependence of %s text, adds no fault to a case and never cuts a grapheme cluster', (
+    name, alphabet, rtl, settledExact, ceiling, perThousand, worsePerThousand,
+  ) => {
     const next = random(2545);
     let dependent = 0;
     let settledDependent = 0;
     const clusterCuts: string[] = [];
+    const worse: string[] = [];
     const counts = { whole: { overflow: 0, forbidden: 0, cut: 0 }, split: { overflow: 0, forbidden: 0, cut: 0 } };
     for (let index = 0; index < CASES; index += 1) {
       const testCase = generate(next, alphabet, rtl);
       const { text, parts, options } = testCase;
-      if (process.env.SEAM_PARITY_CASES) {
-        for (const [form, of] of [['whole', [text]], ['split', parts]] as const) {
-          const found = faults(testCase, of);
-          for (const fault of FAULTS) if (found[fault]) counts[form][fault] += 1;
-        }
+      const whole = laid(testCase, [text]);
+      const split = laid(testCase, parts);
+      for (const fault of FAULTS) {
+        if (whole.faults[fault]) counts.whole[fault] += 1;
+        if (split.faults[fault]) counts.split[fault] += 1;
       }
-      const whole = lineEnds([text], options);
-      const split = lineEnds(parts, options);
-      if (whole.join() !== split.join()) {
+      const added = FAULTS.filter((fault) => split.faults[fault] && !whole.faults[fault]);
+      if (added.length > 0) worse.push(`${index} ${JSON.stringify(parts)} ${added.join()}`);
+      if (whole.ends.join() !== split.ends.join()) {
         dependent += 1;
         const settled = !/[\u00a0\u2011]/u.test(text)
           && text.split(' ').every((unit) => [...unit].length * 10 <= options.widthPt!);
@@ -275,16 +324,19 @@ describe('random text cut into runs', () => {
       // (A line ends after a U+0020 whatever follows it, a mark or joiner
       // that extends the space included.)
       const boundaries = new Set([0, ...graphemeClusterOffsets(text), text.length]);
-      for (const end of [...whole, ...split]) {
+      for (const end of [...whole.ends, ...split.ends]) {
         if (!boundaries.has(end) && text[end - 1] !== ' ') clusterCuts.push(`${JSON.stringify(parts)} at ${end}`);
       }
     }
     // A larger run reports its counts (vitest --disableConsoleIntercept).
     if (process.env.SEAM_PARITY_CASES) {
       console.info(`${name}: ${dependent} of ${CASES} seam-dependent, ${settledDependent} settled; one run ${
-        JSON.stringify(counts.whole)}, runs ${JSON.stringify(counts.split)}`);
+        JSON.stringify(counts.whole)}, runs ${JSON.stringify(counts.split)}; runs add a fault in ${worse.length}${
+        worse.map((line) => `\n  ${line}`).join('')}`);
     }
     expect(clusterCuts).toEqual([]);
+    if (CASES === 150) expect(worse).toEqual([]);
+    else expect(worse.length).toBeLessThanOrEqual(Math.ceil(CASES * worsePerThousand / 1000));
     if (CASES === 150 || settledExact) expect(settledDependent).toBe(0);
     expect(dependent).toBeLessThanOrEqual(CASES === 150 ? ceiling : Math.ceil(CASES * perThousand / 1000));
   }, 600_000);

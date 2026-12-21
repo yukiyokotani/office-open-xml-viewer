@@ -160,7 +160,10 @@ export function measureJoinedTextUnit(
     if (f.hardJoinPrev) measurement.reservePrefixWork(f.text.length);
     const hardEnd = hardJoinPrefixEnd(f);
     const explicitEnd = !preferWholeWord && f.explicitBreaks ? textBreakOffsetAt(f.explicitBreaks, 0) : undefined;
-    let end = fixedCell ? f.text.length : hardEnd ?? explicitEnd ?? f.text.length;
+    // (FORMATTING_SEAM_NO_BREAK: a formatting slice of SEA text goes on to
+    // the next dictionary break of its piece, as the piece in one segment.)
+    let end = fixedCell ? f.text.length
+      : hardEnd ?? explicitEnd ?? (f.continuesPiece === true ? f.seaBreaks?.[0] : undefined) ?? f.text.length;
     if (!fixedCell && hardEnd === undefined && explicitEnd === undefined && breaksBetweenCharacters(f)) {
       // A CJK follower glues its leading non-starters, then resumes ordinary
       // inter-character breaks. The Latin leader never owns the whole CJK run.

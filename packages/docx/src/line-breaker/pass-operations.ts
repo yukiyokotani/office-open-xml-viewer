@@ -100,7 +100,6 @@ import {
   perLanguageTables,
   type FollowingUnit,
   type MovedAdvance,
-  movedLineAdvance,
   retractLeadingKinsoku,
   retractLineEndForbidden,
   spacedKinsokuEdges,
@@ -3722,13 +3721,13 @@ export function performRetractCurrentLineForLeadingKinsoku(
     const width = placedWidth(text);
     return { width, text: () => ({ pieces: [{ segment: next, text }], width }) };
   })();
-  // A glued member's unit would fit that line, led by its first item.
-  const unitFits = (unitStart: number): boolean => {
+  // A glued member's unit would fit that line, led by what moves of it.
+  const unitFits = (moved: MovedAdvance): boolean => {
     const width = placedWidth(next.text);
-    return operationState.fitsMeasuredWidth(movedLineAdvance(line, unitStart)(
-      { width, text: () => ({ pieces: [{ segment: next, text: next.text }], width }) }), wholeLine);
+    return operationState.fitsMeasuredWidth(
+      moved({ width, text: () => ({ pieces: [{ segment: next, text: next.text }], width }) }), wholeLine);
   };
-  return retractLeadingKinsoku(line, next, gluedMember ? { unitFits: () => unitFits(gluedMember.unitStart) } : undefined,
+  return retractLeadingKinsoku(line, next, gluedMember ? { unitStart: gluedMember.unitStart, unitFits } : undefined,
     (moved) => operationState.fitsMeasuredWidth(moved(leadUnit()), wholeLine));
 }
 

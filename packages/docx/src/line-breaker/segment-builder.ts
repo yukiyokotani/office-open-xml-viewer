@@ -781,9 +781,9 @@ function projectTextBreakOffsets(group: readonly LayoutTextSeg[], offsets: reado
  * (splitTextForLayout) on one font slot (ECMA-376 section 17.3.2.26). Runs
  * that differ only in formatting cut it into several segments, each with its
  * own face; the cut is not a line-break opportunity, so every rule that reads
- * a segment's text to admit a break reads the piece's instead. Each member
- * segment of a piece of more than one maps to the piece's text; a paragraph
- * without such a seam has no map.
+ * a segment's text to admit a break reads the piece's instead. The piece is
+ * classified once, here, and each member segment carries what the rules
+ * read (continuesPiece, characterBreakPiece, seaPiece).
  *
  * Seams that stay real boundaries, by the rule that owns each:
  * - an authored unit on either side (isPlainTextRun: ruby, a note mark,
@@ -795,11 +795,7 @@ function projectTextBreakOffsets(group: readonly LayoutTextSeg[], offsets: reado
  *   leading a run is WORD_SOURCE_RUN_SPACE_SEQUENCE's;
  * - a digit-group boundary of a right-to-left run whose digits are Arabic
  *   numbers (splitDigitGroups cuts one run there as well). */
-function formattingSeamPieces(
-  runs: readonly ParagraphLayoutRun[],
-  segs: readonly LayoutSeg[],
-): ReadonlyMap<LayoutSeg, string> | undefined {
-  let pieces: Map<LayoutSeg, string> | undefined;
+function markFormattingSeamPieces(runs: readonly ParagraphLayoutRun[], segs: readonly LayoutSeg[]): void {
   for (let start = 0; start + 1 < segs.length;) {
     let end = start + 1;
     while (end < segs.length && continuesInRunPiece(runs, segs[end - 1]!, segs[end]!)) end += 1;
@@ -810,7 +806,6 @@ function formattingSeamPieces(
       const characterBreaks = !sea && hasCJKBreakOpportunity(text);
       let offset = 0;
       for (const member of members) {
-        (pieces ??= new Map()).set(member, text);
         if (characterBreaks) member.characterBreakPiece = true;
         if (sea) member.seaPiece = Object.freeze({ text, offset });
         if (offset > 0) member.continuesPiece = true;
@@ -819,7 +814,10 @@ function formattingSeamPieces(
     }
     start = end;
   }
-  return pieces;
+}
+
+function breaksInsidePiece(segment: LayoutTextSeg): boolean {
+  return segment.characterBreakPiece === true || segment.seaPiece !== undefined;
 }
 
 /** Whether the seam between two text segments is one that formatting alone
@@ -1168,9 +1166,8 @@ export function finalizeBuiltSegments(
   // SEA text at the piece's dictionary breaks (break-queue.ts); any other
   // breaks only where the complete text placed an opportunity
   // (explicitBreakBefore).
-  const pieces = formattingSeamPieces(runs, segs);
-  const pieceText = (segment: LayoutTextSeg): string => pieces?.get(segment) ?? segment.text;
-  if (pieces) for (let i = 1; i < segs.length; i++) {
+  markFormattingSeamPieces(runs, segs);
+  for (let i = 1; i < segs.length; i++) {
     const cur = segs[i]!;
     if (!('text' in cur) || !cur.continuesPiece || cur.joinPrev || cur.explicitBreakBefore) continue;
     if (!cur.characterBreakPiece && !cur.seaPiece) cur.joinPrev = true;
@@ -1240,7 +1237,10 @@ export function finalizeBuiltSegments(
     // Whitespace on either side of the seam is a wrap boundary; decide it
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
-    if (uax14SeamJoins(pieceText(prev), pieceText(cur), [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+    // (A member of an in-run piece of CJK or SEA text defers as that text
+    // does, by the piece's one classification.)
+    if (breaksInsidePiece(prev) || breaksInsidePiece(cur)) continue;
+    if (uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment

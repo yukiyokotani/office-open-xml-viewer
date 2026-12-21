@@ -178,22 +178,24 @@ function forbiddenHead(segment: LayoutTextSeg, kinsoku: KinsokuRules): string {
   return text.slice(0, bounds[index]);
 }
 
-/** FORMATTING_SEAM_NO_BREAK: whether the in-run piece the formatting slice
- * `segment` goes on with begins on `line` as a glued member whose cut ends
- * the line (its first slice has joinPrev and may be cut at its seam: not a
- * hard join, not led by a line-start-forbidden character). The one segment
- * a single run holds the piece in is then cut as that member is. A piece
- * that began on an earlier line goes on here as the rest of a cut, which is
- * ordinary text. */
-function sliceOfSeamCutPiece(line: readonly LayoutSeg[], segment: LayoutTextSeg, rules: KinsokuRules): boolean {
-  let member = segment;
-  for (let index = line.length - 1; member.continuesPiece === true && index >= 0; index -= 1) {
-    const item = line[index]!;
-    if (!('text' in item)) return false;
+/** FORMATTING_SEAM_NO_BREAK: where on `line` the in-run piece begins that
+ * the formatting slice `segment` goes on with, or -1: a piece that began on
+ * an earlier line goes on here as the rest of a cut, which is ordinary text. */
+function pieceHeadIndex(line: readonly LayoutSeg[], segment: LayoutTextSeg): number {
+  let index = line.length;
+  for (let member = segment; member.continuesPiece === true;) {
+    index -= 1;
+    const item = line[index];
+    if (item === undefined || !('text' in item)) return -1;
     member = item;
   }
-  return member.continuesPiece !== true && member.joinPrev === true && member.hardJoinPrev !== true
-    && member.breakBefore !== false && !rules.lineStartForbidden.has(member.text.codePointAt(0) ?? -1);
+  return index;
+}
+
+/** FORMATTING_SEAM_NO_BREAK: whether the queued `next` goes on with the
+ * in-run piece of the segment before it, with no break at the seam. */
+function sliceGoesOn(next: LayoutSeg | undefined): boolean {
+  return next !== undefined && 'text' in next && next.continuesPiece === true && next.joinPrev === true;
 }
 
 function placedAdvanceExceeds(
@@ -691,7 +693,9 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     return;
   }
 
-  const admitsTrailingOverflowPunctuation = trailingOverflowPunctuationHangs(
+  // FORMATTING_SEAM_NO_BREAK: a mark hangs at the end of its segment; the
+  // one a formatting seam only cuts it from goes on in the next slice.
+  const admitsTrailingOverflowPunctuation = !sliceGoesOn(breakerState.queue.peek()) && trailingOverflowPunctuationHangs(
     context, s, breakerState.currentWidth + kernedSpacePair, breakerState.currentLine.length > 0,
     () => lineEndCharacter(breakerState.currentLine));
 
@@ -1823,22 +1827,33 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
       // The established rules have no such retraction and keep the leader
-      // past the line end, with two exceptions:
-      // - FORMATTING_SEAM_NO_BREAK: the formatting slice of an in-run piece
-      //   is cut at this seam by width (seamBreakable), as the one segment
-      //   a single run holds the piece in is, unless the slice is one mark
-      //   in a paragraph that lets punctuation run past the text extent
-      //   (§17.3.1.21 overflowPunct);
-      // - with overflowPunct off, a member joined across a font slot after
-      //   a CJK or South-East Asian character that may begin a line pulls
-      //   that character down with it, as a mark the CJK path breaks does.
-      //   A Latin word or a number before it is never cut for it: there
-      //   (and after a mark that may not begin a line, which would take the
-      //   text before it along) the leader stays.
+      // past the line end, with one exception: with overflowPunct off, a
+      // member joined across a font slot after a CJK or South-East Asian
+      // character that may begin a line pulls that character down with it,
+      // as a mark the CJK path breaks does. A Latin word or a number before
+      // it is never cut for it: there (and after a mark that may not begin
+      // a line, which would take the text before it along) the leader stays.
+      // FORMATTING_SEAM_NO_BREAK: a formatting slice is no member of its
+      // own. It is placed as the rest of the one segment a single run holds
+      // its piece in (`head`, where that begins on this line): kept past
+      // the line end where that segment is (pieceStays: a glued leader
+      // that begins at or past the line end stays whole), and cut by width
+      // otherwise, whatever character leads the slice. One mark that ends
+      // its piece at a line end still inside the band stays in a paragraph
+      // that lets punctuation run past the text extent (§17.3.1.21
+      // overflowPunct: one character), as a member of its own did before.
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
       const tablesRetract = gluedMemberMayRetract(s, context.kinsoku);
-      const sliceCut = !tablesRetract && s.continuesPiece === true && (!context.overflowPunct
-        || graphemeClusterOffsets(s.text).some((offset) => offset > 0 && offset < s.text.length));
+      const headIndex = s.continuesPiece === true ? pieceHeadIndex(breakerState.currentLine, s) : -1;
+      const head = breakerState.currentLine[headIndex] as LayoutTextSeg | undefined;
+      const headLeads = head?.joinPrev === true && head.hardJoinPrev !== true
+        && context.lineEdgeRules.lineStartForbidden.has(head.text.codePointAt(0) ?? -1);
+      const pieceStays = headLeads
+        && !(availW() - (breakerState.currentWidth - lineAdvanceFrom(breakerState.currentLine, headIndex)) > 0);
+      const markStays = Boolean(context.overflowPunct) && tableLeader && !sliceGoesOn(breakerState.queue.peek())
+        && fitsLineWidth(breakerState.currentWidth, availW())
+        && !graphemeClusterOffsets(s.text).some((offset) => offset > 0 && offset < s.text.length);
+      const sliceCut = !tablesRetract && s.continuesPiece === true && !markStays;
       const lineEnd = lineEndCharacter(breakerState.currentLine);
       const lineEndCp = lineEnd?.codePointAt(0) ?? -1;
       const establishedRetract = !tablesRetract && !context.overflowPunct
@@ -1859,7 +1874,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && lineClusterContinuation(breakerState.currentLine, s) === 0
-        && !(tableLeader && !sliceCut)
+        && !(tableLeader && !sliceCut) && !pieceStays
         && placedAdvanceExceeds(context, s, s.text);
       // A hard-joined member (WORD_GLUE_CHARACTER_NO_BREAK, an authored
       // noBreakHyphen) of a unit wider than its line, none of whose
@@ -1944,8 +1959,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         // FORMATTING_SEAM_NO_BREAK: the rest of a formatting slice goes on
         // as ordinary text instead, as the rest of the one segment a single
         // run holds its piece in does (the top of this function), so the
-        // line's end is still retracted for it; unless that segment would
-        // be a glued member cut the same way itself (sliceOfSeamCutPiece).
+        // line's end is still retracted for it; unless that segment is a
+        // glued member cut the same way itself (its cut ends the line).
         if (split > 0) {
           const prefix = s.text.slice(0, split);
           const pw = strNaturalAdvance(s, prefix);
@@ -1963,7 +1978,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
             desc,
           );
         }
-        if (s.continuesPiece !== true || sliceOfSeamCutPiece(breakerState.currentLine, s, context.lineEdgeRules)) {
+        if (s.continuesPiece !== true
+          || (head?.joinPrev === true && head.hardJoinPrev !== true && head.breakBefore !== false && !headLeads)) {
           flush(undefined, false, advanceLineBoundary(s.src!, split));
         }
         queueEmergencyTail(s, split);
