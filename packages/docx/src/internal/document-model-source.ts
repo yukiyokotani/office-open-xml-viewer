@@ -124,7 +124,7 @@ export async function loadDocxModelSource(
       effectiveModelSources(opts.legacyDoc, opts.odt), 'docx', new Uint8Array(buffer), control?.cancellation && signal,
     );
     if (!selected) return DocxDocument.load(buffer, { ...opts, legacyDoc: undefined, odt: undefined });
-    const sourceLoad = beginModelSourceLoad(selected, 'docx');
+    const sourceLoad = beginModelSourceLoad(selected, 'docx', control?.cancellation);
     try {
     // Resolve the container on the main thread before spinning up the worker.
     // Container errors remain typed OoxmlError instances here; `instanceof`

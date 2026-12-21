@@ -60,7 +60,7 @@ import {
   respondToWorkerSvgDecodeRequest,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
-import { disposeOnAbort, engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -562,13 +562,12 @@ export class XlsxWorkbook {
       : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, createParseWorker);
     const worker = await workerPool.acquire();
     let wb: XlsxWorkbook | undefined;
-    let releaseAbort = () => {};
     try {
       const loading = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);
       wb = loading;
       // An abort tears the half-built workbook down at once, which rejects its
       // pending worker requests so the awaits below end.
-      releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+      cancellation?.add(() => loading.destroy());
       throwIfAborted(signal, XLSX_LOAD_ABORTED);
       wb.metrics = metrics;
       await wb._load(
@@ -591,8 +590,6 @@ export class XlsxWorkbook {
       worker.release(undefined);
       disposeRejectedLoad(worker.worker, rejectedWorkbook ? () => rejectedWorkbook.destroy() : undefined);
       throw error;
-    } finally {
-      releaseAbort();
     }
     } catch (error) {
       metrics.fail(error);

@@ -67,7 +67,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
-import { disposeOnAbort, engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
@@ -572,7 +572,6 @@ export class PptxPresentation {
       : workerRecyclingPool(`pptx:parse:${wasmUrl}`, createParseWorker);
     const worker = await workerPool.acquire();
     let pres: PptxPresentation | undefined;
-    let releaseAbort = () => {};
     try {
       const loading = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
       pres = loading;
@@ -581,7 +580,7 @@ export class PptxPresentation {
       // An abort tears the half-built presentation down at once: its pending
       // worker requests reject, and destroy() settles a progressive load's
       // first publication, so the awaits below end.
-      releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+      cancellation?.add(() => loading.destroy());
       throwIfAborted(signal, PPTX_LOAD_ABORTED);
       pres._metrics = metrics;
       if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
@@ -656,8 +655,6 @@ export class PptxPresentation {
       worker.release(undefined);
       disposeRejectedLoad(worker.worker, rejectedPresentation ? () => rejectedPresentation.destroy() : undefined);
       throw error;
-    } finally {
-      releaseAbort();
     }
     } catch (error) {
       metrics.fail(error);

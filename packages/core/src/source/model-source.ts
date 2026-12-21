@@ -23,7 +23,7 @@ import { normalizeInternalLimitScale } from '../worker/resource-policy.js';
  * content never selects, extends or rewrites a module URL or its config.
  */
 
-import { throwIfAborted } from '../internal/abort.js';
+import { createAbortError, throwIfAborted, type LoadCancellation } from '../internal/abort.js';
 
 const ABORT_MESSAGE = 'model source load was aborted';
 
@@ -246,11 +246,15 @@ export interface AdmittedModelSourceLoad {
 
 /**
  * Start the selected source's load and validate what it returned. The caller
- * must call `release()` exactly when the load settles.
+ * must call `release()` exactly when the load settles. Given the
+ * cancellation of a caller-signal load (#2674), an abort releases the source
+ * at once instead, and an abort inside `beginLoad()` throws here, before the
+ * caller starts a worker.
  */
 export function beginModelSourceLoad(
   source: ModelSource,
   target: ModelSourceTarget,
+  cancellation?: LoadCancellation,
 ): AdmittedModelSourceLoad {
   const load: unknown = source.beginLoad();
   if (typeof load !== 'object' || load === null) {
@@ -268,6 +272,8 @@ export function beginModelSourceLoad(
     release.call(load);
   };
   try {
+    cancellation?.add(releaseOnce);
+    if (cancellation?.cancelled) throw createAbortError(ABORT_MESSAGE);
     const sourceModule = validateModelSourceModuleDescriptor(record.module, target);
     const transfer = record.transfer === undefined ? [] : record.transfer;
     if (!Array.isArray(transfer)) {

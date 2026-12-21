@@ -11,7 +11,7 @@ import {
   OoxmlResourceMetricsSession,
   type NormalizedOoxmlResourcePolicy,
 } from '@silurus/ooxml-core/worker';
-import { disposeOnAbort, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { beginModelSourceLoad, effectiveModelSources, modelSourceWorker, selectModelSource } from '@silurus/ooxml-core/internal/model-source';
 import { computeMdw, pinXlsxGridGeometry } from '../renderer.js';
 import { respondToHostLayoutRequest } from './host-layout.js';
@@ -103,7 +103,7 @@ export async function loadXlsxModelSource(
         return super.renderViewport(target, sheetIndex, viewport, resolved);
       }
     }
-    const load = beginModelSourceLoad(selected, 'xlsx');
+    const load = beginModelSourceLoad(selected, 'xlsx', cancellation);
     try {
       metrics.setSourceBytes(buffer.byteLength);
       metrics.checkpoint('container ready');
@@ -112,12 +112,11 @@ export async function loadXlsxModelSource(
         : new (await import('../worker-source.ts?worker&inline')).default();
       let workbook: SourceWorkbook | undefined;
       const wiredWorker = sourceWorker(worker, load, opts, (mdw) => { if (workbook) workbook.sourceMdw = mdw; });
-      let releaseAbort = () => {};
       try {
         const loading = new SourceWorkbook(wiredWorker, mode, opts.wasmUrl);
         workbook = loading;
         // As XlsxWorkbook.load: an abort destroys the half-built workbook.
-        releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+        cancellation?.add(() => loading.destroy());
         throwIfAborted(signal, 'XLSX workbook load was aborted');
         const state = workbook as unknown as MutableWorkbook;
         state.metrics = metrics;
@@ -133,8 +132,6 @@ export async function loadXlsxModelSource(
         const rejected = workbook;
         disposeRejectedLoad(worker, rejected ? () => rejected.destroy() : undefined);
         throw error;
-      } finally {
-        releaseAbort();
       }
     } finally {
       load.release();

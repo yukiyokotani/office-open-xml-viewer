@@ -92,24 +92,45 @@ interface CancellableMetrics {
 }
 
 /**
- * The resource-metrics side of one engine load given a caller's signal. The
- * load binds each metrics session it opens here. An abort fails the bound
- * session, so the app receives the `error` report before `load()` rejects (as
- * for any failed load), and a session finishes once: nothing more reaches the
- * app. A session bound after the abort is discarded without a report.
+ * The abort side of one engine load given a caller's signal, run by
+ * {@link settleLoad} before `load()` rejects:
+ * - The load binds each metrics session it opens. An abort fails the bound
+ *   session, so the app receives the `error` report before the rejection (as
+ *   for any failed load), and a session finishes once: nothing more reaches
+ *   the app. A session bound after the abort is discarded without a report.
+ * - The load adds cleanups for what it holds (its half-built engine, an
+ *   admitted model source). An abort runs each once, at once, even while the
+ *   acquisition still awaits work it cannot interrupt. Once load() settles
+ *   the signal is no longer observed, so the cleanups never run and the
+ *   load's own teardown applies. A cleanup added after the abort runs at
+ *   once; each must be idempotent.
  */
 export class LoadCancellation {
   private session?: CancellableMetrics;
-  private cancelled = false;
+  private readonly cleanups = new Set<() => void>();
+  cancelled = false;
 
   bind(session: CancellableMetrics): void {
     if (this.cancelled) session.discard();
     else this.session = session;
   }
 
+  add(cleanup: () => void): void {
+    if (this.cancelled) cleanup();
+    else this.cleanups.add(cleanup);
+  }
+
   cancel(error: Error): void {
     this.cancelled = true;
     this.session?.fail(error);
+    for (const cleanup of this.cleanups) {
+      try {
+        cleanup();
+      } catch {
+        // The load rejects with the abort; a cleanup failure has no reader.
+      }
+    }
+    this.cleanups.clear();
   }
 }
 

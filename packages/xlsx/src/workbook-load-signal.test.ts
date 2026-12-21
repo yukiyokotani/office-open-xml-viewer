@@ -357,3 +357,52 @@ describe('XlsxWorkbook.load settle boundary', () => {
     expect(live()).toBe(0);
   });
 });
+
+// An admitted model source is released when an abort rejects load(), not when
+// the acquisition later ends; an abort inside beginLoad() starts no worker.
+describe('XlsxWorkbook.load model-source release on abort', () => {
+  const descriptor = {
+    protocol: 'ooxml-model-source-module/v2', target: 'xlsx',
+    moduleUrl: 'https://example.test/source.mjs', config: {},
+  };
+  function claimingSource(beginLoad: () => void = () => {}) {
+    const release = vi.fn();
+    const source = {
+      target: 'xlsx', claim: () => true,
+      beginLoad: vi.fn(() => { beginLoad(); return { module: descriptor, release }; }),
+    };
+    return { source: source as never, release };
+  }
+
+  it('releases the source at the abort while the worker parse is pending', async () => {
+    installWorker();
+    const { controller, live } = countedSignal();
+    const { source, release } = claimingSource();
+    let releasedAtAbort: number | undefined;
+    onPost = () => {
+      if (releasedAtAbort !== undefined) return;
+      controller.abort();
+      releasedAtAbort = release.mock.calls.length;
+    };
+    expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(8), { signal: controller.signal, legacyXls: source })
+      .catch((e: unknown) => e));
+    expect(releasedAtAbort).toBe(1);
+    expect(release).toHaveBeenCalledOnce();
+    expect(live()).toBe(0);
+  });
+
+  it('starts no worker when beginLoad() aborts the signal', async () => {
+    installWorker();
+    const { controller, live } = countedSignal();
+    const { source, release } = claimingSource(() => controller.abort());
+    const constructed = vi.fn();
+    G.Worker = class extends SilentWorker { constructor() { super(); constructed(); } };
+    expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(8), { signal: controller.signal, legacyXls: source })
+      .catch((e: unknown) => e));
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(constructed).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+    expect(release).toHaveBeenCalledOnce();
+    expect(live()).toBe(0);
+  });
+});

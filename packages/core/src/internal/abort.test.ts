@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { settleLoad } from './abort.js';
+import { LoadCancellation, settleLoad } from './abort.js';
 import { OoxmlResourceMetricsSession } from '../worker/resource-debug.js';
 
 // #2674: the settle boundary of an engine load() given a caller's signal.
@@ -53,5 +53,19 @@ describe('settleLoad', () => {
     late().fail(new Error('late'));
     await ticks();
     expect(events).toEqual(['metrics:error', 'rejected']);
+  });
+});
+
+describe('LoadCancellation cleanups', () => {
+  it('runs each cleanup once at the abort and a late one at once', () => {
+    const cancellation = new LoadCancellation();
+    const calls: string[] = [];
+    cancellation.add(() => { calls.push('a'); throw new Error('ignored'); });
+    cancellation.add(() => calls.push('b'));
+    cancellation.cancel(new Error('abort'));
+    cancellation.cancel(new Error('again'));
+    expect(calls).toEqual(['a', 'b']);
+    cancellation.add(() => calls.push('late'));
+    expect(calls).toEqual(['a', 'b', 'late']);
   });
 });

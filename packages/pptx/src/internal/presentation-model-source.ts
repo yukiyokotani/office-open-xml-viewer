@@ -20,7 +20,7 @@ import type { PptxFontDemandFacts } from '../font-requests.js';
 import { PptxPresentation, type LoadOptions } from '../presentation.js';
 import type { TableRowHeightRule } from '../types.js';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
-import { disposeOnAbort, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 
 type MutablePresentation = {
   _metrics: OoxmlResourceMetricsSession;
@@ -100,7 +100,7 @@ export async function loadPptxModelSource(
     // with every source option cleared, so it is never offered again.
     const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer), signal);
     if (!choice) return unclaimed(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
-    const load = beginModelSourceLoad(choice.source, 'pptx');
+    const load = beginModelSourceLoad(choice.source, 'pptx', cancellation);
     // Row sizing follows the option that claimed the input: the `odp`
     // option (slot 1) sizes every table fixedUnlessSlack, so a provider whose
     // tables omit rowHeightRule still gets it; a provider filling both
@@ -115,7 +115,6 @@ export async function loadPptxModelSource(
       const wiredWorker = sourceWorker(worker, load, tableRowHeightRule);
       const renderers = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
       let presentation: PptxPresentation | undefined;
-      let releaseAbort = () => {};
       try {
         // TypeScript's private constructor is compile-time only. This friend
         // module owns source setup; the returned object remains the public class.
@@ -125,7 +124,7 @@ export async function loadPptxModelSource(
         const loading = new Constructor(wiredWorker, mode, opts.wasmUrl);
         presentation = loading;
         // As PptxPresentation.load: an abort destroys the half-built deck.
-        releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+        cancellation?.add(() => loading.destroy());
         throwIfAborted(signal, 'PPTX presentation load was aborted');
         const state = presentation as unknown as MutablePresentation;
         // As PptxPresentation.load: held until settleLoad's commit (#2674).
@@ -174,8 +173,6 @@ export async function loadPptxModelSource(
         const rejected = presentation;
         disposeRejectedLoad(worker, rejected ? () => rejected.destroy() : undefined);
         throw error;
-      } finally {
-        releaseAbort();
       }
     } finally {
       load.release();
