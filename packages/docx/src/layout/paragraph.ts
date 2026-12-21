@@ -1642,17 +1642,12 @@ function withDecorationClippedAt(placement: TextPlacement, endPt: number): TextP
  * from where it is painted to where the next one along the line is, the
  * first from the piece's start and the last to its end. A span of mixed
  * direction has several.
- *
- * `draws`: TextPlacement.paintDraws, with `span` an index of `spans`. Work
- * and output are linear in the clusters (and their order along the line). */
+ */
 function paintSpanStretches(
   placement: TextPlacement,
   spans: readonly Pick<PaintSpanPlan, 'range' | 'color' | 'background' | 'leadPt'>[],
   extentPt: number,
-): Readonly<{
-  stretches: readonly Readonly<{ span: number; fromPt: number; toPt: number }>[];
-  draws: NonNullable<TextPlacement['paintDraws']>;
-}> {
+): readonly Readonly<{ span: number; fromPt: number; toPt: number }>[] {
   const { clusters } = placement;
   const visual = visualClusters(placement);
   const shiftPt = placement.origin.xPt - placement.bounds.xPt;
@@ -1679,65 +1674,7 @@ function paintSpanStretches(
     if (last?.span === owners[cluster]) last.toPt = Math.max(last.toPt, toPt);
     else stretches.push({ span: owners[cluster]!, fromPt: last?.toPt ?? 0, toPt: Math.max(last?.toPt ?? 0, toPt) });
   });
-  // Spans of one colour over one background are one paint: the first of
-  // them that owns a cluster draws for all.
-  const firstOfPaint = new Map<string, number>();
-  const paints: number[] = [];
-  for (const owner of owners) {
-    if (paints[owner] !== undefined) continue;
-    const key = JSON.stringify([spans[owner]!.color, spans[owner]!.background ?? null]);
-    if (!firstOfPaint.has(key)) firstOfPaint.set(key, owner);
-    paints[owner] = firstOfPaint.get(key)!;
-  }
-  const draws: NonNullable<TextPlacement['paintDraws']>[number][] = [];
-  placement.paintOps.forEach((operation, op) => {
-    // The operation's clusters (operations need not be in source order).
-    let low = 0;
-    let high = clusters.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (clusters[middle]!.range.end <= operation.range.start) low = middle + 1;
-      else high = middle;
-    }
-    const members: number[] = [];
-    for (let index = low; index < clusters.length && clusters[index]!.range.start < operation.range.end; index += 1) {
-      members.push(index);
-    }
-    const paintOf = (cluster: number): number => paints[owners[cluster]!]!;
-    const first = paintOf(members[0] ?? Math.min(low, clusters.length - 1));
-    if (members.every((member) => paintOf(member) === first)) {
-      draws.push({ op, span: first });
-      return;
-    }
-    // Its clusters in runs of one paint along the line: each run's stretch
-    // begins where its first cluster does. The first is open to the left
-    // and the last to the right; a run without extent draws nothing.
-    members.sort(alongLine);
-    const clips = new Map<number, { fromPt?: number; toPt?: number }[]>();
-    let fromPt: number | undefined;
-    for (let at = 0; at < members.length;) {
-      const paint = paintOf(members[at]!);
-      let end = at + 1;
-      while (end < members.length && paintOf(members[end]!) === paint) end += 1;
-      const toPt = end < members.length ? startsPt[members[end]!]! : undefined;
-      if (fromPt === undefined || toPt === undefined || toPt > fromPt) {
-        const clip = clips.get(paint) ?? [];
-        const prior = clip.at(-1);
-        // (Around a run without extent, two runs of one paint are one.)
-        if (prior && prior.toPt === fromPt && fromPt !== undefined) {
-          if (toPt === undefined) delete prior.toPt;
-          else prior.toPt = toPt;
-        } else {
-          clip.push({ ...(fromPt !== undefined ? { fromPt } : {}), ...(toPt !== undefined ? { toPt } : {}) });
-        }
-        clips.set(paint, clip);
-        fromPt = toPt;
-      }
-      at = end;
-    }
-    for (const [paint, clip] of clips) draws.push({ op, span: paint, clip });
-  });
-  return { stretches, draws };
+  return stretches;
 }
 
 /** Adjacent underlined source runs form one visual rule. Use a common
@@ -2576,8 +2513,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       // FORMATTING_SEAM_NO_BREAK: the piece keeps the geometry of the one
       // text; each run's stretch of it takes that run's colour, decoration
       // and background (TextPlacement.paintSpans).
-      const spanLayout = paintPlan ? paintSpanStretches(placed, paintPlan, widthPt + ownedTrailingSlackPt) : undefined;
-      const stretches = spanLayout?.stretches;
+      const stretches = paintPlan ? paintSpanStretches(placed, paintPlan, widthPt + ownedTrailingSlackPt) : undefined;
       const spanned: TextPlacement = !stretches || !paintPlan ? placed : (() => {
         const spanDecorations: TextDecorationLayout[] = [];
         const fragments: NonNullable<TextPlacement['highlightFragments']>[number][] = [];
@@ -2631,9 +2567,6 @@ export function planLine(input: PlanLineInput): LineLayout {
         // (A span that owns no cluster has no stretch and is not published.)
         const intervals: { fromPt: number; toPt: number }[][] = [];
         for (const { span, fromPt, toPt } of stretches) (intervals[span] ??= []).push({ fromPt, toPt });
-        const published: number[] = [];
-        let count = 0;
-        paintPlan.forEach((_, index) => { if (intervals[index]) published[index] = count++; });
         return {
           ...unpainted,
           ...(fragments.length > 0 ? { highlightFragments: fragments } : {}),
@@ -2650,7 +2583,6 @@ export function planLine(input: PlanLineInput): LineLayout {
             ...(span.background ? { background: span.background } : {}),
             intervals: intervals[index],
           }] : []),
-          paintDraws: spanLayout!.draws.map((draw) => ({ ...draw, span: published[draw.span]! })),
         };
       })();
       // `word-snap-to-chars-terminal-underline`

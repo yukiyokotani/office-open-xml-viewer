@@ -69,7 +69,6 @@ export function sourceOwnedTextPlacements(placement: TextPlacement): readonly So
         sourceRuns: undefined,
         // (The spans' intervals are the piece's, not the part's.)
         paintSpans: undefined,
-        paintDraws: undefined,
         // A part's text and clusters are its own; the piece's plan is not.
         kashidaInsertions: undefined,
         sourceRunIndex: owner.sourceRunIndex,

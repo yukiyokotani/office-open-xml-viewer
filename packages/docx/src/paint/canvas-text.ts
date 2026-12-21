@@ -6,6 +6,7 @@ import {
 import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { fillRetainedText, strokeRetainedText } from './canvas-text-fill.js';
 import { paintTextEffects, towardsWhite } from './canvas-text-effects.js';
+import { paintSpanDraws } from './paint-span-draws.js';
 import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
 import type { CanvasPaintContext, PaintCanvas2D } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
@@ -482,7 +483,7 @@ function paintLineContents(
           fills = tinted.get(tint) ?? colors.map((spanColor) => towardsWhite(context, spanColor, tint));
           tinted.set(tint, fills);
         }
-        for (const draw of placement.paintDraws ?? []) {
+        for (const draw of paintSpanDraws(placement)) {
           const op = placement.paintOps[draw.op]!;
           if (stroke) ctx.strokeStyle = colors[draw.span]!;
           else ctx.fillStyle = fills[draw.span]!;

@@ -8,6 +8,12 @@ import { buildSegments, type LayoutTextSeg } from './line-layout.js';
 import type { TextPlacement } from './layout/types.js';
 import type { DocRun } from './types.js';
 import { renderDocumentToCanvas } from './renderer.js';
+import { paintSpanDraws } from './paint/paint-span-draws.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DocxArchive } from './wasm/docx_parser.js';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { DocxDocumentModel } from './types.js';
 
 // FORMATTING_SEAM_NO_BREAK: runs that differ only in paint (colour, shading,
 // highlight, underline, strike) are one text for layout. Every case lays one
@@ -39,6 +45,30 @@ interface Laid {
 
 const KERNED = '<w:kern w:val="2"/>';
 
+/** Asserts that paint fills every operation of a piece in several paints
+ * exactly once: in the order of the operations, each whole, or under clips
+ * that partition the line. Returns whether the piece holds several. */
+function expectEveryOperationDrawnOnce(placement: TextPlacement): boolean {
+  if (!placement.paintSpans) return false;
+  const draws = paintSpanDraws(placement);
+  expect(draws.map((draw) => draw.op)).toEqual([...draws.map((draw) => draw.op)].sort((left, right) => left - right));
+  expect([...new Set(draws.map((draw) => draw.op))]).toEqual(placement.paintOps.map((_, index) => index));
+  placement.paintOps.forEach((_, op) => {
+    const own = draws.filter((draw) => draw.op === op);
+    for (const draw of own) expect(placement.paintSpans![draw.span]).toBeDefined();
+    if (own.length === 1 && !own[0]!.clip) return;
+    const clips = own.flatMap((draw) => draw.clip!).sort((left, right) =>
+      (left.fromPt ?? Number.NEGATIVE_INFINITY) - (right.fromPt ?? Number.NEGATIVE_INFINITY));
+    expect(clips[0]!.fromPt).toBeUndefined();
+    expect(clips.at(-1)!.toPt).toBeUndefined();
+    clips.slice(1).forEach((clip, index) => {
+      expect(clip.fromPt).toBe(clips[index]!.toPt);
+      expect(clip.fromPt).toBeDefined();
+    });
+  });
+  return true;
+}
+
 /** `properties` with {@link KERNED} lay out on the probe canvas that kerns
  * `AV` and `VA`. */
 function laid(parts: readonly string[], options: Options, alternate = COLOUR, properties = ''): Laid {
@@ -60,6 +90,7 @@ function laidXml(xml: string, options: Options, text: string, kerned = false): L
       for (const placement of line.placements) {
         if (placement.kind !== 'text') continue;
         const text: TextPlacement = placement;
+        expectEveryOperationDrawnOnce(text);
         for (const operation of text.paintOps) {
           ops.push(`${row}:${operation.text}:${(text.origin.xPt + operation.offset.xPt).toFixed(4)}`);
         }
@@ -468,6 +499,31 @@ describe('the paint of a piece that holds several runs', () => {
     expect(many).toHaveLength(400);
     expect(many.some((entry) => entry.includes(' in '))).toBe(false);
   });
+
+  it('fills every operation of every piece of the public corpus exactly once', () => {
+    // Every text placement of every story (bodies, cells, headers, notes,
+    // text boxes and their projected vertical and stacked text).
+    const root = new URL('../public/corpus/', import.meta.url);
+    let pieces = 0;
+    for (const file of readdirSync(root).filter((name) => name.endsWith('.docx')).sort()) {
+      const archive = new DocxArchive(new Uint8Array(readFileSync(new URL(file, root))));
+      let doc: DocxDocumentModel;
+      try { doc = JSON.parse(new TextDecoder().decode(archive.parse())) as DocxDocumentModel; }
+      finally { archive.free(); }
+      const seen = new WeakSet<object>();
+      const visit = (value: unknown): void => {
+        if (!value || typeof value !== 'object' || seen.has(value)) return;
+        seen.add(value);
+        if ('kind' in value && value.kind === 'text' && 'paintOps' in value && 'clusters' in value) {
+          if (expectEveryOperationDrawnOnce(value as TextPlacement)) pieces += 1;
+          return;
+        }
+        for (const [key, child] of Object.entries(value)) if (key !== 'source') visit(child);
+      };
+      visit(layoutDocument(doc, createLayoutServices(doc, { measureContext: canvas() })).pages);
+    }
+    expect(pieces).toBeGreaterThan(0);
+  }, 120_000);
 
   /** The pixels of the first page, drawn by a canvas that shapes. */
   async function pixels(xml: string, options: Options): Promise<Uint8ClampedArray> {

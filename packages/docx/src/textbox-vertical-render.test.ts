@@ -203,6 +203,28 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(norm(glyphs.find((g) => g.text === 'A')!.angleDeg)).toBeCloseTo(angle);
   });
 
+  it('draws every glyph of stacked text that holds runs of several colours, each in its run colour', () => {
+    // FORMATTING_SEAM_NO_BREAK: the two runs are one piece in two paints.
+    // The stacked projection replaces its operations with one per glyph;
+    // paint reads what to fill off the operations it is given.
+    const { ctx } = makeMatrixCtx();
+    const drawn: string[] = [];
+    const fillText = ctx.fillText.bind(ctx);
+    ctx.fillText = ((text: string, x: number, y: number) => {
+      drawn.push(`${text} ${String(ctx.fillStyle).toLowerCase()}`);
+      fillText(text, x, y);
+    }) as typeof ctx.fillText;
+    acquireAndPaintShapeTextBox({
+      type: 'shape', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
+      textVert: 'wordArtVert', textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      textBlocks: [{ text: 'ABCDEF', fontSizePt: 20, alignment: 'left', runs: [
+        { text: 'ABC', fontSizePt: 20, fontFamily: 'NotInMetrics', color: '000000' },
+        { text: 'DEF', fontSizePt: 20, fontFamily: 'NotInMetrics', color: 'FF0000' },
+      ] }],
+    } as unknown as Parameters<typeof acquireAndPaintShapeTextBox>[0], 0, 0, 200, 200, ctx, 1, {});
+    expect(drawn).toEqual(['A #000000', 'B #000000', 'C #000000', 'D #ff0000', 'E #ff0000', 'F #ff0000']);
+  });
+
   it('rotates ordinary text around its shape center without mirroring readable glyphs', () => {
     const original = makeMatrixCtx();
     const rotated = makeMatrixCtx();
