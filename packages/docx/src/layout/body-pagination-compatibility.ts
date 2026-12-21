@@ -272,7 +272,7 @@ const GRID_PLAIN_TEXT_KEYS = new Set([
   'fontWeight', 'fontStyle', 'direction', 'writingMode', 'characterSpacingPt',
   'characterScale', 'fitText', 'kerning', 'ownedTrailingSlackPt', 'hyperlink',
   // The colours of runs that share the piece: glyph paint, as `color`.
-  'paintSpans',
+  'paintSpans', 'paintDraws',
   // Position data for readers of the piece's geometry, not paint.
   'kashidaInsertions',
 ]);

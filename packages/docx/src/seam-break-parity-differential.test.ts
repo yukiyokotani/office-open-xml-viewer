@@ -453,6 +453,17 @@ describe('the paint of a piece that holds several runs', () => {
     expect(await painted(r('i', floored + black) + r('i', floored + COLOUR), { widthPt: 200 }))
       .toEqual(['text #000000 i@0', 'text #c00000 i@0']);
     expect(await painted(r('ii', floored + black), { widthPt: 200 })).toEqual(['text #000000 i@0', 'text #000000 i@0']);
+    // Glyphs that overlap lie over each other in the order of the text,
+    // whichever runs share a colour.
+    expect(await painted(r('i', floored + black) + r('i', floored + COLOUR) + r('i', floored + black), { widthPt: 200 }))
+      .toEqual(['text #000000 i@0', 'text #c00000 i@0', 'text #000000 i@0']);
+    // So does every pass of a run effect (the shadows, then the glyphs).
+    const shadowed = await painted(['000000', 'C00000', '000000'].map((colour) =>
+      r('i', `${floored}<w:shadow/><w:color w:val="${colour}"/>`)).join(''), { widthPt: 200 });
+    expect(shadowed).toHaveLength(6);
+    expect(shadowed.slice(3)).toEqual(['text #000000 i@0', 'text #c00000 i@0', 'text #000000 i@0']);
+    expect(shadowed[0]).toBe(shadowed[2]);
+    expect(shadowed[1]).not.toBe(shadowed[0]);
     const many = await painted(runs([...'i'.repeat(400)], floored, COLOUR), { widthPt: 200 });
     expect(many).toHaveLength(400);
     expect(many.some((entry) => entry.includes(' in '))).toBe(false);
@@ -482,6 +493,22 @@ describe('the paint of a piece that holds several runs', () => {
           + r('iiAVAVfifi'.slice(cut), properties + black), { widthPt: 150 });
         expect(Buffer.from(split.buffer).equals(Buffer.from(whole.buffer)), `${properties} cut at ${cut}`).toBe(true);
       }
+    }
+    // Overlapping glyphs of three runs (condensed onto each other; each
+    // glyph is a cluster and an operation of its own) lie over each other
+    // in the order of the text: the pixels of the same runs as pieces of
+    // their own, which are drawn run by run.
+    const tight = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:spacing w:val="-180"/>';
+    const three = (seam: string) => pixels(r('i', tight + black) + r('i', tight + COLOUR + seam)
+      + r('i', tight + black), { widthPt: 150 });
+    // (A seam of another kind that changes no glyph.)
+    expect(Buffer.from((await three('')).buffer).equals(Buffer.from((await three('<w:snapToGrid w:val="0"/>')).buffer))).toBe(true);
+    // Every pass of a run effect draws the operations in that order too,
+    // pass by pass, as one run's are.
+    for (const effect of ['<w:shadow/>', '<w:outline/>', '<w:emboss/>', '<w:imprint/>']) {
+      const whole = await pixels(r('iii', tight + effect), { widthPt: 150 });
+      const split = await pixels(r('i', tight + effect) + r('i', tight + effect + black) + r('i', tight + effect), { widthPt: 150 });
+      expect(Buffer.from(split.buffer).equals(Buffer.from(whole.buffer)), effect).toBe(true);
     }
     const rtl = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="40"/>';
     const options = { widthPt: 150, paragraphProperties: '<w:bidi/>' };

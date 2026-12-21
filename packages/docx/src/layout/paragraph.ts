@@ -1643,16 +1643,15 @@ function withDecorationClippedAt(placement: TextPlacement, endPt: number): TextP
  * first from the piece's start and the last to its end. A span of mixed
  * direction has several.
  *
- * `draws`, by span: the operations paint fills in that span's colour
- * (TextPlacement.paintSpans). Work and output are linear in the clusters
- * (and their order along the line). */
+ * `draws`: TextPlacement.paintDraws, with `span` an index of `spans`. Work
+ * and output are linear in the clusters (and their order along the line). */
 function paintSpanStretches(
   placement: TextPlacement,
   spans: readonly Pick<PaintSpanPlan, 'range' | 'color' | 'background' | 'leadPt'>[],
   extentPt: number,
 ): Readonly<{
   stretches: readonly Readonly<{ span: number; fromPt: number; toPt: number }>[];
-  draws: readonly NonNullable<TextPlacement['paintSpans']>[number]['draws'][];
+  draws: NonNullable<TextPlacement['paintDraws']>;
 }> {
   const { clusters } = placement;
   const visual = visualClusters(placement);
@@ -1690,7 +1689,7 @@ function paintSpanStretches(
     if (!firstOfPaint.has(key)) firstOfPaint.set(key, owner);
     paints[owner] = firstOfPaint.get(key)!;
   }
-  const draws: NonNullable<TextPlacement['paintSpans']>[number]['draws'][number][][] = spans.map(() => []);
+  const draws: NonNullable<TextPlacement['paintDraws']>[number][] = [];
   placement.paintOps.forEach((operation, op) => {
     // The operation's clusters (operations need not be in source order).
     let low = 0;
@@ -1707,7 +1706,7 @@ function paintSpanStretches(
     const paintOf = (cluster: number): number => paints[owners[cluster]!]!;
     const first = paintOf(members[0] ?? Math.min(low, clusters.length - 1));
     if (members.every((member) => paintOf(member) === first)) {
-      draws[first]!.push({ op });
+      draws.push({ op, span: first });
       return;
     }
     // Its clusters in runs of one paint along the line: each run's stretch
@@ -1736,7 +1735,7 @@ function paintSpanStretches(
       }
       at = end;
     }
-    for (const [paint, clip] of clips) draws[paint]!.push({ op, clip });
+    for (const [paint, clip] of clips) draws.push({ op, span: paint, clip });
   });
   return { stretches, draws };
 }
@@ -2629,6 +2628,12 @@ export function planLine(input: PlanLineInput): LineLayout {
           });
         }
         const { highlight: _highlight, background: _background, highlightFragments: _fragments, ...unpainted } = placed;
+        // (A span that owns no cluster has no stretch and is not published.)
+        const intervals: { fromPt: number; toPt: number }[][] = [];
+        for (const { span, fromPt, toPt } of stretches) (intervals[span] ??= []).push({ fromPt, toPt });
+        const published: number[] = [];
+        let count = 0;
+        paintPlan.forEach((_, index) => { if (intervals[index]) published[index] = count++; });
         return {
           ...unpainted,
           ...(fragments.length > 0 ? { highlightFragments: fragments } : {}),
@@ -2640,16 +2645,12 @@ export function planLine(input: PlanLineInput): LineLayout {
                   : line.topPt + line.advancePt / 2,
               )!
             : spanDecorations,
-          paintSpans: paintPlan.flatMap((span, index) => {
-            const intervals = stretches.filter((stretch) => stretch.span === index)
-              .map(({ fromPt, toPt }) => ({ fromPt, toPt }));
-            return intervals.length > 0 ? [{
-              range: span.range, sourceRunIndex: span.sourceRunIndex, color: span.color,
-              ...(span.background ? { background: span.background } : {}),
-              intervals,
-              draws: spanLayout!.draws[index]!,
-            }] : [];
-          }),
+          paintSpans: paintPlan.flatMap((span, index) => intervals[index] ? [{
+            range: span.range, sourceRunIndex: span.sourceRunIndex, color: span.color,
+            ...(span.background ? { background: span.background } : {}),
+            intervals: intervals[index],
+          }] : []),
+          paintDraws: spanLayout!.draws.map((draw) => ({ ...draw, span: published[draw.span]! })),
         };
       })();
       // `word-snap-to-chars-terminal-underline`

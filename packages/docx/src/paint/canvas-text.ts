@@ -5,7 +5,7 @@ import {
 } from '@silurus/ooxml-core';
 import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { fillRetainedText, strokeRetainedText } from './canvas-text-fill.js';
-import { paintTextEffects } from './canvas-text-effects.js';
+import { paintTextEffects, towardsWhite } from './canvas-text-effects.js';
 import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
 import type { CanvasPaintContext, PaintCanvas2D } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
@@ -470,35 +470,43 @@ function paintLineContents(
         }
         return deviceAxis ? (Math.round(deviceAxis[0] * xPt + deviceAxis[1]) - deviceAxis[1]) / deviceAxis[0] : xPt;
       };
-      for (const span of placement.paintSpans) {
-        if (span.draws.length === 0) continue;
-        const spanColor = resolvedTextColor(span.color, context);
-        ctx.fillStyle = spanColor;
-        const spanPass = (shiftXPt: number, shiftYPt: number, stroke: boolean): void => {
-          for (const draw of span.draws) {
-            const op = placement.paintOps[draw.op]!;
-            if (!draw.clip) {
-              paintOperation(op, shiftXPt, shiftYPt, stroke);
-              continue;
-            }
-            if (lang === undefined) ctx.save();
-            else saveCanvasState(ctx, lang);
-            ctx.beginPath();
-            for (const { fromPt, toPt } of draw.clip) {
-              const leftPt = fromPt === undefined ? placement.bounds.xPt - openPt
-                : onDevicePixel(placement.bounds.xPt + fromPt + shiftXPt);
-              const rightPt = toPt === undefined ? placement.bounds.xPt + openPt
-                : onDevicePixel(placement.bounds.xPt + toPt + shiftXPt);
-              ctx.rect(leftPt, placement.bounds.yPt - openPt, rightPt - leftPt, placement.bounds.heightPt + 2 * openPt);
-            }
-            ctx.clip();
+      const spans = placement.paintSpans;
+      const colors = spans.map((span) => resolvedTextColor(span.color, context));
+      /** By tint, then span: the pass's fill colour. */
+      const tinted = new Map<number, string[]>();
+      // The draws keep the order of the operations in every pass, so glyphs
+      // that overlap lie over each other as those of one run do.
+      const spanPass = (shiftXPt: number, shiftYPt: number, stroke: boolean, tint?: number): void => {
+        let fills = colors;
+        if (tint !== undefined) {
+          fills = tinted.get(tint) ?? colors.map((spanColor) => towardsWhite(context, spanColor, tint));
+          tinted.set(tint, fills);
+        }
+        for (const draw of placement.paintDraws ?? []) {
+          const op = placement.paintOps[draw.op]!;
+          if (stroke) ctx.strokeStyle = colors[draw.span]!;
+          else ctx.fillStyle = fills[draw.span]!;
+          if (!draw.clip) {
             paintOperation(op, shiftXPt, shiftYPt, stroke);
-            ctx.restore();
+            continue;
           }
-        };
-        if (placement.textEffects) paintTextEffects(placement.textEffects, spanColor, context, spanPass);
-        else spanPass(0, 0, false);
-      }
+          if (lang === undefined) ctx.save();
+          else saveCanvasState(ctx, lang);
+          ctx.beginPath();
+          for (const { fromPt, toPt } of draw.clip) {
+            const leftPt = fromPt === undefined ? placement.bounds.xPt - openPt
+              : onDevicePixel(placement.bounds.xPt + fromPt + shiftXPt);
+            const rightPt = toPt === undefined ? placement.bounds.xPt + openPt
+              : onDevicePixel(placement.bounds.xPt + toPt + shiftXPt);
+            ctx.rect(leftPt, placement.bounds.yPt - openPt, rightPt - leftPt, placement.bounds.heightPt + 2 * openPt);
+          }
+          ctx.clip();
+          paintOperation(op, shiftXPt, shiftYPt, stroke);
+          ctx.restore();
+        }
+      };
+      if (placement.textEffects) paintTextEffects(placement.textEffects, colors[0]!, context, spanPass);
+      else spanPass(0, 0, false);
     } else if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
     else paintPass(0, 0, false);
     ctx.letterSpacing = previousLetterSpacing;

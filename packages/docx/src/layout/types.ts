@@ -532,18 +532,8 @@ export interface TextPlacement {
    * in, from `bounds.xPt`; all spans' together tile the piece, and
    * `decorations` and `highlightFragments` hold every span's over them.
    *
-   * `draws` is what paint fills in the span's colour: operations of
-   * `paintOps` by index, ascending. An operation whose clusters are all
-   * of one paint is drawn once, whole. One that holds clusters of several
-   * is drawn once per paint under `clip`, the stretches of its own clusters
-   * in that paint (from `bounds.xPt`; an absent bound is open, so the clips
-   * of one operation partition the line and every bit of its ink is drawn
-   * exactly once: ink that overhangs a neighbouring cluster takes that
-   * cluster's paint). Spans of equal colour and background share one draw,
-   * listed with the first of them, so an operation is drawn at most once
-   * per distinct paint and per cluster it holds.
-   *
-   * `color`, `highlight` and `background` are not read for such a piece. */
+   * `color`, `highlight` and `background` are not read for such a piece;
+   * paint fills its text from `paintDraws`. */
   readonly paintSpans?: readonly Readonly<{
     range: TextRange;
     sourceRunIndex: number;
@@ -551,10 +541,27 @@ export interface TextPlacement {
     /** The highlight, else the run shading, behind the span's text. */
     background?: string;
     intervals: readonly Readonly<{ fromPt: number; toPt: number }>[];
-    draws: readonly Readonly<{
-      op: number;
-      clip?: readonly Readonly<{ fromPt?: number; toPt?: number }>[];
-    }>[];
+  }>[];
+  /** With `paintSpans`: what paint fills, in this order (that of
+   * `paintOps`, so glyphs that overlap lie over each other as in one run;
+   * every pass of a run effect draws the list again). Each entry is the
+   * operation `paintOps[op]` in the colour of `paintSpans[span]`. An
+   * operation whose clusters are all of one paint is drawn once, whole. One
+   * that holds clusters of several is drawn once per paint under `clip`,
+   * the stretches of its own clusters in that paint (from `bounds.xPt`; an
+   * absent bound is open, so the clips of one operation partition the line
+   * and every bit of its ink is drawn exactly once: ink that overhangs a
+   * neighbouring cluster takes that cluster's paint). Spans of equal colour
+   * and background are one paint, drawn in the colour of the first.
+   *
+   * An operation is drawn at most once per distinct paint and per cluster
+   * it holds, and every such draw shapes the whole operation (Canvas cannot
+   * draw part of a shaped text): one operation in N distinct paints costs N
+   * times its glyphs. Bounded by the operation's length, not linear in it. */
+  readonly paintDraws?: readonly Readonly<{
+    op: number;
+    span: number;
+    clip?: readonly Readonly<{ fromPt?: number; toPt?: number }>[];
   }>[];
   /** The route the text was measured through; paint applies its shorthand
    * and its language ({@link CanvasFontRoute.lang}, §17.3.2.20 w:lang). */
