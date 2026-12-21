@@ -20,7 +20,8 @@ const drawsByPlacement = new WeakMap<TextPlacement, readonly PaintSpanDraw[]>();
  * them: whatever projected the piece's operations after layout (a split
  * into glyphs, another orientation), every operation is drawn once.
  *
- * A cluster takes the span that names it (by index: source offsets may be
+ * An operation that names its span (TextPaintOp.paintSpan) is drawn in it.
+ * Otherwise a cluster takes the span that names it (by index: source offsets may be
  * rebased, the piece's own clusters are not). An operation
  * whose clusters are all of one paint is drawn once, whole. One that holds
  * clusters of several is drawn once per paint, clipped to the stretches
@@ -61,6 +62,11 @@ export function paintSpanDraws(placement: TextPlacement): readonly PaintSpanDraw
   }
   const draws: PaintSpanDraw[] = [];
   placement.paintOps.forEach((operation, op) => {
+    // (The rest of a cluster, in the paint of the run it is in.)
+    if (operation.paintSpan !== undefined && spans[operation.paintSpan]) {
+      draws.push({ op, span: operation.paintSpan });
+      return;
+    }
     // The spans of the operation's clusters (operations need not be in
     // source order; a span's clusters are contiguous in it).
     let low = 0;

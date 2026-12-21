@@ -10,6 +10,7 @@ import type { DocRun } from './types.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import { paintSpanDraws } from './paint/paint-span-draws.js';
 import { visualClusterStartXPt } from './layout/visual-cluster-geometry.js';
+import { inkJoinsAcross } from './line-breaker/text-sequence.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DocxArchive } from './wasm/docx_parser.js';
 import { layoutDocument } from './document-layout.js';
@@ -78,6 +79,29 @@ function expectEveryOperationDrawnOnce(placement: TextPlacement, runColors?: rea
     .toEqual(spans.flatMap((span, index) => [index === 0 ? 0 : spans[index - 1]!.clusters.end,
       index === spans.length - 1 ? placement.clusters.length : spans[index + 1]!.clusters.start]));
   const paint = (span: number) => JSON.stringify([spans[span]!.color, spans[span]!.background ?? null]);
+  // An operation that names its span (the rest of a cluster in another
+  // run's paint) is drawn once, whole, in it, and its text is that run's;
+  // every span that names no cluster is the paint of such an operation.
+  placement.paintOps.forEach((operation, op) => {
+    if (operation.paintSpan === undefined) return;
+    expect(draws.filter((draw) => draw.op === op)).toEqual([{ op, span: operation.paintSpan }]);
+    const owner = placement.sourceRuns?.find((candidate) =>
+      candidate.range.start <= operation.range.start && operation.range.end <= candidate.range.end);
+    if (!placement.sourceRuns) return;
+    expect(owner, `the run of the operation at ${operation.range.start}`).toBeDefined();
+    const span = spans[operation.paintSpan]!;
+    expect(owner!.sourceRunIndex).toBeGreaterThanOrEqual(span.sourceRunIndex);
+    if (spans[operation.paintSpan + 1]) expect(owner!.sourceRunIndex).toBeLessThan(spans[operation.paintSpan + 1]!.sourceRunIndex);
+    if (runColors) {
+      expect(span.color.kind === 'explicit' ? span.color.color.slice(1).toUpperCase() : null)
+        .toBe(runColors[owner!.sourceRunIndex]?.toUpperCase() ?? null);
+    }
+  });
+  spans.forEach((span, index) => {
+    if (span.clusters.start === span.clusters.end) {
+      expect(placement.paintOps.some((operation) => operation.paintSpan === index), `the operation of span ${index}`).toBe(true);
+    }
+  });
   spans.forEach((span, index) => {
     for (let at = span.clusters.start; at < span.clusters.end; at += 1) {
       const cluster = placement.clusters[at]!;
@@ -94,8 +118,8 @@ function expectEveryOperationDrawnOnce(placement: TextPlacement, runColors?: rea
       }
       // The draw over the cluster: of its operation, whole, or the one
       // whose clip holds the middle of where the cluster is painted.
-      const op = placement.paintOps.findIndex((operation) =>
-        operation.range.start <= cluster.range.start && cluster.range.start < operation.range.end);
+      const op = placement.paintOps.findIndex((operation) => operation.paintSpan === undefined
+        && operation.range.start <= cluster.range.start && cluster.range.start < operation.range.end);
       const own = draws.filter((draw) => draw.op === op);
       const atPt = visualClusterStartXPt(placement, at) - placement.bounds.xPt + cluster.advancePt / 2;
       const covering = own.filter((draw) => !draw.clip || draw.clip.some((clip) =>
@@ -162,13 +186,56 @@ function laidXml(xml: string, options: Options, text: string, kerned = false): L
   return { ends, clusters: clusters.sort(), ops: ops.sort(), paint };
 }
 
+/** Whether a seam of `parts` lies inside a grapheme cluster: the rest of
+ * the cluster is then an operation of its own (TextPaintOp.paintSpan), so
+ * the operations are not those of one run; lines and clusters are. */
+function cutsCluster(parts: readonly string[]): boolean {
+  const boundaries = new Set(graphemeClusterOffsets(parts.join('')));
+  let offset = 0;
+  return parts.slice(0, -1).some((part) => !boundaries.has(offset += part.length));
+}
+
+/** Whether a seam of `parts` is one whose paints cannot be drawn apart in
+ * one shaped text (text-sequence.ts inkJoinsAcross): the runs stay texts
+ * of their own there. */
+function joinsInk(parts: readonly string[]): boolean {
+  let before = '';
+  return parts.some((part) => {
+    const joins = inkJoinsAcross(before, part);
+    before += part;
+    return joins;
+  });
+}
+
+// The classes inkJoinsAcross names, by example.
+it('names the seams whose paints cannot be drawn apart in one shaped text', () => {
+  const joins = (before: string, after: string) => inkJoinsAcross(before, after);
+  // Cursive scripts, joined across the seam or not (Arabic, Syriac, N'Ko,
+  // Mongolian, Adlam), beside other text too.
+  for (const [before, after] of [['\u0628', '\u0628'], ['\u0628\u0627', '\u0628'], ['a', '\u0628'], ['\u0628 ', 'a'],
+    ['\u0712', '\u0712'], ['\u07ca', '\u07ca'], ['\u1820', '\u1820'], ['\u{1e922}', '\u{1e922}'], ['\u0628', '\u064e']]) {
+    expect(joins(before!, after!), `${before}|${after}`).toBe(true);
+  }
+  // Inside a cluster: right-to-left text, and a rest that takes an advance.
+  for (const [before, after] of [['\u05d0', '\u05b8'], ['\u{1F469}', '\u200d\u{1F469}'], ['\u{1F469}\u200d', '\u{1F469}'],
+    ['\u{1F1EF}', '\u{1F1F5}'], ['\u0e19', '\u0e33']]) {
+    expect(joins(before!, after!), `${before}|${after}`).toBe(true);
+  }
+  // One text: scripts that do not join, between clusters, and a mark
+  // without an advance after its base.
+  for (const [before, after] of [['a', 'b'], ['\u05d0', '\u05d1'], ['\u6f22', '\u5b57'], ['\u0e27', '\u0e34'], ['a', '\u0301'],
+    ['\u0e01', '\u0e32'], ['', 'a'], ['a', '']]) {
+    expect(joins(before!, after!), `${before}|${after}`).toBe(false);
+  }
+});
+
 /** Asserts that `parts` lay out exactly as their text in one run. */
 function expectAsOneRun(parts: readonly string[], options: Options, alternate = COLOUR, properties = ''): void {
   const whole = laid([parts.join('')], options, alternate, properties);
   const split = laid(parts, options, alternate, properties);
   expect(split.ends).toEqual(whole.ends);
   expect(split.clusters).toEqual(whole.clusters);
-  expect(split.ops).toEqual(whole.ops);
+  if (!cutsCluster(parts)) expect(split.ops).toEqual(whole.ops);
 }
 
 const TABS = (alignment: string) => `<w:tabs><w:tab w:val="${alignment}" w:pos="2400"/></w:tabs>`;
@@ -316,26 +383,43 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     }
   });
 
-  it('keeps the joined forms of cursive text across a paint seam', () => {
-    // The probe font narrows a joined U+0628; a real font also draws other
-    // glyphs for it. Neither is reproduced by text shaped in pieces, so the
-    // piece is one text with one operation, in two paints.
+  it('leaves letters that join across a paint seam to runs that are texts of their own', () => {
+    // Canvas fills a shaped text whole, and the extents of joined glyphs
+    // are not their clusters' advances: neither a clip nor a text drawn in
+    // parts gives each letter its paint. Such a seam stays the boundary it
+    // was (text-sequence.ts inkJoinsAcross), like a seam of another kind.
     const k = `${KERNED}<w:rtl/>`;
     const options = { widthPt: 100, paragraphProperties: '<w:bidi/>' };
-    const whole = laidXml(r('\u0628\u0628\u0628\u0628', k) + r('\u0628', `${k}<w:bCs/>`), options, '', true);
-    const split = laidXml(r('\u0628', k) + r('\u0628\u0628\u0628', k + COLOUR) + r('\u0628', `${k}<w:bCs/>`), options, '', true);
-    expect(split.clusters).toEqual(whole.clusters);
-    expect(split.ops).toEqual(whole.ops);
-    expect(split.ops.filter((operation) => operation.includes('\u0628\u0628\u0628\u0628'))).toHaveLength(1);
-    expect(split.paint.get(1)).not.toBe(split.paint.get(0));
-    // The same with a canvas that shapes: whatever face it draws with.
-    const shaped = (xml: string) => paragraphLayouts(parse(xml, options),
-      new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D)[0]!.lines.map((line) =>
-      line.placements.map((placement) => placement.kind === 'text'
-        ? [placement.text, placement.origin, placement.bounds, placement.clusters, placement.paintOps] : placement.kind));
-    const real = `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="40"/>`;
-    expect(shaped(r('\u0628', real) + r('\u0628\u0628\u0628', real + COLOUR) + r('\u0628', `${real}<w:bCs/>`)))
-      .toEqual(shaped(r('\u0628\u0628\u0628\u0628', real) + r('\u0628', `${real}<w:bCs/>`)));
+    const pieces = (xml: string, context = canvas(true)) => paragraphLayouts(parse(xml, options), context)[0]!.lines
+      .map((line) => line.placements.map((placement) => placement.kind === 'text'
+        ? [placement.text, placement.origin, placement.bounds, placement.clusters.map((cluster) => cluster.advancePt),
+          placement.paintOps.map((operation) => operation.text), placement.color] : placement.kind));
+    // (A seam of another kind that changes no glyph.)
+    const other = '<w:snapToGrid w:val="0"/>';
+    const real = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="40"/>';
+    for (const [properties, context] of [[k, canvas(true)],
+      [real, new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D]] as const) {
+      const split = pieces(r('\u0628', properties) + r('\u0628\u0628', properties + COLOUR), context);
+      expect(split).toEqual(pieces(r('\u0628', properties) + r('\u0628\u0628', properties + COLOUR + other), context));
+      expect(split[0]!.map((piece) => Array.isArray(piece) ? piece[0] : piece).sort()).toEqual(['\u0628', '\u0628\u0628']);
+    }
+    // Through a transparent mark too, and a mark in a paint of its own is
+    // a text of its own (a red fatha on a black letter).
+    for (const xml of [r('\u0628\u064e', k) + r('\u0628', k + COLOUR), r('\u0628', k) + r('\u064e', k + COLOUR)]) {
+      expect(pieces(xml)[0]).toHaveLength(2);
+    }
+    // Letters that do not join across the seam (alef joins only the letter
+    // before it) too: the clusters of a cursive word are not where its
+    // glyphs stand, least of all condensed. Nor does cursive text join a
+    // sequence that holds a paint seam.
+    for (const xml of [r('\u0628\u0627', k) + r('\u0628', k + COLOUR),
+      r('\u0628', k) + r('a', k) + r('b', k + COLOUR), r('a', k) + r('b', k + COLOUR) + r('\u0628', k + COLOUR + '<w:lang w:bidi="ar-SA"/>')]) {
+      const texts = paragraphLayouts(parse(xml, options), canvas(true))[0]!
+        .lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
+      expect(texts.every((placement) => placement.paintSpans === undefined || !placement.text.includes('\u0628')), xml).toBe(true);
+      expect(texts.filter((placement) => placement.text.includes('\u0628')).every((placement) => !/[ab]/u.test(placement.text)
+        || placement.paintSpans === undefined), xml).toBe(true);
+    }
   });
 
   it('keeps condensed spacing and its advance floor across a paint seam', () => {
@@ -638,11 +722,98 @@ describe('the paint of a piece that holds several runs', () => {
       const split = await pixels(r('i', tight + effect) + r('i', tight + effect + black) + r('i', tight + effect), { widthPt: 150 });
       expect(Buffer.from(split.buffer).equals(Buffer.from(whole.buffer)), effect).toBe(true);
     }
+    // Right-to-left text that does not join (Hebrew) is one text too.
     const rtl = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="40"/>';
     const options = { widthPt: 150, paragraphProperties: '<w:bidi/>' };
-    const joined = await pixels(r('\u0628\u0628\u0628\u0628', rtl), options);
-    expect(Buffer.from((await pixels(r('\u0628\u0628', rtl) + r('\u0628\u0628', rtl + black), options)).buffer)
-      .equals(Buffer.from(joined.buffer))).toBe(true);
+    const hebrew = await pixels(r('\u05d0\u05d1\u05d2\u05d3', rtl), options);
+    expect(Buffer.from((await pixels(r('\u05d0\u05d1', rtl) + r('\u05d2\u05d3', rtl + black), options)).buffer)
+      .equals(Buffer.from(hebrew.buffer))).toBe(true);
+  });
+
+  it('paints joined letters and a mark in its own colour as runs that are texts of their own', async () => {
+    // What cannot be told apart inside one shaped text (inkJoinsAcross) is
+    // drawn as it was before paint seams were joined: the pixels of the
+    // same runs with a seam of another kind that changes no glyph.
+    const props = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:szCs w:val="40"/><w:rtl/>';
+    const condensed = `${props}<w:spacing w:val="-100"/>`;
+    const options = { widthPt: 200, paragraphProperties: '<w:bidi/>' };
+    const other = '<w:snapToGrid w:val="0"/>';
+    const redPixels = (data: Uint8ClampedArray) => {
+      let count = 0;
+      for (let at = 0; at < data.length; at += 4) if (data[at]! > 120 && data[at + 1]! < 80 && data[at + 2]! < 80) count += 1;
+      return count;
+    };
+    const darkPixels = (data: Uint8ClampedArray) => {
+      let count = 0;
+      for (let at = 0; at < data.length; at += 4) if (data[at]! < 80 && data[at + 1]! < 80 && data[at + 2]! < 80) count += 1;
+      return count;
+    };
+    for (const [first, second, properties] of [
+      ['\u0628', '\u0628', props],
+      ['\u0628\u0628', '\u0628\u0628', condensed],
+      ['\u0628', '\u064e', props],
+      // (Letters that do not join across the seam, condensed: Canvas draws
+      // a cursive word narrower than its clusters.)
+      ['\u0628\u0627', '\u0628\u0627', condensed],
+    ] as const) {
+      const split = await pixels(r(first, properties) + r(second, properties + COLOUR), options);
+      const apart = await pixels(r(first, properties) + r(second, properties + COLOUR + other), options);
+      expect(Buffer.from(split.buffer).equals(Buffer.from(apart.buffer)), `${first}|${second}`).toBe(true);
+      expect(redPixels(split), `red ${first}|${second}`).toBeGreaterThan(0);
+      expect(darkPixels(split), `black ${first}|${second}`).toBeGreaterThan(0);
+    }
+    // The same on the probe canvas: each run is drawn as its own text.
+    const k = '<w:rtl/>';
+    expect((await painted(r('\u0628', k) + r('\u0628', k + COLOUR), options)).map((entry) => entry.replace(/@.*$/u, '')).sort())
+      .toEqual(['text #000000 \u0628', 'text #c00000 \u0628']);
+    expect((await painted(r('\u0628', k) + r('\u064e', k + COLOUR), options)).map((entry) => entry.replace(/@.*$/u, '')).sort())
+      .toEqual(['text #000000 \u0628', 'text #c00000 \u064e']);
+  });
+
+  it('draws the rest of a cluster that goes on in another run in that run\'s paint', async () => {
+    // A combining mark in a colour of its own, in text that neither joins
+    // nor reorders: the piece keeps the geometry of the one text (the Thai
+    // word is one segment, its clusters those of one run), and the mark is
+    // an operation of its own from the pen after its cluster, where a run
+    // that is a text of its own draws it.
+    const xml = r('\u0e27') + r('\u0e34', COLOUR) + r('\u0e17\u0e22');
+    const [piece] = paragraphLayouts(parse(xml, { widthPt: 200 }), canvas())[0]!.lines[0]!.placements
+      .filter((placement): placement is TextPlacement => placement.kind === 'text');
+    const [whole] = paragraphLayouts(parse(r('\u0e27\u0e34\u0e17\u0e22'), { widthPt: 200 }), canvas())[0]!.lines[0]!.placements
+      .filter((placement): placement is TextPlacement => placement.kind === 'text');
+    expect(piece!.clusters).toEqual(whole!.clusters);
+    expect(piece!.paintOps.map((operation) => [operation.text, operation.offset.xPt, operation.paintSpan]))
+      .toEqual([['\u0e27', 0, undefined], ['\u0e34', whole!.clusters[0]!.advancePt, 1], ['\u0e17\u0e22', whole!.clusters[1]!.offset.xPt, undefined]]);
+    expect(piece!.paintSpans?.map((span) => [span.clusters, span.color.kind, span.intervals.length])).toEqual([
+      [{ start: 0, end: 1 }, 'default', 1], [{ start: 1, end: 1 }, 'explicit', 0], [{ start: 1, end: 3 }, 'default', 1],
+    ]);
+    expect((await painted(xml, { widthPt: 200 })).map((entry) => entry.replace(/@.*$/u, '')))
+      .toEqual(['text #000000 \u0e27', 'text #c00000 \u0e34', 'text #000000 \u0e17\u0e22']);
+    // On a real canvas the page holds ink of both paints.
+    const data = await pixels(r('\u0e27', '<w:sz w:val="40"/>') + r('\u0e34', `<w:sz w:val="40"/>${COLOUR}`)
+      + r('\u0e17\u0e22', '<w:sz w:val="40"/>'), { widthPt: 200 });
+    let red = 0;
+    let dark = 0;
+    for (let at = 0; at < data.length; at += 4) {
+      if (data[at]! > 120 && data[at + 1]! < 80 && data[at + 2]! < 80) red += 1;
+      else if (data[at]! < 80 && data[at + 1]! < 80 && data[at + 2]! < 80) dark += 1;
+    }
+    expect(red).toBeGreaterThan(0);
+    expect(dark).toBeGreaterThan(red);
+    // The mark stands where the cluster's glyphs end: before the tracking
+    // of expanded text, and before the space a justified line adds.
+    const tracked = '<w:spacing w:val="40"/>';
+    const [expanded] = paragraphLayouts(parse(r('\u0e27', tracked) + r('\u0e34', tracked + COLOUR) + r('\u0e17\u0e22', tracked),
+      { widthPt: 200 }), canvas())[0]!.lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
+    expect(expanded!.paintOps.map((operation) => [operation.text, operation.offset.xPt]))
+      .toEqual([['\u0e27', 0], ['\u0e34', 20], ['\u0e17\u0e22', 22]]);
+    const justified = paragraphLayouts(parse(r('\u0e01\u0e32\u0e23 \u0e27') + r('\u0e34', COLOUR)
+      + r('\u0e17\u0e22 \u0e01\u0e32\u0e23 \u0e17\u0e22\u0e04\u0e19 \u0e01\u0e32\u0e23\u0e17\u0e22'),
+    { widthPt: 75, paragraphProperties: '<w:jc w:val="thaiDistribute"/>' }), canvas())[0]!.lines
+      .flatMap((line) => line.placements).filter((placement): placement is TextPlacement => placement.kind === 'text')
+      .find((placement) => placement.paintSpans)!;
+    expect(justified.paintOps.map((operation) => [operation.text, operation.offset.xPt, operation.paintSpan]))
+      .toEqual([['\u0e27', 0, undefined], ['\u0e34', 20, 1], ['\u0e17', 37.5, undefined], ['\u0e22', 65, undefined]]);
   });
 
   it('colours an emphasis mark as the character it stands over, where that is painted', () => {
@@ -739,8 +910,10 @@ describe('a run that is a unit of its own beside a paint seam', () => {
 // exact unless one of two authored units is in it, which are seams of their
 // own whatever the formatting: a run holding a noBreakHyphen (U+2011 below;
 // the whole run is the unit, text-sequence.ts visibleTextRun) and a run
-// that begins with U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE). Those cases are
-// only held to cutting no grapheme cluster.
+// that begins with U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE); or a seam whose
+// paints cannot be drawn apart in one shaped text (inkJoinsAcross: joined
+// cursive letters, or inside a cluster of right-to-left or joining text).
+// The cases of the first two are only held to cutting no grapheme cluster.
 
 const WORDS = ['a', 'a', 'b', '1', '-', '-', '\u2013', '\u2014', ' '];
 const LATIN = ['a', 'a', 'b', 'n', '1', '2', '-', '-', '\u2013', '\u2014', ' ', ' ', ')', '(', '/', '>', '<', '_', ',', '.',
@@ -760,7 +933,9 @@ const CLUSTERS = ['a', '1', '-', '-', '\u2013', '\u2014', '\u2014', '\u5b57', '\
 // words and numbers, CJK words and the marks between them.
 const PHRASES = ['ประเทศไทย', 'ภาษา', 'โรงพยาบาล', 'มหาวิทยาลัย', 'cat', 'Word', 'PDF', '2024', '日本語', '漢字', 'カタカナ',
   ',', '.', ':', '(', ')', '!', '?', '、', '。', ' ', ' ', ' '];
-const KERNING = ['A', 'A', 'V', 'V', 'T', 'a', '-', ' ', ' ', '\u6f22', '\u0628', '\u0628', '\u0628'];
+// (One cursive letter in thirty: a case that holds it is not exact.)
+const KERNING = ['A', 'A', 'V', 'V', 'T', 'a', '-', ' ', ' ', '\u6f22', '\u05d0', '\u05d0', 'A', 'V', 'T', 'a', '-', ' ', '\u6f22', '\u05d0',
+  'A', 'A', 'V', 'V', 'T', 'a', '-', ' ', '\u05d0', '\u0628'];
 const LANGUAGES = [undefined, 'ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const;
 
 function random(seed: number): () => number {
@@ -853,18 +1028,20 @@ describe('random text cut into runs', () => {
       const properties = alphabet === KERNING ? KERNED : '';
       const whole = laid([text], options, alternate, properties);
       const split = laid(parts, options, alternate, properties);
-      if (!parts.some((part, at) => part.includes('\u2011') || (at > 0 && part.startsWith(' ')))) {
+      if (!parts.some((part, at) => part.includes('\u2011') || (at > 0 && part.startsWith(' '))) && !joinsInk(parts)) {
         exact += 1;
         if (whole.ends.join() !== split.ends.join()) lineEnds += 1;
         if (whole.ends.join() !== split.ends.join() || whole.clusters.join() !== split.clusters.join()
-          || whole.ops.join() !== split.ops.join()) {
+          || (!cutsCluster(parts) && whole.ops.join() !== split.ops.join())) {
           dependent.push(`${index} ${JSON.stringify(parts)} ${JSON.stringify(options)}`);
         }
       }
       // (A line ends after a U+0020 whatever follows it, a mark or joiner
       // that extends the space included.)
       const boundaries = new Set([0, ...graphemeClusterOffsets(text), text.length]);
-      for (const end of [...whole.ends, ...split.ends]) {
+      // (A seam that stays a boundary is laid out as before paint seams
+      // were joined, where a line that nothing else fits may end at it.)
+      for (const end of joinsInk(parts) ? whole.ends : [...whole.ends, ...split.ends]) {
         if (!boundaries.has(end) && text[end - 1] !== ' ') clusterCuts.push(`${JSON.stringify(parts)} at ${end}`);
       }
     }

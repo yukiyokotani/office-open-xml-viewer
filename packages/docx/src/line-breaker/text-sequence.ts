@@ -1,10 +1,11 @@
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
-import { graphemeClusterOffsets, isSymbolFontFamily } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, hasStrongRtl, isSymbolFontFamily } from '@silurus/ooxml-core';
 import { canvasLanguageTag, type ParagraphLayoutRun, type ParagraphTextBearingRun } from '../layout/text.js';
 import type { LineLayoutEnvironment } from './model.js';
 import { resolveFieldText } from './text-runs.js';
 import type { FieldRun } from '../types.js';
 import type { RunTypographyAcquisitionInput, TypographyValueInput } from '../layout/typography-input.js';
+import { hasCursiveJoining } from '../character-spacing.js';
 
 export interface TextSequenceSource {
   readonly runIndex: number;
@@ -119,6 +120,60 @@ export function paintKey(run: Pick<ParagraphTextBearingRun, 'color' | 'colorAuto
   return `${run.color ?? null}\n${run.colorAuto ?? false}\n${run.background ?? null}\n${run.highlight ?? null}\n${
     run.underline}\n${run.underlineStyle ?? null}\n${run.underlineColor ?? null}\n${run.strikethrough}\n${
     run.doubleStrikethrough ?? false}\n${run.typographyInput?.autoFillShading === true}`;
+}
+
+/** No cursively joining letter lies below U+0600. */
+const MAY_JOIN = /[^\u0000-\u05ff]/u;
+
+/** Whether text of a paint seam's sequence is cursive: Canvas fills a shaped
+ * text whole, and paint tells the runs of one text apart by where their
+ * clusters stand (TextPlacement.paintSpans). In a cursive script (Unicode
+ * Joining_Type: Arabic, Syriac, N'Ko, Mongolian, Adlam and the others) the
+ * glyphs do not stand where their clusters do: a letter's form and extent
+ * depend on its neighbours, and Canvas applies no tracking between joined
+ * letters, so a condensed word is drawn narrower than its clusters. Neither
+ * a clip nor a part drawn apart gives each letter there its paint. A
+ * sequence that holds such text therefore holds one paint: each paint is a
+ * text of its own, shaped and painted as before paint seams were joined. */
+function cursive(text: string): boolean {
+  return MAY_JOIN.test(text) && hasCursiveJoining(text);
+}
+
+/** Two code units that are clusters of their own whatever stands around
+ * them: the class of core graphemeClusterOffsets' fast path (none is
+ * Extend, ZWJ, SpacingMark, Prepend, Hangul jamo or Regional_Indicator, and
+ * an Extended_Pictographic joins only after ZWJ) without CR and LF. */
+const APART =
+  /^[\u0000-\u0009\u000b\u000c\u000e-\u02ff\u0370-\u0482\u048a-\u052f\u2000-\u200b\u200e-\u206f\u20a0-\u20cf\u2100-\u214f\u2200-\u22ff\u3000-\u3029\u3030-\u303f\u3041-\u3096\u309b-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff9d]{2}$/;
+
+/** The part of the next run that goes on the grapheme cluster (UAX #29)
+ * `before` ends in, or '' at a seam between clusters. `before` is the end
+ * of the text so far, `after` the next run's text. */
+function clusterRest(before: string, after: string): string {
+  if (before === '' || after === '' || APART.test(before.slice(-1) + after[0])) return '';
+  // (Enough of each side to hold the cluster at the seam.)
+  const tail = before.slice(-16);
+  const head = after.slice(0, 16);
+  const end = graphemeClusterOffsets(tail + head).find((boundary) => boundary >= tail.length) ?? tail.length + head.length;
+  return head.slice(0, end - tail.length);
+}
+
+/** Whether a paint seam inside a grapheme cluster cannot be painted as the
+ * rest of the cluster drawn apart (TextPaintOp.paintSpan): that rest is
+ * more than marks without an advance (General_Category Mn, Me; a spacing
+ * part, as a ZWJ continuation, a second regional indicator or a spacing
+ * vowel, has no place of its own inside the cluster's advance), or the
+ * text is right-to-left (`rtl`: the run, or any text of its sequence; the
+ * parts of a piece then stand in visual order). */
+function clusterStaysWhole(rest: string, rtl: boolean): boolean {
+  return rest !== '' && (rtl || !/^[\p{Mn}\p{Me}]+$/u.test(rest));
+}
+
+/** Whether the paints of the seam between `before` and `after` cannot be
+ * drawn apart in one shaped text (`cursive`, `clusterStaysWhole`). */
+export function inkJoinsAcross(before: string, after: string): boolean {
+  return cursive(before) || cursive(after)
+    || clusterStaysWhole(clusterRest(before, after), hasStrongRtl(before) || hasStrongRtl(after));
 }
 
 /** The languages of one stretch of a sequence's displayed text: the
@@ -320,6 +375,25 @@ export function acquireTextSequences(
   let stretches: LanguageStretch[] | undefined;
   // FORMATTING_SEAM_NO_BREAK: the paint of the run before.
   let paint = '';
+  // The end of the text of the sequence so far (asked at a paint seam).
+  const tail = (): string => {
+    let text = '';
+    for (let index = texts.length - 1; index >= 0 && text.length < 16; index -= 1) text = texts[index]! + text;
+    return text;
+  };
+  // Whether the sequence so far holds a paint seam, and one inside a cluster.
+  let seams = false;
+  let cut = false;
+  // Whether the sequence so far holds cursive (0) or right-to-left (1)
+  // text, asked at a paint seam: `checked` of its `texts` hold none.
+  const checked = [0, 0];
+  const sequenceHolds = (kind: 0 | 1, test: (text: string) => boolean): boolean => {
+    while (checked[kind]! < texts.length) {
+      if (test(texts[checked[kind]!]!)) return true;
+      checked[kind]! += 1;
+    }
+    return false;
+  };
   let texts: string[] = [];
   // The displayed text of a sequence with a language seam, for its ranges:
   // collected from the first seam on (the runs before it are displayed
@@ -352,6 +426,8 @@ export function acquireTextSequences(
     first = undefined;
     stretches = undefined;
     texts = [];
+    checked[0] = checked[1] = 0;
+    seams = cut = false;
     displays = undefined;
     sources = [];
     optionalHyphens = [];
@@ -402,9 +478,22 @@ export function acquireTextSequences(
     const display = visible ? displayText(visible.text, visible) : '';
     const nextPaint = visible ? paintKey(visible) : '';
     // FORMATTING_SEAM_NO_BREAK: a seam where only the paint changes does not
-    // end the sequence, unless the run begins with U+0020: that seam is
-    // WORD_SOURCE_RUN_SPACE_SEQUENCE's.
-    if (!visible || nextKey !== key || (nextPaint !== paint && display.charCodeAt(0) === 0x20)) finish();
+    // end the sequence, unless the run begins with U+0020 (that seam is
+    // WORD_SOURCE_RUN_SPACE_SEQUENCE's) or the two paints cannot be drawn
+    // apart in one shaped text (cursive text, clusterStaysWhole): there each
+    // run is shaped and painted as its own text, as before paint seams were
+    // joined.
+    const rest = visible && first && nextPaint !== paint ? clusterRest(tail(), display) : '';
+    if (!visible || nextKey !== key || (nextPaint !== paint ? display.charCodeAt(0) === 0x20
+      || cursive(display) || sequenceHolds(0, cursive)
+      || (rest !== ''
+        && clusterStaysWhole(rest, visible.rtl === true || hasStrongRtl(display) || sequenceHolds(1, hasStrongRtl)))
+      // (Text of the paint before it, after such a seam of the sequence.)
+      : (seams && cursive(display)) || (cut && hasStrongRtl(display)))) finish();
+    else if (first && nextPaint !== paint) {
+      seams = true;
+      cut ||= rest !== '';
+    }
     key = nextKey;
     if (!visible) continue;
     paint = nextPaint;
