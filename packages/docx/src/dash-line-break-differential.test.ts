@@ -1,140 +1,229 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import {
-  DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, lineBreakClass, resolveKinsokuRules, resolveWordKinsokuRules,
-  type KinsokuRules,
-} from '@silurus/ooxml-core';
-import { buildSegments, uax14SeamJoins } from './line-breaker/segment-builder.js';
-import { seamLeadForbidden } from './line-breaker/kinsoku.js';
-import type { LayoutSeg } from './line-breaker/model.js';
-import type { DocRun } from './types.js';
+  initParser, lineText, paragraphLayouts, parse, r, runs, type Options,
+} from './test-support/dash-line-breaks.test-support.js';
+import type { LineLayout } from './layout/types.js';
 
-// WORD_DASH_LINE_BREAKS only adds break opportunities. Over seeded random
-// dash texts, run partitions and kinsoku rules (per-language tables, custom
-// tables naming dashes, established and concatenated custom tables, kinsoku
-// off) the built segments must keep every opportunity of the established
-// U+002D classification (ECMA-376 §17.3.3.18: after U+002D between word
-// characters, LB21a kept, never at an authored joiner) and must glue no seam
-// beside a dash that the established classification or a rule independent of
-// dashes (UAX #14 seam pairs, LB13 and kinsoku seam glue) leaves breakable.
+// WORD_DASH_LINE_BREAKS is exact by construction: a paragraph either passes
+// the output check of its pass under the per-language tables (no line past
+// its band by more than a mark that may hang, no Latin word cut, no line end
+// the tables forbid) or has exactly the layout it has without the rule
+// (paragraph-measure.ts). Over seeded dash, CJK and punctuation texts, band
+// widths, languages, custom tables, overflowPunct, kinsoku off, fixed and
+// AutoFit cells and run partitions, every layout is compared with the one
+// the same code produces with the rule switched off.
 
-const ALPHABET = ['a', 'b', '1', '-', '-', '-', '\u2013', '\u2014', ' ', ')', '(', '/', '>', '_', ',', '"',
-  '\u05d0', '\u6f22', '\u{20BB7}', '\u200d', '\u0301', '\u00a0'];
-const DASHES = new Set(['-', '\u2013', '\u2014']);
+let withoutRule = false;
+vi.mock('./line-breaker/segment-builder.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./line-breaker/segment-builder.js')>();
+  return {
+    ...actual,
+    buildSegments: (...[source, environment]: Parameters<typeof actual.buildSegments>) => actual.buildSegments(
+      source, withoutRule ? { ...environment, wordDashLineBreaks: undefined } : environment),
+  };
+});
 
-const RULES: readonly (readonly [string, KinsokuRules | undefined])[] = [
-  ['ja-JP', resolveWordKinsokuRules({ eastAsiaLanguage: 'ja-JP' })],
-  ['zh-CN', resolveWordKinsokuRules({ eastAsiaLanguage: 'zh-CN' })],
-  ['ko-KR', resolveWordKinsokuRules({ eastAsiaLanguage: 'ko-KR' })],
-  ['kinsoku off', resolveWordKinsokuRules({ eastAsiaLanguage: 'ja-JP', kinsoku: false })],
-  ['custom end', resolveWordKinsokuRules({ eastAsiaLanguage: 'ja-JP',
-    noLineBreaksAfter: [{ lang: 'ja-JP', val: '\u2013\u2014-' }] })],
-  ['custom start', resolveWordKinsokuRules({ eastAsiaLanguage: 'zh-CN',
-    noLineBreaksBefore: [{ lang: 'zh-CN', val: '\u2013\u2014-ab1' }] })],
-  ['established', resolveKinsokuRules()],
-  ['established custom', resolveKinsokuRules({ noLineBreaksAfter: '\u2013\u2014-', noLineBreaksBefore: '-\u2013ab' })],
-  ['none', undefined],
+/** Every intrinsic width the layout asked for, in order. */
+const intrinsic: number[] = [];
+vi.mock('./layout/intrinsic-width.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/intrinsic-width.js')>();
+  return {
+    ...actual,
+    measureParagraphIntrinsicWidths: (...args: Parameters<typeof actual.measureParagraphIntrinsicWidths>) => {
+      const widths = actual.measureParagraphIntrinsicWidths(...args);
+      intrinsic.push(widths.minWidthPt, widths.maxWidthPt);
+      return widths;
+    },
+  };
+});
+
+beforeAll(initParser);
+
+const ALPHABET = [
+  'a', 'a', 'b', 'n', '1', '2', '-', '-', '-', '-', '\u2013', '\u2013', '\u2014', '\u2014', ' ', ' ',
+  ')', '(', '/', '>', '<', '_', ',', '.', ':', '"', '\u05d0', '\u6f22', '\u5b57', '\u3041', '\u30fc',
+  '\u3001', '\u3002', '\u300c', '\u300d', '\uff08', '\uff09', '\u{20BB7}', '\u200d', '\u0301', '\u00a0', '\u2011',
 ];
+const LANGUAGES = [undefined, 'ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const;
 
 function random(seed: number): () => number {
   let state = seed;
   return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
 }
 
-const textRun = (text: string, bold: boolean) => ({
-  type: 'text', text, bold, italic: false, underline: false, strikethrough: false, fontSize: 12,
-  color: null, fontFamily: 'serif', isLink: false, background: null, vertAlign: null,
-}) as unknown as DocRun;
-
-/** Paragraph offsets at which the segments allow a break, and those they glue. */
-function boundaries(segments: readonly LayoutSeg[]) {
-  const opportunities = new Set<number>();
-  const glued = new Set<number>();
-  const seams: { offset: number; previous: string; current: string }[] = [];
-  let offset = 0;
-  let previous: string | undefined;
-  for (const segment of segments) {
-    if (!('text' in segment)) throw new Error('text only');
-    if (offset > 0) {
-      if (segment.joinPrev || segment.hardJoinPrev) glued.add(offset); else opportunities.add(offset);
-      seams.push({ offset, previous: previous!, current: segment.text });
-    }
-    const window = segment.explicitBreaks;
-    if (window) for (let i = window.start; i < window.end; i++) opportunities.add(offset + window.offsets[i]! - window.origin);
-    offset += segment.text.length;
-    previous = segment.text;
-  }
-  return { opportunities, glued, seams };
+interface Case {
+  readonly text: string;
+  readonly parts: readonly string[];
+  readonly options: Options & { readonly widthPt: number };
+  readonly kinsokuOff: boolean;
+  readonly overflowPunct: boolean;
+  readonly custom?: { readonly lang: string; readonly before?: string; readonly after?: string };
 }
 
-/** The established U+002D classification of `text`: its opportunities and
- * the ends of the other U+002D clusters. */
-function establishedHyphens(text: string) {
-  const ends = [...graphemeClusterOffsets(text), text.length];
-  const opportunities = new Set<number>();
-  const refused = new Set<number>();
-  const word = (cp: number | undefined) => cp !== undefined && ['AL', 'HL', 'NU'].includes(lineBreakClass(cp));
-  let base: number | undefined;
-  let cursor = 0;
-  for (const scalar of text) {
-    const cp = scalar.codePointAt(0)!;
-    const end = ends.find(offset => offset > cursor)!;
-    if (scalar === '-' && end < text.length) {
-      const after = text.codePointAt(end)!;
-      const accepted = word(base) && word(after) && text.codePointAt(end - 1) !== 0x200d
-        && !(lineBreakClass(base!) === 'HL' && lineBreakClass(after) !== 'HL')
-        && text[end - 1] !== '\u00a0' && text[end] !== '\u00a0';
-      (accepted ? opportunities : refused).add(end);
-    }
-    if (!['CM', 'ZWJ'].includes(lineBreakClass(cp))) base = cp;
-    cursor += scalar.length;
+function generate(next: () => number): Case {
+  const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!;
+  const length = 3 + Math.floor(next() * 12);
+  let text = '';
+  for (let i = 0; i < length; i++) text += pick(ALPHABET);
+  // A combining mark or joiner needs a base, and XML drops a leading one.
+  text = text.replace(/^[\u200d\u0301 ]+/u, '').replace(/ +$/u, '') || '-';
+  if (!/[-\u2013\u2014]/u.test(text)) text += pick(['-', '--', '\u2013', '\u2014']) + pick(['a', '\u6f22', ')', '1']);
+  const parts: string[] = [];
+  let current = '';
+  for (const ch of text) {
+    if (current && next() < 0.3) { parts.push(current); current = ''; }
+    current += ch;
   }
-  return { opportunities, refused };
+  parts.push(current);
+  const eastAsia = pick(LANGUAGES);
+  const kinsokuOff = next() < 0.1;
+  const overflowPunct = next() < 0.5;
+  const lang = eastAsia ?? 'ja-JP';
+  const custom = next() < 0.15
+    ? (next() < 0.5 ? { lang, after: pick(['-', '\u2013\u2014-', '\u2014']) } : { lang, before: pick(['-', '\u2013', '\u2014-a']) })
+    : undefined;
+  const layout = next();
+  return {
+    text, parts, kinsokuOff, overflowPunct, custom,
+    options: {
+      widthPt: 30 + 10 * Math.floor(next() * 8),
+      ...(eastAsia ? { eastAsia } : {}),
+      ...(layout < 0.45 ? { table: true } : layout < 0.6 ? { table: true, autoFit: true } : {}),
+      paragraphProperties: `${kinsokuOff ? '<w:kinsoku w:val="0"/>' : ''}${overflowPunct ? '' : '<w:overflowPunct w:val="0"/>'}`,
+      ...(custom ? { settings: custom.after !== undefined
+        ? `<w:noLineBreaksAfter w:lang="${custom.lang}" w:val="${custom.after}"/>`
+        : `<w:noLineBreaksBefore w:lang="${custom.lang}" w:val="${custom.before}"/>` } : {}),
+    },
+  };
 }
 
-describe('WORD_DASH_LINE_BREAKS adds opportunities only', () => {
-  it('keeps the established U+002D opportunities and adds no glue beside a dash', () => {
+interface Laid {
+  readonly lines: readonly string[];
+  /** Each line's ink edge, its trailing spaces left out. */
+  readonly ink: readonly number[];
+  readonly intrinsic: readonly number[];
+  /** The width the paragraph was laid out in. */
+  readonly bandPt: number;
+}
+
+function layout(testCase: Case, parts: readonly string[], rule: boolean): Laid {
+  intrinsic.length = 0;
+  withoutRule = !rule;
+  try {
+    const paragraph = paragraphLayouts(parse(runs(parts), testCase.options))[0];
+    const lines = paragraph?.lines ?? [];
+    const right = (line: LineLayout) => Math.max(0, ...line.placements.flatMap(p => p.kind === 'text'
+      ? p.clusters.map(c => p.origin.xPt + c.offset.xPt + c.advancePt) : []));
+    return {
+      lines: lines.map(lineText),
+      ink: lines.map(line => right(line) - 10 * (/ +$/u.exec(lineText(line))?.[0].length ?? 0)),
+      intrinsic: [...intrinsic],
+      bandPt: paragraph?.flowBounds.widthPt ?? 0,
+    };
+  } finally {
+    withoutRule = false;
+  }
+}
+
+const sorted = (text: string) => [...text].sort().join('');
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const base = (cluster: string | undefined) => cluster?.codePointAt(0) ?? -1;
+
+/** Line ends the paragraph's per-language tables forbid, and Latin words
+ * cut between two lines. */
+function faults(testCase: Case, lines: readonly string[]): string[] {
+  const rules = resolveWordKinsokuRules({
+    eastAsiaLanguage: testCase.options.eastAsia,
+    ...(testCase.custom?.before !== undefined ? { noLineBreaksBefore: [{ lang: testCase.custom.lang, val: testCase.custom.before }] } : {}),
+    ...(testCase.custom?.after !== undefined ? { noLineBreaksAfter: [{ lang: testCase.custom.lang, val: testCase.custom.after }] } : {}),
+  });
+  const found: string[] = [];
+  for (let index = 0; index + 1 < lines.length; index++) {
+    const head = lines[index]!;
+    // A line's text is in visual order: with a Hebrew letter its ends are not the source's.
+    if (/\u05d0/u.test(head + lines[index + 1]!)) continue;
+    const end = [...GRAPHEMES.segment(head.replace(/ +$/u, ''))].at(-1)?.segment;
+    const lead = [...GRAPHEMES.segment(lines[index + 1]!)][0]?.segment;
+    if (end === undefined || lead === undefined) continue;
+    if (/^[a-z0-9]/u.test(lead) && /^[a-z0-9]/u.test(end) && !head.endsWith(' ')) found.push(`cut ${head}|${lead}`);
+    if (testCase.kinsokuOff) continue;
+    const forbidden = head.endsWith(' ')
+      ? rules.spacedLineStartForbidden!.has(base(lead)) || rules.spacedLineEndForbidden!.has(base(end))
+      : rules.lineStartForbidden.has(base(lead)) || rules.lineEndForbidden.has(base(end));
+    if (forbidden) found.push(`forbidden ${head}|${lead}`);
+  }
+  return found;
+}
+
+describe('WORD_DASH_LINE_BREAKS against the layout without it', () => {
+  it('keeps a paragraph only where its lines pass the check', () => {
     const next = random(2545);
+    const failures: unknown[] = [];
+    let kept = 0;
+    const seamDependent = { rule: 0, main: 0 };
+    const count = Number(process.env.DASH_N ?? 1500);
+    for (let sample = 0; sample < count; sample++) {
+      const testCase = generate(next);
+      const label = { text: testCase.text, parts: testCase.parts, ...testCase.options };
+      const whole = { rule: layout(testCase, [testCase.text], true), main: layout(testCase, [testCase.text], false) };
+      const split = { rule: layout(testCase, testCase.parts, true), main: layout(testCase, testCase.parts, false) };
+      for (const [form, { rule, main }] of [['one run', whole], ['runs', split]] as const) {
+        // (Characters sorted: bidi reorders a line's Hebrew letters.)
+        if (sorted(rule.lines.join('')) !== sorted(main.lines.join(''))) failures.push({ label, form, text: rule.lines });
+        // Intrinsic widths never read the rule.
+        if (rule.intrinsic.join() !== main.intrinsic.join()) failures.push({ label, form, intrinsic: rule.intrinsic, main: main.intrinsic });
+        if (rule.lines.join('|') === main.lines.join('|')) continue;
+        kept++;
+        // One mark may hang past the band where the paragraph lets it.
+        const bound = Math.max(rule.bandPt + (testCase.overflowPunct ? 10 : 0), ...main.ink) + 1e-6;
+        if (rule.ink.some(ink => ink > bound)) failures.push({ label, form, ink: rule.ink, band: [rule.bandPt, main.bandPt], mainInk: main.ink, lines: rule.lines, main: main.lines });
+        // No fault the layout without the rule does not have at the same line end.
+        const established = faults(testCase, main.lines);
+        const found = faults(testCase, rule.lines).filter(fault => !established.includes(fault));
+        if (found.length > 0) failures.push({ label, form, found, lines: rule.lines, main: main.lines });
+      }
+      // Formatting seams: counted, as the layout without the rule depends
+      // on them too (a seam is a break opportunity of its own in places).
+      if (whole.main.lines.join('|') !== split.main.lines.join('|')) seamDependent.main++;
+      if (whole.rule.lines.join('|') !== split.rule.lines.join('|')) seamDependent.rule++;
+    }
+    expect(failures.slice(0, 20)).toEqual([]);
+    // The rule decides a fair share of the corpus.
+    expect(kept).toBeGreaterThan(count / 10);
+    // The rule decides on the complete text, so it adds no dependence on seams.
+    expect(seamDependent.rule).toBeLessThanOrEqual(seamDependent.main);
+  }, 600_000);
+});
+
+describe('WORD_DASH_LINE_BREAKS across formatting seams', () => {
+  it('breaks letters, digits and dashes the same way in every run partition', () => {
+    const next = random(2545);
+    const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!;
+    const failures: unknown[] = [];
     let checked = 0;
-    for (let sample = 0; sample < 600; sample++) {
-      const length = 2 + Math.floor(next() * 12);
+    for (let sample = 0; sample < Number(process.env.DASH_N ?? 1500); sample++) {
       let text = '';
-      for (let i = 0; i < length; i++) text += ALPHABET[Math.floor(next() * ALPHABET.length)];
-      if (![...text].some(ch => DASHES.has(ch))) continue;
+      for (let i = 3 + Math.floor(next() * 14); i > 0; i--) text += pick(['a', 'a', 'b', '1', '-', '-', '\u2013', '\u2014', ' ']);
+      text = text.trim() || '-';
       const parts: string[] = [];
       let current = '';
       for (const ch of text) {
-        if (current && next() < 0.35) { parts.push(current); current = ''; }
+        if (current && next() < 0.3) { parts.push(current); current = ''; }
         current += ch;
       }
       parts.push(current);
-      const established = establishedHyphens(text);
-      for (const split of [[text], parts]) for (const [name, kinsoku] of RULES) {
-        const label = `${name} ${JSON.stringify(split)}`;
-        const segments = buildSegments(split.map((part, index) => textRun(part, index % 2 === 1)),
-          { pageIndex: 0, totalPages: 1, ...(kinsoku ? { kinsoku } : {}) });
-        const { opportunities, glued, seams } = boundaries(segments);
-        const seamRules = kinsoku?.enabled && kinsoku.spacedLineStartForbidden !== undefined ? kinsoku : DEFAULT_KINSOKU_RULES;
-        // The LB13 and kinsoku seam glue decides a seam after any hyphen.
-        const seamGlue = (offset: number) => seams.some(seam => seam.offset === offset
-          && seamLeadForbidden(seam.current.codePointAt(0)!, seamRules));
-        for (const offset of established.opportunities) {
-          expect(opportunities.has(offset) || seamGlue(offset), `${label} @${offset}`).toBe(true);
-        }
-        for (const { offset, previous, current } of seams) {
-          if (!glued.has(offset)) continue;
-          const before = text[offset - 1]!;
-          const lead = current.codePointAt(0)!;
-          if (!DASHES.has(before) && !DASHES.has(current[0]!)) continue;
-          const independent = /\s$/u.test(previous) || /^\s/u.test(current)
-            || seamLeadForbidden(lead, seamRules)
-            || uax14SeamJoins(previous, current, [...previous].at(-1)?.codePointAt(0))
-            || established.refused.has(offset)
-            || before === '\u00a0' || current[0] === '\u00a0' || lineBreakClass(lead) === 'CM' || lead === 0x200d;
-          expect(independent, `${label} glues @${offset}`).toBe(true);
-        }
-        checked++;
-      }
+      const options = { widthPt: 30 + 10 * Math.floor(next() * 8), ...(next() < 0.5 ? { table: true } : {}) };
+      // A word wider than the band is cut, which fails the check: that
+      // paragraph has the layout without the rule, seams as they were.
+      if ((text.match(/[ab1]+[-\u2013\u2014]?/gu) ?? []).some(piece => piece.length * 10 > options.widthPt)) continue;
+      checked++;
+      const whole = paragraphLayouts(parse(runs([text]), options))[0]!.lines.map(lineText);
+      const split = paragraphLayouts(parse(runs(parts), options))[0]!.lines.map(lineText);
+      if (whole.join('|') !== split.join('|')) failures.push({ parts, ...options, whole, split });
     }
-    expect(checked).toBeGreaterThan(5000);
-  });
+    expect(failures.slice(0, 20)).toEqual([]);
+    expect(checked).toBeGreaterThan(Number(process.env.DASH_N ?? 1500) / 2);
+  }, 600_000);
 });

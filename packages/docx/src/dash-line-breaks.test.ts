@@ -1,96 +1,20 @@
-import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
-import init, { DocxArchive } from './wasm/docx_parser.js';
-import { storeZip } from './conformance/generate.js';
-import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
+import {
+  canvas, initParser, lineText, paragraphLayouts, parse, r, runs, type Options,
+} from './test-support/dash-line-breaks.test-support.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
-import { resolveKinsokuRules, type KinsokuRules } from '@silurus/ooxml-core';
-import type { DocParagraph, DocxDocumentModel } from './types.js';
-import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.js';
+import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
+import type { DocParagraph } from './types.js';
+import type { LineLayout } from './layout/types.js';
 
 // WORD_DASH_LINE_BREAKS through the parser and the production layout. Every
 // scalar is 0.5 em wide (10 pt at the 20 pt size below), so a 100 pt band
 // holds exactly ten characters and a line's text shows where it broke.
 
-const NO_KINSOKU: KinsokuRules = { enabled: true, lineStartForbidden: new Set(), lineEndForbidden: new Set() };
-const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-
-beforeAll(async () => {
-  await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
-});
-
-function canvas(): CanvasRenderingContext2D {
-  let font = '10px serif';
-  const size = () => Number(/([\d.]+)px/u.exec(font)?.[1] ?? 10);
-  return {
-    get font() { return font; }, set font(value: string) { font = value; },
-    letterSpacing: '0px', fontKerning: 'auto',
-    measureText(text: string) {
-      const p = size();
-      const width = [...text].length * p * 0.5;
-      return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
-        fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
-        actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 } as TextMetrics;
-    },
-  } as unknown as CanvasRenderingContext2D;
-}
-
-const escape = (text: string) => text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;');
-/** A run; U+2011 marks an authored <w:noBreakHyphen/>. */
-const r = (text: string, properties = '') => `<w:r>${properties ? `<w:rPr>${properties}</w:rPr>` : ''}${
-  text.split('\u2011').map(part => `<w:t xml:space="preserve">${escape(part)}</w:t>`).join('<w:noBreakHyphen/>')}</w:r>`;
-
-interface Options {
-  readonly widthPt?: number;
-  readonly eastAsia?: string;
-  readonly settings?: string;
-  readonly paragraphProperties?: string;
-  readonly table?: boolean;
-}
-
-function parse(content: string, options: Options = {}): DocxDocumentModel {
-  const width = Math.round((options.widthPt ?? 100) * 20);
-  const paragraph = `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${options.paragraphProperties ?? ''}</w:pPr>${content}</w:p>`;
-  const body = options.table
-    ? `<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/><w:tblW w:w="${width}" w:type="dxa"/><w:tblCellMar><w:left w:w="0"/><w:right w:w="0"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${paragraph}</w:tc></w:tr></w:tbl><w:p/>`
-    : paragraph;
-  const files = new Map<string, string>([
-    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="${options.table ? width + 2000 : width}" w:h="40000"/><w:pgMar w:top="400" w:right="0" w:bottom="400" w:left="0" w:header="0" w:footer="0"/></w:sectPr></w:body></w:document>`],
-    ['word/styles.xml', `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Probe" w:hAnsi="Probe" w:eastAsia="Probe" w:cs="Probe"/><w:sz w:val="40"/>${options.eastAsia ? `<w:lang w:val="en-US" w:eastAsia="${options.eastAsia}"/>` : ''}</w:rPr></w:rPrDefault></w:docDefaults></w:styles>`],
-    ['word/settings.xml', `<w:settings xmlns:w="${W}">${options.settings ?? ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`],
-    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>`],
-    ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
-    ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>`],
-  ]);
-  const archive = new DocxArchive(storeZip(new Map([...files].map(([name, xml]) => [name, new TextEncoder().encode(xml)]))));
-  try { return JSON.parse(new TextDecoder().decode(archive.parse())) as DocxDocumentModel; }
-  finally { archive.free(); }
-}
-
-function paragraphLayouts(doc: DocxDocumentModel): ParagraphLayout[] {
-  const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: canvas() }));
-  const result: ParagraphLayout[] = [];
-  const seen = new WeakSet<object>();
-  const visit = (value: unknown): void => {
-    if (!value || typeof value !== 'object' || seen.has(value)) return;
-    seen.add(value);
-    if ('kind' in value && value.kind === 'paragraph' && 'lines' in value && 'textBoxes' in value) {
-      result.push(value as ParagraphLayout);
-      return;
-    }
-    for (const [key, child] of Object.entries(value)) if (key !== 'source') {
-      if (Array.isArray(child)) child.forEach(visit); else visit(child);
-    }
-  };
-  layout.pages.forEach(visit);
-  return result.filter(p => p.lines.length > 0 && lineText(p.lines[0]!) !== '');
-}
-
-const lineText = (line: LineLayout) => line.placements
-  .filter((p): p is TextPlacement => p.kind === 'text').map(p => p.text).join('');
+beforeAll(initParser);
 
 /** The body text of the first paragraph, its line ends marked `|`. */
 function wrapped(content: string, options?: Options): string {
@@ -108,13 +32,6 @@ function partitions(text: string): string[][] {
   for (let i = 1; i < chars.length; i++) result.push([chars.slice(0, i).join(''), chars.slice(i).join('')]);
   return result;
 }
-/** No seam of `parts` lies before a dash that follows a non-dash letter. */
-function seamsKeepNoBreakBeforeDash(parts: readonly string[]): boolean {
-  return parts.slice(1).every((part, index) => !/^[-\u2013\u2014]/u.test(part) || /[-\u2013\u2014\s]$/u.test(parts[index]!));
-}
-const runs = (parts: readonly string[], properties = '') =>
-  parts.map((part, index) => r(part, index % 2 ? `<w:b/>${properties}` : properties)).join('');
-
 describe('WORD_DASH_LINE_BREAKS', () => {
   it.each([
     // Between letters: after any dash of the run, never before the first.
@@ -146,11 +63,11 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     [1, 'aaaa\u2013\u2013bbbb', 'z aaaa\u2013\u2013|bbbb nn'],
     [4, 'aaaa\u2013\u2013bbbb', 'zzzz aaaa\u2013|\u2013bbbb nn'],
     [1, 'aaaa\u2014bbbb', 'z aaaa\u2014|bbbb nn'],
-    // Never before a dash inside one segment: the token moves whole. An en
-    // or em dash takes a font slot of its own, and that seam keeps its break.
+    // Never before a dash after a letter: the token moves whole, whatever
+    // font slot the dash takes.
     [5, 'aaaa-bbbb', 'zzzzz |aaaa-bbbb |nn'],
-    [5, 'aaaa\u2014bbbb', 'zzzzz aaaa|\u2014bbbb nn'],
-    [5, 'aaaa\u2013bbbb', 'zzzzz aaaa|\u2013bbbb nn'],
+    [5, 'aaaa\u2014bbbb', 'zzzzz |aaaa\u2014bbbb |nn'],
+    [5, 'aaaa\u2013bbbb', 'zzzzz |aaaa\u2013bbbb |nn'],
     // UAX #14 keeps the classes it forbids a break before, and LB21a.
     [1, 'aaaa-)bbb', 'z |aaaa-)bbb |nn'],
     [1, 'aaaa-\u201dbbb', 'z |aaaa-\u201dbbb |nn'],
@@ -165,9 +82,8 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   ])('lead %i + %s', (k, token, expected) => {
     const text = lead(k, token);
     expect(wrapped(r(text))).toBe(expected);
-    // The same break in every formatting partition of the token, except
-    // one with a seam before a dash: that seam keeps the break it had.
-    for (const parts of partitions(token).filter(seamsKeepNoBreakBeforeDash)) {
+    // The same break in every formatting partition of the token.
+    for (const parts of partitions(token)) {
       // (Each line's characters sorted: bidi reorders Hebrew letters in runs of their own.)
       const sorted = (lines: string) => lines.split('|').map(line => [...line].sort().join('')).join('|');
       expect(sorted(wrapped(r(`${'z'.repeat(k)} `) + runs(parts) + r(' nn'))), parts.join('|')).toBe(sorted(expected));
@@ -181,7 +97,7 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('z ') + link(r('Name:') + r('-'.repeat(10), '<w:b/>')) + r(' nn')))
       .toBe('z Name:---|------- nn');
     expect(wrapped(r('zzzzz ') + link(r('aaaa') + r('\u2014bbbb', '<w:b/>')) + r(' nn')))
-      .toBe('zzzzz aaaa|\u2014bbbb nn');
+      .toBe('zzzzz |aaaa\u2014bbbb |nn');
   });
 
   it('keeps authored no-break hyphens, fitText and ruby whole', () => {
@@ -246,10 +162,10 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     }
   });
 
-  it('keeps an authored line-end table in the established fallback', () => {
+  it('adds no break after a dash an authored table keeps from a line end', () => {
     const options = { widthPt: 60, eastAsia: 'ja-JP', settings: '<w:noLineBreaksAfter w:lang="ja-JP" w:val="\u2013\u2014-"/>' };
-    // The tables refuse every end after a dash; the established fallback
-    // pass reads the same authored table, so no line ends at a dash.
+    // The table refuses every end after a dash, so the rule adds none and
+    // the layout without it stands.
     expect(wrapped(r('zz aaaa\u2013\u2013bbbb nn'), options)).toBe('zz |aaaa|\u2013\u2013bbbb |nn');
     expect(wrapped(r('zz aaaa--bbbb nn'), options)).toBe('zz |aaaa|--bbbb |nn');
   });
@@ -262,8 +178,37 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('zz aaaa-') + r('bbbb', '<w:b/>') + r(' nn'), { ...options, widthPt: 80 })).toBe('zz aaaa|-bbbb nn');
   });
 
-  it('gives intrinsic minimum widths the same opportunities', () => {
-    const minimum = (content: string, kinsoku: KinsokuRules = NO_KINSOKU) => {
+  it('lays a paragraph whose lines fail the check out as without the rule', () => {
+    const cell = (widthPt: number, eastAsia: string): Options => ({
+      table: true, widthPt, eastAsia, paragraphProperties: '<w:overflowPunct w:val="0"/>',
+    });
+    // The added opportunity after the first hyphen would move the forced
+    // break of an overflowing cell and widen its line.
+    expect(wrapped(r('z )--/\u3041\u2013'), cell(30, 'ja-JP'))).toBe('z |)--|/\u3041\u2013');
+    // It would also leave a mark the table keeps from a line start there.
+    expect(wrapped(r('-(\u2013>)nn'), cell(50, 'zh-CN'))).toBe('-(\u2013>)|nn');
+    expect(wrapped(r('-((/-)'), cell(40, 'zh-CN'))).toBe('-((/|-)');
+  });
+
+  it('moves an opening bracket down beside the first piece of a token, with or without a seam at its break', () => {
+    const options: Options = { table: true, widthPt: 40, eastAsia: 'ja-JP' };
+    for (const text of ['z ( -nn', 'z ( a-nn']) {
+      const seam = text.indexOf('-') + 1;
+      const expected = text.replace(' (', ' |(').replace('-', '-|');
+      expect(wrapped(r(text), options)).toBe(expected);
+      expect(wrapped(r(text.slice(0, seam)) + r(text.slice(seam), '<w:b/>'), options)).toBe(expected);
+    }
+  });
+
+  it('keeps LB21a after a Hebrew letter before a second hyphen', () => {
+    for (const parts of partitions('\u05d0--bbbb')) {
+      const lines = wrapped(r('zzzzzzz ') + runs(parts) + r(' nn')).split('|');
+      for (const line of lines) expect(line.endsWith('\u05d0-'), parts.join('|')).toBe(false);
+    }
+  });
+
+  it('leaves intrinsic minimum widths as they are without the rule', () => {
+    const minimum = (content: string) => {
       const doc = parse(content);
       const paragraph = doc.body[0] as DocParagraph & { type: 'paragraph' };
       const measure = canvas();
@@ -274,7 +219,7 @@ describe('WORD_DASH_LINE_BREAKS', () => {
         physicalIndentLeftPt: 0, physicalIndentRightPt: 0, firstIndentPt: 0,
         lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0, baseRtl: false,
         isJustified: false, stretchLastLine: false, tabStops: [], hasRuby: false, hasEastAsianText: false,
-        kinsoku, defaultTabPt: 36,
+        kinsoku: resolveWordKinsokuRules({}), defaultTabPt: 36,
       };
       return measureParagraphIntrinsicWidths(paragraph, context, 1000, { context: measure, fontFamilyClasses: {} }, {
         pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: false,
@@ -282,24 +227,12 @@ describe('WORD_DASH_LINE_BREAKS', () => {
         layoutServices: createLayoutServices(doc, { measureContext: measure }),
       }).minWidthPt;
     };
-    // The widest piece between the opportunities, never wider than before:
-    // `aaaa-` and `-bbbb`; across a seam `-bbbb` breaks too; `Name:-`;
-    // `aaaaaaaa` before a dash its font slot or run seam splits off;
-    // `aaaa—/bbbb` keeps no break before the separator, its seams theirs.
-    expect(minimum(r('aaaa--bbbb'))).toBeCloseTo(50, 6);
-    expect(minimum(r('aaaa') + r('--bbbb', '<w:b/>'))).toBeCloseTo(40, 6);
-    expect(minimum(r(`Name:${'-'.repeat(30)}`))).toBeCloseTo(60, 6);
-    expect(minimum(r('aaaaaaaa\u2014b'))).toBeCloseTo(80, 6);
+    // A paragraph that fails the check is laid out without the rule, so a
+    // column sized for the rule's breaks could be too narrow for it.
+    expect(minimum(r('aaaa-bbbb'))).toBeCloseTo(50, 6);
+    expect(minimum(r('aaaa--bbbb'))).toBeCloseTo(100, 6);
+    expect(minimum(r(`Name:${'-'.repeat(30)}`))).toBeCloseTo(350, 6);
     expect(minimum(r('aaaa\u2014/bbbb'))).toBeCloseTo(50, 6);
-    expect(minimum(runs([...'aaaa\u2014/bbbb']))).toBeCloseTo(40, 6);
-    expect(minimum(r('aaaa-/bbbb'))).toBeCloseTo(100, 6);
-    // A table forbidding a dash at a line end vetoes only the added
-    // opportunities: those between word characters stay.
-    const custom = resolveKinsokuRules({ noLineBreaksAfter: '\u2013\u2014-' });
-    expect(minimum(r('aaaa-bbbb'), custom)).toBeCloseTo(50, 6);
-    expect(minimum(r('aaaa-1'), custom)).toBeCloseTo(50, 6);
-    expect(minimum(r('a-a-a-a-a-a'), custom)).toBeCloseTo(20, 6);
-    expect(minimum(r('aaaa--bbbb'), custom)).toBeCloseTo(100, 6);
   });
 
   it('fills every line of long condensed dash runs', () => {

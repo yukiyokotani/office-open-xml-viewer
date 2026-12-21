@@ -205,6 +205,8 @@ export function measureParagraph(
     readonly boundary: LineBoundary;
     readonly uniformRubyAdvancePt?: number;
   },
+  /** False on the pass that repeats a paragraph without WORD_DASH_LINE_BREAKS. */
+  dashLineBreaks = true,
 ): MeasuredParagraph {
   const grid = paragraphGrid(context);
   const compat = compatOf(environment);
@@ -417,8 +419,28 @@ export function measureParagraph(
     };
   };
 
+  // WORD_KINSOKU_TABLES library policy: a paragraph (or continuation
+  // fragment) whose lines under the per-language tables overflow their band,
+  // cut a Latin word or end at a boundary the tables forbid is laid out whole
+  // with the document's established rules instead, segments included (their
+  // seams depend on the rules). The pass stops at the first such line.
+  //
+  // WORD_DASH_LINE_BREAKS library policy: the rule's opportunities change
+  // where every later line starts, so no local test tells whether a line
+  // they produce is one the layout without them would also accept. The rule
+  // therefore applies only to a pass under that same check, and a paragraph
+  // that fails it with a boundary the rule changed is laid out again without the
+  // rule, from the per-language tables on: every paragraph either passes the
+  // check or has exactly the layout it had before the rule.
+  const fallsBack = context.established !== undefined;
+  const dashRule = fallsBack && dashLineBreaks ? { added: false } : undefined;
+  const withoutUnsafeLines = (): MeasuredParagraph => dashRule?.added === true
+    ? measureParagraph(paragraph, context, placement, measurer, environment, continuation, false)
+    : measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
+      continuation);
   const segments = buildSegments(paragraph.runs, {
     ...environment,
+    ...(dashRule ? { wordDashLineBreaks: dashRule } : {}),
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
@@ -764,12 +786,6 @@ export function measureParagraph(
     environment.verticalCJK !== true
       && (environment.pageWritingMode === undefined || environment.pageWritingMode === 'horizontal-tb'),
   );
-  // WORD_KINSOKU_TABLES library policy: a paragraph (or continuation
-  // fragment) whose lines under the per-language tables overflow their band
-  // or cut a Latin word is laid out whole with the document's established
-  // rules instead, segments included (their seams depend on the rules). The
-  // pass stops at the first such line.
-  const fallsBack = context.established !== undefined;
   let lines: LayoutLine[];
   try {
     lines = layoutLines(
@@ -825,13 +841,9 @@ export function measureParagraph(
     );
   } catch (error) {
     if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;
-    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
-      continuation);
+    return withoutUnsafeLines();
   }
-  if (fallsBack && lines.some(line => line.kinsokuTablesUnsafe === true)) {
-    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
-      continuation);
-  }
+  if (fallsBack && lines.some(line => line.kinsokuTablesUnsafe === true)) return withoutUnsafeLines();
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is

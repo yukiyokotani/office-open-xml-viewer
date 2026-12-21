@@ -1989,8 +1989,18 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // whole column — the empty-line branch above breaks it at the character level
     // (overflow-wrap). Re-queueing rather than force-adding is what lets that
     // over-long-word path run instead of letting the word spill the column.
-    if (!endLineBefore(context, s, wForFit, undefined,
-      () => ({ pieces: [{ segment: s, text: s.text }], width: frame.prospectiveWidth }))) breakerState.queue.unshift(s);
+    // WORD_KINSOKU_TABLES: a token that may break at an opportunity of its
+    // own lets the line's forbidden end move down beside its first piece, as
+    // the same token does where a formatting seam stands at that opportunity
+    // (prepareAtomicTextFit). A forbidden end that still cannot move ends the
+    // line, which the paragraph's fallback then decides.
+    const unit = () => ({ pieces: [{ segment: s, text: s.text }], width: frame.prospectiveWidth });
+    const lead = perLanguageTables(context.kinsoku) && s.explicitBreaks !== undefined
+      ? minimalLeadWidth(context, s) : undefined;
+    if (lead !== undefined && endLineBefore(context, s, wForFit, lead, unit)) return;
+    if ((lead === undefined || breakerState.currentLine.length > 0)
+      && endLineBefore(context, s, wForFit, undefined, unit)) return;
+    breakerState.queue.unshift(s);
   }
 }
 
