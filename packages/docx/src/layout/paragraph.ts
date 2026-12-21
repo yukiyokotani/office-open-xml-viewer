@@ -124,7 +124,7 @@ import {
   deepFreezePlainDataWithFrozenAliases,
   isDeepFrozenPlainDataRoot,
   isProcessedPlainDataRoot,
-  layoutServicesYieldOwnedPlainData,
+  acquisitionYieldsOwnedPlainData,
   sealEngineBuiltPlainData,
   sealPlainDataWithFrozenAliases,
   snapshotPlainData,
@@ -9642,15 +9642,39 @@ function projectAcquiredParagraph(
     : [];
   const trailingExtentPt = options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
   const cellContainmentBounds = unionLayoutRects(cellContainmentRects);
-  const retainedSource: SourceRef = {
+  // The result is sealed in place as processed plain data only when the
+  // whole acquisition is engine-built (acquisitionYieldsOwnedPlainData).
+  // Everything the retained graph can alias comes from these inputs:
+  //   - options.environment.layoutServices (text/images/math): font routes,
+  //     shaped spans, ink bounds and image/math records are aliased into the
+  //     lines; they must be engine-owned service components.
+  //   - every other object field of `options` (context, including the
+  //     service-derived context.numberingMarkerGeometry; exclusions;
+  //     anchorCollisions; source; placement; anchor frames and maps; ...),
+  //     `paragraph` (runs, bookmarks, shading) and `measured`: these are
+  //     engine-built only when the engine's own layout run issued the
+  //     environment (environment.engineIssued), because that run takes them
+  //     from the sealed source store and its own computation over the same
+  //     services.
+  //   - primitives (id, flowDomainId, ordinaryFlow, trailingExtentPt, ...)
+  //     carry no aliasable data.
+  // A caller-built acquisition fails the check and takes the unsealed path
+  // below, which is main's code: it aliases its inputs with main's timing
+  // and leaves the graph freeze-only, so a later plain-data snapshot copies
+  // it again, reading through accessors and proxies. The sealed path copies
+  // the caller-visible containers first so the processed graph aliases none
+  // of them. A new acquisition input must be classified here and in
+  // service-plain-data-boundary.test.ts.
+  const ownedPlainData = acquisitionYieldsOwnedPlainData(options.environment);
+  const retainedSource: SourceRef = ownedPlainData ? {
     story: options.source.story,
     storyInstance: options.source.storyInstance,
     path: [...options.source.path],
-  };
-  const externalExclusions = options.exclusions.length > 0
+  } : options.source;
+  const externalExclusions = ownedPlainData && options.exclusions.length > 0
     ? snapshotPlainData(options.exclusions, 'ParagraphLayout.exclusions')
     : options.exclusions;
-  const externalAnchorCollisions = options.anchorCollisions?.length
+  const externalAnchorCollisions = ownedPlainData && options.anchorCollisions?.length
     ? snapshotPlainData(options.anchorCollisions, 'ParagraphLayout.anchorCollisions')
     : (options.anchorCollisions ?? []);
   const retainedInput: AcquiredParagraphLayoutInput = {
@@ -9662,7 +9686,7 @@ function projectAcquiredParagraph(
     flowDomainId: options.flowDomainId, ordinaryFlow: options.ordinaryFlow,
     ...(paragraph.styleId !== undefined ? { styleId: paragraph.styleId } : {}),
     ...(!options.continuesFromPrevious && paragraph.bookmarks?.length
-      ? { bookmarkStarts: [...paragraph.bookmarks] }
+      ? { bookmarkStarts: ownedPlainData ? [...paragraph.bookmarks] : paragraph.bookmarks }
       : {}),
     flowBounds: {
       xPt: options.placement.paragraphXPt, yPt: options.placement.startYPt,
@@ -9703,15 +9727,7 @@ function projectAcquiredParagraph(
       bounds: { xPt: paragraphXPt, yPt: measured.contentStartYPt, widthPt: 0, heightPt: contentHeightPt },
     } : undefined,
   };
-  // The lines alias what the text service returned (font routes, shaped
-  // spans, ink bounds). An in-place walk cannot prove those plain: a
-  // transparent Proxy is indistinguishable from its target, and an accessor
-  // may answer differently on each read. So the result is branded processed
-  // only when every service component is one the engine built over
-  // snapshotted inputs (layoutServicesYieldOwnedPlainData). Through a
-  // caller-supplied service it stays freeze-only, so every plain-data
-  // snapshot of it copies it again, reading through accessors and proxies.
-  return layoutServicesYieldOwnedPlainData(options.environment.layoutServices)
+  return ownedPlainData
     ? finalizeParagraphLayout(retainedInput, undefined, undefined, true)
     : layoutParagraph(retainedInput);
 }

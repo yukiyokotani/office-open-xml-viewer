@@ -668,7 +668,7 @@ export function createProductionLayoutServices(
   // The components below are engine-owned: the text service is built over this
   // module's own font resolver and canvas measurer, and copies what they
   // measure; the metadata services copy their records. Their results may be
-  // sealed in place as processed plain data (layoutServicesYieldOwnedPlainData).
+  // sealed in place as processed plain data (acquisitionYieldsOwnedPlainData).
   const services: LayoutServices = Object.freeze({
     text: attestEngineOwnedServiceComponent(text),
     images: attestEngineOwnedServiceComponent(createImageMetadataService(imageMetadata)),

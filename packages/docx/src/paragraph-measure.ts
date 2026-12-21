@@ -54,6 +54,11 @@ export { createFloatWrapOracle } from './layout/float-wrap-oracle.js';
 export type { WrapOracle } from './layout/float-wrap-oracle.js';
 
 export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
+  /** Present only on an environment the engine's own layout run issued
+   * (layout/measurement-environment.ts): every input of a paragraph
+   * acquisition made with it was then built by the engine (see
+   * acquisitionYieldsOwnedPlainData). An opaque identity, never data. */
+  readonly engineIssued?: object;
   /** Page width without the left and right margins of the paragraph's
    * section (section-logical), the base of a horizontal rule's `o:hrpct`
    * (WORD_VML_HORIZONTAL_RULE_PERCENT). Absent where no page frame is known;

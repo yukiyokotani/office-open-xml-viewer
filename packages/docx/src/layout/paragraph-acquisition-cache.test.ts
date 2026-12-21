@@ -13,7 +13,7 @@ import {
   sliceParagraphLayout,
   type ParagraphAcquisitionOptions,
 } from './paragraph.js';
-import { isProcessedPlainDataRoot } from './plain-data.js';
+import { ENGINE_ISSUED_ACQUISITION, isProcessedPlainDataRoot } from './plain-data.js';
 import {
   accessParagraphWrapRegistry,
 } from './paragraph-wrap-registry.js';
@@ -1025,8 +1025,12 @@ describe('paragraph acquisition cache', () => {
       textParagraph('First line of text followed by enough words to wrap onto a second line.'),
       callerSource,
     );
+    // As the engine's layout run issues it (paragraphMeasurementEnvironment):
+    // only such an acquisition is sealed in place.
+    const engineOptions = options(services);
     const acquired = acquireParagraphResult(input, {
       ...options(services, {
+        environment: { ...engineOptions.environment, engineIssued: ENGINE_ISSUED_ACQUISITION },
         source: callerSource,
         exclusions: [callerExclusion],
         placement: {

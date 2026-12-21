@@ -48,12 +48,25 @@ export function isEngineOwnedServiceComponent(component: object): boolean {
   return engineOwnedServiceComponents.has(component);
 }
 
-/** Whether every component of `services` is engine-owned, so the results it
- * returns may sit under a processed brand without a defensive copy. */
-export function layoutServicesYieldOwnedPlainData(
-  services: Readonly<{ text: object; images: object; math: object }> | undefined,
+/** The identity paragraphMeasurementEnvironment stamps on the environments
+ * the engine's own layout run issues (ParagraphMeasurementEnvironment
+ * .engineIssued). Derived environments keep it by spreading. */
+export const ENGINE_ISSUED_ACQUISITION: object = Object.freeze({});
+
+/** Whether a paragraph acquisition made with `environment` returns only data
+ * the engine built, so its result may be sealed in place as processed: the
+ * engine's own layout run issued the environment (so every other input of
+ * the acquisition came from the sealed source store and the run's own
+ * computation), and every service component is engine-owned. */
+export function acquisitionYieldsOwnedPlainData(
+  environment: Readonly<{
+    engineIssued?: object;
+    layoutServices?: Readonly<{ text: object; images: object; math: object }>;
+  }>,
 ): boolean {
-  return services !== undefined
+  const services = environment.layoutServices;
+  return environment.engineIssued === ENGINE_ISSUED_ACQUISITION
+    && services !== undefined
     && engineOwnedServiceComponents.has(services.text)
     && engineOwnedServiceComponents.has(services.images)
     && engineOwnedServiceComponents.has(services.math);
@@ -402,7 +415,7 @@ export function sealPlainData<T>(value: T, label: string): DeepReadonly<T> {
 }
 
 /** sealPlainData for a graph the engine built through engine-owned services
- * (layoutServicesYieldOwnedPlainData): the freeze-only roots it holds (the
+ * (acquisitionYieldsOwnedPlainData): the freeze-only roots it holds (the
  * planned lines) were built by the engine from the same services, so the walk
  * stops at them as the freeze walk does instead of verifying each shared line
  * again. */
