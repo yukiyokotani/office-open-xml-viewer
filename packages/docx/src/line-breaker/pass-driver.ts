@@ -68,6 +68,7 @@ import {
   performExplicitTextSplit,
   performQueueEmergencyTail,
   performRetractCurrentLineForLeadingKinsoku,
+  performRetractToDictionaryBreak,
   performRetractToUnprotectedBoundary,
   performRetractLineEndForbidden,
   performProspectiveCellAdvance,
@@ -419,6 +420,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   ): CrossRunKinsokuRetraction => performRetractCurrentLineForLeadingKinsoku(operationState, next, gluedMember, nextUnit);
   const retractToUnprotectedBoundary = (): CrossRunKinsokuRetraction =>
     performRetractToUnprotectedBoundary(operationState);
+  const retractToDictionaryBreak = (unitStart: number): CrossRunKinsokuRetraction =>
+    performRetractToDictionaryBreak(operationState, unitStart);
   const retractLineEndForbidden = (
     next: LayoutTextSeg,
     admits: (moved: MovedAdvance) => boolean,
@@ -488,6 +491,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     queueEmergencyTail,
     retractCurrentLineForLeadingKinsoku,
     retractToUnprotectedBoundary,
+    retractToDictionaryBreak,
     retractLineEndForbidden,
     keepLeadingKinsokuWithCurrentLine,
   };

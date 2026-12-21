@@ -126,6 +126,9 @@ export function measureJoinedTextUnit(
   next: LayoutSeg | undefined;
   /** The joined text, piece by piece (the leader first). */
   pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[];
+  /** FORMATTING_SEAM_NO_BREAK: every piece after the leader is a formatting
+   * slice of the leader's in-run piece (and there is one). */
+  slicesOfOnePiece?: boolean;
 }> {
   const { segAdvance, strAdvance } = measurement;
   const preferWholeWord = mode === 'whole-word';
@@ -148,6 +151,7 @@ export function measureJoinedTextUnit(
   let ink = stopPastInkPx === Infinity ? 0 : inkAdvance(firstText, w, (end) => strAdvance(s, firstText.slice(0, end)));
   let index = 0;
   let next: LayoutSeg | undefined;
+  let slicesOfOnePiece = true;
   for (const f of following) {
     if (index++ < startIndex) continue;
     next = f;
@@ -183,6 +187,7 @@ export function measureJoinedTextUnit(
     measurement.reservePrefixWork(end);
     const prefix = f.text.slice(0, end);
     pieces.push({ segment: f, text: prefix });
+    slicesOfOnePiece &&= f.continuesPiece === true;
     const fw = end === f.text.length ? segAdvance(f) : strAdvance(f, prefix);
     groupW += fw;
     const trimmed = prefix.replace(/ +$/, '');
@@ -196,5 +201,5 @@ export function measureJoinedTextUnit(
       if (ink > stopPastInkPx) { next = f; break; }
     }
   }
-  return { width: groupW, trailingSpace: groupTrail, next, pieces };
+  return { width: groupW, trailingSpace: groupTrail, next, pieces, slicesOfOnePiece: slicesOfOnePiece && pieces.length > 1 };
 }

@@ -130,6 +130,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'strNaturalAdvance'
   | 'retractCurrentLineForLeadingKinsoku'
   | 'retractToUnprotectedBoundary'
+  | 'retractToDictionaryBreak'
   | 'retractLineEndForbidden'
   | 'keepLeadingKinsokuWithCurrentLine'
   | 'explicitTextSplit'
@@ -179,17 +180,42 @@ function forbiddenHead(segment: LayoutTextSeg, kinsoku: KinsokuRules): string {
 }
 
 /** FORMATTING_SEAM_NO_BREAK: where on `line` the in-run piece begins that
- * the formatting slice `segment` goes on with, or -1: a piece that began on
- * an earlier line goes on here as the rest of a cut, which is ordinary text. */
-function pieceHeadIndex(line: readonly LayoutSeg[], segment: LayoutTextSeg): number {
-  let index = line.length;
-  for (let member = segment; member.continuesPiece === true;) {
-    index -= 1;
-    const item = line[index];
-    if (item === undefined || !('text' in item)) return -1;
-    member = item;
+ * the formatting slice `segment` goes on with (`head`, with the advance of
+ * the line from there), or undefined: a piece that began on an earlier line
+ * goes on here as the rest of a cut, which is ordinary text. Kept per line
+ * and extended by the slices placed since, so a piece that runs past the
+ * line end slice after slice is read once. */
+const pieceHeads = new WeakMap<readonly LayoutSeg[], { head: number; count: number; last: LayoutSeg; advance: number }>();
+function pieceHeadOnLine(line: readonly LayoutSeg[], segment: LayoutTextSeg): { head: number; advance: number } | undefined {
+  if (segment.continuesPiece !== true || line.length === 0) return undefined;
+  const known = pieceHeads.get(line);
+  let head = line.length;
+  let advance = 0;
+  for (;;) {
+    if (known !== undefined && head === known.count && line[head - 1] === known.last) {
+      head = known.head;
+      advance += known.advance;
+      break;
+    }
+    head -= 1;
+    const item = line[head];
+    if (item === undefined || !('text' in item)) return undefined;
+    advance += item.measuredWidth ?? 0;
+    if (item.continuesPiece !== true) break;
   }
-  return index;
+  pieceHeads.set(line, { head, count: line.length, last: line.at(-1)!, advance });
+  return { head, advance };
+}
+
+/** FORMATTING_SEAM_NO_BREAK: the advance of a segment of advance `width`
+ * with the queued formatting slices that go on with its piece, read until
+ * it passes `limit`. */
+function pieceAdvance(context: BreakOpportunityIteratorContext, width: number, limit: number): number {
+  for (const next of context.breakerState.queue) {
+    if (width > limit || !sliceGoesOn(next)) break;
+    width += context.segAdvance(next as LayoutTextSeg);
+  }
+  return width;
 }
 
 /** FORMATTING_SEAM_NO_BREAK: whether the queued `next` goes on with the
@@ -222,6 +248,14 @@ function visibleLineWidth(context: BreakOpportunityIteratorContext, placedVisibl
   const { breakerState } = context;
   if (placedVisible !== '' || lineEndSpaceCharged(context)) return breakerState.currentWidth;
   return breakerState.currentWidth - lineTrailingSpaceSuffixWidth(breakerState.currentLine, context);
+}
+
+/** The advance of the last character of a placed text item: what the item
+ * has past the prefix before that character (a prefix is what the placed
+ * advances are read by, condensed character-grid units included). */
+function lastCharacterAdvance(context: BreakOpportunityIteratorContext, item: LayoutTextSeg, last: string): number {
+  const prefix = item.text.slice(0, item.text.length - last.length);
+  return item.measuredWidth - (prefix ? context.strNaturalAdvance(item, prefix) : 0);
 }
 
 function lineAdvanceFrom(line: readonly LayoutSeg[], start: number): number {
@@ -457,6 +491,12 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       }
       addToLine(headSegment, headWidth, h, asc, desc);
       context.queueEmergencyTail(s, continuation);
+      // FORMATTING_SEAM_NO_BREAK: the rest of a formatting slice of SEA
+      // text goes on with its dictionary word as the slice would without
+      // the marks that lead it, unless a dictionary break follows them.
+      if (s.continuesPiece === true && s.seaPiece !== undefined && !s.seaBreaks?.includes(continuation)) {
+        (breakerState.queue.peek() as LayoutTextSeg).joinPrev = true;
+      }
       return;
     }
   }
@@ -1830,9 +1870,11 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // past the line end, with one exception: with overflowPunct off, a
       // member joined across a font slot after a CJK or South-East Asian
       // character that may begin a line pulls that character down with it,
-      // as a mark the CJK path breaks does. A Latin word or a number before
-      // it is never cut for it: there (and after a mark that may not begin
-      // a line, which would take the text before it along) the leader stays.
+      // as a mark the CJK path breaks does, where the two fit a line
+      // together (the member is not cut on the next line instead). A Latin
+      // word or a number before it is never cut for it: there (and after a
+      // mark that may not begin a line, which would take the text before it
+      // along) the leader stays.
       // FORMATTING_SEAM_NO_BREAK: a formatting slice is no member of its
       // own. It is placed as the rest of the one segment a single run holds
       // its piece in (`head`, where that begins on this line): kept past
@@ -1844,22 +1886,34 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // overflowPunct: one character), as a member of its own did before.
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
       const tablesRetract = gluedMemberMayRetract(s, context.kinsoku);
-      const headIndex = s.continuesPiece === true ? pieceHeadIndex(breakerState.currentLine, s) : -1;
-      const head = breakerState.currentLine[headIndex] as LayoutTextSeg | undefined;
+      const piece = pieceHeadOnLine(breakerState.currentLine, s);
+      const head = piece && breakerState.currentLine[piece.head] as LayoutTextSeg;
       const headLeads = head?.joinPrev === true && head.hardJoinPrev !== true
         && context.lineEdgeRules.lineStartForbidden.has(head.text.codePointAt(0) ?? -1);
-      const pieceStays = headLeads
-        && !(availW() - (breakerState.currentWidth - lineAdvanceFrom(breakerState.currentLine, headIndex)) > 0);
+      const pieceStays = headLeads && !(availW() - (breakerState.currentWidth - piece!.advance) > 0);
       const markStays = Boolean(context.overflowPunct) && tableLeader && !sliceGoesOn(breakerState.queue.peek())
         && fitsLineWidth(breakerState.currentWidth, availW())
         && !graphemeClusterOffsets(s.text).some((offset) => offset > 0 && offset < s.text.length);
       const sliceCut = !tablesRetract && s.continuesPiece === true && !markStays;
-      const lineEnd = lineEndCharacter(breakerState.currentLine);
+      // (A slice led by a forbidden character goes on with the leader its
+      // piece begins with, where the line holds nothing else of the piece:
+      // the character before that leader is the one to move.)
+      const leaderGoesOn = headLeads && tableLeader && breakerState.currentLine.slice(piece!.head)
+        .every((item) => [...(item as LayoutTextSeg).text]
+          .every((character) => context.lineEdgeRules.lineStartForbidden.has(character.codePointAt(0)!)));
+      const before = leaderGoesOn ? breakerState.currentLine.slice(0, piece!.head) : breakerState.currentLine;
+      const lineEnd = lineEndCharacter(before);
       const lineEndCp = lineEnd?.codePointAt(0) ?? -1;
       const establishedRetract = !tablesRetract && !context.overflowPunct
-        && s.hardJoinPrev !== true && s.continuesPiece !== true && lineEnd !== undefined
+        && s.hardJoinPrev !== true && (s.continuesPiece !== true || leaderGoesOn) && lineEnd !== undefined
         && (isCjkBreakChar(lineEndCp) || isDictionarySeaText(lineEnd) || isGraphemeFillText(lineEnd))
-        && !context.kinsoku.lineStartForbidden.has(lineEndCp);
+        && !context.kinsoku.lineStartForbidden.has(lineEndCp)
+        // (Nor where the member ends in a character that may not end the
+        // line it would then be on.)
+        && (sliceGoesOn(breakerState.queue.peek())
+          || !context.kinsoku.lineEndForbidden.has(lastCharacterOf(s.text.trimEnd())?.codePointAt(0) ?? -1))
+        && fitsLineWidth(lastCharacterAdvance(context, before.at(-1) as LayoutTextSeg, lineEnd) + (leaderGoesOn ? piece!.advance : 0)
+          + pieceAdvance(context, w, wholeLineMeasure(context)), wholeLineMeasure(context));
       if (tableLeader && (tablesRetract || establishedRetract)
         && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
@@ -2530,10 +2584,7 @@ function joinedUnitEndHangs(
   group: ReturnType<typeof measureJoinedTextUnit>,
 ): boolean {
   const last = group.pieces.at(-1)!;
-  if (group.pieces.length < 2 || last.text.length !== last.segment.text.length) return false;
-  for (let index = 1; index < group.pieces.length; index += 1) {
-    if (group.pieces[index]!.segment.continuesPiece !== true) return false;
-  }
+  if (group.slicesOfOnePiece !== true || last.text.length !== last.segment.text.length) return false;
   const before = group.pieces.at(-2)!;
   const next = group.next;
   return trailingOverflowPunctuationHangs(
@@ -3125,6 +3176,11 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     && placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
     context.forcedPlacement(context.minimalLegalTextWidth(s));
   }
+  // FORMATTING_SEAM_NO_BREAK: a slice no part of fits goes on with a
+  // dictionary word an earlier slice begins on this line, and that word
+  // moves down with it from the dictionary break before it.
+  const wordStart = split <= 0 && s.continuesPiece === true && s.joinPrev === true
+    ? context.retractToDictionaryBreak(joinedUnitStart(breakerState.currentLine)) : { kind: 'none' as const };
   if (split > 0) {
     const prefix = s.text.slice(0, split);
     const pw = strNaturalAdvance(s, prefix);
@@ -3151,9 +3207,15 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         measuredWidth: 0,
         src: advanceLineBoundary(s.src!, split),
         seaBreaks: rebaseSeaBreaks(s.seaBreaks, split),
+        // (The rest begins a dictionary word: it goes on with none.)
+        continuesPiece: undefined,
       });
     }
-  } else if (breakerState.currentLine.length > 0) {
+  } else if (wordStart.kind === 'retracted') {
+    flush(undefined, false, wordStart.tail.src);
+    breakerState.queue.unshift(s);
+    queueRetraction(breakerState.queue, wordStart);
+  } else if (breakerState.currentLine.length > 0 && !goesOnWithOverlongWord(context, s, fitAvailable)) {
     // No whole word fits the remaining band — move the run to a fresh line and
     // re-process (Latin-word style). If `s` would then LEAD the next line with
     // a 行頭禁則 char (a mixed CJK+SEA run whose first glyph is a forbidden
@@ -3185,6 +3247,8 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     // Empty line and the first dictionary word is wider than the whole
     // column: emergency GRAPHEME-safe split (a code-point split would tear a
     // base + tone/combining mark, both BMP). Guarantee ≥1 cluster of progress.
+    // (Or the word began this line in an earlier formatting slice:
+    // goesOnWithOverlongWord.)
     context.forcedPlacement(context.minimalLegalTextWidth(s));
     const firstWordEnd = s.seaBreaks[0] ?? s.text.length;
     const firstWord = s.text.slice(0, firstWordEnd);
@@ -3221,6 +3285,25 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       });
     }
   }
+}
+
+/** FORMATTING_SEAM_NO_BREAK: the formatting slice `s` goes on with a
+ * dictionary word that leads the line in the slices before it (they are all
+ * the line holds, and no dictionary break lies at the seam) and has room
+ * for a grapheme of it: the word is wider than the line then, and its cut
+ * falls where the width ends, as inside the one segment of a single run. */
+function goesOnWithOverlongWord(
+  context: BreakOpportunityIteratorContext, s: LayoutTextSeg & { seaBreaks: readonly number[] }, available: number,
+): boolean {
+  const line = context.breakerState.currentLine;
+  if (s.continuesPiece !== true || s.joinPrev !== true) return false;
+  // (The line is inside the band, so this reads no more than a line of text.)
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item) || (index > 0 && item.continuesPiece !== true)) return false;
+  }
+  const first = graphemeClusterOffsets(s.text).find((offset) => offset > 0) ?? s.text.length;
+  return context.strAdvance(s, s.text.slice(0, first)) <= available;
 }
 
 const MODE15_FINAL_SPACE_ALIGNMENTS = new Set(['left', 'start', 'center', 'right', 'end', 'lowKashida']);

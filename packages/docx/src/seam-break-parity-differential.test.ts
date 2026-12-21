@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { graphemeClusterOffsets, resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import {
-  initParser, inkLeftPt, inkRightPt, lineText, paragraphLayouts, parse, runs, type Options,
+  initParser, inkLeftPt, inkRightPt, paragraphLayouts, parse, runs, type Options,
 } from './test-support/one-paragraph-layout.test-support.js';
 
 // FORMATTING_SEAM_NO_BREAK: the lines of a paragraph are a function of its
@@ -131,6 +131,43 @@ describe('a unit wider than its line', () => {
     expect(lines([parts.join('')], options)).toEqual({ text: expected, fits: true });
   });
 
+  it.each<[string, number, string[], Options?]>([
+    // A dictionary word wider than its line is cut where the width ends,
+    // in whichever slice that falls: a slice that goes on with the word
+    // takes the room the line has left.
+    ['ป¦ระเทศไทย,cat', 40, ['ประเ', 'ทศไท', 'ย,ca', 't'], { table: true, eastAsia: 'ja-JP' }],
+    ['ป¦ระเท¦ศไทย,cat', 40, ['ประเ', 'ทศไท', 'ย,ca', 't']],
+    ['ป¦ร¦ะ¦เ¦ท¦ศ¦ไ¦ท¦ย¦,cat', 40, ['ประเ', 'ทศไท', 'ย,ca', 't']],
+    ['ก ป¦ระเทศไทย', 40, ['ก ', 'ประเ', 'ทศไท', 'ย']],
+    // A slice no part of which fits goes on with a dictionary word an
+    // earlier slice begins on the line: the line ends at the dictionary
+    // break before that word.
+    ['ภาษ¦าภ¦าษา¦?¦2¦0¦24', 50, ['ภาษา', 'ภาษา?', '2024'], { table: true, eastAsia: 'ja-JP', paragraphProperties: NO_OVERFLOW }],
+    ['.โรงพย¦าบาล漢字.,¦cat', 90, ['.โรง', 'พยาบาล漢', '字.,cat'], { eastAsia: 'zh-CN', paragraphProperties: NO_OVERFLOW }],
+    // The rest of a slice led by a mark of the line's last character goes
+    // on with the dictionary word.
+    ['มหาว¦ิทยาลั¦ย', 60, ['มหาวิท', 'ยาลัย'], { eastAsia: 'ja-JP' }],
+    // Leaders cut into slices move the character before them as one does.
+    ['ศไทย¦.¦?(¦.', 50, ['ศไท', 'ย.?(.'], { table: true, eastAsia: 'zh-CN', paragraphProperties: NO_OVERFLOW }],
+  ])('cuts the dictionary word of %s by width as in one run', (marked, widthPt, expected, extra = {}) => {
+    const parts = marked.split('¦');
+    const options = { widthPt, ...extra };
+    expect(lines(parts, options)).toEqual({ text: expected, fits: true });
+    expect(lines([parts.join('')], options)).toEqual({ text: expected, fits: true });
+  });
+
+  it('keeps a leader after CJK text past the line end rather than cutting the word it leads', () => {
+    // With overflowPunct off the CJK character before a leader moves down
+    // with it only where the two fit a line: `語:cat` does not, and `cat`
+    // is not cut for it.
+    for (const container of [{}, { table: true }]) {
+      const options = { widthPt: 30, eastAsia: 'ja-JP', paragraphProperties: NO_OVERFLOW, ...container };
+      for (const parts of [['日本語:cat'], ['日本語', ':', 'cat'], ['日本語:c', 'at']]) {
+        expect(lines(parts, options).text).toEqual(['日本語:cat']);
+      }
+    }
+  });
+
   it('keeps the slices of a glued leader that begins past the line end with it, as one run does', () => {
     // The leader `...next` begins where the band ends: one run keeps it
     // whole past the line end (no word is cut for a mark), and so do its
@@ -181,6 +218,10 @@ const BIDI = ['a', 'b', 'n', '1', '-', '-', '\u2013', '\u2014', ' ', ' ', ' ', '
   '\u6f22', '\u{20BB7}', '\u30fc', ')', '(', '/', '"'];
 const CLUSTERS = ['a', '1', '-', '-', '\u2013', '\u2014', '\u2014', '\u5b57', '\u6f22', '\u3041', ' ',
   '\u200d', '\u200d', '\u200c', '\u0301', '\u0301', '\ufe0f', '\u3099', '\u{1F469}', '\u{1F1EF}'];
+// Words as documents hold them, for narrow cells: dictionary words, Latin
+// words and numbers, CJK words and the marks between them.
+const PHRASES = ['ประเทศไทย', 'ภาษา', 'โรงพยาบาล', 'มหาวิทยาลัย', 'cat', 'Word', 'PDF', '2024', '日本語', '漢字', 'カタカナ',
+  ',', '.', ':', '(', ')', '!', '?', '、', '。', ' ', ' ', ' '];
 const LANGUAGES = [undefined, 'ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const;
 
 function random(seed: number): () => number {
@@ -190,12 +231,12 @@ function random(seed: number): () => number {
 
 function generate(next: () => number, alphabet: readonly string[], rtlParagraph: boolean) {
   const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!;
-  const length = 3 + Math.floor(next() * 12);
+  const length = 3 + Math.floor(next() * (alphabet === PHRASES ? 6 : 12));
   let text = '';
   for (let index = 0; index < length; index += 1) text += pick(alphabet);
   text = text.replace(/^[\u200d\u200c\u0301\ufe0f\u3099 ]+/u, '').replace(/ +$/u, '') || '-';
   // The corpora without a dash of their own always hold one.
-  if (alphabet !== LATIN && alphabet !== CJK && alphabet !== THAI && !/[-\u2013\u2014]/u.test(text)) {
+  if (alphabet !== LATIN && alphabet !== CJK && alphabet !== THAI && alphabet !== PHRASES && !/[-\u2013\u2014]/u.test(text)) {
     text += pick(['-', '--', '\u2013', '\u2014']) + pick(['a', '\u6f22', ')', '1']);
   }
   const parts: string[] = [];
@@ -251,20 +292,19 @@ function laid(testCase: ReturnType<typeof generate>, parts: readonly string[]): 
     cut: false,
   };
   const ends = rows.map((line) => line.range.end);
-  // (A line's text is in visual order: with right-to-left text its ends are not the source's.)
-  if (testCase.rtlParagraph) return { ends, faults };
+  // Line edges are read in the source, so right-to-left text is judged too.
+  const source = parts.join('');
   const rules = resolveWordKinsokuRules(testCase.tables);
   const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const base = (cluster: string) => cluster.codePointAt(0)!;
   for (let index = 0; index + 1 < rows.length; index += 1) {
-    const head = lineText(rows[index]!);
-    const following = lineText(rows[index + 1]!);
-    if (/\u05d0/u.test(head + following)) continue;
+    const head = source.slice(rows[index]!.range.start, rows[index]!.range.end);
+    const following = source.slice(rows[index + 1]!.range.start, rows[index + 1]!.range.end);
     const end = [...graphemes.segment(head.replace(/ +$/u, ''))].at(-1)?.segment;
     const lead = [...graphemes.segment(following)][0]?.segment;
     if (end === undefined || lead === undefined) continue;
     const spaced = head.endsWith(' ');
-    if (!spaced && /^[a-z0-9]/u.test(lead) && /^[a-z0-9]/u.test(end)) faults.cut = true;
+    if (!spaced && /^[A-Za-z0-9]/u.test(lead) && /^[A-Za-z0-9]/u.test(end)) faults.cut = true;
     if (!testCase.kinsokuOff && (spaced
       ? rules.spacedLineStartForbidden!.has(base(lead)) || rules.spacedLineEndForbidden!.has(base(end))
       : rules.lineStartForbidden.has(base(lead)) || rules.lineEndForbidden.has(base(end)))) faults.forbidden = true;
@@ -287,14 +327,19 @@ describe('random text cut into runs', () => {
     ['latin', LATIN, false, true, 3, 14, 2],
     ['cjk', CJK, false, false, 0, 5, 1],
     ['mixed', MIXED, false, true, 1, 9, 1],
-    ['thai', THAI, false, false, 6, 49, 1],
-    ['bidirectional', BIDI, false, false, 0, 3, 0],
-    ['right-to-left', BIDI, true, false, 0, 3, 0],
+    ['thai', THAI, false, false, 0, 12, 0],
+    ['bidirectional', BIDI, false, false, 0, 3, 1],
+    ['right-to-left', BIDI, true, false, 0, 3, 1],
     // (The one cluster case, 4361 of 6000: marks in a run of their own after
     // a dash that a custom table keeps from a line end, in a cell three
     // characters wide. The marks have an advance only in this probe font,
     // and stay with their base past the band, where one run cuts before it.)
     ['cluster', CLUSTERS, false, false, 2, 12, 1],
+    // (Dictionary words, Latin words, numbers, CJK and marks in narrow cells.
+    // One case of 6000, 508, is worse than one run and than the seams were
+    // before: two marks in a slice of their own before a dictionary word,
+    // the second of which one run lets hang and the slice moves down.)
+    ['phrases', PHRASES, false, false, 0, 9, 2],
   ])('bounds the run-split dependence of %s text, adds no fault to a case and never cuts a grapheme cluster', (
     name, alphabet, rtl, settledExact, ceiling, perThousand, worsePerThousand,
   ) => {

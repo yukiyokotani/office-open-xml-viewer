@@ -839,6 +839,21 @@ export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKins
   return point ? retractLineFrom(context, point) : { kind: 'blocked' };
 }
 
+/** FORMATTING_SEAM_NO_BREAK: the line's last dictionary break inside the
+ * glued unit at its end (from item `unitStart`), where the dictionary word
+ * a formatting slice goes on with begins. The line ends there, as it does
+ * inside the one segment a single run holds the word in. */
+export function retractToDictionaryBreak(context: KinsokuLine, unitStart: number): CrossRunKinsokuRetraction {
+  const line = context.breakerState.currentLine;
+  for (let index = line.length - 1; index >= unitStart; index -= 1) {
+    const item = line[index];
+    if (!isText(item)) break;
+    const offset = item.seaBreaks?.filter((seaBreak) => seaBreak > 0 && seaBreak < item.text.length).at(-1);
+    if (offset !== undefined) return retractLineFrom(context, { index, offset });
+  }
+  return { kind: 'none' };
+}
+
 function unprotectedBoundary(
   line: readonly LineItem[],
   kinsoku: KinsokuRules,

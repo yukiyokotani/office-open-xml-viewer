@@ -103,6 +103,7 @@ import {
   retractLeadingKinsoku,
   retractLineEndForbidden,
   spacedKinsokuEdges,
+  retractToDictionaryBreak,
   retractToUnprotectedBoundary,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
@@ -197,6 +198,7 @@ export interface PassOperationState extends LineBreakerPassInput {
     next: LayoutTextSeg, gluedMember?: { readonly unitStart: number }, nextUnit?: FollowingUnit,
   ) => CrossRunKinsokuRetraction;
   readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
+  readonly retractToDictionaryBreak: (unitStart: number) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
     admits: (moved: MovedAdvance) => boolean,
@@ -3735,6 +3737,13 @@ export function performRetractToUnprotectedBoundary(
   operationState: PassOperationState,
 ): CrossRunKinsokuRetraction {
   return retractToUnprotectedBoundary(kinsokuLine(operationState));
+}
+
+export function performRetractToDictionaryBreak(
+  operationState: PassOperationState, unitStart: number,
+): CrossRunKinsokuRetraction {
+  return operationState.breakerState.mayRetractLine
+    ? retractToDictionaryBreak(kinsokuLine(operationState), unitStart) : { kind: 'none' };
 }
 
 export function performRetractLineEndForbidden(
