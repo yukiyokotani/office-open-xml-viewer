@@ -1,5 +1,5 @@
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
-import { graphemeClusterOffsets, hasStrongRtl, isSymbolFontFamily } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, isSymbolFontFamily } from '@silurus/ooxml-core';
 import { canvasLanguageTag, type ParagraphLayoutRun, type ParagraphTextBearingRun } from '../layout/text.js';
 import type { LineLayoutEnvironment } from './model.js';
 import { resolveFieldText } from './text-runs.js';
@@ -146,34 +146,29 @@ function cursive(text: string): boolean {
 const APART =
   /^[\u0000-\u0009\u000b\u000c\u000e-\u02ff\u0370-\u0482\u048a-\u052f\u2000-\u200b\u200e-\u206f\u20a0-\u20cf\u2100-\u214f\u2200-\u22ff\u3000-\u3029\u3030-\u303f\u3041-\u3096\u309b-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff9d]{2}$/;
 
-/** The part of the next run that goes on the grapheme cluster (UAX #29)
- * `before` ends in, or '' at a seam between clusters. `before` is the end
- * of the text so far, `after` the next run's text. */
-function clusterRest(before: string, after: string): string {
-  if (before === '' || after === '' || APART.test(before.slice(-1) + after[0])) return '';
-  // (Enough of each side to hold the cluster at the seam.)
-  const tail = before.slice(-16);
-  const head = after.slice(0, 16);
-  const end = graphemeClusterOffsets(tail + head).find((boundary) => boundary >= tail.length) ?? tail.length + head.length;
-  return head.slice(0, end - tail.length);
+/** Whether the seam between `before` and `after` lies inside a grapheme
+ * cluster (UAX #29: a base and its combining mark, a ZWJ continuation, an
+ * Indic conjunct, a regional-indicator pair). Paint tells the runs of one
+ * text apart by where their clusters stand, and the parts of a cluster have
+ * no place of their own: a paint seam there stays the segment boundary it
+ * was before paint seams were joined, in every writing mode. Whether a
+ * boundary lies between two characters depends on the text before it and
+ * on the character after it, never on what follows that: `before` is the
+ * end of the text before the seam, whatever sequences it is in, and no
+ * later run changes the answer. */
+function insideCluster(before: string, after: string): boolean {
+  if (before === '' || after === '' || APART.test(before.slice(-1) + after[0])) return false;
+  const tail = before.slice(-CONTEXT);
+  return !graphemeClusterOffsets(tail + after.slice(0, 2)).includes(tail.length);
 }
 
-/** Whether a paint seam inside a grapheme cluster cannot be painted as the
- * rest of the cluster drawn apart (TextPaintOp.paintSpan): that rest is
- * more than marks without an advance (General_Category Mn, Me; a spacing
- * part, as a ZWJ continuation, a second regional indicator or a spacing
- * vowel, has no place of its own inside the cluster's advance), or the
- * text is right-to-left (`rtl`: the run, or any text of its sequence; the
- * parts of a piece then stand in visual order). */
-function clusterStaysWhole(rest: string, rtl: boolean): boolean {
-  return rest !== '' && (rtl || !/^[\p{Mn}\p{Me}]+$/u.test(rest));
-}
+/** Code units of text before a seam that decide its cluster boundary. */
+const CONTEXT = 16;
 
 /** Whether the paints of the seam between `before` and `after` cannot be
- * drawn apart in one shaped text (`cursive`, `clusterStaysWhole`). */
+ * drawn apart in one shaped text (`cursive`, `insideCluster`). */
 export function inkJoinsAcross(before: string, after: string): boolean {
-  return cursive(before) || cursive(after)
-    || clusterStaysWhole(clusterRest(before, after), hasStrongRtl(before) || hasStrongRtl(after));
+  return cursive(before) || cursive(after) || insideCluster(before, after);
 }
 
 /** The languages of one stretch of a sequence's displayed text: the
@@ -375,22 +370,18 @@ export function acquireTextSequences(
   let stretches: LanguageStretch[] | undefined;
   // FORMATTING_SEAM_NO_BREAK: the paint of the run before.
   let paint = '';
-  // The end of the text of the sequence so far (asked at a paint seam).
-  const tail = (): string => {
-    let text = '';
-    for (let index = texts.length - 1; index >= 0 && text.length < 16; index -= 1) text = texts[index]! + text;
-    return text;
-  };
-  // Whether the sequence so far holds a paint seam, and one inside a cluster.
+  // The end of the displayed text before the next run, whatever sequences
+  // it is in (insideCluster): '' after anything that is not text.
+  let context = '';
+  // Whether the sequence so far holds a paint seam.
   let seams = false;
-  let cut = false;
-  // Whether the sequence so far holds cursive (0) or right-to-left (1)
-  // text, asked at a paint seam: `checked` of its `texts` hold none.
-  const checked = [0, 0];
-  const sequenceHolds = (kind: 0 | 1, test: (text: string) => boolean): boolean => {
-    while (checked[kind]! < texts.length) {
-      if (test(texts[checked[kind]!]!)) return true;
-      checked[kind]! += 1;
+  // Whether the sequence so far holds cursive text, asked at a paint seam:
+  // `checked` of its `texts` hold none.
+  let checked = 0;
+  const sequenceIsCursive = (): boolean => {
+    while (checked < texts.length) {
+      if (cursive(texts[checked]!)) return true;
+      checked += 1;
     }
     return false;
   };
@@ -426,8 +417,8 @@ export function acquireTextSequences(
     first = undefined;
     stretches = undefined;
     texts = [];
-    checked[0] = checked[1] = 0;
-    seams = cut = false;
+    checked = 0;
+    seams = false;
     displays = undefined;
     sources = [];
     optionalHyphens = [];
@@ -480,20 +471,15 @@ export function acquireTextSequences(
     // FORMATTING_SEAM_NO_BREAK: a seam where only the paint changes does not
     // end the sequence, unless the run begins with U+0020 (that seam is
     // WORD_SOURCE_RUN_SPACE_SEQUENCE's) or the two paints cannot be drawn
-    // apart in one shaped text (cursive text, clusterStaysWhole): there each
+    // apart in one shaped text (cursive text, insideCluster): there each
     // run is shaped and painted as its own text, as before paint seams were
     // joined.
-    const rest = visible && first && nextPaint !== paint ? clusterRest(tail(), display) : '';
     if (!visible || nextKey !== key || (nextPaint !== paint ? display.charCodeAt(0) === 0x20
-      || cursive(display) || sequenceHolds(0, cursive)
-      || (rest !== ''
-        && clusterStaysWhole(rest, visible.rtl === true || hasStrongRtl(display) || sequenceHolds(1, hasStrongRtl)))
-      // (Text of the paint before it, after such a seam of the sequence.)
-      : (seams && cursive(display)) || (cut && hasStrongRtl(display)))) finish();
-    else if (first && nextPaint !== paint) {
-      seams = true;
-      cut ||= rest !== '';
-    }
+      || cursive(display) || sequenceIsCursive() || insideCluster(context, display)
+      // (Cursive text of the paint before it, after a seam of the sequence.)
+      : seams && cursive(display))) finish();
+    else if (first && nextPaint !== paint) seams = true;
+    context = !visible ? '' : display.length >= CONTEXT ? display.slice(-CONTEXT) : (context + display).slice(-CONTEXT);
     key = nextKey;
     if (!visible) continue;
     paint = nextPaint;

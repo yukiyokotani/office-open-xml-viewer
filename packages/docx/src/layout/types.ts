@@ -414,11 +414,6 @@ export interface TextPaintOp {
   readonly verticalFeature?: boolean;
   /** Glyph-local offset retained from vertical-form ink/corner geometry. */
   readonly glyphOffsetPt?: PointPt;
-  /** FORMATTING_SEAM_NO_BREAK: the operation draws the rest of a cluster
-   * whose text goes on in a run of another paint (a combining mark in a
-   * colour of its own): the index in the piece's `paintSpans` of that run's
-   * span, which paint fills it in whichever span names the cluster. */
-  readonly paintSpan?: number;
   /** `kashida` permits acquisition-inserted U+0640 glyphs over one source range. */
   readonly sourceMapping?: 'identity' | 'kashida';
   /** WORD_CONDENSED_SPACING_ADVANCE_FLOOR: this operation draws one cluster
@@ -534,9 +529,7 @@ export interface TextPlacement {
    * first character (a ligature of two paints takes the first), and a span
    * names its clusters by their indices in `clusters` (`start` to `end`,
    * exclusive; the spans' together are all of them, in order): ownership
-   * never depends on source offsets, which a continuation rebases. A span
-   * of a run that begins and ends inside one cluster names none: it is the
-   * paint of the operation that draws that part (TextPaintOp.paintSpan).
+   * never depends on source offsets, which a continuation rebases.
    *
    * `intervals` are the stretches along the line the span's clusters stand
    * in, from `bounds.xPt`; all spans' together tile the piece, and

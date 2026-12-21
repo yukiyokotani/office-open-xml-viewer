@@ -534,12 +534,12 @@ it.each(['T\u0301\u00a0', 'T \u0301', 'TT\u0301 '])(
     expect(segments(text, environment(), { kerning: null })
       .every(s => s.textShapeRequest?.joinRegisteredGrapheme !== true)).toBe(true);
   });
-it('keeps a seam that changes a metric before a trailing combining mark, and joins a paint seam', () => {
-  const texts = (extra: object) => buildSegments([run('T', { kerning: null }), run('\u0301 ', { ...extra, kerning: null })], environment())
-    .filter((v): v is LayoutTextSeg => 'text' in v).map(v => v.text);
-  expect(texts({ bold: true })).toEqual(['T', '\u0301', ' ']);
-  // FORMATTING_SEAM_NO_BREAK: the mark stays in the cluster of its base.
-  expect(texts({ color: '#ff0000' })).toEqual(['T\u0301', ' ']);
+it('keeps a real paint seam before a trailing combining mark', () => {
+  // (A paint seam inside a grapheme cluster stays a segment boundary:
+  // text-sequence.ts insideCluster.)
+  const s = buildSegments([run('T', { kerning: null }), run('\u0301 ', { color: '#ff0000', kerning: null })], environment())
+    .filter((v): v is LayoutTextSeg => 'text' in v);
+  expect(s.map(v => v.text)).toEqual(['T', '\u0301', ' ']);
 });
 
 it('keeps cross-word pair admission closed when a peer proves only the mark body', () => {

@@ -1681,82 +1681,6 @@ function paintSpanStretches(
   return { stretches, owners };
 }
 
-/** FORMATTING_SEAM_NO_BREAK: `operations` cut where a run of `spans` begins
- * inside a cluster, or undefined when none does. The rest of the cluster
- * (to the cluster's end, or to the next such seam) becomes an operation of
- * its own, drawn from where the cluster's glyphs end (its advance without
- * the tracking after it): a combining mark stands there over the glyph
- * before it, as in the one text. `spans` of the result names its span, by
- * operation. The text after the cluster goes on as an operation from its
- * own cluster's pen. Only for operations drawn along the line from their
- * pens in logical order, and for a rest that takes no advance
- * (text-sequence.ts clusterStaysWhole keeps every other such seam a
- * boundary). */
-function operationsCutInsideClusters(
-  operations: readonly TextPaintOp[],
-  clusters: readonly TextClusterLayout[],
-  spans: readonly Pick<PaintSpanPlan, 'range'>[],
-): Readonly<{ operations: readonly TextPaintOp[]; spans: readonly (number | undefined)[] }> | undefined {
-  // The seams inside a cluster, with the cluster's index (both ascend).
-  const seams: { at: number; span: number; cluster: number }[] = [];
-  let cluster = 0;
-  spans.forEach((span, index) => {
-    if (index === 0) return;
-    while (cluster < clusters.length - 1 && clusters[cluster]!.range.end <= span.range.start) cluster += 1;
-    const holder = clusters[cluster]!;
-    if (holder.range.start < span.range.start && span.range.start < holder.range.end) {
-      seams.push({ at: span.range.start, span: index, cluster });
-    }
-  });
-  if (seams.length === 0) return undefined;
-  const result: TextPaintOp[] = [];
-  const owners: (number | undefined)[] = [];
-  // (Operations drawn from their pens in logical order ascend with the
-  // seams; one that does not is left whole.)
-  let seam = 0;
-  for (const operation of operations) {
-    while (seam < seams.length && seams[seam]!.at <= operation.range.start) seam += 1;
-    const horizontal = operation.glyphOrientation === undefined || operation.glyphOrientation === 'sideways';
-    if (!horizontal || operation.sourceMapping === 'kashida' || seam >= seams.length
-      || seams[seam]!.at >= operation.range.end) {
-      result.push(operation);
-      owners.push(undefined);
-      continue;
-    }
-    const piece = (start: number, end: number, xPt: number, span?: number): void => {
-      const { naturalAdvancePt: _natural, inkBounds: _ink, blockAxisInkBounds: _block, ...rest } = operation;
-      result.push({
-        ...(start === operation.range.start ? operation : rest),
-        text: operation.text.slice(start - operation.range.start, end - operation.range.start),
-        range: { start, end },
-        offset: { ...operation.offset, xPt },
-      });
-      owners.push(span);
-    };
-    // The operation's first cluster: the seam's own, or one before it.
-    let first = seams[seam]!.cluster;
-    while (first > 0 && clusters[first - 1]!.range.end > operation.range.start) first -= 1;
-    const penPt = (index: number): number =>
-      operation.offset.xPt + clusters[index]!.offset.xPt - clusters[first]!.offset.xPt;
-    let start = operation.range.start;
-    let startPt = operation.offset.xPt;
-    while (seam < seams.length && seams[seam]!.at < operation.range.end) {
-      const { at, span, cluster: holder } = seams[seam]!;
-      const { range, advancePt } = clusters[holder]!;
-      if (at > start) piece(start, at, startPt);
-      // (The rest of the cluster, to the next seam inside it.)
-      const next = seams[seam + 1];
-      const end = Math.min(operation.range.end, next && next.cluster === holder ? next.at : range.end);
-      piece(at, end, penPt(holder) + advancePt - operation.letterSpacingPt, span);
-      start = end;
-      startPt = clusters[holder + 1]?.range.start === end ? penPt(holder + 1) : penPt(holder) + advancePt;
-      seam += 1;
-    }
-    if (start < operation.range.end) piece(start, operation.range.end, startPt);
-  }
-  return { operations: result, spans: owners };
-}
-
 /** Adjacent underlined source runs form one visual rule. Use a common
  * clearance below every glyph in the contiguous span; acquiring each run in
  * isolation instead creates stepped solid rules and restarts dash/wave phase
@@ -2653,21 +2577,6 @@ export function planLine(input: PlanLineInput): LineLayout {
         spanLayout!.owners.forEach((span, cluster) => {
           if (owned[span]) owned[span].end = cluster + 1;
           else owned[span] = { start: cluster, end: cluster + 1 };
-        });
-        // A run that begins inside a cluster: the rest of the cluster is an
-        // operation of its own, in that run's paint. Published are the spans
-        // that own a cluster or such an operation.
-        const cut = !visualClusters(placed) ? operationsCutInsideClusters(placed.paintOps, placed.clusters, paintPlan)
-          : undefined;
-        const published: number[] = [];
-        const clustersBefore: number[] = [];
-        const drawn = new Set(cut?.spans);
-        let count = 0;
-        let clusterCount = 0;
-        paintPlan.forEach((_, index) => {
-          clustersBefore[index] = clusterCount;
-          if (owned[index]) clusterCount = owned[index].end;
-          if (owned[index] || drawn.has(index)) published[index] = count++;
         });        return {
           ...unpainted,
           ...(fragments.length > 0 ? { highlightFragments: fragments } : {}),
@@ -2679,14 +2588,11 @@ export function planLine(input: PlanLineInput): LineLayout {
                   : line.topPt + line.advancePt / 2,
               )!
             : spanDecorations,
-          paintSpans: paintPlan.flatMap((span, index) => published[index] === undefined ? [] : [{
-            clusters: owned[index] ?? { start: clustersBefore[index]!, end: clustersBefore[index]! },
-            sourceRunIndex: span.sourceRunIndex, color: span.color,
+          paintSpans: paintPlan.flatMap((span, index) => intervals[index] ? [{
+            clusters: owned[index]!, sourceRunIndex: span.sourceRunIndex, color: span.color,
             ...(span.background ? { background: span.background } : {}),
-            intervals: intervals[index] ?? [],
-          }]),
-          ...(cut ? { paintOps: cut.operations.map((operation, index) => cut.spans[index] === undefined
-            ? operation : { ...operation, paintSpan: published[cut.spans[index]]! }) } : {}),
+            intervals: intervals[index],
+          }] : []),
         };
       })();
       // `word-snap-to-chars-terminal-underline`

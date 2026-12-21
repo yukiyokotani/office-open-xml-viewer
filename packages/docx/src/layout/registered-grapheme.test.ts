@@ -108,14 +108,8 @@ describe('registered grapheme allocation admission', () => {
     const segs = buildSegments([run('T\u0301', format)], environment(env));
     expect(segs.filter(s => 'text' in s).every(s => !('semanticSlotSpans' in s))).toBe(true);
   });
-  it('joins a paint seam that bisects a grapheme', () => {
-    // FORMATTING_SEAM_NO_BREAK: as the formatting-only source seam below.
+  it('retains authored paint boundaries even when they bisect a grapheme', () => {
     const segs = buildSegments([run('T'), run('\u0301', { color: '#ff0000' })], environment());
-    expect(segs).toHaveLength(1);
-    expect(segs[0].sourceTextSequence).toHaveLength(2);
-  });
-  it('retains a boundary that changes a metric even when it bisects a grapheme', () => {
-    const segs = buildSegments([run('T'), run('\u0301', { bold: true })], environment());
     expect(segs).toHaveLength(2);
     expect(segs.every(s => !('semanticSlotSpans' in s))).toBe(true);
   });

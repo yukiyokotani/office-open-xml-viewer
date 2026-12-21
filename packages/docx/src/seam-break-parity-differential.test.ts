@@ -79,29 +79,6 @@ function expectEveryOperationDrawnOnce(placement: TextPlacement, runColors?: rea
     .toEqual(spans.flatMap((span, index) => [index === 0 ? 0 : spans[index - 1]!.clusters.end,
       index === spans.length - 1 ? placement.clusters.length : spans[index + 1]!.clusters.start]));
   const paint = (span: number) => JSON.stringify([spans[span]!.color, spans[span]!.background ?? null]);
-  // An operation that names its span (the rest of a cluster in another
-  // run's paint) is drawn once, whole, in it, and its text is that run's;
-  // every span that names no cluster is the paint of such an operation.
-  placement.paintOps.forEach((operation, op) => {
-    if (operation.paintSpan === undefined) return;
-    expect(draws.filter((draw) => draw.op === op)).toEqual([{ op, span: operation.paintSpan }]);
-    const owner = placement.sourceRuns?.find((candidate) =>
-      candidate.range.start <= operation.range.start && operation.range.end <= candidate.range.end);
-    if (!placement.sourceRuns) return;
-    expect(owner, `the run of the operation at ${operation.range.start}`).toBeDefined();
-    const span = spans[operation.paintSpan]!;
-    expect(owner!.sourceRunIndex).toBeGreaterThanOrEqual(span.sourceRunIndex);
-    if (spans[operation.paintSpan + 1]) expect(owner!.sourceRunIndex).toBeLessThan(spans[operation.paintSpan + 1]!.sourceRunIndex);
-    if (runColors) {
-      expect(span.color.kind === 'explicit' ? span.color.color.slice(1).toUpperCase() : null)
-        .toBe(runColors[owner!.sourceRunIndex]?.toUpperCase() ?? null);
-    }
-  });
-  spans.forEach((span, index) => {
-    if (span.clusters.start === span.clusters.end) {
-      expect(placement.paintOps.some((operation) => operation.paintSpan === index), `the operation of span ${index}`).toBe(true);
-    }
-  });
   spans.forEach((span, index) => {
     for (let at = span.clusters.start; at < span.clusters.end; at += 1) {
       const cluster = placement.clusters[at]!;
@@ -118,8 +95,8 @@ function expectEveryOperationDrawnOnce(placement: TextPlacement, runColors?: rea
       }
       // The draw over the cluster: of its operation, whole, or the one
       // whose clip holds the middle of where the cluster is painted.
-      const op = placement.paintOps.findIndex((operation) => operation.paintSpan === undefined
-        && operation.range.start <= cluster.range.start && cluster.range.start < operation.range.end);
+      const op = placement.paintOps.findIndex((operation) =>
+        operation.range.start <= cluster.range.start && cluster.range.start < operation.range.end);
       const own = draws.filter((draw) => draw.op === op);
       const atPt = visualClusterStartXPt(placement, at) - placement.bounds.xPt + cluster.advancePt / 2;
       const covering = own.filter((draw) => !draw.clip || draw.clip.some((clip) =>
@@ -186,15 +163,6 @@ function laidXml(xml: string, options: Options, text: string, kerned = false): L
   return { ends, clusters: clusters.sort(), ops: ops.sort(), paint };
 }
 
-/** Whether a seam of `parts` lies inside a grapheme cluster: the rest of
- * the cluster is then an operation of its own (TextPaintOp.paintSpan), so
- * the operations are not those of one run; lines and clusters are. */
-function cutsCluster(parts: readonly string[]): boolean {
-  const boundaries = new Set(graphemeClusterOffsets(parts.join('')));
-  let offset = 0;
-  return parts.slice(0, -1).some((part) => !boundaries.has(offset += part.length));
-}
-
 /** Whether a seam of `parts` is one whose paints cannot be drawn apart in
  * one shaped text (text-sequence.ts inkJoinsAcross): the runs stay texts
  * of their own there. */
@@ -216,15 +184,16 @@ it('names the seams whose paints cannot be drawn apart in one shaped text', () =
     ['\u0712', '\u0712'], ['\u07ca', '\u07ca'], ['\u1820', '\u1820'], ['\u{1e922}', '\u{1e922}'], ['\u0628', '\u064e']]) {
     expect(joins(before!, after!), `${before}|${after}`).toBe(true);
   }
-  // Inside a cluster: right-to-left text, and a rest that takes an advance.
+  // Inside a grapheme cluster, whatever the rest of it is: a mark, a ZWJ
+  // continuation, a regional-indicator pair, a spacing vowel, a conjunct.
   for (const [before, after] of [['\u05d0', '\u05b8'], ['\u{1F469}', '\u200d\u{1F469}'], ['\u{1F469}\u200d', '\u{1F469}'],
-    ['\u{1F1EF}', '\u{1F1F5}'], ['\u0e19', '\u0e33']]) {
+    ['\u{1F1EF}', '\u{1F1F5}'], ['\u0e19', '\u0e33'], ['\u0e27', '\u0e34'], ['a', '\u0301'], ['\u304b', '\u3099'],
+    ['\u0915', '\u094d'], ['\u0915\u094d', '\u0937']]) {
     expect(joins(before!, after!), `${before}|${after}`).toBe(true);
   }
-  // One text: scripts that do not join, between clusters, and a mark
-  // without an advance after its base.
-  for (const [before, after] of [['a', 'b'], ['\u05d0', '\u05d1'], ['\u6f22', '\u5b57'], ['\u0e27', '\u0e34'], ['a', '\u0301'],
-    ['\u0e01', '\u0e32'], ['', 'a'], ['a', '']]) {
+  // One text: scripts that do not join, between clusters.
+  for (const [before, after] of [['a', 'b'], ['\u05d0', '\u05d1'], ['\u6f22', '\u5b57'], ['\u0e27\u0e34', '\u0e17'],
+    ['\u0e01', '\u0e32'], ['\u0915\u094d\u0937', '\u0924'], ['\u304b\u3099', '\u306a'], ['', 'a'], ['a', '']]) {
     expect(joins(before!, after!), `${before}|${after}`).toBe(false);
   }
 });
@@ -235,7 +204,7 @@ function expectAsOneRun(parts: readonly string[], options: Options, alternate = 
   const split = laid(parts, options, alternate, properties);
   expect(split.ends).toEqual(whole.ends);
   expect(split.clusters).toEqual(whole.clusters);
-  if (!cutsCluster(parts)) expect(split.ops).toEqual(whole.ops);
+  expect(split.ops).toEqual(whole.ops);
 }
 
 const TABS = (alignment: string) => `<w:tabs><w:tab w:val="${alignment}" w:pos="2400"/></w:tabs>`;
@@ -290,7 +259,7 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     ['ก ป¦ระเทศไทย', 40],
     ['ภาษ¦าภ¦าษา¦?¦2¦0¦24', 50, { table: true, eastAsia: 'ja-JP', paragraphProperties: NO_OVERFLOW }],
     ['.โรงพย¦าบาล漢字.,¦cat', 90, { eastAsia: 'zh-CN', paragraphProperties: NO_OVERFLOW }],
-    ['มหาว¦ิทยาลั¦ย', 60, { eastAsia: 'ja-JP' }],
+    ['มหาวิ¦ทยาลั¦ย', 60, { eastAsia: 'ja-JP' }],
     ['ศไทย¦.¦?(¦.', 50, { table: true, eastAsia: 'zh-CN', paragraphProperties: NO_OVERFLOW }],
     ['\u2013 1a)-%(a¦b¦-a', 40, { eastAsia: 'zh-TW', settings: '<w:noLineBreaksBefore w:lang="zh-TW" w:val="\u2014-a"/>' }],
     // A digit group, glue characters and a word joiner hold no seam of their own.
@@ -770,50 +739,47 @@ describe('the paint of a piece that holds several runs', () => {
       .toEqual(['text #000000 \u0628', 'text #c00000 \u064e']);
   });
 
-  it('draws the rest of a cluster that goes on in another run in that run\'s paint', async () => {
-    // A combining mark in a colour of its own, in text that neither joins
-    // nor reorders: the piece keeps the geometry of the one text (the Thai
-    // word is one segment, its clusters those of one run), and the mark is
-    // an operation of its own from the pen after its cluster, where a run
-    // that is a text of its own draws it.
-    const xml = r('\u0e27') + r('\u0e34', COLOUR) + r('\u0e17\u0e22');
-    const [piece] = paragraphLayouts(parse(xml, { widthPt: 200 }), canvas())[0]!.lines[0]!.placements
-      .filter((placement): placement is TextPlacement => placement.kind === 'text');
-    const [whole] = paragraphLayouts(parse(r('\u0e27\u0e34\u0e17\u0e22'), { widthPt: 200 }), canvas())[0]!.lines[0]!.placements
-      .filter((placement): placement is TextPlacement => placement.kind === 'text');
-    expect(piece!.clusters).toEqual(whole!.clusters);
-    expect(piece!.paintOps.map((operation) => [operation.text, operation.offset.xPt, operation.paintSpan]))
-      .toEqual([['\u0e27', 0, undefined], ['\u0e34', whole!.clusters[0]!.advancePt, 1], ['\u0e17\u0e22', whole!.clusters[1]!.offset.xPt, undefined]]);
-    expect(piece!.paintSpans?.map((span) => [span.clusters, span.color.kind, span.intervals.length])).toEqual([
-      [{ start: 0, end: 1 }, 'default', 1], [{ start: 1, end: 1 }, 'explicit', 0], [{ start: 1, end: 3 }, 'default', 1],
-    ]);
-    expect((await painted(xml, { widthPt: 200 })).map((entry) => entry.replace(/@.*$/u, '')))
-      .toEqual(['text #000000 \u0e27', 'text #c00000 \u0e34', 'text #000000 \u0e17\u0e22']);
-    // On a real canvas the page holds ink of both paints.
-    const data = await pixels(r('\u0e27', '<w:sz w:val="40"/>') + r('\u0e34', `<w:sz w:val="40"/>${COLOUR}`)
-      + r('\u0e17\u0e22', '<w:sz w:val="40"/>'), { widthPt: 200 });
-    let red = 0;
-    let dark = 0;
-    for (let at = 0; at < data.length; at += 4) {
-      if (data[at]! > 120 && data[at + 1]! < 80 && data[at + 2]! < 80) red += 1;
-      else if (data[at]! < 80 && data[at + 1]! < 80 && data[at + 2]! < 80) dark += 1;
+  it('leaves a paint seam inside a grapheme cluster to runs that are texts of their own', async () => {
+    // The parts of a cluster have no place of their own in one shaped text:
+    // the seam is laid out and painted as before paint seams were joined,
+    // in every writing mode, and whichever later run completes the cluster.
+    // The oracle is the same runs with a seam of another kind that changes
+    // no glyph on every run that follows a seam inside a cluster.
+    const props = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" w:eastAsia="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/>';
+    const other = '<w:snapToGrid w:val="0"/>';
+    const vertical = { widthPt: 200, sectionProperties: '<w:textDirection w:val="tbRl"/>' };
+    const cases: readonly (readonly [string, readonly (readonly [string, string, boolean])[], Options])[] = [
+      // A voiced sound mark in its own colour, in vertical text.
+      ['vertical', [['\u304b', '', false], ['\u3099', COLOUR, true], ['\u306a', '', true]], vertical],
+      // A Thai vowel mark: the consonant after it stands after the mark's
+      // own advance.
+      ['thai', [['\u0e01', '', false], ['\u0e34', COLOUR, true], ['\u0e19', '', true]], { widthPt: 200 }],
+      // A virama whose cluster a later run of its paint completes.
+      ['conjunct', [['\u0915', '', false], ['\u094d', COLOUR, true], ['\u0937', COLOUR, true], ['\u0924', '', true]], { widthPt: 200 }],
+    ];
+    const layout = (xml: string, options: Options, context: CanvasRenderingContext2D) =>
+      paragraphLayouts(parse(xml, options), context)[0]!.lines.map((line) => line.placements.map((placement) =>
+        placement.kind === 'text' ? [placement.text, placement.origin, placement.bounds, placement.color,
+          placement.clusters.map((cluster) => [cluster.range, cluster.offset, cluster.advancePt]),
+          placement.paintOps.map((operation) => [operation.text, operation.range, operation.offset])] : placement.kind));
+    for (const [name, parts, options] of cases) {
+      for (const base of [props, '']) {
+        const split = parts.map(([text, paint]) => r(text, base + paint)).join('');
+        const apart = parts.map(([text, paint, seam]) => r(text, base + paint + (seam ? other : ''))).join('');
+        for (const context of [canvas(), new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D]) {
+          expect(layout(split, options, context), `${name} layout`).toEqual(layout(apart, options, context));
+        }
+        const pixelsSplit = await pixels(split, options);
+        expect(Buffer.from(pixelsSplit.buffer).equals(Buffer.from((await pixels(apart, options)).buffer)), `${name} pixels`).toBe(true);
+        let red = 0;
+        for (let at = 0; at < pixelsSplit.length; at += 4) {
+          if (pixelsSplit[at]! > 120 && pixelsSplit[at + 1]! < 80 && pixelsSplit[at + 2]! < 80) red += 1;
+        }
+        expect(red, `${name} red`).toBeGreaterThan(0);
+        expect((await painted(split, options)).map((entry) => entry.replace(/@.*$/u, '')), `${name} paint`)
+          .toEqual((await painted(apart, options)).map((entry) => entry.replace(/@.*$/u, '')));
+      }
     }
-    expect(red).toBeGreaterThan(0);
-    expect(dark).toBeGreaterThan(red);
-    // The mark stands where the cluster's glyphs end: before the tracking
-    // of expanded text, and before the space a justified line adds.
-    const tracked = '<w:spacing w:val="40"/>';
-    const [expanded] = paragraphLayouts(parse(r('\u0e27', tracked) + r('\u0e34', tracked + COLOUR) + r('\u0e17\u0e22', tracked),
-      { widthPt: 200 }), canvas())[0]!.lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
-    expect(expanded!.paintOps.map((operation) => [operation.text, operation.offset.xPt]))
-      .toEqual([['\u0e27', 0], ['\u0e34', 20], ['\u0e17\u0e22', 22]]);
-    const justified = paragraphLayouts(parse(r('\u0e01\u0e32\u0e23 \u0e27') + r('\u0e34', COLOUR)
-      + r('\u0e17\u0e22 \u0e01\u0e32\u0e23 \u0e17\u0e22\u0e04\u0e19 \u0e01\u0e32\u0e23\u0e17\u0e22'),
-    { widthPt: 75, paragraphProperties: '<w:jc w:val="thaiDistribute"/>' }), canvas())[0]!.lines
-      .flatMap((line) => line.placements).filter((placement): placement is TextPlacement => placement.kind === 'text')
-      .find((placement) => placement.paintSpans)!;
-    expect(justified.paintOps.map((operation) => [operation.text, operation.offset.xPt, operation.paintSpan]))
-      .toEqual([['\u0e27', 0, undefined], ['\u0e34', 20, 1], ['\u0e17', 37.5, undefined], ['\u0e22', 65, undefined]]);
   });
 
   it('colours an emphasis mark as the character it stands over, where that is painted', () => {
@@ -1032,7 +998,7 @@ describe('random text cut into runs', () => {
         exact += 1;
         if (whole.ends.join() !== split.ends.join()) lineEnds += 1;
         if (whole.ends.join() !== split.ends.join() || whole.clusters.join() !== split.clusters.join()
-          || (!cutsCluster(parts) && whole.ops.join() !== split.ops.join())) {
+          || whole.ops.join() !== split.ops.join()) {
           dependent.push(`${index} ${JSON.stringify(parts)} ${JSON.stringify(options)}`);
         }
       }
