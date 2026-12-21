@@ -1,5 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
-import { continuationOf, seamLeadForbidden } from './kinsoku.js';
+import { seamLeadForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -8,7 +8,7 @@ import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-sou
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
 import { type TextBreakWindow } from './text-break-window.js';
 import type { BreakRunLayoutFacts, DocxTextRun, FieldRun } from '../types';
-import { acquireTextSequences, isPlainTextRun, type SequenceLanguageRange, type SequenceLanguages } from './text-sequence.js';
+import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguages } from './text-sequence.js';
 import type { HyperlinkTarget, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   canvasFontRouteFaces,
@@ -775,83 +775,6 @@ function projectTextBreakOffsets(group: readonly LayoutTextSeg[], offsets: reado
   }
 }
 
-/** The in-run pieces that formatting seams cut (FORMATTING_SEAM_NO_BREAK).
- *
- * A piece is the text one run would emit as one segment: one word token
- * (splitTextForLayout) on one font slot (ECMA-376 section 17.3.2.26). Runs
- * that differ only in formatting cut it into several segments, each with its
- * own face; the cut is not a line-break opportunity, so every rule that reads
- * a segment's text to admit a break reads the piece's instead. The piece is
- * classified once, here, and each member segment carries what the rules
- * read (continuesPiece, characterBreakPiece, seaPiece).
- *
- * Seams that stay real boundaries, by the rule that owns each:
- * - an authored unit on either side (isPlainTextRun: ruby, a note mark,
- *   fitText, a noBreakHyphen owner, tate-chu-yoko, an advanced space, a list
- *   label) and anything that is not text (a tab, an inline object, a break);
- * - another font slot: one run emits two segments there too, and the seam
- *   rules below decide it from the pieces' text;
- * - a U+0020 on either side: after the space the token ends, and a space
- *   leading a run is WORD_SOURCE_RUN_SPACE_SEQUENCE's;
- * - a digit-group boundary of a right-to-left run whose digits are Arabic
- *   numbers (splitDigitGroups cuts one run there as well). */
-function markFormattingSeamPieces(runs: readonly ParagraphLayoutRun[], segs: readonly LayoutSeg[]): void {
-  for (let start = 0; start + 1 < segs.length;) {
-    let end = start + 1;
-    while (end < segs.length && continuesInRunPiece(runs, segs[end - 1]!, segs[end]!)) end += 1;
-    if (end > start + 1) {
-      const members = segs.slice(start, end) as LayoutTextSeg[];
-      const text = members.map((member) => member.text).join('');
-      const sea = containsSeaScript(text);
-      const characterBreaks = !sea && hasCJKBreakOpportunity(text);
-      let offset = 0;
-      for (const member of members) {
-        if (characterBreaks) member.characterBreakPiece = true;
-        if (sea) member.seaPiece = Object.freeze({ text, offset });
-        if (offset > 0) member.continuesPiece = true;
-        offset += member.text.length;
-      }
-    }
-    start = end;
-  }
-}
-
-function breaksInsidePiece(segment: LayoutTextSeg): boolean {
-  return segment.characterBreakPiece === true || segment.seaPiece !== undefined;
-}
-
-/** Whether the seam between two text segments is one that formatting alone
- * made: both of plain runs (isPlainTextRun), neither a metric-only strut,
- * no authored no-break edge between them. */
-function formattingSeam(runs: readonly ParagraphLayoutRun[], prev: LayoutTextSeg, cur: LayoutTextSeg): boolean {
-  const left = prev.sourceRunIndex;
-  const right = cur.sourceRunIndex;
-  if (left === undefined || right === undefined) return false;
-  if (prev.text.length === 0 || cur.text.length === 0 || prev.metricOnly || cur.metricOnly || cur.hardJoinPrev) return false;
-  const leftRun = runs[left];
-  const rightRun = runs[right];
-  return leftRun !== undefined && rightRun !== undefined && isPlainTextRun(leftRun) && isPlainTextRun(rightRun);
-}
-
-/** Whether `cur` goes on with the in-run piece `prev` ends ({@link formattingSeamPieces}). */
-function continuesInRunPiece(runs: readonly ParagraphLayoutRun[], prev: LayoutSeg, cur: LayoutSeg): boolean {
-  if (!('text' in prev) || !('text' in cur)) return false;
-  const left = prev.sourceRunIndex;
-  const right = cur.sourceRunIndex;
-  if (left === right || !formattingSeam(runs, prev, cur)) return false;
-  if (prev.script === undefined || prev.script !== cur.script) return false;
-  if (prev.text.endsWith(' ') || cur.text.startsWith(' ')) return false;
-  if (prev.digitsAsAN || cur.digitsAsAN) {
-    if (prev.digitsAsAN !== cur.digitsAsAN) return false;
-    const groups = splitDigitGroups(prev.text + cur.text);
-    for (let at = 0, index = 0; index < groups.length && at <= prev.text.length; index += 1) {
-      if (at === prev.text.length) return false;
-      at += groups[index]!.length;
-    }
-  }
-  return true;
-}
-
 export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
@@ -1160,33 +1083,6 @@ export function finalizeBuiltSegments(
   const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
   const seamRules = wordRules.enabled && wordRules.spacedLineStartForbidden !== undefined
     ? wordRules : DEFAULT_KINSOKU_RULES;
-  // FORMATTING_SEAM_NO_BREAK: a formatting seam inside an in-run piece
-  // is a position inside one segment of the same text in one run. CJK text
-  // keeps breaking between its characters there, under the rules below, and
-  // SEA text at the piece's dictionary breaks (break-queue.ts); any other
-  // breaks only where the complete text placed an opportunity
-  // (explicitBreakBefore).
-  markFormattingSeamPieces(runs, segs);
-  for (let i = 1; i < segs.length; i++) {
-    const cur = segs[i]!;
-    if (!('text' in cur) || !cur.continuesPiece || cur.joinPrev || cur.explicitBreakBefore) continue;
-    if (!cur.characterBreakPiece && !cur.seaPiece) cur.joinPrev = true;
-  }
-  // A formatting seam inside a grapheme cluster (a mark, joiner or selector
-  // that leads a run) is no boundary on any font slot, as the cluster's
-  // slot seam inside one run is none (breakBefore of the shaped span).
-  // After whitespace the seam stays the wrap boundary it is for every pass
-  // below.
-  for (let i = 1, before = ''; i < segs.length; i++) {
-    const prev = segs[i - 1]!;
-    const cur = segs[i]!;
-    before = 'text' in prev ? (before + prev.text).slice(-64) : '';
-    if (!('text' in cur) || !('text' in prev) || cur.breakBefore === false || cur.text.charCodeAt(0) < 0x300
-      || cur.sourceRunIndex === prev.sourceRunIndex || /\s$/u.test(prev.text) || !formattingSeam(runs, prev, cur)
-      || continuationOf(before, cur.text) === 0) continue;
-    cur.joinPrev = true;
-    cur.breakBefore = false;
-  }
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;
@@ -1212,11 +1108,7 @@ export function finalizeBuiltSegments(
       continue;
     const prev = segs[i - 1];
     if (!('text' in prev)) continue;
-    // A U+3000 that leads a run is no source-run space
-    // (WORD_SOURCE_RUN_SPACE_SEQUENCE is U+0020's): across a formatting
-    // seam it follows the text before it as inside one run.
-    const trailingSpaceFromSameRun = cur.sourceRunIndex === prev.sourceRunIndex
-      || (cur.text[0] === '\u3000' && formattingSeam(runs, prev, cur));
+    const trailingSpaceFromSameRun = cur.sourceRunIndex === prev.sourceRunIndex;
     const compatibleSourceBoundary = wordSourceRunSpaceContinuesSequence(prev.text, cur.text);
     if (!trailingSpaceFromSameRun && !compatibleSourceBoundary) continue;
     cur.joinPrev = true;
@@ -1237,9 +1129,6 @@ export function finalizeBuiltSegments(
     // Whitespace on either side of the seam is a wrap boundary; decide it
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
-    // (A member of an in-run piece of CJK or SEA text defers as that text
-    // does, by the piece's one classification.)
-    if (breaksInsidePiece(prev) || breaksInsidePiece(cur)) continue;
     if (uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
   }
 
@@ -3137,6 +3026,10 @@ function appendRunsToSegments(
           : segment.sourceTextOffset ?? 0;
         const end = sequenceOffset + ('text' in segment ? segment.text.length : 'isTab' in segment ? 1 : 0);
         if ('text' in segment) {
+          if (sequence.paintRanges) {
+            segment.paintRanges = sequence.paintRanges;
+            segment.paintOffset = sequenceOffset;
+          }
           const opportunities: NonNullable<LayoutTextSeg['optionalHyphenBreaks']>[number][] = [];
           while (markerIndex < sequence.optionalHyphens.length
             && sequence.optionalHyphens[markerIndex]!.offset <= end) {

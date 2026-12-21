@@ -7,7 +7,7 @@ import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { gluedMemberMayRetract, isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { breaksBetweenCharacters, rebaseSeaBreaks } from './text-runs.js';
+import { hasCJKBreakOpportunity, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -273,9 +273,7 @@ function textBefore(line: readonly LineItem[], index: number): string {
  * with its marks). */
 const CLUSTER_CONTEXT_UNITS = 64;
 
-/** The length of the prefix of `after` that belongs to the grapheme cluster
- * ending `before` (0 when `after` starts a cluster of its own). */
-export function continuationOf(before: string, after: string): number {
+function continuationOf(before: string, after: string): number {
   if (before === '') return 0;
   const head = after.slice(0, CLUSTER_CONTEXT_UNITS);
   const end = graphemeClusterOffsets(before + head).find((bound) => bound >= before.length)
@@ -486,7 +484,7 @@ function itemBreaksAt(item: LayoutTextSeg, offset: number): boolean {
   if (!breaksAt) {
     const protectedOffsets = protectedNoBreakOffsets(item);
     const sea = item.seaBreaks ? new Set(item.seaBreaks) : undefined;
-    const cjk = sea === undefined && breaksBetweenCharacters(item);
+    const cjk = sea === undefined && hasCJKBreakOpportunity(item.text);
     const explicit = item.explicitBreaks;
     breaksAt = (at) => !protectedOffsets.has(at)
       && (sea ? sea.has(at) : cjk || windowHolds(explicit, at));
@@ -771,6 +769,11 @@ function retractedAdvance(context: KinsokuLine, point: LinePoint): MovedAdvance 
   };
 }
 
+/** {@link retractedAdvance} of the line from item `index` on. */
+export function movedLineAdvance(context: KinsokuLine, index: number): MovedAdvance {
+  return retractedAdvance(context, { index, offset: 0 });
+}
+
 function* followingItems(line: readonly LineItem[], from: number, queue: Iterable<LayoutSeg>): Iterable<LayoutSeg> {
   for (let index = from; index < line.length; index += 1) yield line[index]! as LayoutSeg;
   yield* queue;
@@ -839,21 +842,6 @@ export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKins
   return point ? retractLineFrom(context, point) : { kind: 'blocked' };
 }
 
-/** FORMATTING_SEAM_NO_BREAK: the line's last dictionary break inside the
- * glued unit at its end (from item `unitStart`), where the dictionary word
- * a formatting slice goes on with begins. The line ends there, as it does
- * inside the one segment a single run holds the word in. */
-export function retractToDictionaryBreak(context: KinsokuLine, unitStart: number): CrossRunKinsokuRetraction {
-  const line = context.breakerState.currentLine;
-  for (let index = line.length - 1; index >= unitStart; index -= 1) {
-    const item = line[index];
-    if (!isText(item)) break;
-    const offset = item.seaBreaks?.filter((seaBreak) => seaBreak > 0 && seaBreak < item.text.length).at(-1);
-    if (offset !== undefined) return retractLineFrom(context, { index, offset });
-  }
-  return { kind: 'none' };
-}
-
 function unprotectedBoundary(
   line: readonly LineItem[],
   kinsoku: KinsokuRules,
@@ -901,13 +889,8 @@ export function retractLeadingKinsoku(
    * unit: it moves with the line's end only to a break opportunity that keeps
    * words whole, and also when not led by a forbidden character where its
    * unit would fit a line (`unitFits`, asked last: it measures the unit)
-   * or a mark only WORD_KINSOKU_TABLES glue joins it to the line's end.
-   * The unit begins at the line's item `unitStart` and is measured from
-   * there. FORMATTING_SEAM_NO_BREAK: a formatting slice goes on with a
-   * segment the line already holds the start of, so what has to fit is
-   * what moves (`moved`: the line from the boundary, with `next` after
-   * it), as for the one segment a single run holds its piece in. */
-  gluedMember?: { readonly unitStart: number; readonly unitFits: (moved: MovedAdvance) => boolean },
+   * or a mark only WORD_KINSOKU_TABLES glue joins it to the line's end. */
+  gluedMember?: { readonly unitFits: () => boolean },
   /** Whether the text moved down (`moved`, its advance with a unit after
    * it) fits a whole line beside the unit `next` leads (as
    * retractLineEndForbidden's `admits`): a word moves down with the leader
@@ -927,12 +910,7 @@ export function retractLeadingKinsoku(
     ? lineRetractionPoint(context.breakerState, kinsoku, context.spaced, next.text, true,
       (point) => admits(retractedAdvance(context, point))) : 'none';
   if (gluedMember && (typeof point === 'string' || !breakOpportunity(line, point))) return { kind: 'none' };
-  if (!forbidden && !gluedByTablesOnly(line, next, kinsoku)) {
-    const { unitStart, unitFits } = gluedMember!;
-    const from = next.continuesPiece === true && (point as LinePoint).index >= unitStart
-      ? point as LinePoint : { index: unitStart, offset: 0 };
-    if (!unitFits(retractedAdvance(context, from))) return { kind: 'none' };
-  }
+  if (!forbidden && !gluedByTablesOnly(line, next, kinsoku) && !gluedMember!.unitFits()) return { kind: 'none' };
   return retractAt(context, point);
 }
 

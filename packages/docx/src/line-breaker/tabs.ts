@@ -7,7 +7,7 @@ import type { TabStop, DocSettings } from '../types';
 import { nextTabStop, nextTabStopRtl, type ResolvedTabStop } from '../layout/text.js';
 import { wordFloatTabStopPosition, wordPositionalTabReferenceBox } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
-import { breaksBetweenCharacters } from './text-runs.js';
+import { hasCJKBreakOpportunity } from './text-runs.js';
 import { textBreakOffsets } from './text-break-window.js';
 
 /** ECMA-376 §17.15.1.25 — the ABSENT default for `<w:defaultTabStop>`: "If this
@@ -61,7 +61,7 @@ export function wordTabGlueUnit(
   if (follower && 'text' in follower && follower.joinPrev === true) return false;
   if (head.fitTextRegionIndex !== undefined || rubyCellOf(head) || head.tateChuYoko || head.hardJoinPrev
     || head.noBreakRanges?.length || head.seaBreaks !== undefined || head.optionalHyphen
-    || head.optionalHyphenBreaks?.length || breaksBetweenCharacters(head)) return false;
+    || head.optionalHyphenBreaks?.length || hasCJKBreakOpportunity(text)) return false;
   const visibleEnd = text.replace(/\s+$/u, '').length;
   for (const offset of textBreakOffsets(head.explicitBreaks)) {
     if (offset > 0 && offset < visibleEnd) return false;

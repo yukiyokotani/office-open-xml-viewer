@@ -32,9 +32,10 @@ export function canvas(): CanvasRenderingContext2D {
 }
 
 const escape = (text: string) => text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;');
-/** A run; U+2011 marks an authored <w:noBreakHyphen/>. */
+/** A run; U+2011 marks an authored <w:noBreakHyphen/>, U+0009 a <w:tab/>. */
 export const r = (text: string, properties = '') => `<w:r>${properties ? `<w:rPr>${properties}</w:rPr>` : ''}${
-  text.split('\u2011').map(part => `<w:t xml:space="preserve">${escape(part)}</w:t>`).join('<w:noBreakHyphen/>')}</w:r>`;
+  text.split('\u2011').map(hyphenated => hyphenated.split('\t')
+    .map(part => `<w:t xml:space="preserve">${escape(part)}</w:t>`).join('<w:tab/>')).join('<w:noBreakHyphen/>')}</w:r>`;
 
 export interface Options {
   readonly widthPt?: number;

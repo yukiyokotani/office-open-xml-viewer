@@ -274,12 +274,6 @@ export function hasCJKBreakOpportunity(text: string): boolean {
   return false;
 }
 
-/** Whether a segment breaks between its characters: its own text holds a
- * CJK character, or it is a formatting slice of an in-run piece that does
- * (LayoutTextSeg.characterBreakPiece). */
-export function breaksBetweenCharacters(segment: Readonly<{ text: string; characterBreakPiece?: true }>): boolean {
-  return segment.characterBreakPiece === true || hasCJKBreakOpportunity(segment.text);
-}
 
 // ECMA-376 §17.15.1.18 / §17.18.7 distinguishes punctuation-only compression
 // from punctuation-plus-Japanese-kana compression. This is the reviewed

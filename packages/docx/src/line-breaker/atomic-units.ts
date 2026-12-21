@@ -4,7 +4,7 @@ import { rubyCellOf } from './ruby-cell.js';
 import { DEFAULT_KINSOKU_RULES, type KinsokuRules } from '@silurus/ooxml-core';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 import { hardJoinPrefixEnd } from './advance.js';
-import { breaksBetweenCharacters } from './text-runs.js';
+import { hasCJKBreakOpportunity } from './text-runs.js';
 
 export interface AtomicTextMeasurement {
   readonly baseRtl: boolean;
@@ -126,9 +126,6 @@ export function measureJoinedTextUnit(
   next: LayoutSeg | undefined;
   /** The joined text, piece by piece (the leader first). */
   pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[];
-  /** FORMATTING_SEAM_NO_BREAK: every piece after the leader is a formatting
-   * slice of the leader's in-run piece (and there is one). */
-  slicesOfOnePiece?: boolean;
 }> {
   const { segAdvance, strAdvance } = measurement;
   const preferWholeWord = mode === 'whole-word';
@@ -151,7 +148,6 @@ export function measureJoinedTextUnit(
   let ink = stopPastInkPx === Infinity ? 0 : inkAdvance(firstText, w, (end) => strAdvance(s, firstText.slice(0, end)));
   let index = 0;
   let next: LayoutSeg | undefined;
-  let slicesOfOnePiece = true;
   for (const f of following) {
     if (index++ < startIndex) continue;
     next = f;
@@ -164,11 +160,8 @@ export function measureJoinedTextUnit(
     if (f.hardJoinPrev) measurement.reservePrefixWork(f.text.length);
     const hardEnd = hardJoinPrefixEnd(f);
     const explicitEnd = !preferWholeWord && f.explicitBreaks ? textBreakOffsetAt(f.explicitBreaks, 0) : undefined;
-    // (FORMATTING_SEAM_NO_BREAK: a formatting slice of SEA text goes on to
-    // the next dictionary break of its piece, as the piece in one segment.)
-    let end = fixedCell ? f.text.length
-      : hardEnd ?? explicitEnd ?? (f.continuesPiece === true ? f.seaBreaks?.[0] : undefined) ?? f.text.length;
-    if (!fixedCell && hardEnd === undefined && explicitEnd === undefined && breaksBetweenCharacters(f)) {
+    let end = fixedCell ? f.text.length : hardEnd ?? explicitEnd ?? f.text.length;
+    if (!fixedCell && hardEnd === undefined && explicitEnd === undefined && hasCJKBreakOpportunity(f.text)) {
       // A CJK follower glues its leading non-starters, then resumes ordinary
       // inter-character breaks. The Latin leader never owns the whole CJK run.
       end = 0;
@@ -187,7 +180,6 @@ export function measureJoinedTextUnit(
     measurement.reservePrefixWork(end);
     const prefix = f.text.slice(0, end);
     pieces.push({ segment: f, text: prefix });
-    slicesOfOnePiece &&= f.continuesPiece === true;
     const fw = end === f.text.length ? segAdvance(f) : strAdvance(f, prefix);
     groupW += fw;
     const trimmed = prefix.replace(/ +$/, '');
@@ -201,5 +193,5 @@ export function measureJoinedTextUnit(
       if (ink > stopPastInkPx) { next = f; break; }
     }
   }
-  return { width: groupW, trailingSpace: groupTrail, next, pieces, slicesOfOnePiece: slicesOfOnePiece && pieces.length > 1 };
+  return { width: groupW, trailingSpace: groupTrail, next, pieces };
 }

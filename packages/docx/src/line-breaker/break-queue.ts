@@ -65,10 +65,6 @@ export function gluedMemberMayRetract(
     && segment.joinPrev === true && segment.hardJoinPrev !== true;
 }
 
-/** The South-East Asian formatting slices a pass preparation joined to the
- * slice before them (FORMATTING_SEAM_NO_BREAK). */
-const seaSeamJoins = new WeakSet<LayoutSeg>();
-
 /** Prepare source-anchored break opportunities and the resumable queue.
  * SEA dictionary boundaries, protected ranges, paragraph-final hanging spaces,
  * and fitText allocation are resolved once per pass at the requested scale. */
@@ -79,20 +75,19 @@ export function prepareBreakQueue(
   scale: number,
   measurement: LineMeasurementAdapter,
   /** Pass-wide facts recorded while the source segments are prepared. */
-  facts: { languageRanges: boolean; mayRetractLine: boolean },
+  facts: { languageRanges: boolean; paintRanges: boolean; mayRetractLine: boolean },
 ): LayoutSeg[] {
   startBoundary = startBoundary ? remapSourceBoundary(segs, startBoundary) : undefined;
   const needsRetraction = retractionPattern(kinsoku);
   const spacedStart = spacedStartRetractionPattern(kinsoku);
   facts.mayRetractLine = false;
   let previousUnit = '';
-  let seaPieceBreaks: readonly number[] = [];
-  let seaPieceCursor = 0;
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
     if ('text' in seg) {
       if (seg.languageRanges !== undefined) facts.languageRanges = true;
+      if (seg.paintRanges !== undefined) facts.paintRanges = true;
       // Without ruby or CJK/SEA content, only a forbidden end or a cluster
       // seam can retract. Slicing printable ASCII cannot introduce either;
       // authored optional hyphens can insert a separately shaped glyph.
@@ -116,39 +111,11 @@ export function prepareBreakQueue(
     // script keeps its own break rule inside one contiguous segment (#960). The
     // layout kinsoku set (§17.15.1.58–.60) drops positions that would orphan a
     // forbidden char at a line head/tail, replacing the CJK path's retract.
-    if (facts.mayRetractLine && 'text' in seg && seg.seaPiece === undefined && containsSeaScript(seg.text)) {
+    if (facts.mayRetractLine && 'text' in seg && containsSeaScript(seg.text)) {
       const protectedOffsets = protectedNoBreakOffsets(seg);
       seg.seaBreaks = seaMixedBreakOffsets(seg.text, { cjk: true, kinsoku }).filter(
         (offset) => !protectedOffsets.has(offset),
       );
-    } else if ('text' in seg && seg.seaPiece !== undefined) {
-      // FORMATTING_SEAM_NO_BREAK: a formatting slice of SEA text breaks
-      // where its in-run piece does. The piece is segmented once, at its
-      // first slice; its breaks ascend and its slices follow one another,
-      // so one cursor hands each slice its own. The seam before a slice is
-      // a break only where the piece has one.
-      const { text, offset } = seg.seaPiece;
-      if (offset === 0) {
-        seaPieceBreaks = seaMixedBreakOffsets(text, { cjk: true, kinsoku });
-        seaPieceCursor = 0;
-      }
-      while (seaPieceCursor < seaPieceBreaks.length && seaPieceBreaks[seaPieceCursor]! < offset) seaPieceCursor += 1;
-      // (The join follows this pass's kinsoku rules: one an earlier pass
-      // made under other rules is taken back first.)
-      if (seaSeamJoins.delete(seg)) seg.joinPrev = undefined;
-      if (offset > 0 && !seg.joinPrev && !seg.explicitBreakBefore && seaPieceBreaks[seaPieceCursor] !== offset) {
-        seg.joinPrev = true;
-        seaSeamJoins.add(seg);
-      }
-      const protectedOffsets = protectedNoBreakOffsets(seg);
-      const end = offset + seg.text.length;
-      const breaks: number[] = [];
-      for (; seaPieceCursor < seaPieceBreaks.length && seaPieceBreaks[seaPieceCursor]! < end; seaPieceCursor += 1) {
-        const at = seaPieceBreaks[seaPieceCursor]! - offset;
-        if (at > 0 && !protectedOffsets.has(at)) breaks.push(at);
-      }
-      seg.seaBreaks = breaks;
-      facts.mayRetractLine = true;
     }
     return seg;
   });
@@ -439,6 +406,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      * (LayoutTextSeg.languageRanges); when false a closed line is never
      * examined for language stretches (language-parts.ts). */
     languageRanges: false,
+    /** A source segment belongs to a text sequence whose runs differ in
+     * paint (LayoutTextSeg.paintRanges); when false a closed line is never
+     * scanned for them. */
+    paintRanges: false,
     latinUniformGapCapacity: undefined as number | undefined,
     latinAppliedGapCount: 0,
     latinAppliedPerGap: 0,

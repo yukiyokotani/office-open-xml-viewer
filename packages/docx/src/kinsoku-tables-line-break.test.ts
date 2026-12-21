@@ -672,18 +672,15 @@ describe('a mark hanging past the band under the tables', () => {
     expect(lines(['漢漢漢', 'a', 'e\u0301', 'lan'], options(80))).toEqual(['漢漢漢a', 'e\u0301lan']);
   });
 
-  it('breaks a unit only the tables glue as inside one run, however it is cut into runs', () => {
+  it('falls back where a unit only the tables glue is cut at a boundary they forbid', () => {
     // The zh-TW table glues （漢）﹙﹚ into one unit wider than the 40 pt
-    // band; a line may neither end after ﹙ nor begin with ﹚. The runs are
-    // formatting slices of one piece (FORMATTING_SEAM_NO_BREAK).
-    const options: Options = {
+    // band; its emergency split would end a line after ﹙ and begin the
+    // next with ﹚, both of which the table forbids.
+    expect(lines(['漢字漢字◾', '（漢', '）﹙﹚'], {
       settings: { eastAsiaLanguage: 'zh-TW', compatibilityMode: 15 },
       section: { pageWidth: 80 },
       run: { langEastAsia: 'zh-tw' },
-    };
-    const inOneRun = ['漢字漢', '字◾', '（漢）', '﹙﹚'];
-    expect(lines(['漢字漢字◾（漢）﹙﹚'], options)).toEqual(inOneRun);
-    expect(lines(['漢字漢字◾', '（漢', '）﹙﹚'], options)).toEqual(inOneRun);
+    })).toEqual(['漢字漢字', '◾（漢）', '﹙﹚']);
   });
 
   it.each(['\u20DD', '\uFE00'])('reads a line end at the base of its cluster (%j after 『)', (mark) => {

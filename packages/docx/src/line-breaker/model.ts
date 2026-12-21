@@ -603,20 +603,18 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * while the bound is no smaller. */
   withinWindowInk?: number;
   seaBreaks?: readonly number[];
-  /** FORMATTING_SEAM_NO_BREAK: this segment goes on with the in-run piece
-   * of the segment before it (a formatting seam on one font slot inside
-   * one word token). */
-  continuesPiece?: true;
-  /** FORMATTING_SEAM_NO_BREAK: this segment is a formatting slice of
-   * an in-run piece that breaks between its characters (CJK text), though
-   * the slice's own text may hold no such character. Read through
-   * breaksBetweenCharacters. */
-  characterBreakPiece?: true;
-  /** FORMATTING_SEAM_NO_BREAK: the in-run piece of SEA text this
-   * segment is a formatting slice of, and the slice's UTF-16 offset in it.
-   * The dictionary breaks of the piece, not of the slice, are the slice's
-   * `seaBreaks` (break-queue.ts). */
-  seaPiece?: Readonly<{ text: string; offset: number }>;
+  /** FORMATTING_SEAM_NO_BREAK: the paint ranges of the text sequence this
+   * segment belongs to, present only where its runs differ in paint. A paint
+   * seam is never a segment boundary while lines are broken; a closed line
+   * holds each range as its own segment (splitLinePaintParts). */
+  paintRanges?: readonly import('./text-sequence.js').SequencePaintRange[];
+  /** With {@link paintRanges}: the UTF-16 offset of this segment's text in
+   * the sequence's displayed text (slicedTextMetadata advances it). */
+  paintOffset?: number;
+  /** A closed line's segment cut from a sequence with {@link paintRanges}:
+   * the run whose paint it takes, which retained paint reads the run's
+   * typography from. */
+  paintRunIndex?: number;
 }
 
 

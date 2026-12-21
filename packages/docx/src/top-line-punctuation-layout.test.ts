@@ -357,7 +357,7 @@ describe('topLinePunct through the parser and layout', () => {
     ['a keycap sequence (wider than without the rule)', [text('（甲甲甲'), mark('#️⃣')], 39],
     ['a regional-indicator pair (wider than without the rule)', [text('（甲甲甲'), mark('\u{1f1ef}\u{1f1f5}')], 39],
     ['a zero-width space after an opener (wider than without the rule)', [opener4, mark('​'), text('甲')], 39],
-    ['seventeen regional indicators in their own run (wider than without the rule)', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
+    ['seventeen regional indicators in their own run', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
     ['an opener moved down with a non-breaking hyphen unit (wider than without the rule)', [text('甲甲'), text('（', 40, '<w:b/>'),
       { kind: 'whole', text: '-乙', xml: run('乙').replace('<w:t xml:space="preserve">', '<w:noBreakHyphen/><w:t xml:space="preserve">') }, text('甲')], 36],
     ['an opener in its own run before a Latin word (wider than without the rule)', [text('甲甲甲'), text('（', 40, '<w:b/>'), text('ABC'), text(' 甲')], 36],

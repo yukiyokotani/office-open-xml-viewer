@@ -4,13 +4,14 @@ import type { DocRun } from './types.js';
 
 const ENV = { pageIndex: 0, totalPages: 1 };
 
-function textRun(text: string, underline = false): DocRun {
+// (The second argument makes a seam the text sequence keeps: bold.)
+function textRun(text: string, bold = false): DocRun {
   return {
     type: 'text',
     text,
-    bold: false,
+    bold,
     italic: false,
-    underline,
+    underline: false,
     strikethrough: false,
     fontSize: 12,
     color: null,

@@ -124,9 +124,13 @@ describe('word-thai-distribute-proportional-spread', () => {
     const whole = xs(brLine(textRun('กี่ากา')));
     const k = 330 / 25;
     expect(whole).toEqual(near([20, 30 + 10 * k, 35 + 15 * k, 375]));
-    // Split, the zero-advance marks shape on their own at the end of ก (30 pt)
-    // and every later cluster keeps its unsplit position.
-    expect(xs(brLine(textRun('ก'), textRun('ี่ากา', { color: 'FF0000' }))))
+    // Split by paint, the marks stay in the cluster of ก
+    // (FORMATTING_SEAM_NO_BREAK) and every cluster keeps its position.
+    expect(xs(brLine(textRun('ก'), textRun('ี่ากา', { color: 'FF0000' })))).toEqual(near(whole));
+    // Split by a property that changes a metric, the zero-advance marks
+    // shape on their own at the end of ก (30 pt) and every later cluster
+    // keeps its unsplit position.
+    expect(xs(brLine(textRun('ก'), textRun('ี่ากา', { bold: true }))))
       .toEqual(near([20, 30, ...whole.slice(1)]));
   });
 

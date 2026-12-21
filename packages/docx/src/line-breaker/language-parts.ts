@@ -1,7 +1,7 @@
 import { canvasFontRouteFaces, canvasFontRouteWithLanguage, graphemeClusterOffsets, type CanvasFontRoute } from '@silurus/ooxml-core';
 import { canvasLanguagePinAt, languageRangeIndex, languageSlotGroup, type CanvasLanguagePin, type TextShapeRequest } from '../layout/text.js';
 import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg, SnapGridClusterCells } from './model.js';
-import type { SequenceLanguageRange } from './text-sequence.js';
+import type { SequenceLanguageRange, SequencePaintRange } from './text-sequence.js';
 
 /**
  * A §17.3.2.20 language seam is never a segment boundary: the piece of text
@@ -329,69 +329,186 @@ export function splitLineLanguageParts(
       continue;
     }
     result ??= line.slice(0, index);
-    const leading = (segment.leadingWordBoundaryPx ?? 0) + (segment.snapGridLeadingPadPx ?? 0);
-    // A snapped East Asian segment's stretches take the fitter's whole cells
-    // (§17.6.5), walked once in source order and rebased to each stretch.
-    const fittedCells = segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx
-      ? segment.snapGridClusterCells : undefined;
-    let fittedIndex = 0;
-    let consumed = 0;
-    for (const [partIndex, part] of parts.entries()) {
-      const first = partIndex === 0;
-      const last = partIndex === parts.length - 1;
-      const stretch = slice(segment, part.start, part.end);
-      let stretchCells: SnapGridClusterCells[] | undefined;
-      if (fittedCells) {
-        stretchCells = [];
-        while (fittedIndex < fittedCells.length && fittedCells[fittedIndex]!.start < part.start) fittedIndex++;
-        while (fittedIndex < fittedCells.length && fittedCells[fittedIndex]!.end <= part.end) {
-          const cluster = fittedCells[fittedIndex++]!;
-          stretchCells.push({ start: cluster.start - part.start, end: cluster.end - part.start, cells: cluster.cells });
-        }
-      }
-      const stretchAdvance = stretchCells
-        ? stretchCells.reduce((sum, cluster) => sum + cluster.cells, 0) * segment.snapGridCellPitchPx!
-        : advance(stretch);
-      const width = last ? segment.measuredWidth - consumed : stretchAdvance + (first ? leading : 0);
-      consumed += width;
-      const text = stretch.text;
-      const before = first ? '' : segment.text.slice(parts[partIndex - 1]!.start, part.start);
-      const piece: LayoutTextSeg = {
-        ...stretch,
-        measuredWidth: width,
-        leadingWordBoundaryPx: first ? segment.leadingWordBoundaryPx : undefined,
-        ...(first ? {} : {
-          // The seam is inside one piece of text: no break opportunity of
-          // its own, and a justification gap only where the text has one.
-          joinPrev: !/\s$/u.test(before) && !/^\s/u.test(text) && seamJoins(before, text,
-            before.codePointAt(graphemeClusterOffsets(before).at(-1) ?? 0)) ? true : undefined,
-          hardJoinPrev: undefined,
-          explicitBreakBefore: undefined,
-          breakBefore: true,
-          ruby: undefined,
-          paragraphFinalIdeographicSpaceTailStart: undefined,
-        }),
-        ...(segment.snapGridClass !== undefined ? {
-          snapGridClass: segment.snapGridClass,
-          snapGridCellPitchPx: segment.snapGridCellPitchPx,
-          snapGridClusterCells: stretchCells,
-          snapGridLeadingPadPx: first ? segment.snapGridLeadingPadPx : 0,
-          snapGridTrailingPadPx: last ? segment.snapGridTrailingPadPx : 0,
-          snapGridNaturalWidthPx: width - (first ? segment.snapGridLeadingPadPx ?? 0 : 0)
-            - (last ? segment.snapGridTrailingPadPx ?? 0 : 0),
-        } : {}),
-        ...(last ? {} : {
-          latinNaturalTrailingSpacePx: undefined,
-          latinSpaceCompressionPx: undefined,
-          mixedNaturalTrailingSpacePx: undefined,
-          mixedNaturalTrailingSpaceCount: undefined,
-          paragraphFinalIdeographicSpaceTail: undefined,
-          paragraphFinalIdeographicSpaceLocalCount: undefined,
-          paragraphFinalIdeographicSpaceCount: undefined,
-        }),
-      };
-      result.push(piece);
-    }
+    result.push(...segmentPieces(segment, parts, advance, slice, seamJoins));
   }
   return result ?? line;
+}
+
+/** One stretch of a segment's text in the paint of one run
+ * (FORMATTING_SEAM_NO_BREAK; segment-local UTF-16 offsets). */
+interface SegmentPaintPart {
+  readonly start: number;
+  readonly end: number;
+  readonly range: SequencePaintRange;
+}
+
+function segmentPaintParts(segment: LayoutTextSeg): SegmentPaintPart[] {
+  const ranges = segment.paintRanges!;
+  const offset = segment.paintOffset ?? 0;
+  const end = offset + segment.text.length;
+  const result: SegmentPaintPart[] = [];
+  for (let index = languageRangeIndex(ranges, offset), start = offset; start < end && index < ranges.length; index += 1) {
+    const partEnd = Math.min(end, ranges[index]!.end);
+    result.push({ start: start - offset, end: partEnd - offset, range: ranges[index]! });
+    start = partEnd;
+  }
+  return result;
+}
+
+/**
+ * FORMATTING_SEAM_NO_BREAK: the segments of a closed line with every
+ * segment of a text sequence whose runs differ in paint given the paint of
+ * the run that owns its text, and one that crosses paint ranges replaced by
+ * one segment per range, in logical order. Everything that decides the line
+ * (its breaks, widths, tab positions and gap opportunities) is already
+ * settled on the contiguous text, as for the same text in one run. A part's
+ * advance is the difference of the segment's own prefix advances
+ * (`prefixAdvance`), so each part starts at the pen position its first glyph
+ * has in the one segment; allocations follow {@link splitLineLanguageParts}.
+ * `position` serves the retained gap opportunities. Returns undefined when
+ * no segment changes.
+ */
+export function splitLinePaintParts(
+  line: readonly LineItem[],
+  prefixAdvance: (segment: LayoutTextSeg, end: number) => number,
+  slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
+  seamJoins: LanguagePartSeamJoins,
+): Readonly<{
+  line: LineItem[];
+  /** The segment index and code point offset in `line` of a code point of
+   * the line as it was, and whether it now ends its segment. */
+  position: (segIndex: number, cpOffset: number) => readonly [number, number, boolean | undefined];
+}> | undefined {
+  let result: LineItem[] | undefined;
+  // Per item of `line`: the index of its first part, and for an item that
+  // became several their starting code point offsets.
+  const firsts: number[] = [];
+  const starts: (readonly number[] | undefined)[] = [];
+  const owned = (segment: LayoutTextSeg, part: SegmentPaintPart): LayoutTextSeg =>
+    segment.paintRunIndex === part.range.runIndex ? segment
+      : { ...segment, ...part.range.paint, paintRunIndex: part.range.runIndex };
+  for (let index = 0; index < line.length; index += 1) {
+    const item = line[index]!;
+    firsts.push(result?.length ?? index);
+    if (!('text' in item) || !item.paintRanges || item.text.length === 0) {
+      result?.push(item);
+      continue;
+    }
+    const parts = segmentPaintParts(item);
+    if (parts.length < 2) {
+      // A segment inside one range takes that range's paint where it is
+      // not the one it was built with (a piece cut from a later run's text).
+      const next = parts.length === 1 ? owned(item, parts[0]!) : item;
+      if (next !== item) result ??= line.slice(0, index);
+      result?.push(next);
+      continue;
+    }
+    result ??= line.slice(0, index);
+    let cp = 0;
+    // (One more than the parts: the segment's code point length.)
+    starts[index] = [...parts.map((part) => {
+      const at = cp;
+      for (let unit = part.start; unit < part.end; unit += 1) {
+        const code = item.text.charCodeAt(unit);
+        if (code < 0xdc00 || code > 0xdfff) cp += 1;
+      }
+      return at;
+    }), cp];
+    // (Parts are measured in order: each starts where the one before ended.)
+    let before = 0;
+    const pieces = segmentPieces(item, parts, (_stretch, part) => {
+      const end = prefixAdvance(item, part.end);
+      const width = end - before;
+      before = end;
+      return width;
+    }, slice, seamJoins);
+    pieces.forEach((piece, at) => result!.push(owned(piece, parts[at]!)));
+  }
+  if (!result) return undefined;
+  return {
+    line: result,
+    position: (segIndex, cpOffset) => {
+      const split = starts[segIndex];
+      if (!split) return [firsts[segIndex] ?? segIndex, cpOffset, undefined];
+      let part = split.length - 2;
+      while (part > 0 && split[part]! > cpOffset) part -= 1;
+      return [firsts[segIndex]! + part, cpOffset - split[part]!, cpOffset === split[part + 1]! - 1];
+    },
+  };
+}
+
+/** The pieces of `segment`, one per part ({@link splitLineLanguageParts}
+ * states the width rule). */
+function segmentPieces<Part extends Readonly<{ start: number; end: number }>>(
+  segment: LayoutTextSeg,
+  parts: readonly Part[],
+  advance: (stretch: LayoutTextSeg, part: Part) => number,
+  slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
+  seamJoins: LanguagePartSeamJoins,
+): LayoutTextSeg[] {
+  const result: LayoutTextSeg[] = [];
+  const leading = (segment.leadingWordBoundaryPx ?? 0) + (segment.snapGridLeadingPadPx ?? 0);
+  // A snapped East Asian segment's stretches take the fitter's whole cells
+  // (§17.6.5), walked once in source order and rebased to each stretch.
+  const fittedCells = segment.snapGridClass === 'eastAsia' && segment.snapGridCellPitchPx
+    ? segment.snapGridClusterCells : undefined;
+  let fittedIndex = 0;
+  let consumed = 0;
+  for (const [partIndex, part] of parts.entries()) {
+    const first = partIndex === 0;
+    const last = partIndex === parts.length - 1;
+    const stretch = slice(segment, part.start, part.end);
+    let stretchCells: SnapGridClusterCells[] | undefined;
+    if (fittedCells) {
+      stretchCells = [];
+      while (fittedIndex < fittedCells.length && fittedCells[fittedIndex]!.start < part.start) fittedIndex++;
+      while (fittedIndex < fittedCells.length && fittedCells[fittedIndex]!.end <= part.end) {
+        const cluster = fittedCells[fittedIndex++]!;
+        stretchCells.push({ start: cluster.start - part.start, end: cluster.end - part.start, cells: cluster.cells });
+      }
+    }
+    // (The last part takes what is left: it is not measured.)
+    const width = last ? segment.measuredWidth - consumed : (stretchCells
+      ? stretchCells.reduce((sum, cluster) => sum + cluster.cells, 0) * segment.snapGridCellPitchPx!
+      : advance(stretch, part)) + (first ? leading : 0);
+    consumed += width;
+    const text = stretch.text;
+    const before = first ? '' : segment.text.slice(parts[partIndex - 1]!.start, part.start);
+    const piece: LayoutTextSeg = {
+      ...stretch,
+      measuredWidth: width,
+      leadingWordBoundaryPx: first ? segment.leadingWordBoundaryPx : undefined,
+      ...(first ? {} : {
+        // The seam is inside one piece of text: no break opportunity of
+        // its own, and a justification gap only where the text has one.
+        joinPrev: !/\s$/u.test(before) && !/^\s/u.test(text) && seamJoins(before, text,
+          before.codePointAt(graphemeClusterOffsets(before).at(-1) ?? 0)) ? true : undefined,
+        hardJoinPrev: undefined,
+        explicitBreakBefore: undefined,
+        breakBefore: true,
+        ruby: undefined,
+        paragraphFinalIdeographicSpaceTailStart: undefined,
+      }),
+      ...(segment.snapGridClass !== undefined ? {
+        snapGridClass: segment.snapGridClass,
+        snapGridCellPitchPx: segment.snapGridCellPitchPx,
+        snapGridClusterCells: stretchCells,
+        snapGridLeadingPadPx: first ? segment.snapGridLeadingPadPx : 0,
+        snapGridTrailingPadPx: last ? segment.snapGridTrailingPadPx : 0,
+        snapGridNaturalWidthPx: width - (first ? segment.snapGridLeadingPadPx ?? 0 : 0)
+          - (last ? segment.snapGridTrailingPadPx ?? 0 : 0),
+      } : {}),
+      ...(last ? {} : {
+        latinNaturalTrailingSpacePx: undefined,
+        latinSpaceCompressionPx: undefined,
+        mixedNaturalTrailingSpacePx: undefined,
+        mixedNaturalTrailingSpaceCount: undefined,
+        paragraphFinalIdeographicSpaceTail: undefined,
+        paragraphFinalIdeographicSpaceLocalCount: undefined,
+        paragraphFinalIdeographicSpaceCount: undefined,
+      }),
+    };
+    result.push(piece);
+  }
+  return result;
 }

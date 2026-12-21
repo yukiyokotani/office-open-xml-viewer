@@ -239,8 +239,8 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
   });
 
   it('keeps regional-indicator pairs whole across runs when spreading characters', () => {
-    // '\u{1F1FA}' + red '\u{1F1F8}\u{1F1E8}\u{1F1E6}ab': the flags pair as US, CA.
-    const [line] = lines(para([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { color: 'FF0000' })],
+    // '\u{1F1FA}' + bold '\u{1F1F8}\u{1F1E8}\u{1F1E6}ab': the flags pair as US, CA.
+    const [line] = lines(para([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { bold: true })],
       'distribute'));
     const [us, flags] = line!.placements.filter((p): p is TextPlacement => p.kind === 'text')
       .sort((a, b) => a.origin.xPt - b.origin.xPt);
@@ -252,6 +252,13 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     const ab = line!.placements.filter((p): p is TextPlacement => p.kind === 'text' && p.text === 'ab')[0]!;
     const b = ab.clusters.at(-1)!;
     expect(ab.origin.xPt + b.offset.xPt + b.advancePt).toBeCloseTo(380);
+    // A paint seam there is no seam: the clusters stand as those of one run
+    // (FORMATTING_SEAM_NO_BREAK).
+    const clusterXs = (runs: DocParagraph['runs']) => lines(para(runs, 'distribute'))[0]!.placements
+      .filter((p): p is TextPlacement => p.kind === 'text')
+      .flatMap((p) => p.clusters.map((cluster) => p.origin.xPt + cluster.offset.xPt)).sort((a, b) => a - b);
+    expect(clusterXs([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { color: 'FF0000' })]))
+      .toEqual(clusterXs([textRun('\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}ab')]));
   });
 
   it('gives a text-box paragraph no page or column break of its host', () => {

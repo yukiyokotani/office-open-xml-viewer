@@ -3,7 +3,7 @@ import { materializeOnDemandCompression, onDemandHangingMark } from './punctuati
 import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
+import { segmentPunctuationRange, splitLineLanguageParts, splitLinePaintParts, stretchSeaBreaks } from './language-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -93,17 +93,17 @@ import { rubyAscentReservePx } from './ruby-metrics.js';
 import { placedUnitOf, rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
-import { rebaseSeaBreaks, breaksBetweenCharacters, isWordGlueCodeUnit } from './text-runs.js';
+import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   lineEndForbidden,
   perLanguageTables,
   type FollowingUnit,
   type MovedAdvance,
+  movedLineAdvance,
   retractLeadingKinsoku,
   retractLineEndForbidden,
   spacedKinsokuEdges,
-  retractToDictionaryBreak,
   retractToUnprotectedBoundary,
   type CrossRunKinsokuRetraction,
   type KinsokuLine,
@@ -198,7 +198,6 @@ export interface PassOperationState extends LineBreakerPassInput {
     next: LayoutTextSeg, gluedMember?: { readonly unitStart: number }, nextUnit?: FollowingUnit,
   ) => CrossRunKinsokuRetraction;
   readonly retractToUnprotectedBoundary: () => CrossRunKinsokuRetraction;
-  readonly retractToDictionaryBreak: (unitStart: number) => CrossRunKinsokuRetraction;
   readonly retractLineEndForbidden: (
     next: LayoutTextSeg,
     admits: (moved: MovedAdvance) => boolean,
@@ -342,7 +341,7 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
       end = hardJoinPrefixEnd(segment) ?? text.length;
     } else if (segment.seaBreaks !== undefined) {
       end = segment.seaBreaks.find((offset) => offset > 0 && offset < text.length) ?? text.length;
-    } else if (breaksBetweenCharacters(segment)) {
+    } else if (hasCJKBreakOpportunity(text)) {
       const characters = [...text];
       for (let count = 1; count < characters.length; count += 1) {
         if (kinsokuAdjustedSplit(characters, count, kinsoku, 0) !== count) continue;
@@ -1387,18 +1386,19 @@ export function performFlush(
   // boundary while lines are broken) becomes one segment per language here,
   // before the visual order and the retained gap plan are taken. A paragraph
   // without such a segment (always, without languages) skips this.
+  const lineStretch = (segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg => ({
+    ...segment,
+    ...RESET_SLICED_TEXT_MEASUREMENT,
+    text: segment.text.slice(start, end),
+    ...slicedTextMetadata(segment, start, end),
+    seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
+    ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
+  });
   if (breakerState.languageRanges && operationState.widthPolicy !== 'intrinsic') {
     breakerState.currentLine = splitLineLanguageParts(
       breakerState.currentLine,
       (stretch) => operationState.strNaturalAdvance(stretch, stretch.text),
-      (segment, start, end) => ({
-        ...segment,
-        ...RESET_SLICED_TEXT_MEASUREMENT,
-        text: segment.text.slice(start, end),
-        ...slicedTextMetadata(segment, start, end),
-        seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
-        ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
-      }),
+      lineStretch,
       uax14SeamJoins,
     );
   }
@@ -1569,6 +1569,24 @@ export function performFlush(
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
   if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
+  // FORMATTING_SEAM_NO_BREAK: the line is decided, on the segments of the
+  // same text in one run. Only now does a segment of runs that differ in
+  // paint become one segment per run, for retained geometry and paint; the
+  // gap opportunities keep their characters. A paragraph without such a
+  // segment (every paragraph whose runs do not differ in paint alone) skips
+  // this.
+  const paintParts = breakerState.paintRanges && operationState.widthPolicy !== 'intrinsic'
+    ? splitLinePaintParts(
+      breakerState.currentLine,
+      (segment, end) => operationState.strNaturalAdvance(segment, segment.text.slice(0, end)),
+      lineStretch,
+      uax14SeamJoins,
+    ) : undefined;
+  const closedSegments = paintParts?.line ?? breakerState.currentLine;
+  const closedGaps = (gaps: LineGap[]): LineGap[] => paintParts ? gaps.map((gap) => {
+    const [segIndex, cpOffset, trailing] = paintParts.position(gap.segIndex, gap.cpOffset);
+    return { ...gap, segIndex, cpOffset, trailing: trailing ?? gap.trailing };
+  }) : gaps;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
     ...(breakerState.isFirst && breakerState.numberingFirstLine
@@ -1598,12 +1616,14 @@ export function performFlush(
           ),
           gapPlan: {
             ...justifiedGapPlan,
+            gaps: closedGaps(justifiedGapPlan.gaps),
+            segmentCount: closedSegments.length,
             // CJK/ideographic/SEA expansion has no proportional measurement.
             // Retain its previous opportunities; family selection lives in core.
-            expansionGaps: withoutLatinIdeographicSpaceGaps(breakerState.currentLine),
+            expansionGaps: closedGaps(withoutLatinIdeographicSpaceGaps(breakerState.currentLine)),
           },
         } : {}),
-    segments: breakerState.currentLine,
+    segments: closedSegments,
     height: h,
     ascent: asc,
     descent: desc,
@@ -2826,7 +2846,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   // ordinary breakable fit (issue #1660 controls: Word wraps the last ideograph
   // of a distributed CJK word instead of compressing the line's spaces).
   if (state.justifiedCompressionAdmissionOnly === true
-    && members.some(member => 'text' in member && breaksBetweenCharacters(member))) {
+    && members.some(member => 'text' in member && hasCJKBreakOpportunity(member.text))) {
     // Record the refused unit as the refusal path below does, so its later
     // members are not collected again (linear in the unit length).
     if (members.length > 1) breaker.justifiedUnitEnd = members.at(-1);
@@ -3208,19 +3228,14 @@ export function performAppendQueuedIdeographicSpaceSegment(
     !follower ||
     !('text' in follower) ||
     follower.joinPrev !== true ||
-    follower.text.length === 0
+    follower.text.length === 0 ||
+    [...follower.text].some((character) => character !== '\u3000')
   )
     return;
-  // The U+3000 run that opens the follower: the whole follower, or (a
-  // formatting slice of text that breaks between its characters,
-  // LayoutTextSeg.characterBreakPiece) its head, as the same run inside
-  // one segment.
-  const leading = /^\u3000*/u.exec(follower.text)![0].length;
-  if (leading === 0 || (leading < follower.text.length && follower.characterBreakPiece !== true)) return;
   breakerState.queue.shift();
   const hangingCount = wordIdeographicSpaceLineEndAllowanceCount(
     hasEastAsianVisiblePredecessor(source.text),
-    leading < follower.text.length ? leading : follower.paragraphFinalIdeographicSpaceCount ?? leading,
+    follower.paragraphFinalIdeographicSpaceCount ?? [...follower.text].length,
   );
   if (hangingCount === 0) {
     breakerState.queue.unshift(follower);
@@ -3723,13 +3738,13 @@ export function performRetractCurrentLineForLeadingKinsoku(
     const width = placedWidth(text);
     return { width, text: () => ({ pieces: [{ segment: next, text }], width }) };
   })();
-  // A glued member's unit would fit that line, led by what moves of it.
-  const unitFits = (moved: MovedAdvance): boolean => {
+  // A glued member's unit would fit that line, led by its first item.
+  const unitFits = (unitStart: number): boolean => {
     const width = placedWidth(next.text);
-    return operationState.fitsMeasuredWidth(
-      moved({ width, text: () => ({ pieces: [{ segment: next, text: next.text }], width }) }), wholeLine);
+    return operationState.fitsMeasuredWidth(movedLineAdvance(line, unitStart)(
+      { width, text: () => ({ pieces: [{ segment: next, text: next.text }], width }) }), wholeLine);
   };
-  return retractLeadingKinsoku(line, next, gluedMember ? { unitStart: gluedMember.unitStart, unitFits } : undefined,
+  return retractLeadingKinsoku(line, next, gluedMember ? { unitFits: () => unitFits(gluedMember.unitStart) } : undefined,
     (moved) => operationState.fitsMeasuredWidth(moved(leadUnit()), wholeLine));
 }
 
@@ -3737,13 +3752,6 @@ export function performRetractToUnprotectedBoundary(
   operationState: PassOperationState,
 ): CrossRunKinsokuRetraction {
   return retractToUnprotectedBoundary(kinsokuLine(operationState));
-}
-
-export function performRetractToDictionaryBreak(
-  operationState: PassOperationState, unitStart: number,
-): CrossRunKinsokuRetraction {
-  return operationState.breakerState.mayRetractLine
-    ? retractToDictionaryBreak(kinsokuLine(operationState), unitStart) : { kind: 'none' };
 }
 
 export function performRetractLineEndForbidden(

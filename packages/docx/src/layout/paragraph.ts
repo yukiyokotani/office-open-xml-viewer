@@ -2978,7 +2978,8 @@ function textPlacement(
   /** The line's pieces of the ruby run `segment` starts, as placed. */
   rubyPieces?: readonly LayoutTextSeg[],
 ): TextPlacement | import('./types.js').AnchorHostPlacement {
-  const runIndex = sourceRunIndex(segment);
+  // (A segment cut from runs that differ in paint reads its own run.)
+  const runIndex = segment.paintRunIndex ?? sourceRunIndex(segment);
   const run = runIndex === undefined ? undefined : paragraph.runs[runIndex];
   const typography = retainedTypographyInput(run);
   if (segment.metricOnly) {
