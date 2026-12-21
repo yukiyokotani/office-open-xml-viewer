@@ -19,21 +19,16 @@ export function throwIfAborted(signal: AbortSignal | undefined, message: string)
 
 /**
  * The one settle point of an engine `load()` that took the caller's
- * `LoadSignalOptions.signal`. The factory returns this promise itself (no
- * async wrapper), so the abort listener is removed only in the job that
- * settles the caller's promise. Without a signal it is `acquire()` unchanged.
- *
- * - The load rejects with {@link createAbortError} as soon as the signal
- *   aborts, even while `acquire` still awaits work that cannot be interrupted.
- *   As in the `@silurus/ooxml/node` sessions, the signal's `reason` is not
- *   surfaced, and every failure after an abort is reported as that one error.
- * - The signal is re-checked once `acquire` resolved, so an abort from a
- *   synchronous application callback (onResourceMetrics, progress observers)
- *   disposes the engine instead of returning it. `commit` runs only for an
- *   engine that is returned, in the job that resolves the load (the engines
- *   release a held onLayoutComplete there).
- * - An acquisition still running after the rejection is observed: a late
- *   engine is destroyed and a late failure is not left unhandled.
+ * `LoadSignalOptions.signal`; the factory returns this promise itself. In
+ * order: an already-aborted signal rejects; the abort listener is registered;
+ * `acquire` starts (a synchronous throw is a rejection); the first of the
+ * acquisition and the abort settles the load. On settling the listener is
+ * removed and the caller's promise is resolved or rejected *before* `commit`
+ * releases what the engine held (a held onLayoutComplete), so an abort from
+ * a released callback is already post-settle and ignored. An engine acquired
+ * after the abort is destroyed; a failure after it is swallowed. As in the
+ * `@silurus/ooxml/node` sessions, every abort rejects with one
+ * {@link createAbortError}, never the signal's `reason`.
  *
  * Bounded cleanup: an abort settles the load at once, but work the browser
  * cannot interrupt (a pending FontFace load, an installed-family probe) is not
@@ -42,36 +37,37 @@ export function throwIfAborted(signal: AbortSignal | undefined, message: string)
  * nothing is retained past that.
  */
 export function settleLoad<T extends { destroy(): void }>(
-  signal: AbortSignal | undefined,
+  signal: AbortSignal,
   message: string,
   acquire: () => Promise<T>,
   commit?: (engine: T) => void,
 ): Promise<T> {
-  if (!signal) return acquire();
-  if (signal.aborted) return Promise.reject(createAbortError(message));
-  const acquisition = acquire();
-  let onAbort: () => void = () => {};
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(createAbortError(message));
-    signal.addEventListener('abort', onAbort, { once: true });
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(createAbortError(message));
+    let settled = false;
+    const settle = (): boolean => {
+      if (settled) return false;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      return true;
+    };
+    const onAbort = () => { if (settle()) reject(createAbortError(message)); };
+    signal.addEventListener('abort', onAbort);
+    let acquisition: Promise<T>;
+    try {
+      acquisition = acquire();
+    } catch (error) {
+      acquisition = Promise.reject(error);
+    }
+    acquisition.then(
+      (engine) => {
+        if (!settle()) return engine.destroy();
+        resolve(engine);
+        commit?.(engine);
+      },
+      (error: unknown) => { if (settle()) reject(error); },
+    );
   });
-  return Promise.race([acquisition, aborted]).then(
-    (engine) => {
-      signal.removeEventListener('abort', onAbort);
-      if (signal.aborted) {
-        engine.destroy();
-        throw createAbortError(message);
-      }
-      commit?.(engine);
-      return engine;
-    },
-    (error: unknown) => {
-      signal.removeEventListener('abort', onAbort);
-      if (!signal.aborted) throw error;
-      void acquisition.then((late) => late.destroy(), () => undefined);
-      throw createAbortError(message);
-    },
-  );
 }
 
 /**

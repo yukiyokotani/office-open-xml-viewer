@@ -493,17 +493,20 @@ export class PptxPresentation {
   ): Promise<PptxPresentation> {
     // Not async: without a signal this is the acquisition itself, and with
     // one the caller receives settleLoad's promise (core internal/abort.ts).
-    // The signal is observed only until this load settles; the options object
-    // never holds it.
-    const signal = options?.signal;
-    if (!signal) return PptxPresentation._acquire(source, options, undefined);
-    const { signal: _signal, ...rest } = options;
-    return settleLoad(
-      signal,
-      PPTX_LOAD_ABORTED,
-      () => PptxPresentation._acquire(source, rest, signal),
-      (pres) => pres._layoutObservers.releaseTerminal(),
-    );
+    // Every synchronous failure (an option getter) is still a rejection, and
+    // other options are read only after settleLoad's abort check. The signal
+    // is observed only until this load settles; the options object never
+    // holds it.
+    try {
+      const signal = options?.signal;
+      if (!signal) return PptxPresentation._acquire(source, options, undefined);
+      return settleLoad(signal, PPTX_LOAD_ABORTED, () => {
+        const { signal: _signal, ...rest } = options;
+        return PptxPresentation._acquire(source, rest, signal);
+      }, (pres) => pres._layoutObservers.releaseTerminal());
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
 
   private static async _acquire(

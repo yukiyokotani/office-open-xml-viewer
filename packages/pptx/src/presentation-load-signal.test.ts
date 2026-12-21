@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspect } from 'node:util';
 import type { WorkerLike } from '@silurus/ooxml-core';
-import { PptxPresentation } from './presentation.js';
+import { PptxPresentation, type LoadOptions } from './presentation.js';
 import { loadEmbeddedFonts } from './embedded-fonts.js';
 
 // #2674: `PptxPresentation.load(source, { signal })` (LoadSignalOptions), and
@@ -52,7 +52,11 @@ function countedSignal(): { controller: AbortController; live: () => number } {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
-    if (type === 'abort') listeners.add(listener);
+    if (type === 'abort') {
+      listeners.add(listener);
+      // A `once` listener is dropped by the platform when the abort fires.
+      if (options?.once) add('abort', () => listeners.delete(listener), { once: true });
+    }
     add(type, listener, options);
   }) as typeof signal.addEventListener;
   signal.removeEventListener = ((type: string, listener: EventListener, options?: EventListenerOptions) => {
@@ -253,7 +257,8 @@ describe('PptxPresentation.load signal', () => {
       legacyPpt: { target: 'pptx', claim: () => false, beginLoad: () => { throw new Error('unused'); } } as never,
       onResourceMetrics: () => queueMicrotask(() => controller.abort()),
     }).catch((e: unknown) => e));
-    expect(destroy).toHaveBeenCalled();
+    // The late engine is destroyed once its acquisition finishes.
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalled());
   });
 
   it('settles at once on abort while the acquisition waits on work it cannot interrupt', async () => {
@@ -343,4 +348,65 @@ describe('PptxPresentation embedded fonts after an abort', () => {
     await expect(loading).resolves.toMatchObject({ faces: [] });
     expect(fonts.size).toBe(0);
   });
+});
+
+describe('PptxPresentation.load settle boundary', () => {
+  it('rejects, never throws, for a failing option getter or an already-aborted signal', async () => {
+    installWorker();
+    const throwing = (signal: AbortSignal) => ({
+      signal,
+      get fonts(): never { throw new Error('getter failed'); },
+    }) as unknown as LoadOptions;
+    let loading: Promise<unknown> | undefined;
+    expect(() => { loading = PptxPresentation.load(new ArrayBuffer(0), throwing(new AbortController().signal)); }).not.toThrow();
+    await expect(loading).rejects.toThrow('getter failed');
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(() => { loading = PptxPresentation.load(new ArrayBuffer(0), throwing(aborted.signal)); }).not.toThrow();
+    expectLoadAbort(await loading!.catch((e: unknown) => e));
+    expect(messages).toEqual([]);
+  });
+
+  it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {
+    installWorker();
+    const { controller, live } = countedSignal();
+    vi.stubGlobal('fetch', vi.fn(() => {
+      controller.abort();
+      return new Promise(() => {});
+    }));
+    expectLoadAbort(await PptxPresentation.load('http://localhost/a.pptx', { signal: controller.signal }).catch((e: unknown) => e));
+    expect(live()).toBe(0);
+  });
+
+  for (const mode of ['main', 'worker'] as const) {
+    it(`resolves before a held onLayoutComplete runs, so an abort there is ignored (${mode})`, async () => {
+      installWorker();
+      vi.spyOn(
+        PptxPresentation.prototype as unknown as { _parse(...args: unknown[]): Promise<void> },
+        '_parse',
+      ).mockImplementation(async function (this: PptxPresentation, ...args: unknown[]) {
+        const progressive = args[6] as { firstPublication: { promise: Promise<void> } };
+        const self = this as unknown as { _finishProgressiveLayout(preflight: unknown, progressive: unknown): void };
+        queueMicrotask(() => self._finishProgressiveLayout({ slideCount: 1, slides: [] }, progressive));
+        await progressive.firstPublication.promise;
+      });
+      const destroy = vi.spyOn(PptxPresentation.prototype, 'destroy');
+      const { controller, live } = countedSignal();
+      let pendingAtAbort: boolean | undefined;
+      const loading: Promise<PptxPresentation> = PptxPresentation.load(new ArrayBuffer(0), {
+        signal: controller.signal,
+        mode,
+        progressiveLayout: true,
+        onLayoutComplete: () => {
+          pendingAtAbort = inspect(loading).includes('<pending>');
+          controller.abort();
+        },
+      });
+      const engine = await loading;
+      expect(pendingAtAbort).toBe(false);
+      expect(destroy).not.toHaveBeenCalled();
+      expect(live()).toBe(0);
+      engine.destroy();
+    });
+  }
 });

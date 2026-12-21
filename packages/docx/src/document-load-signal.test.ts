@@ -75,6 +75,36 @@ function installMainModeParse(paragraphs: number): void {
   ).mockResolvedValue(USAGE);
 }
 
+/** A load whose progressive layout completes while load() is pending: the
+ * synthetic main-mode parse, or a worker parse whose authoritative metadata
+ * arrives before any partial. */
+function installCompletingParse(mode: 'main' | 'worker'): void {
+  if (mode === 'main') {
+    installMainModeParse(3);
+    return;
+  }
+  installWorker();
+  // installStubCanvas (beforeAll) provides OffscreenCanvas for worker mode.
+  const page = { widthPt: 595, heightPt: 842 };
+  vi.spyOn(
+    DocxDocument.prototype as unknown as { _parse(...args: unknown[]): Promise<void> },
+    '_parse',
+  ).mockImplementation(async function (this: DocxDocument, ...args: unknown[]) {
+    const progressive = args[6] as { firstPublication: { promise: Promise<void> } };
+    const doc = this as unknown as { _progressive: unknown; _onAuthoritativeMeta(meta: unknown): void };
+    doc._progressive = progressive;
+    queueMicrotask(() => doc._onAuthoritativeMeta({
+      pageCount: 1, revisions: [], comments: [], footnotes: [], endnotes: [], pageSizes: [page],
+      bookmarkPages: [], commentAnchorRanges: [], revisionAnchorRanges: [],
+    }));
+    await progressive.firstPublication.promise;
+  });
+  vi.spyOn(
+    DocxDocument.prototype as unknown as { _resourceUsage(): Promise<OoxmlResourceUsageSnapshot> },
+    '_resourceUsage',
+  ).mockResolvedValue(USAGE);
+}
+
 /** A signal whose abort listeners are counted, so a test can prove load()
  * leaves none behind. */
 function countedSignal(): { controller: AbortController; live: () => number } {
@@ -84,7 +114,11 @@ function countedSignal(): { controller: AbortController; live: () => number } {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
-    if (type === 'abort') listeners.add(listener);
+    if (type === 'abort') {
+      listeners.add(listener);
+      // A `once` listener is dropped by the platform when the abort fires.
+      if (options?.once) add('abort', () => listeners.delete(listener), { once: true });
+    }
     add(type, listener, options);
   }) as typeof signal.addEventListener;
   signal.removeEventListener = ((type: string, listener: EventListener, options?: EventListenerOptions) => {
@@ -314,7 +348,8 @@ describe('DocxDocument.load signal', () => {
       onResourceMetrics: () => queueMicrotask(() => controller.abort()),
     }).catch((e: unknown) => e);
     expectLoadAbort(error);
-    expect(destroy).toHaveBeenCalled();
+    // The late engine is destroyed once its acquisition finishes.
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalled());
   });
 
   it('settles at once on abort while the acquisition waits on work it cannot interrupt', async () => {
@@ -347,4 +382,56 @@ describe('DocxDocument.load signal', () => {
     expect(doc.pageCount).toBeGreaterThan(0);
     doc.destroy();
   });
+});
+
+describe('DocxDocument.load settle boundary', () => {
+  it('rejects, never throws, for a failing option getter or an already-aborted signal', async () => {
+    installWorker();
+    const throwing = (signal: AbortSignal) => ({
+      signal,
+      get fonts(): never { throw new Error('getter failed'); },
+    }) as unknown as LoadOptions;
+    let loading: Promise<unknown> | undefined;
+    expect(() => { loading = DocxDocument.load(new ArrayBuffer(0), throwing(new AbortController().signal)); }).not.toThrow();
+    await expect(loading).rejects.toThrow('getter failed');
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(() => { loading = DocxDocument.load(new ArrayBuffer(0), throwing(aborted.signal)); }).not.toThrow();
+    expectLoadAbort(await loading!.catch((e: unknown) => e));
+    expect(messages).toEqual([]);
+  });
+
+  it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {
+    installWorker();
+    const { controller, live } = countedSignal();
+    vi.stubGlobal('fetch', vi.fn(() => {
+      controller.abort();
+      return new Promise(() => {});
+    }));
+    expectLoadAbort(await DocxDocument.load('http://localhost/a.docx', { signal: controller.signal }).catch((e: unknown) => e));
+    expect(live()).toBe(0);
+  });
+
+  for (const mode of ['main', 'worker'] as const) {
+    it(`resolves before a held onLayoutComplete runs, so an abort there is ignored (${mode})`, async () => {
+      installCompletingParse(mode);
+      const destroy = vi.spyOn(DocxDocument.prototype, 'destroy');
+      const { controller, live } = countedSignal();
+      let pendingAtAbort: boolean | undefined;
+      const loading: Promise<DocxDocument> = DocxDocument.load(new ArrayBuffer(0), {
+        signal: controller.signal,
+        mode,
+        progressiveLayout: true,
+        onLayoutComplete: () => {
+          pendingAtAbort = inspect(loading).includes('<pending>');
+          controller.abort();
+        },
+      });
+      const engine = await loading;
+      expect(pendingAtAbort).toBe(false);
+      expect(destroy).not.toHaveBeenCalled();
+      expect(live()).toBe(0);
+      engine.destroy();
+    });
+  }
 });

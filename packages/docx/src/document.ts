@@ -651,23 +651,26 @@ export class DocxDocument {
   ): Promise<DocxDocument> {
     // Not async: without a signal this is the acquisition itself, and with
     // one the caller receives settleLoad's promise (core internal/abort.ts).
+    // Every synchronous failure (an option getter) is still a rejection, and
+    // other options are read only after settleLoad's abort check.
     // The caller's signal travels as the viewer's internal load control (with
     // no view toggles) and never in the options object. A viewer load keeps
     // its own control and ignores a `signal` its options carry.
-    const signal = opts?.signal;
-    if (!signal || (opts as { [docxViewerLoadSignal]?: unknown })[docxViewerLoadSignal]) {
-      return DocxDocument._acquire(source, opts);
+    try {
+      const signal = opts?.signal;
+      if (!signal || (opts as { [docxViewerLoadSignal]?: unknown })[docxViewerLoadSignal]) {
+        return DocxDocument._acquire(source, opts);
+      }
+      const control: DocxViewerLoadControl = {
+        signal, requestedView: () => undefined, subscribeViewChange: () => () => {}, holdsCompletion: true,
+      };
+      return settleLoad(signal, DOCX_LOAD_ABORTED, () => {
+        const { signal: _signal, ...options } = opts;
+        return DocxDocument._acquire(source, { ...options, [docxViewerLoadSignal]: control } as LoadOptions);
+      }, (doc) => doc._layoutObservers.releaseTerminal());
+    } catch (error) {
+      return Promise.reject(error);
     }
-    const { signal: _signal, ...options } = opts;
-    const control: DocxViewerLoadControl = {
-      signal, requestedView: () => undefined, subscribeViewChange: () => () => {}, holdsCompletion: true,
-    };
-    return settleLoad(
-      signal,
-      DOCX_LOAD_ABORTED,
-      () => DocxDocument._acquire(source, { ...options, [docxViewerLoadSignal]: control } as LoadOptions),
-      (doc) => doc._layoutObservers.releaseTerminal(),
-    );
   }
 
   private static async _acquire(source: string | ArrayBuffer, opts: LoadOptions): Promise<DocxDocument> {
