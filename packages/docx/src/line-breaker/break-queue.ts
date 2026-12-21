@@ -65,6 +65,10 @@ export function gluedMemberMayRetract(
     && segment.joinPrev === true && segment.hardJoinPrev !== true;
 }
 
+/** The South-East Asian formatting slices a pass preparation joined to the
+ * slice before them (FORMATTING_SEAM_NO_BREAK). */
+const seaSeamJoins = new WeakSet<LayoutSeg>();
+
 /** Prepare source-anchored break opportunities and the resumable queue.
  * SEA dictionary boundaries, protected ranges, paragraph-final hanging spaces,
  * and fitText allocation are resolved once per pass at the requested scale. */
@@ -82,8 +86,8 @@ export function prepareBreakQueue(
   const spacedStart = spacedStartRetractionPattern(kinsoku);
   facts.mayRetractLine = false;
   let previousUnit = '';
-  let seaPieceText: string | undefined;
   let seaPieceBreaks: readonly number[] = [];
+  let seaPieceCursor = 0;
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
@@ -119,19 +123,31 @@ export function prepareBreakQueue(
       );
     } else if ('text' in seg && seg.seaPiece !== undefined) {
       // FORMATTING_SEAM_NO_BREAK: a formatting slice of SEA text breaks
-      // where its in-run piece does. The piece is segmented once for its
-      // slices (they follow one another); the seam before a slice is a
-      // break only where the piece has one.
+      // where its in-run piece does. The piece is segmented once, at its
+      // first slice; its breaks ascend and its slices follow one another,
+      // so one cursor hands each slice its own. The seam before a slice is
+      // a break only where the piece has one.
       const { text, offset } = seg.seaPiece;
-      if (text !== seaPieceText) {
-        seaPieceText = text;
+      if (offset === 0) {
         seaPieceBreaks = seaMixedBreakOffsets(text, { cjk: true, kinsoku });
+        seaPieceCursor = 0;
+      }
+      while (seaPieceCursor < seaPieceBreaks.length && seaPieceBreaks[seaPieceCursor]! < offset) seaPieceCursor += 1;
+      // (The join follows this pass's kinsoku rules: one an earlier pass
+      // made under other rules is taken back first.)
+      if (seaSeamJoins.delete(seg)) seg.joinPrev = undefined;
+      if (offset > 0 && !seg.joinPrev && !seg.explicitBreakBefore && seaPieceBreaks[seaPieceCursor] !== offset) {
+        seg.joinPrev = true;
+        seaSeamJoins.add(seg);
       }
       const protectedOffsets = protectedNoBreakOffsets(seg);
       const end = offset + seg.text.length;
-      seg.seaBreaks = seaPieceBreaks.filter((at) => at > offset && at < end && !protectedOffsets.has(at - offset))
-        .map((at) => at - offset);
-      if (offset > 0 && !seg.explicitBreakBefore && !seaPieceBreaks.includes(offset)) seg.joinPrev = true;
+      const breaks: number[] = [];
+      for (; seaPieceCursor < seaPieceBreaks.length && seaPieceBreaks[seaPieceCursor]! < end; seaPieceCursor += 1) {
+        const at = seaPieceBreaks[seaPieceCursor]! - offset;
+        if (at > 0 && !protectedOffsets.has(at)) breaks.push(at);
+      }
+      seg.seaBreaks = breaks;
       facts.mayRetractLine = true;
     }
     return seg;

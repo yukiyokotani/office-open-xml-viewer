@@ -1172,9 +1172,7 @@ export function finalizeBuiltSegments(
   const pieceText = (segment: LayoutTextSeg): string => pieces?.get(segment) ?? segment.text;
   if (pieces) for (let i = 1; i < segs.length; i++) {
     const cur = segs[i]!;
-    const piece = pieces.get(cur);
-    if (piece === undefined || pieces.get(segs[i - 1]!) !== piece || !('text' in cur)
-      || cur.joinPrev || cur.explicitBreakBefore) continue;
+    if (!('text' in cur) || !cur.continuesPiece || cur.joinPrev || cur.explicitBreakBefore) continue;
     if (!cur.characterBreakPiece && !cur.seaPiece) cur.joinPrev = true;
   }
   // A formatting seam inside a grapheme cluster (a mark, joiner or selector

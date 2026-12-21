@@ -178,6 +178,24 @@ function forbiddenHead(segment: LayoutTextSeg, kinsoku: KinsokuRules): string {
   return text.slice(0, bounds[index]);
 }
 
+/** FORMATTING_SEAM_NO_BREAK: whether the in-run piece the formatting slice
+ * `segment` goes on with begins on `line` as a glued member whose cut ends
+ * the line (its first slice has joinPrev and may be cut at its seam: not a
+ * hard join, not led by a line-start-forbidden character). The one segment
+ * a single run holds the piece in is then cut as that member is. A piece
+ * that began on an earlier line goes on here as the rest of a cut, which is
+ * ordinary text. */
+function sliceOfSeamCutPiece(line: readonly LayoutSeg[], segment: LayoutTextSeg, rules: KinsokuRules): boolean {
+  let member = segment;
+  for (let index = line.length - 1; member.continuesPiece === true && index >= 0; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item)) return false;
+    member = item;
+  }
+  return member.continuesPiece !== true && member.joinPrev === true && member.hardJoinPrev !== true
+    && member.breakBefore !== false && !rules.lineStartForbidden.has(member.text.codePointAt(0) ?? -1);
+}
+
 function placedAdvanceExceeds(
   context: BreakOpportunityIteratorContext,
   segment: LayoutTextSeg,
@@ -1804,8 +1822,30 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // nothing on the line can move the member stays on the line, which the
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
+      // The established rules have no such retraction and keep the leader
+      // past the line end, with two exceptions:
+      // - FORMATTING_SEAM_NO_BREAK: the formatting slice of an in-run piece
+      //   is cut at this seam by width (seamBreakable), as the one segment
+      //   a single run holds the piece in is, unless the slice is one mark
+      //   in a paragraph that lets punctuation run past the text extent
+      //   (§17.3.1.21 overflowPunct);
+      // - with overflowPunct off, a member joined across a font slot after
+      //   a CJK or South-East Asian character that may begin a line pulls
+      //   that character down with it, as a mark the CJK path breaks does.
+      //   A Latin word or a number before it is never cut for it: there
+      //   (and after a mark that may not begin a line, which would take the
+      //   text before it along) the leader stays.
       const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-      if (tableLeader && gluedMemberMayRetract(s, context.kinsoku)
+      const tablesRetract = gluedMemberMayRetract(s, context.kinsoku);
+      const sliceCut = !tablesRetract && s.continuesPiece === true && (!context.overflowPunct
+        || graphemeClusterOffsets(s.text).some((offset) => offset > 0 && offset < s.text.length));
+      const lineEnd = lineEndCharacter(breakerState.currentLine);
+      const lineEndCp = lineEnd?.codePointAt(0) ?? -1;
+      const establishedRetract = !tablesRetract && !context.overflowPunct
+        && s.hardJoinPrev !== true && s.continuesPiece !== true && lineEnd !== undefined
+        && (isCjkBreakChar(lineEndCp) || isDictionarySeaText(lineEnd) || isGraphemeFillText(lineEnd))
+        && !context.kinsoku.lineStartForbidden.has(lineEndCp);
+      if (tableLeader && (tablesRetract || establishedRetract)
         && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
@@ -1819,7 +1859,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       const seamBreakable = s.breakBefore !== false && s.hardJoinPrev !== true
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && lineClusterContinuation(breakerState.currentLine, s) === 0
-        && !tableLeader
+        && !(tableLeader && !sliceCut)
         && placedAdvanceExceeds(context, s, s.text);
       // A hard-joined member (WORD_GLUE_CHARACTER_NO_BREAK, an authored
       // noBreakHyphen) of a unit wider than its line, none of whose
@@ -1899,10 +1939,13 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         );
       }
       if (seamBreakable && split < s.text.length) {
-        // The line ends at the split. The rest is queued without its glue
-        // and ends the line as ordinary text that does not fit does, so the
-        // line-end kinsoku retraction applies as inside one run; it is
-        // admitted afresh instead of measuring the joined chain again.
+        // The line ends at the split; the rest leads the next line, where it
+        // is admitted afresh instead of measuring the joined chain again.
+        // FORMATTING_SEAM_NO_BREAK: the rest of a formatting slice goes on
+        // as ordinary text instead, as the rest of the one segment a single
+        // run holds its piece in does (the top of this function), so the
+        // line's end is still retracted for it; unless that segment would
+        // be a glued member cut the same way itself (sliceOfSeamCutPiece).
         if (split > 0) {
           const prefix = s.text.slice(0, split);
           const pw = strNaturalAdvance(s, prefix);
@@ -1919,6 +1962,9 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
             asc,
             desc,
           );
+        }
+        if (s.continuesPiece !== true || sliceOfSeamCutPiece(breakerState.currentLine, s, context.lineEdgeRules)) {
+          flush(undefined, false, advanceLineBoundary(s.src!, split));
         }
         queueEmergencyTail(s, split);
         return;

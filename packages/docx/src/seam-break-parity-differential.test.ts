@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import {
-  initParser, paragraphLayouts, parse, runs, type Options,
+  initParser, inkLeftPt, inkRightPt, lineText, paragraphLayouts, parse, runs, type Options,
 } from './test-support/one-paragraph-layout.test-support.js';
 
 // FORMATTING_SEAM_NO_BREAK: the lines of a paragraph are a function of its
@@ -19,6 +19,18 @@ function lineEnds(parts: readonly string[], options: Options): number[] {
   const paragraph = paragraphLayouts(parse(runs(parts, '', COLOUR), options))[0];
   return (paragraph?.lines ?? []).map((line) => line.range.end);
 }
+
+/** The source text of each line, and whether every line's ink is inside the band. */
+function lines(parts: readonly string[], options: Options): { text: string[]; fits: boolean } {
+  const paragraph = paragraphLayouts(parse(runs(parts, '', COLOUR), options))[0]!;
+  const source = parts.join('');
+  return {
+    text: paragraph.lines.map((line) => source.slice(line.range.start, line.range.end)),
+    fits: paragraph.lines.every((line) => inkRightPt(line) <= paragraph.flowBounds.widthPt + 1e-6),
+  };
+}
+
+const NO_OVERFLOW = '<w:overflowPunct w:val="0"/>';
 
 describe('a formatting seam breaks as the same position inside one run', () => {
   it.each<[string, number, Options?]>([
@@ -61,6 +73,52 @@ describe('a formatting seam breaks as the same position inside one run', () => {
   });
 });
 
+describe('a unit wider than its line', () => {
+  it.each<[string, Options]>([
+    ['paragraph', {}],
+    ['paragraph with kinsoku off', { paragraphProperties: `${NO_OVERFLOW}<w:kinsoku w:val="0"/>` }],
+    ['fixed table cell', { table: true }],
+  ])('ends the line where a glued member is cut, in a %s', (_name, extra) => {
+    // The line ends at the cut: its end is not retracted for the rest
+    // afterwards, which would move the bracket down and cut `kg`.
+    const options = { widthPt: 40, paragraphProperties: NO_OVERFLOW, ...extra };
+    for (const [head, tail] of [['hello abc(\u2014 kg', ''], ['hello a', 'bc(\u2014 kg'], ['hello abc(', '\u2014 kg'], ['hello abc(\u2014 k', 'g']]) {
+      expect(lines(tail ? [head!, tail] : [head!], options)).toEqual({ text: ['hell', 'o ', 'abc(', '\u2014 kg'], fits: true });
+    }
+    expect(lines(['hello abc(\u2014 x\u2013'], options)).toEqual({ text: ['hell', 'o ', 'abc(', '\u2014 x\u2013'], fits: true });
+  });
+
+  it.each<[string, number, string[]]>([
+    // A dictionary word that fills the line and the mark after it: with
+    // overflowPunct off the mark does not stay past the line end. It is
+    // joined across a font slot, so the line's end moves down with it.
+    ['ประเท¦ศไทย,', 90, ['ประเทศไท', 'ย,']],
+    ['มหาวิทยา¦ลัย,', 110, ['มหาวิทยาลั', 'ย,']],
+    ['โรงพยา¦บาล,', 90, ['โรงพยาบา', 'ล,']],
+    ['ก ประเท¦ศไทย,', 90, ['ก ', 'ประเทศไท', 'ย,']],
+    ['ประเท¦ศไทย¦)', 90, ['ประเทศไท', 'ย)']],
+    // The formatting slice of a Latin piece breaks by width, as the one
+    // segment of a single run does.
+    ['abcdefghi¦,', 90, ['abcdefghi', ',']],
+  ])('keeps %s inside the band with overflowPunct off, however it is cut into runs', (marked, widthPt, expected) => {
+    const parts = marked.split('¦');
+    for (const container of [{}, { table: true }]) {
+      const options = { widthPt, paragraphProperties: NO_OVERFLOW, ...container };
+      expect(lines(parts, options)).toEqual({ text: expected, fits: true });
+      expect(lines([parts.join('')], options)).toEqual({ text: expected, fits: true });
+    }
+  });
+
+  it('breaks a formatting slice led by a forbidden character by width where the paragraph lets punctuation overflow', () => {
+    // `-` and `a` may not begin a line by the custom table; the unit is
+    // wider than the line and one run cuts it there all the same.
+    const options = { widthPt: 40, eastAsia: 'zh-TW', settings: '<w:noLineBreaksBefore w:lang="zh-TW" w:val="\u2014-a"/>' };
+    const expected = { text: ['\u2013 ', '1a)-', '%(ab', '-a'], fits: true };
+    expect(lines(['\u2013 1a)-%(ab-a'], options)).toEqual(expected);
+    expect(lines(['\u2013 1a)-%(a', 'b', '-a'], options)).toEqual(expected);
+  });
+});
+
 // Seeded random text. The pieces remove the seam-only opportunities, so
 // text whose every U+0020-delimited unit fits its line, without glue
 // characters, breaks identically (`settled`, exact for the Latin and mixed corpora).
@@ -69,7 +127,8 @@ describe('a formatting seam breaks as the same position inside one run', () => {
 // spaces by U+00A0 or a noBreakHyphen, slot seams beside a formatting seam,
 // cluster marks in a run of their own. Each corpus has a ceiling for those
 // rather than zero. The ceilings are the measured counts: lower them with a
-// fix, never raise them.
+// fix, never raise them. A larger run also reports what each layout shows
+// that a reader would call a fault (faults), for one run and for runs.
 
 const WORDS = ['a', 'a', 'b', '1', '-', '-', '\u2013', '\u2014', ' '];
 const LATIN = ['a', 'a', 'b', 'n', '1', '2', '-', '-', '\u2013', '\u2014', ' ', ' ', ')', '(', '/', '>', '<', '_', ',', '.',
@@ -127,7 +186,49 @@ function generate(next: () => number, alphabet: readonly string[], rtlParagraph:
       ? `<w:noLineBreaksAfter w:lang="${language}" w:val="${custom.after}"/>`
       : `<w:noLineBreaksBefore w:lang="${language}" w:val="${custom.before}"/>` } : {}),
   };
-  return { text, parts, options };
+  return { text, parts, options, kinsokuOff, overflowPunct, rtlParagraph,
+    tables: {
+      eastAsiaLanguage: eastAsia,
+      ...(custom?.after !== undefined ? { noLineBreaksAfter: [{ lang: language, val: custom.after }] } : {}),
+      ...(custom?.before !== undefined ? { noLineBreaksBefore: [{ lang: language, val: custom.before }] } : {}),
+    } };
+}
+
+const FAULTS = ['overflow', 'forbidden', 'cut'] as const;
+
+/** What a layout of a random case shows that a reader would call a fault,
+ * counted for a larger run (the corpora hold units wider than their line,
+ * so none of these is zero): ink past the band by more than the one mark
+ * overflowPunct lets hang, a line edge the paragraph's kinsoku tables
+ * forbid, and a Latin word or number cut between two lines. */
+function faults(testCase: ReturnType<typeof generate>, parts: readonly string[]): Record<typeof FAULTS[number], boolean> {
+  const paragraph = paragraphLayouts(parse(runs(parts, '', COLOUR), testCase.options))[0];
+  const laid = paragraph?.lines ?? [];
+  const hang = testCase.overflowPunct ? 10 : 0;
+  const found = {
+    overflow: laid.some((line) => inkRightPt(line) > paragraph!.flowBounds.widthPt + hang + 1e-6 || inkLeftPt(line) < -hang - 1e-6),
+    forbidden: false,
+    cut: false,
+  };
+  // (A line's text is in visual order: with right-to-left text its ends are not the source's.)
+  if (testCase.rtlParagraph) return found;
+  const rules = resolveWordKinsokuRules(testCase.tables);
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const base = (cluster: string) => cluster.codePointAt(0)!;
+  for (let index = 0; index + 1 < laid.length; index += 1) {
+    const head = lineText(laid[index]!);
+    const following = lineText(laid[index + 1]!);
+    if (/\u05d0/u.test(head + following)) continue;
+    const end = [...graphemes.segment(head.replace(/ +$/u, ''))].at(-1)?.segment;
+    const lead = [...graphemes.segment(following)][0]?.segment;
+    if (end === undefined || lead === undefined) continue;
+    const spaced = head.endsWith(' ');
+    if (!spaced && /^[a-z0-9]/u.test(lead) && /^[a-z0-9]/u.test(end)) found.cut = true;
+    if (!testCase.kinsokuOff && (spaced
+      ? rules.spacedLineStartForbidden!.has(base(lead)) || rules.spacedLineEndForbidden!.has(base(end))
+      : rules.lineStartForbidden.has(base(lead)) || rules.lineEndForbidden.has(base(end)))) found.forbidden = true;
+  }
+  return found;
 }
 
 /** Cases per corpus: 150 by default, SEAM_PARITY_CASES for a larger run. */
@@ -141,20 +242,28 @@ describe('random text cut into runs', () => {
     // cases, and per thousand of a run of any other size (measured on 6000;
     // 17 to 163 per thousand before the pieces).
     ['words', WORDS, false, true, 1, 1],
-    ['latin', LATIN, false, true, 5, 25],
+    ['latin', LATIN, false, true, 4, 21],
     ['cjk', CJK, false, false, 0, 5],
     ['mixed', MIXED, false, true, 1, 12],
-    ['thai', THAI, false, false, 8, 59],
-    ['bidirectional', BIDI, false, false, 0, 5],
-    ['right-to-left', BIDI, true, false, 0, 5],
+    ['thai', THAI, false, false, 8, 58],
+    ['bidirectional', BIDI, false, false, 0, 4],
+    ['right-to-left', BIDI, true, false, 0, 4],
     ['cluster', CLUSTERS, false, false, 2, 12],
   ])('bounds the run-split dependence of %s text and never cuts a grapheme cluster', (name, alphabet, rtl, settledExact, ceiling, perThousand) => {
     const next = random(2545);
     let dependent = 0;
     let settledDependent = 0;
     const clusterCuts: string[] = [];
+    const counts = { whole: { overflow: 0, forbidden: 0, cut: 0 }, split: { overflow: 0, forbidden: 0, cut: 0 } };
     for (let index = 0; index < CASES; index += 1) {
-      const { text, parts, options } = generate(next, alphabet, rtl);
+      const testCase = generate(next, alphabet, rtl);
+      const { text, parts, options } = testCase;
+      if (process.env.SEAM_PARITY_CASES) {
+        for (const [form, of] of [['whole', [text]], ['split', parts]] as const) {
+          const found = faults(testCase, of);
+          for (const fault of FAULTS) if (found[fault]) counts[form][fault] += 1;
+        }
+      }
       const whole = lineEnds([text], options);
       const split = lineEnds(parts, options);
       if (whole.join() !== split.join()) {
@@ -171,7 +280,10 @@ describe('random text cut into runs', () => {
       }
     }
     // A larger run reports its counts (vitest --disableConsoleIntercept).
-    if (process.env.SEAM_PARITY_CASES) console.info(`${name}: ${dependent} of ${CASES} seam-dependent, ${settledDependent} settled`);
+    if (process.env.SEAM_PARITY_CASES) {
+      console.info(`${name}: ${dependent} of ${CASES} seam-dependent, ${settledDependent} settled; one run ${
+        JSON.stringify(counts.whole)}, runs ${JSON.stringify(counts.split)}`);
+    }
     expect(clusterCuts).toEqual([]);
     if (CASES === 150 || settledExact) expect(settledDependent).toBe(0);
     expect(dependent).toBeLessThanOrEqual(CASES === 150 ? ceiling : Math.ceil(CASES * perThousand / 1000));

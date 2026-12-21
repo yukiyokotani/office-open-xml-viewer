@@ -178,7 +178,9 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // per-language tables were added (every paragraph then took the
     // established rules). A change to the established rules changes it:
     // FORMATTING_SEAM_NO_BREAK did (a run seam breaks as the same position
-    // inside one run, under these rules as under the tables).
-    expect(digest(lines.join('\n\n'))).toBe('a802e86b');
+    // inside one run, under these rules as under the tables, and with
+    // overflowPunct off a leader glued after CJK or South-East Asian text
+    // no longer stays past the line end).
+    expect(digest(lines.join('\n\n'))).toBe('5fe48c10');
   }, 120_000);
 });
