@@ -184,6 +184,8 @@ function createParagraphAcquisitionRuntimeCache(workBudget: PaginationWorkBudget
           rules.enabled,
           [...rules.lineStartForbidden].sort((left, right) => left - right),
           [...rules.lineEndForbidden].sort((left, right) => left - right),
+          rules.spacedLineStartForbidden ? [...rules.spacedLineStartForbidden].sort((left, right) => left - right) : null,
+          rules.spacedLineEndForbidden ? [...rules.spacedLineEndForbidden].sort((left, right) => left - right) : null,
         ]);
         key = kinsokuOrdinals.get(value);
         if (key === undefined) {

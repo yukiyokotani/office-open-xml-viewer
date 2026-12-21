@@ -27,7 +27,7 @@ import {
 import { createLineBreakerState, prepareBreakQueue } from './break-queue.js';
 import { SegmentQueue } from './segment-queue.js';
 import { buildFont } from './font-routes.js';
-import { type CrossRunKinsokuRetraction } from './kinsoku.js';
+import { type CrossRunKinsokuRetraction, type FollowingUnit, type MovedAdvance } from './kinsoku.js';
 import { iterateBreakOpportunities } from './break-opportunities.js';
 import { finalizeRetainedLineShapes } from './line-finalize.js';
 import {
@@ -39,6 +39,7 @@ import {
   performLineHeadRequirement,
   performForcedPlacement,
   performMinimalLegalTextWidth,
+  minimalLegalTextPrefix,
   performRejectGap,
   performCaptureGapSnapshot,
   performSameLatinSpaceFace,
@@ -119,6 +120,10 @@ export interface LineBreakerPassInput {
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */
   readonly lineFit?: LineFitWidth;
   readonly internalLimitScale?: number;
+  /** WORD_KINSOKU_TABLES library policy: stop with KinsokuTablesUnsafeStop
+   * at the first line that is unsafe under the tables (layoutLines
+   * `kinsokuTablesStop`). */
+  readonly kinsokuTablesStop?: boolean;
   readonly passContext: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -189,6 +194,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performForcedPlacement(operationState, requiredWidth, unitStart);
   const minimalLegalTextWidth = (segment: LayoutTextSeg): number =>
     performMinimalLegalTextWidth(operationState, segment);
+  const minimalLegalText = (segment: LayoutTextSeg): string => minimalLegalTextPrefix(operationState, segment);
 
   // Compute wrap constraints for a new line fragment about to start. Mutates
   // lineXOffset/lineMaxWidth/currentLineTopY. `requirement` seeds the gap
@@ -408,13 +414,14 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
    * either constraint blocks retraction, the caller must keep the forbidden
    * leader on the current line instead of weakening the authored constraint.
    */
-  const retractCurrentLineForLeadingKinsoku = (next: LayoutTextSeg): CrossRunKinsokuRetraction =>
-    performRetractCurrentLineForLeadingKinsoku(operationState, next);
+  const retractCurrentLineForLeadingKinsoku = (
+    next: LayoutTextSeg, gluedMember?: { readonly unitStart: number }, nextUnit?: FollowingUnit,
+  ): CrossRunKinsokuRetraction => performRetractCurrentLineForLeadingKinsoku(operationState, next, gluedMember, nextUnit);
   const retractToUnprotectedBoundary = (): CrossRunKinsokuRetraction =>
     performRetractToUnprotectedBoundary(operationState);
   const retractLineEndForbidden = (
     next: LayoutTextSeg,
-    admits: (retractedAdvancePx: number) => boolean,
+    admits: (moved: MovedAdvance) => boolean,
   ): CrossRunKinsokuRetraction => performRetractLineEndForbidden(operationState, next, admits);
 
   /** Keep one otherwise-forbidden line-start grapheme with the current line.
@@ -445,6 +452,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     startLine,
     forcedPlacement,
     minimalLegalTextWidth,
+    minimalLegalText,
     availW,
     fitsMeasuredWidth,
     bidiCustomStopsPx,

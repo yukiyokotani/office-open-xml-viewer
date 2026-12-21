@@ -4,6 +4,9 @@ import {
   crossRunKinsokuRetract,
   resolveKinsokuRules,
   DEFAULT_KINSOKU_RULES,
+  WORD_KINSOKU_TABLES,
+  wordKinsokuLanguage,
+  resolveWordKinsokuRules,
 } from './index.js';
 
 // ECMA-376 §17.15.1.58–.60 Japanese line-breaking (kinsoku) tests.
@@ -196,5 +199,66 @@ describe('crossRunKinsokuRetract — cross-run 行頭禁則 (追い出し across
   it('returns 0 when no legal non-whitespace retraction exists within minKeep', () => {
     // only a trailing space available and minKeep forbids pulling the rest.
     expect(crossRunKinsokuRetract(cp('X '), R, 1)).toBe(0);
+  });
+});
+
+describe('WORD_KINSOKU_TABLES / resolveWordKinsokuRules', () => {
+  const has = (set: ReadonlySet<number> | undefined, text: string) =>
+    [...text].every((ch) => set?.has(ch.codePointAt(0)!) === true);
+  const lacks = (set: ReadonlySet<number> | undefined, text: string) =>
+    [...text].every((ch) => set?.has(ch.codePointAt(0)!) !== true);
+
+  it('carries each language table', () => {
+    const sizes = Object.fromEntries(Object.entries(WORD_KINSOKU_TABLES)
+      .map(([lang, table]) => [lang, [[...table.start].length, [...table.end].length, table.perCharacter]]));
+    expect(sizes).toEqual({
+      'ja-JP': [53, 22, true], 'zh-CN': [64, 25, true], 'zh-TW': [64, 28, true], 'ko-KR': [36, 22, false],
+    });
+    expect(WORD_KINSOKU_TABLES['ja-JP'].start).toContain('◽◾');
+    // Small kana and the long-vowel mark may begin a line in every table.
+    for (const table of Object.values(WORD_KINSOKU_TABLES)) {
+      expect(lacks(new Set([...table.start].map((ch) => ch.codePointAt(0)!)), 'ぁぃゃゅょっァャッー')).toBe(true);
+    }
+  });
+
+  it('selects the language case-insensitively and falls back to ja-JP', () => {
+    expect(wordKinsokuLanguage('zh-tw')).toBe('zh-TW');
+    expect(wordKinsokuLanguage('ZH-CN')).toBe('zh-CN');
+    expect(wordKinsokuLanguage('ko-kr')).toBe('ko-KR');
+    for (const tag of [undefined, '', 'en-US', 'de-DE', 'zh-HK', 'ja']) expect(wordKinsokuLanguage(tag)).toBe('ja-JP');
+  });
+
+  it('resolves the per-character and spaced sets', () => {
+    const ja = resolveWordKinsokuRules({});
+    expect(ja.enabled).toBe(true);
+    expect(has(ja.lineStartForbidden, '、。)%¢')).toBe(true);
+    expect(lacks(ja.lineStartForbidden, 'ゃー•')).toBe(true);
+    expect(has(ja.spacedLineStartForbidden, ')%')).toBe(true);
+    expect(has(ja.spacedLineEndForbidden, '($「')).toBe(true);
+    // Shared per language and switch.
+    expect(resolveWordKinsokuRules({ eastAsiaLanguage: 'ja-jp' })).toBe(ja);
+    expect(resolveWordKinsokuRules({ kinsoku: false }).enabled).toBe(false);
+  });
+
+  it('applies the Korean table across spaces only', () => {
+    const ko = resolveWordKinsokuRules({ eastAsiaLanguage: 'ko-kr' });
+    expect(ko.lineStartForbidden.size).toBe(0);
+    expect(ko.lineEndForbidden.size).toBe(0);
+    expect(has(ko.spacedLineStartForbidden, ')')).toBe(true);
+  });
+
+  it('replaces a direction with the custom table of the selected language only', () => {
+    const custom = resolveWordKinsokuRules({ noLineBreaksBefore: [{ lang: 'ja-JP', val: '」' }] });
+    expect([...custom.spacedLineStartForbidden!]).toEqual(['」'.codePointAt(0)]);
+    expect([...custom.lineStartForbidden]).toEqual(['」'.codePointAt(0)]);
+    expect(has(custom.spacedLineEndForbidden, '(「')).toBe(true);
+    expect(resolveWordKinsokuRules({ noLineBreaksBefore: [{ lang: 'en-US', val: '」' }] }))
+      .toBe(resolveWordKinsokuRules({}));
+    expect(resolveWordKinsokuRules({ noLineBreaksBefore: [{ val: '」' }] })).toBe(resolveWordKinsokuRules({}));
+    const empty = resolveWordKinsokuRules({ noLineBreaksAfter: [{ lang: 'ja-jp', val: '' }] });
+    expect(empty.lineEndForbidden.size).toBe(0);
+    const korean = resolveWordKinsokuRules({ eastAsiaLanguage: 'ko-KR', noLineBreaksBefore: [{ lang: 'ko-KR', val: '」' }] });
+    expect(korean.lineStartForbidden.size).toBe(0);
+    expect([...korean.spacedLineStartForbidden!]).toEqual(['」'.codePointAt(0)]);
   });
 });

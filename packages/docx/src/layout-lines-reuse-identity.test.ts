@@ -472,7 +472,8 @@ describe('body retained paragraph acquisition and paint', () => {
     // must consume the acquired partition without treating identity as semantics.
     const text = Array.from({ length: 120 }, () => 'w').join(' ');
     const model = doc([para(text) as unknown as BodyElement], 60,
-      { kinsoku: true, noLineBreaksBefore: '、。！' , noLineBreaksAfter: '（「' });
+      { kinsoku: true, kinsokuCustomTables: {
+        noLineBreaksBefore: [{ lang: 'ja-JP', val: '、。！' }], noLineBreaksAfter: [{ lang: 'ja-JP', val: '（「' }] } });
     const r = await assertRetainedPaint(model);
     expect(r.pages).toBeGreaterThan(1);
     expect(r.measures).toBe(0);

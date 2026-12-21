@@ -513,15 +513,22 @@ export function fitSeaWordPrefix(
 
 let graphemeSegmenter: Intl.Segmenter | null | undefined;
 // Characters whose Grapheme_Cluster_Break value is Control, CR, LF or Other
-// (UAX #29): Basic Latin and Latin-1 Supplement, CJK Symbols and Punctuation
-// without the Extend marks U+302A..U+302F, Hiragana and Katakana without the
-// Extend sound marks U+3099..U+309A, CJK Unified Ideographs and Extension A,
-// and the Halfwidth and Fullwidth Forms up to U+FF9D (U+FF9E..U+FF9F are
-// Extend). None is Extend, ZWJ, SpacingMark, Prepend, Hangul jamo or
-// Regional_Indicator, so GB3 (CR × LF) is the only rule that joins two of
-// them.
+// (UAX #29): Basic Latin through Spacing Modifier Letters (U+0000..U+02FF,
+// stopping before Combining Diacritical Marks U+0300..U+036F), Greek and
+// Coptic (U+0370..U+03FF), Cyrillic and Cyrillic Supplement without the
+// combining marks U+0483..U+0489 (U+0400..U+0482, U+048A..U+052F), General
+// Punctuation without ZWNJ U+200C (Extend) and ZWJ U+200D
+// (U+2000..U+200B, U+200E..U+206F), Currency Symbols (U+20A0..U+20CF),
+// Letterlike Symbols (U+2100..U+214F), Mathematical Operators
+// (U+2200..U+22FF), CJK Symbols and Punctuation without the Extend marks
+// U+302A..U+302F, Hiragana and Katakana without the Extend sound marks
+// U+3099..U+309A, CJK Unified Ideographs and Extension A, and the Halfwidth
+// and Fullwidth Forms up to U+FF9D (U+FF9E..U+FF9F are Extend). None is
+// Extend, ZWJ, SpacingMark, Prepend, Hangul jamo or Regional_Indicator (and
+// GB11 Extended_Pictographic joining requires ZWJ, which is excluded), so GB3
+// (CR × LF) is the only rule that joins two of them.
 const SINGLE_UNIT_GRAPHEME_TEXT =
-  /^[\u0000-\u00ff\u3000-\u3029\u3030-\u303f\u3041-\u3096\u309b-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff9d]*$/;
+  /^[\u0000-\u02ff\u0370-\u0482\u048a-\u052f\u2000-\u200b\u200e-\u206f\u20a0-\u20cf\u2100-\u214f\u2200-\u22ff\u3000-\u3029\u3030-\u303f\u3041-\u3096\u309b-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff9d]*$/;
 
 /** The realm's shared extended-grapheme segmenter, created on first use. */
 export function getGraphemeSegmenter(): Intl.Segmenter | null {

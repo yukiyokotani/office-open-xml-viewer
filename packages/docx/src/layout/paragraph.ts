@@ -45,6 +45,7 @@ import {
 import { quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family';
 import {
   effectiveParagraphTabStops,
+  mapKinsokuRuleFields,
   paragraphGridRightAdjustmentPt,
   type ParagraphLayoutContext,
 } from '../layout-context.js';
@@ -6510,21 +6511,18 @@ function textBoxParagraphContext(
   // never the host's (WORD_LINE_END_JUSTIFICATION). A text-box paragraph is
   // outside the measured class of WORD_JUSTIFICATION_PUNCTUATION_HANG, so it
   // never takes the host's closing-mark policy either.
+  // This compatibility shape is a separate paragraph; its host OFF toggle
+  // and observed line-edge exception do not describe its own source. The
+  // same transformation derives its established rules (mapKinsokuRuleFields).
   const {
     endsAtHardBreak: _hostEndsAtHardBreak,
-    cjkClosingMarkHang: _hostCjkClosingMarkHang,
-    lineEdgeRules: _hostLineEdgeRules,
     // The host's resolved marker geometry describes the host paragraph; a
     // numbered child resolves its own from its own indents and marker.
     numberingMarkerGeometry: _hostNumberingMarkerGeometry,
-    documentKinsoku,
     ...host
-  } = inherited;
+  } = mapKinsokuRuleFields(inherited, ({ kinsoku, documentKinsoku }) => ({ kinsoku: documentKinsoku ?? kinsoku }));
   return {
     ...host,
-    // This compatibility shape is a separate paragraph; its host OFF toggle
-    // and observed line-edge exception do not describe its own source.
-    kinsoku: documentKinsoku ?? inherited.kinsoku,
     // The host's Latin-mark restriction (word-latin-line-end-marks-mode15) is
     // measured for the host's class, not for a text box: keep only on or off.
     ...(host.overflowPunct === undefined ? {} : { overflowPunct: host.overflowPunct !== false }),
@@ -8106,6 +8104,13 @@ function paragraphAcquisitionKey(
       // compatibility textbox children even when this host is paragraph-OFF.
       ...(context.lineEdgeRules ? [['line-edge-rules', cache.kinsokuKey(context.lineEdgeRules)]] : []),
       ...(context.documentKinsoku ? [['textbox-document-rules', cache.kinsokuKey(context.documentKinsoku)]] : []),
+      // The established rules a paragraph falls back to (WORD_KINSOKU_TABLES,
+      // paragraph-measure.ts) are derived from the same settings but not
+      // from the per-language tables alone.
+      ...(context.established ? [['established-rules', cache.kinsokuKey(context.established.kinsoku),
+        context.established.lineEdgeRules ? cache.kinsokuKey(context.established.lineEdgeRules) : null,
+        context.established.documentKinsoku ? cache.kinsokuKey(context.established.documentKinsoku) : null,
+        context.established.cjkClosingMarkHang ?? null]] : []),
       context.defaultTabPt,
       context.overflowPunct ?? true,
       context.cjkClosingMarkHang ?? null,

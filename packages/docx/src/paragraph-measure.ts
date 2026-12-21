@@ -4,6 +4,7 @@ import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
 import { uprightResourceOrientation } from './layout/coordinate-space.js';
 import {
+  establishedParagraphContext,
   paragraphGridRightAdjustmentPt,
   type ParagraphLayoutContext,
 } from './layout-context.js';
@@ -24,6 +25,7 @@ import {
   type LayoutSeg,
   type LineLayoutEnvironment,
   type WrapLayoutCtx,
+  KinsokuTablesUnsafeStop,
 } from './line-layout.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
@@ -436,6 +438,7 @@ export function measureParagraph(
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
+    kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
   if (segments.some((segment) => horizontalRuleOf(paragraph, segment) !== undefined)) {
@@ -761,56 +764,74 @@ export function measureParagraph(
     environment.verticalCJK !== true
       && (environment.pageWritingMode === undefined || environment.pageWritingMode === 'horizontal-tb'),
   );
-  const lines = layoutLines(
-    measurer.context,
-    segments,
-    paragraphWidthPt,
-    // ECMA-376 §17.3.1.12: first-line and hanging indents apply only to the
-    // paragraph's first line, not to a continuation measured in another column.
-    continuation ? 0 : context.firstIndentPt,
-    1,
-    [...context.tabStops],
-    wrapContext,
-    fontFamilyClasses,
-    context.physicalIndentLeftPt,
-    context.kinsoku,
-    grid,
-    context.defaultTabPt,
-    paragraphWidthPt + context.physicalIndentRightPt + rightGridAdjustmentPt,
-    context.baseRtl,
-    context.isJustified,
-    context.stretchLastLine,
-    continuation?.boundary,
-    placement.noWrap ? 'unwrapped' : undefined,
-    environment.verticalGlyphMeasurement,
-    context.overflowPunct ?? true,
-    (wordJustifiedInterwordCompressionApplies(
-      paragraph.alignment, compat,
-    ) || producerJustifiedCompression(paragraph)) && environment.verticalCJK !== true
-      // The added alignment capability is bounded to the existing LTR gap
-      // representation. Strong RTL text and authored HL1 marks need physical
-      // source-gap ownership; the scalar fit allowance does not own those
-      // physical edges. This is a model boundary, not a font rule or a complete
-      // character-level UAX#9 proof.
-      && ((paragraph.alignment !== 'distribute' && paragraph.alignment !== 'lowKashida')
-        || (!context.baseRtl && !segmentsHaveRtl(segments)))
-      ? {
-          lineEndIdeographicSpaceHangs: paragraph.wordWrap !== false,
-          admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
-        }
-      : false,
-    chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,
-    context.cjkClosingMarkHang,
-    {
-      alignment: paragraph.alignment,
-      runDirectionUnauthored: context.runDirectionUnauthored,
-      lineEndJustificationBeforeMode15: compat.lineEndJustificationBeforeMode15,
-      doNotExpandShiftReturn: compat.doNotExpandShiftReturn,
-      endsAtHardBreak: context.endsAtHardBreak,
-    },
-    context.lineEdgeRules,
-    layoutLimitScaleOf(environment.layoutServices),
-  );
+  // WORD_KINSOKU_TABLES library policy: a paragraph (or continuation
+  // fragment) whose lines under the per-language tables overflow their band
+  // or cut a Latin word is laid out whole with the document's established
+  // rules instead, segments included (their seams depend on the rules). The
+  // pass stops at the first such line.
+  const fallsBack = context.established !== undefined;
+  let lines: LayoutLine[];
+  try {
+    lines = layoutLines(
+      measurer.context,
+      segments,
+      paragraphWidthPt,
+      // ECMA-376 §17.3.1.12: first-line and hanging indents apply only to the
+      // paragraph's first line, not to a continuation measured in another column.
+      continuation ? 0 : context.firstIndentPt,
+      1,
+      [...context.tabStops],
+      wrapContext,
+      fontFamilyClasses,
+      context.physicalIndentLeftPt,
+      context.kinsoku,
+      grid,
+      context.defaultTabPt,
+      paragraphWidthPt + context.physicalIndentRightPt + rightGridAdjustmentPt,
+      context.baseRtl,
+      context.isJustified,
+      context.stretchLastLine,
+      continuation?.boundary,
+      placement.noWrap ? 'unwrapped' : undefined,
+      environment.verticalGlyphMeasurement,
+      context.overflowPunct ?? true,
+      (wordJustifiedInterwordCompressionApplies(
+        paragraph.alignment, compat,
+      ) || producerJustifiedCompression(paragraph)) && environment.verticalCJK !== true
+        // The added alignment capability is bounded to the existing LTR gap
+        // representation. Strong RTL text and authored HL1 marks need physical
+        // source-gap ownership; the scalar fit allowance does not own those
+        // physical edges. This is a model boundary, not a font rule or a complete
+        // character-level UAX#9 proof.
+        && ((paragraph.alignment !== 'distribute' && paragraph.alignment !== 'lowKashida')
+          || (!context.baseRtl && !segmentsHaveRtl(segments)))
+        ? {
+            lineEndIdeographicSpaceHangs: paragraph.wordWrap !== false,
+            admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
+          }
+        : false,
+      chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,
+      context.cjkClosingMarkHang,
+      {
+        alignment: paragraph.alignment,
+        runDirectionUnauthored: context.runDirectionUnauthored,
+        lineEndJustificationBeforeMode15: compat.lineEndJustificationBeforeMode15,
+        doNotExpandShiftReturn: compat.doNotExpandShiftReturn,
+        endsAtHardBreak: context.endsAtHardBreak,
+      },
+      context.lineEdgeRules,
+      layoutLimitScaleOf(environment.layoutServices),
+      fallsBack,
+    );
+  } catch (error) {
+    if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;
+    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
+      continuation);
+  }
+  if (fallsBack && lines.some(line => line.kinsokuTablesUnsafe === true)) {
+    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
+      continuation);
+  }
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is

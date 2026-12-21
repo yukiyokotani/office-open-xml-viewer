@@ -1568,6 +1568,29 @@ export class DocxDocument {
     this._layoutObservers.notify('onLayoutComplete', progressive.onComplete, layoutError);
   }
 
+  /** Settle a worker progressive load on teardown or failure from either the
+   * parse rejection or the fulfillment handler (such as pull materialization
+   * during main-thread fallback). Deliberate teardown settles quietly; any
+   * other failure routes to `_failWorkerProgressive` so `firstPublication`
+   * never hangs and `_layoutCompletion` never leaks an unhandled rejection. */
+  private _settleWorkerProgressive(
+    progressive: WorkerProgressiveLoad,
+    error: unknown,
+  ): void {
+    this._clearParseWatchdog();
+    if (progressive.settled) return;
+    // Destroyed or replaced mid-layout: the worker was terminated on
+    // purpose, there is nobody left to tell, and waitUntilLayoutComplete() must
+    // not reject for it. Exactly how main mode treats PaginationAbortError.
+    if (progressive.abort.signal.aborted) {
+      progressive.settled = true;
+      this._layoutLifecycle.succeed();
+      progressive.firstPublication.resolve();
+      return;
+    }
+    this._failWorkerProgressive(progressive, error);
+  }
+
   /** The variant fields the worker `parse` carries, derived from the SAME
    *  recorded active options every render request is filled from — so the
    *  worker cannot end up paginating one view and painting another. Omitted
@@ -1637,54 +1660,60 @@ export class DocxDocument {
     // waitUntilLayoutComplete() instead of as an unhandled rejection.
     this._layoutCompletion = parsed.then(
       async (res) => {
-        this._parseRequestId = null;
-        if ('protocol' in res) {
-          throw new Error('DOCX parse open returned a pull-protocol response');
+        try {
+          this._parseRequestId = null;
+          if (progressive.settled) return;
+          if (progressive.abort.signal.aborted) {
+            this._settleWorkerProgressive(progressive, undefined);
+            return;
+          }
+          if ('protocol' in res) {
+            throw new Error('DOCX parse open returned a pull-protocol response');
+          }
+          if ('usage' in res && res.usage) onUsage?.(res.usage);
+          if (res.type === 'mainThreadVerticalFallback') {
+            // This document needs DOM OpenType vertical glyph selection, so the
+            // worker never paginated it and never published anything. Demote to
+            // main mode exactly as the ordinary parse does; load()'s main-mode
+            // block then lays it out — progressively — on this thread.
+            // Keep `progressive.settled` false and `_layoutAbort` live until
+            // pull materialization completes so a failure rejects
+            // `firstPublication` and destroy() aborts cleanly instead of hanging.
+            this._clearParseWatchdog();
+            const adapted = await materializeDocumentPullAdapterSession(
+              this._bridge.transport(isDocumentPullResponse),
+              res,
+              { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
+            );
+            if (progressive.abort.signal.aborted) {
+              this._settleWorkerProgressive(progressive, undefined);
+              return;
+            }
+            const review = snapshotReviewData(
+              adapted.document.comments ?? [],
+              adapted.document.revisions ?? [],
+            );
+            progressive.settled = true;
+            this._progressive = null;
+            this._layoutAbort = null;
+            this._source = adapted.source;
+            this._document = adapted.document;
+            this._meta = null;
+            this._mode = 'main';
+            this._mainThreadFallbackReason = res.reason ?? 'vertical';
+            this._review = review;
+            progressive.firstPublication.resolve();
+            return;
+          }
+          const parsed = res as Extract<RenderWorkerResponse, { type: 'parsedMeta' }>;
+          this._onAuthoritativeMeta(parsed.meta, parsed.unchangedPages);
+        } catch (error) {
+          this._settleWorkerProgressive(progressive, error);
         }
-        if ('usage' in res && res.usage) onUsage?.(res.usage);
-        if (res.type === 'mainThreadVerticalFallback') {
-          // This document needs DOM OpenType vertical glyph selection, so the
-          // worker never paginated it and never published anything. Demote to
-          // main mode exactly as the ordinary parse does; load()'s main-mode
-          // block then lays it out — progressively — on this thread.
-          this._clearParseWatchdog();
-          progressive.settled = true;
-          this._progressive = null;
-          this._layoutAbort = null;
-          const adapted = await materializeDocumentPullAdapterSession(
-            this._bridge.transport(isDocumentPullResponse),
-            res,
-            { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
-          );
-          this._source = adapted.source;
-          this._document = adapted.document;
-          this._meta = null;
-          this._mode = 'main';
-          this._mainThreadFallbackReason = res.reason ?? 'vertical';
-          this._review = snapshotReviewData(
-            adapted.document.comments ?? [],
-            adapted.document.revisions ?? [],
-          );
-          progressive.firstPublication.resolve();
-          return;
-        }
-        const parsed = res as Extract<RenderWorkerResponse, { type: 'parsedMeta' }>;
-        this._onAuthoritativeMeta(parsed.meta, parsed.unchangedPages);
       },
       (error: unknown) => {
         this._parseRequestId = null;
-        this._clearParseWatchdog();
-        if (progressive.settled) return;
-        // Destroyed or replaced mid-layout: the worker was terminated on
-        // purpose, there is nobody left to tell, and waitUntilLayoutComplete() must
-        // not reject for it. Exactly how main mode treats PaginationAbortError.
-        if (progressive.abort.signal.aborted) {
-          progressive.settled = true;
-          this._layoutLifecycle.succeed();
-          progressive.firstPublication.resolve();
-          return;
-        }
-        this._failWorkerProgressive(progressive, error);
+        this._settleWorkerProgressive(progressive, error);
       },
     );
     this._rearmParseWatchdog();

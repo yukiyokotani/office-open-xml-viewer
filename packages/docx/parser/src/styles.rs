@@ -1504,6 +1504,12 @@ impl StyleMap {
         chain
     }
 
+    /// §17.7.2 `w:rPrDefault/w:rPr/w:lang@w:eastAsia` (ASCII-lowercased): the
+    /// document's default East Asian language, before any style applies.
+    pub fn doc_default_east_asia_language(&self) -> Option<&str> {
+        self.defaults_run.lang_east_asia.as_deref()
+    }
+
     /// Whether `pPrDefault` carries a framePr, which turns frame
     /// cancellation off for the whole document (#2618).
     pub fn doc_default_frame(&self) -> bool {

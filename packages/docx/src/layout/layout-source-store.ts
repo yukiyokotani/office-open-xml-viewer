@@ -119,6 +119,13 @@ export interface LayoutSourceDocumentFacts {
     enabled: boolean;
     lineStartForbidden: readonly number[];
     lineEndForbidden: readonly number[];
+    spacedLineStartForbidden?: readonly number[];
+    spacedLineEndForbidden?: readonly number[];
+  }>;
+  /** DocumentLayoutSettings.establishedKinsoku, its sets spelled out. */
+  readonly establishedKinsoku?: Readonly<{
+    kinsoku: Readonly<{ enabled: boolean; lineStartForbidden: readonly number[]; lineEndForbidden: readonly number[] }>;
+    hasCustomKinsokuRules?: true;
   }>;
   readonly defaultTabPt: number;
   readonly characterSpacingControl?: string;
@@ -648,8 +655,9 @@ function sealLayoutSourceStoreWithBody(
     });
     return Object.freeze(view) as unknown as Set<number>;
   };
+  const { establishedKinsoku: establishedFacts, ...documentFacts } = input.documentLayoutFacts;
   const documentLayoutSettings: DocumentLayoutSettings = Object.freeze({
-    ...input.documentLayoutFacts,
+    ...documentFacts,
     // Complete canonical facts are sealed before pagination. Reuse the once-
     // owned float result; no prefix publication or additional document scan.
     ...(rootParagraphOffSources && !nativeUnitBodyBandHasFloatingSource ? {
@@ -667,7 +675,23 @@ function sealLayoutSourceStoreWithBody(
       enabled: input.documentLayoutFacts.kinsoku.enabled,
       lineStartForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.lineStartForbidden),
       lineEndForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.lineEndForbidden),
+      ...(input.documentLayoutFacts.kinsoku.spacedLineStartForbidden ? {
+        spacedLineStartForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.spacedLineStartForbidden),
+      } : {}),
+      ...(input.documentLayoutFacts.kinsoku.spacedLineEndForbidden ? {
+        spacedLineEndForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.spacedLineEndForbidden),
+      } : {}),
     }),
+    ...(establishedFacts ? {
+      establishedKinsoku: Object.freeze({
+        ...establishedFacts,
+        kinsoku: Object.freeze({
+          enabled: establishedFacts.kinsoku.enabled,
+          lineStartForbidden: immutableNumberSet(establishedFacts.kinsoku.lineStartForbidden),
+          lineEndForbidden: immutableNumberSet(establishedFacts.kinsoku.lineEndForbidden),
+        }),
+      }),
+    } : {}),
   });
   const store = Object.freeze({
     nativeUnitBodyBandHasFloatingSource,

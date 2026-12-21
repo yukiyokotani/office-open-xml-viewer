@@ -110,6 +110,23 @@ export interface EmbeddedFontRef {
   fontKey: string;
 }
 
+/** ECMA-376 §17.15.1.58/.59 `CT_Kinsoku`: one custom kinsoku set. */
+export interface DocKinsokuCustomTable {
+  /** `w:lang`: the language the set applies to. */
+  lang?: string;
+  /** `w:val`: the complete set of characters. */
+  val: string;
+}
+
+/** The §17.15.1.58/.59 custom kinsoku sets of `word/settings.xml`, each with
+ *  its own `w:lang`, in document order. */
+export interface DocKinsokuCustomTables {
+  /** `w:noLineBreaksBefore`: characters that cannot begin a line (行頭禁則). */
+  noLineBreaksBefore?: DocKinsokuCustomTable[];
+  /** `w:noLineBreaksAfter`: characters that cannot end a line (行末禁則). */
+  noLineBreaksAfter?: DocKinsokuCustomTable[];
+}
+
 export interface DocSettings {
   /** Part4 §14.8.3.12: retain authored state; true currently keeps the
    * established layout, outside the observed legacy false-flag frame. */
@@ -131,13 +148,25 @@ export interface DocSettings {
   /** §17.15.1.58 `w:kinsoku` — East-Asian line-breaking toggle. `undefined`
    *  means the element is absent; the spec default is ON (treated as `true`). */
   kinsoku?: boolean;
-  /** §17.15.1.60 `w:noLineBreaksBefore@w:val` — custom set of characters that
-   *  cannot begin a line (行頭禁則). When present it REPLACES the application
-   *  default set. Word's per-`w:lang` sets are merged into one string. */
+  /** §17.15.1.59 `w:noLineBreaksBefore@w:val` — custom set of characters
+   *  that cannot begin a line (行頭禁則); multiple per-`w:lang` elements are
+   *  concatenated.
+   *  @deprecated Use {@link kinsokuCustomTables}, which keeps each set with
+   *  its `w:lang`. The layout reads this only when that field is absent, as
+   *  the set of the document's East Asian language. */
   noLineBreaksBefore?: string;
-  /** §17.15.1.59 `w:noLineBreaksAfter@w:val` — custom set of characters that
-   *  cannot end a line (行末禁則). Replaces the default when present. */
+  /** §17.15.1.58 `w:noLineBreaksAfter@w:val` — custom set of characters that
+   *  cannot end a line (行末禁則), concatenated as {@link noLineBreaksBefore}.
+   *  @deprecated Use {@link kinsokuCustomTables}; read as
+   *  {@link noLineBreaksBefore} is. */
   noLineBreaksAfter?: string;
+  /** §17.15.1.58/.59 custom kinsoku sets, one per `w:lang`. The set for the
+   *  document's East Asian language REPLACES that language's default set. */
+  kinsokuCustomTables?: DocKinsokuCustomTables;
+  /** §17.7.2 `w:docDefaults/w:rPrDefault/w:rPr/w:lang@w:eastAsia` (from
+   *  `word/styles.xml`, lowercased): the document's default East Asian
+   *  language, which selects the kinsoku tables. */
+  eastAsiaLanguage?: string;
   /** §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
    *  justification (ST_Jc math: left|right|center|centerGroup). `undefined`
    *  ⇒ the renderer uses the spec default `centerGroup`. */

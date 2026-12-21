@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import { DEFAULT_KINSOKU_RULES, resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { verticalGlyphMeasurementServiceOf } from './layout/runtime-state.js';
@@ -372,7 +372,7 @@ describe('word-justification-punctuation-hang', () => {
     hostPolicy: ParagraphLayoutContext['cjkClosingMarkHang'],
     childAlignment: string,
     childText: string,
-    options: { bidi?: boolean; textVert?: string; hostOverflowPunct?: boolean } = {},
+    options: { bidi?: boolean; textVert?: string; hostOverflowPunct?: boolean; wordTables?: boolean } = {},
   ): LineLayout[] {
     const ctx = makeCtx();
     const model = {
@@ -388,9 +388,14 @@ describe('word-justification-punctuation-hang', () => {
       lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0,
       baseRtl: false, isJustified: false, stretchLastLine: false,
       tabStops: [], hasRuby: false, hasEastAsianText: true,
-      kinsoku: DEFAULT_KINSOKU_RULES, defaultTabPt: 36,
+      kinsoku: options.wordTables ? resolveWordKinsokuRules({ eastAsiaLanguage: 'ja-JP' }) : DEFAULT_KINSOKU_RULES,
+      defaultTabPt: 36,
       overflowPunct: options.hostOverflowPunct ?? true,
       ...(hostPolicy ? { cjkClosingMarkHang: hostPolicy } : {}),
+      // WORD_KINSOKU_TABLES: the host's fallback to the established rules.
+      ...(options.wordTables
+        ? { established: { kinsoku: DEFAULT_KINSOKU_RULES, ...(hostPolicy ? { cjkClosingMarkHang: hostPolicy } : {}) } }
+        : {}),
     };
     const shape = {
       type: 'shape', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
@@ -427,6 +432,16 @@ describe('word-justification-punctuation-hang', () => {
       }
       expect(kanaCount(textBoxLines(hostPolicy, 'both', PAIR, { bidi: true })[0]!)).toBe(10);
     }
+  });
+
+  it('derives a text-box paragraph\'s established rules as its own, not the host\'s', () => {
+    // The ja tables overflow this paragraph, which then takes the established
+    // rules: without the host's 'none' policy, exactly as the established
+    // rules lay it out alone.
+    const child = 'あ'.repeat(10) + '。' + 'x'.repeat(15);
+    const texts = (lines: LineLayout[]) => lines.map(text);
+    expect(texts(textBoxLines('none', 'left', child, { wordTables: true }))).toEqual(texts(textBoxLines('none', 'left', child)));
+    expect(textBoxLines('none', 'left', child)).toHaveLength(3);
   });
 
   it('keeps a compatibility text box on the host\'s overflowPunct', () => {

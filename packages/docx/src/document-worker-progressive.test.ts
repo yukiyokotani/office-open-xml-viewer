@@ -1,10 +1,18 @@
 import { describe, it, expect, vi } from 'vitest';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { WorkerBridge, type WorkerLike } from '@silurus/ooxml-core';
+import { DEFAULT_OOXML_RESOURCE_LIMITS } from '@silurus/ooxml-core/worker';
 import { DocxDocument } from './document';
+import {
+  createLocalDocumentPullTransport,
+  DocumentPullWorker,
+  MaterializedDocumentCursorArchive,
+} from './document-pull-worker.js';
 import { attachDocumentLayoutRuntime, documentLayoutRuntimeOf } from './layout/runtime-state.js';
+import { syntheticDocxModel } from './testing/synthetic-document.js';
 import { subscribeDocxLayout } from './document-layout-events.js';
 import {
   selectDocxLayoutView,
@@ -78,6 +86,8 @@ function progressiveDocument(opts: {
   onPartial?: (p: { availableUnits: number; exact: boolean }) => void;
   onComplete?: (error?: unknown) => void;
   onProgress?: (p: { committedUnits: number }) => void;
+  onUsage?: (usage: unknown) => void;
+  transport?: () => unknown;
 } = {}) {
   let settle!: (res: RenderWorkerResponse) => void;
   let fail!: (error: unknown) => void;
@@ -104,6 +114,7 @@ function progressiveDocument(opts: {
         requests.push(factory(11));
         return reply;
       },
+      ...(opts.transport ? { transport: opts.transport } : {}),
       terminate: () => { terminated = true; },
     },
   });
@@ -147,7 +158,15 @@ function progressiveDocument(opts: {
       renderers: unknown,
       progressive: unknown,
     ): Promise<void>;
-  })._parse(new ArrayBuffer(1), undefined, false, opts.timeoutMs, undefined, undefined, progressive);
+  })._parse(
+    new ArrayBuffer(1),
+    DEFAULT_OOXML_RESOURCE_LIMITS,
+    false,
+    opts.timeoutMs,
+    opts.onUsage,
+    undefined,
+    progressive,
+  );
 
   const push = (res: RenderWorkerResponse): void => {
     (document as unknown as {
@@ -162,6 +181,7 @@ function progressiveDocument(opts: {
     requests,
     settle,
     fail,
+    layoutCompletion: () => (document as unknown as { _layoutCompletion: Promise<void> | null })._layoutCompletion,
     terminated: () => terminated,
   };
 }
@@ -366,6 +386,150 @@ describe('worker-mode progressive load', () => {
     // tell, and waitUntilLayoutComplete() must not reject for it.
     await expect(harness.document.waitUntilLayoutComplete()).resolves.toBeUndefined();
     expect(completed).toBe(0);
+  });
+
+  it('rejects load() instead of hanging when progressive vertical fallback materialization fails', async () => {
+    const identity = { sessionId: 1, operationId: 1, generation: 1 };
+    const pullFailure = new Error('pull transfer failed');
+    const onComplete = vi.fn();
+    const harness = progressiveDocument({
+      timeoutMs: 5_000,
+      onComplete,
+      transport: () => ({
+        request: async () => { throw pullFailure; },
+      }),
+    });
+
+    harness.settle({ type: 'mainThreadVerticalFallback', id: 11, ...identity });
+
+    await expect(harness.parsed).rejects.toBe(pullFailure);
+    await expect(harness.layoutCompletion()).resolves.toBeUndefined();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(harness.document.mode).toBe('worker');
+  });
+
+  it('demotes cleanly to main mode when progressive vertical fallback succeeds', async () => {
+    const model = syntheticDocxModel('plain', { paragraphs: 1 });
+    model.section.textDirection = 'tbRl';
+    const identity = { sessionId: 1, operationId: 1, generation: 1 };
+    const archive = new MaterializedDocumentCursorArchive(model);
+    const worker = new DocumentPullWorker(() => archive);
+    worker.open(identity);
+    const fallbackTransport = createLocalDocumentPullTransport(worker);
+
+    const harness = progressiveDocument({
+      timeoutMs: 5_000,
+      transport: () => fallbackTransport,
+    });
+
+    harness.settle({ type: 'mainThreadVerticalFallback', id: 11, ...identity });
+
+    await expect(harness.parsed).resolves.toBeUndefined();
+    await expect(harness.layoutCompletion()).resolves.toBeUndefined();
+    expect(harness.document.mode).toBe('main');
+    expect(harness.document.document.section.textDirection).toBe('tbRl');
+  });
+
+  it('settles quietly without demoting when destroy() runs during progressive fallback materialization', async () => {
+    const identity = { sessionId: 1, operationId: 1, generation: 1 };
+    const pullStarted = deferred<void>();
+    const pullPending = deferred<never>();
+    const onComplete = vi.fn();
+    const harness = progressiveDocument({
+      timeoutMs: 5_000,
+      onComplete,
+      transport: () => ({
+        request: () => {
+          pullStarted.resolve();
+          return pullPending.promise;
+        },
+      }),
+    });
+
+    harness.settle({ type: 'mainThreadVerticalFallback', id: 11, ...identity });
+    await pullStarted.promise;
+
+    harness.document.destroy();
+    pullPending.reject(new Error('Worker terminated'));
+
+    await expect(harness.parsed).resolves.toBeUndefined();
+    await expect(harness.layoutCompletion()).resolves.toBeUndefined();
+    expect(harness.terminated()).toBe(true);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(harness.document.mode).toBe('worker');
+  });
+
+  it('settles quietly when fallback materialization resolves after destroy()', async () => {
+    const model = syntheticDocxModel('plain', { paragraphs: 1 });
+    model.section.textDirection = 'tbRl';
+    const identity = { sessionId: 1, operationId: 1, generation: 1 };
+    const archive = new MaterializedDocumentCursorArchive(model);
+    const worker = new DocumentPullWorker(() => archive);
+    worker.open(identity);
+    const realTransport = createLocalDocumentPullTransport(worker);
+    const pullStarted = deferred<void>();
+    const releasePull = deferred<void>();
+    const onComplete = vi.fn();
+    const harness = progressiveDocument({
+      timeoutMs: 5_000,
+      onComplete,
+      transport: () => ({
+        request: async (...args: Parameters<typeof realTransport.request>) => {
+          pullStarted.resolve();
+          await releasePull.promise;
+          return realTransport.request(...args);
+        },
+      }),
+    });
+
+    harness.settle({ type: 'mainThreadVerticalFallback', id: 11, ...identity });
+    await pullStarted.promise;
+
+    harness.document.destroy();
+    releasePull.resolve();
+
+    await expect(harness.parsed).resolves.toBeUndefined();
+    await expect(harness.layoutCompletion()).resolves.toBeUndefined();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(harness.document.mode).toBe('worker');
+  });
+
+  it('settles quietly without resurrecting metadata when destroy() races an already-fulfilled parse reply', async () => {
+    const onComplete = vi.fn();
+    const harness = progressiveDocument({ onComplete });
+
+    // Resolve parse and synchronously destroy before the fulfillment microtask runs.
+    harness.settle({ type: 'parsedMeta', id: 11, meta: fullMeta(4) });
+    harness.document.destroy();
+
+    await expect(harness.parsed).resolves.toBeUndefined();
+    await expect(harness.layoutCompletion()).resolves.toBeUndefined();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(harness.document.pageCount).toBe(0);
+  });
+
+  it('surfaces post-publication fulfillment errors through waitUntilLayoutComplete and onLayoutComplete', async () => {
+    const usageFailure = new Error('usage observer failed');
+    const onComplete = vi.fn();
+    const harness = progressiveDocument({
+      onComplete,
+      onUsage: () => { throw usageFailure; },
+    });
+
+    harness.push({ type: 'layoutPartial', forId: 11, partial: partial(2, { review: REVIEW }) });
+    await harness.parsed;
+
+    harness.settle({
+      type: 'parsedMeta',
+      id: 11,
+      meta: fullMeta(5),
+      usage: { peakBytes: 1 } as never,
+    });
+
+    await expect(harness.layoutCompletion()).resolves.toBeUndefined();
+    await expect(harness.document.waitUntilLayoutComplete()).rejects.toBe(usageFailure);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(usageFailure);
   });
 
   it('treats worker silence, not total elapsed time, as the failure condition', async () => {

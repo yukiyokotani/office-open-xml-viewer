@@ -184,9 +184,9 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
   });
 
   it('keeps the seam pair on a head kept by kinsoku retraction', () => {
-    const result = lines(layout([run('x ABC\u6f22', { kerning: 2 })], 34, 15, 'left',
-      { settings: { kinsoku: true, noLineBreaksBefore: '\u6f22' } }));
-    expect(result.map(line => line.map(p => p.text).join(''))).toEqual(['x AB', 'C\u6f22']);
+    // 、 may not begin a line: 漢 moves down with it, and AB keeps its pair.
+    const result = lines(layout([run('x AB\u6f22\u3001', { kerning: 2 })], 42, 15, 'left'));
+    expect(result.map(line => line.map(p => p.text).join(''))).toEqual(['x AB', '\u6f22\u3001']);
     const head = result[0]!.at(-1)!;
     expect(head.x).toBeCloseTo(9 - 0.75, 6);
     expect(head.advance).toBeCloseTo(17 - 0.75, 6);
@@ -289,6 +289,15 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
     // Natural 39; only the A+space pairs inside the 'A ' pieces apply.
     expect(maxWidthPt).toBeCloseTo(39 - 0.75, 6);
     expect(lines(layout(runs, maxWidthPt, 15))).toHaveLength(1);
+  });
+
+  it('fits the text a kinsoku retraction moves down with the pairs it keeps there', () => {
+    // WORD_KINSOKU_TABLES: ) may not start a line after the space, so A’ and
+    // the space move down with it. The space keeps its ’+space pair on the
+    // line they start: A’ )A is 31.5 pt there and fits the 31.75 pt band.
+    const result = lines(layout([run('x A’ )A', { kerning: 2 })], 31.75, 15, 'left',
+      { settings: { eastAsiaLanguage: 'ja-JP' } }));
+    expect(result.map(line => line.map(piece => piece.text).join(''))).toEqual(['x ', 'A’ )A']);
   });
 });
 
