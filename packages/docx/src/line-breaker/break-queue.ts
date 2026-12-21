@@ -460,6 +460,13 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      *  opening mark that starts this line (px); the line has that much more
      *  room and starts that much earlier. */
     lineStartCompressionPx: 0,
+    /** WORD_KINSOKU_TABLES library policy: the boundary the latest emergency
+     *  split of a word wider than the line cut at and the character after it
+     *  (recordEmergencySplit), and whether the line closed last ended at
+     *  such a split where either rule set ends it (performFlush). */
+    emergencySplitEnd: undefined as LineBoundary | undefined,
+    emergencySplitLead: undefined as number | undefined,
+    previousLineSharedCut: false,
     /** The current line holds an item that is not inkless for the
      *  line-start decision (isTopLineInkless). */
     lineHasInk: false,

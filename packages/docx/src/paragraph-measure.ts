@@ -26,7 +26,6 @@ import {
   type LineLayoutEnvironment,
   type WrapLayoutCtx,
   KinsokuTablesUnsafeStop,
-  kinsokuTablesInert,
 } from './line-layout.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
@@ -769,13 +768,9 @@ export function measureParagraph(
   // fragment) whose lines under the per-language tables overflow their band
   // or cut a Latin word is laid out whole with the document's established
   // rules instead, segments included (their seams depend on the rules). The
-  // pass stops at the first such line. Text both rule sets lay out alike
-  // (kinsokuTablesInert, against every rule set in force) needs neither.
+  // pass stops at the first such line.
   const { established } = context;
-  const fallsBack = established !== undefined && !kinsokuTablesInert(segments, [
-    context.kinsoku, context.lineEdgeRules, context.documentKinsoku,
-    established.kinsoku, established.lineEdgeRules, established.documentKinsoku,
-  ]);
+  const fallsBack = established !== undefined;
   let lines: LayoutLine[];
   try {
     lines = layoutLines(
@@ -827,7 +822,11 @@ export function measureParagraph(
       },
       context.lineEdgeRules,
       layoutLimitScaleOf(environment.layoutServices),
-      fallsBack,
+      established && {
+        stop: true,
+        establishedRules: [established.kinsoku, established.lineEdgeRules, established.documentKinsoku]
+          .filter((rules) => rules !== undefined),
+      },
     );
   } catch (error) {
     if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;

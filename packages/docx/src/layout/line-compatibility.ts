@@ -1687,12 +1687,6 @@ export const RTL_PRIMARY_SUBTAGS = new Set([
   'ar', 'fa', 'ur', 'he', 'iw', 'yi', 'ji', 'ps', 'sd', 'ug', 'dv', 'syr', 'ckb',
 ]);
 
-/** Whether {@link wordIsOverflowPunctuation} may answer true for
- * `character` in any language or run. */
-export function wordMayBeOverflowPunctuation(character: string): boolean {
-  return ALL_WORD_OVERFLOW_PUNCTUATION.has(character) || LATIN_WORD_OVERFLOW_PUNCTUATION.has(character);
-}
-
 /** Compatibility projection governed by
  * {@link WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS}. */
 export function wordIsOverflowPunctuation(

@@ -591,6 +591,9 @@ describe('a mark hanging past the band under the tables', () => {
     };
     // The glued member may move its unit down (retractLeadingKinsoku): the
     // pass tracks admissions for it although the text is printable ASCII.
+    // On a character grid the overlong word cut after it makes the paragraph
+    // fall back to the established rules (the tables place units on the grid
+    // by their own widths).
     expect(lines(['x ', 'a', 'b', 'c ', 'abcdef'], grid)).toEqual(['x abc', ' ', 'abcde', 'f']);
   });
 
@@ -602,9 +605,9 @@ describe('a mark hanging past the band under the tables', () => {
     // A 45 pt band: （ moves down with abcd, the half cell it loses leading
     // the line (§17.3.1.43) making room for both.
     expect(lines(['漢漢漢（abcd xxxx'], options)).toEqual(['漢漢漢', '（abcd ', 'xxxx']);
-    // A Latin word cut later makes the paragraph fall back to the established
-    // rules, which measure the mark as placed and keep it at the line end.
-    expect(lines(['漢漢漢（abcd xxxxx'], options)).toEqual(['漢漢漢（', 'abcd ', 'xxxx', 'x']);
+    // A word wider than the line later is cut where either rule set cuts
+    // it, so the paragraph keeps the tables' layout.
+    expect(lines(['漢漢漢（abcd xxxxx'], options)).toEqual(['漢漢漢', '（abcd ', 'xxxx', 'x']);
   });
 
   it('fits text a retraction moves down on a character grid as the line it starts', () => {
@@ -641,5 +644,15 @@ describe('a mark hanging past the band under the tables', () => {
     });
     expect(lines(['ab (   ', 'xyz'], { ...snap(115), perRun: [undefined, ruby] })).toEqual(['ab ', '(   xyz']);
     expect(lines(['漢', '(', '   xyz'], { ...snap(115), perRun: [undefined, ruby] })).toEqual(['漢', '(   xyz']);
+  });
+
+  it('falls back where a ruby cell after a decomposed letter would be cut from its word', () => {
+    // The combining accent is a segment of its own, so the seam before the
+    // ruby cell is a break opportunity of the line, not a word continuation.
+    expect(lines(['e\u0301', 'a', 'b'], {
+      settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 15 },
+      section: { pageWidth: 60 },
+      perRun: [{}, { ruby: { text: 'アア', fontSizePt: 6 } }, {}],
+    })).toEqual(['e\u0301a', 'b']);
   });
 });

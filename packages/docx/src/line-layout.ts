@@ -7,7 +7,7 @@ import { cloneSegmentsForLinePass, convergeLineWrap } from './layout/line-wrap-c
 import type { MeasurementTextContext, VerticalGlyphMeasurementService } from './layout/measurement-capabilities.js';
 import { type DocGridCtx, type LayoutLine, type LayoutSeg, type LineBoundary, type WrapLayoutCtx } from './line-breaker/model.js';
 import { DEFAULT_TAB_PT, hasRtlDecimalTabCapability, type BidiTabOrderPolicy } from './line-breaker/tabs.js';
-import { runLineBreakerPass, type LineFitWidth } from './line-breaker/pass-driver.js';
+import { runLineBreakerPass, type KinsokuTablesFallback, type LineFitWidth } from './line-breaker/pass-driver.js';
 import type { CjkClosingMarkHang, OverflowPunctuation } from './layout/line-compatibility.js';
 export { type LineBoundary, type LayoutTextSeg, type LayoutTabSeg, type LayoutImageSeg, type LayoutMathSeg, type LayoutLineBreak, type LayoutSeg, type LayoutLine, type WrapLayoutCtx, type DocGridCtx, type LineLayoutEnvironment } from './line-breaker/model.js';
 export { gridCharDeltaPx, eaGlyphCount, gridSegDeltaPx, segmentCharacterGridDeltaPx, charSpacingDeltaPx, condensedSpacingMayFloor, condensedClusterFloorPx, type NaturalClusterAdvance, type CondensedAdvanceUnits, effectiveCharacterSpacingPt, punctuationCompressionTotalPt, widthBalanceSpaceAdjustmentTotalPt, widthBalanceSpaceAdjustmentForTextPt, slicedPunctuationCompressions, charScaleFactor, segLetterSpacingPx, segAdvanceWidth, type SnapToCharsClass, snapToCharsClass, snapToCharsAllocatedWidthPx, isGridLineRule } from './line-breaker/advance.js';
@@ -17,7 +17,6 @@ export { docGridLineCells, eastAsianGridCountSinglePx, lineBoxHeight, emptyLineN
 export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, findNearbyFontSize, resolveFieldText, hasCJKBreakOpportunity, isRtlBidiLang, splitByComplexScript, splitByEastAsia, splitDigitGroups, splitTextForLayout } from './line-breaker/text-runs.js';
 export { fitCJKPrefix } from './line-breaker/fit-search.js';
 export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
-export { kinsokuTablesInert } from './line-breaker/kinsoku-inert.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';
 export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builder.js';
 
@@ -57,7 +56,7 @@ export function layoutLines(
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
   internalLimitScale?: number,
-  stopWhenKinsokuTablesUnsafe?: boolean,
+  kinsokuTablesFallback?: KinsokuTablesFallback,
 ): LayoutLine[];
 
 export function layoutLines(
@@ -123,7 +122,7 @@ export function layoutLines(
   // (KinsokuTablesUnsafeStop). Only a pass no float exclusion reaches
   // stops: every pass of its wrap convergence breaks the same lines, where
   // with exclusions the final pass alone decides.
-  stopWhenKinsokuTablesUnsafe = false,
+  kinsokuTablesFallback?: KinsokuTablesFallback,
   passContext?: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -175,7 +174,7 @@ export function layoutLines(
       bidiOrdering,
       lineEdgeRules,
       internalLimitScale,
-      stopWhenKinsokuTablesUnsafe && wrapCtx?.hasExclusions !== true,
+      kinsokuTablesFallback && { ...kinsokuTablesFallback, stop: kinsokuTablesFallback.stop && wrapCtx?.hasExclusions !== true },
       { probeHeights, probeFloors, probeLeadings, preparedFloatWrap, decimalOrder },
     );
     // DrawingML wrap=none (§21.1.2.1.1) removes only the automatic break at the
@@ -234,7 +233,7 @@ export function layoutLines(
       : justifiedCompression,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,
-    ...(stopWhenKinsokuTablesUnsafe ? { stopWhenKinsokuTablesUnsafe } : {}),
+    ...(kinsokuTablesFallback ? { kinsokuTablesFallback } : {}),
   });
 }
 

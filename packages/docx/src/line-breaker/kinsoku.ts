@@ -453,6 +453,23 @@ function breakOpportunity(line: readonly LineItem[], point: LinePoint): boolean 
   return item.joinPrev !== true && item.hardJoinPrev !== true;
 }
 
+/** WORD_KINSOKU_TABLES library policy: whether `line` holds a point, past
+ * its start, at which either rule set could end it: a break opportunity
+ * (breakOpportunity: a breakable seam, an item that is not text, an
+ * opportunity inside a text item, none of which the kinsoku rules decide),
+ * or a seam only the per-language tables glue (tablesOnlyGlue). A line
+ * without one is a single unbreakable run from its start that every rule
+ * set cuts where the line is full (an emergency split). */
+export function lineHoldsEitherRulesBreak(line: readonly LineItem[]): boolean {
+  for (let point = previousPoint(line, { index: line.length, offset: 0 }); ; point = previousPoint(line, point)) {
+    // An item that is not text before the point is itself one.
+    if (point === undefined) return true;
+    if (point.index === 0 && point.offset === 0) return false;
+    if (breakOpportunity(line, point)) return true;
+    if (point.offset === 0 && (line[point.index] as LayoutTextSeg).tablesOnlyGlue === true) return true;
+  }
+}
+
 /** Whether `rules` are per-language tables (WORD_KINSOKU_TABLES), which
  * always carry the across-space sets, rather than the established rules a
  * paragraph falls back to (paragraph-measure.ts), which carry none. Every
