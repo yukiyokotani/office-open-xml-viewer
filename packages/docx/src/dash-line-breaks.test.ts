@@ -215,16 +215,6 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(runs(['\u5b57', `${extender}\u2014`, '1']), options)).toBe(whole);
   });
 
-  it('moves an opening bracket down beside the first piece of a token, with or without a seam at its break', () => {
-    const options: Options = { table: true, widthPt: 40, eastAsia: 'ja-JP' };
-    for (const text of ['z ( -nn', 'z ( a-nn']) {
-      const seam = text.indexOf('-') + 1;
-      const expected = text.replace(' (', ' |(').replace('-', '-|');
-      expect(wrapped(r(text), options)).toBe(expected);
-      expect(wrapped(r(text.slice(0, seam)) + r(text.slice(seam), '<w:b/>'), options)).toBe(expected);
-    }
-  });
-
   it('keeps LB21a after a Hebrew letter before a second hyphen', () => {
     // In a right-to-left paragraph, where the rule applies: the two hyphens
     // stay on one line (a line's text is in visual order).

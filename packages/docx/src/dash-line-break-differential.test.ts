@@ -236,12 +236,18 @@ describe('WORD_DASH_LINE_BREAKS across formatting seams', () => {
       parts.push(current);
       const options = { widthPt: 30 + 10 * Math.floor(next() * 8), ...(next() < 0.5 ? { table: true } : {}) };
       // A word wider than the band is cut, which fails the check: that
-      // paragraph has the layout without the rule, seams as they were.
-      if ((text.match(/[ab1]+[-\u2013\u2014]?/gu) ?? []).some(piece => piece.length * 10 > options.widthPt)) continue;
+      // paragraph has the layout without the rule, and is compared where
+      // that layout does not depend on the partition itself.
+      const overlong = (text.match(/[ab1]+[-\u2013\u2014]?/gu) ?? []).some(piece => piece.length * 10 > options.widthPt);
+      const lines = (of: readonly string[], rule: boolean) => {
+        withoutRule = !rule;
+        try { return paragraphLayouts(parse(runs(of), options))[0]!.lines.map(lineText).join('|'); } finally { withoutRule = false; }
+      };
+      if (overlong && lines([text], false) !== lines(parts, false)) continue;
       checked++;
-      const whole = paragraphLayouts(parse(runs([text]), options))[0]!.lines.map(lineText);
-      const split = paragraphLayouts(parse(runs(parts), options))[0]!.lines.map(lineText);
-      if (whole.join('|') !== split.join('|')) failures.push({ parts, ...options, whole, split });
+      const whole = lines([text], true);
+      const split = lines(parts, true);
+      if (whole !== split) failures.push({ parts, ...options, overlong, whole, split });
     }
     expect(failures.slice(0, 20)).toEqual([]);
     expect(checked).toBeGreaterThan(Number(process.env.DASH_N ?? 1500) / 2);

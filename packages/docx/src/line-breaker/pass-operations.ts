@@ -1313,39 +1313,40 @@ function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
     && (wordLetter(start) || (start !== undefined && CLUSTER_EXTEND_RE.test(start)));
 }
 
-/** UTF-16 units of context read on either side of a line end: enough for
- * every UAX #29 rule but a longer run of regional indicators. */
-const CLUSTER_CONTEXT = 32;
-
 /** WORD_KINSOKU_TABLES library policy, with {@link kinsokuTablesCutWord}:
  * the line before the one about to close ends inside a grapheme cluster
  * (UAX #29) that this line goes on with, whatever its base and whatever
  * seam or break opportunity stands there. No line may start with the rest
- * of a cluster, so the paragraph is laid out again instead. */
+ * of a cluster, so the paragraph is laid out again instead.
+ *
+ * Whether a boundary stands before a character depends on that character
+ * and on the text before it, back to any certain boundary: one between two
+ * characters below U+0300 (none of them extends, joins or prepends; CR LF
+ * is never in a segment), or the start of the line's text. */
 function kinsokuTablesCutCluster(operationState: PassOperationState): boolean {
   const { breakerState, kinsoku } = operationState;
   if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
   const previous = breakerState.lines.at(-1);
   if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
-  let head = '';
-  for (const item of breakerState.currentLine) {
-    if (isListLabelItem(item as LayoutTextSeg)) continue;
-    if (!('text' in item)) break;
-    head += item.text.slice(0, CLUSTER_CONTEXT - head.length);
-    if (head.length >= CLUSTER_CONTEXT) break;
-  }
-  // Below U+0300 only CR LF joins, which no text segment holds.
-  if (head.length === 0 || head.codePointAt(0)! < 0x300) return false;
+  const lead = lineStartCharacter(breakerState.currentLine);
+  if (lead === undefined) return false;
+  const end = previous.segments.at(-1);
+  if (end === undefined || !('text' in end)) return false;
+  if (lead.charCodeAt(0) < 0x300 && end.text.length > 0 && end.text.charCodeAt(end.text.length - 1) < 0x300) return false;
   let tail = '';
-  for (let index = previous.segments.length - 1; index >= 0 && tail.length < CLUSTER_CONTEXT; index -= 1) {
+  for (let index = previous.segments.length - 1; index >= 0; index -= 1) {
     const item = previous.segments[index]!;
     if (!('text' in item)) break;
-    tail = item.text.slice(-(CLUSTER_CONTEXT - tail.length)) + tail;
+    tail = item.text + tail;
+    // (The last such pair of the text read so far.)
+    let certain = -1;
+    for (let at = tail.length - 1; at > 0 && certain < 0; at -= 1) {
+      if (tail.charCodeAt(at) < 0x300 && tail.charCodeAt(at - 1) < 0x300) certain = at;
+    }
+    if (certain >= 0) { tail = tail.slice(certain); break; }
   }
   if (tail.length === 0) return false;
-  // Context that starts inside a surrogate pair starts after it instead.
-  if (/^[\uDC00-\uDFFF]/u.test(tail)) tail = tail.slice(1);
-  return !graphemeClusterOffsets(tail + head).includes(tail.length);
+  return !graphemeClusterOffsets(tail + lead).includes(tail.length);
 }
 
 /** WORD_KINSOKU_TABLES library policy, the third part of
