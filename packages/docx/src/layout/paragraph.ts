@@ -4797,8 +4797,11 @@ function planMeasuredLines(
         const leader = tab.leader ?? 'none';
         let leaderShape: MeasuredTabPlanSegment['leaderShape'];
         let underline: MeasuredTabPlanSegment['underline'];
-        const textSource = sourceRun?.type === 'text' || sourceRun?.type === 'field'
-          ? sourceRun
+        // The tab's own run paints it: the first run of a text sequence may
+        // differ from it in paint (FORMATTING_SEAM_NO_BREAK).
+        const tabRun = tabRunIndex === undefined ? sourceRun : paragraph.runs[tabRunIndex];
+        const textSource = tabRun?.type === 'text' || tabRun?.type === 'field'
+          ? tabRun
           : undefined;
         const richRun = textSource as (typeof textSource & Readonly<{
           fontSlots?: Readonly<{

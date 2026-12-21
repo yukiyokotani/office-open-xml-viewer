@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
-  initParser, paragraphLayouts, parse, runs, type Options,
+  canvas, initParser, paragraphLayouts, parse, r, runs, type Options,
 } from './test-support/one-paragraph-layout.test-support.js';
+import { buildSegments, type LayoutTextSeg } from './line-layout.js';
 import type { TextPlacement } from './layout/types.js';
+import type { DocRun } from './types.js';
 
 // FORMATTING_SEAM_NO_BREAK: runs that differ only in paint (colour, shading,
 // highlight, underline, strike) are one text for layout. Every case lays one
@@ -36,8 +38,17 @@ interface Laid {
   readonly paint: Map<number, string>;
 }
 
+const KERNED = '<w:kern w:val="2"/>';
+
+/** `properties` with {@link KERNED} lay out on the probe canvas that kerns
+ * `AV` and `VA`. */
 function laid(parts: readonly string[], options: Options, alternate = COLOUR, properties = ''): Laid {
-  const paragraphs = paragraphLayouts(parse(runs(parts, properties, alternate), options));
+  return laidXml(runs(parts, properties, alternate), options, parts.join(''), properties.includes(KERNED));
+}
+
+function laidXml(xml: string, options: Options, text: string, kerned = false): Laid {
+  const parts = [text];
+  const paragraphs = paragraphLayouts(parse(xml, options), canvas(kerned));
   const ends: number[] = [];
   const clusters: string[] = [];
   const paint = new Map<number, string>();
@@ -190,6 +201,67 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     expect(split.clusters).toEqual(laid([parts.join('')], { widthPt: 70 }).clusters);
   });
 
+  it('keeps a pair kerned across a paint seam as one run does', () => {
+    // The parts of a segment are not shaped apart: `A` before a red `VATAR`
+    // keeps the AV pair, and the bold `B` after them starts where they end.
+    const options = { widthPt: 200 };
+    const whole = laidXml(r('AVATAR', KERNED) + r('B', `${KERNED}<w:b/>`), options, 'AVATARB', true);
+    const split = laidXml(r('A', KERNED) + r('VATAR', KERNED + COLOUR) + r('B', `${KERNED}<w:b/>`), options, 'AVATARB', true);
+    expect(split.clusters).toEqual(whole.clusters);
+    // (Two pairs of 2 pt at 20 pt: `B` starts before the sixth cell ends.)
+    expect(whole.clusters.at(-1)).toBe('0001:00006:56.0000:10.0000');
+    expect(split.paint.get(1)).not.toBe(split.paint.get(0));
+    // The red part is painted from its pen: under the `A` by the pair, so
+    // its ink ends where `B` starts.
+    const red = paragraphLayouts(parse(r('A', KERNED) + r('VATAR', KERNED + COLOUR) + r('B', `${KERNED}<w:b/>`), options),
+      canvas(true))[0]!.lines[0]!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text')[1]!;
+    expect([red.text, red.origin.xPt + red.paintOps[0]!.offset.xPt, red.origin.xPt + red.advancePt]).toEqual(['VATAR', 8, 56]);
+    for (const marked of ['AV¦AV A¦VA VAV¦A AVA', 'A¦V¦A¦V¦A¦V A¦V¦A', 'TAV¦A-AV¦AT']) {
+      for (const paragraphProperties of ['', '<w:jc w:val="both"/>', '<w:jc w:val="distribute"/>']) {
+        expectAsOneRun(marked.split('¦'), { widthPt: 70, paragraphProperties }, COLOUR, KERNED);
+      }
+    }
+  });
+
+  it('paints a tab and its leader as the run that holds the tab', () => {
+    const options = { widthPt: 200, paragraphProperties: '<w:tabs><w:tab w:val="left" w:leader="dot" w:pos="2000"/></w:tabs>' };
+    const formatted = '<w:u w:val="single"/><w:color w:val="FF0000"/>';
+    const painted = (xml: string) => {
+      const { placements } = paragraphLayouts(parse(xml, options))[0]!.lines[0]!;
+      const tab = placements.find((placement) => placement.kind === 'tab')!;
+      return {
+        underlines: placements.flatMap((placement) => 'decorations' in placement ? placement.decorations ?? [] : [])
+          .map((decoration) => [decoration.kind, decoration.color, decoration.from.xPt, decoration.to.xPt]),
+        leader: JSON.stringify(tab).includes('#ff0000'),
+      };
+    };
+    // The tab is in the second run: `abc` ends at 30 pt, `def` at 130 pt.
+    expect(painted(r('abc') + r('\tdef', formatted))).toEqual({ underlines: [['underline', '#ff0000', 30, 130]], leader: true });
+    expect(painted(r('abc', formatted) + r('\tdef'))).toEqual({ underlines: [['underline', '#ff0000', 0, 30]], leader: false });
+    expect(painted(r('abc', formatted) + r('\tdef', formatted))).toEqual({ underlines: [['underline', '#ff0000', 0, 130]], leader: true });
+  });
+
+  it('keeps the paint of a run beside a line break, a field result and an empty run', () => {
+    // A manual line break ends a text sequence in every paint.
+    expectAsOneRun(['aaa b', 'bb\ncc', 'c dd'], { widthPt: 70 });
+    const broken = laid(['aaa b', 'bb\ncc', 'c dd'], { widthPt: 70 }).paint;
+    expect([0, 5, 9, 11].map((offset) => broken.get(offset) === broken.get(0))).toEqual([true, false, false, true]);
+    // A field result in another paint than the text around it.
+    const field = (properties: string) => `${r('aa')}<w:fldSimple w:instr=" QUOTE &quot;bb&quot; ">${r('bb', properties)}</w:fldSimple>${r('cc dd')}`;
+    const painted = laidXml(field(COLOUR), { widthPt: 70 }, 'aabbcc dd');
+    const plain = laidXml(field(''), { widthPt: 70 }, 'aabbcc dd');
+    expect(painted.ends).toEqual(plain.ends);
+    expect(painted.clusters).toEqual(plain.clusters);
+    expect([0, 2, 3, 4].map((offset) => painted.paint.get(offset) === painted.paint.get(0))).toEqual([true, false, false, true]);
+    // Empty runs, in the middle and at the end.
+    for (const parts of [['aaa b', '', 'bb'], ['aaa b', 'bb', ''], ['aaa b', 'bb', '', '']]) {
+      const split = laid(parts, { widthPt: 70 });
+      expect(split.clusters).toEqual(laid([parts.join('')], { widthPt: 70 }).clusters);
+      expect(split.paint.get(0)).toBe(laid(['aaa bbb'], { widthPt: 70 }).paint.get(0));
+    }
+    expect(laid(['aaa b', 'bb', ''], { widthPt: 70 }).paint.get(5)).not.toBe(laid(['aaa bbb'], { widthPt: 70 }).paint.get(0));
+  });
+
   it('paints text after an empty run of another paint as its own run', () => {
     const split = laid(['', 'aaa b', 'bb'], { widthPt: 70 });
     expect(split.paint.get(0)).not.toBe(split.paint.get(5));
@@ -237,6 +309,33 @@ describe('a paint seam is laid out as the same position inside one run', () => {
   });
 });
 
+describe('a run that is a unit of its own beside a paint seam', () => {
+  const text = (value: string, extra: object = {}) => ({
+    type: 'text', text: value, bold: false, italic: false, underline: false, strikethrough: false, fontSize: 12,
+    color: null, fontFamily: 'serif', isLink: false, background: null, vertAlign: null, allCaps: false,
+    smallCaps: false, doubleStrikethrough: false, ...extra,
+  }) as unknown as DocRun;
+  const segments = (runs: DocRun[]) => buildSegments(runs, { pageIndex: 0, totalPages: 1 })
+    .filter((segment): segment is LayoutTextSeg => 'text' in segment)
+    .map((segment) => [segment.text, segment.color, segment.sourceRunIndex, segment.paintRanges?.map((range) => range.runIndex)]);
+
+  it.each<[string, object]>([
+    ['a note reference', { noteRef: { kind: 'footnote', id: '1' }, vertAlign: 'superscript' }],
+    ['a symbol in another font', { fontFamily: 'Symbol' }],
+    ['a fitText unit', { fitTextVal: 400 }],
+    ['an upright cell of vertical text', { eastAsianVert: true }],
+  ])('keeps %s out of the text around it, in its own paint', (_name, unit) => {
+    // The unit is red between black text: neither neighbour joins it, and
+    // the two halves of each neighbour (black, then blue) still join.
+    expect(segments([text('a'), text('b', { color: '0000FF' }), text('1', { ...unit, color: 'FF0000' }), text('c'),
+      text('d', { color: '0000FF' })])).toEqual([
+      ['ab', null, 0, [0, 1]],
+      ['1', 'FF0000', 2, undefined],
+      ['cd', null, 3, [3, 4]],
+    ]);
+  });
+});
+
 // Seeded random text, in runs that alternate a paint property. A case is
 // exact unless one of two authored units is in it, which are seams of their
 // own whatever the formatting: a run holding a noBreakHyphen (U+2011 below;
@@ -262,6 +361,7 @@ const CLUSTERS = ['a', '1', '-', '-', '\u2013', '\u2014', '\u2014', '\u5b57', '\
 // words and numbers, CJK words and the marks between them.
 const PHRASES = ['ประเทศไทย', 'ภาษา', 'โรงพยาบาล', 'มหาวิทยาลัย', 'cat', 'Word', 'PDF', '2024', '日本語', '漢字', 'カタカナ',
   ',', '.', ':', '(', ')', '!', '?', '、', '。', ' ', ' ', ' '];
+const KERNING = ['A', 'A', 'V', 'V', 'T', 'a', '-', ' ', ' ', '\u6f22'];
 const LANGUAGES = [undefined, 'ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const;
 
 function random(seed: number): () => number {
@@ -327,6 +427,8 @@ const CORPORA: readonly [string, readonly string[], boolean][] = [
   ['cluster', CLUSTERS, false],
   // (Dictionary words, Latin words, numbers, CJK and marks in narrow cells.)
   ['phrases', PHRASES, false],
+  // (Pairs the probe canvas kerns, in runs with kerning on.)
+  ['kerned', KERNING, false],
 ];
 
 function digest(text: string): string {
@@ -349,8 +451,9 @@ describe('random text cut into runs', () => {
       // japaneseOffOrdinarySource), which one run always is.
       const paint = PAINTS[index % PAINTS.length]!;
       const alternate = kinsokuOff && /<w:(?:u|strike) /u.test(paint.replace('/>', ' />')) ? COLOUR : paint;
-      const whole = laid([text], options, alternate);
-      const split = laid(parts, options, alternate);
+      const properties = alphabet === KERNING ? KERNED : '';
+      const whole = laid([text], options, alternate, properties);
+      const split = laid(parts, options, alternate, properties);
       if (!parts.some((part, at) => part.includes('\u2011') || (at > 0 && part.startsWith(' ')))) {
         exact += 1;
         if (whole.ends.join() !== split.ends.join()) lineEnds += 1;
@@ -376,6 +479,7 @@ describe('random text cut into runs', () => {
     // boundary. The digest is of these lines before paint seams were joined.
     const lines: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
+      if (alphabet === KERNING) continue;
       const next = random(2545);
       for (let index = 0; index < 150; index += 1) {
         const { parts, options } = generate(next, alphabet, rtl);

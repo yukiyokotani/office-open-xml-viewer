@@ -15,15 +15,18 @@ export async function initParser(): Promise<void> {
   await init({ module_or_path: await readFile(new URL('../wasm/docx_parser_bg.wasm', import.meta.url)) });
 }
 
-export function canvas(): CanvasRenderingContext2D {
+/** The probe canvas. With `kerned`, each `AV` and `VA` pair is 0.1 em
+ * narrower while the context's kerning is on, as a font's pair kerning is. */
+export function canvas(kerned = false): CanvasRenderingContext2D {
   let font = '10px serif';
   const size = () => Number(/([\d.]+)px/u.exec(font)?.[1] ?? 10);
   return {
     get font() { return font; }, set font(value: string) { font = value; },
     letterSpacing: '0px', fontKerning: 'auto',
-    measureText(text: string) {
+    measureText(this: CanvasRenderingContext2D, text: string) {
       const p = size();
-      const width = [...text].length * p * 0.5;
+      const pairs = kerned && this.fontKerning !== 'none' ? text.match(/A(?=V)|V(?=A)/gu)?.length ?? 0 : 0;
+      const width = [...text].length * p * 0.5 - pairs * p * 0.1;
       return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
         fontBoundingBoxAscent: p * 0.8, fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 } as TextMetrics;
@@ -32,10 +35,11 @@ export function canvas(): CanvasRenderingContext2D {
 }
 
 const escape = (text: string) => text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;');
-/** A run; U+2011 marks an authored <w:noBreakHyphen/>, U+0009 a <w:tab/>. */
+/** A run; U+2011 marks an authored <w:noBreakHyphen/>, U+0009 a <w:tab/>
+ * and U+000A a <w:br/>. */
 export const r = (text: string, properties = '') => `<w:r>${properties ? `<w:rPr>${properties}</w:rPr>` : ''}${
-  text.split('\u2011').map(hyphenated => hyphenated.split('\t')
-    .map(part => `<w:t xml:space="preserve">${escape(part)}</w:t>`).join('<w:tab/>')).join('<w:noBreakHyphen/>')}</w:r>`;
+  text.split(/([\u2011\t\n])/u).map(part => part === '\u2011' ? '<w:noBreakHyphen/>' : part === '\t' ? '<w:tab/>'
+    : part === '\n' ? '<w:br/>' : `<w:t xml:space="preserve">${escape(part)}</w:t>`).join('')}</w:r>`;
 
 export interface Options {
   readonly widthPt?: number;
@@ -66,8 +70,8 @@ export function parse(content: string, options: Options = {}): DocxDocumentModel
   finally { archive.free(); }
 }
 
-export function paragraphLayouts(doc: DocxDocumentModel): ParagraphLayout[] {
-  const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext: canvas() }));
+export function paragraphLayouts(doc: DocxDocumentModel, measureContext = canvas()): ParagraphLayout[] {
+  const layout = layoutDocument(doc, createLayoutServices(doc, { measureContext }));
   const result: ParagraphLayout[] = [];
   const seen = new WeakSet<object>();
   const visit = (value: unknown): void => {

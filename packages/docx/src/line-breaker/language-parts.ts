@@ -361,16 +361,30 @@ function segmentPaintParts(segment: LayoutTextSeg): SegmentPaintPart[] {
  * the run that owns its text, and one that crosses paint ranges replaced by
  * one segment per range, in logical order. Everything that decides the line
  * (its breaks, widths, tab positions and gap opportunities) is already
- * settled on the contiguous text, as for the same text in one run. A part's
- * advance is the difference of the segment's own prefix advances
- * (`prefixAdvance`), so each part starts at the pen position its first glyph
- * has in the one segment; allocations follow {@link splitLineLanguageParts}.
- * `position` serves the retained gap opportunities. Returns undefined when
- * no segment changes.
+ * settled on the contiguous text, as for the same text in one run.
+ *
+ * The parts are not shaped again: `shape` gives the cluster geometry of the
+ * contiguous segment once, and each part keeps its own clusters of it
+ * ({@link LayoutTextSeg.contiguousShape}), so a pair kerned across a paint
+ * seam stands as in one run. The part is still painted on its own, from
+ * its pen: what its first cluster advances less (or more) after the text
+ * before it than shaped alone (`ownAdvance`, in the clusters' unit) is the
+ * part's seam pair ({@link LayoutTextSeg.leadingWordBoundaryPx}), which
+ * moves its glyphs and not its clusters; its face box and ink are its own
+ * (line-finalize.ts). A part's advance is the difference of the
+ * segment's prefix advances at its ends (`prefixAdvance`, given the shaped
+ * advance of the prefix inside the contiguous text); allocations follow
+ * {@link splitLineLanguageParts}. Where a paint seam falls inside a shaped
+ * cluster (a ligature of two paints), or no shaping service gives clusters,
+ * `prefixAdvance` measures each prefix on its own and the parts are shaped
+ * as slices are. `position` serves the retained gap opportunities. Returns
+ * undefined when no segment changes.
  */
 export function splitLinePaintParts(
   line: readonly LineItem[],
-  prefixAdvance: (segment: LayoutTextSeg, end: number) => number,
+  shape: (segment: LayoutTextSeg) => LayoutTextSeg['shapedClusters'],
+  ownAdvance: (segment: LayoutTextSeg, start: number, end: number) => number,
+  prefixAdvance: (segment: LayoutTextSeg, end: number, shapedAdvance: number | undefined) => number,
   slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
   seamJoins: LanguagePartSeamJoins,
 ): Readonly<{
@@ -414,15 +428,51 @@ export function splitLinePaintParts(
       }
       return at;
     }), cp];
-    // (Parts are measured in order: each starts where the one before ended.)
-    let before = 0;
-    const pieces = segmentPieces(item, parts, (_stretch, part) => {
-      const end = prefixAdvance(item, part.end);
-      const width = end - before;
-      before = end;
-      return width;
-    }, slice, seamJoins);
-    pieces.forEach((piece, at) => result!.push(owned(piece, parts[at]!)));
+    // The clusters of each part and the shaped advance of the text up to
+    // its end, read off the contiguous shape with one cursor.
+    const clusters = shape(item);
+    let partClusters: [first: number, end: number][] | undefined = clusters?.length ? [] : undefined;
+    const shapedEnds: number[] = [];
+    if (clusters && partClusters) {
+      let cursor = 0;
+      let advance = 0;
+      for (const part of parts) {
+        const first = cursor;
+        while (cursor < clusters.length && clusters[cursor]!.range.end <= part.end) advance += clusters[cursor++]!.advancePt;
+        if ((clusters[cursor]?.range.start ?? part.end) < part.end || clusters[first]?.range.start !== part.start) {
+          partClusters = undefined;
+          break;
+        }
+        partClusters.push([first, cursor]);
+        shapedEnds.push(advance);
+      }
+    }
+    const pieces = segmentPieces(item, parts,
+      (_stretch, _part, at) => {
+        const part = parts[at]!;
+        return prefixAdvance(item, part.end, partClusters ? shapedEnds[at] : undefined)
+          - (at > 0 ? prefixAdvance(item, part.start, partClusters ? shapedEnds[at - 1] : undefined) : 0);
+      }, slice, seamJoins);
+    pieces.forEach((piece, at) => {
+      if (clusters && partClusters) {
+        const [first, end] = partClusters[at]!;
+        const part = parts[at]!;
+        let left = Infinity;
+        for (let cluster = first; cluster < end; cluster += 1) left = Math.min(left, clusters[cluster]!.offsetPt);
+        // (The placement adds the seam pair to every cluster origin: the
+        // clusters give it back, so they stand where the one segment's do.)
+        const lead = clusters[first]!;
+        const pair = at > 0 ? lead.advancePt - ownAdvance(item, lead.range.start, lead.range.end) : 0;
+        if (Math.abs(pair) > 1e-9) piece.leadingWordBoundaryPx = pair * (item.charScale ?? 1);
+        piece.shapedClusters = clusters.slice(first, end).map((cluster) => ({
+          range: { start: cluster.range.start - part.start, end: cluster.range.end - part.start },
+          offsetPt: cluster.offsetPt - left - (Math.abs(pair) > 1e-9 ? pair : 0),
+          advancePt: cluster.advancePt,
+        }));
+        piece.contiguousShape = true;
+      }
+      result!.push(owned(piece, parts[at]!));
+    });
   }
   if (!result) return undefined;
   return {
@@ -430,8 +480,12 @@ export function splitLinePaintParts(
     position: (segIndex, cpOffset) => {
       const split = starts[segIndex];
       if (!split) return [firsts[segIndex] ?? segIndex, cpOffset, undefined];
-      let part = split.length - 2;
-      while (part > 0 && split[part]! > cpOffset) part -= 1;
+      // The last part that starts at or before the code point.
+      let part = 0;
+      for (let high = split.length - 2; part < high;) {
+        const middle = (part + high + 1) >>> 1;
+        if (split[middle]! <= cpOffset) part = middle; else high = middle - 1;
+      }
       return [firsts[segIndex]! + part, cpOffset - split[part]!, cpOffset === split[part + 1]! - 1];
     },
   };
@@ -442,7 +496,7 @@ export function splitLinePaintParts(
 function segmentPieces<Part extends Readonly<{ start: number; end: number }>>(
   segment: LayoutTextSeg,
   parts: readonly Part[],
-  advance: (stretch: LayoutTextSeg, part: Part) => number,
+  advance: (stretch: LayoutTextSeg, part: Part, partIndex: number) => number,
   slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
   seamJoins: LanguagePartSeamJoins,
 ): LayoutTextSeg[] {
@@ -470,7 +524,7 @@ function segmentPieces<Part extends Readonly<{ start: number; end: number }>>(
     // (The last part takes what is left: it is not measured.)
     const width = last ? segment.measuredWidth - consumed : (stretchCells
       ? stretchCells.reduce((sum, cluster) => sum + cluster.cells, 0) * segment.snapGridCellPitchPx!
-      : advance(stretch, part)) + (first ? leading : 0);
+      : advance(stretch, part, partIndex)) + (first ? leading : 0);
     consumed += width;
     const text = stretch.text;
     const before = first ? '' : segment.text.slice(parts[partIndex - 1]!.start, part.start);

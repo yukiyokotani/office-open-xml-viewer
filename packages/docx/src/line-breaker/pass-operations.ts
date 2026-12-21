@@ -1578,7 +1578,18 @@ export function performFlush(
   const paintParts = breakerState.paintRanges && operationState.widthPolicy !== 'intrinsic'
     ? splitLinePaintParts(
       breakerState.currentLine,
-      (segment, end) => operationState.strNaturalAdvance(segment, segment.text.slice(0, end)),
+      (segment) => {
+        if (!segment.textLayoutService || !segment.textShapeRequest) return undefined;
+        operationState.measureText(segment, true);
+        return segment.shapedClusters;
+      },
+      (segment, start, end) => shapeNativeSourceRequest(segment.textLayoutService!, {
+        ...sliceTextShapeRequest(segment.textShapeRequest!, start, end),
+        fontSizePt: operationState.effectiveFontPx(segment),
+        measure: true,
+        clusterGeometry: false,
+      }).advancePt,
+      (segment, end, shapedAdvance) => contiguousPrefixAdvance(operationState, segment, end, shapedAdvance),
       lineStretch,
       uax14SeamJoins,
     ) : undefined;
@@ -2342,6 +2353,28 @@ export function performStandaloneSnapAdvance(
 export function performSegAdvance(operationState: PassOperationState, s: LayoutTextSeg): number {
   const { segNaturalAdvance, standaloneSnapAdvance } = operationState;
   return standaloneSnapAdvance(s, segNaturalAdvance(s));
+}
+
+/** {@link performStrNaturalAdvance} of the first `end` units of `s`, where
+ * `shapedAdvance` is the shaped advance those units have inside the whole
+ * text of `s` (FORMATTING_SEAM_NO_BREAK: a paint part is not measured apart
+ * from its neighbours). Without it the prefix is measured on its own. */
+function contiguousPrefixAdvance(
+  operationState: PassOperationState,
+  s: LayoutTextSeg,
+  end: number,
+  shapedAdvance: number | undefined,
+): number {
+  const text = s.text.slice(0, end);
+  if (shapedAdvance === undefined) return performStrNaturalAdvance(operationState, s, text);
+  const { verticalInkExtra, scale, characterGrid } = operationState;
+  return segAdvanceWidth(
+    { ...s, text },
+    shapedAdvance + verticalInkExtra(s, text, 0),
+    characterGrid,
+    scale,
+    condensedNaturalClusters(operationState, s, text, 0),
+  ) + (text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0);
 }
 
 export function performStrNaturalAdvance(
