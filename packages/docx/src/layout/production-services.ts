@@ -1,4 +1,5 @@
 import { acquireCanvasGlyphContours } from '../native-glyph-contours.js';
+import { attestEngineOwnedServiceComponent } from './plain-data.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { type CjkLang, preloadClassicChartRenderer } from '@silurus/ooxml-core';
 import {
@@ -664,10 +665,14 @@ export function createProductionLayoutServices(
     }],
   }));
   const imageMetadata = source.imageMetadata;
+  // The components below are engine-owned: the text service is built over this
+  // module's own font resolver and canvas measurer, and copies what they
+  // measure; the metadata services copy their records. Their results may be
+  // sealed in place as processed plain data (layoutServicesYieldOwnedPlainData).
   const services: LayoutServices = Object.freeze({
-    text,
-    images: createImageMetadataService(imageMetadata),
-    math: createMathMetadataService(mathResources),
+    text: attestEngineOwnedServiceComponent(text),
+    images: attestEngineOwnedServiceComponent(createImageMetadataService(imageMetadata)),
+    math: attestEngineOwnedServiceComponent(createMathMetadataService(mathResources)),
     ...(options.allowFootnoteContinuation === true
       ? { allowFootnoteContinuation: true as const }
       : {}),

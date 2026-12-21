@@ -124,7 +124,9 @@ import {
   deepFreezePlainDataWithFrozenAliases,
   isDeepFrozenPlainDataRoot,
   isProcessedPlainDataRoot,
-  sealPlainData,
+  layoutServicesYieldOwnedPlainData,
+  markCallerDerivedPlainDataRoot,
+  sealEngineBuiltPlainData,
   sealPlainDataWithFrozenAliases,
   snapshotPlainData,
 } from './plain-data.js';
@@ -2670,9 +2672,11 @@ export function layoutParagraph(input: AcquiredParagraphLayoutInput, frozenSourc
 
 /** Slice construction supplies only admitted/rebased lines, while the original
  * vector remains the authority for absolute source ranges and advance.
- * External callers of {@link layoutParagraph} stay on the freeze-only path so
- * untrusted inputs (getters, proxies, unrelated frozenSource) are never branded
- * as verified processed roots; internal engine builders pass `sealProcessed`. */
+ * `sealProcessed` brands the result as verified plain data. Only a graph the
+ * engine itself built may take it: projectAcquiredParagraph over engine-owned
+ * services, and sliceParagraphLayout over an already processed root. Every
+ * other caller stays on the freeze-only path, whose brand never vouches for
+ * plain data, so the first snapshot of its root still copies it. */
 function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSource?: ParagraphLayout,
   selectedLines?: readonly LineLayout[], sealProcessed = false): ParagraphLayout {
   const lineStart = input.continuation?.lineStart ?? 0;
@@ -2726,7 +2730,7 @@ function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSour
     if (frozenSource) {
       return sealPlainDataWithFrozenAliases(node, 'ParagraphLayout', frozenSource);
     }
-    return sealPlainData(node, 'ParagraphLayout');
+    return sealEngineBuiltPlainData(node, 'ParagraphLayout');
   }
   if (frozenSource) {
     // Continuation metadata is the only retained object supplied by this call
@@ -9700,7 +9704,21 @@ function projectAcquiredParagraph(
       bounds: { xPt: paragraphXPt, yPt: measured.contentStartYPt, widthPt: 0, heightPt: contentHeightPt },
     } : undefined,
   };
-  return finalizeParagraphLayout(retainedInput, undefined, undefined, true);
+  // The lines alias what the text service returned (font routes, shaped
+  // spans, ink bounds). An in-place walk cannot prove those plain: a
+  // transparent Proxy is indistinguishable from its target, and an accessor
+  // may answer differently on each read. So the result is branded processed
+  // only when every service component is one the engine built over
+  // snapshotted inputs (layoutServicesYieldOwnedPlainData). Through a
+  // caller-supplied service it stays freeze-only and caller-derived: its
+  // first plain-data snapshot copies it, later snapshots share that copy, and
+  // no projection aliases it under a processed brand (snapshotPlainData).
+  if (layoutServicesYieldOwnedPlainData(options.environment.layoutServices)) {
+    return finalizeParagraphLayout(retainedInput, undefined, undefined, true);
+  }
+  const layout = layoutParagraph(retainedInput);
+  markCallerDerivedPlainDataRoot(layout);
+  return layout;
 }
 
 const translatePointY = (point: PointPt, yPt: number): PointPt =>
