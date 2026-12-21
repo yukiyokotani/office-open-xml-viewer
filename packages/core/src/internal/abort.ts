@@ -18,15 +18,53 @@ export function throwIfAborted(signal: AbortSignal | undefined, message: string)
 }
 
 /**
- * The rejection of an engine `load()` that took the caller's
- * `LoadSignalOptions.signal`. Once that signal has aborted, every failure of
- * the acquisition — the fetch's own `AbortError`, a worker request rejected by
- * the teardown, an internal checkpoint — is reported as one
- * {@link createAbortError}. Like the `@silurus/ooxml/node` sessions, the
- * signal's `reason` is not surfaced.
+ * The one settle point of an engine `load()` that took the caller's
+ * `LoadSignalOptions.signal`. `acquire` is the factory's own acquisition; it
+ * binds its half-built engine with {@link disposeOnAbort}, so an abort releases
+ * the fetch, worker and fonts at once.
+ *
+ * - The load rejects with {@link createAbortError} as soon as the signal
+ *   aborts, even while `acquire` still awaits work that cannot be interrupted
+ *   (a font load, a synchronous slice). Like the `@silurus/ooxml/node`
+ *   sessions, the signal's `reason` is not surfaced, and every failure after
+ *   an abort (a fetch `AbortError`, a worker request rejected by the teardown)
+ *   is reported as that one error.
+ * - The signal is re-checked after `acquire` resolved, so an abort from a
+ *   synchronous application callback (onResourceMetrics, progress observers)
+ *   or from a nested load that already settled still disposes the engine
+ *   instead of returning it.
+ * - An acquisition still running after the rejection is observed: a late
+ *   engine is destroyed and a late failure is not left unhandled.
+ * - The listener is removed when the load settles, so the signal is observed
+ *   only for acquisition and a long-lived signal keeps nothing reachable.
  */
-export function loadRejection(signal: AbortSignal | undefined, error: unknown, message: string): unknown {
-  return signal?.aborted ? createAbortError(message) : error;
+export async function settleLoad<T extends { destroy(): void }>(
+  signal: AbortSignal | undefined,
+  message: string,
+  acquire: () => Promise<T>,
+): Promise<T> {
+  if (!signal) return acquire();
+  if (signal.aborted) throw createAbortError(message);
+  const acquisition = acquire();
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(createAbortError(message));
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    const engine = await Promise.race([acquisition, aborted]);
+    if (signal.aborted) {
+      engine.destroy();
+      throw createAbortError(message);
+    }
+    return engine;
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    void acquisition.then((late) => late.destroy(), () => undefined);
+    throw createAbortError(message);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }
 
 /**

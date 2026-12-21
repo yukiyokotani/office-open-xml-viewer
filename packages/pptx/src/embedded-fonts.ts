@@ -31,6 +31,9 @@ export async function loadEmbeddedFonts(
   refs: readonly PptxEmbeddedFontRef[],
   fetchFontBytes: (partPath: string) => Promise<Uint8Array>,
   internalLimitScale = 1,
+  /** The presentation's lifetime (aborted by destroy()): ends a pending face
+   * load at once and releases the faces this call retained. */
+  signal?: AbortSignal,
 ): Promise<LoadedPptxEmbeddedFonts> {
   if (refs.length === 0) return {
     faces: [],
@@ -75,7 +78,7 @@ export async function loadEmbeddedFonts(
       ));
       const loadable = faces.filter((face): face is EmbeddedFontFace => face !== null);
       if (loadable.length === 0) continue;
-      for (const face of await registerEmbeddedFonts(loadable, maxFontBytes)) {
+      for (const face of await registerEmbeddedFonts(loadable, maxFontBytes, { signal })) {
         if (held.has(face)) {
           // A content-identical face retained by an earlier batch needs no second
           // holder from this presentation. Balance that registry retain now.

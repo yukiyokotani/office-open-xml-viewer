@@ -162,10 +162,14 @@ export async function registerEmbeddedFonts(
      * needs aliases (vert-feature-aliases.ts): each face is aliased from the
      * bytes it is registered from, here, so none are kept. */
     readonly vertAliases?: VertAliasSession;
+    /** The owner's lifetime (its load's abort or `destroy()`). Once aborted the
+     * call registers nothing more, stops waiting for pending loads and releases
+     * every face it retained, resolving to `[]`. */
+    readonly signal?: AbortSignal;
   } = {},
 ): Promise<FontFace[]> {
   const set = activeFontSet();
-  if (!set || typeof FontFace === 'undefined') return [];
+  if (!set || typeof FontFace === 'undefined' || options.signal?.aborted) return [];
 
   const held: FontFace[] = []; // unique faces this call references
   const retainedSignatures = new Set<string>();
@@ -222,7 +226,13 @@ export async function registerEmbeddedFonts(
     // and layout; Chromium workers can leave it pending for loaded binary faces.
     const results = await withFontCeiling(
       Promise.allSettled(held.map((font) => Promise.resolve().then(() => font.load()))),
+      options.signal,
     );
+    if (options.signal?.aborted) {
+      // Cancelled, not failed: balance this call's registry refs and say nothing.
+      releaseFaces(held);
+      return [];
+    }
     if (!Array.isArray(results)) {
       // A wedged face reached the hard time ceiling. Do not advertise an
       // indeterminate registration as usable or suppress a substitute font.

@@ -1445,6 +1445,7 @@ export class DocxDocument {
     collectPageElements(pageIndex: number, opts?: DocxElementContextOptions): Promise<DocxElementContext[]>;
     getElementContextAt(pageIndex: number, point: DocxPagePoint, opts?: DocxElementContextOptions): Promise<DocxElementContext | null>;
     private __privatePresence;
+    private static __staticPrivatePresence;
     private constructor();
 }
 export interface DocxDocumentModel {

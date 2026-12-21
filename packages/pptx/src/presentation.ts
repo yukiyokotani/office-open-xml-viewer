@@ -67,7 +67,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
-import { createAbortError, disposeOnAbort, loadRejection } from '@silurus/ooxml-core/internal/abort';
+import { createAbortError, disposeOnAbort, settleLoad } from '@silurus/ooxml-core/internal/abort';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
@@ -423,6 +423,13 @@ export class PptxPresentation {
   private _embeddedFontAliases: ReadonlyMap<string, string> = new Map();
   private _embeddedFontAuthoredFamilies: ReadonlyMap<string, string> = new Map();
   private _destroyed = false;
+  /** Aborted by destroy() (also an aborted load): ends a pending embedded-font
+   * wait at once so its registrations are released. Created on
+   * first use, as DocxDocument's. */
+  private _lifetime: AbortController | null = null;
+  private _lifetimeSignal(): AbortSignal {
+    return (this._lifetime ??= new AbortController()).signal;
+  }
   /** One stable closure per instance: the decoded-bitmap and SVG caches key on
    *  this identity to scope decodes per deck (so two open decks never swap
    *  images for a shared zip path like ppt/media/image1.png). Reusing the same
@@ -492,20 +499,25 @@ export class PptxPresentation {
     options: LoadOptions & LoadSignalOptions = {},
   ): Promise<PptxPresentation> {
     // The caller's signal (LoadSignalOptions) is observed only until this
-    // load settles; the options object below never holds it.
+    // load settles; the options object never holds it. settleLoad is the one
+    // settle point: it rejects with the shared AbortError as soon as the
+    // signal aborts and disposes an engine acquired after the abort.
     const { signal, ...rest } = options;
-    if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
+    return settleLoad(signal, PPTX_LOAD_ABORTED, () => PptxPresentation._acquire(source, rest, signal));
+  }
+
+  private static async _acquire(
+    source: string | ArrayBuffer,
+    rest: LoadOptions,
+    signal: AbortSignal | undefined,
+  ): Promise<PptxPresentation> {
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
     const opts: LoadOptions = { ...normalizeFontOptions(rest), regionalFormat: resolveRegionalFormat(rest.regionalFormat) };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyPpt !== undefined || opts.odp !== undefined)) {
-      try {
-        const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
-        return await loadPptxModelSource(source, opts, signal);
-      } catch (error) {
-        throw loadRejection(signal, error, PPTX_LOAD_ABORTED);
-      }
+      const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
+      return loadPptxModelSource(source, opts, signal);
     }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -564,6 +576,8 @@ export class PptxPresentation {
     try {
       const loading = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
       pres = loading;
+      // onLayoutComplete waits until load() is about to resolve (#2674).
+      loading._layoutObservers.holdTerminal();
       // An abort tears the half-built presentation down at once: its pending
       // worker requests reject, and destroy() settles a progressive load's
       // first publication, so the awaits below end.
@@ -631,12 +645,14 @@ export class PptxPresentation {
           pres._preflight.fontPreloadDemand,
         );
       }
-      // A destroyed presentation must not be returned: an abort while the last
-      // await settled already tore it down.
+      metrics.succeed({ slides: pres.slideCount });
+      // After the last synchronous application callback (onResourceMetrics
+      // above) and before the worker is offered for reuse: an abort until here
+      // has already destroyed this presentation.
       if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
+      pres._layoutObservers.releaseTerminal();
       // Only a completed load's worker may serve the next document.
       worker.markLoaded();
-      metrics.succeed({ slides: pres.slideCount });
       return pres;
     } catch (error) {
       const rejectedPresentation = pres;
@@ -650,7 +666,7 @@ export class PptxPresentation {
     }
     } catch (error) {
       metrics.fail(error);
-      throw loadRejection(signal, error, PPTX_LOAD_ABORTED);
+      throw error;
     }
   }
 
@@ -750,6 +766,7 @@ export class PptxPresentation {
       bootstrap.embeddedFonts,
       (path) => this.getFontBytes(path),
       resourcePolicy.internalLimitScale,
+      this._lifetimeSignal(),
     ).then((loaded) => {
       if (this._destroyed) unregisterEmbeddedFonts(loaded.faces);
       else {
@@ -857,6 +874,7 @@ export class PptxPresentation {
       bootstrap.embeddedFonts,
       (path) => this.getFontBytes(path),
       resourcePolicy.internalLimitScale,
+      this._lifetimeSignal(),
     ).then((loaded) => {
       if (this._destroyed) unregisterEmbeddedFonts(loaded.faces);
       else {
@@ -1111,7 +1129,7 @@ export class PptxPresentation {
       exact: true,
       complete: true,
     });
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete);
   }
 
   private _failProgressiveLayout(error: unknown, progressive: ProgressiveLoad): void {
@@ -1135,7 +1153,7 @@ export class PptxPresentation {
       complete: false,
       error: layoutError,
     });
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete, layoutError);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete, layoutError);
   }
 
   private _wakeLayoutWaiters(): void {
@@ -2012,6 +2030,7 @@ export class PptxPresentation {
    *  or terminated (core recycling-pool.ts). */
   destroy(): void {
     this._destroyed = true;
+    (this._lifetime ??= new AbortController()).abort();
     this._partFailureLog.close();
     this._clearProgressiveWatchdog();
     this._slidePullClient?.cancelAll();

@@ -135,6 +135,56 @@ describe('XlsxWorkbook.load signal', () => {
     expect(live()).toBe(0);
   });
 
+  it('rejects when a synchronous onResourceMetrics callback aborts at success', async () => {
+    installWorker();
+    vi.spyOn(
+      XlsxWorkbook.prototype as unknown as { _load(): Promise<void> },
+      '_load',
+    ).mockImplementation(async function (this: XlsxWorkbook) {
+      (this as unknown as { parsedWorkbook: unknown }).parsedWorkbook = { workbook: { sheets: [{ name: 'Sheet1' }] } };
+    });
+    const destroy = vi.spyOn(XlsxWorkbook.prototype, 'destroy');
+    const controller = new AbortController();
+    expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      onResourceMetrics: () => controller.abort(),
+    }).catch((e: unknown) => e));
+    expect(destroy).toHaveBeenCalled();
+  });
+
+  it('disposes the engine of an unclaimed model-source handoff aborted after it settled', async () => {
+    installWorker();
+    vi.spyOn(
+      XlsxWorkbook.prototype as unknown as { _load(): Promise<void> },
+      '_load',
+    ).mockImplementation(async function (this: XlsxWorkbook) {
+      (this as unknown as { parsedWorkbook: unknown }).parsedWorkbook = { workbook: { sheets: [{ name: 'Sheet1' }] } };
+    });
+    const destroy = vi.spyOn(XlsxWorkbook.prototype, 'destroy');
+    const controller = new AbortController();
+    expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      legacyXls: { target: 'xlsx', claim: () => false, beginLoad: () => { throw new Error('unused'); } } as never,
+      onResourceMetrics: () => queueMicrotask(() => controller.abort()),
+    }).catch((e: unknown) => e));
+    expect(destroy).toHaveBeenCalled();
+  });
+
+  it('settles at once on abort while the acquisition waits on work it cannot interrupt', async () => {
+    installWorker();
+    let entered!: () => void;
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    vi.spyOn(
+      XlsxWorkbook.prototype as unknown as { _load(): Promise<void> },
+      '_load',
+    ).mockImplementation(() => { entered(); return new Promise(() => {}); });
+    const controller = new AbortController();
+    const loading = XlsxWorkbook.load(new ArrayBuffer(0), { signal: controller.signal });
+    await waiting;
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+  });
+
   it('ignores the signal once load() resolved and leaves no listener on it', async () => {
     installWorker();
     vi.spyOn(

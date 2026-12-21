@@ -230,8 +230,13 @@ export function sentinelsWork(context: CanvasFontBoxProbeContext): boolean {
  * applies them: every consumer (measurement, verification, ownership)
  * validates the sentinel geometry itself before relying on it, and declines
  * otherwise. */
-export async function loadNativeRouteSentinels(fontSet: FontFaceSet | null): Promise<FontFace[] | null> {
-  if (!fontSet || typeof FontFace === 'undefined') return null;
+export async function loadNativeRouteSentinels(
+  fontSet: FontFaceSet | null,
+  /** The owner's lifetime: once aborted, the sentinels are released at once
+   * and the call declines (null) instead of waiting for their load. */
+  signal?: AbortSignal,
+): Promise<FontFace[] | null> {
+  if (!fontSet || typeof FontFace === 'undefined' || signal?.aborted) return null;
   const faces: FontFace[] = [];
   try {
     for (const sentinel of SENTINELS) {
@@ -244,8 +249,8 @@ export async function loadNativeRouteSentinels(fontSet: FontFaceSet | null): Pro
         return face;
       }).face);
     }
-    const loaded = await withFontCeiling(Promise.all(faces.map((face) => face.load())));
-    if (loaded) return faces;
+    const loaded = await withFontCeiling(Promise.all(faces.map((face) => face.load())), signal);
+    if (loaded && !signal?.aborted) return faces;
   } catch { /* Unregistrable sentinels decline every native route. */ }
   releaseFaces(faces);
   return null;

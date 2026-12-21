@@ -112,7 +112,7 @@ import { layoutDocumentInputAsync } from './layout/document.js';
 import { isProvisionalLayout, markProvisionalLayout } from './review-projection.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
 import { PaginationAbortError, PaginationSuspension } from './layout/pagination-scheduler.js';
-import { loadRejection } from '@silurus/ooxml-core/internal/abort';
+import { settleLoad } from '@silurus/ooxml-core/internal/abort';
 import { normalizeLayoutOptions, type LayoutOptions } from './layout/options.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { publishDocxLayout } from './document-layout-events.js';
@@ -645,42 +645,44 @@ export class DocxDocument {
     source: string | ArrayBuffer,
     opts: LoadOptions & LoadSignalOptions = {},
   ): Promise<DocxDocument> {
-    const viewerControl = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
-    // A caller's `signal` (LoadSignalOptions) drives the same machinery as a
-    // viewer's internal control, as a control with no view toggles. A viewer
-    // load ignores any `signal` its options carry: the viewer owns that load.
-    const publicSignal = viewerControl ? undefined : opts.signal;
-    const control: DocxViewerLoadControl | undefined = viewerControl ?? (publicSignal
-      ? { signal: publicSignal, requestedView: () => undefined, subscribeViewChange: () => () => {} }
-      : undefined);
+    // The caller's signal travels as the viewer's internal load control (with
+    // no view toggles) and never in the options object. A viewer load keeps
+    // its own control and drops any `signal` its options carry.
+    const { signal, ...options } = opts;
+    const viewerLoad = (options as { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
+    if (viewerLoad || !signal) return DocxDocument._acquire(source, options);
+    const control: DocxViewerLoadControl = {
+      signal, requestedView: () => undefined, subscribeViewChange: () => () => {},
+    };
+    // settleLoad is the one settle point: it rejects with the shared AbortError
+    // as soon as the signal aborts and disposes an engine whose acquisition
+    // finished after the abort.
+    return settleLoad(signal, DOCX_LOAD_ABORTED, () => DocxDocument._acquire(
+      source, { ...options, [docxViewerLoadSignal]: control } as LoadOptions,
+    ));
+  }
+
+  private static async _acquire(source: string | ArrayBuffer, opts: LoadOptions): Promise<DocxDocument> {
+    const control = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
     opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {}, {
       regionalFormat: resolveRegionalFormat(opts.regionalFormat),
     });
-    // The signal travels as the control only; the options object never holds it.
-    delete (opts as LoadSignalOptions & { signal?: AbortSignal }).signal;
     const signal = control?.signal;
-    // A viewer tells its own aborts apart by PaginationAbortError; a caller's
-    // signal rejects with the shared AbortError (loadRejection).
-    const rejection = (error: unknown) => loadRejection(publicSignal, error, DOCX_LOAD_ABORTED);
     const checkAbort = () => {
       if (signal?.aborted) throw new PaginationAbortError();
     };
-    if (signal?.aborted) throw rejection(new PaginationAbortError());
+    checkAbort();
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyDoc !== undefined || opts.odt !== undefined)) {
-      try {
-        const { loadDocxModelSource } = await import('./internal/document-model-source.js');
-        const modelDocument = await loadDocxModelSource(source, opts, control);
-        if (signal?.aborted) {
-          modelDocument.destroy();
-          throw new PaginationAbortError();
-        }
-        return modelDocument;
-      } catch (error) {
-        throw rejection(error);
+      const { loadDocxModelSource } = await import('./internal/document-model-source.js');
+      const modelDocument = await loadDocxModelSource(source, opts, control);
+      if (signal?.aborted) {
+        modelDocument.destroy();
+        throw new PaginationAbortError();
       }
+      return modelDocument;
     }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -744,6 +746,8 @@ export class DocxDocument {
     };
     try {
       doc = new DocxDocument(worker, mode, defaultCurrentDateMs, wasmUrl, resourceOptions.policy.internalLimitScale);
+      // onLayoutComplete waits until load() is about to resolve (#2674).
+      doc._layoutObservers.holdTerminal();
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -839,7 +843,7 @@ export class DocxDocument {
       const nativeRoutesPending = doc._mode === 'main' && doc._document && doc._source
         ? measureDocxNativeRouteLines(nativeRouteLineRequests(doc._source, doc._document, {
             fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)), cjkFallback,
-          }), true).then((measured) => {
+          }), true, doc._lifetimeSignal()).then((measured) => {
             if (measuringDocument._nativeRouteFacesReleased) {
               releaseFontFaces(measured.faces);
               return null;
@@ -868,6 +872,8 @@ export class DocxDocument {
               })
             : undefined,
           () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+          // destroy() (also an aborted load) ends a pending face load at once.
+          loadingDocument._lifetimeSignal(),
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
@@ -885,7 +891,9 @@ export class DocxDocument {
       // Which authored families the host has installed (they paint as
       // themselves and are never demanded from a font source).
       const presence: DocxFontPresence = doc._mode === 'main' && doc._document
-        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
+        ? docxFontPresence(await probeFontFamilyPresence(
+          docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts }), undefined, undefined, doc._lifetimeSignal(),
+        ))
         : {};
       if (signal?.aborted) throw new PaginationAbortError();
       const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, presence, signal);
@@ -996,7 +1004,8 @@ export class DocxDocument {
             {
               scheduler: { ...scheduler, signal: abort.signal },
               onPreview: (preview) => {
-                if (!ownsPublication) return;
+                // A destroyed document (destroy(), or an aborted load) publishes nothing.
+                if (!ownsPublication || progressiveDocument._lifetimeSignal().aborted) return;
                 const first = publishedLayout === null;
                 const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
                 const retainedPreview = progressiveDocument._replaceMainLayoutPublication(
@@ -1043,6 +1052,15 @@ export class DocxDocument {
               },
             },
           ).then((layout) => {
+            // A drain that finished after its document was destroyed (destroy(),
+            // or an aborted load) publishes nothing and notifies nobody. A
+            // load() still waiting on it rejects; one already resolved ignores
+            // this.
+            if (progressiveDocument._lifetimeSignal().aborted) {
+              progressiveDocument._layoutLifecycle.succeed();
+              firstPublication.reject(new PaginationAbortError());
+              return;
+            }
             // Replace only the exact prefix this drain last published. A newer
             // synchronous rebuild of the same variant owns the key otherwise.
             let unchangedPages: number | undefined;
@@ -1072,7 +1090,7 @@ export class DocxDocument {
             // The terminal success callback fires exactly once per load,
             // whether or not any partial was published — consumers must not
             // have to infer completion from document speed.
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete,
             );
             // Nothing was published: there was nothing to show early, so
@@ -1105,7 +1123,7 @@ export class DocxDocument {
               complete: false,
               error: layoutError,
             });
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete, layoutError,
             );
           });
@@ -1175,10 +1193,14 @@ export class DocxDocument {
         () => undefined,
       );
       metrics.checkpoint('model and layout ready');
+      metrics.succeed({ pages: doc.pageCount });
+      // After the last synchronous application callback (onResourceMetrics
+      // above) and before the worker is offered for reuse: an abort there
+      // has already destroyed this document.
       checkAbort();
+      doc._layoutObservers.releaseTerminal();
       // Only a completed load's worker may serve the next document.
       worker.markLoaded();
-      metrics.succeed({ pages: doc.pageCount });
       return doc;
     } catch (error) {
       // A load that failed or was aborted does not offer its worker for reuse
@@ -1192,7 +1214,7 @@ export class DocxDocument {
     }
     } catch (error) {
       metrics.fail(error);
-      throw rejection(error);
+      throw error;
     }
   }
 
@@ -1501,7 +1523,7 @@ export class DocxDocument {
     // The terminal success callback fires exactly once per load, published
     // partials or not; `settled` above keeps the failure path from ever
     // adding a second notification.
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete);
   }
 
   /** Bookmark pages and the review anchor projections are derived from the
@@ -1589,7 +1611,7 @@ export class DocxDocument {
       complete: false,
       error: layoutError,
     });
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete, layoutError);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete, layoutError);
   }
 
   /** Settle a worker progressive load on teardown or failure from either the

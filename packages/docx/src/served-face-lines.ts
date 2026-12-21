@@ -293,7 +293,7 @@ export async function prepareServedFaceLines(
   const appFaces = owner ? appRegisteredFaces(fontSet, families) : [];
   if (!fontSet || (requests.length === 0 && appFaces.length === 0)) return { ...NO_SERVED_FACE_LINES, faces: [] };
   if (signal?.aborted) return { ...NO_SERVED_FACE_LINES, faces: [] };
-  const sentinels = await loadNativeRouteSentinels(fontSet);
+  const sentinels = await loadNativeRouteSentinels(fontSet, signal);
   if (!sentinels) return { ...NO_SERVED_FACE_LINES, faces: [] };
   const faces: FontFace[] = [...sentinels];
   if (signal?.aborted) {

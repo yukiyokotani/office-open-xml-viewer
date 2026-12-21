@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkerLike } from '@silurus/ooxml-core';
 import { PptxPresentation } from './presentation.js';
+import { loadEmbeddedFonts } from './embedded-fonts.js';
 
 // #2674: `PptxPresentation.load(source, { signal })` (LoadSignalOptions), and
 // the teardown it relies on: destroy() before a progressive load's first
@@ -155,6 +156,56 @@ describe('PptxPresentation.load signal', () => {
     expect(live()).toBe(0);
   });
 
+  it('rejects when a synchronous onResourceMetrics callback aborts at success', async () => {
+    installWorker();
+    vi.spyOn(
+      PptxPresentation.prototype as unknown as { _parse(): Promise<void> },
+      '_parse',
+    ).mockImplementation(async function (this: PptxPresentation) {
+      (this as unknown as { _preflight: unknown })._preflight = { slideCount: 1, slides: [] };
+    });
+    const destroy = vi.spyOn(PptxPresentation.prototype, 'destroy');
+    const controller = new AbortController();
+    expectLoadAbort(await PptxPresentation.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      onResourceMetrics: () => controller.abort(),
+    }).catch((e: unknown) => e));
+    expect(destroy).toHaveBeenCalled();
+  });
+
+  it('disposes the engine of an unclaimed model-source handoff aborted after it settled', async () => {
+    installWorker();
+    vi.spyOn(
+      PptxPresentation.prototype as unknown as { _parse(): Promise<void> },
+      '_parse',
+    ).mockImplementation(async function (this: PptxPresentation) {
+      (this as unknown as { _preflight: unknown })._preflight = { slideCount: 1, slides: [] };
+    });
+    const destroy = vi.spyOn(PptxPresentation.prototype, 'destroy');
+    const controller = new AbortController();
+    expectLoadAbort(await PptxPresentation.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      legacyPpt: { target: 'pptx', claim: () => false, beginLoad: () => { throw new Error('unused'); } } as never,
+      onResourceMetrics: () => queueMicrotask(() => controller.abort()),
+    }).catch((e: unknown) => e));
+    expect(destroy).toHaveBeenCalled();
+  });
+
+  it('settles at once on abort while the acquisition waits on work it cannot interrupt', async () => {
+    installWorker();
+    let entered!: () => void;
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    vi.spyOn(
+      PptxPresentation.prototype as unknown as { _parse(): Promise<void> },
+      '_parse',
+    ).mockImplementation(() => { entered(); return new Promise(() => {}); });
+    const controller = new AbortController();
+    const loading = PptxPresentation.load(new ArrayBuffer(0), { signal: controller.signal });
+    await waiting;
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+  });
+
   it('ignores the signal once load() resolved and leaves no listener on it', async () => {
     installWorker();
     vi.spyOn(
@@ -195,5 +246,28 @@ describe('PptxPresentation.destroy() during a progressive load', () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe('PPTX presentation was destroyed before load() settled');
     expect(callbacks).toEqual([]);
+  });
+});
+
+describe('PptxPresentation embedded fonts after an abort', () => {
+  it('releases a face whose load is still pending when the presentation is torn down', async () => {
+    const fonts = new Set<unknown>();
+    vi.stubGlobal('document', { fonts });
+    vi.stubGlobal('FontFace', class {
+      status = 'unloaded';
+      constructor(public family: string) {}
+      load(): Promise<this> { return new Promise(() => {}); }
+    });
+    const lifetime = new AbortController();
+    const loading = loadEmbeddedFonts(
+      [{ fontName: 'Embedded', style: 'regular', partPath: 'ppt/fonts/font1.fntdata', contentType: 'application/x-fontdata' }],
+      async () => new Uint8Array([0, 1, 0, 0, 1, 2, 3, 4]),
+      1,
+      lifetime.signal,
+    );
+    await vi.waitFor(() => expect(fonts.size).toBe(1));
+    lifetime.abort();
+    await expect(loading).resolves.toMatchObject({ faces: [] });
+    expect(fonts.size).toBe(0);
   });
 });

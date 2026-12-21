@@ -1905,6 +1905,7 @@ export class PptxPresentation {
     presentSlide(canvas: HTMLCanvasElement, slideIndex: number, opts?: PresentSlideOptions): Promise<PresentationHandle>;
     destroy(): void;
     private __privatePresence;
+    private static __staticPrivatePresence;
     private constructor();
 }
 export class PptxScrollViewer implements ZoomableViewer {

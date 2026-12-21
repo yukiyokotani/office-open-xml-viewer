@@ -148,12 +148,27 @@ export const FONT_LOAD_CEILING_MS = 15000;
  *  network or a `FontFace.load()` that never settles cannot hang the caller
  *  forever. Shared by the embedded-font and local-face loaders (same
  *  first-paint determinism contract); font sources abort at the same ceiling
- *  instead of racing it (`source-session.ts`). */
-export function withFontCeiling<T>(p: Promise<T>): Promise<T | void> {
-  return Promise.race([
-    p,
-    new Promise<void>((resolve) => setTimeout(resolve, FONT_LOAD_CEILING_MS)),
-  ]);
+ *  instead of racing it (`source-session.ts`).
+ *
+ *  `signal` (the owner's lifetime: an engine load's abort or `destroy()`) ends
+ *  the wait the same way as the ceiling, at once: the caller then releases what
+ *  it registered instead of holding it until the face settles. The ceiling
+ *  timer and the abort listener are cleared when the race settles. */
+export function withFontCeiling<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | void> {
+  if (signal?.aborted) return Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const stop = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, FONT_LOAD_CEILING_MS);
+    if (signal) {
+      onAbort = () => resolve();
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+  return Promise.race([p, stop]).finally(() => {
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
+  });
 }
 
 /** The FontFaceSet of the current context: `document.fonts` on the main

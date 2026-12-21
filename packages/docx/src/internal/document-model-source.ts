@@ -62,7 +62,8 @@ type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' | '_layoutSuspension' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
   '_layoutCompletion' | '_resourceUsage' | '_progressive' | '_allowFootnoteContinuation' |
-  '_mainThreadFallbackReason' | '_servedFaceProbe' | '_nativeRouteFaces' | '_nativeRouteFacesReleased',
+  '_mainThreadFallbackReason' | '_servedFaceProbe' | '_nativeRouteFaces' | '_nativeRouteFacesReleased' |
+  '_lifetimeSignal',
   any
 >;
 
@@ -147,6 +148,8 @@ export async function loadDocxModelSource(
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
+      // onLayoutComplete waits until load() is about to resolve (#2674).
+      doc._layoutObservers.holdTerminal();
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -251,6 +254,8 @@ export async function loadDocxModelSource(
               })
             : undefined,
           () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+          // destroy() (also an aborted load) ends a pending face load at once.
+          loadingDocument._lifetimeSignal(),
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
@@ -268,7 +273,9 @@ export async function loadDocxModelSource(
       // Which authored families the host has installed (they paint as
       // themselves and are never demanded from a font source).
       const presence: DocxFontPresence = doc._mode === 'main' && doc._document
-        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
+        ? docxFontPresence(await probeFontFamilyPresence(
+          docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts }), undefined, undefined, doc._lifetimeSignal(),
+        ))
         : {};
       if (signal?.aborted) throw new PaginationAbortError();
       const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(opts.fonts, cjkFallback, presence, signal);
@@ -388,7 +395,8 @@ export async function loadDocxModelSource(
             {
               scheduler: { ...scheduler, signal: abort.signal },
               onPreview: (preview) => {
-                if (!ownsPublication) return;
+                // A destroyed document (destroy(), or an aborted load) publishes nothing.
+                if (!ownsPublication || progressiveDocument._lifetimeSignal().aborted) return;
                 const first = publishedLayout === null;
                 const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
                 // A prefix of a layout still being paginated: provisional.
@@ -436,6 +444,15 @@ export async function loadDocxModelSource(
               },
             },
           ).then((layout) => {
+            // A drain that finished after its document was destroyed (destroy(),
+            // or an aborted load) publishes nothing and notifies nobody. A
+            // load() still waiting on it rejects; one already resolved ignores
+            // this.
+            if (progressiveDocument._lifetimeSignal().aborted) {
+              progressiveDocument._layoutLifecycle.succeed();
+              firstPublication.reject(new PaginationAbortError());
+              return;
+            }
             // Replace only the exact prefix this drain last published. A newer
             // synchronous rebuild of the same variant owns the key otherwise.
             let unchangedPages: number | undefined;
@@ -465,7 +482,7 @@ export async function loadDocxModelSource(
             // The terminal success callback fires exactly once per load,
             // whether or not any partial was published — consumers must not
             // have to infer completion from document speed.
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete,
             );
             // Nothing was published: there was nothing to show early, so
@@ -498,7 +515,7 @@ export async function loadDocxModelSource(
               complete: false,
               error: layoutError,
             });
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete, layoutError,
             );
           });
@@ -559,8 +576,11 @@ export async function loadDocxModelSource(
         () => undefined,
       );
       metrics.checkpoint('model and layout ready');
-      checkAbort();
       metrics.succeed({ pages: doc.pageCount });
+      // After the last synchronous application callback (onResourceMetrics):
+      // an abort there has already destroyed this document.
+      checkAbort();
+      doc._layoutObservers.releaseTerminal();
       sourceLoad.release();
       return publicDoc;
     } catch (error) {

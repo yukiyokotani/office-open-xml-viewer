@@ -24,6 +24,7 @@ import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
 
 type MutablePresentation = {
   _metrics: OoxmlResourceMetricsSession;
+  _layoutObservers: import('@silurus/ooxml-core/internal/progressive-layout-observers').ProgressiveLayoutObserverNotifier;
   _cjkFallback: CjkLang;
   _regionalFormat: string;
   _math: LoadOptions['math'];
@@ -121,6 +122,8 @@ export async function loadPptxModelSource(
         releaseAbort = disposeOnAbort(signal, () => loading.destroy());
         abortCheckpoint();
         const state = presentation as unknown as MutablePresentation;
+        // onLayoutComplete waits until load() is about to resolve (#2674).
+        state._layoutObservers.holdTerminal();
         state._metrics = metrics;
         state._cjkFallback = resolveCjkFallback(opts.cjkFallback);
         state._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
@@ -158,8 +161,10 @@ export async function loadPptxModelSource(
             state._preflight.fontPreloadDemand,
           );
         }
-        abortCheckpoint();
         metrics.succeed({ slides: presentation.slideCount });
+        // After the last synchronous application callback (onResourceMetrics).
+        abortCheckpoint();
+        state._layoutObservers.releaseTerminal();
         load.release();
         return presentation;
       } catch (error) {

@@ -119,9 +119,10 @@ export async function loadXlsxModelSource(
         if (workbook.sourceMdw !== undefined && state.parsedWorkbook) {
           state.parsedWorkbook.layoutMetrics = { maximumDigitWidth: workbook.sourceMdw };
         }
-        abortCheckpoint();
         metrics.checkpoint('workbook index ready');
         metrics.succeed({ sheets: workbook.sheetCount });
+        // After the last synchronous application callback (onResourceMetrics).
+        abortCheckpoint();
         load.release();
         return workbook;
       } catch (error) {

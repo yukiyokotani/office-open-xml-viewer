@@ -591,7 +591,9 @@ Aborting rejects `load()` with an `Error` named `AbortError` and releases the
 fetch, worker and fonts the load had started. The signal is observed until
 `load()` settles; with `progressiveLayout`, that is when it resolves on the
 first published pages. After that, call `destroy()`. Viewers do not take a
-`signal`: a newer `viewer.load()` or `viewer.destroy()` stops their load.
+`signal`. A newer `viewer.load()` or `viewer.destroy()` discards the load in
+progress: DOCX Viewers also stop its acquisition, while PPTX and XLSX Viewers
+release the engine once its acquisition has finished.
 
 ```typescript
 const controller = new AbortController();

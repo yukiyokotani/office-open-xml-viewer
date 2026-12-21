@@ -4,6 +4,36 @@ export class ProgressiveLayoutObserverNotifier {
    * failure disables only that registration, not the same function registered
    * under another observer name. */
   private readonly failed = new WeakMap<Function, Set<string>>();
+  /** Terminal notifications queued while a load holds them (#2674). */
+  private held: (() => void)[] | null = null;
+
+  /** Queue {@link notifyTerminal} until {@link releaseTerminal}. An engine
+   * load holds its terminal callback (onLayoutComplete) until load() itself
+   * is about to resolve, so a load that rejects — an abort included — never
+   * reports a completion, whichever of the drain and the abort came first. */
+  holdTerminal(): void {
+    this.held ??= [];
+  }
+
+  /** Deliver the held terminal notifications, in order, and stop holding. */
+  releaseTerminal(): void {
+    const held = this.held;
+    this.held = null;
+    for (const deliver of held ?? []) deliver();
+  }
+
+  /** {@link notify} for a terminal callback: queued while held. */
+  notifyTerminal<Args extends readonly unknown[]>(
+    name: string,
+    callback: ((...args: Args) => unknown) | undefined,
+    ...args: Args
+  ): void {
+    if (this.held) {
+      if (callback) this.held.push(() => this.notify(name, callback, ...args));
+      return;
+    }
+    this.notify(name, callback, ...args);
+  }
 
   notify<Args extends readonly unknown[]>(
     name: string,

@@ -60,7 +60,7 @@ import {
   respondToWorkerSvgDecodeRequest,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
-import { createAbortError, disposeOnAbort, loadRejection } from '@silurus/ooxml-core/internal/abort';
+import { createAbortError, disposeOnAbort, settleLoad } from '@silurus/ooxml-core/internal/abort';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -304,6 +304,12 @@ export class XlsxWorkbook {
    * and its worker bridge (core `resolver-resolution.ts`). */
   private fontResolverFailures: FontResolverFailures = new Map();
   private fontsDestroyed = false;
+  /** Aborted by destroy() (also an aborted load): ends a pending presence or
+   * sentinel wait of a retained font set at once, releasing its faces. */
+  private lifetime: AbortController | null = null;
+  private lifetimeSignal(): AbortSignal {
+    return (this.lifetime ??= new AbortController()).signal;
+  }
   private _mode: 'main' | 'worker' = 'main';
   private generation = 0;
   private archiveOperationTail: Promise<void> = Promise.resolve();
@@ -477,9 +483,18 @@ export class XlsxWorkbook {
     options: LoadOptions & LoadSignalOptions = {},
   ): Promise<XlsxWorkbook> {
     // The caller's signal (LoadSignalOptions) is observed only until this
-    // load settles; the options object below never holds it.
+    // load settles; the options object never holds it. settleLoad is the one
+    // settle point: it rejects with the shared AbortError as soon as the
+    // signal aborts and disposes an engine acquired after the abort.
     const { signal, ...rest } = options;
-    if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
+    return settleLoad(signal, XLSX_LOAD_ABORTED, () => XlsxWorkbook.acquire(source, rest, signal));
+  }
+
+  private static async acquire(
+    source: string | ArrayBuffer,
+    rest: LoadOptions,
+    signal: AbortSignal | undefined,
+  ): Promise<XlsxWorkbook> {
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
@@ -487,12 +502,8 @@ export class XlsxWorkbook {
     const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
     opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyXls !== undefined || opts.ods !== undefined)) {
-      try {
-        return await (await import('./internal/workbook-model-source.js'))
-          .loadXlsxModelSource(source, opts, XlsxWorkbook, signal);
-      } catch (error) {
-        throw loadRejection(signal, error, XLSX_LOAD_ABORTED);
-      }
+      return (await import('./internal/workbook-model-source.js'))
+        .loadXlsxModelSource(source, opts, XlsxWorkbook, signal);
     }
     opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -568,13 +579,14 @@ export class XlsxWorkbook {
         preserveCallerBuffer,
         rendererDescriptors ?? null,
       );
-      // A destroyed workbook must not be returned: an abort while the last
-      // await settled already tore it down.
-      if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
       metrics.checkpoint('workbook index ready');
+      metrics.succeed({ sheets: wb.sheetCount });
+      // After the last synchronous application callback (onResourceMetrics
+      // above) and before the worker is offered for reuse: an abort until here
+      // has already destroyed this workbook.
+      if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
       // Only a completed load's worker may serve the next document.
       worker.markLoaded();
-      metrics.succeed({ sheets: wb.sheetCount });
       return wb;
     } catch (error) {
       const rejectedWorkbook = wb;
@@ -588,7 +600,7 @@ export class XlsxWorkbook {
     }
     } catch (error) {
       metrics.fail(error);
-      throw loadRejection(signal, error, XLSX_LOAD_ABORTED);
+      throw error;
     }
   }
 
@@ -899,11 +911,11 @@ export class XlsxWorkbook {
       const families = [...this.shapeLineFamilies];
       const loading = Promise.allSettled([
         sourcesReady,
-        probeFontFamilyPresence(families, fontSet, ownerDocument),
+        probeFontFamilyPresence(families, fontSet, ownerDocument, this.lifetimeSignal()),
         // The symbol-font oracle asks this set's painting contexts through
         // the route sentinels (core symbol-face.ts); without them it declines
         // and the 0.89 behaviour stays. Released with the set.
-        loadNativeRouteSentinels(fontSet).catch(() => null),
+        loadNativeRouteSentinels(fontSet, this.lifetimeSignal()).catch(() => null),
       ]).then(([sources, presence, sentinels]): LoadedFontSet => {
         const faces = sentinels.status === 'fulfilled' ? sentinels.value ?? [] : [];
         if (sources.status === 'fulfilled') {
@@ -1954,6 +1966,7 @@ export class XlsxWorkbook {
     }
     this.sheetPreviews?.clear();
     this.fontsDestroyed = true;
+    (this.lifetime ??= new AbortController()).abort();
     this.fontResolverBridge?.dispose();
     this.fontResolverBridge = null;
     this.fontResolverFailures = new Map();

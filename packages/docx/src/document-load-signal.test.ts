@@ -220,6 +220,69 @@ describe('DocxDocument.load signal', () => {
     doc.destroy();
   }, 300_000);
 
+  it('rejects when a synchronous onResourceMetrics callback aborts at success', async () => {
+    installMainModeParse(3);
+    const controller = new AbortController();
+    const destroy = vi.spyOn(DocxDocument.prototype, 'destroy');
+    const error = await DocxDocument.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      onResourceMetrics: () => controller.abort(),
+    }).catch((e: unknown) => e);
+    expectLoadAbort(error);
+    expect(destroy).toHaveBeenCalled();
+  });
+
+  it('reports no completion for a progressive load aborted after its drain finished', async () => {
+    // Three paragraphs publish nothing early: the drain finishes while load()
+    // still waits, then the abort lands before load() returns.
+    installMainModeParse(3);
+    const controller = new AbortController();
+    vi.spyOn(
+      DocxDocument.prototype as unknown as { _resourceUsage(): Promise<OoxmlResourceUsageSnapshot> },
+      '_resourceUsage',
+    ).mockImplementation(async () => {
+      controller.abort();
+      return USAGE;
+    });
+    const completions: unknown[] = [];
+    const error = await DocxDocument.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      progressiveLayout: true,
+      onLayoutComplete: (e) => completions.push(e),
+    }).catch((e: unknown) => e);
+    expectLoadAbort(error);
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(completions).toEqual([]);
+  });
+
+  it('disposes the engine of an unclaimed model-source handoff aborted after it settled', async () => {
+    installMainModeParse(3);
+    const controller = new AbortController();
+    const destroy = vi.spyOn(DocxDocument.prototype, 'destroy');
+    const error = await DocxDocument.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      legacyDoc: { target: 'docx', claim: () => false, beginLoad: () => { throw new Error('unused'); } } as never,
+      onResourceMetrics: () => queueMicrotask(() => controller.abort()),
+    }).catch((e: unknown) => e);
+    expectLoadAbort(error);
+    expect(destroy).toHaveBeenCalled();
+  });
+
+  it('settles at once on abort while the acquisition waits on work it cannot interrupt', async () => {
+    installWorker();
+    let entered!: () => void;
+    const parsing = new Promise<void>((resolve) => { entered = resolve; });
+    vi.spyOn(
+      DocxDocument.prototype as unknown as { _parse(): Promise<void> },
+      '_parse',
+    ).mockImplementation(() => { entered(); return new Promise(() => {}); });
+    const controller = new AbortController();
+    const loading = DocxDocument.load(new ArrayBuffer(0), { signal: controller.signal });
+    await parsing;
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+  });
+
   it('keeps a viewer load on its own control and drops a stray signal', async () => {
     installMainModeParse(3);
     const stray = new AbortController();
