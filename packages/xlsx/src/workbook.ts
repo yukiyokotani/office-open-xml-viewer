@@ -36,6 +36,7 @@ import {
   resolveOoxmlContainer,
   toArrayBuffer,
   type LoadOptions as CoreLoadOptions,
+  type LoadSignalOptions,
   type ModelSource,
   type MathRenderer,
   type ChartThreeDRenderer,
@@ -59,6 +60,7 @@ import {
   respondToWorkerSvgDecodeRequest,
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
+import { createAbortError, disposeOnAbort, loadRejection } from '@silurus/ooxml-core/internal/abort';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -182,6 +184,10 @@ function createParseWorker(): Worker {
 function xlsxWasmUrl(override: string | URL | undefined): string {
   return new URL(override ?? wasmAssetUrl, realmBaseUrl()).href;
 }
+
+/** The message of the AbortError a caller's `signal` rejects `load()` with. */
+const XLSX_LOAD_ABORTED = 'XLSX workbook load was aborted';
+
 /** Options for {@link XlsxWorkbook.load}. Extends the shared load-options type
  *  from `@silurus/ooxml-core` (`fonts`, `resourceLimits`, the
  *  deprecated `maxZipEntryBytes` alias, and `math`) with worker rendering. */
@@ -466,15 +472,27 @@ export class XlsxWorkbook {
 
   /** Parse an XLSX from a URL or ArrayBuffer. Cell-font theme selection uses a
    * snapshot of the viewer language; re-open to apply a language change. */
-  static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<XlsxWorkbook> {
+  static async load(
+    source: string | ArrayBuffer,
+    options: LoadOptions & LoadSignalOptions = {},
+  ): Promise<XlsxWorkbook> {
+    // The caller's signal (LoadSignalOptions) is observed only until this
+    // load settles; the options object below never holds it.
+    const { signal, ...rest } = options;
+    if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
-    opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
+    let opts: LoadOptions = { ...normalizeFontOptions(rest), regionalFormat: resolveRegionalFormat(rest.regionalFormat) };
     const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
     opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyXls !== undefined || opts.ods !== undefined)) {
-      return (await import('./internal/workbook-model-source.js')).loadXlsxModelSource(source, opts, XlsxWorkbook);
+      try {
+        return await (await import('./internal/workbook-model-source.js'))
+          .loadXlsxModelSource(source, opts, XlsxWorkbook, signal);
+      } catch (error) {
+        throw loadRejection(signal, error, XLSX_LOAD_ABORTED);
+      }
     }
     opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -502,12 +520,13 @@ export class XlsxWorkbook {
     const callerBuffer = typeof source === 'string' ? undefined : source;
     let buffer: ArrayBuffer;
     if (typeof source === 'string') {
-      const res = await fetch(source);
+      const res = await fetch(source, { signal });
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status} ${res.statusText}`);
       buffer = await res.arrayBuffer();
     } else {
       buffer = source;
     }
+    if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
     const preserveCallerBuffer = buffer === callerBuffer;
     metrics.setSourceBytes(buffer.byteLength);
@@ -532,8 +551,14 @@ export class XlsxWorkbook {
       : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, createParseWorker);
     const worker = await workerPool.acquire();
     let wb: XlsxWorkbook | undefined;
+    let releaseAbort = () => {};
     try {
-      wb = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);
+      const loading = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);
+      wb = loading;
+      // An abort tears the half-built workbook down at once, which rejects its
+      // pending worker requests so the awaits below end.
+      releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+      if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
       wb.metrics = metrics;
       await wb._load(
         buffer,
@@ -543,6 +568,9 @@ export class XlsxWorkbook {
         preserveCallerBuffer,
         rendererDescriptors ?? null,
       );
+      // A destroyed workbook must not be returned: an abort while the last
+      // await settled already tore it down.
+      if (signal?.aborted) throw createAbortError(XLSX_LOAD_ABORTED);
       metrics.checkpoint('workbook index ready');
       // Only a completed load's worker may serve the next document.
       worker.markLoaded();
@@ -555,10 +583,12 @@ export class XlsxWorkbook {
       worker.release(undefined);
       disposeRejectedLoad(worker.worker, rejectedWorkbook ? () => rejectedWorkbook.destroy() : undefined);
       throw error;
+    } finally {
+      releaseAbort();
     }
     } catch (error) {
       metrics.fail(error);
-      throw error;
+      throw loadRejection(signal, error, XLSX_LOAD_ABORTED);
     }
   }
 

@@ -20,6 +20,7 @@ import type { PptxFontDemandFacts } from '../font-requests.js';
 import { PptxPresentation, type LoadOptions } from '../presentation.js';
 import type { TableRowHeightRule } from '../types.js';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
 
 type MutablePresentation = {
   _metrics: OoxmlResourceMetricsSession;
@@ -62,7 +63,11 @@ type MutablePresentation = {
 export async function loadPptxModelSource(
   input: string | ArrayBuffer,
   opts: LoadOptions,
+  // The caller's LoadSignalOptions.signal. Any failure after it aborts is
+  // reported by PptxPresentation.load as its AbortError.
+  signal?: AbortSignal,
 ): Promise<PptxPresentation> {
+  const abortCheckpoint = () => { if (signal?.aborted) throw new Error('PPTX presentation load was aborted'); };
   const mode = opts.mode ?? 'main';
   // As PptxPresentation.load: the font-source module loads while the source parses.
   if (mode === 'main' && opts.fonts) void import('../font-source-load.js').catch(() => undefined);
@@ -77,16 +82,17 @@ export async function loadPptxModelSource(
     }
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
-      const response = await fetch(input);
+      const response = await fetch(input, { signal });
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
       buffer = await response.arrayBuffer();
     } else {
       buffer = input;
     }
+    abortCheckpoint();
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
     const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer));
-    if (!choice) return PptxPresentation.load(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
+    if (!choice) return PptxPresentation.load(buffer, { ...opts, legacyPpt: undefined, odp: undefined, signal });
     const load = beginModelSourceLoad(choice.source, 'pptx');
     // Row sizing follows the option that claimed the input: the `odp`
     // option (slot 1) sizes every table fixedUnlessSlack, so a provider whose
@@ -102,13 +108,18 @@ export async function loadPptxModelSource(
       const wiredWorker = sourceWorker(worker, load, tableRowHeightRule);
       const renderers = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
       let presentation: PptxPresentation | undefined;
+      let releaseAbort = () => {};
       try {
         // TypeScript's private constructor is compile-time only. This friend
         // module owns source setup; the returned object remains the public class.
         const Constructor = PptxPresentation as unknown as new (
           worker: Worker, mode: 'main' | 'worker', wasmUrl?: string | URL,
         ) => PptxPresentation;
-        presentation = new Constructor(wiredWorker, mode, opts.wasmUrl);
+        const loading = new Constructor(wiredWorker, mode, opts.wasmUrl);
+        presentation = loading;
+        // As PptxPresentation.load: an abort destroys the half-built deck.
+        releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+        abortCheckpoint();
         const state = presentation as unknown as MutablePresentation;
         state._metrics = metrics;
         state._cjkFallback = resolveCjkFallback(opts.cjkFallback);
@@ -147,6 +158,7 @@ export async function loadPptxModelSource(
             state._preflight.fontPreloadDemand,
           );
         }
+        abortCheckpoint();
         metrics.succeed({ slides: presentation.slideCount });
         load.release();
         return presentation;
@@ -154,6 +166,8 @@ export async function loadPptxModelSource(
         const rejected = presentation;
         disposeRejectedLoad(worker, rejected ? () => rejected.destroy() : undefined);
         throw error;
+      } finally {
+        releaseAbort();
       }
     } finally {
       load.release();

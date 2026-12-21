@@ -104,6 +104,25 @@ export interface ProgressiveLayoutPartial {
 }
 
 /**
+ * Cancellation for the headless engine factories `DocxDocument.load`,
+ * `PptxPresentation.load` and `XlsxWorkbook.load`. Not part of
+ * {@link LoadOptions}: Viewers own their loads and stop them with
+ * `load()` supersession and `destroy()`.
+ */
+export interface LoadSignalOptions {
+  /**
+   * Abort the load before it settles. `load()` then rejects with an `Error`
+   * named `AbortError`, and everything the load had started (fetch, worker,
+   * fonts) is released. The signal is observed only until `load()` settles —
+   * with `progressiveLayout`, until it resolves on the first published
+   * prefix. After that it is ignored: call `destroy()` on the engine.
+   * Synchronous parsing or layout work already running is not interrupted;
+   * the abort takes effect at its next checkpoint.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/**
  * Common load-time options shared by the docx / pptx / xlsx
  * `Document.load` / `Presentation.load` / `Workbook.load` factories and their
  * viewer wrappers.

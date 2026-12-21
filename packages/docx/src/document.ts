@@ -24,6 +24,7 @@ import {
   resolveOoxmlContainer,
   toArrayBuffer,
   type LoadOptions as CoreLoadOptions,
+  type LoadSignalOptions,
   type ModelSource,
   type ProgressiveLayoutPartial,
   type ProgressiveLayoutProgress,
@@ -111,6 +112,7 @@ import { layoutDocumentInputAsync } from './layout/document.js';
 import { isProvisionalLayout, markProvisionalLayout } from './review-projection.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
 import { PaginationAbortError, PaginationSuspension } from './layout/pagination-scheduler.js';
+import { loadRejection } from '@silurus/ooxml-core/internal/abort';
 import { normalizeLayoutOptions, type LayoutOptions } from './layout/options.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { publishDocxLayout } from './document-layout-events.js';
@@ -303,9 +305,12 @@ export interface LoadOptions extends CoreLoadOptions {
   currentDate?: Date | number;
 }
 
-/** Internal viewer ownership signal. Kept outside LoadOptions so the public
- * load contract and declaration baseline do not acquire a cancellation option. */
+/** Internal viewer ownership signal: a viewer's load control (abort plus view
+ * toggles). Kept outside LoadOptions; the public `LoadSignalOptions.signal` of
+ * {@link DocxDocument.load} is mapped onto the same control. */
 export const docxViewerLoadSignal = Symbol('docxViewerLoadSignal');
+/** The message of the AbortError a caller's `signal` rejects `load()` with. */
+const DOCX_LOAD_ABORTED = 'DOCX document load was aborted';
 export interface DocxViewerLoadControl {
   readonly signal: AbortSignal;
   /** Defined only after an explicit view toggle during this load. */
@@ -636,27 +641,46 @@ export class DocxDocument {
     this._bridge.post({ type: 'init', wasmUrl: docxWasmUrl(wasmUrlOverride) } satisfies WorkerRequest);
   }
 
-  static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<DocxDocument> {
-    const control = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
+  static async load(
+    source: string | ArrayBuffer,
+    opts: LoadOptions & LoadSignalOptions = {},
+  ): Promise<DocxDocument> {
+    const viewerControl = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
+    // A caller's `signal` (LoadSignalOptions) drives the same machinery as a
+    // viewer's internal control, as a control with no view toggles. A viewer
+    // load ignores any `signal` its options carry: the viewer owns that load.
+    const publicSignal = viewerControl ? undefined : opts.signal;
+    const control: DocxViewerLoadControl | undefined = viewerControl ?? (publicSignal
+      ? { signal: publicSignal, requestedView: () => undefined, subscribeViewChange: () => () => {} }
+      : undefined);
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
     opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {}, {
       regionalFormat: resolveRegionalFormat(opts.regionalFormat),
     });
+    // The signal travels as the control only; the options object never holds it.
+    delete (opts as LoadSignalOptions & { signal?: AbortSignal }).signal;
     const signal = control?.signal;
+    // A viewer tells its own aborts apart by PaginationAbortError; a caller's
+    // signal rejects with the shared AbortError (loadRejection).
+    const rejection = (error: unknown) => loadRejection(publicSignal, error, DOCX_LOAD_ABORTED);
     const checkAbort = () => {
       if (signal?.aborted) throw new PaginationAbortError();
     };
-    checkAbort();
+    if (signal?.aborted) throw rejection(new PaginationAbortError());
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyDoc !== undefined || opts.odt !== undefined)) {
-      const { loadDocxModelSource } = await import('./internal/document-model-source.js');
-      const modelDocument = await loadDocxModelSource(source, opts, control);
-      if (signal?.aborted) {
-        modelDocument.destroy();
-        throw new PaginationAbortError();
+      try {
+        const { loadDocxModelSource } = await import('./internal/document-model-source.js');
+        const modelDocument = await loadDocxModelSource(source, opts, control);
+        if (signal?.aborted) {
+          modelDocument.destroy();
+          throw new PaginationAbortError();
+        }
+        return modelDocument;
+      } catch (error) {
+        throw rejection(error);
       }
-      return modelDocument;
     }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -1168,7 +1192,7 @@ export class DocxDocument {
     }
     } catch (error) {
       metrics.fail(error);
-      throw error;
+      throw rejection(error);
     }
   }
 

@@ -35,6 +35,7 @@ import {
   toArrayBuffer,
   OoxmlResourceLimitError,
   type LoadOptions as CoreLoadOptions,
+  type LoadSignalOptions,
   type ModelSource,
   type ProgressiveLayoutPartial,
   type ProgressiveLayoutProgress,
@@ -66,6 +67,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
+import { createAbortError, disposeOnAbort, loadRejection } from '@silurus/ooxml-core/internal/abort';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
@@ -179,6 +181,9 @@ export type LoadOptions = CoreLoadOptions & {
    * directly and does not call this observer. Observer failures are isolated. */
   onLayoutComplete?: (error?: unknown) => void;
 };
+
+/** The message of the AbortError a caller's `signal` rejects `load()` with. */
+const PPTX_LOAD_ABORTED = 'PPTX presentation load was aborted';
 
 interface ProgressiveLoad {
   readonly onProgress?: LoadOptions['onLayoutProgress'];
@@ -484,15 +489,23 @@ export class PptxPresentation {
   /** Parse a PPTX from URL or ArrayBuffer. */
   static async load(
     source: string | ArrayBuffer,
-    opts: LoadOptions = {},
+    options: LoadOptions & LoadSignalOptions = {},
   ): Promise<PptxPresentation> {
+    // The caller's signal (LoadSignalOptions) is observed only until this
+    // load settles; the options object below never holds it.
+    const { signal, ...rest } = options;
+    if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
-    opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
+    const opts: LoadOptions = { ...normalizeFontOptions(rest), regionalFormat: resolveRegionalFormat(rest.regionalFormat) };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyPpt !== undefined || opts.odp !== undefined)) {
-      const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
-      return loadPptxModelSource(source, opts);
+      try {
+        const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
+        return await loadPptxModelSource(source, opts, signal);
+      } catch (error) {
+        throw loadRejection(signal, error, PPTX_LOAD_ABORTED);
+      }
     }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -514,12 +527,13 @@ export class PptxPresentation {
     }
     let buffer: ArrayBuffer;
     if (typeof source === 'string') {
-      const res = await fetch(source);
+      const res = await fetch(source, { signal });
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status} ${res.statusText}`);
       buffer = await res.arrayBuffer();
     } else {
       buffer = source;
     }
+    if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
     // Resolve the container on the main thread — before spinning up the worker.
     // A normal ZIP passes through unchanged; an Agile-encrypted CFB is decrypted
     // when `opts.password` is supplied ([MS-OFFCRYPTO]); a password-protected
@@ -546,8 +560,15 @@ export class PptxPresentation {
       : workerRecyclingPool(`pptx:parse:${wasmUrl}`, createParseWorker);
     const worker = await workerPool.acquire();
     let pres: PptxPresentation | undefined;
+    let releaseAbort = () => {};
     try {
-      pres = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
+      const loading = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
+      pres = loading;
+      // An abort tears the half-built presentation down at once: its pending
+      // worker requests reject, and destroy() settles a progressive load's
+      // first publication, so the awaits below end.
+      releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+      if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
       pres._metrics = metrics;
       if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
         console.warn(
@@ -610,6 +631,9 @@ export class PptxPresentation {
           pres._preflight.fontPreloadDemand,
         );
       }
+      // A destroyed presentation must not be returned: an abort while the last
+      // await settled already tore it down.
+      if (signal?.aborted) throw createAbortError(PPTX_LOAD_ABORTED);
       // Only a completed load's worker may serve the next document.
       worker.markLoaded();
       metrics.succeed({ slides: pres.slideCount });
@@ -621,10 +645,12 @@ export class PptxPresentation {
       worker.release(undefined);
       disposeRejectedLoad(worker.worker, rejectedPresentation ? () => rejectedPresentation.destroy() : undefined);
       throw error;
+    } finally {
+      releaseAbort();
     }
     } catch (error) {
       metrics.fail(error);
-      throw error;
+      throw loadRejection(signal, error, PPTX_LOAD_ABORTED);
     }
   }
 
@@ -2011,6 +2037,18 @@ export class PptxPresentation {
     this._availableSlideCount = 0;
     this._layoutLifecycle.succeed();
     this._layoutCompletion = null;
+    // A progressive load destroyed before load() resolved (its signal aborted,
+    // or the load failed) would otherwise await its first publication forever:
+    // every later publication or failure path returns early once destroyed.
+    // Rejecting a publication that already resolved is a no-op. The catch
+    // only marks the rejection observed for a load that stopped before
+    // awaiting it; an awaiting load() still receives it.
+    const progressive = this._progressive;
+    if (progressive && !progressive.settled) {
+      progressive.settled = true;
+      void progressive.firstPublication.promise.catch(() => undefined);
+      progressive.firstPublication.reject(new Error('PPTX presentation was destroyed before load() settled'));
+    }
     this._progressive = null;
     this._parseRequestId = null;
     this._wakeLayoutWaiters();

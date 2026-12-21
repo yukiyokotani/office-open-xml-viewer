@@ -1353,6 +1353,9 @@ interface LoadOptions__emitterCollision1 {
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
 }
+export interface LoadSignalOptions {
+    readonly signal?: AbortSignal;
+}
 export interface MatchRunSlice {
     runIndex: number;
     start: number;
@@ -1875,7 +1878,7 @@ export interface PptxPartFailure {
     readonly message: string;
 }
 export class PptxPresentation {
-    static load(source: string | ArrayBuffer, opts?: LoadOptions): Promise<PptxPresentation>;
+    static load(source: string | ArrayBuffer, options?: LoadOptions & LoadSignalOptions): Promise<PptxPresentation>;
     get slideCount(): number;
     get availableSlideCount(): number;
     get partFailures(): readonly PptxPartFailure[];

@@ -11,6 +11,7 @@ import {
   OoxmlResourceMetricsSession,
   type NormalizedOoxmlResourcePolicy,
 } from '@silurus/ooxml-core/worker';
+import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
 import { beginModelSourceLoad, effectiveModelSources, modelSourceWorker, selectModelSource } from '@silurus/ooxml-core/internal/model-source';
 import { computeMdw, pinXlsxGridGeometry } from '../renderer.js';
 import { respondToHostLayoutRequest } from './host-layout.js';
@@ -37,7 +38,11 @@ export async function loadXlsxModelSource(
   input: string | ArrayBuffer,
   opts: LoadOptions,
   workbookType: typeof import('../workbook.js')['XlsxWorkbook'],
+  // The caller's LoadSignalOptions.signal. Any failure after it aborts is
+  // reported by XlsxWorkbook.load as its AbortError.
+  signal?: AbortSignal,
 ): Promise<XlsxWorkbook> {
+  const abortCheckpoint = () => { if (signal?.aborted) throw new Error('XLSX workbook load was aborted'); };
   const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
   opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
   opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
@@ -54,16 +59,17 @@ export async function loadXlsxModelSource(
     }
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
-      const response = await fetch(input);
+      const response = await fetch(input, { signal });
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
       buffer = await response.arrayBuffer();
     } else {
       buffer = input;
     }
+    abortCheckpoint();
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
     const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer));
-    if (!selected) return workbookType.load(buffer, { ...opts, legacyXls: undefined, ods: undefined });
+    if (!selected) return workbookType.load(buffer, { ...opts, legacyXls: undefined, ods: undefined, signal });
     // The caller already owns this public constructor. Passing it avoids a
     // static source-only back-edge that splits the ordinary workbook graph;
     // source overrides remain confined to this admitted source's subclass.
@@ -100,14 +106,20 @@ export async function loadXlsxModelSource(
         : new (await import('../worker-source.ts?worker&inline')).default();
       let workbook: SourceWorkbook | undefined;
       const wiredWorker = sourceWorker(worker, load, opts, (mdw) => { if (workbook) workbook.sourceMdw = mdw; });
+      let releaseAbort = () => {};
       try {
-        workbook = new SourceWorkbook(wiredWorker, mode, opts.wasmUrl);
+        const loading = new SourceWorkbook(wiredWorker, mode, opts.wasmUrl);
+        workbook = loading;
+        // As XlsxWorkbook.load: an abort destroys the half-built workbook.
+        releaseAbort = disposeOnAbort(signal, () => loading.destroy());
+        abortCheckpoint();
         const state = workbook as unknown as MutableWorkbook;
         state.metrics = metrics;
         await state._load(buffer, opts, resourceOptions.policy, (usage) => metrics.observeUsage(usage), true);
         if (workbook.sourceMdw !== undefined && state.parsedWorkbook) {
           state.parsedWorkbook.layoutMetrics = { maximumDigitWidth: workbook.sourceMdw };
         }
+        abortCheckpoint();
         metrics.checkpoint('workbook index ready');
         metrics.succeed({ sheets: workbook.sheetCount });
         load.release();
@@ -116,6 +128,8 @@ export async function loadXlsxModelSource(
         const rejected = workbook;
         disposeRejectedLoad(worker, rejected ? () => rejected.destroy() : undefined);
         throw error;
+      } finally {
+        releaseAbort();
       }
     } finally {
       load.release();

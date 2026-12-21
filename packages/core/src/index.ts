@@ -82,6 +82,7 @@ export type {
 } from './types/chart';
 export type {
   LoadOptions,
+  LoadSignalOptions,
   OoxmlResourceLimit,
   OoxmlResourceLimits,
   ProgressiveLayoutProgress,

@@ -1,0 +1,238 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { OoxmlResourceUsageSnapshot, WorkerLike } from '@silurus/ooxml-core';
+import { DocxDocument, docxViewerLoadSignal, type LoadOptions } from './document.js';
+import { PaginationAbortError } from './layout/pagination-scheduler.js';
+import { layoutSourceStore } from './layout-source-model-adapter.js';
+import { installStubCanvas, syntheticDocxModel } from './testing/synthetic-document.js';
+import { installDeterministicPaginationHost } from './testing/deterministic-pagination-host.js';
+
+// #2674: `DocxDocument.load(source, { signal })` (LoadSignalOptions). The
+// caller's signal drives the viewer's internal load control; every abort
+// rejects with the shared AbortError, and the signal is observed only until
+// load() settles.
+
+const messages: unknown[] = [];
+let onPost: ((message: unknown) => void) | null = null;
+let terminated = 0;
+
+class SilentWorker implements WorkerLike {
+  postMessage(message: unknown): void {
+    messages.push(message);
+    onPost?.(message);
+  }
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  terminate(): void { terminated++; }
+}
+
+const globals = globalThis as Record<string, unknown>;
+const originals = { Worker: globals.Worker, location: globals.location };
+
+const USAGE: OoxmlResourceUsageSnapshot = {
+  archiveEntryCount: 1,
+  declaredInflatedBytes: 0,
+  largestInflatedEntryBytes: 0,
+  distinctInflatedBytes: 0,
+  operationInflatedBytes: 0,
+};
+
+beforeAll(() => {
+  installStubCanvas();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  globals.Worker = originals.Worker;
+  globals.location = originals.location;
+  messages.length = 0;
+  onPost = null;
+  terminated = 0;
+});
+
+function installWorker(): void {
+  globals.Worker = SilentWorker;
+  globals.location = { href: 'http://localhost/' };
+}
+
+/** Stub the WASM parse with a synthetic document of `paragraphs` body entries. */
+function installMainModeParse(paragraphs: number): void {
+  installWorker();
+  vi.spyOn(
+    DocxDocument.prototype as unknown as { _parse(): Promise<void> },
+    '_parse',
+  ).mockImplementation(async function (this: DocxDocument) {
+    const doc = this as unknown as { _document: unknown; _source: unknown; _meta: unknown };
+    const model = syntheticDocxModel('plain', { paragraphs, wordsPerParagraph: 120 });
+    doc._document = model;
+    doc._source = layoutSourceStore(model);
+    doc._meta = null;
+  });
+  vi.spyOn(
+    DocxDocument.prototype as unknown as { _resourceUsage(): Promise<OoxmlResourceUsageSnapshot> },
+    '_resourceUsage',
+  ).mockResolvedValue(USAGE);
+}
+
+/** A signal whose abort listeners are counted, so a test can prove load()
+ * leaves none behind. */
+function countedSignal(): { controller: AbortController; live: () => number } {
+  const controller = new AbortController();
+  const listeners = new Set<unknown>();
+  const signal = controller.signal;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
+    if (type === 'abort') listeners.add(listener);
+    add(type, listener, options);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((type: string, listener: EventListener, options?: EventListenerOptions) => {
+    if (type === 'abort') listeners.delete(listener);
+    remove(type, listener, options);
+  }) as typeof signal.removeEventListener;
+  return { controller, live: () => listeners.size };
+}
+
+function expectLoadAbort(error: unknown): void {
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).name).toBe('AbortError');
+  expect((error as Error).message).toBe('DOCX document load was aborted');
+  expect(error).not.toBeInstanceOf(PaginationAbortError);
+}
+
+describe('DocxDocument.load signal', () => {
+  it('rejects an already-aborted signal before fetching or starting a worker', async () => {
+    installWorker();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    controller.abort(new Error('caller reason'));
+    const error = await DocxDocument.load('http://localhost/a.docx', { signal: controller.signal })
+      .catch((e: unknown) => e);
+    expectLoadAbort(error);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+  });
+
+  it('aborts the fetch and reports the shared AbortError, not the fetch rejection', async () => {
+    installWorker();
+    let fetchSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        const onAbort = () => {
+          fetchSignal?.removeEventListener('abort', onAbort);
+          reject(new DOMException('fetch aborted', 'AbortError'));
+        };
+        fetchSignal?.addEventListener('abort', onAbort);
+      });
+    }));
+    const { controller, live } = countedSignal();
+    const loading = DocxDocument.load('http://localhost/a.docx', { signal: controller.signal });
+    await Promise.resolve();
+    expect(fetchSignal).toBe(controller.signal);
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    expect(messages).toEqual([]);
+    expect(live()).toBe(0);
+  });
+
+  it('aborts a model-source fetch with the same AbortError', async () => {
+    installWorker();
+    let fetchSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        const onAbort = () => {
+          fetchSignal?.removeEventListener('abort', onAbort);
+          reject(new DOMException('fetch aborted', 'AbortError'));
+        };
+        fetchSignal?.addEventListener('abort', onAbort);
+      });
+    }));
+    const { controller, live } = countedSignal();
+    // The source is never consulted: the fetch is aborted before selection.
+    const loading = DocxDocument.load('http://localhost/a.doc', {
+      signal: controller.signal,
+      legacyDoc: {} as never,
+    });
+    await vi.waitFor(() => expect(fetchSignal).toBe(controller.signal));
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    expect(live()).toBe(0);
+  });
+
+  it('ends a pending worker parse by tearing the document down', async () => {
+    installWorker();
+    const { controller, live } = countedSignal();
+    onPost = (message) => {
+      if ((message as { type?: string }).type === 'parse') controller.abort();
+    };
+    const error = await DocxDocument.load(new ArrayBuffer(0), { signal: controller.signal })
+      .catch((e: unknown) => e);
+    expectLoadAbort(error);
+    expect(messages.some((m) => (m as { type?: string }).type === 'parse')).toBe(true);
+    expect(live()).toBe(0);
+  });
+
+  it('rejects a progressive load aborted before its first publication without layout callbacks', async () => {
+    installMainModeParse(30);
+    installDeterministicPaginationHost();
+    const { controller, live } = countedSignal();
+    const completions: unknown[] = [];
+    const partials: unknown[] = [];
+    let progressAfterAbort = 0;
+    const error = await DocxDocument.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      progressiveLayout: true,
+      onLayoutProgress: () => {
+        if (controller.signal.aborted) progressAfterAbort++;
+        else controller.abort();
+      },
+      onLayoutPartial: (partial) => partials.push(partial),
+      onLayoutComplete: (e) => completions.push(e),
+    }).catch((e: unknown) => e);
+    expectLoadAbort(error);
+    // Let any stray background work run before checking the callbacks.
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(progressAfterAbort).toBe(0);
+    expect(partials).toEqual([]);
+    expect(completions).toEqual([]);
+    expect(live()).toBe(0);
+  }, 300_000);
+
+  it('ignores the signal once load() resolved, including progressive background layout', async () => {
+    installMainModeParse(30);
+    installDeterministicPaginationHost();
+    const { controller, live } = countedSignal();
+    const completions: unknown[] = [];
+    const doc = await DocxDocument.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      progressiveLayout: true,
+      onLayoutComplete: (e) => completions.push(e),
+    });
+    expect(live()).toBe(0);
+    controller.abort();
+    await doc.waitUntilLayoutComplete();
+    expect(completions).toEqual([undefined]);
+    expect(doc.layoutComplete).toBe(true);
+    expect(doc.pageCount).toBeGreaterThan(0);
+    doc.destroy();
+  }, 300_000);
+
+  it('keeps a viewer load on its own control and drops a stray signal', async () => {
+    installMainModeParse(3);
+    const stray = new AbortController();
+    stray.abort();
+    const doc = await DocxDocument.load(new ArrayBuffer(0), {
+      signal: stray.signal,
+      [docxViewerLoadSignal]: {
+        signal: new AbortController().signal,
+        requestedView: () => undefined,
+        subscribeViewChange: () => () => undefined,
+      },
+    } as LoadOptions);
+    expect(doc.pageCount).toBeGreaterThan(0);
+    doc.destroy();
+  });
+});

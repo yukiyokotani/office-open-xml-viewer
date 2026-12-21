@@ -585,6 +585,21 @@ document.destroy(); // release it yourself when every pane is gone
 `PptxViewer` and `PptxScrollViewer` use `fromPresentation(...)`; `XlsxViewer`
 and `XlsxSheetViewer` use `fromWorkbook(...)`.
 
+An engine load can be cancelled with `signal` (`LoadSignalOptions`), accepted
+by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` only.
+Aborting rejects `load()` with an `Error` named `AbortError` and releases the
+fetch, worker and fonts the load had started. The signal is observed until
+`load()` settles; with `progressiveLayout`, that is when it resolves on the
+first published pages. After that, call `destroy()`. Viewers do not take a
+`signal`: a newer `viewer.load()` or `viewer.destroy()` stops their load.
+
+```typescript
+const controller = new AbortController();
+const loading = DocxDocument.load('/document.docx', { signal: controller.signal });
+controller.abort(); // e.g. the user closed the tab
+await loading; // rejects with an AbortError
+```
+
 ### Progressive DOCX layout
 
 For a large DOCX file, set `progressiveLayout: true` to resolve `load()` when the

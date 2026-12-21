@@ -1,0 +1,154 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WorkerLike } from '@silurus/ooxml-core';
+import { XlsxWorkbook } from './workbook.js';
+
+// #2674: `XlsxWorkbook.load(source, { signal })` (LoadSignalOptions). XLSX has
+// no progressive load, so the signal covers fetch, container and worker parse.
+
+const messages: unknown[] = [];
+let onPost: ((message: unknown) => void) | null = null;
+
+class SilentWorker implements WorkerLike {
+  postMessage(message: unknown): void {
+    messages.push(message);
+    onPost?.(message);
+  }
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  terminate(): void {}
+}
+
+const G = globalThis as Record<string, unknown>;
+const originals = { Worker: G.Worker, OffscreenCanvas: G.OffscreenCanvas, location: G.location };
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  G.Worker = originals.Worker;
+  G.OffscreenCanvas = originals.OffscreenCanvas;
+  G.location = originals.location;
+  messages.length = 0;
+  onPost = null;
+});
+
+function installWorker(): void {
+  G.Worker = SilentWorker;
+  G.OffscreenCanvas = class {};
+  G.location = { href: 'http://localhost/' };
+}
+
+const isParse = (message: unknown) => (message as { type?: string }).type === 'parse';
+
+/** A signal whose abort listeners are counted, so a test can prove load()
+ * leaves none behind. */
+function countedSignal(): { controller: AbortController; live: () => number } {
+  const controller = new AbortController();
+  const listeners = new Set<unknown>();
+  const signal = controller.signal;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
+    if (type === 'abort') listeners.add(listener);
+    add(type, listener, options);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((type: string, listener: EventListener, options?: EventListenerOptions) => {
+    if (type === 'abort') listeners.delete(listener);
+    remove(type, listener, options);
+  }) as typeof signal.removeEventListener;
+  return { controller, live: () => listeners.size };
+}
+
+function expectLoadAbort(error: unknown): void {
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).name).toBe('AbortError');
+  expect((error as Error).message).toBe('XLSX workbook load was aborted');
+}
+
+describe('XlsxWorkbook.load signal', () => {
+  it('rejects an already-aborted signal before fetching or starting a worker', async () => {
+    installWorker();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    controller.abort(new Error('caller reason'));
+    expectLoadAbort(await XlsxWorkbook.load('http://localhost/a.xlsx', { signal: controller.signal })
+      .catch((e: unknown) => e));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+  });
+
+  it('aborts the fetch and reports the shared AbortError, not the fetch rejection', async () => {
+    installWorker();
+    let fetchSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        const onAbort = () => {
+          fetchSignal?.removeEventListener('abort', onAbort);
+          reject(new DOMException('fetch aborted', 'AbortError'));
+        };
+        fetchSignal?.addEventListener('abort', onAbort);
+      });
+    }));
+    const { controller, live } = countedSignal();
+    const loading = XlsxWorkbook.load('http://localhost/a.xlsx', { signal: controller.signal });
+    await Promise.resolve();
+    expect(fetchSignal).toBe(controller.signal);
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    expect(messages).toEqual([]);
+    expect(live()).toBe(0);
+  });
+
+  it('aborts a model-source fetch with the same AbortError', async () => {
+    installWorker();
+    let fetchSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        const onAbort = () => {
+          fetchSignal?.removeEventListener('abort', onAbort);
+          reject(new DOMException('fetch aborted', 'AbortError'));
+        };
+        fetchSignal?.addEventListener('abort', onAbort);
+      });
+    }));
+    const { controller, live } = countedSignal();
+    // The source is never consulted: the fetch is aborted before selection.
+    const loading = XlsxWorkbook.load('http://localhost/a.xls', {
+      signal: controller.signal,
+      legacyXls: {} as never,
+    });
+    await vi.waitFor(() => expect(fetchSignal).toBe(controller.signal));
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    expect(live()).toBe(0);
+  });
+
+  it('ends a pending worker parse by tearing the workbook down', async () => {
+    installWorker();
+    const { controller, live } = countedSignal();
+    onPost = (message) => { if (isParse(message)) controller.abort(); };
+    expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(0), { signal: controller.signal })
+      .catch((e: unknown) => e));
+    expect(messages.some(isParse)).toBe(true);
+    expect(live()).toBe(0);
+  });
+
+  it('ignores the signal once load() resolved and leaves no listener on it', async () => {
+    installWorker();
+    vi.spyOn(
+      XlsxWorkbook.prototype as unknown as { _load(): Promise<void> },
+      '_load',
+    ).mockImplementation(async function (this: XlsxWorkbook) {
+      (this as unknown as { parsedWorkbook: unknown }).parsedWorkbook = { workbook: { sheets: [{ name: 'Sheet1' }] } };
+    });
+    const { controller, live } = countedSignal();
+    const workbook = await XlsxWorkbook.load(new ArrayBuffer(0), { signal: controller.signal });
+    expect(live()).toBe(0);
+    controller.abort();
+    // Not torn down: the parsed metadata destroy() drops is still there.
+    expect(workbook.sheetCount).toBe(1);
+    workbook.destroy();
+  });
+});

@@ -3,6 +3,8 @@ export {
   type LoadOptions,
   type RenderViewportToBitmapOptions,
 } from './workbook.js';
+// Cancellation for the engine `load()` factories (not the Viewers).
+export type { LoadSignalOptions } from '@silurus/ooxml-core';
 export { XlsxViewer, XlsxSheetViewer } from './viewer.js';
 // Resolved list-validation values (reachable via XlsxWorkbook.resolveValidationList).
 export type { ResolvedList } from './validation-list.js';
