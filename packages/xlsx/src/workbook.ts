@@ -480,11 +480,11 @@ export class XlsxWorkbook {
     return engineLoad(
       options,
       XLSX_LOAD_ABORTED,
-      (opts, signal, cancellation) => XlsxWorkbook.acquire(source, opts, signal, cancellation),
+      (opts, signal, cancellation) => XlsxWorkbook._acquire(source, opts, signal, cancellation),
     );
   }
 
-  private static async acquire(
+  private static async _acquire(
     source: string | ArrayBuffer,
     rest: LoadOptions,
     signal: AbortSignal | undefined,
@@ -500,7 +500,7 @@ export class XlsxWorkbook {
       return (await import('./internal/workbook-model-source.js'))
         .loadXlsxModelSource(
           source, opts, XlsxWorkbook, signal, cancellation,
-          (buffer, unclaimed) => XlsxWorkbook.acquire(buffer, unclaimed, signal, cancellation),
+          (buffer, unclaimed) => XlsxWorkbook._acquire(buffer, unclaimed, signal, cancellation),
         );
     }
     opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };

@@ -254,7 +254,9 @@ export interface AdmittedModelSourceLoad {
 export function beginModelSourceLoad(
   source: ModelSource,
   target: ModelSourceTarget,
-  cancellation?: LoadCancellation,
+  // Structural: a format's declaration build may resolve this module and
+  // internal/abort to different copies, which a private member would split.
+  cancellation?: Pick<LoadCancellation, 'cancelled' | 'add'>,
 ): AdmittedModelSourceLoad {
   const load: unknown = source.beginLoad();
   if (typeof load !== 'object' || load === null) {
