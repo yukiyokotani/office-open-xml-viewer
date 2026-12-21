@@ -10,7 +10,7 @@ import { optionalHyphenBreakAllowed } from '../line-breaker/optional-hyphens.js'
 import { tabAlignmentRole, wordTabGlueUnit } from '../line-breaker/tabs.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import type { DocTableCell } from '../types.js';
-import type { ParagraphLayoutContext } from '../layout-context.js';
+import { establishedParagraphContext, type ParagraphLayoutContext } from '../layout-context.js';
 import {
   buildFont,
   buildSegments,
@@ -839,13 +839,18 @@ function logicalLineInterval(
 
 export function measureParagraphIntrinsicWidths(
   paragraph: ParagraphLayoutSource,
-  context: ParagraphLayoutContext,
+  tablesContext: ParagraphLayoutContext,
   maximumWidthPt: number,
   measurer: TextMeasurer,
   environment: ParagraphMeasurementEnvironment,
   numbering?: NumberingMarkerGeometry,
   options: ParagraphIntrinsicWidthOptions = {},
 ): ParagraphIntrinsicWidths {
+  // WORD_KINSOKU_TABLES library policy: the minima keep the established
+  // rules, segment seams included. The per-language tables glue members of
+  // their start table the established table lacks, which could only widen a
+  // minimum, and no control measures their AutoFit effect.
+  const context = establishedParagraphContext(tablesContext);
   if (!Number.isFinite(maximumWidthPt) || maximumWidthPt < 0) {
     throw new RangeError('maximumWidthPt must be finite and non-negative');
   }
@@ -871,6 +876,7 @@ export function measureParagraphIntrinsicWidths(
     paragraphRtl: context.baseRtl,
     autoSpaceDE: paragraph.autoSpaceDE,
     autoSpaceDN: paragraph.autoSpaceDN,
+    kinsoku: context.kinsoku,
   });
   // A VML horizontal rule whose length is a share of the page width
   // (WORD_VML_HORIZONTAL_RULE_PERCENT) asks the cell for no width and may

@@ -617,6 +617,30 @@ pub struct EmbeddedFont {
     pub font_key: String,
 }
 
+/// One §17.15.1.58/.59 custom kinsoku set (`CT_Kinsoku`): `w:lang` and `w:val`.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct KinsokuCustomTable {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    pub val: String,
+}
+
+/// The §17.15.1.58/.59 custom kinsoku sets of `word/settings.xml`, each with
+/// its own `w:lang`, in document order.
+#[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct KinsokuCustomTables {
+    /// `w:noLineBreaksBefore`: characters that cannot begin a line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_line_breaks_before: Option<Vec<KinsokuCustomTable>>,
+    /// `w:noLineBreaksAfter`: characters that cannot end a line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_line_breaks_after: Option<Vec<KinsokuCustomTable>>,
+}
+
 /// Document-wide settings surfaced from `word/settings.xml`. Only the
 /// typography settings the renderer needs are extracted.
 #[derive(Serialize, Debug, Clone, Default)]
@@ -648,15 +672,26 @@ pub struct DocumentSettings {
     /// `None` and `Some(true)` identically. `Some(false)` disables kinsoku.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kinsoku: Option<bool>,
-    /// §17.15.1.60 `w:noLineBreaksBefore@w:val` — custom set of characters that
-    /// cannot begin a line (行頭禁則). When present it REPLACES the application
-    /// default set. Multiple per-`w:lang` elements are concatenated.
+    /// §17.15.1.59 `w:noLineBreaksBefore@w:val` — custom set of characters that
+    /// cannot begin a line (行頭禁則). Multiple per-`w:lang` elements are
+    /// concatenated. Kept for model consumers; the renderer reads
+    /// `kinsoku_custom_tables`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_line_breaks_before: Option<String>,
-    /// §17.15.1.59 `w:noLineBreaksAfter@w:val` — custom set of characters that
-    /// cannot end a line (行末禁則). Replaces the default when present.
+    /// §17.15.1.58 `w:noLineBreaksAfter@w:val` — custom set of characters that
+    /// cannot end a line (行末禁則), concatenated as `no_line_breaks_before`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_line_breaks_after: Option<String>,
+    /// The same custom sets, one per `w:lang`. The renderer applies the set
+    /// for the document's East Asian language, which then REPLACES that
+    /// language's default set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kinsoku_custom_tables: Option<KinsokuCustomTables>,
+    /// §17.7.2 `w:docDefaults/w:rPrDefault/w:rPr/w:lang@w:eastAsia`
+    /// (§17.3.2.20, from `word/styles.xml`, ASCII-lowercased): the document's
+    /// default East Asian language, which selects the kinsoku tables.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub east_asia_language: Option<String>,
     /// §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     /// justification (ST_Jc math). `None` when absent; the renderer then falls
     /// back to the spec default `centerGroup`.

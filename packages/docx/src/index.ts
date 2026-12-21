@@ -240,6 +240,10 @@ export { noteText } from './types';
 export type {
   DocxDocumentModel,
   DocSettings,
+  // Custom kinsoku sets (reachable via DocSettings.kinsokuCustomTables,
+  // ECMA-376 §17.15.1.58/.59).
+  DocKinsokuCustomTable,
+  DocKinsokuCustomTables,
   // Embedded-font reference (reachable via DocxDocumentModel.embeddedFonts,
   // ECMA-376 §17.8.3.3-.6). The viewer de-obfuscates + registers these.
   EmbeddedFontRef,

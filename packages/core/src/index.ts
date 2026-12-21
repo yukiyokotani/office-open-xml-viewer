@@ -727,10 +727,13 @@ export {
   type VisualSegment,
   type SegmentPart,
 } from './text/bidi';
-export type { KinsokuRules } from './text/kinsoku';
+export type { KinsokuRules, WordKinsokuLanguage, WordKinsokuTable, WordKinsokuCustomTable } from './text/kinsoku';
 export {
   resolveKinsokuRules,
   DEFAULT_KINSOKU_RULES,
+  WORD_KINSOKU_TABLES,
+  wordKinsokuLanguage,
+  resolveWordKinsokuRules,
   kinsokuAdjustedSplit,
   crossRunKinsokuRetract,
 } from './text/kinsoku';

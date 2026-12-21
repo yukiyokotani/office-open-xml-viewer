@@ -857,6 +857,7 @@ function buildLayoutSourceModelAdapter(
   // Project the body input before sealing the store. The source store must own
   // only the resulting plain snapshot; retaining a lazy closure here would keep
   // the complete private parser model reachable for the store lifetime.
+  const { establishedKinsoku, ...documentSettingsWithoutEstablished } = documentLayoutSettings;
   const source = sealLayoutSourceStore({
     bodyLayoutInput: withCanonicalNoteSeparators(
       bodyLayoutInput, reservedSeparators?.roles, selectedSeparators?.definitions,
@@ -879,12 +880,28 @@ function buildLayoutSourceModelAdapter(
       ? canonicalOwnedSection(privateDocument.section)
       : canonicalSection(privateDocument.section),
     documentLayoutFacts: deepFreezePlainData({
-      ...documentLayoutSettings,
+      ...documentSettingsWithoutEstablished,
       kinsoku: {
         enabled: documentLayoutSettings.kinsoku.enabled,
         lineStartForbidden: [...documentLayoutSettings.kinsoku.lineStartForbidden].sort((a, b) => a - b),
         lineEndForbidden: [...documentLayoutSettings.kinsoku.lineEndForbidden].sort((a, b) => a - b),
+        ...(documentLayoutSettings.kinsoku.spacedLineStartForbidden ? {
+          spacedLineStartForbidden: [...documentLayoutSettings.kinsoku.spacedLineStartForbidden].sort((a, b) => a - b),
+        } : {}),
+        ...(documentLayoutSettings.kinsoku.spacedLineEndForbidden ? {
+          spacedLineEndForbidden: [...documentLayoutSettings.kinsoku.spacedLineEndForbidden].sort((a, b) => a - b),
+        } : {}),
       },
+      ...(establishedKinsoku ? {
+        establishedKinsoku: {
+          ...establishedKinsoku,
+          kinsoku: {
+            enabled: establishedKinsoku.kinsoku.enabled,
+            lineStartForbidden: [...establishedKinsoku.kinsoku.lineStartForbidden].sort((a, b) => a - b),
+            lineEndForbidden: [...establishedKinsoku.kinsoku.lineEndForbidden].sort((a, b) => a - b),
+          },
+        },
+      } : {}),
     }),
     fonts: deepFreezePlainData(fonts),
     fontFamilyCharsets: privateInput.fontFamilyCharsets,

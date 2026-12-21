@@ -1,7 +1,7 @@
 import { createLineOrderResolver, type LineOrderResolver } from './bidi-line.js';
 import type { TabStop } from './types';
 import type { KinsokuRules } from '@silurus/ooxml-core';
-import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import { prepareFloatWrap, type PreparedFloatWrap } from './float-layout.js';
 import { cloneSegmentsForLinePass, convergeLineWrap } from './layout/line-wrap-convergence.js';
 import type { MeasurementTextContext, VerticalGlyphMeasurementService } from './layout/measurement-capabilities.js';
@@ -16,6 +16,7 @@ export { quoteAll, ARABIC_TAIL_SANS, sansTail, serifTail, fontFamilyNormalizeCac
 export { docGridLineCells, eastAsianGridCountSinglePx, lineBoxHeight, emptyLineNaturalPx, type MarkLineMetrics, paragraphMarkLineMetrics, paragraphMarkLineHeight, lineBelowBaselinePx, paragraphMarkBelowBaselinePt } from './line-breaker/line-metrics.js';
 export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, findNearbyFontSize, resolveFieldText, hasCJKBreakOpportunity, isRtlBidiLang, splitByComplexScript, splitByEastAsia, splitDigitGroups, splitTextForLayout } from './line-breaker/text-runs.js';
 export { fitCJKPrefix } from './line-breaker/fit-search.js';
+export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';
 export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builder.js';
 
@@ -55,6 +56,7 @@ export function layoutLines(
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
   internalLimitScale?: number,
+  kinsokuTablesStop?: boolean,
 ): LayoutLine[];
 
 export function layoutLines(
@@ -69,9 +71,10 @@ export function layoutLines(
   // Paragraph left-indent in px. Tab-stop positions are measured from the text
   // margin (ECMA-376 §17.3.1.37), but layout is paraX-relative, so subtract this.
   tabOriginPx: number = 0,
-  // ECMA-376 §17.15.1.58–.60 Japanese line-breaking rules. Default kinsoku is
-  // ON; the CJK overflow path retracts the break to a kinsoku-legal position.
-  kinsoku: KinsokuRules = DEFAULT_KINSOKU_RULES,
+  // ECMA-376 §17.3.1.16 kinsoku (WORD_KINSOKU_TABLES). Default: on, with the
+  // Word table of a document without an East Asian language; the CJK
+  // overflow path retracts the break to a kinsoku-legal position.
+  kinsoku: KinsokuRules = resolveWordKinsokuRules({}),
   // ECMA-376 §17.6.5 docGrid CHARACTER grid. The grid kind and pitch travel
   // together so measure, line breaking, and retained paint cannot disagree on
   // whether the delta applies to all characters or East Asian characters only.
@@ -113,6 +116,13 @@ export function layoutLines(
   bidiOrdering?: BidiTabOrderPolicy,
   lineEdgeRules?: KinsokuRules,
   internalLimitScale = 1,
+  // WORD_KINSOKU_TABLES library policy: the caller lays the paragraph out
+  // with the established rules once a line is unsafe under the tables
+  // (paragraph-measure.ts), so the pass may stop there
+  // (KinsokuTablesUnsafeStop). Only a pass no float exclusion reaches
+  // stops: every pass of its wrap convergence breaks the same lines, where
+  // with exclusions the final pass alone decides.
+  kinsokuTablesStop = false,
   passContext?: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -164,6 +174,7 @@ export function layoutLines(
       bidiOrdering,
       lineEdgeRules,
       internalLimitScale,
+      kinsokuTablesStop && wrapCtx?.hasExclusions !== true,
       { probeHeights, probeFloors, probeLeadings, preparedFloatWrap, decimalOrder },
     );
     // DrawingML wrap=none (§21.1.2.1.1) removes only the automatic break at the
@@ -222,6 +233,7 @@ export function layoutLines(
       : justifiedCompression,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,
+    ...(kinsokuTablesStop ? { kinsokuTablesStop } : {}),
   });
 }
 

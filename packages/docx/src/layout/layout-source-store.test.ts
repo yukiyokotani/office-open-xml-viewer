@@ -11,8 +11,9 @@ import { layoutSourceStoreOf } from './runtime-state.js';
 import { createLayoutBlockRepository, sealLayoutSourceStore, type LayoutSourceStore } from './layout-source-store.js';
 
 function documentFacts(source: LayoutSourceStore) {
+  const { establishedKinsoku: _established, ...settings } = source.documentLayoutSettings;
   return Object.freeze({
-    ...source.documentLayoutSettings,
+    ...settings,
     kinsoku: Object.freeze({
       enabled: source.documentLayoutSettings.kinsoku.enabled,
       lineStartForbidden: Object.freeze([...source.documentLayoutSettings.kinsoku.lineStartForbidden]),

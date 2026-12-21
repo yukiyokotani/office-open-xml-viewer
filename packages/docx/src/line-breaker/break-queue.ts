@@ -15,22 +15,54 @@ import type { LineAdmission } from './line-admission.js';
 
 let asciiRetractionPattern = /[^ -~]/;
 let lastForbiddenAsciiEnds = '';
+let spacedStartPattern: RegExp | undefined;
+let lastSpacedAsciiStarts = '';
+
+function asciiClass(set: Iterable<number> | undefined): string {
+  let members = '';
+  for (const cp of set ?? []) {
+    if (cp >= 0x20 && cp <= 0x7e && Number.isInteger(cp)) members += `\\x${cp.toString(16).padStart(2, '0')}`;
+  }
+  return members;
+}
 
 /** An ASCII-only pass with no forbidden line-end characters cannot retract.
- * Memoize one pattern by the actual configurable ASCII line-end set. */
+ * Memoize one pattern by the actual configurable ASCII line-end set (with
+ * the set enforced across spaces, WORD_KINSOKU_TABLES). */
 function retractionPattern(kinsoku: KinsokuRules): RegExp {
-  let forbiddenAsciiEnds = '';
-  if (kinsoku.enabled) {
-    for (const cp of kinsoku.lineEndForbidden) {
-      if (cp >= 0x20 && cp <= 0x7e && Number.isInteger(cp)) forbiddenAsciiEnds += `\\x${cp.toString(16)}`;
-    }
-  }
+  const forbiddenAsciiEnds = kinsoku.enabled
+    ? asciiClass(kinsoku.lineEndForbidden) + asciiClass(kinsoku.spacedLineEndForbidden) : '';
   if (forbiddenAsciiEnds !== lastForbiddenAsciiEnds) {
     asciiRetractionPattern = forbiddenAsciiEnds
       ? new RegExp(`[^ -~]|[${forbiddenAsciiEnds}]`) : /[^ -~]/;
     lastForbiddenAsciiEnds = forbiddenAsciiEnds;
   }
   return asciiRetractionPattern;
+}
+
+/** WORD_KINSOKU_TABLES: an ASCII mark that may not begin a line after
+ * U+0020 spaces retracts the word before them. Matched against a segment
+ * with the previous segment's last code unit before it, so a mark leading
+ * its own run is seen too. */
+function spacedStartRetractionPattern(kinsoku: KinsokuRules): RegExp | undefined {
+  const starts = kinsoku.enabled ? asciiClass(kinsoku.spacedLineStartForbidden) : '';
+  if (starts !== lastSpacedAsciiStarts) {
+    spacedStartPattern = starts ? new RegExp(` [${starts}]`) : undefined;
+    lastSpacedAsciiStarts = starts;
+  }
+  return spacedStartPattern;
+}
+
+/** WORD_KINSOKU_TABLES: a glued member may move the end of its line down
+ * with it (retractLeadingKinsoku), whatever characters it holds. Both the
+ * requests for that retraction and the pass's admission tracking
+ * (`mayRetractLine`) read this one predicate. */
+export function gluedMemberMayRetract(
+  segment: Pick<LayoutTextSeg, 'joinPrev' | 'hardJoinPrev'>,
+  kinsoku: Pick<KinsokuRules, 'enabled' | 'spacedLineStartForbidden'>,
+): boolean {
+  return kinsoku.enabled && kinsoku.spacedLineStartForbidden !== undefined
+    && segment.joinPrev === true && segment.hardJoinPrev !== true;
 }
 
 /** Prepare source-anchored break opportunities and the resumable queue.
@@ -47,7 +79,9 @@ export function prepareBreakQueue(
 ): LayoutSeg[] {
   startBoundary = startBoundary ? remapSourceBoundary(segs, startBoundary) : undefined;
   const needsRetraction = retractionPattern(kinsoku);
+  const spacedStart = spacedStartRetractionPattern(kinsoku);
   facts.mayRetractLine = false;
+  let previousUnit = '';
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
@@ -61,7 +95,11 @@ export function prepareBreakQueue(
         || seg.optionalHyphenBreaks !== undefined || needsRetraction.test(seg.text)
         // A protected edge or hard seam retracts an overlong unit to its last
         // unprotected boundary (retractToUnprotectedBoundary).
-        || seg.hardJoinPrev === true || seg.noBreakRanges !== undefined;
+        || seg.hardJoinPrev === true || seg.noBreakRanges !== undefined
+        || (spacedStart !== undefined && spacedStart.test(previousUnit + seg.text))
+        // A glued member may pull the line end down with it.
+        || gluedMemberMayRetract(seg, kinsoku);
+      previousUnit = seg.text.slice(-1);
     }
     // Issue #797 / #960 — attach the SEA (Thai/Lao/Khmer) break offsets ONCE per
     // segment (perf: never per line/char). Only for SEA text; non-SEA segments
@@ -452,5 +490,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** §17.3.1.16: the length of `currentLine` when a retraction search last
      * found no legal boundary in it; later searches stop there. */
     kinsokuBlockedLength: 0,
+    /** The same for the break-opportunity search across spaces
+     * (WORD_KINSOKU_TABLES, kinsoku.ts). */
+    spacedKinsokuBlockedLength: 0,
   };
 }

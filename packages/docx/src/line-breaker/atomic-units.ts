@@ -1,7 +1,7 @@
 import { holdsUnreadText, inkAdvance } from './overlong-window.js';
 import { textBreakOffsetAt } from './text-break-window.js';
 import { rubyCellOf } from './ruby-cell.js';
-import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import { DEFAULT_KINSOKU_RULES, type KinsokuRules } from '@silurus/ooxml-core';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 import { hardJoinPrefixEnd } from './advance.js';
 import { hasCJKBreakOpportunity } from './text-runs.js';
@@ -13,6 +13,10 @@ export interface AtomicTextMeasurement {
   readonly reservePrefixWork: (utf16Units: number) => void;
   readonly segAdvance: (segment: LayoutTextSeg) => number;
   readonly strAdvance: (segment: LayoutTextSeg, text: string) => number;
+  /** The pass's kinsoku rules: their per-character start table, with the
+   * established one, names the non-starters a CJK follower glues to the
+   * unit before it. */
+  readonly kinsoku: Pick<KinsokuRules, 'enabled' | 'lineStartForbidden' | 'spacedLineStartForbidden'>;
 }
 
 /** Whether line fitting charges a line-end U+0020: right-to-left lines do
@@ -162,7 +166,14 @@ export function measureJoinedTextUnit(
       // inter-character breaks. The Latin leader never owns the whole CJK run.
       end = 0;
       for (const character of f.text) {
-        if (!DEFAULT_KINSOKU_RULES.lineStartForbidden.has(character.codePointAt(0)!)) break;
+        // The per-language table's members (WORD_KINSOKU_TABLES) and those
+        // of the established table: a character either keeps from a line
+        // start stays with the leader. With kinsoku off, or under the
+        // established rules (no spaced sets), the established table alone.
+        const cp = character.codePointAt(0)!;
+        const { kinsoku } = measurement;
+        if (!(kinsoku.enabled && kinsoku.spacedLineStartForbidden !== undefined && kinsoku.lineStartForbidden.has(cp))
+          && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(cp)) break;
         end += character.length;
       }
     }

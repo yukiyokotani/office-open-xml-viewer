@@ -11,6 +11,7 @@ import { paragraphMarkLineMetrics } from './line-layout.js';
 import { enterTableCellStoryContext } from './layout-context.js';
 import { wordVerticalSingleLinePx } from './layout/line-compatibility.js';
 import { clusterBoxes } from './layout/visual-cluster-geometry.js';
+import { WORD_KINSOKU_TABLES } from '@silurus/ooxml-core';
 
 // WORD_VERTICAL_LINE_CENTRED_BOX, WORD_VERTICAL_RUBY_UPRIGHT_GUIDE and
 // WORD_RUBY_ALIGN_PLACEMENT over a stub face (0.8/0.2 em box, one em per
@@ -122,6 +123,15 @@ function paragraphOf(
   } as unknown as DocParagraph & BodyElement;
 }
 
+/** A ja-JP §17.15.1.59 table that adds the small kana and the long-vowel
+ * mark to Word's own: these tests use them as line-start-forbidden leaders,
+ * which Word's default Japanese table lets begin a line. */
+const LEADER_KINSOKU = {
+  kinsokuCustomTables: {
+    noLineBreaksBefore: [{ lang: 'ja-JP', val: `${WORD_KINSOKU_TABLES['ja-JP'].start}ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー` }],
+  },
+};
+
 function layoutBody(
   body: readonly BodyElement[],
   textDirection?: string,
@@ -136,7 +146,7 @@ function layoutBody(
     ...sectionExtra,
   } as SectionProps;
   const document = {
-    section, body, settings,
+    section, body, settings: { ...LEADER_KINSOKU, ...settings },
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     fontFamilyClasses: {},
