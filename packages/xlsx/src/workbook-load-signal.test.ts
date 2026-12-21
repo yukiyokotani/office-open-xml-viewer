@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 import type { WorkerLike } from '@silurus/ooxml-core';
 import { XlsxWorkbook } from './workbook.js';
 
@@ -150,6 +151,41 @@ describe('XlsxWorkbook.load signal', () => {
       onResourceMetrics: () => controller.abort(),
     }).catch((e: unknown) => e));
     expect(destroy).toHaveBeenCalled();
+  });
+
+  it('settles exactly once against a late microtask abort from onResourceMetrics', async () => {
+    // The listener goes only in the job that settles the caller's promise: an
+    // abort that finds load() still pending rejects it; one that finds it
+    // settled is ignored. Depth 3 is the review repro.
+    for (let depth = 1; depth <= 6; depth++) {
+      installWorker();
+      vi.spyOn(
+        XlsxWorkbook.prototype as unknown as { _load(): Promise<void> },
+        '_load',
+      ).mockImplementation(async function (this: XlsxWorkbook) {
+        (this as unknown as { parsedWorkbook: unknown }).parsedWorkbook = { workbook: { sheets: [{ name: 'Sheet1' }] } };
+      });
+      const { controller, live } = countedSignal();
+      let pendingAtAbort: boolean | undefined;
+      const abortLater = (n: number): void => queueMicrotask(() => {
+        if (n > 1) { abortLater(n - 1); return; }
+        pendingAtAbort = inspect(loading).includes('<pending>');
+        controller.abort();
+      });
+      const loading = XlsxWorkbook.load(new ArrayBuffer(0), {
+        signal: controller.signal,
+        onResourceMetrics: () => abortLater(depth),
+      });
+      const outcome = await loading.then(
+        (engine) => { engine.destroy(); return 'fulfilled'; },
+        (error: unknown) => { expectLoadAbort(error); return 'rejected'; },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pendingAtAbort, `depth ${depth}`).toBeDefined();
+      expect(outcome, `depth ${depth}`).toBe(pendingAtAbort ? 'rejected' : 'fulfilled');
+      expect(live()).toBe(0);
+      vi.restoreAllMocks();
+    }
   });
 
   it('disposes the engine of an unclaimed model-source handoff aborted after it settled', async () => {

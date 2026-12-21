@@ -316,6 +316,10 @@ export interface DocxViewerLoadControl {
   /** Defined only after an explicit view toggle during this load. */
   readonly requestedView: () => boolean | undefined;
   readonly subscribeViewChange: (listener: () => void) => () => void;
+  /** Set only by {@link DocxDocument.load} for a caller's signal: the
+   * document holds onLayoutComplete until settleLoad returns it (#2674). A
+   * viewer's control never sets it. */
+  readonly holdsCompletion?: true;
 }
 
 /**
@@ -641,25 +645,29 @@ export class DocxDocument {
     this._bridge.post({ type: 'init', wasmUrl: docxWasmUrl(wasmUrlOverride) } satisfies WorkerRequest);
   }
 
-  static async load(
+  static load(
     source: string | ArrayBuffer,
     opts: LoadOptions & LoadSignalOptions = {},
   ): Promise<DocxDocument> {
+    // Not async: without a signal this is the acquisition itself, and with
+    // one the caller receives settleLoad's promise (core internal/abort.ts).
     // The caller's signal travels as the viewer's internal load control (with
     // no view toggles) and never in the options object. A viewer load keeps
-    // its own control and drops any `signal` its options carry.
-    const { signal, ...options } = opts;
-    const viewerLoad = (options as { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
-    if (viewerLoad || !signal) return DocxDocument._acquire(source, options);
+    // its own control and ignores a `signal` its options carry.
+    const signal = opts?.signal;
+    if (!signal || (opts as { [docxViewerLoadSignal]?: unknown })[docxViewerLoadSignal]) {
+      return DocxDocument._acquire(source, opts);
+    }
+    const { signal: _signal, ...options } = opts;
     const control: DocxViewerLoadControl = {
-      signal, requestedView: () => undefined, subscribeViewChange: () => () => {},
+      signal, requestedView: () => undefined, subscribeViewChange: () => () => {}, holdsCompletion: true,
     };
-    // settleLoad is the one settle point: it rejects with the shared AbortError
-    // as soon as the signal aborts and disposes an engine whose acquisition
-    // finished after the abort.
-    return settleLoad(signal, DOCX_LOAD_ABORTED, () => DocxDocument._acquire(
-      source, { ...options, [docxViewerLoadSignal]: control } as LoadOptions,
-    ));
+    return settleLoad(
+      signal,
+      DOCX_LOAD_ABORTED,
+      () => DocxDocument._acquire(source, { ...options, [docxViewerLoadSignal]: control } as LoadOptions),
+      (doc) => doc._layoutObservers.releaseTerminal(),
+    );
   }
 
   private static async _acquire(source: string | ArrayBuffer, opts: LoadOptions): Promise<DocxDocument> {
@@ -746,8 +754,7 @@ export class DocxDocument {
     };
     try {
       doc = new DocxDocument(worker, mode, defaultCurrentDateMs, wasmUrl, resourceOptions.policy.internalLimitScale);
-      // onLayoutComplete waits until load() is about to resolve (#2674).
-      doc._layoutObservers.holdTerminal();
+      if (control?.holdsCompletion) doc._layoutObservers.holdTerminal();
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -843,7 +850,7 @@ export class DocxDocument {
       const nativeRoutesPending = doc._mode === 'main' && doc._document && doc._source
         ? measureDocxNativeRouteLines(nativeRouteLineRequests(doc._source, doc._document, {
             fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)), cjkFallback,
-          }), true, doc._lifetimeSignal()).then((measured) => {
+          }), true).then((measured) => {
             if (measuringDocument._nativeRouteFacesReleased) {
               releaseFontFaces(measured.faces);
               return null;
@@ -872,8 +879,6 @@ export class DocxDocument {
               })
             : undefined,
           () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
-          // destroy() (also an aborted load) ends a pending face load at once.
-          loadingDocument._lifetimeSignal(),
         );
         // destroy() may have run while FontFace.load() was pending. A late
         // acquisition is not in the document's arrays that destroy() drained.
@@ -891,9 +896,7 @@ export class DocxDocument {
       // Which authored families the host has installed (they paint as
       // themselves and are never demanded from a font source).
       const presence: DocxFontPresence = doc._mode === 'main' && doc._document
-        ? docxFontPresence(await probeFontFamilyPresence(
-          docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts }), undefined, undefined, doc._lifetimeSignal(),
-        ))
+        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
         : {};
       if (signal?.aborted) throw new PaginationAbortError();
       const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, presence, signal);
@@ -989,6 +992,12 @@ export class DocxDocument {
           const store = retained.layoutVariants;
           // Narrowed once: the closures below outlive this block's control flow.
           const progressiveDocument = doc;
+          // A caller-signal load (#2674) whose document was destroyed (its
+          // abort, or destroy()) publishes and notifies nothing more. Other
+          // loads keep the previous behaviour.
+          const dropped = control?.holdsCompletion
+            ? () => progressiveDocument._lifetimeSignal().aborted
+            : () => false;
           const abort = new AbortController();
           progressiveDocument._layoutAbort = abort;
           // The opening checkpoint is itself laid out in scheduler slices, so the
@@ -1004,8 +1013,7 @@ export class DocxDocument {
             {
               scheduler: { ...scheduler, signal: abort.signal },
               onPreview: (preview) => {
-                // A destroyed document (destroy(), or an aborted load) publishes nothing.
-                if (!ownsPublication || progressiveDocument._lifetimeSignal().aborted) return;
+                if (!ownsPublication || dropped()) return;
                 const first = publishedLayout === null;
                 const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
                 const retainedPreview = progressiveDocument._replaceMainLayoutPublication(
@@ -1052,11 +1060,9 @@ export class DocxDocument {
               },
             },
           ).then((layout) => {
-            // A drain that finished after its document was destroyed (destroy(),
-            // or an aborted load) publishes nothing and notifies nobody. A
-            // load() still waiting on it rejects; one already resolved ignores
-            // this.
-            if (progressiveDocument._lifetimeSignal().aborted) {
+            // A load() still waiting on a dropped drain rejects; one already
+            // resolved ignores this.
+            if (dropped()) {
               progressiveDocument._layoutLifecycle.succeed();
               firstPublication.reject(new PaginationAbortError());
               return;
@@ -1193,14 +1199,10 @@ export class DocxDocument {
         () => undefined,
       );
       metrics.checkpoint('model and layout ready');
-      metrics.succeed({ pages: doc.pageCount });
-      // After the last synchronous application callback (onResourceMetrics
-      // above) and before the worker is offered for reuse: an abort there
-      // has already destroyed this document.
       checkAbort();
-      doc._layoutObservers.releaseTerminal();
       // Only a completed load's worker may serve the next document.
       worker.markLoaded();
+      metrics.succeed({ pages: doc.pageCount });
       return doc;
     } catch (error) {
       // A load that failed or was aborted does not offer its worker for reuse

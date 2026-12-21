@@ -148,8 +148,7 @@ export async function loadDocxModelSource(
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
-      // onLayoutComplete waits until load() is about to resolve (#2674).
-      doc._layoutObservers.holdTerminal();
+      if (control?.holdsCompletion) doc._layoutObservers.holdTerminal();
       signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
@@ -254,8 +253,6 @@ export async function loadDocxModelSource(
               })
             : undefined,
           () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
-          // destroy() (also an aborted load) ends a pending face load at once.
-          loadingDocument._lifetimeSignal(),
         );
         // A canceled load may finish registering faces after destroy() has
         // already drained this document's earlier acquisitions.
@@ -273,9 +270,7 @@ export async function loadDocxModelSource(
       // Which authored families the host has installed (they paint as
       // themselves and are never demanded from a font source).
       const presence: DocxFontPresence = doc._mode === 'main' && doc._document
-        ? docxFontPresence(await probeFontFamilyPresence(
-          docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts }), undefined, undefined, doc._lifetimeSignal(),
-        ))
+        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
         : {};
       if (signal?.aborted) throw new PaginationAbortError();
       const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(opts.fonts, cjkFallback, presence, signal);
@@ -380,6 +375,12 @@ export async function loadDocxModelSource(
           const store = retained.layoutVariants;
           // Narrowed once: the closures below outlive this block's control flow.
           const progressiveDocument = doc;
+          // A caller-signal load (#2674) whose document was destroyed (its
+          // abort, or destroy()) publishes and notifies nothing more. Other
+          // loads keep the previous behaviour.
+          const dropped = control?.holdsCompletion
+            ? () => progressiveDocument._lifetimeSignal().aborted
+            : () => false;
           const abort = new AbortController();
           progressiveDocument._layoutAbort = abort;
           // The opening checkpoint is itself laid out in scheduler slices, so the
@@ -395,8 +396,7 @@ export async function loadDocxModelSource(
             {
               scheduler: { ...scheduler, signal: abort.signal },
               onPreview: (preview) => {
-                // A destroyed document (destroy(), or an aborted load) publishes nothing.
-                if (!ownsPublication || progressiveDocument._lifetimeSignal().aborted) return;
+                if (!ownsPublication || dropped()) return;
                 const first = publishedLayout === null;
                 const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
                 // A prefix of a layout still being paginated: provisional.
@@ -444,11 +444,9 @@ export async function loadDocxModelSource(
               },
             },
           ).then((layout) => {
-            // A drain that finished after its document was destroyed (destroy(),
-            // or an aborted load) publishes nothing and notifies nobody. A
-            // load() still waiting on it rejects; one already resolved ignores
-            // this.
-            if (progressiveDocument._lifetimeSignal().aborted) {
+            // A load() still waiting on a dropped drain rejects; one already
+            // resolved ignores this.
+            if (dropped()) {
               progressiveDocument._layoutLifecycle.succeed();
               firstPublication.reject(new PaginationAbortError());
               return;
@@ -576,11 +574,8 @@ export async function loadDocxModelSource(
         () => undefined,
       );
       metrics.checkpoint('model and layout ready');
-      metrics.succeed({ pages: doc.pageCount });
-      // After the last synchronous application callback (onResourceMetrics):
-      // an abort there has already destroyed this document.
       checkAbort();
-      doc._layoutObservers.releaseTerminal();
+      metrics.succeed({ pages: doc.pageCount });
       sourceLoad.release();
       return publicDoc;
     } catch (error) {

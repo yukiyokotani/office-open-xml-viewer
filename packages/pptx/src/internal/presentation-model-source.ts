@@ -66,7 +66,10 @@ export async function loadPptxModelSource(
   opts: LoadOptions,
   // The caller's LoadSignalOptions.signal. Any failure after it aborts is
   // reported by PptxPresentation.load as its AbortError.
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  /** Continues an input no source claims on the OOXML acquisition itself,
+   * not load(): the caller's settleLoad stays the one settle point. */
+  unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<PptxPresentation>,
 ): Promise<PptxPresentation> {
   const abortCheckpoint = () => { if (signal?.aborted) throw new Error('PPTX presentation load was aborted'); };
   const mode = opts.mode ?? 'main';
@@ -93,7 +96,7 @@ export async function loadPptxModelSource(
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
     const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer));
-    if (!choice) return PptxPresentation.load(buffer, { ...opts, legacyPpt: undefined, odp: undefined, signal });
+    if (!choice) return unclaimed(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
     const load = beginModelSourceLoad(choice.source, 'pptx');
     // Row sizing follows the option that claimed the input: the `odp`
     // option (slot 1) sizes every table fixedUnlessSlack, so a provider whose
@@ -122,8 +125,8 @@ export async function loadPptxModelSource(
         releaseAbort = disposeOnAbort(signal, () => loading.destroy());
         abortCheckpoint();
         const state = presentation as unknown as MutablePresentation;
-        // onLayoutComplete waits until load() is about to resolve (#2674).
-        state._layoutObservers.holdTerminal();
+        // As PptxPresentation.load: held until settleLoad's commit (#2674).
+        if (signal) state._layoutObservers.holdTerminal();
         state._metrics = metrics;
         state._cjkFallback = resolveCjkFallback(opts.cjkFallback);
         state._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
@@ -162,9 +165,6 @@ export async function loadPptxModelSource(
           );
         }
         metrics.succeed({ slides: presentation.slideCount });
-        // After the last synchronous application callback (onResourceMetrics).
-        abortCheckpoint();
-        state._layoutObservers.releaseTerminal();
         load.release();
         return presentation;
       } catch (error) {

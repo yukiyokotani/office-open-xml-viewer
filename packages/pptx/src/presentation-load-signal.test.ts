@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 import type { WorkerLike } from '@silurus/ooxml-core';
 import { PptxPresentation } from './presentation.js';
 import { loadEmbeddedFonts } from './embedded-fonts.js';
@@ -24,6 +25,7 @@ const G = globalThis as Record<string, unknown>;
 const originals = { Worker: G.Worker, OffscreenCanvas: G.OffscreenCanvas, location: G.location };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   G.Worker = originals.Worker;
@@ -173,6 +175,69 @@ describe('PptxPresentation.load signal', () => {
     expect(destroy).toHaveBeenCalled();
   });
 
+  it('settles exactly once against a late microtask abort from onResourceMetrics', async () => {
+    // The listener goes only in the job that settles the caller's promise: an
+    // abort that finds load() still pending rejects it; one that finds it
+    // settled is ignored. Depth 3 is the review repro.
+    for (let depth = 1; depth <= 6; depth++) {
+      installWorker();
+      vi.spyOn(
+        PptxPresentation.prototype as unknown as { _parse(): Promise<void> },
+        '_parse',
+      ).mockImplementation(async function (this: PptxPresentation) {
+        (this as unknown as { _preflight: unknown })._preflight = { slideCount: 1, slides: [] };
+      });
+      const { controller, live } = countedSignal();
+      let pendingAtAbort: boolean | undefined;
+      const abortLater = (n: number): void => queueMicrotask(() => {
+        if (n > 1) { abortLater(n - 1); return; }
+        pendingAtAbort = inspect(loading).includes('<pending>');
+        controller.abort();
+      });
+      const loading = PptxPresentation.load(new ArrayBuffer(0), {
+        signal: controller.signal,
+        onResourceMetrics: () => abortLater(depth),
+      });
+      const outcome = await loading.then(
+        (engine) => { engine.destroy(); return 'fulfilled'; },
+        (error: unknown) => { expectLoadAbort(error); return 'rejected'; },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pendingAtAbort, `depth ${depth}`).toBeDefined();
+      expect(outcome, `depth ${depth}`).toBe(pendingAtAbort ? 'rejected' : 'fulfilled');
+      expect(live()).toBe(0);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('keeps the callback order of a load without a signal and holds completion only with one', async () => {
+    const order = async (signal?: AbortSignal): Promise<string[]> => {
+      installWorker();
+      vi.spyOn(
+        PptxPresentation.prototype as unknown as { _parse(...args: unknown[]): Promise<void> },
+        '_parse',
+      ).mockImplementation(async function (this: PptxPresentation, ...args: unknown[]) {
+        const progressive = args[6] as { firstPublication: { promise: Promise<void> } };
+        const self = this as unknown as { _finishProgressiveLayout(preflight: unknown, progressive: unknown): void };
+        queueMicrotask(() => self._finishProgressiveLayout({ slideCount: 1, slides: [] }, progressive));
+        await progressive.firstPublication.promise;
+      });
+      const trace: string[] = [];
+      const presentation = await PptxPresentation.load(new ArrayBuffer(0), {
+        ...(signal ? { signal } : {}),
+        progressiveLayout: true,
+        onLayoutComplete: () => trace.push('complete'),
+        onResourceMetrics: () => trace.push('metrics'),
+      });
+      trace.push('resolved');
+      presentation.destroy();
+      vi.restoreAllMocks();
+      return trace;
+    };
+    expect(await order()).toEqual(['complete', 'metrics', 'resolved']);
+    expect(await order(new AbortController().signal)).toEqual(['metrics', 'complete', 'resolved']);
+  });
+
   it('disposes the engine of an unclaimed model-source handoff aborted after it settled', async () => {
     installWorker();
     vi.spyOn(
@@ -249,8 +314,15 @@ describe('PptxPresentation.destroy() during a progressive load', () => {
   });
 });
 
+/** core fonts/font-registry.ts FONT_LOAD_CEILING_MS (not exported by core). */
+const FONT_LOAD_CEILING_MS = 15000;
+
 describe('PptxPresentation embedded fonts after an abort', () => {
-  it('releases a face whose load is still pending when the presentation is torn down', async () => {
+  // Bounded cleanup (core internal/abort.ts settleLoad): an aborted load does
+  // not cancel a pending FontFace load, but the face is released no later
+  // than the font ceiling.
+  it('releases a face whose load is still pending no later than the font ceiling', async () => {
+    vi.useFakeTimers();
     const fonts = new Set<unknown>();
     vi.stubGlobal('document', { fonts });
     vi.stubGlobal('FontFace', class {
@@ -258,15 +330,16 @@ describe('PptxPresentation embedded fonts after an abort', () => {
       constructor(public family: string) {}
       load(): Promise<this> { return new Promise(() => {}); }
     });
-    const lifetime = new AbortController();
     const loading = loadEmbeddedFonts(
       [{ fontName: 'Embedded', style: 'regular', partPath: 'ppt/fonts/font1.fntdata', contentType: 'application/x-fontdata' }],
       async () => new Uint8Array([0, 1, 0, 0, 1, 2, 3, 4]),
       1,
-      lifetime.signal,
     );
-    await vi.waitFor(() => expect(fonts.size).toBe(1));
-    lifetime.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fonts.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(FONT_LOAD_CEILING_MS - 1);
+    expect(fonts.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(loading).resolves.toMatchObject({ faces: [] });
     expect(fonts.size).toBe(0);
   });

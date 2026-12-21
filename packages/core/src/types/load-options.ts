@@ -111,13 +111,16 @@ export interface ProgressiveLayoutPartial {
  */
 export interface LoadSignalOptions {
   /**
-   * Abort the load before it settles. `load()` then rejects with an `Error`
-   * named `AbortError`, and everything the load had started (fetch, worker,
-   * fonts) is released. The signal is observed only until `load()` settles —
-   * with `progressiveLayout`, until it resolves on the first published
-   * prefix. After that it is ignored: call `destroy()` on the engine.
-   * Synchronous parsing or layout work already running is not interrupted;
-   * the abort takes effect at its next checkpoint.
+   * Abort the load before it settles. `load()` then rejects at once with an
+   * `Error` named `AbortError`, and the fetch and worker the load had started
+   * are released. Work the browser cannot interrupt (a running layout slice, a
+   * pending font load) stops at its next checkpoint or when it settles — a
+   * font load at the latest after 15 seconds — and what it acquired
+   * is then released. With a signal, `onLayoutComplete` for layout that
+   * finished while `load()` was pending is delivered when `load()` resolves,
+   * and never for an aborted load. The signal is observed only until `load()`
+   * settles — with `progressiveLayout`, until it resolves on the first
+   * published prefix. After that it is ignored: call `destroy()` on the engine.
    */
   readonly signal?: AbortSignal;
 }

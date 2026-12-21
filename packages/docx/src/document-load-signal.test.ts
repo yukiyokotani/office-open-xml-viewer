@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 import type { OoxmlResourceUsageSnapshot, WorkerLike } from '@silurus/ooxml-core';
 import { DocxDocument, docxViewerLoadSignal, type LoadOptions } from './document.js';
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
@@ -230,6 +231,54 @@ describe('DocxDocument.load signal', () => {
     }).catch((e: unknown) => e);
     expectLoadAbort(error);
     expect(destroy).toHaveBeenCalled();
+  });
+
+  it('settles exactly once against a late microtask abort from onResourceMetrics', async () => {
+    // The listener goes only in the job that settles the caller's promise: an
+    // abort that finds load() still pending rejects it; one that finds it
+    // settled is ignored. Depth 3 is the review repro.
+    for (let depth = 1; depth <= 6; depth++) {
+      installMainModeParse(3);
+      const { controller, live } = countedSignal();
+      let pendingAtAbort: boolean | undefined;
+      const abortLater = (n: number): void => queueMicrotask(() => {
+        if (n > 1) { abortLater(n - 1); return; }
+        pendingAtAbort = inspect(loading).includes('<pending>');
+        controller.abort();
+      });
+      const loading = DocxDocument.load(new ArrayBuffer(0), {
+        signal: controller.signal,
+        onResourceMetrics: () => abortLater(depth),
+      });
+      const outcome = await loading.then(
+        (engine) => { engine.destroy(); return 'fulfilled'; },
+        (error: unknown) => { expectLoadAbort(error); return 'rejected'; },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pendingAtAbort, `depth ${depth}`).toBeDefined();
+      expect(outcome, `depth ${depth}`).toBe(pendingAtAbort ? 'rejected' : 'fulfilled');
+      expect(live()).toBe(0);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('keeps the callback order of a load without a signal and holds completion only with one', async () => {
+    const order = async (signal?: AbortSignal): Promise<string[]> => {
+      installMainModeParse(3);
+      const trace: string[] = [];
+      const doc = await DocxDocument.load(new ArrayBuffer(0), {
+        ...(signal ? { signal } : {}),
+        progressiveLayout: true,
+        onLayoutComplete: () => trace.push('complete'),
+        onResourceMetrics: () => trace.push('metrics'),
+      });
+      trace.push('resolved');
+      doc.destroy();
+      vi.restoreAllMocks();
+      return trace;
+    };
+    expect(await order()).toEqual(['complete', 'metrics', 'resolved']);
+    expect(await order(new AbortController().signal)).toEqual(['metrics', 'complete', 'resolved']);
   });
 
   it('reports no completion for a progressive load aborted after its drain finished', async () => {

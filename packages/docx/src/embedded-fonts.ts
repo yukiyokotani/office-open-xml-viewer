@@ -113,9 +113,6 @@ export async function loadEmbeddedFonts(
    * opener settles and before each registration batch, so a cancellation that
    * lands while the session opens registers no face. */
   cancelled?: () => boolean,
-  /** The document's lifetime (aborted by destroy()): ends a pending face load
-   * at once and releases the faces this call retained. */
-  signal?: AbortSignal,
 ): Promise<LoadedEmbeddedFonts> {
   const refs = doc.embeddedFonts;
   if (!refs || refs.length === 0) return { faces: [], metrics: {}, routes: [] };
@@ -277,12 +274,11 @@ export async function loadEmbeddedFonts(
     for (let start = 0; start < loadable.length; start += MAX_CONCURRENT_FONT_OPERATIONS) {
       if (cancelled?.()) throw new PaginationAbortError();
       const batch = loadable.slice(start, start + MAX_CONCURRENT_FONT_OPERATIONS);
-      for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face), maxFontBytes, { vertAliases, signal })) {
+      for (const face of await registerEmbeddedFonts(batch.map((entry) => entry.face), maxFontBytes, { vertAliases })) {
         if (heldFaces.has(face)) unregisterEmbeddedFonts([face]);
         else { heldFaces.add(face); loadedFaces.push(face); }
       }
     }
-    if (cancelled?.() || signal?.aborted) throw new PaginationAbortError();
     if (vertAliases) await vertAliases.ready(loadedFaces);
   } catch (error) {
     vertAliases?.release();

@@ -7,10 +7,11 @@ export class ProgressiveLayoutObserverNotifier {
   /** Terminal notifications queued while a load holds them (#2674). */
   private held: (() => void)[] | null = null;
 
-  /** Queue {@link notifyTerminal} until {@link releaseTerminal}. An engine
-   * load holds its terminal callback (onLayoutComplete) until load() itself
-   * is about to resolve, so a load that rejects — an abort included — never
-   * reports a completion, whichever of the drain and the abort came first. */
+  /** Queue {@link notifyTerminal} until {@link releaseTerminal}. Only an
+   * engine load given the caller's signal holds its terminal callback
+   * (onLayoutComplete), until settleLoad returns the engine, so an aborted
+   * load never reports a completion, whichever of the drain and the abort came
+   * first. Other loads never hold, and notify exactly as before. */
   holdTerminal(): void {
     this.held ??= [];
   }

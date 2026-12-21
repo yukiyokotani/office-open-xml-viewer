@@ -40,7 +40,10 @@ export async function loadXlsxModelSource(
   workbookType: typeof import('../workbook.js')['XlsxWorkbook'],
   // The caller's LoadSignalOptions.signal. Any failure after it aborts is
   // reported by XlsxWorkbook.load as its AbortError.
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  /** Continues an input no source claims on the OOXML acquisition itself,
+   * not load(): the caller's settleLoad stays the one settle point. */
+  unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<XlsxWorkbook>,
 ): Promise<XlsxWorkbook> {
   const abortCheckpoint = () => { if (signal?.aborted) throw new Error('XLSX workbook load was aborted'); };
   const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
@@ -69,7 +72,7 @@ export async function loadXlsxModelSource(
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
     const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer));
-    if (!selected) return workbookType.load(buffer, { ...opts, legacyXls: undefined, ods: undefined, signal });
+    if (!selected) return unclaimed(buffer, { ...opts, legacyXls: undefined, ods: undefined });
     // The caller already owns this public constructor. Passing it avoids a
     // static source-only back-edge that splits the ordinary workbook graph;
     // source overrides remain confined to this admitted source's subclass.
@@ -121,8 +124,6 @@ export async function loadXlsxModelSource(
         }
         metrics.checkpoint('workbook index ready');
         metrics.succeed({ sheets: workbook.sheetCount });
-        // After the last synchronous application callback (onResourceMetrics).
-        abortCheckpoint();
         load.release();
         return workbook;
       } catch (error) {

@@ -295,13 +295,10 @@ export function docxNativeRouteRequests(
 export async function measureDocxNativeRouteLines(
   requests: readonly NativeRouteLineRequest[],
   retainSentinels: boolean,
-  /** The owning document's lifetime: an abort releases the sentinels at once
-   * and measures nothing. */
-  signal?: AbortSignal,
 ): Promise<{ lines: (NativeRouteNormalLine | null)[]; faces: FontFace[] }> {
   const owner = typeof document === 'undefined' ? null : document;
   if ((requests.length === 0 && !retainSentinels) || !owner?.fonts) return { lines: requests.map(() => null), faces: [] };
-  const faces = await loadNativeRouteSentinels(owner.fonts, signal);
+  const faces = await loadNativeRouteSentinels(owner.fonts);
   if (!faces) return { lines: requests.map(() => null), faces: [] };
   let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
   try {

@@ -65,9 +65,6 @@ export async function probeFontFamilyPresence(
   /** The document that owns `targetFontSet`, when it is not this realm's own
    * set (a viewer canvas in another frame): the probe canvas is created in it. */
   probeDocument?: Document | null,
-  /** The owner's lifetime: an abort ends the sentinel wait at once, and the
-   * probe then judges nothing. */
-  signal?: AbortSignal,
 ): Promise<FontFamilyPresence> {
   const unique = [...new Map(families
     .map((family) => family.trim())
@@ -78,7 +75,7 @@ export async function probeFontFamilyPresence(
   if (unique.length === 0) return { installed, checked };
   const context = probeContext(targetFontSet, probeDocument);
   if (!context) return { installed, checked };
-  const faces = await loadNativeRouteSentinels(targetFontSet, signal);
+  const faces = await loadNativeRouteSentinels(targetFontSet);
   if (!faces) return { installed, checked };
   try {
     if (!sentinelsWork(context)) return { installed, checked };
