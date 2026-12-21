@@ -535,8 +535,8 @@ it.each(['T\u0301\u00a0', 'T \u0301', 'TT\u0301 '])(
       .every(s => s.textShapeRequest?.joinRegisteredGrapheme !== true)).toBe(true);
   });
 it('keeps a real paint seam before a trailing combining mark', () => {
-  // (A paint seam inside a grapheme cluster stays a segment boundary:
-  // text-sequence.ts insideCluster.)
+  // (A paint seam before a combining mark stays a segment boundary:
+  // text-sequence.ts paintsStayApart.)
   const s = buildSegments([run('T', { kerning: null }), run('\u0301 ', { color: '#ff0000', kerning: null })], environment())
     .filter((v): v is LayoutTextSeg => 'text' in v);
   expect(s.map(v => v.text)).toEqual(['T', '\u0301', ' ']);

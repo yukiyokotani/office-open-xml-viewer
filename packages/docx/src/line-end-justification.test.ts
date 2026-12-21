@@ -258,17 +258,16 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     const ab = line!.placements.filter((p): p is TextPlacement => p.kind === 'text' && p.text === 'ab')[0]!;
     const b = ab.clusters.at(-1)!;
     expect(ab.origin.xPt + b.offset.xPt + b.advancePt).toBeCloseTo(380);
-    // A paint seam inside the pair is the same seam: the second indicator
-    // takes an advance, so the two paints are two texts
-    // (FORMATTING_SEAM_NO_BREAK, text-sequence.ts clusterStaysWhole). A
-    // paint seam between clusters is none: the clusters stand as those of
-    // one run.
+    // A paint seam beside a regional indicator is the same seam: the two
+    // paints are two texts (FORMATTING_SEAM_NO_BREAK, text-sequence.ts
+    // paintsStayApart). A paint seam between other clusters is none: the
+    // clusters stand as those of one run.
     const clusterXs = (runs: DocParagraph['runs']) => lines(para(runs, 'distribute'))[0]!.placements
       .filter((p): p is TextPlacement => p.kind === 'text')
       .flatMap((p) => p.clusters.map((cluster) => p.origin.xPt + cluster.offset.xPt)).sort((a, b) => a - b);
     expect(clusterXs([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { color: 'FF0000' })]))
       .toEqual(clusterXs([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { bold: true })]));
-    expect(clusterXs([textRun('\u{1F1FA}\u{1F1F8}'), textRun('\u{1F1E8}\u{1F1E6}ab', { color: 'FF0000' })]))
+    expect(clusterXs([textRun('\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a'), textRun('b', { color: 'FF0000' })]))
       .toEqual(clusterXs([textRun('\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}ab')]));
   });
 

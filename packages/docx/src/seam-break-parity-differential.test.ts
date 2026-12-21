@@ -163,16 +163,11 @@ function laidXml(xml: string, options: Options, text: string, kerned = false): L
   return { ends, clusters: clusters.sort(), ops: ops.sort(), paint };
 }
 
-/** Whether a seam of `parts` is one whose paints cannot be drawn apart in
- * one shaped text (text-sequence.ts inkJoinsAcross): the runs stay texts
- * of their own there. */
+/** Whether a seam of `parts` (each a unit of one paint) is one whose paints
+ * cannot be drawn apart in one shaped text (text-sequence.ts
+ * inkJoinsAcross): the units stay texts of their own there. */
 function joinsInk(parts: readonly string[]): boolean {
-  let before = '';
-  return parts.some((part) => {
-    const joins = inkJoinsAcross(before, part);
-    before += part;
-    return joins;
-  });
+  return parts.some((part, index) => index > 0 && inkJoinsAcross(parts[index - 1]!, part));
 }
 
 // The classes inkJoinsAcross names, by example.
@@ -184,16 +179,24 @@ it('names the seams whose paints cannot be drawn apart in one shaped text', () =
     ['\u0712', '\u0712'], ['\u07ca', '\u07ca'], ['\u1820', '\u1820'], ['\u{1e922}', '\u{1e922}'], ['\u0628', '\u064e']]) {
     expect(joins(before!, after!), `${before}|${after}`).toBe(true);
   }
-  // Inside a grapheme cluster, whatever the rest of it is: a mark, a ZWJ
-  // continuation, a regional-indicator pair, a spacing vowel, a conjunct.
+  // A seam that may lie inside a grapheme cluster: a mark, joiner, jamo,
+  // spacing vowel or regional indicator on either side of it. The rule is
+  // local: it asks no segmentation, so an indicator pair is never counted.
   for (const [before, after] of [['\u05d0', '\u05b8'], ['\u{1F469}', '\u200d\u{1F469}'], ['\u{1F469}\u200d', '\u{1F469}'],
-    ['\u{1F1EF}', '\u{1F1F5}'], ['\u0e19', '\u0e33'], ['\u0e27', '\u0e34'], ['a', '\u0301'], ['\u304b', '\u3099'],
-    ['\u0915', '\u094d'], ['\u0915\u094d', '\u0937']]) {
+    ['\u{1F1EF}', '\u{1F1F5}'], ['\u{1F1FA}\u{1F1F8}', '\u{1F1EF}'], ['\u{1F1E6}'.repeat(9), '\u{1F1E7}'], ['\u0e19', '\u0e33'],
+    ['\u0e27', '\u0e34'], ['a', '\u0301'], ['\u304b', '\u3099'], ['\u0915', '\u094d'], ['\u0915\u094d', '\u0937'],
+    ['\u1100', '\u1161'], ['\uac00', '\u11a8'], ['\u{1F44D}', '\u{1F3FD}'], ['a', '\ufe0f'], ['a\u200d', 'b']]) {
     expect(joins(before!, after!), `${before}|${after}`).toBe(true);
   }
-  // One text: scripts that do not join, between clusters.
-  for (const [before, after] of [['a', 'b'], ['\u05d0', '\u05d1'], ['\u6f22', '\u5b57'], ['\u0e27\u0e34', '\u0e17'],
-    ['\u0e01', '\u0e32'], ['\u0915\u094d\u0937', '\u0924'], ['\u304b\u3099', '\u306a'], ['', 'a'], ['a', '']]) {
+  // A unit that begins with such a part detached from its base takes no
+  // paint seam on either side.
+  for (const [before, after] of [['\u3099', '\u306a'], ['\u094d\u0937', '\u0924'], ['\u0e34\u0e17', '\u0e22'], ['\u{1F1F8}a', 'b']]) {
+    expect(joins(before!, after!), `${before}|${after}`).toBe(true);
+  }
+  // One text: scripts that do not join, between whole clusters.
+  for (const [before, after] of [['a', 'b'], ['\u05d0', '\u05d1'], ['\u6f22', '\u5b57'], ['\u0e27\u0e34\u0e17', '\u0e22'],
+    ['\u0e01', '\u0e32'], ['\u0915\u094d\u0937', '\u0924'], ['\u304c', '\u306a'], ['\uac00', '\uac01'], ['\u{1F469}', 'a'],
+    ['', 'a'], ['a', '']]) {
     expect(joins(before!, after!), `${before}|${after}`).toBe(false);
   }
 });
@@ -259,7 +262,7 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     ['ก ป¦ระเทศไทย', 40],
     ['ภาษ¦าภ¦าษา¦?¦2¦0¦24', 50, { table: true, eastAsia: 'ja-JP', paragraphProperties: NO_OVERFLOW }],
     ['.โรงพย¦าบาล漢字.,¦cat', 90, { eastAsia: 'zh-CN', paragraphProperties: NO_OVERFLOW }],
-    ['มหาวิ¦ทยาลั¦ย', 60, { eastAsia: 'ja-JP' }],
+    ['มหา¦วิทยา¦ลัย', 60, { eastAsia: 'ja-JP' }],
     ['ศไทย¦.¦?(¦.', 50, { table: true, eastAsia: 'zh-CN', paragraphProperties: NO_OVERFLOW }],
     ['\u2013 1a)-%(a¦b¦-a', 40, { eastAsia: 'zh-TW', settings: '<w:noLineBreaksBefore w:lang="zh-TW" w:val="\u2014-a"/>' }],
     // A digit group, glue characters and a word joiner hold no seam of their own.
@@ -739,35 +742,66 @@ describe('the paint of a piece that holds several runs', () => {
       .toEqual(['text #000000 \u0628', 'text #c00000 \u064e']);
   });
 
-  it('leaves a paint seam inside a grapheme cluster to runs that are texts of their own', async () => {
-    // The parts of a cluster have no place of their own in one shaped text:
-    // the seam is laid out and painted as before paint seams were joined,
-    // in every writing mode, and whichever later run completes the cluster.
-    // The oracle is the same runs with a seam of another kind that changes
-    // no glyph on every run that follows a seam inside a cluster.
+  it('leaves a paint seam that may lie inside a grapheme cluster to texts of their own', async () => {
+    // The parts of a cluster have no place of their own in one shaped text,
+    // and a part detached from its base is no cluster to tell apart by
+    // position: such seams are laid out and painted as before paint seams
+    // were joined, in every writing mode (text-sequence.ts
+    // paintsStayApart). The oracle is the same runs with a seam of another
+    // kind that changes no glyph wherever the paint changes.
     const props = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" w:eastAsia="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/>';
     const other = '<w:snapToGrid w:val="0"/>';
+    const wide = { widthPt: 200 };
     const vertical = { widthPt: 200, sectionProperties: '<w:textDirection w:val="tbRl"/>' };
-    const cases: readonly (readonly [string, readonly (readonly [string, string, boolean])[], Options])[] = [
-      // A voiced sound mark in its own colour, in vertical text.
-      ['vertical', [['\u304b', '', false], ['\u3099', COLOUR, true], ['\u306a', '', true]], vertical],
+    type Part = readonly [text: string, paint: string];
+    const plain = (parts: readonly Part[]) => (base: string, seam: (index: number) => string) =>
+      parts.map(([text, paint], index) => r(text, base + paint + seam(index))).join('');
+    // (Which runs take the other seam: every second unit of one paint.)
+    const units = (parts: readonly Part[]) => {
+      let unit = 0;
+      return parts.map(([, paint], index) => (index > 0 && paint !== parts[index - 1]![1] ? unit += 1 : unit) % 2 === 1);
+    };
+    const cases: readonly (readonly [string, readonly Part[], Options,
+      ((base: string, seam: (index: number) => string) => string)?])[] = [
+      // A voiced sound mark in its own colour, upright and along the line:
+      // the detached mark has no advance, and the text after it is no part
+      // of its paint.
+      ['vertical mark', [['\u304b', ''], ['\u3099', COLOUR], ['\u306a', '']], vertical],
+      ['mark', [['\u304b', ''], ['\u3099', COLOUR], ['\u306a', '']], wide],
+      // (The mark as the result of a field.)
+      ['field mark', [['\u304b', ''], ['\u3099', COLOUR], ['\u306a', '']], wide, (base, seam) =>
+        `${r('\u304b', base + seam(0))}<w:fldSimple w:instr=" QUOTE &quot;\u3099&quot; ">${r('\u3099', base + COLOUR + seam(1))}</w:fldSimple>${
+          r('\u306a', base + seam(2))}`],
       // A Thai vowel mark: the consonant after it stands after the mark's
       // own advance.
-      ['thai', [['\u0e01', '', false], ['\u0e34', COLOUR, true], ['\u0e19', '', true]], { widthPt: 200 }],
+      ['thai', [['\u0e01', ''], ['\u0e34', COLOUR], ['\u0e19', '']], wide],
       // A virama whose cluster a later run of its paint completes.
-      ['conjunct', [['\u0915', '', false], ['\u094d', COLOUR, true], ['\u0937', COLOUR, true], ['\u0924', '', true]], { widthPt: 200 }],
+      ['conjunct', [['\u0915', ''], ['\u094d', COLOUR], ['\u0937', COLOUR], ['\u0924', '']], wide],
+      // Regional indicators pair from the start of the text, not of a
+      // sequence: no rule here counts them.
+      ['indicators', [['\u{1F1FA}', ''], ['\u{1F1F8}', COLOUR], ['\u{1F1EF}', '']], wide],
+      // (With a hidden run between them.)
+      ['hidden run', [['\u{1F1FA}', ''], ['\u{1F1F8}', COLOUR], ['\u{1F1EF}', '']], wide, (base, seam) =>
+        `${r('\u{1F1FA}', base + seam(0))}${r('x', `${base}<w:vanish/>`)}${r('\u{1F1F8}', base + COLOUR + seam(1))}${
+          r('\u{1F1EF}', base + seam(2))}`],
+      ['nine indicators', [['\u{1F1E6}'.repeat(9), ''], ['\u{1F1E7}', COLOUR]], wide],
     ];
     const layout = (xml: string, options: Options, context: CanvasRenderingContext2D) =>
       paragraphLayouts(parse(xml, options), context)[0]!.lines.map((line) => line.placements.map((placement) =>
         placement.kind === 'text' ? [placement.text, placement.origin, placement.bounds, placement.color,
           placement.clusters.map((cluster) => [cluster.range, cluster.offset, cluster.advancePt]),
           placement.paintOps.map((operation) => [operation.text, operation.range, operation.offset])] : placement.kind));
-    for (const [name, parts, options] of cases) {
+    for (const [name, parts, options, build = plain(parts)] of cases) {
+      const apartAt = units(parts);
       for (const base of [props, '']) {
-        const split = parts.map(([text, paint]) => r(text, base + paint)).join('');
-        const apart = parts.map(([text, paint, seam]) => r(text, base + paint + (seam ? other : ''))).join('');
+        const split = build(base, () => '');
+        const apart = build(base, (index) => apartAt[index] ? other : '');
         for (const context of [canvas(), new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D]) {
-          expect(layout(split, options, context), `${name} layout`).toEqual(layout(apart, options, context));
+          const laidOut = layout(split, options, context);
+          expect(laidOut, `${name} layout`).toEqual(layout(apart, options, context));
+          // (Every unit is a text of its own.)
+          expect(laidOut.flat().filter((piece) => Array.isArray(piece)).length, `${name} pieces`)
+            .toBeGreaterThanOrEqual(1 + apartAt.filter((value, at) => at > 0 && value !== apartAt[at - 1]).length);
         }
         const pixelsSplit = await pixels(split, options);
         expect(Buffer.from(pixelsSplit.buffer).equals(Buffer.from((await pixels(apart, options)).buffer)), `${name} pixels`).toBe(true);
@@ -775,7 +809,8 @@ describe('the paint of a piece that holds several runs', () => {
         for (let at = 0; at < pixelsSplit.length; at += 4) {
           if (pixelsSplit[at]! > 120 && pixelsSplit[at + 1]! < 80 && pixelsSplit[at + 2]! < 80) red += 1;
         }
-        expect(red, `${name} red`).toBeGreaterThan(0);
+        // (An indicator is drawn in the colours of its own glyph.)
+        if (!/indicators|hidden/u.test(name)) expect(red, `${name} red`).toBeGreaterThan(0);
         expect((await painted(split, options)).map((entry) => entry.replace(/@.*$/u, '')), `${name} paint`)
           .toEqual((await painted(apart, options)).map((entry) => entry.replace(/@.*$/u, '')));
       }
