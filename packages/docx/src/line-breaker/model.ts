@@ -603,6 +603,20 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * while the bound is no smaller. */
   withinWindowInk?: number;
   seaBreaks?: readonly number[];
+  /** FORMATTING_SEAM_NO_BREAK: this segment goes on with the in-run piece
+   * of the segment before it (a formatting seam on one font slot inside
+   * one word token). */
+  continuesPiece?: true;
+  /** FORMATTING_SEAM_NO_BREAK: this segment is a formatting slice of
+   * an in-run piece that breaks between its characters (CJK text), though
+   * the slice's own text may hold no such character. Read through
+   * breaksBetweenCharacters. */
+  characterBreakPiece?: true;
+  /** FORMATTING_SEAM_NO_BREAK: the in-run piece of SEA text this
+   * segment is a formatting slice of, and the slice's UTF-16 offset in it.
+   * The dictionary breaks of the piece, not of the slice, are the slice's
+   * `seaBreaks` (break-queue.ts). */
+  seaPiece?: Readonly<{ text: string; offset: number }>;
 }
 
 

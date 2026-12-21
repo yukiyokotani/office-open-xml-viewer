@@ -82,6 +82,8 @@ export function prepareBreakQueue(
   const spacedStart = spacedStartRetractionPattern(kinsoku);
   facts.mayRetractLine = false;
   let previousUnit = '';
+  let seaPieceText: string | undefined;
+  let seaPieceBreaks: readonly number[] = [];
   const sourcedSegs = segs.map((seg, segIndex) => {
     seg.src = { segIndex, charOffset: 0,
       ...(seg.sourceCursorStart !== undefined ? { sourceTextStart: seg.sourceCursorStart } : {}) };
@@ -110,11 +112,27 @@ export function prepareBreakQueue(
     // script keeps its own break rule inside one contiguous segment (#960). The
     // layout kinsoku set (§17.15.1.58–.60) drops positions that would orphan a
     // forbidden char at a line head/tail, replacing the CJK path's retract.
-    if (facts.mayRetractLine && 'text' in seg && containsSeaScript(seg.text)) {
+    if (facts.mayRetractLine && 'text' in seg && seg.seaPiece === undefined && containsSeaScript(seg.text)) {
       const protectedOffsets = protectedNoBreakOffsets(seg);
       seg.seaBreaks = seaMixedBreakOffsets(seg.text, { cjk: true, kinsoku }).filter(
         (offset) => !protectedOffsets.has(offset),
       );
+    } else if ('text' in seg && seg.seaPiece !== undefined) {
+      // FORMATTING_SEAM_NO_BREAK: a formatting slice of SEA text breaks
+      // where its in-run piece does. The piece is segmented once for its
+      // slices (they follow one another); the seam before a slice is a
+      // break only where the piece has one.
+      const { text, offset } = seg.seaPiece;
+      if (text !== seaPieceText) {
+        seaPieceText = text;
+        seaPieceBreaks = seaMixedBreakOffsets(text, { cjk: true, kinsoku });
+      }
+      const protectedOffsets = protectedNoBreakOffsets(seg);
+      const end = offset + seg.text.length;
+      seg.seaBreaks = seaPieceBreaks.filter((at) => at > offset && at < end && !protectedOffsets.has(at - offset))
+        .map((at) => at - offset);
+      if (offset > 0 && !seg.explicitBreakBefore && !seaPieceBreaks.includes(offset)) seg.joinPrev = true;
+      facts.mayRetractLine = true;
     }
     return seg;
   });

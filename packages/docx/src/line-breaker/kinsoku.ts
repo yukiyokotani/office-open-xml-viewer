@@ -7,7 +7,7 @@ import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { gluedMemberMayRetract, isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { hasCJKBreakOpportunity, rebaseSeaBreaks } from './text-runs.js';
+import { breaksBetweenCharacters, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -273,7 +273,9 @@ function textBefore(line: readonly LineItem[], index: number): string {
  * with its marks). */
 const CLUSTER_CONTEXT_UNITS = 64;
 
-function continuationOf(before: string, after: string): number {
+/** The length of the prefix of `after` that belongs to the grapheme cluster
+ * ending `before` (0 when `after` starts a cluster of its own). */
+export function continuationOf(before: string, after: string): number {
   if (before === '') return 0;
   const head = after.slice(0, CLUSTER_CONTEXT_UNITS);
   const end = graphemeClusterOffsets(before + head).find((bound) => bound >= before.length)
@@ -484,7 +486,7 @@ function itemBreaksAt(item: LayoutTextSeg, offset: number): boolean {
   if (!breaksAt) {
     const protectedOffsets = protectedNoBreakOffsets(item);
     const sea = item.seaBreaks ? new Set(item.seaBreaks) : undefined;
-    const cjk = sea === undefined && hasCJKBreakOpportunity(item.text);
+    const cjk = sea === undefined && breaksBetweenCharacters(item);
     const explicit = item.explicitBreaks;
     breaksAt = (at) => !protectedOffsets.has(at)
       && (sea ? sea.has(at) : cjk || windowHolds(explicit, at));

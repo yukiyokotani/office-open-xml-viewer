@@ -176,7 +176,9 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     ]);
     // The digest of these lines as the line breaker laid them out before the
     // per-language tables were added (every paragraph then took the
-    // established rules). A change to the established rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('1146a7cb');
+    // established rules). A change to the established rules changes it:
+    // FORMATTING_SEAM_NO_BREAK did (a run seam breaks as the same position
+    // inside one run, under these rules as under the tables).
+    expect(digest(lines.join('\n\n'))).toBe('a802e86b');
   }, 120_000);
 });

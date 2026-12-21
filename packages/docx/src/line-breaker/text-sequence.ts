@@ -22,15 +22,22 @@ export interface TextSequence {
   }>[];
 }
 
-function visibleTextRun(run: ParagraphLayoutRun, environment: LineLayoutEnvironment) {
-  if (run.type !== 'text' && run.type !== 'field') return undefined;
+/** Whether `run` is text or a field result that is not an authored unit of
+ * its own: a ruby base, note marker, fitText unit, upright tate-chu-yoko
+ * cell, explicitly advanced space, optional hyphen or list label. The edges
+ * of such a unit are more than formatting seams. */
+export function isPlainTextRun(run: ParagraphLayoutRun): run is Extract<ParagraphLayoutRun, { type: 'text' | 'field' }> {
+  if (run.type !== 'text' && run.type !== 'field') return false;
   const r: ParagraphTextBearingRun = run;
-  // These are authored units, rather than formatting-only seams: a ruby base,
-  // note marker, fitText unit, noBreakHyphen owner, upright tate-chu-yoko cell
-  // or explicitly advanced space.
-  if (r.optionalHyphen || r.ruby || r.rubyBaseContinuation || r.noteRef || r.fitTextVal != null || r.noBreakRanges?.length
-    || r.noBreakBefore || r.noBreakAfter || r.eastAsianVert || r.spaceAdvancePt !== undefined
-    || r.listLabel !== undefined) return undefined;
+  return !(r.optionalHyphen || r.ruby || r.rubyBaseContinuation || r.noteRef || r.fitTextVal != null
+    || r.eastAsianVert || r.spaceAdvancePt !== undefined || r.listLabel !== undefined);
+}
+
+function visibleTextRun(run: ParagraphLayoutRun, environment: LineLayoutEnvironment) {
+  // Authored units, and a noBreakHyphen owner, are not formatting-only seams.
+  if (!isPlainTextRun(run)) return undefined;
+  const r: ParagraphTextBearingRun = run;
+  if (r.noBreakRanges?.length || r.noBreakBefore || r.noBreakAfter) return undefined;
   const text = run.type === 'text' ? run.text : resolveFieldText(run as FieldRun, environment);
   const { type: _type, ...properties } = run;
   const projected = { ...properties, type: 'text' as const, text,

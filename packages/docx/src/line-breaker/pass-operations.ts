@@ -93,7 +93,7 @@ import { rubyAscentReservePx } from './ruby-metrics.js';
 import { placedUnitOf, rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
-import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
+import { rebaseSeaBreaks, breaksBetweenCharacters, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   lineEndForbidden,
@@ -341,7 +341,7 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
       end = hardJoinPrefixEnd(segment) ?? text.length;
     } else if (segment.seaBreaks !== undefined) {
       end = segment.seaBreaks.find((offset) => offset > 0 && offset < text.length) ?? text.length;
-    } else if (hasCJKBreakOpportunity(text)) {
+    } else if (breaksBetweenCharacters(segment)) {
       const characters = [...text];
       for (let count = 1; count < characters.length; count += 1) {
         if (kinsokuAdjustedSplit(characters, count, kinsoku, 0) !== count) continue;
@@ -2825,7 +2825,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   // ordinary breakable fit (issue #1660 controls: Word wraps the last ideograph
   // of a distributed CJK word instead of compressing the line's spaces).
   if (state.justifiedCompressionAdmissionOnly === true
-    && members.some(member => 'text' in member && hasCJKBreakOpportunity(member.text))) {
+    && members.some(member => 'text' in member && breaksBetweenCharacters(member))) {
     // Record the refused unit as the refusal path below does, so its later
     // members are not collected again (linear in the unit length).
     if (members.length > 1) breaker.justifiedUnitEnd = members.at(-1);
@@ -3207,14 +3207,19 @@ export function performAppendQueuedIdeographicSpaceSegment(
     !follower ||
     !('text' in follower) ||
     follower.joinPrev !== true ||
-    follower.text.length === 0 ||
-    [...follower.text].some((character) => character !== '\u3000')
+    follower.text.length === 0
   )
     return;
+  // The U+3000 run that opens the follower: the whole follower, or (a
+  // formatting slice of text that breaks between its characters,
+  // LayoutTextSeg.characterBreakPiece) its head, as the same run inside
+  // one segment.
+  const leading = /^\u3000*/u.exec(follower.text)![0].length;
+  if (leading === 0 || (leading < follower.text.length && follower.characterBreakPiece !== true)) return;
   breakerState.queue.shift();
   const hangingCount = wordIdeographicSpaceLineEndAllowanceCount(
     hasEastAsianVisiblePredecessor(source.text),
-    follower.paragraphFinalIdeographicSpaceCount ?? [...follower.text].length,
+    leading < follower.text.length ? leading : follower.paragraphFinalIdeographicSpaceCount ?? leading,
   );
   if (hangingCount === 0) {
     breakerState.queue.unshift(follower);
