@@ -112,11 +112,12 @@ describe('kinsoku across U+0020 spaces', () => {
     // the spaces could only be forced past the band; the unit moves whole.
     expect(lines([`a${' '.repeat(12)}。ゃ\u00a0漢`], { section: { pageWidth: 160 } }))
       .toEqual([`a${' '.repeat(12)}`, '。ゃ\u00a0漢']);
-    // A unit hard-joined after the spaces that nothing before them can join:
-    // it begins the next line after the spaces, within the band.
+    // A unit hard-joined after the spaces that nothing before them can join
+    // could only begin the next line after the spaces, where the table
+    // forbids its lead: the paragraph takes the established layout.
     const glued: Options = { settings: { eastAsiaLanguage: 'zh-TW' } as DocSettings, section: { pageWidth: 160 },
       run: { langEastAsia: 'ja-jp', noBreakRanges: [{ start: 16, end: 17 }] } };
-    expect(lines([`a${' '.repeat(13)}､°-な`], glued)).toEqual([`a${' '.repeat(13)}`, '､°-な']);
+    expect(lines([`a${' '.repeat(13)}､°-な`], glued)).toEqual([`a${' '.repeat(12)}`, ' ､°-な']);
   });
 
   it('retracts to a word boundary, never inside a Latin word', () => {
@@ -424,8 +425,11 @@ describe('placements the tables cannot make legal', () => {
 
   it('keeps a forbidden leader after a tab, which no retraction crosses', () => {
     // `%` may not begin a line in the Japanese table: it keeps its place
-    // after the tab, where it fits, and `。` follows the space.
-    expect(lines(['xxxxxxxxxxxxxxx\t% 。'])).toEqual(['xxxxxxxxxxxxxxx% ', '。']);
+    // after the tab, where it fits.
+    expect(lines(['xxxxxxxxxxxxxxx\t% x'])).toEqual(['xxxxxxxxxxxxxxx% ', 'x']);
+    // `。` after the space could only begin the next line, which the table
+    // forbids across the space: the paragraph takes the established layout.
+    expect(lines(['xxxxxxxxxxxxxxx\t% 。'])).toEqual(['xxxxxxxxxxxxxxx', '% 。']);
   });
 
   it('retracts before a glued group rather than at its protected edge', () => {
@@ -666,5 +670,16 @@ describe('a mark hanging past the band under the tables', () => {
     });
     expect(lines(['漢漢漢', 'a', 'ˇ', 'cat'], options(80))).toEqual(['漢漢漢a', 'ˇcat']);
     expect(lines(['漢漢漢', 'a', 'e\u0301', 'lan'], options(80))).toEqual(['漢漢漢a', 'e\u0301lan']);
+  });
+
+  it('falls back where a unit only the tables glue is cut at a boundary they forbid', () => {
+    // The zh-TW table glues （漢）﹙﹚ into one unit wider than the 40 pt
+    // band; its emergency split would end a line after ﹙ and begin the
+    // next with ﹚, both of which the table forbids.
+    expect(lines(['漢字漢字◾', '（漢', '）﹙﹚'], {
+      settings: { eastAsiaLanguage: 'zh-TW', compatibilityMode: 15 },
+      section: { pageWidth: 80 },
+      run: { langEastAsia: 'zh-tw' },
+    })).toEqual(['漢字漢字', '◾（漢）', '﹙﹚']);
   });
 });

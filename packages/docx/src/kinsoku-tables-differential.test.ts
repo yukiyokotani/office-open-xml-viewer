@@ -392,6 +392,38 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
   return found;
 }
 
+/** The line ends the document's table forbids, read off the placed text
+ * and the table alone: between two characters the per-character sets,
+ * across the U+0020 spaces that end a line the across-space sets. Ends at a
+ * tab, or at spaces after one, are left out (no retraction crosses a tab),
+ * as are paragraphs with kinsoku off. */
+function tableViolations(testCase: Case, lines: readonly { text: string }[]): string[][] {
+  if (testCase.kinsokuOff) return [];
+  const custom = (testCase.settings as { kinsokuCustomTables?: Record<string, { lang: string; val: string }[]> }).kinsokuCustomTables;
+  const rules = resolveWordKinsokuRules({
+    eastAsiaLanguage: testCase.settings.eastAsiaLanguage,
+    noLineBreaksBefore: custom?.noLineBreaksBefore, noLineBreaksAfter: custom?.noLineBreaksAfter,
+  });
+  const source = testCase.runs.join('');
+  const cp = (character: string | undefined) => character?.codePointAt(0) ?? -1;
+  const found: string[][] = [];
+  for (let index = 0; index + 1 < lines.length; index += 1) {
+    const [, position] = runsFrom(testCase.runs, lines, index + 1);
+    let before = position - 1;
+    while (before >= 0 && source[before] === ' ') before -= 1;
+    if (source[before] === '\t' || source[position] === '\t') continue;
+    const head = lines[index]!.text;
+    const lead = [...lines[index + 1]!.text][0];
+    const ink = [...head.replace(/ +$/u, '')].at(-1);
+    if (lead === undefined || ink === undefined) continue;
+    const forbidden = head.endsWith(' ')
+      ? rules.spacedLineStartForbidden!.has(cp(lead)) || rules.spacedLineEndForbidden!.has(cp(ink))
+      : rules.lineStartForbidden.has(cp(lead)) || rules.lineEndForbidden.has(cp(ink));
+    if (forbidden) found.push([head, lines[index + 1]!.text]);
+  }
+  return found;
+}
+
 describe('WORD_KINSOKU_TABLES against the established table', () => {
   it('runs no line past the band that the established table keeps inside it', () => {
     const next = random(2545);
@@ -410,6 +442,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       // rule across spaces.
       if (fallbackCount() === laidBefore) {
         for (const pair of forbiddenSpaceBreaks(testCase, lines)) spaceBreaks.push({ index, testCase, pair });
+        // Nor at any boundary the table forbids, legal alternative or not
+        // (pass-operations.ts kinsokuTablesForbiddenEnd).
+        for (const pair of tableViolations(testCase, lines)) spaceBreaks.push({ index, testCase, pair });
       }
       let whole: { text: string; over: number }[] | undefined;
       // No line ends inside a Latin word that the line could have broken
@@ -592,14 +627,17 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     // their lines start, and the tables shift line starts (a ruby cell or a
     // mark moved down, a seam only they glue, a line-start mark's
     // compression, the placement widths of a character grid). So
-    // - a paragraph the tables keep ends no line inside a word, and runs no
-    //   line past the band further than the established rules do;
+    // - a paragraph the tables keep ends no line inside a word nor at a
+    //   boundary the table forbids (an emergency split of a unit only the
+    //   tables glue reads widths alone), and runs no line past the band
+    //   further than the established rules do;
     // - any other paragraph is the established layout, line for line.
     // Seeded paragraphs put what shifts a line start (ruby cells narrower
     // and wider than their base, table members, decomposed letters, glue)
-    // before words that fill a line exactly, nearly, or more than once, at
-    // the end of a nearly full line, in random runs, on character grids,
-    // justified, in both compatibility modes and every table.
+    // before words, or chains of table members and ideographs, that fill a
+    // line exactly, nearly, or more than once, at the end of a nearly full
+    // line, in random runs, on character grids, justified, in both
+    // compatibility modes and every table, down to bands of four cells.
     const next = random(23);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
     const letters = [...'abcxyzAB0129'];
@@ -614,6 +652,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       return text;
     };
     const keptCuts: unknown[] = [];
+    const forbiddenEnds: unknown[] = [];
     const wider: unknown[] = [];
     const differing: unknown[] = [];
     let kept = 0;
@@ -622,14 +661,15 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     for (let index = 0; index < Number(process.env.KD_CUT_N ?? 600); index += 1) {
       // The spied module records every call: long sweeps drop the records.
       vi.clearAllMocks();
-      const generated = generate(next);
+      const drawn = generate(next);
+      const shifted = next() < 0.6;
+      const generated = shifted && next() < 0.3 ? { ...drawn, band: pick([40, 60, 80]) } : drawn;
       const cells = generated.band / 10;
       let text = '';
       // Runs cut at these offsets, whatever else is cut: the shifting item
       // is a run (a segment, a ruby cell) of its own.
       const seams = new Set<number>();
       const rubyAt = new Set<number>();
-      const shifted = next() < 0.6;
       if (shifted) {
         // A line filled to within three cells of its end, the shifting
         // items, then a word about as wide as a line.
@@ -646,7 +686,13 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         }
         seams.add(text.length);
         const shape = next();
-        text += word(shape < 0.6 ? cells - 3 + Math.floor(next() * 5) : shape < 0.8 ? 2 + Math.floor(next() * 50) : 2 + Math.floor(next() * 6));
+        // A third of the units are chains the tables glue: members of the
+        // tables and ideographs, about a line wide.
+        if (next() < 0.35) {
+          for (let left = cells - 2 + Math.floor(next() * 6); left > 0; left -= 1) {
+            text += next() < 0.7 ? pick(MARKS) : pick(IDEOGRAPHS);
+          }
+        } else text += word(shape < 0.6 ? cells - 3 + Math.floor(next() * 5) : shape < 0.8 ? 2 + Math.floor(next() * 50) : 2 + Math.floor(next() * 6));
         if (next() < 0.5) text += ` ${word(2 + Math.floor(next() * cells))}${next() < 0.5 ? pick(MARKS) : ''}`;
       } else {
         for (let count = 2 + Math.floor(next() * 8); count > 0; count -= 1) {
@@ -702,6 +748,8 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         }
         return found;
       };
+      // (Read under the tables, before the established rules are switched in.)
+      const violations = fellBack ? [] : tableViolations(testCase, lines);
       established = true;
       let reference: { text: string; over: number }[];
       try {
@@ -714,6 +762,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
         kept += 1;
         referenceCuts += cutLines(reference).length;
         for (const lineIndex of cutLines(lines)) keptCuts.push({ index, testCase, line: lines[lineIndex], reference });
+        for (const pair of violations) forbiddenEnds.push({ index, testCase, pair, reference });
         lines.forEach((line, lineIndex) => {
           if (line.over <= 0.01) return;
           // The established rules run the same line as far past the band,
@@ -727,6 +776,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       }
     }
     expect(keptCuts).toEqual([]);
+    expect(forbiddenEnds).toEqual([]);
     expect(wider).toEqual([]);
     expect(differing).toEqual([]);
     // The corpus reaches both outcomes, and paragraphs the tables keep
@@ -738,8 +788,10 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
 
   it('moves a word down with a leader in a run of its own only where both fit a line', () => {
     // retractLeadingKinsoku moves the word before the spaces only when it
-    // fits a whole line beside the unit the leader leads; otherwise the line
-    // breaks at the spaces under the tables, with no fallback.
+    // fits a whole line beside the unit the leader leads. Otherwise the
+    // line could only break at the spaces, before a leader the table
+    // forbids there: the paragraph takes the established layout, which
+    // breaks at the spaces.
     const before = fallbackCount();
     const laid = (runs: string[]) => overflows({
       runs, rubyAt: new Set(), settings: { eastAsiaLanguage: 'ja-JP' },
@@ -747,8 +799,9 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
       label: false, indentLeft: 0, indentFirst: 0,
     }).map((line) => line.text);
     expect(laid(['xxxxx yyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx ', 'yyyyyyyyy )zzzzzz']);
-    expect(laid(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz']);
     expect(fallbackCount()).toBe(before);
+    expect(laid(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz'])).toEqual(['xxxxx yyyyyyyyyyyyy ', ')zzzzzz']);
+    expect(fallbackCount()).toBeGreaterThan(before);
   });
 
   it('moves a line-end-forbidden end down before a unit justified compression refuses', () => {
