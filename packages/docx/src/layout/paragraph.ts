@@ -3848,9 +3848,10 @@ function retainedGeometryPlan(
   ink?: Readonly<{ start: number; end: number }>,
 ): RetainedTextGeometryPlan | undefined {
   // ECMA-376 §17.13.5 markup view (`word-track-change-decoration`): an
-  // insertion/moveTo segment gains an author-coloured underline, a
-  // deletion/moveFrom segment an author-coloured strikethrough. Authored
-  // run decoration wins over the synthesized revision decoration on its axis.
+  // insertion segment gains an author-coloured underline, a deletion segment
+  // an author-coloured strikethrough; moveTo/moveFrom use the double variant
+  // of the same line. Authored run decoration wins over the synthesized
+  // revision decoration on its axis.
   const markup = segment.trackChangesMarkup;
   const markupDecoration = wordTrackChangeDecoration(markup?.kind);
   if (!(segment.highlight || segment.underline || segment.strikethrough
@@ -3892,6 +3893,7 @@ function retainedGeometryPlan(
       ? `#${segment.underlineColor}` : textColor,
     probe: glyphProbe('_'),
   } : markup && markupDecoration.underline ? {
+    ...(markupDecoration.double ? { authoredStyle: 'double' } : {}),
     color: markup.authorColor,
     probe: glyphProbe('_'),
   } : undefined;
@@ -3900,8 +3902,9 @@ function retainedGeometryPlan(
     probe: glyphProbe('-'),
     ...(segment.doubleStrikethrough ? { doubleProbe: glyphProbe('=') } : {}),
   } : markup && markupDecoration.strike ? {
-    double: false,
+    double: markupDecoration.double,
     probe: glyphProbe('-'),
+    ...(markupDecoration.double ? { doubleProbe: glyphProbe('=') } : {}),
     color: markup.authorColor,
   } : undefined;
   const emphasis = segment.emphasisMark ? (() => {

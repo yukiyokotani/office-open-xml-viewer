@@ -54,7 +54,7 @@ export const WORD_TRACK_CHANGE_DECORATION = defineCompatibilityRule({
     kind: 'library-policy',
     reference: 'packages/docx/src/layout/compatibility.test.ts#maps visible track-change kinds to their revision decorations',
   },
-  description: 'When revision markup is visible, underline inserted text and strike through deleted text in the selected revision-author color. Library policy, no Office measurement: revision decoration styling; ECMA-376 §17.13 defines no display and the Word display settings are not stored in the document.',
+  description: 'When revision markup is visible, underline inserted text and strike through deleted text in the selected revision-author color; a move is distinguished from a plain edit by a double line (double strikethrough at the source, double underline at the destination). Library policy, no Office measurement: revision decoration styling; ECMA-376 §17.13 defines no display and the Word display settings are not stored in the document.',
 });
 
 export const WORD_PARAGRAPH_SHADING_BORDER_BOX = defineCompatibilityRule({
@@ -152,23 +152,40 @@ export const WORD_TRACK_CHANGE_BAR = defineCompatibilityRule({
 const NO_TRACK_CHANGE_DECORATION = Object.freeze({
   underline: false,
   strike: false,
+  double: false,
 });
 const INSERTION_TRACK_CHANGE_DECORATION = Object.freeze({
   underline: true,
   strike: false,
+  double: false,
 });
 const DELETION_TRACK_CHANGE_DECORATION = Object.freeze({
   underline: false,
   strike: true,
+  double: false,
+});
+const MOVE_TO_TRACK_CHANGE_DECORATION = Object.freeze({
+  underline: true,
+  strike: false,
+  double: true,
+});
+const MOVE_FROM_TRACK_CHANGE_DECORATION = Object.freeze({
+  underline: false,
+  strike: true,
+  double: true,
 });
 
 export function wordTrackChangeDecoration(
   kind: string | null | undefined,
-): Readonly<{ underline: boolean; strike: boolean }> {
+): Readonly<{ underline: boolean; strike: boolean; double: boolean }> {
   // ECMA-376 §17.13.5.22 / §17.13.5.25 — a move renders as a deletion at its
-  // source and an insertion at its destination.
-  if (kind === 'insertion' || kind === 'moveTo') return INSERTION_TRACK_CHANGE_DECORATION;
-  if (kind === 'deletion' || kind === 'moveFrom') return DELETION_TRACK_CHANGE_DECORATION;
+  // source and an insertion at its destination. The `double` flag follows the
+  // Word convention of distinguishing moves with a double strikethrough /
+  // double underline instead of the plain edit's single line.
+  if (kind === 'moveTo') return MOVE_TO_TRACK_CHANGE_DECORATION;
+  if (kind === 'moveFrom') return MOVE_FROM_TRACK_CHANGE_DECORATION;
+  if (kind === 'insertion') return INSERTION_TRACK_CHANGE_DECORATION;
+  if (kind === 'deletion') return DELETION_TRACK_CHANGE_DECORATION;
   return NO_TRACK_CHANGE_DECORATION;
 }
 
