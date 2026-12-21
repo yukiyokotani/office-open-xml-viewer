@@ -59,22 +59,6 @@ export function layoutServicesYieldOwnedPlainData(
     && engineOwnedServiceComponents.has(services.math);
 }
 
-/** Freeze-only roots that hold, or were built over, what a caller-supplied
- * service returned. Such a root is never shared under a processed brand: a
- * projection of it, and any root a walk finds it under, is copied or stays
- * freeze-only (and is marked in turn). Engine-built freeze-only roots are not
- * in this set; their projections may still be frozen in place. */
-const callerDerivedRoots = new WeakSet<object>();
-/** No lookup at all until the first caller-derived root exists. */
-let anyCallerDerived = false;
-/** Set by a freeze walk that met a caller-derived root; read by its caller. */
-let reachedCallerDerived = false;
-
-export function markCallerDerivedPlainDataRoot(root: object): void {
-  callerDerivedRoots.add(root);
-  anyCallerDerived = true;
-}
-
 /** Whether `value` is a root verified and sealed as plain data by
  * {@link snapshotPlainData} or {@link sealPlainData} (distinct from a
  * freeze-only `deepFreezePlainData` root). */
@@ -139,12 +123,8 @@ export function deepFreezePlainData<T>(
   value: T,
   seen = new WeakSet<object>(),
 ): DeepReadonly<T> {
-  reachedCallerDerived = false;
   const frozen = freezePlainDataGraph(value, seen, [], false, false, false);
-  if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
-    frozenPlainData.add(value);
-    if (reachedCallerDerived) markCallerDerivedPlainDataRoot(value);
-  }
+  if (value !== null && typeof value === 'object' && Object.isFrozen(value)) frozenPlainData.add(value);
   return frozen;
 }
 
@@ -160,12 +140,8 @@ export function deepFreezePlainDataWithFrozenAliases<T>(
   if (!frozenPlainData.has(source) && !processedPlainData.has(source)) {
     return deepFreezePlainData(value, seen);
   }
-  reachedCallerDerived = anyCallerDerived && callerDerivedRoots.has(source);
   const frozen = freezePlainDataGraph(value, seen, [], true, false, false);
-  if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
-    frozenPlainData.add(value);
-    if (reachedCallerDerived) markCallerDerivedPlainDataRoot(value);
-  }
+  if (value !== null && typeof value === 'object' && Object.isFrozen(value)) frozenPlainData.add(value);
   return frozen;
 }
 
@@ -199,9 +175,7 @@ function freezePlainDataGraph<T>(
     }
     return value as DeepReadonly<T>;
   }
-  if (processedPlainData.has(value)) return value as DeepReadonly<T>;
-  if (anyCallerDerived && callerDerivedRoots.has(value)) reachedCallerDerived = true;
-  if ((!verifyPlain || trustFrozenRoots) && frozenPlainData.has(value)) {
+  if (processedPlainData.has(value) || ((!verifyPlain || trustFrozenRoots) && frozenPlainData.has(value))) {
     return value as DeepReadonly<T>;
   }
   if (skipFrozenAliases && Object.isFrozen(value)) return value as DeepReadonly<T>;
@@ -263,19 +237,6 @@ function freezePlainDataGraph<T>(
   return value as DeepReadonly<T>;
 }
 
-/** The owned copy made by the first plain-data snapshot of a freeze-only root.
- *
- * A freeze-only root (deepFreezePlainData) proves its nodes immutable, not
- * plain: a paragraph acquired through a caller-supplied service aliases what
- * that service returned, and a transparent Proxy or an accessor there is
- * indistinguishable from data until it is read. Such a root is never branded
- * processed in place; its snapshot is a copy that reads through every accessor
- * and Proxy into own data properties. The acquisition caches hand the same
- * root to every table layout pass and page fragment, so the copy is made once
- * per root and shared afterwards. It keeps what the first read answered, as a
- * single snapshot does. */
-const freezeOnlyRootSnapshots = new WeakMap<object, object>();
-
 /**
  * Deep-copy and freeze in ONE traversal.
  *
@@ -308,10 +269,8 @@ function cloneAndFreezePlainData<T>(value: T, seen: Map<object, unknown>): DeepR
   }
   // Every processed graph is frozen. The cheap brand check avoids a WeakSet
   // lookup for the overwhelmingly common fresh mutable nodes.
-  if (Object.isFrozen(value)) {
-    if (processedPlainData.has(value)) return value as DeepReadonly<T>;
-    const copied = freezeOnlyRootSnapshots.get(value);
-    if (copied !== undefined) return copied as DeepReadonly<T>;
+  if (Object.isFrozen(value) && processedPlainData.has(value)) {
+    return value as DeepReadonly<T>;
   }
   const prior = seen.get(value);
   if (prior !== undefined) return prior as DeepReadonly<T>;
@@ -360,18 +319,13 @@ function cloneAndFreezePlainData<T>(value: T, seen: Map<object, unknown>): DeepR
   // fragment and re-layout of the same cells) then shares them instead of
   // copying their lines once more. Only block layouts are branded, so the
   // brand set grows with the number of blocks, not of all retained nodes.
-  if (copy.kind === 'paragraph' || copy.kind === 'table') {
-    processedPlainData.add(copy);
-    if (frozenPlainData.has(value)) freezeOnlyRootSnapshots.set(value, copy);
-  }
+  if (copy.kind === 'paragraph' || copy.kind === 'table') processedPlainData.add(copy);
   return copy as DeepReadonly<T>;
 }
 
 export function snapshotPlainData<T>(value: T, label: string, ownedProjectionOf?: object): DeepReadonly<T> {
-  if (typeof value === 'object' && value !== null) {
-    if (processedPlainData.has(value)) return value as DeepReadonly<T>;
-    const copied = freezeOnlyRootSnapshots.get(value);
-    if (copied !== undefined) return copied as DeepReadonly<T>;
+  if (typeof value === 'object' && value !== null && processedPlainData.has(value)) {
+    return value as DeepReadonly<T>;
   }
   // Path-precise contract check on engine-produced data — see
   // validation-policy.ts. The clone below still rejects non-finite numbers,
@@ -381,39 +335,27 @@ export function snapshotPlainData<T>(value: T, label: string, ownedProjectionOf?
     validatePlainData(value, label);
   }
   try {
-    // Projection owns every newly allocated node. With a processed source
-    // root, its remaining aliases are verified immutable source facts and the
-    // new nodes can be frozen in place. This avoids copying the entire
-    // occurrence after translation/re-keying already made its distinct nodes,
-    // so a paragraph acquisition and the pages that place it share one copy
-    // of its unchanged payload (glyph clusters, paint operations, typography).
-    // A freeze-only (deepFreezePlainData) root the engine built qualifies as
-    // well: the sharing needs immutability, which its brand proves for the
-    // whole graph, and plain-data validity of the shared payload is still
-    // enforced by the development pre-pass above and fatally by the
-    // unconditional assertDocumentLayout walk over every finished layout. A
-    // caller-derived root does not qualify (markCallerDerivedPlainDataRoot):
-    // freezing proves nothing about a Proxy or an accessor a caller-supplied
-    // service returned, so its projection is copied and only the copy is
-    // branded. Mutable sources still take the deep-copy path.
+    // Projection owns every newly allocated node. With a deeply frozen source
+    // root, its remaining aliases are immutable source facts and the new
+    // nodes can be frozen in place. This avoids copying the entire occurrence
+    // after translation/re-keying already made its distinct nodes, so a
+    // paragraph acquisition and the pages that place it share one copy of
+    // its unchanged payload (glyph clusters, paint operations, typography).
+    // A deepFreezePlainData root qualifies as well as a processed one: the
+    // sharing needs immutability, which both brands prove for the whole
+    // graph. Plain-data validity of the shared payload is still enforced —
+    // by the development pre-pass above, and fatally by the unconditional
+    // assertDocumentLayout walk over every finished layout. Mutable sources
+    // still take the deep-copy path.
     // The projection allocates only mutable nodes; every frozen node it holds
     // is an alias into the deeply frozen source root, so the freeze walk need
     // not re-enter those aliases (deepFreezePlainDataWithFrozenAliases).
-    const projected = ownedProjectionOf && (
+    const snapshot = ownedProjectionOf && (
       processedPlainData.has(ownedProjectionOf) || frozenPlainData.has(ownedProjectionOf)
-    ) && !(anyCallerDerived && callerDerivedRoots.has(ownedProjectionOf))
+    )
       ? deepFreezePlainDataWithFrozenAliases(value, ownedProjectionOf)
-      : undefined;
-    const snapshot = projected !== undefined
-      && !(anyCallerDerived && callerDerivedRoots.has(projected as object))
-      ? projected
       : cloneAndFreezePlainData(value, new Map<object, unknown>());
-    if (typeof snapshot === 'object' && snapshot !== null) {
-      processedPlainData.add(snapshot);
-      if (snapshot !== value && frozenPlainData.has(value as object)) {
-        freezeOnlyRootSnapshots.set(value as object, snapshot);
-      }
-    }
+    if (typeof snapshot === 'object' && snapshot !== null) processedPlainData.add(snapshot);
     return snapshot;
   } catch (error) {
     const reason = error instanceof PlainDataContractError
@@ -434,19 +376,11 @@ function sealPlainDataGraph<T>(
   }
   if (documentLayoutValidationEnabled()) validatePlainData(value, label);
   try {
-    reachedCallerDerived = false;
     const sealed = freezePlainDataGraph(
       value, new WeakSet<object>(), [], skipFrozenAliases, true, trustFrozenRoots,
     );
     if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
-      // A graph holding a caller-derived root is frozen but never vouched for:
-      // it stays freeze-only (and caller-derived), so its first snapshot copies it.
-      if (reachedCallerDerived) {
-        frozenPlainData.add(value);
-        markCallerDerivedPlainDataRoot(value);
-      } else {
-        processedPlainData.add(value);
-      }
+      processedPlainData.add(value);
     }
     return sealed;
   } catch (error) {
@@ -468,10 +402,10 @@ export function sealPlainData<T>(value: T, label: string): DeepReadonly<T> {
 }
 
 /** sealPlainData for a graph the engine built through engine-owned services
- * (layoutServicesYieldOwnedPlainData): the freeze-only roots it holds were
- * built by the engine from the same services, so the walk stops at them as
- * the freeze walk does, instead of verifying each shared line again. A
- * caller-derived root still keeps the result from being branded. */
+ * (layoutServicesYieldOwnedPlainData): the freeze-only roots it holds (the
+ * planned lines) were built by the engine from the same services, so the walk
+ * stops at them as the freeze walk does instead of verifying each shared line
+ * again. */
 export function sealEngineBuiltPlainData<T>(value: T, label: string): DeepReadonly<T> {
   return sealPlainDataGraph(value, label, false, true);
 }

@@ -125,7 +125,6 @@ import {
   isDeepFrozenPlainDataRoot,
   isProcessedPlainDataRoot,
   layoutServicesYieldOwnedPlainData,
-  markCallerDerivedPlainDataRoot,
   sealEngineBuiltPlainData,
   sealPlainDataWithFrozenAliases,
   snapshotPlainData,
@@ -2676,7 +2675,7 @@ export function layoutParagraph(input: AcquiredParagraphLayoutInput, frozenSourc
  * engine itself built may take it: projectAcquiredParagraph over engine-owned
  * services, and sliceParagraphLayout over an already processed root. Every
  * other caller stays on the freeze-only path, whose brand never vouches for
- * plain data, so the first snapshot of its root still copies it. */
+ * plain data, so a snapshot of its root still copies it. */
 function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSource?: ParagraphLayout,
   selectedLines?: readonly LineLayout[], sealProcessed = false): ParagraphLayout {
   const lineStart = input.continuation?.lineStart ?? 0;
@@ -9710,15 +9709,11 @@ function projectAcquiredParagraph(
   // may answer differently on each read. So the result is branded processed
   // only when every service component is one the engine built over
   // snapshotted inputs (layoutServicesYieldOwnedPlainData). Through a
-  // caller-supplied service it stays freeze-only and caller-derived: its
-  // first plain-data snapshot copies it, later snapshots share that copy, and
-  // no projection aliases it under a processed brand (snapshotPlainData).
-  if (layoutServicesYieldOwnedPlainData(options.environment.layoutServices)) {
-    return finalizeParagraphLayout(retainedInput, undefined, undefined, true);
-  }
-  const layout = layoutParagraph(retainedInput);
-  markCallerDerivedPlainDataRoot(layout);
-  return layout;
+  // caller-supplied service it stays freeze-only, so every plain-data
+  // snapshot of it copies it again, reading through accessors and proxies.
+  return layoutServicesYieldOwnedPlainData(options.environment.layoutServices)
+    ? finalizeParagraphLayout(retainedInput, undefined, undefined, true)
+    : layoutParagraph(retainedInput);
 }
 
 const translatePointY = (point: PointPt, yPt: number): PointPt =>

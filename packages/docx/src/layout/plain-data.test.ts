@@ -4,7 +4,6 @@ import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
   isProcessedPlainDataRoot,
-  markCallerDerivedPlainDataRoot,
   sealPlainData,
   sealPlainDataWithFrozenAliases,
   snapshotPlainData,
@@ -226,7 +225,7 @@ describe('plain layout data snapshots', () => {
       .toThrow(/enumerable|string|data property/i);
   });
 
-  it('seals projections over processed roots and never brands a caller-derived accessor graph', () => {
+  it('seals projections over processed roots and copies a freeze-only accessor graph on every snapshot', () => {
     const processed = sealPlainData({ shared: { values: [1, 2] }, xPt: 0 }, 'layout payload');
     const projected = sealPlainDataWithFrozenAliases(
       { ...processed, xPt: 10, extra: { yPt: 5 } },
@@ -243,40 +242,23 @@ describe('plain layout data snapshots', () => {
 
     // An accessor is never vouched for as plain data: it may answer
     // differently on each read. The seal rejects it with its strict pre-pass.
-    // With that pass disabled, a root holding what a caller-supplied service
-    // returned is caller-derived: its first snapshot copies it rather than
-    // branding it, and no projection aliases it.
-    let reads = 0;
-    const accessor = Object.freeze({
-      get value() {
-        reads += 1;
-        return reads;
-      },
-    });
+    // A freeze-only root holding one (a paragraph acquired through a
+    // caller-supplied service) is never branded: every snapshot copies it
+    // again, so each reads what the accessor answers then.
+    let current = 'first';
+    const accessor = Object.freeze({ get familyList() { return current; } });
     expect(() => sealPlainData({ shared: accessor, xPt: 0 }, 'layout payload'))
       .toThrow(/data property/i);
     setDocumentLayoutValidation(false);
     try {
-      const freezeOnly = deepFreezePlainData({ shared: accessor, xPt: 0 });
-      markCallerDerivedPlainDataRoot(freezeOnly);
-      expect(isProcessedPlainDataRoot(freezeOnly)).toBe(false);
-      const copy = snapshotPlainData(freezeOnly, 'layout payload');
-      expect(copy).not.toBe(freezeOnly);
-      expect(isProcessedPlainDataRoot(copy)).toBe(true);
-      expect(Object.getOwnPropertyDescriptor(copy.shared, 'value')).toHaveProperty('value');
-      const answered = copy.shared.value;
-      // Later snapshots of the same root share the first copy: what the
-      // accessor answers afterwards never reaches retained data.
-      expect(snapshotPlainData(freezeOnly, 'layout payload')).toBe(copy);
-      expect(copy.shared.value).toBe(answered);
-      const projected = snapshotPlainData({ ...freezeOnly, xPt: 1 }, 'layout payload', freezeOnly);
-      expect(Object.getOwnPropertyDescriptor(projected.shared, 'value')).toHaveProperty('value');
-      // A graph sealed over a caller-derived root is frozen, never branded.
-      const sealed = sealPlainData({ inner: freezeOnly }, 'layout payload');
-      expect(isProcessedPlainDataRoot(sealed)).toBe(false);
-      expect(Object.getOwnPropertyDescriptor(
-        snapshotPlainData(sealed, 'layout payload').inner.shared, 'value',
-      )).toHaveProperty('value');
+      const root = deepFreezePlainData({ kind: 'paragraph', shared: accessor });
+      expect(isProcessedPlainDataRoot(root)).toBe(false);
+      const first = snapshotPlainData(root, 'a');
+      expect(isProcessedPlainDataRoot(first)).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(first.shared, 'familyList')).toHaveProperty('value', 'first');
+      current = 'second';
+      expect(first.shared.familyList).toBe('first');
+      expect(snapshotPlainData(root, 'b').shared.familyList).toBe('second');
     } finally {
       setDocumentLayoutValidation(true);
     }
