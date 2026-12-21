@@ -27,6 +27,23 @@ describe('settleLoad', () => {
     }
   });
 
+  it('resolves and swallows a commit that throws after settlement', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const engine = { destroy() {} };
+      const loading = settleLoad(new AbortController().signal, 'aborted', async () => engine, () => {
+        throw Object.create(null);
+      });
+      await expect(loading).resolves.toBe(engine);
+      await ticks();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('reports the bound metrics session before rejecting and nothing after', async () => {
     const events: string[] = [];
     const session = () => new OoxmlResourceMetricsSession({

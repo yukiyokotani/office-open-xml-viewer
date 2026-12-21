@@ -107,9 +107,12 @@ export async function loadXlsxModelSource(
     try {
       metrics.setSourceBytes(buffer.byteLength);
       metrics.checkpoint('container ready');
-      const worker = mode === 'worker'
-        ? (await import('../render-worker-host.js')).createRenderWorker()
-        : new (await import('../worker-source.ts?worker&inline')).default();
+      const createWorker: () => Worker = mode === 'worker'
+        ? (await import('../render-worker-host.js')).createRenderWorker
+        : ((Inline) => () => new Inline())((await import('../worker-source.ts?worker&inline')).default);
+      // An abort while the worker factory loaded (#2674) starts no worker.
+      throwIfAborted(signal, 'XLSX workbook load was aborted');
+      const worker = createWorker();
       let workbook: SourceWorkbook | undefined;
       const wiredWorker = sourceWorker(worker, load, opts, (mdw) => { if (workbook) workbook.sourceMdw = mdw; });
       try {

@@ -4,8 +4,9 @@ export class ProgressiveLayoutObserverNotifier {
    * failure disables only that registration, not the same function registered
    * under another observer name. */
   private readonly failed = new WeakMap<Function, Set<string>>();
-  /** Terminal notifications queued while a load holds them (#2674). */
-  private held: (() => void)[] | null = null;
+  /** While a load holds its terminal notification (#2674): true, or the one
+   * held delivery (a load reports a single completion). */
+  private held: boolean | (() => void) = false;
 
   /** Queue {@link notifyTerminal} until {@link releaseTerminal}. Only an
    * engine load given the caller's signal holds its terminal callback
@@ -13,14 +14,14 @@ export class ProgressiveLayoutObserverNotifier {
    * load never reports a completion, whichever of the drain and the abort came
    * first. Other loads never hold, and notify exactly as before. */
   holdTerminal(): void {
-    this.held ??= [];
+    this.held ||= true;
   }
 
-  /** Deliver the held terminal notifications, in order, and stop holding. */
+  /** Deliver the held terminal notification, if any, and stop holding. */
   releaseTerminal(): void {
     const held = this.held;
-    this.held = null;
-    for (const deliver of held ?? []) deliver();
+    this.held = false;
+    if (typeof held === 'function') held();
   }
 
   /** {@link notify} for a terminal callback: queued while held. */
@@ -30,7 +31,7 @@ export class ProgressiveLayoutObserverNotifier {
     ...args: Args
   ): void {
     if (this.held) {
-      if (callback) this.held.push(() => this.notify(name, callback, ...args));
+      if (callback) this.held = () => this.notify(name, callback, ...args);
       return;
     }
     this.notify(name, callback, ...args);
@@ -57,7 +58,10 @@ export class ProgressiveLayoutObserverNotifier {
     if (registrations.has(name)) return;
     registrations.add(name);
     if (!this.failed.has(callback)) this.failed.set(callback, registrations);
-    const error = cause instanceof Error ? cause : new Error(String(cause));
+    let error = cause;
+    // String() throws for some values (a null-prototype object): never let
+    // the report itself throw.
+    try { if (!(cause instanceof Error)) error = new Error(String(cause)); } catch {}
     console.error(`[ooxml] ${name} callback failed and was disabled:`, error);
   }
 }

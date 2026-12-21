@@ -391,10 +391,13 @@ describe('XlsxWorkbook.load model-source release on abort', () => {
     expect(live()).toBe(0);
   });
 
-  it('starts no worker when beginLoad() aborts the signal', async () => {
+  it.each([
+    ['synchronously', (abort: () => void) => abort()],
+    ['in a microtask, while the worker factory loads', (abort: () => void) => queueMicrotask(abort)],
+  ])('starts no worker when beginLoad() aborts the signal %s', async (_when, schedule) => {
     installWorker();
     const { controller, live } = countedSignal();
-    const { source, release } = claimingSource(() => controller.abort());
+    const { source, release } = claimingSource(() => schedule(() => controller.abort()));
     const constructed = vi.fn();
     G.Worker = class extends SilentWorker { constructor() { super(); constructed(); } };
     expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(8), { signal: controller.signal, legacyXls: source })

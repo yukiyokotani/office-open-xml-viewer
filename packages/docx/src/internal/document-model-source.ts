@@ -133,9 +133,12 @@ export async function loadDocxModelSource(
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
     // main-mode bundles never pull in its (renderer-bearing) chunk.
-    const worker = mode === 'worker'
-      ? (await import('../render-worker-host')).createRenderWorker()
-      : new (await import('../worker-source.ts?worker&inline')).default();
+    const createWorker: () => Worker = mode === 'worker'
+      ? (await import('../render-worker-host')).createRenderWorker
+      : ((Inline) => () => new Inline())((await import('../worker-source.ts?worker&inline')).default);
+    // An abort while the worker factory loaded (#2674) starts no worker.
+    if (control?.cancellation) checkAbort();
+    const worker = createWorker();
     let doc: SourceDocxFriend | undefined;
     let publicDoc: DocxDocument | undefined;
     let disposed = false;

@@ -69,15 +69,15 @@ export function settleLoad<T extends { destroy(): void }>(
     }
     acquisition.then(
       (engine) => {
-        if (settle()) {
-          resolve(engine);
-          commit?.(engine);
-          return;
-        }
         try {
-          engine.destroy();
+          if (settle()) {
+            resolve(engine);
+            commit?.(engine);
+          } else {
+            engine.destroy();
+          }
         } catch {
-          // The load already rejected; a cleanup failure has no reader.
+          // load() has settled: a late commit or cleanup failure has no reader.
         }
       },
       (error: unknown) => { if (settle()) reject(error); },

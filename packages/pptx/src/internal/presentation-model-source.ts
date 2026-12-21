@@ -109,9 +109,12 @@ export async function loadPptxModelSource(
     try {
       metrics.setSourceBytes(buffer.byteLength);
       metrics.checkpoint('container ready');
-      const worker = mode === 'worker'
-        ? (await import('../render-worker-host.js')).createRenderWorker()
-        : new (await import('../worker-source.ts?worker&inline')).default();
+      const createWorker: () => Worker = mode === 'worker'
+        ? (await import('../render-worker-host.js')).createRenderWorker
+        : ((Inline) => () => new Inline())((await import('../worker-source.ts?worker&inline')).default);
+      // An abort while the worker factory loaded (#2674) starts no worker.
+      throwIfAborted(signal, 'PPTX presentation load was aborted');
+      const worker = createWorker();
       const wiredWorker = sourceWorker(worker, load, tableRowHeightRule);
       const renderers = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
       let presentation: PptxPresentation | undefined;
