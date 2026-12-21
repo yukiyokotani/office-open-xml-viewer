@@ -1,4 +1,5 @@
 import { DocxCallerInputError } from './layout/caller-input-error.js';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 import type { DocxDocumentModel, BodyElement, DocxTextRunInfo } from './types';
 import type { LayoutServices, MathRenderer } from './layout/types.js';
 import type { ChartThreeDRenderer, ChartRegionMapRenderer, ChartExRenderer, ImageResourceOptions, TiffRenderer, SvgBlobDecoder } from '@silurus/ooxml-core';
@@ -33,11 +34,14 @@ export function documentHasMath(input: BodyElement[] | DocxDocumentModel): boole
 export async function prepareMathRuns(
   input: BodyElement[] | DocxDocumentModel,
   math: MathRenderer,
+  signal?: AbortSignal,
 ) {
   if (Array.isArray(input)) {
     throw new TypeError('prepareMathRuns requires a document model so every story has an explicit structural source');
   }
-  return prepareMathResources(layoutSourceStore(input).mathOccurrences, math);
+  return prepareMathResources(
+    layoutSourceStore(input).mathOccurrences, math, signal && (() => throwIfAborted(signal, 'Math preparation was aborted')),
+  );
 }
 
 export interface RenderDocumentOptions {

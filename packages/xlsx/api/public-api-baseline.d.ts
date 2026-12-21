@@ -1525,6 +1525,9 @@ interface LoadOptions__emitterCollision1 {
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
 }
+export interface LoadSignalOptions {
+    readonly signal?: AbortSignal;
+}
 const loadXlsxViewerSource: unique symbol;
 export interface MathAccent {
     kind: 'accent';
@@ -2861,7 +2864,7 @@ export interface XlsxViewportOffset {
 }
 export class XlsxWorkbook {
     get mode(): 'main' | 'worker';
-    static load(source: string | ArrayBuffer, opts?: LoadOptions): Promise<XlsxWorkbook>;
+    static load(source: string | ArrayBuffer, options?: LoadOptions & LoadSignalOptions): Promise<XlsxWorkbook>;
     get sheetNames(): string[];
     get partFailures(): readonly XlsxPartFailure[];
     get sheetCount(): number;

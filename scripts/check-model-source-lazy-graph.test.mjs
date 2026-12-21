@@ -28,13 +28,13 @@ test('a static owner import in the worker graph fails, while a selected-source i
 
 test('named source dispatch allowlist rejects imports outside the owner', () => {
   const path = 'packages/docx/src/document.ts';
-  const dispatch = "class DocxDocument { static async load(opts) { if (opts.legacyDoc) return import('./internal/document-model-source.js'); } }";
+  const dispatch = "class DocxDocument { static async _acquire(opts) { if (opts.legacyDoc) return import('./internal/document-model-source.js'); } }";
   assert.doesNotThrow(() => checkSourceDispatchImports([{ path, text: dispatch }]));
   assert.throws(() => checkSourceDispatchImports([{
     path, text: `${dispatch}\nvoid import('./internal/document-model-source.js');`,
   }]), /outside an allowed dispatch function/);
   assert.doesNotThrow(() => checkSourceDispatchImports([{
-    path, text: "class DocxDocument { static async load(opts) { return import('./internal/document-model-source.js'); } }",
+    path, text: "class DocxDocument { static async _acquire(opts) { return import('./internal/document-model-source.js'); } }",
   }]));
 });
 

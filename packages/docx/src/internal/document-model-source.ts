@@ -40,6 +40,7 @@ import { publishDocxLayout } from '../document-layout-events.js';
 import { DocxDocument, type DocxViewerLoadControl, type LoadOptions } from '../document.js';
 import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSourceWorker } from '@silurus/ooxml-core/internal/model-source';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
 import { documentVertAliasOpener } from '../vert-feature-alias-load.js';
 /** Parse-request fields for an application-selected model source. */
 function modelSourceFields(
@@ -62,7 +63,8 @@ type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_loadFontSources' | '_source' | '_layoutObservers' | '_layoutAbort' | '_layoutSuspension' |
   '_replaceMainLayoutPublication' | '_isLayoutViewActive' | '_layoutLifecycle' |
   '_layoutCompletion' | '_resourceUsage' | '_progressive' | '_allowFootnoteContinuation' |
-  '_mainThreadFallbackReason' | '_servedFaceProbe' | '_nativeRouteFaces' | '_nativeRouteFacesReleased',
+  '_mainThreadFallbackReason' | '_servedFaceProbe' | '_nativeRouteFaces' | '_nativeRouteFacesReleased' |
+  '_lifetimeSignal',
   any
 >;
 
@@ -100,6 +102,7 @@ export async function loadDocxModelSource(
       onMetrics: resourceOptions.onResourceMetrics,
       emitToConsole: resourceOptions.debug,
     });
+    control?.cancellation?.bind(metrics);
     try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
@@ -117,9 +120,11 @@ export async function loadDocxModelSource(
     // before OOXML container resolution. Selection happens once: an
     // unclaimed input continues on the OOXML path with every source option
     // cleared, so it is never offered to the sources again.
-    const selected = selectModelSource(effectiveModelSources(opts.legacyDoc, opts.odt), 'docx', new Uint8Array(buffer));
+    const selected = selectModelSource(
+      effectiveModelSources(opts.legacyDoc, opts.odt), 'docx', new Uint8Array(buffer), control?.cancellation && signal,
+    );
     if (!selected) return DocxDocument.load(buffer, { ...opts, legacyDoc: undefined, odt: undefined });
-    const sourceLoad = beginModelSourceLoad(selected, 'docx');
+    const sourceLoad = beginModelSourceLoad(selected, 'docx', control?.cancellation);
     try {
     // Resolve the container on the main thread before spinning up the worker.
     // Container errors remain typed OoxmlError instances here; `instanceof`
@@ -128,9 +133,12 @@ export async function loadDocxModelSource(
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
     // main-mode bundles never pull in its (renderer-bearing) chunk.
-    const worker = mode === 'worker'
-      ? (await import('../render-worker-host')).createRenderWorker()
-      : new (await import('../worker-source.ts?worker&inline')).default();
+    const createWorker: () => Worker = mode === 'worker'
+      ? (await import('../render-worker-host')).createRenderWorker
+      : ((Inline) => () => new Inline())((await import('../worker-source.ts?worker&inline')).default);
+    // An abort while the worker factory loaded (#2674) starts no worker.
+    if (control?.cancellation) checkAbort();
+    const worker = createWorker();
     let doc: SourceDocxFriend | undefined;
     let publicDoc: DocxDocument | undefined;
     let disposed = false;
@@ -142,12 +150,13 @@ export async function loadDocxModelSource(
     const wiredWorker = sourceWorker(worker, sourceLoad, opts, (view) => { if (doc) adoptSourceView(doc, view); });
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
+    const releaseAbort = disposeOnAbort(signal, abortDocument);
     try {
       publicDoc = Reflect.construct(DocxDocument, [wiredWorker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale]) as DocxDocument;
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
-      signal?.addEventListener('abort', abortDocument, { once: true });
+      if (control?.cancellation) doc._layoutObservers.holdTerminal();
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
@@ -278,7 +287,7 @@ export async function loadDocxModelSource(
       // mode performs the same preparation with the renderer's imported engine.
       let preparedMath;
       if (doc._mode === 'main' && opts.math && doc._document && documentHasMath(doc._document)) {
-        preparedMath = await prepareMathRuns(doc._document, opts.math);
+        preparedMath = await prepareMathRuns(doc._document, opts.math, control?.cancellation && signal);
       }
       checkAbort();
       if (doc._mode === 'main' && doc._document && doc._source) {
@@ -361,12 +370,20 @@ export async function loadDocxModelSource(
         // render, and every geometry accessor all agree on one key.
         const layoutOptions = runtime.activeLayoutOptions;
         if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
+        // A caller-signal load (#2674) whose document was destroyed (its
+        // abort, or destroy()) publishes and notifies nothing more. Other
+        // loads keep the previous behaviour.
+        const dropped = () => !!control?.cancellation && layoutDocument._lifetimeSignal().aborted;
         const scheduler = {
           suspension: layoutDocument._layoutSuspension,
           onProgress: opts.onLayoutProgress
-            ? (committedPages: number) => layoutDocument._layoutObservers.notify(
-              'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
-            )
+            ? (committedPages: number) => {
+              if (!dropped()) {
+                layoutDocument._layoutObservers.notify(
+                  'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
+                );
+              }
+            }
             : undefined,
         };
         if (deferrable && opts.progressiveLayout) {
@@ -388,7 +405,7 @@ export async function loadDocxModelSource(
             {
               scheduler: { ...scheduler, signal: abort.signal },
               onPreview: (preview) => {
-                if (!ownsPublication) return;
+                if (!ownsPublication || dropped()) return;
                 const first = publishedLayout === null;
                 const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
                 // A prefix of a layout still being paginated: provisional.
@@ -436,6 +453,13 @@ export async function loadDocxModelSource(
               },
             },
           ).then((layout) => {
+            // A load() still waiting on a dropped drain rejects; one already
+            // resolved ignores this.
+            if (dropped()) {
+              progressiveDocument._layoutLifecycle.succeed();
+              firstPublication.reject(new PaginationAbortError());
+              return;
+            }
             // Replace only the exact prefix this drain last published. A newer
             // synchronous rebuild of the same variant owns the key otherwise.
             let unchangedPages: number | undefined;
@@ -465,7 +489,7 @@ export async function loadDocxModelSource(
             // The terminal success callback fires exactly once per load,
             // whether or not any partial was published — consumers must not
             // have to infer completion from document speed.
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete,
             );
             // Nothing was published: there was nothing to show early, so
@@ -498,7 +522,7 @@ export async function loadDocxModelSource(
               complete: false,
               error: layoutError,
             });
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete, layoutError,
             );
           });
@@ -567,7 +591,7 @@ export async function loadDocxModelSource(
       disposeRejectedLoad(worker, doc ? abortDocument : undefined);
       throw error;
     } finally {
-      signal?.removeEventListener('abort', abortDocument);
+      releaseAbort();
     }
     } finally {
       sourceLoad.release();

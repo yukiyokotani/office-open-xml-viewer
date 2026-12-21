@@ -11,6 +11,7 @@ import {
   OoxmlResourceMetricsSession,
   type NormalizedOoxmlResourcePolicy,
 } from '@silurus/ooxml-core/worker';
+import { throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { beginModelSourceLoad, effectiveModelSources, modelSourceWorker, selectModelSource } from '@silurus/ooxml-core/internal/model-source';
 import { computeMdw, pinXlsxGridGeometry } from '../renderer.js';
 import { respondToHostLayoutRequest } from './host-layout.js';
@@ -37,7 +38,16 @@ export async function loadXlsxModelSource(
   input: string | ArrayBuffer,
   opts: LoadOptions,
   workbookType: typeof import('../workbook.js')['XlsxWorkbook'],
+  // The caller's LoadSignalOptions.signal. Any failure after it aborts is
+  // reported by XlsxWorkbook.load as its AbortError.
+  signal: AbortSignal | undefined,
+  cancellation: LoadCancellation | undefined,
+  /** Continues an input no source claims on the OOXML acquisition itself,
+   * not load(): the caller's settleLoad stays the one settle point. */
+  unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<XlsxWorkbook>,
 ): Promise<XlsxWorkbook> {
+  // An abort while this module loaded: nothing more runs (no fetch).
+  throwIfAborted(signal, 'XLSX workbook load was aborted');
   const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
   opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
   opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
@@ -48,22 +58,24 @@ export async function loadXlsxModelSource(
     formatLimits: { xlsxWorksheetLimits: { ...worksheetPolicy.worksheet } },
     onMetrics: resourceOptions.onResourceMetrics, emitToConsole: resourceOptions.debug,
   });
+  cancellation?.bind(metrics);
   try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
     }
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
-      const response = await fetch(input);
+      const response = await (signal ? fetch(input, { signal }) : fetch(input));
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
       buffer = await response.arrayBuffer();
     } else {
       buffer = input;
     }
+    throwIfAborted(signal, 'XLSX workbook load was aborted');
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
-    const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer));
-    if (!selected) return workbookType.load(buffer, { ...opts, legacyXls: undefined, ods: undefined });
+    const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer), signal);
+    if (!selected) return unclaimed(buffer, { ...opts, legacyXls: undefined, ods: undefined });
     // The caller already owns this public constructor. Passing it avoids a
     // static source-only back-edge that splits the ordinary workbook graph;
     // source overrides remain confined to this admitted source's subclass.
@@ -91,17 +103,24 @@ export async function loadXlsxModelSource(
         return super.renderViewport(target, sheetIndex, viewport, resolved);
       }
     }
-    const load = beginModelSourceLoad(selected, 'xlsx');
+    const load = beginModelSourceLoad(selected, 'xlsx', cancellation);
     try {
       metrics.setSourceBytes(buffer.byteLength);
       metrics.checkpoint('container ready');
-      const worker = mode === 'worker'
-        ? (await import('../render-worker-host.js')).createRenderWorker()
-        : new (await import('../worker-source.ts?worker&inline')).default();
+      const createWorker: () => Worker = mode === 'worker'
+        ? (await import('../render-worker-host.js')).createRenderWorker
+        : ((Inline) => () => new Inline())((await import('../worker-source.ts?worker&inline')).default);
+      // An abort while the worker factory loaded (#2674) starts no worker.
+      throwIfAborted(signal, 'XLSX workbook load was aborted');
+      const worker = createWorker();
       let workbook: SourceWorkbook | undefined;
       const wiredWorker = sourceWorker(worker, load, opts, (mdw) => { if (workbook) workbook.sourceMdw = mdw; });
       try {
-        workbook = new SourceWorkbook(wiredWorker, mode, opts.wasmUrl);
+        const loading = new SourceWorkbook(wiredWorker, mode, opts.wasmUrl);
+        workbook = loading;
+        // As XlsxWorkbook.load: an abort destroys the half-built workbook.
+        cancellation?.add(() => loading.destroy());
+        throwIfAborted(signal, 'XLSX workbook load was aborted');
         const state = workbook as unknown as MutableWorkbook;
         state.metrics = metrics;
         await state._load(buffer, opts, resourceOptions.policy, (usage) => metrics.observeUsage(usage), true);

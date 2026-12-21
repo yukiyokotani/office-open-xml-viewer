@@ -15,6 +15,8 @@ export {
   type PresentSlideOptions,
   type RenderSlideToBitmapOptions,
 } from './presentation';
+// Cancellation for the engine `load()` factories (not the Viewers).
+export type { LoadSignalOptions } from '@silurus/ooxml-core';
 export {
   renderSlide,
   type RenderOptions,
