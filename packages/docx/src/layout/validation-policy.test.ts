@@ -7,8 +7,8 @@ import {
 import { LayoutInvariantError } from './diagnostics.js';
 import {
   deepFreezePlainData,
+  sealEngineDerivedPlainData,
   sealPlainData,
-  sealPlainDataWithFrozenAliases,
   snapshotPlainData,
 } from './plain-data.js';
 import { setDocumentLayoutValidation } from '../testing/validation-policy.js';
@@ -112,7 +112,7 @@ describe('document layout validation policy', () => {
     // A freeze-only graph is not trusted by sealPlainData or its alias helper.
     const frozenOnly = deepFreezePlainData({ bad: () => 1 });
     expect(() => sealPlainData({ nested: frozenOnly }, 'test')).toThrow(TypeError);
-    expect(() => sealPlainDataWithFrozenAliases({ ...frozenOnly, extra: 1 }, 'test', frozenOnly))
+    expect(() => sealEngineDerivedPlainData({ ...frozenOnly, extra: 1 }, 'test', [frozenOnly], true))
       .toThrow(TypeError);
   });
 

@@ -10,10 +10,11 @@ import type { LayoutServices, SourceRef, WrapExclusion } from './types.js';
 import {
   acquireParagraphResult,
   paragraphAcquisitionCacheKey,
+  engineContinuation,
   sliceParagraphLayout,
   type ParagraphAcquisitionOptions,
 } from './paragraph.js';
-import { ENGINE_ISSUED_ACQUISITION, isProcessedPlainDataRoot } from './plain-data.js';
+import { ENGINE_ISSUED_ACQUISITION, hasEngineProvenance, isProcessedPlainDataRoot } from './plain-data.js';
 import {
   accessParagraphWrapRegistry,
 } from './paragraph-wrap-registry.js';
@@ -1043,15 +1044,18 @@ describe('paragraph acquisition cache', () => {
     expect(Object.isFrozen(callerExclusion)).toBe(false);
     expect(acquired.layout.lines.length).toBeGreaterThanOrEqual(2);
 
+    // A caller's continuation keeps the slice freeze-only; one the engine
+    // built (engineContinuation) lets it be sealed.
     const callerContinuation = {
       lineStart: 0,
       lineEnd: 1,
       continuesFromPrevious: false,
       continuesOnNext: true,
     };
-    const slice = sliceParagraphLayout(acquired.layout, callerContinuation);
+    expect(isProcessedPlainDataRoot(sliceParagraphLayout(acquired.layout, callerContinuation))).toBe(false);
+    const slice = sliceParagraphLayout(acquired.layout, engineContinuation({ ...callerContinuation }));
     expect(isProcessedPlainDataRoot(slice)).toBe(true);
-    expect(Object.isFrozen(callerContinuation)).toBe(false);
+    expect(hasEngineProvenance(slice)).toBe(true);
     const origPlacement = acquired.layout.lines[0]?.placements[0];
     const slicePlacement = slice.lines[0]?.placements[0];
     expect(origPlacement?.kind).toBe('text');

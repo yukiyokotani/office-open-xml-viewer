@@ -19,6 +19,24 @@ const processedPlainData = new WeakSet<object>();
  * because freezing alone does not prove a graph is plain data. */
 const frozenPlainData = new WeakSet<object>();
 
+/** Processed roots with verified engine provenance: the engine allocated
+ * every node of the graph (a clone, or a graph an engine-issued run built and
+ * sealed), so it holds no object a caller supplied, and every processed root
+ * it shares has this provenance too. A processed root without it may share a
+ * graph it never copied (an occurrence projection over a freeze-only root, an
+ * in-place seal); snapshots treat both alike, as before, but the in-place
+ * seals and reuse that skip a snapshot's copy accept only this provenance. */
+const engineBuiltPlainData = new WeakSet<object>();
+
+/** Set by the clone and seal walks when they share or stop at a root without
+ * engine provenance. Each top-level walk resets it; the walks are synchronous
+ * and do not re-enter one another. */
+let sharedUnattestedRoot = false;
+
+export function hasEngineProvenance(value: object): boolean {
+  return engineBuiltPlainData.has(value);
+}
+
 /** Internal immutable-acquisition identity, stronger than shallow Object.freeze.
  * This permits scalar memoization only for roots sealed by our complete walks;
  * it does not waive the separate structured-clone/plain-data validation. */
@@ -188,10 +206,18 @@ function freezePlainDataGraph<T>(
     }
     return value as DeepReadonly<T>;
   }
-  if (processedPlainData.has(value) || ((!verifyPlain || trustFrozenRoots) && frozenPlainData.has(value))) {
+  if (processedPlainData.has(value)) {
+    if (!engineBuiltPlainData.has(value)) sharedUnattestedRoot = true;
     return value as DeepReadonly<T>;
   }
+  // A frozen node of a derived graph is an alias into its sources.
   if (skipFrozenAliases && Object.isFrozen(value)) return value as DeepReadonly<T>;
+  if (frozenPlainData.has(value)) {
+    // A freeze-only root is engine-built only inside an engine-issued
+    // acquisition (trustFrozenRoots); otherwise it may be a caller's.
+    if (!trustFrozenRoots) sharedUnattestedRoot = true;
+    if (!verifyPlain || trustFrozenRoots) return value as DeepReadonly<T>;
+  }
   if (verifyPlain && !Array.isArray(value)) {
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
@@ -283,6 +309,7 @@ function cloneAndFreezePlainData<T>(value: T, seen: Map<object, unknown>): DeepR
   // Every processed graph is frozen. The cheap brand check avoids a WeakSet
   // lookup for the overwhelmingly common fresh mutable nodes.
   if (Object.isFrozen(value) && processedPlainData.has(value)) {
+    if (!engineBuiltPlainData.has(value)) sharedUnattestedRoot = true;
     return value as DeepReadonly<T>;
   }
   const prior = seen.get(value);
@@ -308,6 +335,8 @@ function cloneAndFreezePlainData<T>(value: T, seen: Map<object, unknown>): DeepR
   // ast-grep-ignore: no-plain-object-string-map -- mirrors structuredClone (ordinary prototype); `__proto__` is defined as an own property below.
   const copy: Record<string, unknown> = {};
   seen.set(value, copy);
+  const sharedBefore = sharedUnattestedRoot;
+  sharedUnattestedRoot = false;
   for (const key in value) {
     if (Object.prototype.hasOwnProperty.call(value, key)) {
       const child = cloneAndFreezePlainData((value as Record<string, unknown>)[key], seen);
@@ -332,7 +361,11 @@ function cloneAndFreezePlainData<T>(value: T, seen: Map<object, unknown>): DeepR
   // fragment and re-layout of the same cells) then shares them instead of
   // copying their lines once more. Only block layouts are branded, so the
   // brand set grows with the number of blocks, not of all retained nodes.
-  if (copy.kind === 'paragraph' || copy.kind === 'table') processedPlainData.add(copy);
+  if (copy.kind === 'paragraph' || copy.kind === 'table') {
+    processedPlainData.add(copy);
+    if (!sharedUnattestedRoot) engineBuiltPlainData.add(copy);
+  }
+  sharedUnattestedRoot ||= sharedBefore;
   return copy as DeepReadonly<T>;
 }
 
@@ -363,12 +396,19 @@ export function snapshotPlainData<T>(value: T, label: string, ownedProjectionOf?
     // The projection allocates only mutable nodes; every frozen node it holds
     // is an alias into the deeply frozen source root, so the freeze walk need
     // not re-enter those aliases (deepFreezePlainDataWithFrozenAliases).
-    const snapshot = ownedProjectionOf && (
+    sharedUnattestedRoot = false;
+    const projection = ownedProjectionOf !== undefined && (
       processedPlainData.has(ownedProjectionOf) || frozenPlainData.has(ownedProjectionOf)
-    )
+    );
+    const snapshot = projection
       ? deepFreezePlainDataWithFrozenAliases(value, ownedProjectionOf)
       : cloneAndFreezePlainData(value, new Map<object, unknown>());
-    if (typeof snapshot === 'object' && snapshot !== null) processedPlainData.add(snapshot);
+    if (typeof snapshot === 'object' && snapshot !== null) {
+      processedPlainData.add(snapshot);
+      // A clone allocated every node it does not share. A projection shares
+      // its source's nodes without walking them, so it never gains provenance.
+      if (!projection && !sharedUnattestedRoot) engineBuiltPlainData.add(snapshot);
+    }
     return snapshot;
   } catch (error) {
     const reason = error instanceof PlainDataContractError
@@ -382,18 +422,21 @@ function sealPlainDataGraph<T>(
   value: T,
   label: string,
   skipFrozenAliases: boolean,
-  trustFrozenRoots = false,
+  trustFrozenRoots: boolean,
+  engineBuilt: boolean,
 ): DeepReadonly<T> {
   if (typeof value === 'object' && value !== null && processedPlainData.has(value)) {
     return value as DeepReadonly<T>;
   }
   if (documentLayoutValidationEnabled()) validatePlainData(value, label);
   try {
+    sharedUnattestedRoot = false;
     const sealed = freezePlainDataGraph(
       value, new WeakSet<object>(), [], skipFrozenAliases, true, trustFrozenRoots,
     );
     if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
       processedPlainData.add(value);
+      if (engineBuilt && !sharedUnattestedRoot) engineBuiltPlainData.add(value);
     }
     return sealed;
   } catch (error) {
@@ -411,7 +454,7 @@ function sealPlainDataGraph<T>(
  * when strict development validation is disabled, and stops only at
  * already-processed roots. */
 export function sealPlainData<T>(value: T, label: string): DeepReadonly<T> {
-  return sealPlainDataGraph(value, label, false);
+  return sealPlainDataGraph(value, label, false, false, false);
 }
 
 /** sealPlainData for a graph the engine built through engine-owned services
@@ -420,18 +463,26 @@ export function sealPlainData<T>(value: T, label: string): DeepReadonly<T> {
  * stops at them as the freeze walk does instead of verifying each shared line
  * again. */
 export function sealEngineBuiltPlainData<T>(value: T, label: string): DeepReadonly<T> {
-  return sealPlainDataGraph(value, label, false, true);
+  return sealPlainDataGraph(value, label, false, true, true);
 }
 
-/** Seal a builder-owned projection whose frozen aliases come exclusively from
- * an already-processed root (`source`). Falls back to a full verified walk
- * when `source` is not a processed root. */
-export function sealPlainDataWithFrozenAliases<T>(
+/** Seal in place a graph built from engine-provenance `sources` only: its
+ * fresh nodes are allocated by the builder from the sources' data, and its
+ * other nodes are aliases into the sources. With `skipFrozenAliases` every
+ * frozen node is taken to be such an alias and is not walked again. The
+ * result has engine provenance when every source has it and the walk shared
+ * no root without it; the caller seals this way only over sources that have
+ * it (hasEngineProvenance), and otherwise takes its unsealed path. */
+export function sealEngineDerivedPlainData<T>(
   value: T,
   label: string,
-  source: object,
+  sources: readonly object[],
+  skipFrozenAliases: boolean,
 ): DeepReadonly<T> {
-  return sealPlainDataGraph(value, label, processedPlainData.has(source));
+  if (!sources.every((source) => engineBuiltPlainData.has(source))) {
+    throw new TypeError(`${label} must be derived from engine-built plain data`);
+  }
+  return sealPlainDataGraph(value, label, skipFrozenAliases, false, true);
 }
 
 function validatePlainData(value: unknown, label: string): void {

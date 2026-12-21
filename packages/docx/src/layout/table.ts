@@ -1,7 +1,7 @@
 import { resolveBorderConflict, type BorderCandidate } from '../cell-border-conflict.js';
 import { retainedBorderTreatment } from './border-treatment.js';
 import { paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
-import { sealPlainData, snapshotPlainData } from './plain-data.js';
+import { hasEngineProvenance, sealEngineDerivedPlainData, sealPlainData, snapshotPlainData } from './plain-data.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { firstAuthoredTableBorder } from './table-border-layer.js';
 import { unionLayoutRects } from './rect-union.js';
@@ -1689,7 +1689,10 @@ export function layoutTable(
   // already a processed snapshot and every wrapper node in `layout` is built
   // here; `sealPlainData` walks all unbranded nodes (including freshly built
   // shallow-frozen clip bounds) while skipping already-processed cell layouts.
-  const sealedLayout = sealPlainData(layout, 'TableLayoutResult.layout') as TableLayout;
+  // The layout has engine provenance when its input snapshot has it.
+  const sealedLayout = (hasEngineProvenance(input)
+    ? sealEngineDerivedPlainData(layout, 'TableLayoutResult.layout', [input], false)
+    : sealPlainData(layout, 'TableLayoutResult.layout')) as TableLayout;
   return sealPlainData({
     layout: sealedLayout,
     nextCursor: { xPt: placement.cursor.xPt, yPt: placement.cursor.yPt + heightPt },

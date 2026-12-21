@@ -162,7 +162,7 @@ import {
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
-import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
+import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
@@ -2710,9 +2710,9 @@ function keptLeadFacts(
   // (WORD_GRID_LINE_CONTENT_FIT_ADMISSION) and, for a completing fragment,
   // the vertical final-line admission.
   const completes = lineEnd === total;
-  const slice = completes ? layout : sliceParagraphLayout(layout, {
+  const slice = completes ? layout : sliceParagraphLayout(layout, engineContinuation({
     lineStart: 0, lineEnd, continuesFromPrevious: false, continuesOnNext: true,
-  });
+  }));
   const lineBoxExtentPt = completes
     ? wordFinalParagraphAdmissionExtentPt({
         advancePt: layout.advancePt,
@@ -3037,10 +3037,10 @@ function measureFollowingBodyBlock(
     // Use the same retained first-line slice as fragment selection. Acquisition
     // keeps decorated paragraphs ineligible even if slicing removes an edge.
     const leadFragment = !firstLine?.gridAfterLeadingPt ? undefined
-      : layout.lines.length === 1 ? layout : sliceParagraphLayout(layout, {
+      : layout.lines.length === 1 ? layout : sliceParagraphLayout(layout, engineContinuation({
       lineStart: 0, lineEnd: 1,
       continuesFromPrevious: false, continuesOnNext: layout.lines.length > 1,
-    });
+    }));
     // LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: the first line's overhang may
     // hang below the page bottom as when it is the last line placed there.
     // The overhang applies only when nothing retained follows the line

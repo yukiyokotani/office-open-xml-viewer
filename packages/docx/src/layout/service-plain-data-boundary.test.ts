@@ -8,11 +8,17 @@ import { paragraphAcquisitionInput, numberingMarkerShapeInput } from '../parser-
 import type { DocParagraph, NumberingInfo } from '../types.js';
 import { applyNumberingBodyOffset } from './numbering-marker.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
-import { acquireParagraphLayout, type ParagraphAcquisitionOptions } from './paragraph.js';
+import {
+  acquireParagraphLayout,
+  engineContinuation,
+  sliceParagraphLayout,
+  type ParagraphAcquisitionOptions,
+} from './paragraph.js';
 import {
   ENGINE_ISSUED_ACQUISITION,
   acquisitionYieldsOwnedPlainData,
   deepFreezePlainData,
+  hasEngineProvenance,
   isProcessedPlainDataRoot,
 } from './plain-data.js';
 import { layoutTable } from './table.js';
@@ -112,8 +118,18 @@ function baseContext(): ParagraphLayoutContext {
 /** One numbered paragraph acquired directly through engine-owned services,
  * the way a caller of the acquisition API (not the engine's layout run)
  * assembles it. */
+const occurrenceOptions = {
+  occurrenceId: 'page-2',
+  destination: {
+    coordinateSpace: 'logical-page-points' as const,
+    flowDomainId: 'body/page-2', translation: { xPt: 0, yPt: 10 },
+  },
+};
+
 function acquireNumberedParagraph(
-  overrides: Partial<Pick<ParagraphAcquisitionOptions, 'context' | 'exclusions'>> = {},
+  overrides: Partial<Pick<ParagraphAcquisitionOptions, 'context' | 'exclusions'>> & {
+    environment?: { engineIssued: object };
+  } = {},
 ): ParagraphLayout {
   const model = syntheticDocxModel('plain', { paragraphs: 1 });
   const services = createLayoutServices(model);
@@ -132,7 +148,7 @@ function acquireNumberedParagraph(
     measurer: { context: new OffscreenCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D, fontFamilyClasses: {} },
     environment: {
       pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
-      pageWritingMode: 'horizontal-tb', layoutServices: services,
+      pageWritingMode: 'horizontal-tb', layoutServices: services, ...overrides.environment,
     },
     exclusions: overrides.exclusions ?? [],
   });
@@ -234,16 +250,57 @@ describe('caller-supplied services at the processed plain-data boundary', () => 
     expect(() => structuredClone(table)).not.toThrow();
     // Projected as a table occurrence (a bare paragraph's projection shares
     // its freeze-only payload, unchanged from before).
-    for (const retained of [table]) {
-      const occurrence = projectBodyOccurrence(retained, {
-      occurrenceId: 'page-2',
-      destination: {
-        coordinateSpace: 'logical-page-points',
-          flowDomainId: 'body/page-2', translation: { xPt: 0, yPt: 10 },
-        },
-      });
-      expect(() => structuredClone(occurrence), retained.kind).not.toThrow();
+    const occurrence = projectBodyOccurrence(table, occurrenceOptions);
+    expect(() => structuredClone(occurrence)).not.toThrow();
+  });
+
+  it('never seals a slice of a projection over caller-built data', () => {
+    // The projection of a freeze-only paragraph is processed but not
+    // engine-built, so a slice of it, even at an engine continuation, keeps
+    // main's freeze-only path and the table snapshot copies it.
+    const services = createLayoutServices(syntheticDocxModel('plain', { paragraphs: 1 }));
+    const context = applyNumberingBodyOffset(baseContext(), {
+      numbering,
+      markerInput: numberingMarkerShapeInput(numbering, 10),
+      authoredFirstIndentPt: -18,
+      tabStops: [],
+      service: proxiedRouteText(services.text),
+    });
+    const projected = projectBodyOccurrence(acquireNumberedParagraph({ context }), {
+      ...occurrenceOptions,
+      destination: { ...occurrenceOptions.destination, translation: { xPt: 0, yPt: 0 } },
+    });
+    expect(hasEngineProvenance(projected)).toBe(false);
+    for (const continuation of [
+      { lineStart: 0, lineEnd: projected.lines.length, continuesFromPrevious: false, continuesOnNext: false },
+      engineContinuation({
+        lineStart: 0, lineEnd: projected.lines.length, continuesFromPrevious: false, continuesOnNext: false,
+      }),
+    ]) {
+      const slice = sliceParagraphLayout(projected, continuation);
+      expect(isProcessedPlainDataRoot(slice)).toBe(false);
+      const table = layoutTable(tableOf(slice), tablePlacement, services).layout;
+      expect(() => structuredClone(table)).not.toThrow();
     }
+  });
+
+  it('reads a caller continuation through, as retained, after slicing', () => {
+    const acquired = acquireNumberedParagraph({ environment: { engineIssued: ENGINE_ISSUED_ACQUISITION } });
+    expect(hasEngineProvenance(acquired)).toBe(true);
+    let continuesOnNext = false;
+    const continuation = Object.defineProperty(
+      { lineStart: 0, lineEnd: acquired.lines.length, continuesFromPrevious: false },
+      'continuesOnNext',
+      { get: () => continuesOnNext, enumerable: true, configurable: true },
+    ) as NonNullable<ParagraphLayout['continuation']>;
+    const slice = sliceParagraphLayout(acquired, continuation);
+    continuesOnNext = true;
+    expect(slice.continuation?.continuesOnNext).toBe(true);
+    // An engine continuation over an engine-built paragraph is sealed.
+    const sealed = sliceParagraphLayout(acquired, engineContinuation({
+      lineStart: 0, lineEnd: acquired.lines.length, continuesFromPrevious: false, continuesOnNext: false,
+    }));
+    expect(hasEngineProvenance(sealed)).toBe(true);
   });
 
   it('reads caller exclusions afresh on each table layout of one acquired paragraph', () => {

@@ -123,10 +123,10 @@ import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
   isDeepFrozenPlainDataRoot,
-  isProcessedPlainDataRoot,
   acquisitionYieldsOwnedPlainData,
+  hasEngineProvenance,
   sealEngineBuiltPlainData,
-  sealPlainDataWithFrozenAliases,
+  sealEngineDerivedPlainData,
   snapshotPlainData,
 } from './plain-data.js';
 import { retainedBorderTreatment } from './border-treatment.js';
@@ -2671,9 +2671,10 @@ export function layoutParagraph(input: AcquiredParagraphLayoutInput, frozenSourc
 
 /** Slice construction supplies only admitted/rebased lines, while the original
  * vector remains the authority for absolute source ranges and advance.
- * `sealProcessed` brands the result as verified plain data. Only a graph the
- * engine itself built may take it: projectAcquiredParagraph over engine-owned
- * services, and sliceParagraphLayout over an already processed root. Every
+ * `sealProcessed` seals the result in place as processed plain data with
+ * engine provenance. Only a graph the engine itself built may take it:
+ * projectAcquiredParagraph in an engine-issued acquisition, and
+ * sliceParagraphLayout of such a paragraph at an engine continuation. Every
  * other caller stays on the freeze-only path, whose brand never vouches for
  * plain data, so a snapshot of its root still copies it. */
 function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSource?: ParagraphLayout,
@@ -2719,17 +2720,12 @@ function finalizeParagraphLayout(input: AcquiredParagraphLayoutInput, frozenSour
       : {}),
     ...(input.anchorFrames ? { anchorFrames: input.anchorFrames } : {}),
     ...(input.paragraphMark ? { paragraphMark: input.paragraphMark } : {}),
-    ...(input.continuation ? {
-      continuation: sealProcessed
-        ? snapshotPlainData(input.continuation, 'ParagraphLayout.continuation')
-        : input.continuation,
-    } : {}),
+    ...(input.continuation ? { continuation: input.continuation } : {}),
   };
   if (sealProcessed) {
-    if (frozenSource) {
-      return sealPlainDataWithFrozenAliases(node, 'ParagraphLayout', frozenSource);
-    }
-    return sealEngineBuiltPlainData(node, 'ParagraphLayout');
+    return frozenSource
+      ? sealEngineDerivedPlainData(node, 'ParagraphLayout', [frozenSource], true)
+      : sealEngineBuiltPlainData(node, 'ParagraphLayout');
   }
   if (frozenSource) {
     // Continuation metadata is the only retained object supplied by this call
@@ -9823,6 +9819,18 @@ export function paragraphInSplitRow(paragraph: ParagraphLayout): ParagraphLayout
 }
 
 /** Produces a continuation without reacquiring text or touching a measurer. */
+const engineContinuations = new WeakSet<object>();
+
+/** A continuation the engine builds for sliceParagraphLayout: a fresh literal
+ * of primitives, frozen and recorded so a slice of an engine-built paragraph
+ * at it may be sealed in place. */
+export function engineContinuation(
+  continuation: NonNullable<ParagraphLayout['continuation']>,
+): NonNullable<ParagraphLayout['continuation']> {
+  engineContinuations.add(Object.freeze(continuation));
+  return continuation;
+}
+
 export function sliceParagraphLayout(
   acquired: ParagraphLayout,
   continuation: NonNullable<ParagraphLayout['continuation']>,
@@ -9978,7 +9986,12 @@ export function sliceParagraphLayout(
           } }
         : {}),
     continuation,
-  }, acquired, rebasedSelected, isProcessedPlainDataRoot(acquired));
+  }, acquired, rebasedSelected,
+  // Sealed only when every object it retains is engine-built: the acquired
+  // paragraph has engine provenance and the engine built the continuation
+  // (engineContinuation). A caller's continuation is retained as main
+  // retains it, read through whenever the slice is read.
+  hasEngineProvenance(acquired) && engineContinuations.has(continuation));
 }
 
 

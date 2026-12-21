@@ -3,9 +3,10 @@ import { setDocumentLayoutValidation } from '../testing/validation-policy.js';
 import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
+  hasEngineProvenance,
   isProcessedPlainDataRoot,
+  sealEngineDerivedPlainData,
   sealPlainData,
-  sealPlainDataWithFrozenAliases,
   snapshotPlainData,
 } from './plain-data.js';
 
@@ -226,19 +227,25 @@ describe('plain layout data snapshots', () => {
   });
 
   it('seals projections over processed roots and copies a freeze-only accessor graph on every snapshot', () => {
-    const processed = sealPlainData({ shared: { values: [1, 2] }, xPt: 0 }, 'layout payload');
-    const projected = sealPlainDataWithFrozenAliases(
+    // A clone is engine-built; an in-place seal of a graph the engine did
+    // not allocate is processed but has no engine provenance.
+    expect(hasEngineProvenance(sealPlainData({ xPt: 0 }, 'layout payload'))).toBe(false);
+    const processed = snapshotPlainData({ shared: { values: [1, 2] }, xPt: 0 }, 'layout payload');
+    expect(hasEngineProvenance(processed)).toBe(true);
+    const projected = sealEngineDerivedPlainData(
       { ...processed, xPt: 10, extra: { yPt: 5 } },
       'layout payload',
-      processed,
+      [processed],
+      true,
     );
     expect(isProcessedPlainDataRoot(projected)).toBe(true);
+    expect(hasEngineProvenance(projected)).toBe(true);
     expect(projected.shared).toBe(processed.shared);
     expect(Object.isFrozen(projected.extra)).toBe(true);
 
     const frozenInvalid = deepFreezePlainData({ bad: new Date() });
-    expect(() => sealPlainDataWithFrozenAliases({ ...frozenInvalid, xPt: 1 }, 'layout payload', frozenInvalid))
-      .toThrow(/structured-clone-safe plain data/i);
+    expect(() => sealEngineDerivedPlainData({ ...frozenInvalid, xPt: 1 }, 'layout payload', [frozenInvalid], true))
+      .toThrow(/engine-built/i);
 
     // An accessor is never vouched for as plain data: it may answer
     // differently on each read. The seal rejects it with its strict pre-pass.
