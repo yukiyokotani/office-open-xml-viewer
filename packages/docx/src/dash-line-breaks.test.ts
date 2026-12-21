@@ -106,6 +106,10 @@ function partitions(text: string): string[][] {
   for (let i = 1; i < chars.length; i++) result.push([chars.slice(0, i).join(''), chars.slice(i).join('')]);
   return result;
 }
+/** No seam of `parts` lies before a dash that follows a non-dash letter. */
+function seamsKeepNoBreakBeforeDash(parts: readonly string[]): boolean {
+  return parts.slice(1).every((part, index) => !/^[-\u2013\u2014]/u.test(part) || /[-\u2013\u2014\s]$/u.test(parts[index]!));
+}
 const runs = (parts: readonly string[], properties = '') =>
   parts.map((part, index) => r(part, index % 2 ? `<w:b/>${properties}` : properties)).join('');
 
@@ -140,10 +144,11 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     [1, 'aaaa\u2013\u2013bbbb', 'z aaaa\u2013\u2013|bbbb nn'],
     [4, 'aaaa\u2013\u2013bbbb', 'zzzz aaaa\u2013|\u2013bbbb nn'],
     [1, 'aaaa\u2014bbbb', 'z aaaa\u2014|bbbb nn'],
-    // Never before a dash: the token moves whole instead.
-    [5, 'aaaa\u2014bbbb', 'zzzzz |aaaa\u2014bbbb |nn'],
-    [5, 'aaaa\u2013bbbb', 'zzzzz |aaaa\u2013bbbb |nn'],
+    // Never before a dash inside one segment: the token moves whole. An en
+    // or em dash takes a font slot of its own, and that seam keeps its break.
     [5, 'aaaa-bbbb', 'zzzzz |aaaa-bbbb |nn'],
+    [5, 'aaaa\u2014bbbb', 'zzzzz aaaa|\u2014bbbb nn'],
+    [5, 'aaaa\u2013bbbb', 'zzzzz aaaa|\u2013bbbb nn'],
     // UAX #14 keeps the classes it forbids a break before, and LB21a.
     [1, 'aaaa-)bbb', 'z |aaaa-)bbb |nn'],
     [1, 'aaaa-\u201dbbb', 'z |aaaa-\u201dbbb |nn'],
@@ -158,8 +163,9 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   ])('lead %i + %s', (k, token, expected) => {
     const text = lead(k, token);
     expect(wrapped(r(text))).toBe(expected);
-    // The same break in every formatting partition of the token.
-    for (const parts of partitions(token)) {
+    // The same break in every formatting partition of the token, except
+    // one with a seam before a dash: that seam keeps the break it had.
+    for (const parts of partitions(token).filter(seamsKeepNoBreakBeforeDash)) {
       // (Each line's characters sorted: bidi reorders Hebrew letters in runs of their own.)
       const sorted = (lines: string) => lines.split('|').map(line => [...line].sort().join('')).join('|');
       expect(sorted(wrapped(r(`${'z'.repeat(k)} `) + runs(parts) + r(' nn'))), parts.join('|')).toBe(sorted(expected));
@@ -173,7 +179,7 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('z ') + link(r('Name:') + r('-'.repeat(10), '<w:b/>')) + r(' nn')))
       .toBe('z Name:---|------- nn');
     expect(wrapped(r('zzzzz ') + link(r('aaaa') + r('\u2014bbbb', '<w:b/>')) + r(' nn')))
-      .toBe('zzzzz |aaaa\u2014bbbb |nn');
+      .toBe('zzzzz aaaa|\u2014bbbb nn');
   });
 
   it('keeps authored no-break hyphens, fitText and ruby whole', () => {
@@ -208,12 +214,42 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r(`zzzzzzz \u6f22\u6f22\u2014\u2014`), { eastAsia: 'ja-JP' })).toBe('zzzzzzz \u6f22\u6f22|\u2014\u2014');
   });
 
-  it('never lets a formatting seam push a line past a fixed table cell', () => {
-    for (const parts of [['aaaa', '-bbb'], ['aaaa-', '-bbb'], ['aaaa', '\u2014', 'bbbbbbbbbbbbbb'], ['-'.repeat(13), '-'.repeat(13)]]) {
-      const doc = parse(r('zz ') + runs(parts), { table: true, widthPt: 60 });
-      const cell = paragraphLayouts(doc)[0]!;
-      for (const line of cell.lines) expect(line.advancePt, parts.join('|')).toBeLessThanOrEqual(60 + 1e-6);
+  it('never lets a formatting seam push ink past a fixed table cell', () => {
+    // The right edge of the last cluster of each line, in the cell's frame.
+    const inkRight = (line: LineLayout) => Math.max(0, ...line.placements.flatMap(p => p.kind === 'text'
+      ? p.clusters.map(c => p.origin.xPt + c.offset.xPt + c.advancePt) : []));
+    const cases: [string[], number, Options][] = [
+      [['aaaa', '-bbb'], 60, {}], [['aaaa-', '-bbb'], 60, {}], [['aaaa', '\u2014', 'bbbbbbbbbbbbbb'], 60, {}],
+      [['-'.repeat(13), '-'.repeat(13)], 60, {}],
+      [['aaaa\u2014)bbbb'], 50, { eastAsia: 'ja-JP' }], [[...'aaaa\u2014)bbbb'], 50, { eastAsia: 'ja-JP' }],
+      [['aaaa\u2014', ')bbbb'], 50, { eastAsia: 'ja-JP' }], [['aaaa', '\u2014)', 'bbbb'], 50, { eastAsia: 'ja-JP' }],
+    ];
+    for (const [parts, width, options] of cases) {
+      const cell = paragraphLayouts(parse(r('zz ') + runs(parts) + r(' nn'), { ...options, table: true, widthPt: width }))[0]!;
+      for (const line of cell.lines) expect(inkRight(line), parts.join('|')).toBeLessThanOrEqual(width + 1e-6);
     }
+  });
+
+  it('adds no break after a joiner that follows a dash, in one run or across seams', () => {
+    const text = 'aaaa-\u200dbbbb';
+    expect(wrapped(r(`zz ${text} nn`), { widthPt: 90 })).toBe('zz |aaaa-\u200dbbb|b nn');
+    expect(wrapped(r('zz ') + runs([...text]) + r(' nn'), { widthPt: 90 })).toBe('zz aaaa|-\u200dbbbb nn');
+  });
+
+  it('keeps supplementary-plane Han beside a dash as before, in any partition', () => {
+    const han = '\u{20BB7}\u{20BB7}\u2013\u{20BB7}\u{20BB7}';
+    for (const parts of partitions(han)) {
+      expect(wrapped(r('zz ') + runs(parts) + r(' nn'), { widthPt: 50, eastAsia: 'ja-JP' }), parts.join('|'))
+        .toBe('zz \u{20BB7}\u{20BB7}|\u2013\u{20BB7}\u{20BB7} |nn');
+    }
+  });
+
+  it('keeps an authored line-end table in the established fallback', () => {
+    const options = { widthPt: 60, eastAsia: 'ja-JP', settings: '<w:noLineBreaksAfter w:lang="ja-JP" w:val="\u2013\u2014-"/>' };
+    // The tables refuse every end after a dash; the established fallback
+    // pass reads the same authored table, so no line ends at a dash.
+    expect(wrapped(r('zz aaaa\u2013\u2013bbbb nn'), options)).toBe('zz |aaaa|\u2013\u2013bbbb |nn');
+    expect(wrapped(r('zz aaaa--bbbb nn'), options)).toBe('zz |aaaa|--bbbb |nn');
   });
 
   it('gives intrinsic minimum widths the same opportunities', () => {
@@ -236,13 +272,17 @@ describe('WORD_DASH_LINE_BREAKS', () => {
         layoutServices: createLayoutServices(doc, { measureContext: measure }),
       }).minWidthPt;
     };
-    // The widest piece between opportunities: `aaaa-` and `-bbbb`, `Name:-`,
-    // and `aaaaaaaa—` (no break before the dash), across seams as well.
+    // The widest piece between the opportunities, never wider than before:
+    // `aaaa-` and `-bbbb`; across a seam `-bbbb` breaks too; `Name:-`;
+    // `aaaaaaaa` before a dash its font slot or run seam splits off;
+    // `aaaa—/bbbb` keeps no break before the separator, its seams theirs.
     expect(minimum(r('aaaa--bbbb'))).toBeCloseTo(50, 6);
-    expect(minimum(r('aaaa') + r('--bbbb', '<w:b/>'))).toBeCloseTo(50, 6);
+    expect(minimum(r('aaaa') + r('--bbbb', '<w:b/>'))).toBeCloseTo(40, 6);
     expect(minimum(r(`Name:${'-'.repeat(30)}`))).toBeCloseTo(60, 6);
-    expect(minimum(r('aaaaaaaa\u2014b'))).toBeCloseTo(90, 6);
-    expect(minimum(r('aaaaaaaa') + r('\u2014b', '<w:b/>'))).toBeCloseTo(90, 6);
+    expect(minimum(r('aaaaaaaa\u2014b'))).toBeCloseTo(80, 6);
+    expect(minimum(r('aaaa\u2014/bbbb'))).toBeCloseTo(50, 6);
+    expect(minimum(runs([...'aaaa\u2014/bbbb']))).toBeCloseTo(40, 6);
+    expect(minimum(r('aaaa-/bbbb'))).toBeCloseTo(100, 6);
   });
 
   it('fills every line of long condensed dash runs', () => {

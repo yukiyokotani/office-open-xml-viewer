@@ -48,7 +48,6 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
-  wordDashGluesBefore,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
@@ -791,19 +790,21 @@ export function finalizeBuiltSegments(
   projectNoBreakRanges(runs, segs);
   protectGlueCharacters(segs);
 
-  // WORD_DASH_LINE_BREAKS: the boundaries after and before U+002D, U+2013
-  // and U+2014 are decided once here, on the complete displayed text of each
-  // ordinary group, irrespective of font and run seams: an opportunity after
-  // the dash becomes a text break window (or a breakable seam), every other
-  // boundary it decides glues its seam. Fit search, kinsoku retraction and
-  // intrinsic widths all read these. LB9 combining bases and grapheme
-  // boundaries use the complete text. The seam kinsoku rules below
-  // (seamRules) veto an opportunity exactly as they glue a seam, so a split
-  // run breaks where one run would. Atomic cells and external-link syntax
-  // have their own owners below.
-  const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
-  const seamRules = wordRules.enabled && wordRules.spacedLineStartForbidden !== undefined
-    ? wordRules : DEFAULT_KINSOKU_RULES;
+  // WORD_DASH_LINE_BREAKS adds the opportunities after U+002D, U+2013 and
+  // U+2014, decided once here on the complete displayed text of each ordinary
+  // group, irrespective of font and run seams: each becomes a text break
+  // window or a breakable seam that fit search, kinsoku retraction and
+  // intrinsic widths all read. It only adds: a seam it refuses keeps the glue
+  // the established U+002D classifier gave it (ECMA-376 §17.3.3.18 ordinary
+  // U+002D breaks between word characters; LB21a and signs otherwise kept),
+  // and no seam before a dash is glued, so no group grows stickier or wider
+  // than before. LB9 combining bases and grapheme boundaries use the
+  // complete text. The kinsoku rules of the pass veto an opportunity (the
+  // per-language tables, the established or custom concatenated tables of a
+  // fallback pass, the established table where kinsoku is off), so a
+  // fallback never reopens an end its tables forbid. Atomic cells and
+  // external-link syntax have their own owners below.
+  const passRules = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
@@ -842,27 +843,28 @@ export function finalizeBuiltSegments(
       const gluedSeams = new Set<number>();
       let cursor = 0;
       let base: number | undefined;
+      const wordClass = (codePoint: number | undefined) => {
+        const cls = codePoint === undefined ? undefined : lineBreakClass(codePoint);
+        return cls === 'AL' || cls === 'HL' || cls === 'NU';
+      };
       for (const scalar of text) {
         const codePoint = scalar.codePointAt(0)!;
         const cls = lineBreakClass(codePoint);
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        if (isWordLineBreakDash(codePoint)) {
-          // The boundary before a dash that opens its cluster.
-          if (cursor > 0 && boundaries[boundaryIndex - 1] === cursor && base !== undefined
-            && wordDashGluesBefore(base)) gluedSeams.add(cursor);
-          const after = clusterEnd < text.length ? text.codePointAt(clusterEnd)! : undefined;
+        if (isWordLineBreakDash(codePoint) && clusterEnd < text.length) {
+          const after = text.codePointAt(clusterEnd)!;
+          const unprotected = text.codePointAt(clusterEnd - 1) !== 0x200d
+            && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd);
           // A space after the dash is an ordinary break, not this rule's.
-          if (after !== undefined && !/\s/u.test(String.fromCodePoint(after))) {
-            if (wordDashBreaksBefore(base, codePoint, after)
-              && !seamLeadForbidden(after, seamRules) && !seamRules.lineEndForbidden.has(codePoint)
-              && text.codePointAt(clusterEnd - 1) !== 0x200d
-              && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
-              offsets.push(clusterEnd);
-            } else {
-              gluedSeams.add(clusterEnd);
-            }
+          const spaced = /\s/u.test(String.fromCodePoint(after));
+          if (!spaced && unprotected && wordDashBreaksBefore(base, codePoint, after)
+            && !seamLeadForbidden(after, passRules) && !passRules.lineEndForbidden.has(codePoint)) {
+            offsets.push(clusterEnd);
+          } else if (codePoint === 0x2d && !(unprotected && wordClass(base) && wordClass(after)
+            && !(lineBreakClass(base!) === 'HL' && lineBreakClass(after) !== 'HL'))) {
+            gluedSeams.add(clusterEnd);
           }
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
@@ -871,8 +873,8 @@ export function finalizeBuiltSegments(
         cursor = offset;
       }
       projectTextBreakOffsets(group, Object.freeze(offsets));
-      // A rendering seam at a boundary the rule refused is not an alternate
-      // route around the complete-text classifier.
+      // A rendering seam after a U+002D the established classifier rejected
+      // is not an alternate route around it (including Hebrew and signs).
       let seam = 0;
       for (const segment of group) {
         if (gluedSeams.has(seam)) segment.joinPrev = true;
@@ -1099,6 +1101,9 @@ export function finalizeBuiltSegments(
   //   seams glue by the established table (DEFAULT_KINSOKU_RULES), as they
   //   also do under the established rules (rules without spaced sets, which
   //   a paragraph falls back to: paragraph-measure.ts).
+  const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
+  const seamRules = wordRules.enabled && wordRules.spacedLineStartForbidden !== undefined
+    ? wordRules : DEFAULT_KINSOKU_RULES;
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;
