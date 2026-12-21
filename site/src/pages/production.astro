@@ -44,6 +44,19 @@ if (bitmap) {
   canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
   bitmap.close();
 }`;
+
+const standaloneMetafileExample = `import { metafileSize, playMetafile } from '@silurus/ooxml/metafile';
+
+const bytes = new Uint8Array(await file.arrayBuffer());
+const size = metafileSize(bytes); // { widthPt, heightPt } | null
+const width = Math.round((size?.widthPt ?? 300) * 2);
+const height = Math.round((size?.heightPt ?? 300) * 2);
+
+const canvas = document.getElementById('preview') as HTMLCanvasElement;
+canvas.width = width;
+canvas.height = height;
+const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+playMetafile(bytes, ctx, width, height);`;
 ---
 
 <Base
@@ -188,6 +201,17 @@ if (bitmap) {
         </p>
         <div class="code-card">
           <Code code={standaloneTiffExample} lang="ts" themes={codeThemes} defaultColor={false} />
+        </div>
+        <h3>Standalone EMF and WMF pictures</h3>
+        <p>
+          <code>@silurus/ooxml/metafile</code> plays an EMF/EMF+ or WMF picture the application
+          already holds with the same player the viewers use for pictures inside documents.
+          Documents do not need it. <code>metafileSize()</code> reads the size the header states, or
+          returns <code>null</code>; <code>playMetafile()</code> draws onto any caller-supplied 2D
+          context, including a Node canvas package's, and returns whether anything drew.
+        </p>
+        <div class="code-card">
+          <Code code={standaloneMetafileExample} lang="ts" themes={codeThemes} defaultColor={false} />
         </div>
         <p class="related"><a href="/bundle-size">Compare the current module sizes →</a></p>
       </section>

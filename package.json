@@ -83,6 +83,11 @@
       "import": "./dist/tiff.mjs",
       "default": "./dist/tiff.mjs"
     },
+    "./metafile": {
+      "types": "./dist/types/metafile.d.ts",
+      "import": "./dist/metafile.mjs",
+      "default": "./dist/metafile.mjs"
+    },
     "./node": {
       "types": "./dist/types/node.d.ts",
       "import": "./dist/node.mjs",

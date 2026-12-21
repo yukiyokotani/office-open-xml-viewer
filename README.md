@@ -346,6 +346,44 @@ See [Production decisions](https://ooxml.silurus.dev/production/) for the full
 module list and [Bundle size](https://ooxml.silurus.dev/bundle-size/) for current
 measurements.
 
+### Stand-alone EMF and WMF pictures
+
+The EMF/EMF+ and WMF player that draws metafile pictures inside documents is
+also available on its own, for a metafile the application already holds (for
+example a picture extracted from a package, or an equation preview).
+`@silurus/ooxml/metafile` is a separate entry and is not needed for documents:
+the viewers keep loading the player themselves.
+
+```typescript
+import { metafileSize, playMetafile } from '@silurus/ooxml/metafile';
+
+const bytes = new Uint8Array(await file.arrayBuffer());
+const size = metafileSize(bytes); // { widthPt, heightPt } | null
+const scale = 2; // device pixels per point
+const width = Math.round((size?.widthPt ?? 300) * scale);
+const height = Math.round((size?.heightPt ?? 300) * scale);
+
+const canvas = document.getElementById('preview') as HTMLCanvasElement;
+canvas.width = width;
+canvas.height = height;
+const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+const drew = playMetafile(bytes, ctx, width, height, {
+  onUnsupported: (records) => console.warn('Not drawn:', records),
+});
+```
+
+`metafileSize()` reads the size the header states: an EMF's picture frame, a
+placeable WMF's bounding box and units per inch, or, for any other WMF, its
+window extent at 96 units per inch (such a file names no physical unit, so
+only its aspect ratio is certain). It returns `null` when the file states none.
+`playMetafile()` maps the picture onto `width`×`height` at the context's origin,
+restores the context's state, and returns whether anything drew. Any 2D
+context works, so Node needs no shim: pass the context of a canvas package such
+as `skia-canvas`. Bitmaps embedded in a metafile are copied through a temporary
+canvas, which Node gets from `installOffscreenCanvasShim` in
+`@silurus/ooxml/node`; without it they are left out. `isEmf()` and `isWmf()`
+recognize the two formats.
+
 ### Off-main-thread rendering
 
 By default the headless engines parse in a worker but render on the main thread.

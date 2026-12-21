@@ -95,6 +95,15 @@ for (const value of [DocxViewer, XlsxViewer, PptxViewer, createLegacyDoc, create
 for (const [value, target] of [[legacyDoc, 'docx'], [legacyXls, 'xlsx'], [legacyPpt, 'pptx'], [odt, 'docx']]) assert.equal(value.target, target);
 for (const [entry, key] of [['chart-ex','chartEx'], ['tiff','tiff']]) assert.equal(typeof (await import('@silurus/ooxml/' + entry))[key].render, 'function');
 {
+  // The stand-alone metafile entry loads in Node and reads a placeable WMF's
+  // size: a 1440-unit square at 1440 units per inch is one inch (72 pt).
+  const { isWmf, metafileSize, playMetafile } = await import('@silurus/ooxml/metafile');
+  const wmf = new Uint8Array([0xd7, 0xcd, 0xc6, 0x9a, 0, 0, 0, 0, 0, 0, 0xa0, 5, 0xa0, 5, 0xa0, 5, 0, 0, 0, 0, 0, 0]);
+  assert.equal(isWmf(wmf), true);
+  assert.deepEqual(metafileSize(wmf), { widthPt: 72, heightPt: 72 });
+  assert.equal(typeof playMetafile, 'function');
+}
+{
   // Node resolves the classic chart renderer's lazy chunk next to the entry.
   const dist = new URL('.', import.meta.resolve('@silurus/ooxml/node'));
   const { readdir } = await import('node:fs/promises');

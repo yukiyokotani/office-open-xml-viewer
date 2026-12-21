@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { metafileSize } from './metafile.js';
+
+const bytes = (...values: [kind: 'u16' | 'i16' | 'u32' | 'i32', value: number][]) => {
+  const out = new DataView(new ArrayBuffer(values.reduce((n, [k]) => n + (k.endsWith('16') ? 2 : 4), 0)));
+  let at = 0;
+  for (const [kind, value] of values) {
+    if (kind.endsWith('16')) { out.setUint16(at, value & 0xffff, true); at += 2; }
+    else { out.setUint32(at, value >>> 0, true); at += 4; }
+  }
+  return new Uint8Array(out.buffer);
+};
+const concat = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
+
+/** ENHMETAHEADER ([MS-EMF] 2.2.9) with rclFrame in .01 mm. */
+function emf(frame: [number, number, number, number]): Uint8Array {
+  return bytes(
+    ['u32', 1], ['u32', 88],
+    ['i32', 0], ['i32', 0], ['i32', 100], ['i32', 100], // rclBounds
+    ['i32', frame[0]], ['i32', frame[1]], ['i32', frame[2]], ['i32', frame[3]], // rclFrame
+    ['u32', 0x464d4520], ['u32', 0x10000], ['u32', 88], ['u32', 1],
+    ['u16', 0], ['u16', 0], ['u32', 0], ['u32', 0], ['u32', 0],
+    ['i32', 1920], ['i32', 1080], ['i32', 508], ['i32', 286],
+  );
+}
+
+const standardWmfHeader = bytes(['u16', 1], ['u16', 9], ['u16', 0x300], ['u32', 0], ['u16', 1], ['u32', 0], ['u16', 0]);
+const wmfRecord = (fn: number, ...params: number[]) =>
+  bytes(['u32', 3 + params.length], ['u16', fn], ...params.map((p): ['i16', number] => ['i16', p]));
+const setMapMode = (mode: number) => wmfRecord(0x0103, mode);
+const setWindowExt = (x: number, y: number) => wmfRecord(0x020c, y, x);
+const eof = wmfRecord(0);
+
+/** META_PLACEABLE ([MS-WMF] 2.3.2.3) followed by the standard header. */
+function placeable(box: [number, number, number, number], inch: number, ...records: Uint8Array[]): Uint8Array {
+  return concat(
+    bytes(['u32', 0x9ac6cdd7], ['u16', 0],
+      ['i16', box[0]], ['i16', box[1]], ['i16', box[2]], ['i16', box[3]],
+      ['u16', inch], ['u32', 0], ['u16', 0]),
+    standardWmfHeader, ...records, eof,
+  );
+}
+
+describe('metafileSize', () => {
+  it('reads an EMF picture frame in .01 mm', () => {
+    // 25.4 mm × 12.7 mm = 1 in × 0.5 in.
+    expect(metafileSize(emf([100, 200, 2640, 1470]))).toEqual({ widthPt: 72, heightPt: 36 });
+    expect(metafileSize(emf([0, 0, 0, 1000]))).toBeNull();
+  });
+
+  it('reads a placeable WMF bounding box at its logical units per inch', () => {
+    // MathType-style: 1440 units per inch, box authored right-to-left.
+    expect(metafileSize(placeable([2880, 0, 0, 720], 1440))).toEqual({ widthPt: 144, heightPt: 36 });
+  });
+
+  it('falls back to the window extent when a placeable header states no size', () => {
+    expect(metafileSize(placeable([0, 0, 100, 100], 0, setWindowExt(192, 96)))).toEqual({ widthPt: 144, heightPt: 72 });
+  });
+
+  it('reads a standard WMF window extent at 96 logical units per inch', () => {
+    const wmf = concat(standardWmfHeader, setMapMode(8), setWindowExt(-192, 96), setWindowExt(10, 10), eof);
+    expect(metafileSize(wmf)).toEqual({ widthPt: 144, heightPt: 72 });
+  });
+
+  it('ignores a window extent set under a fixed-unit map mode', () => {
+    // MM_TWIPS ignores SETWINDOWEXT ([MS-WMF] 2.1.1.16); the extent read is
+    // the one applied after switching back to MM_ANISOTROPIC.
+    const wmf = concat(standardWmfHeader, setMapMode(6), setWindowExt(1440, 1440),
+      setMapMode(8), setWindowExt(96, 48), eof);
+    expect(metafileSize(wmf)).toEqual({ widthPt: 72, heightPt: 36 });
+    expect(metafileSize(concat(standardWmfHeader, setMapMode(6), setWindowExt(1440, 1440), eof))).toBeNull();
+  });
+
+  it('returns null when a WMF states no extent or the bytes are no metafile', () => {
+    expect(metafileSize(concat(standardWmfHeader, eof))).toBeNull();
+    // A record whose size runs past the end stops the scan.
+    expect(metafileSize(concat(standardWmfHeader, bytes(['u32', 1000], ['u16', 0x020c])))).toBeNull();
+    expect(metafileSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBeNull();
+  });
+});

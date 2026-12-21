@@ -262,6 +262,9 @@ export default defineConfig(({ command, mode }) => ({
         // Opt-in TIFF 6.0 software decoder. Native raster users retain only the
         // lightweight codec contract and header guard.
         tiff: resolve(__dirname, 'src/tiff.ts'),
+        // Opt-in stand-alone EMF/WMF playback onto a caller-supplied context.
+        // Format entries keep loading the EMF player lazily per picture.
+        metafile: resolve(__dirname, 'src/metafile.ts'),
         'internal-companion': resolve(__dirname, 'src/internal-companion.ts'),
         // Node-only bounded sessions and server render helpers. Kept as a
         // separate entry so browser consumers never load Node built-ins.
