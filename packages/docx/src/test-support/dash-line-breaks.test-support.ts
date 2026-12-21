@@ -89,3 +89,15 @@ export const lineText = (line: LineLayout) => line.placements
 
 export const runs = (parts: readonly string[], properties = '') =>
   parts.map((part, index) => r(part, index % 2 ? `<w:b/>${properties}` : properties)).join('');
+
+/** The right edge of a line's ink: of each text placement without the
+ * spaces that end it (a right-to-left placement draws those at its left,
+ * before its origin). */
+export function inkRightPt(line: LineLayout): number {
+  return Math.max(0, ...line.placements.map((placement) => {
+    if (placement.kind !== 'text' || placement.text.trim() === '') return 0;
+    const advance = placement.clusters.reduce((sum, cluster) => sum + cluster.advancePt, 0);
+    const spaces = / +$/u.exec(placement.text)?.[0].length ?? 0;
+    return placement.origin.xPt + advance - spaces * (advance / Math.max(1, placement.clusters.length));
+  }));
+}

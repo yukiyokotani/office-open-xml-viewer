@@ -1,15 +1,15 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import {
-  initParser, lineText, paragraphLayouts, parse, r, runs, type Options,
+  initParser, inkRightPt, lineText, paragraphLayouts, parse, r, runs, type Options,
 } from './test-support/dash-line-breaks.test-support.js';
-import type { LineLayout } from './layout/types.js';
 
 // WORD_DASH_LINE_BREAKS is exact by construction: a paragraph either passes
 // the output check of its pass under the per-language tables (no line past
 // its band by more than a mark that may hang, no Latin word cut, no line end
 // the tables forbid) or has exactly the layout it has without the rule
-// (paragraph-measure.ts). Over seeded dash, CJK and punctuation texts, band
+// (paragraph-measure.ts). Over seeded dash, CJK, punctuation, right-to-left
+// and cluster-extender texts, band
 // widths, languages, custom tables, overflowPunct, kinsoku off, fixed and
 // AutoFit cells and run partitions, every layout is compared with the one
 // the same code produces with the rule switched off.
@@ -45,6 +45,17 @@ const ALPHABET = [
   ')', '(', '/', '>', '<', '_', ',', '.', ':', '"', '\u05d0', '\u6f22', '\u5b57', '\u3041', '\u30fc',
   '\u3001', '\u3002', '\u300c', '\u300d', '\uff08', '\uff09', '\u{20BB7}', '\u200d', '\u0301', '\u00a0', '\u2011',
 ];
+/** Right-to-left words among the dashes: a line's spaces and marks are not
+ * drawn where its logical end is. */
+const BIDI = [
+  'a', 'b', 'n', '1', '-', '-', '\u2013', '\u2014', ' ', ' ', ' ', ' ', '\u05d0', '\u05d0', '\u05d0', '\u05d0',
+  '\u6f22', '\u{20BB7}', '\u30fc', ')', '(', '/', '"',
+];
+/** Cluster extenders beside the dashes, at seams too. */
+const CLUSTERS = [
+  'a', '1', '-', '-', '\u2013', '\u2014', '\u2014', '\u5b57', '\u6f22', '\u3041', ' ',
+  '\u200d', '\u200d', '\u200c', '\u0301', '\u0301', '\ufe0f', '\u3099', '\u{1F469}', '\u{1F1EF}',
+];
 const LANGUAGES = [undefined, 'ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const;
 
 function random(seed: number): () => number {
@@ -61,13 +72,13 @@ interface Case {
   readonly custom?: { readonly lang: string; readonly before?: string; readonly after?: string };
 }
 
-function generate(next: () => number): Case {
+function generate(next: () => number, alphabet: readonly string[]): Case {
   const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!;
   const length = 3 + Math.floor(next() * 12);
   let text = '';
-  for (let i = 0; i < length; i++) text += pick(ALPHABET);
+  for (let i = 0; i < length; i++) text += pick(alphabet);
   // A combining mark or joiner needs a base, and XML drops a leading one.
-  text = text.replace(/^[\u200d\u0301 ]+/u, '').replace(/ +$/u, '') || '-';
+  text = text.replace(/^[\u200d\u200c\u0301\ufe0f\u3099 ]+/u, '').replace(/ +$/u, '') || '-';
   if (!/[-\u2013\u2014]/u.test(text)) text += pick(['-', '--', '\u2013', '\u2014']) + pick(['a', '\u6f22', ')', '1']);
   const parts: string[] = [];
   let current = '';
@@ -113,11 +124,9 @@ function layout(testCase: Case, parts: readonly string[], rule: boolean): Laid {
   try {
     const paragraph = paragraphLayouts(parse(runs(parts), testCase.options))[0];
     const lines = paragraph?.lines ?? [];
-    const right = (line: LineLayout) => Math.max(0, ...line.placements.flatMap(p => p.kind === 'text'
-      ? p.clusters.map(c => p.origin.xPt + c.offset.xPt + c.advancePt) : []));
     return {
       lines: lines.map(lineText),
-      ink: lines.map(line => right(line) - 10 * (/ +$/u.exec(lineText(line))?.[0].length ?? 0)),
+      ink: lines.map(inkRightPt),
       intrinsic: [...intrinsic],
       bandPt: paragraph?.flowBounds.widthPt ?? 0,
     };
@@ -148,6 +157,8 @@ function faults(testCase: Case, lines: readonly string[]): string[] {
     const lead = [...GRAPHEMES.segment(lines[index + 1]!)][0]?.segment;
     if (end === undefined || lead === undefined) continue;
     if (/^[a-z0-9]/u.test(lead) && /^[a-z0-9]/u.test(end) && !head.endsWith(' ')) found.push(`cut ${head}|${lead}`);
+    // No line starts with the rest of a grapheme cluster.
+    if ([...GRAPHEMES.segment(end + lead)].length === 1 && !head.endsWith(' ')) found.push(`cluster ${head}|${lead}`);
     if (testCase.kinsokuOff) continue;
     const forbidden = head.endsWith(' ')
       ? rules.spacedLineStartForbidden!.has(base(lead)) || rules.spacedLineEndForbidden!.has(base(end))
@@ -158,14 +169,14 @@ function faults(testCase: Case, lines: readonly string[]): string[] {
 }
 
 describe('WORD_DASH_LINE_BREAKS against the layout without it', () => {
-  it('keeps a paragraph only where its lines pass the check', () => {
+  it.each([['mixed', ALPHABET], ['bidirectional', BIDI], ['cluster', CLUSTERS]] as const)('keeps a %s paragraph only where its lines pass the check', (_name, alphabet) => {
     const next = random(2545);
     const failures: unknown[] = [];
     let kept = 0;
     const seamDependent = { rule: 0, main: 0 };
     const count = Number(process.env.DASH_N ?? 1500);
     for (let sample = 0; sample < count; sample++) {
-      const testCase = generate(next);
+      const testCase = generate(next, alphabet);
       const label = { text: testCase.text, parts: testCase.parts, ...testCase.options };
       const whole = { rule: layout(testCase, [testCase.text], true), main: layout(testCase, [testCase.text], false) };
       const split = { rule: layout(testCase, testCase.parts, true), main: layout(testCase, testCase.parts, false) };

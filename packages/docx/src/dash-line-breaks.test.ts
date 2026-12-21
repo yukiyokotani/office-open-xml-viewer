@@ -3,7 +3,7 @@ import { createLayoutServices } from './layout-runtime.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import {
-  canvas, initParser, lineText, paragraphLayouts, parse, r, runs, type Options,
+  canvas, initParser, inkRightPt, lineText, paragraphLayouts, parse, r, runs, type Options,
 } from './test-support/dash-line-breaks.test-support.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
@@ -188,6 +188,28 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     // It would also leave a mark the table keeps from a line start there.
     expect(wrapped(r('-(\u2013>)nn'), cell(50, 'zh-CN'))).toBe('-(\u2013>)|nn');
     expect(wrapped(r('-((/-)'), cell(40, 'zh-CN'))).toBe('-((/|-)');
+  });
+
+  it('reads the ink of a line with right-to-left text where its spaces are drawn', () => {
+    // The space of the right-to-left item is drawn inside the line, so the
+    // line the rule would make is a cell wider than its band.
+    const cases: [string, number][] = [['\u6f22n\u2014\u05d0\u05d0- b', 50], ['a"(\u{20BB7}/1\u05d0-\u30fc\u20131b\u05d0 \u{20BB7} \u{20BB7}', 40]];
+    for (const [text, widthPt] of cases) {
+      const cell = paragraphLayouts(parse(r(text), {
+        widthPt, eastAsia: 'ja-JP', table: true, paragraphProperties: '<w:overflowPunct w:val="0"/>',
+      }))[0]!;
+      for (const line of cell.lines) expect(inkRightPt(line), text).toBeLessThanOrEqual(widthPt + 1e-6);
+    }
+    expect(wrapped(r('\u6f22n\u2014\u05d0\u05d0- b'), {
+      widthPt: 50, eastAsia: 'ja-JP', table: true, paragraphProperties: '<w:overflowPunct w:val="0"/>',
+    }).split('|')).toHaveLength(2);
+  });
+
+  it.each(['\u200d', '\u0301', '\ufe0f', '\u200c'])('starts no line with the cluster extender %j of a seam', (extender) => {
+    const options: Options = { widthPt: 30, eastAsia: 'zh-CN', table: true };
+    const whole = wrapped(r(`\u5b57${extender}\u20141`), options);
+    expect(whole).toBe(`\u5b57${extender}\u2014|1`);
+    expect(wrapped(runs(['\u5b57', `${extender}\u2014`, '1']), options)).toBe(whole);
   });
 
   it('moves an opening bracket down beside the first piece of a token, with or without a seam at its break', () => {

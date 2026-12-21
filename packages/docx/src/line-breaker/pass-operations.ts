@@ -57,7 +57,7 @@ import {
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import { applyBidiTabPostPass } from './tabs.js';
-import { segmentsHaveRtl } from '../bidi-line.js';
+import { computeLineVisualOrder, segmentsHaveRtl } from '../bidi-line.js';
 import {
   eastAsianGridCountSinglePx,
   measuredLineMetrics,
@@ -1218,7 +1218,8 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  *   (§17.3.1.21 overflowPunct, WORD_JUSTIFICATION_PUNCTUATION_HANG: none
  *   where that policy hangs no mark), or
  * - it ends inside a run of Latin letters or digits with no break
- *   opportunity at its end ({@link kinsokuTablesCutWord}).
+ *   opportunity at its end ({@link kinsokuTablesCutWord}), or inside a
+ *   grapheme cluster ({@link kinsokuTablesCutCluster}).
  * The check is conservative: a line the established rules would produce as
  * well only costs the paragraph a second layout with those rules
  * (paragraph-measure.ts). Bounded passes under the tables only. */
@@ -1233,7 +1234,20 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   let ink = breakerState.currentWidth;
   let lastInk: LayoutTextSeg | undefined;
   let lastInkText = '';
-  for (let index = line.length - 1; index >= 0; index -= 1) {
+  // The spaces ending a line hang past the band only where they are drawn
+  // at its far edge. On a left-to-right line holding right-to-left text
+  // that is the last item alone, drawn left to right at the visual end (an
+  // item is placed whole, in one direction: a right-to-left one draws its
+  // spaces inside the line). A right-to-left paragraph charges its line-end
+  // spaces by its own rule (lineEndSpaceCharged).
+  const reordered = !operationState.baseRtl && segmentsHaveRtl(line);
+  let spacesHang = true;
+  if (reordered) {
+    const order = computeLineVisualOrder(line, false);
+    spacesHang = order.rtl[line.length - 1] !== true && order.order.at(-1) === line.length - 1;
+  }
+  for (let index = line.length - 1; index >= 0 && spacesHang; index -= 1) {
+    spacesHang = !reordered;
     const item = line[index]!;
     if (!('text' in item)) break;
     const trimmed = item.text.replace(/ +$/, '');
@@ -1310,6 +1324,41 @@ function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
   const start = lineStartCharacter(breakerState.currentLine);
   return wordLetter(lineEndBase(previous.segments))
     && (wordLetter(start) || (start !== undefined && CLUSTER_EXTEND_RE.test(start)));
+}
+
+/** UTF-16 units of context read on either side of a line end: enough for
+ * every UAX #29 rule but a longer run of regional indicators. */
+const CLUSTER_CONTEXT = 32;
+
+/** WORD_KINSOKU_TABLES library policy, with {@link kinsokuTablesCutWord}:
+ * the line before the one about to close ends inside a grapheme cluster
+ * (UAX #29) that this line goes on with, whatever its base and whatever
+ * seam or break opportunity stands there. No line may start with the rest
+ * of a cluster, so the paragraph is laid out again instead. */
+function kinsokuTablesCutCluster(operationState: PassOperationState): boolean {
+  const { breakerState, kinsoku } = operationState;
+  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  const previous = breakerState.lines.at(-1);
+  if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
+  let head = '';
+  for (const item of breakerState.currentLine) {
+    if (isListLabelItem(item as LayoutTextSeg)) continue;
+    if (!('text' in item)) break;
+    head += item.text.slice(0, CLUSTER_CONTEXT - head.length);
+    if (head.length >= CLUSTER_CONTEXT) break;
+  }
+  // Below U+0300 only CR LF joins, which no text segment holds.
+  if (head.length === 0 || head.codePointAt(0)! < 0x300) return false;
+  let tail = '';
+  for (let index = previous.segments.length - 1; index >= 0 && tail.length < CLUSTER_CONTEXT; index -= 1) {
+    const item = previous.segments[index]!;
+    if (!('text' in item)) break;
+    tail = item.text.slice(-(CLUSTER_CONTEXT - tail.length)) + tail;
+  }
+  if (tail.length === 0) return false;
+  // Context that starts inside a surrogate pair starts after it instead.
+  if (/^[\uDC00-\uDFFF]/u.test(tail)) tail = tail.slice(1);
+  return !graphemeClusterOffsets(tail + head).includes(tail.length);
 }
 
 /** WORD_KINSOKU_TABLES library policy, the third part of
@@ -1565,7 +1614,8 @@ export function performFlush(
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
-  const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
+  const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesCutCluster(operationState)
+    || kinsokuTablesForbiddenEnd(operationState);
   if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
