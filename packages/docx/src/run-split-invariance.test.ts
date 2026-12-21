@@ -276,12 +276,14 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     expect(lines(['AAAA a\u2011\u0301b'])).toEqual(['AAAA', 'a-\u0301b']);
     expect(lines(['AAAA a\u2011', '\u0301b'], ['', '<w:b/>'])).toEqual(['AAAA', 'a-\u0301b']);
   });
-  it('keeps a parenthesized signed number intact across a genuine formatting seam', () => {
+  // WORD_DASH_LINE_BREAKS: a sign breaks after itself across the seam as
+  // inside one run; LB21a still keeps a Hebrew letter's hyphen.
+  it('breaks after the hyphen of a signed number across a genuine formatting seam, LB21a aside', () => {
     const doc = parsedDocument(['AA (-', '123)'], 'rsid', {}, ['', '<w:b/>'],
       { alignment: 'left', widthPt: 66 });
     const body = geometry(paragraphs(layoutDocument(doc, createLayoutServices(doc, { measureContext: context() })))
       .filter(p => p.source.story === 'body' && p.source.path.length === 1))[0];
-    expect(body?.lines.map(l => l.text.trim())).toEqual(['AA', '(-123)']);
+    expect(body?.lines.map(l => l.text.trim())).toEqual(['AA (-', '123)']);
     const hebrew = parsedDocument(['AA א-', 'b'], 'rsid', {}, ['', '<w:b/>'],
       { alignment: 'left', widthPt: 46 });
     const hebrewBody = geometry(paragraphs(layoutDocument(hebrew,

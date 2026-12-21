@@ -1,4 +1,4 @@
-import { isCjkBreakChar, resolveKinsokuRules, resolveWordKinsokuRules, wordKinsokuLanguage, type KinsokuRules } from '@silurus/ooxml-core';
+import { isCjkBreakChar, lineBreakClass, resolveKinsokuRules, resolveWordKinsokuRules, wordKinsokuLanguage, type KinsokuRules } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { OFFICE_FAR_EAST_SINGLE_LINE_FACTOR, officeOpenTypeAutoLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
@@ -1935,6 +1935,50 @@ export const WORD_EXTERNAL_LINK_SYNTAX_BREAKS = defineCompatibilityRule({
   },
   description: 'Treat readable separators in the path and query of displayed external URLs as line-break opportunities, while keeping the scheme and authority intact and preserving authored no-break hyphens and grapheme clusters.',
 });
+
+export const WORD_DASH_LINE_BREAKS = defineCompatibilityRule({
+  id: 'word-dash-line-breaks',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'dash-line-break-sweep',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'UAX #14 classes U+002D as HY (LB21 no break before it, LB25 none before a digit), U+2013 as BA and U+2014 as B2 (LB17 none between two, LB31 a break before one). Word instead breaks after each of the three wherever it stands and never before one, except after another dash: a run of them breaks between any two. Evidence: Windows Word 16.0.20625 PDF exports of self-authored controls (Calibri 11pt, en-US, 200pt text width, the token moved across the line end by 0 to 24 lead letters i in steps of two after five lead words): aaaa--|bbbb, aaaa---|bbbb, aaaa--|-bbbb, aaaa--|--bbbb and a-----|-------b break at whichever dash fills the line; 1--|2, 10--|20, 5--|abc, abc--|5; word-initial --|option, -|12345678 and -|abcdefgh after a space; aaaa-|>bbbb, aaaa<--|bbbb, xn--|abcdefgh; standalone runs of 3, 6, 20 and 40 hyphen-minuses, en dashes and em dashes (also after Name:) fill the line inside the run; aaaa––|bbbb, aaaa–|–bbbb and aaaa—|bbbb; the same breaks inside an internal hyperlink. Runs of _, =, * and ~, label_____, a spaced en dash and aaaa-1 keep their existing breaks. Library policy, unmeasured: UAX #14 keeps the classes it forbids a break before (closing punctuation, infix and symbol separators, exclamation, quotation marks, inseparables, nonstarters, glue, word joiner, and break-after characters other than the three dashes) together with the dash before them, as does LB21a after a Hebrew letter and U+002D; the applicable kinsoku tables still decide the line edges and authored no-break ranges stay whole; beside CJK text the per-character CJK path decides the boundary before a dash; the boundary into an external hyperlink keeps its own rule (WORD_EXTERNAL_LINK_SYNTAX_BREAKS); other dash characters (U+2010, U+2012, U+2015, U+2212) are unchanged.',
+});
+
+/** {@link WORD_DASH_LINE_BREAKS}: the three dashes it governs. */
+export function isWordLineBreakDash(codePoint: number): boolean {
+  return codePoint === 0x2d || codePoint === 0x2013 || codePoint === 0x2014;
+}
+
+/** {@link WORD_DASH_LINE_BREAKS}: whether a line may break after the dash
+ * `dash`, the base of whose preceding cluster is `before`, ahead of `after`,
+ * a character that is not whitespace. The kinsoku tables are the caller's.
+ * A CJK `after` is left to them, as on the per-character CJK path. */
+export function wordDashBreaksBefore(before: number | undefined, dash: number, after: number): boolean {
+  if (isWordLineBreakDash(after)) return true;
+  const afterClass = lineBreakClass(after);
+  // LB21a (Unicode 17): HL (HY | HH) × [^HL].
+  if (dash === 0x2d && before !== undefined && lineBreakClass(before) === 'HL') return afterClass === 'HL';
+  if (isCjkBreakChar(after)) return true;
+  return !DASH_FOLLOWER_NO_BREAK_CLASSES.has(afterClass);
+}
+
+/** UAX #14 classes no break may precede after HY or BA: LB7 to LB13, LB19,
+ * LB21 and LB22. A combining mark or joiner never follows a cluster end. */
+const DASH_FOLLOWER_NO_BREAK_CLASSES: ReadonlySet<string> = new Set([
+  'BK', 'CR', 'LF', 'NL', 'SP', 'ZW', 'CM', 'ZWJ', 'WJ', 'GL',
+  'CL', 'CP', 'EX', 'IS', 'SY', 'QU', 'BA', 'HY', 'HH', 'NS', 'IN',
+]);
+
+/** {@link WORD_DASH_LINE_BREAKS}: whether a line may not break before a dash
+ * whose preceding cluster has the base `before`. A space break, a preceding
+ * dash's break and the per-character CJK path keep theirs. */
+export function wordDashGluesBefore(before: number): boolean {
+  return !isWordLineBreakDash(before) && !/\s/u.test(String.fromCodePoint(before)) && !isCjkBreakChar(before);
+}
 
 /** Compatibility projection governed by {@link WORD_EXTERNAL_LINK_SYNTAX_BREAKS}.
  * `graphemeBoundaries` and `authoredNoBreakOffsets` are UTF-16 offsets in the

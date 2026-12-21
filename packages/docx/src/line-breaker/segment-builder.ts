@@ -46,6 +46,9 @@ import {
   wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordExternalLinkSyntaxBreakOffsets,
+  isWordLineBreakDash,
+  wordDashBreaksBefore,
+  wordDashGluesBefore,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
@@ -752,6 +755,9 @@ function widthBalanceSpaceAdjustmentPartsOf(
   return differs ? Object.freeze(parts) : undefined;
 }
 
+/** A group that holds a WORD_DASH_LINE_BREAKS dash. */
+const DASH_RE = /[-\u2013\u2014]/u;
+
 /** Resolve source-level no-break ownership and adjacent UAX14/fitText seams
  * after every display segment has been emitted. */
 /** Linear projection onto immutable offset windows. A real source/font seam
@@ -785,13 +791,19 @@ export function finalizeBuiltSegments(
   projectNoBreakRanges(runs, segs);
   protectGlueCharacters(segs);
 
-  // ECMA-376 §17.3.3.18 permits ordinary U+002D breaks, including numeric
-  // identifiers. This DOCX tailoring overrides LB25 only inside a word:
-  // signed numbers after an opening bracket/start and LB21a's Hebrew-to-other
-  // boundary retain their Unicode protection. LB9 combining bases and grapheme
-  // boundaries use the complete displayed text, irrespective of font/run seams.
-  // This acquires opportunities, without splitting or merging shaped segments.
-  // Atomic cells and external-link syntax have their own owners below.
+  // WORD_DASH_LINE_BREAKS: the boundaries after and before U+002D, U+2013
+  // and U+2014 are decided once here, on the complete displayed text of each
+  // ordinary group, irrespective of font and run seams: an opportunity after
+  // the dash becomes a text break window (or a breakable seam), every other
+  // boundary it decides glues its seam. Fit search, kinsoku retraction and
+  // intrinsic widths all read these. LB9 combining bases and grapheme
+  // boundaries use the complete text. The seam kinsoku rules below
+  // (seamRules) veto an opportunity exactly as they glue a seam, so a split
+  // run breaks where one run would. Atomic cells and external-link syntax
+  // have their own owners below.
+  const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
+  const seamRules = wordRules.enabled && wordRules.spacedLineStartForbidden !== undefined
+    ? wordRules : DEFAULT_KINSOKU_RULES;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
@@ -803,13 +815,13 @@ export function finalizeBuiltSegments(
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
     const group: LayoutTextSeg[] = [];
-    let hasHyphen = false;
+    let hasDash = false;
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
-      hasHyphen ||= segment.text.includes('-');
+      hasDash ||= DASH_RE.test(segment.text);
     }
-    if (hasHyphen) {
+    if (hasDash) {
       const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
       let boundaryIndex = 0;
@@ -827,36 +839,43 @@ export function finalizeBuiltSegments(
         origin += segment.text.length;
       }
       const offsets: number[] = [];
-      const prohibitedHyphenEnds = new Set<number>();
+      const gluedSeams = new Set<number>();
       let cursor = 0;
-      let baseClass: ReturnType<typeof lineBreakClass> | undefined;
-      const wordClass = (c: typeof baseClass) => c === 'AL' || c === 'HL' || c === 'NU';
+      let base: number | undefined;
       for (const scalar of text) {
-        const cls = lineBreakClass(scalar.codePointAt(0)!);
+        const codePoint = scalar.codePointAt(0)!;
+        const cls = lineBreakClass(codePoint);
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        if (scalar === '-' && clusterEnd < text.length) {
-          prohibitedHyphenEnds.add(clusterEnd);
-          const rightClass = lineBreakClass(text.codePointAt(clusterEnd)!);
-          if (wordClass(baseClass) && wordClass(rightClass) && !(baseClass === 'HL' && rightClass !== 'HL')
-            && text.codePointAt(clusterEnd - 1) !== 0x200d
-            && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
-            offsets.push(clusterEnd);
-            prohibitedHyphenEnds.delete(clusterEnd);
+        if (isWordLineBreakDash(codePoint)) {
+          // The boundary before a dash that opens its cluster.
+          if (cursor > 0 && boundaries[boundaryIndex - 1] === cursor && base !== undefined
+            && wordDashGluesBefore(base)) gluedSeams.add(cursor);
+          const after = clusterEnd < text.length ? text.codePointAt(clusterEnd)! : undefined;
+          // A space after the dash is an ordinary break, not this rule's.
+          if (after !== undefined && !/\s/u.test(String.fromCodePoint(after))) {
+            if (wordDashBreaksBefore(base, codePoint, after)
+              && !seamLeadForbidden(after, seamRules) && !seamRules.lineEndForbidden.has(codePoint)
+              && text.codePointAt(clusterEnd - 1) !== 0x200d
+              && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
+              offsets.push(clusterEnd);
+            } else {
+              gluedSeams.add(clusterEnd);
+            }
           }
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
-        // places any hyphen opportunity after its complete extended grapheme.
-        if (cls !== 'CM' && cls !== 'ZWJ') baseClass = cls;
+        // places any dash opportunity after its complete extended grapheme.
+        if (cls !== 'CM' && cls !== 'ZWJ') base = codePoint;
         cursor = offset;
       }
       projectTextBreakOffsets(group, Object.freeze(offsets));
-      // A rendering seam after a rejected hyphen is not an alternate route
-      // around the complete-text classifier (including Hebrew and signs).
+      // A rendering seam at a boundary the rule refused is not an alternate
+      // route around the complete-text classifier.
       let seam = 0;
       for (const segment of group) {
-        if (prohibitedHyphenEnds.has(seam)) segment.joinPrev = true;
+        if (gluedSeams.has(seam)) segment.joinPrev = true;
         seam += segment.text.length;
       }
     }
@@ -1080,9 +1099,6 @@ export function finalizeBuiltSegments(
   //   seams glue by the established table (DEFAULT_KINSOKU_RULES), as they
   //   also do under the established rules (rules without spaced sets, which
   //   a paragraph falls back to: paragraph-measure.ts).
-  const wordRules = environment.kinsoku ?? resolveWordKinsokuRules({});
-  const seamRules = wordRules.enabled && wordRules.spacedLineStartForbidden !== undefined
-    ? wordRules : DEFAULT_KINSOKU_RULES;
   for (let i = 1; i < segs.length; i++) {
     const cur = segs[i];
     if (!('text' in cur) || cur.joinPrev) continue;
