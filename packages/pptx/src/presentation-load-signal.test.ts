@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspect } from 'node:util';
+import { countedSignal } from '@silurus/ooxml-core/testing';
 import type { WorkerLike } from '@silurus/ooxml-core';
 import { PptxPresentation, type LoadOptions } from './presentation.js';
 import { loadEmbeddedFonts } from './embedded-fonts.js';
@@ -42,29 +43,6 @@ function installWorker(): void {
 }
 
 const isParse = (message: unknown) => (message as { kind?: string }).kind === 'parse';
-
-/** A signal whose abort listeners are counted, so a test can prove load()
- * leaves none behind. */
-function countedSignal(): { controller: AbortController; live: () => number } {
-  const controller = new AbortController();
-  const listeners = new Set<unknown>();
-  const signal = controller.signal;
-  const add = signal.addEventListener.bind(signal);
-  const remove = signal.removeEventListener.bind(signal);
-  signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
-    if (type === 'abort') {
-      listeners.add(listener);
-      // A `once` listener is dropped by the platform when the abort fires.
-      if (options?.once) add('abort', () => listeners.delete(listener), { once: true });
-    }
-    add(type, listener, options);
-  }) as typeof signal.addEventListener;
-  signal.removeEventListener = ((type: string, listener: EventListener, options?: EventListenerOptions) => {
-    if (type === 'abort') listeners.delete(listener);
-    remove(type, listener, options);
-  }) as typeof signal.removeEventListener;
-  return { controller, live: () => listeners.size };
-}
 
 function expectLoadAbort(error: unknown): void {
   expect(error).toBeInstanceOf(Error);
@@ -440,6 +418,38 @@ describe('PptxPresentation.load settle boundary', () => {
     vi.stubGlobal('fetch', fetch);
     await PptxPresentation.load('http://localhost/a.pptx').catch(() => undefined);
     expect(fetch.mock.calls).toEqual([['http://localhost/a.pptx']]);
+  });
+
+  it('stops model-source selection when a claim() aborts the signal', async () => {
+    installWorker();
+    for (const claims of [false, true]) {
+      const controller = new AbortController();
+      const beginLoad = vi.fn(() => { throw new Error('unused'); });
+      const nextClaim = vi.fn(() => false);
+      const error = await PptxPresentation.load(new ArrayBuffer(4), {
+        signal: controller.signal,
+        legacyPpt: { target: 'pptx', claim: () => { controller.abort(); return claims; }, beginLoad } as never,
+        odp: { target: 'pptx', claim: nextClaim, beginLoad } as never,
+      }).catch((e: unknown) => e);
+      expectLoadAbort(error);
+      expect(nextClaim).not.toHaveBeenCalled();
+      expect(beginLoad).not.toHaveBeenCalled();
+    }
+  });
+
+  it('fetches nothing when the abort lands while the model-source module loads', async () => {
+    installWorker();
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    const loading = PptxPresentation.load('http://localhost/a.pptx', {
+      signal: controller.signal,
+      legacyPpt: { target: 'pptx', claim: () => false, beginLoad: () => { throw new Error('unused'); } } as never,
+    });
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('rejects when the acquisition aborts the signal synchronously and never settles', async () => {

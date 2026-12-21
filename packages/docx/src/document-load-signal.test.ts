@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { inspect } from 'node:util';
+import { countedSignal } from '@silurus/ooxml-core/testing';
 import type { OoxmlResourceUsageSnapshot, WorkerLike } from '@silurus/ooxml-core';
 import { DocxDocument, docxViewerLoadSignal, type LoadOptions } from './document.js';
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
@@ -103,29 +104,6 @@ function installCompletingParse(mode: 'main' | 'worker'): void {
     DocxDocument.prototype as unknown as { _resourceUsage(): Promise<OoxmlResourceUsageSnapshot> },
     '_resourceUsage',
   ).mockResolvedValue(USAGE);
-}
-
-/** A signal whose abort listeners are counted, so a test can prove load()
- * leaves none behind. */
-function countedSignal(): { controller: AbortController; live: () => number } {
-  const controller = new AbortController();
-  const listeners = new Set<unknown>();
-  const signal = controller.signal;
-  const add = signal.addEventListener.bind(signal);
-  const remove = signal.removeEventListener.bind(signal);
-  signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
-    if (type === 'abort') {
-      listeners.add(listener);
-      // A `once` listener is dropped by the platform when the abort fires.
-      if (options?.once) add('abort', () => listeners.delete(listener), { once: true });
-    }
-    add(type, listener, options);
-  }) as typeof signal.addEventListener;
-  signal.removeEventListener = ((type: string, listener: EventListener, options?: EventListenerOptions) => {
-    if (type === 'abort') listeners.delete(listener);
-    remove(type, listener, options);
-  }) as typeof signal.removeEventListener;
-  return { controller, live: () => listeners.size };
 }
 
 function expectLoadAbort(error: unknown): void {
@@ -459,6 +437,63 @@ describe('DocxDocument.load settle boundary', () => {
       }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(TypeError);
     }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('delivers no layout progress after a partial callback aborted the load', async () => {
+    installMainModeParse(60);
+    installDeterministicPaginationHost();
+    // The resource-usage probe stays pending, so the abort lands while load()
+    // still waits and the background drain keeps running.
+    vi.spyOn(
+      DocxDocument.prototype as unknown as { _resourceUsage(): Promise<OoxmlResourceUsageSnapshot> },
+      '_resourceUsage',
+    ).mockImplementation(() => new Promise(() => {}));
+    const controller = new AbortController();
+    const events: string[] = [];
+    const loading = DocxDocument.load(new ArrayBuffer(0), {
+      signal: controller.signal,
+      progressiveLayout: true,
+      onLayoutProgress: () => events.push('progress'),
+      // load() is rejected from here on (settleLoad rejects in the abort).
+      onLayoutPartial: () => { events.push('partial'); controller.abort(); events.push('rejected'); },
+      onResourceMetrics: (metrics) => events.push(`metrics:${metrics.status}`),
+    });
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events).toContain('rejected');
+    expect(events.slice(events.indexOf('rejected') + 1)).toEqual([]);
+  }, 300_000);
+
+  it('stops model-source selection when a claim() aborts the signal', async () => {
+    installWorker();
+    for (const claims of [false, true]) {
+      const controller = new AbortController();
+      const beginLoad = vi.fn(() => { throw new Error('unused'); });
+      const nextClaim = vi.fn(() => false);
+      const error = await DocxDocument.load(new ArrayBuffer(4), {
+        signal: controller.signal,
+        legacyDoc: { target: 'docx', claim: () => { controller.abort(); return claims; }, beginLoad } as never,
+        odt: { target: 'docx', claim: nextClaim, beginLoad } as never,
+      }).catch((e: unknown) => e);
+      expectLoadAbort(error);
+      expect(nextClaim).not.toHaveBeenCalled();
+      expect(beginLoad).not.toHaveBeenCalled();
+    }
+  });
+
+  it('fetches nothing when the abort lands while the model-source module loads', async () => {
+    installWorker();
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    const loading = DocxDocument.load('http://localhost/a.docx', {
+      signal: controller.signal,
+      legacyDoc: { target: 'docx', claim: () => false, beginLoad: () => { throw new Error('unused'); } } as never,
+    });
+    controller.abort();
+    expectLoadAbort(await loading.catch((e: unknown) => e));
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fetch).not.toHaveBeenCalled();
   });
 

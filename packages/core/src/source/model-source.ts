@@ -154,12 +154,15 @@ const CONFIG_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /**
  * Pick the first configured source that claims `bytes`, or `undefined` when
  * none is configured or none claims them. A source for another target is a
- * configuration error.
+ * configuration error. A `signal` (an engine load's caller signal) aborted by
+ * a claim() ends the selection with an AbortError: no further claim() runs and
+ * nothing is selected for beginLoad().
  */
 export function selectModelSource<T extends ModelSourceTarget>(
   sources: readonly ModelSource[] | undefined,
   target: T,
   bytes: Uint8Array,
+  signal?: AbortSignal,
 ): ModelSource<T> | undefined {
   if (sources === undefined) return undefined;
   if (!Array.isArray(sources)) throw new TypeError('model sources must be an array');
@@ -180,6 +183,7 @@ export function selectModelSource<T extends ModelSourceTarget>(
       throw new TypeError('a model source must implement claim() and beginLoad()');
     }
     const claimed: unknown = candidate.claim(bytes);
+    throwIfAborted(signal, ABORT_MESSAGE);
     if (typeof claimed !== 'boolean') {
       throw new TypeError('model source claim() must return a boolean');
     }
@@ -199,6 +203,7 @@ export function selectNamedModelSource<T extends ModelSourceTarget>(
   named: readonly (ModelSource<T> | undefined)[],
   target: T,
   bytes: Uint8Array,
+  signal?: AbortSignal,
 ): { source: ModelSource<T>; slot: number } | undefined {
   const slots: number[] = [];
   const sources: ModelSource<T>[] = [];
@@ -214,7 +219,7 @@ export function selectNamedModelSource<T extends ModelSourceTarget>(
     throw new RangeError(`model source selection accepts at most ${MAX_MODEL_SOURCES} sources`);
   }
   for (let k = 0; k < sources.length; k++) {
-    const source = selectModelSource([sources[k]], target, bytes);
+    const source = selectModelSource([sources[k]], target, bytes, signal);
     if (source) return { source, slot: slots[k] };
   }
   return undefined;

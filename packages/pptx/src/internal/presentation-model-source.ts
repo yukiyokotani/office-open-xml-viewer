@@ -72,6 +72,8 @@ export async function loadPptxModelSource(
    * not load(): the caller's settleLoad stays the one settle point. */
   unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<PptxPresentation>,
 ): Promise<PptxPresentation> {
+  // An abort while this module loaded: nothing more runs (no fetch).
+  throwIfAborted(signal, 'PPTX presentation load was aborted');
   const mode = opts.mode ?? 'main';
   // As PptxPresentation.load: the font-source module loads while the source parses.
   if (mode === 'main' && opts.fonts) void import('../font-source-load.js').catch(() => undefined);
@@ -96,7 +98,7 @@ export async function loadPptxModelSource(
     throwIfAborted(signal, 'PPTX presentation load was aborted');
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
-    const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer));
+    const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer), signal);
     if (!choice) return unclaimed(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
     const load = beginModelSourceLoad(choice.source, 'pptx');
     // Row sizing follows the option that claimed the input: the `odp`

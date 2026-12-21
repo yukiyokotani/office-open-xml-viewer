@@ -112,7 +112,7 @@ import { layoutDocumentInputAsync } from './layout/document.js';
 import { isProvisionalLayout, markProvisionalLayout } from './review-projection.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
 import { PaginationAbortError, PaginationSuspension } from './layout/pagination-scheduler.js';
-import { engineLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { disposeOnAbort, engineLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { normalizeLayoutOptions, type LayoutOptions } from './layout/options.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { publishDocxLayout } from './document-layout-events.js';
@@ -751,10 +751,10 @@ export class DocxDocument {
       disposed = true;
       doc.destroy();
     };
+    const releaseAbort = disposeOnAbort(signal, abortDocument);
     try {
       doc = new DocxDocument(worker, mode, defaultCurrentDateMs, wasmUrl, resourceOptions.policy.internalLimitScale);
       if (control?.cancellation) doc._layoutObservers.holdTerminal();
-      signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
@@ -905,7 +905,7 @@ export class DocxDocument {
       // mode performs the same preparation with the renderer's imported engine.
       let preparedMath;
       if (doc._mode === 'main' && opts.math && doc._document && documentHasMath(doc._document)) {
-        preparedMath = await prepareMathRuns(doc._document, opts.math);
+        preparedMath = await prepareMathRuns(doc._document, opts.math, control?.cancellation && signal);
       }
       checkAbort();
       if (doc._mode === 'main' && doc._document && doc._source) {
@@ -979,24 +979,26 @@ export class DocxDocument {
         // render, and every geometry accessor all agree on one key.
         const layoutOptions = runtime.activeLayoutOptions;
         if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
+        // A caller-signal load (#2674) whose document was destroyed (its
+        // abort, or destroy()) publishes and notifies nothing more. Other
+        // loads keep the previous behaviour.
+        const dropped = () => !!control?.cancellation && layoutDocument._lifetimeSignal().aborted;
         const scheduler = {
           suspension: layoutDocument._layoutSuspension,
           onProgress: opts.onLayoutProgress
-            ? (committedPages: number) => layoutDocument._layoutObservers.notify(
-              'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
-            )
+            ? (committedPages: number) => {
+              if (!dropped()) {
+                layoutDocument._layoutObservers.notify(
+                  'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
+                );
+              }
+            }
             : undefined,
         };
         if (deferrable && opts.progressiveLayout) {
           const store = retained.layoutVariants;
           // Narrowed once: the closures below outlive this block's control flow.
           const progressiveDocument = doc;
-          // A caller-signal load (#2674) whose document was destroyed (its
-          // abort, or destroy()) publishes and notifies nothing more. Other
-          // loads keep the previous behaviour.
-          const dropped = control?.cancellation
-            ? () => progressiveDocument._lifetimeSignal().aborted
-            : () => false;
           const abort = new AbortController();
           progressiveDocument._layoutAbort = abort;
           // The opening checkpoint is itself laid out in scheduler slices, so the
@@ -1211,7 +1213,7 @@ export class DocxDocument {
       disposeRejectedLoad(worker.worker, doc ? abortDocument : undefined);
       throw error;
     } finally {
-      signal?.removeEventListener('abort', abortDocument);
+      releaseAbort();
     }
     } catch (error) {
       metrics.fail(error);

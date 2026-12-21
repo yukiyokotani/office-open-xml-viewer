@@ -46,6 +46,8 @@ export async function loadXlsxModelSource(
    * not load(): the caller's settleLoad stays the one settle point. */
   unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<XlsxWorkbook>,
 ): Promise<XlsxWorkbook> {
+  // An abort while this module loaded: nothing more runs (no fetch).
+  throwIfAborted(signal, 'XLSX workbook load was aborted');
   const worksheetPolicy = normalizeXlsxWorksheetPolicy(opts);
   opts = { ...opts, xlsxWorksheetLimits: worksheetPolicy.worksheet };
   opts = { ...opts, cjkFallback: resolveCjkFallback(opts.cjkFallback) };
@@ -72,7 +74,7 @@ export async function loadXlsxModelSource(
     throwIfAborted(signal, 'XLSX workbook load was aborted');
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
-    const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer));
+    const selected = selectModelSource(effectiveModelSources(opts.legacyXls, opts.ods), 'xlsx', new Uint8Array(buffer), signal);
     if (!selected) return unclaimed(buffer, { ...opts, legacyXls: undefined, ods: undefined });
     // The caller already owns this public constructor. Passing it avoids a
     // static source-only back-edge that splits the ordinary workbook graph;

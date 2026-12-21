@@ -40,6 +40,7 @@ import { publishDocxLayout } from '../document-layout-events.js';
 import { DocxDocument, type DocxViewerLoadControl, type LoadOptions } from '../document.js';
 import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSourceWorker } from '@silurus/ooxml-core/internal/model-source';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
 import { documentVertAliasOpener } from '../vert-feature-alias-load.js';
 /** Parse-request fields for an application-selected model source. */
 function modelSourceFields(
@@ -119,7 +120,9 @@ export async function loadDocxModelSource(
     // before OOXML container resolution. Selection happens once: an
     // unclaimed input continues on the OOXML path with every source option
     // cleared, so it is never offered to the sources again.
-    const selected = selectModelSource(effectiveModelSources(opts.legacyDoc, opts.odt), 'docx', new Uint8Array(buffer));
+    const selected = selectModelSource(
+      effectiveModelSources(opts.legacyDoc, opts.odt), 'docx', new Uint8Array(buffer), control?.cancellation && signal,
+    );
     if (!selected) return DocxDocument.load(buffer, { ...opts, legacyDoc: undefined, odt: undefined });
     const sourceLoad = beginModelSourceLoad(selected, 'docx');
     try {
@@ -144,13 +147,13 @@ export async function loadDocxModelSource(
     const wiredWorker = sourceWorker(worker, sourceLoad, opts, (view) => { if (doc) adoptSourceView(doc, view); });
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
+    const releaseAbort = disposeOnAbort(signal, abortDocument);
     try {
       publicDoc = Reflect.construct(DocxDocument, [wiredWorker, mode, defaultCurrentDateMs, opts.wasmUrl, resourceOptions.policy.internalLimitScale]) as DocxDocument;
       // TypeScript's private members have no cross-module friend access;
       // the constructor above creates the real public class instance.
       doc = publicDoc as unknown as SourceDocxFriend;
       if (control?.cancellation) doc._layoutObservers.holdTerminal();
-      signal?.addEventListener('abort', abortDocument, { once: true });
       checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
@@ -281,7 +284,7 @@ export async function loadDocxModelSource(
       // mode performs the same preparation with the renderer's imported engine.
       let preparedMath;
       if (doc._mode === 'main' && opts.math && doc._document && documentHasMath(doc._document)) {
-        preparedMath = await prepareMathRuns(doc._document, opts.math);
+        preparedMath = await prepareMathRuns(doc._document, opts.math, control?.cancellation && signal);
       }
       checkAbort();
       if (doc._mode === 'main' && doc._document && doc._source) {
@@ -364,24 +367,26 @@ export async function loadDocxModelSource(
         // render, and every geometry accessor all agree on one key.
         const layoutOptions = runtime.activeLayoutOptions;
         if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
+        // A caller-signal load (#2674) whose document was destroyed (its
+        // abort, or destroy()) publishes and notifies nothing more. Other
+        // loads keep the previous behaviour.
+        const dropped = () => !!control?.cancellation && layoutDocument._lifetimeSignal().aborted;
         const scheduler = {
           suspension: layoutDocument._layoutSuspension,
           onProgress: opts.onLayoutProgress
-            ? (committedPages: number) => layoutDocument._layoutObservers.notify(
-              'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
-            )
+            ? (committedPages: number) => {
+              if (!dropped()) {
+                layoutDocument._layoutObservers.notify(
+                  'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
+                );
+              }
+            }
             : undefined,
         };
         if (deferrable && opts.progressiveLayout) {
           const store = retained.layoutVariants;
           // Narrowed once: the closures below outlive this block's control flow.
           const progressiveDocument = doc;
-          // A caller-signal load (#2674) whose document was destroyed (its
-          // abort, or destroy()) publishes and notifies nothing more. Other
-          // loads keep the previous behaviour.
-          const dropped = control?.cancellation
-            ? () => progressiveDocument._lifetimeSignal().aborted
-            : () => false;
           const abort = new AbortController();
           progressiveDocument._layoutAbort = abort;
           // The opening checkpoint is itself laid out in scheduler slices, so the
@@ -583,7 +588,7 @@ export async function loadDocxModelSource(
       disposeRejectedLoad(worker, doc ? abortDocument : undefined);
       throw error;
     } finally {
-      signal?.removeEventListener('abort', abortDocument);
+      releaseAbort();
     }
     } finally {
       sourceLoad.release();
