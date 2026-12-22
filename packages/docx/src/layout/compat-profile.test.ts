@@ -78,7 +78,7 @@ function previousGates(s: DocxCompatSettingsInput) {
 
 function previousXavgFloor(s: DocxCompatSettingsInput, hasExplicitKerningThreshold: boolean): boolean {
   const mode = s.compatibilityMode;
-  if (mode !== undefined && mode < 15) return mode === 14 || s.enableOpenTypeFeatures !== true;
+  if (mode !== undefined) return mode < 15 && (mode === 14 || s.enableOpenTypeFeatures !== true);
   return s.lineWrapLikeWord6 !== true && s.enableOpenTypeFeatures !== true && !hasExplicitKerningThreshold;
 }
 

@@ -295,8 +295,9 @@ export interface DocxCompatProfile {
    */
   readonly tabDisplacedReadingFrame: boolean;
   /**
-   * Document gate of the Latin interword floor: always, only for runs without
-   * an explicit kerning threshold, or never.
+   * Document gate of the Latin interword floor: always (below mode 15), only
+   * for runs without an explicit kerning threshold (omitted mode), or never
+   * (mode 15 and above).
    * @compatRule word-latin-interword-xavg-floor
    */
   readonly latinInterwordXavgFloor: 'always' | 'without-explicit-kerning' | 'never';
@@ -471,7 +472,7 @@ export function buildDocxCompatProfile(
     // OpenType independence is measured in mode 14 only.
     latinInterwordXavgFloor: authoredPreMode15
       ? (mode14 || !enableOpenTypeFeatures ? 'always' : 'never')
-      : (!lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
+      : (omitted && !lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     characterSpacingKeepsPunctuationCells: mode15,
