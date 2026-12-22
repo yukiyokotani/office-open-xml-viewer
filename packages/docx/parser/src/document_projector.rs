@@ -10,6 +10,7 @@
 
 use crate::break_line_source::{BreakLineSource, BreakLineSourceScan};
 use crate::chartex_choice::{self, Facts, Verdict, CHARTEX_NS, PATH};
+use crate::move_ranges::MoveRanges;
 use std::collections::HashSet;
 use std::io::BufRead;
 use std::rc::Rc;
@@ -176,6 +177,9 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// for the semantic body pass (`with_break_line_classification`), not
     /// for preflight or the REF pass, which read no verdict.
     classify_break_lines: bool,
+    /// Move ranges whose markers stand between body blocks (`move_ranges`).
+    /// The preflight pass adds each block's own elements in document order.
+    pub(crate) move_ranges: MoveRanges,
     finished: bool,
 }
 
@@ -209,6 +213,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             discarded_provisional_choices: 0,
             break_line_successor: false,
             classify_break_lines: false,
+            move_ranges: MoveRanges::default(),
             finished: false,
         }
     }
@@ -1172,6 +1177,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             return Ok(true);
         }
         self.observe_sdt_metadata(is_word, &local_name, start, next_depth)?;
+        self.observe_move_range(is_word, &local_name, start)?;
         if self.at_logical_level() && is_word && local_name == "sdt" {
             self.sdts.push(SdtFrame {
                 open_depth: next_depth,
@@ -1257,6 +1263,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         let local_name = local_name(empty)?;
         let is_word = is_w_ns(namespace);
         self.observe_sdt_metadata(is_word, &local_name, empty, self.depth)?;
+        self.observe_move_range(is_word, &local_name, empty)?;
         if !(self.is_document_background(is_word, &local_name)
             || self.at_logical_level() && is_word && is_body_block(&local_name))
         {
@@ -1349,6 +1356,24 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 == Some("Cover Pages")
         {
             sdt.cover_pages = true;
+        }
+        Ok(())
+    }
+
+    /// A move range marker outside every body block (`move_ranges`).
+    fn observe_move_range(
+        &mut self,
+        is_word: bool,
+        local_name: &str,
+        element: &BytesStart<'_>,
+    ) -> Result<(), String> {
+        if is_word && MoveRanges::reads(local_name) {
+            let [id, name] = ["id", "name"].map(|name| {
+                attribute_value(self.reader.reader(), element, name, &|namespace| {
+                    is_w_ns(Some(namespace))
+                })
+            });
+            self.move_ranges.observe(local_name, id?, name?);
         }
         Ok(())
     }

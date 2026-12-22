@@ -27,6 +27,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
+use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, word_level_use, LevelDef, NumberingMap,
     WORD_ILVL_ERROR_PREFIX,
@@ -1623,6 +1624,8 @@ struct DocumentBodyPreflight {
     section: SectionProps,
     ref_leading_breaks: HashMap<String, String>,
     ref_budget_exceeded: bool,
+    /// Move containers of the body that are half of a move (`move_ranges`).
+    paired_moves: PairedMoves,
     /// Projected §17.2.1 `w:background` element, when authored.
     background_xml: Option<Vec<u8>>,
 }
@@ -1656,6 +1659,7 @@ fn preflight_document_body(
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
+        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1685,6 +1689,9 @@ fn preflight_document_body(
             if possible_field {
                 ref_instructions.observe_node(node);
             }
+            if possible_move {
+                projector.move_ranges.observe_node(node);
+            }
             if is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == "sectPr" {
                 merge_section_refs(node, &environment.rel_map, &mut running_refs);
                 sections.push(StreamedSectionFact {
@@ -1703,6 +1710,7 @@ fn preflight_document_body(
     }
 
     let plan = projector.plan()?;
+    let paired_moves = projector.move_ranges.paired();
     let background_xml = projector.background_xml().map(<[u8]>::to_vec);
     if sequence_facts.len() != plan.cover_break_after.len() {
         return Err("document body projection produced inconsistent block facts".to_string());
@@ -1760,6 +1768,7 @@ fn preflight_document_body(
         section,
         ref_leading_breaks,
         ref_budget_exceeded,
+        paired_moves,
         background_xml,
     })
 }
@@ -2038,6 +2047,7 @@ pub(crate) struct DocxBodyCursor {
     /// Shape types defined by the body blocks pulled so far (the body streams
     /// block by block, while Word defines a shape type once per part).
     vml_shape_types: VmlShapeTypeIndex,
+    paired_moves: PairedMoves,
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2200,6 +2210,7 @@ impl DocxBodyCursor {
             terminal_emitted: false,
             degraded_theme,
             vml_shape_types: VmlShapeTypeIndex::default(),
+            paired_moves: preflight.paired_moves,
         })
     }
 
@@ -2308,22 +2319,25 @@ impl DocxBodyCursor {
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
-            let mut body = with_vml_shape_types(&mut self.vml_shape_types, root, || {
-                semantic.parse_block(
-                    root,
-                    is_final_body_sect_pr,
-                    &environment.style_map,
-                    &mut environment.num_map,
-                    &environment.media_map,
-                    &environment.chart_map,
-                    &environment.rel_map,
-                    &environment.theme,
-                    &section_hf,
-                    TablePositioningContext::Normal,
-                    table_sequence,
-                    emitted_body_len,
-                    Some(diagnostics),
-                )
+            let vml_shape_types = &mut self.vml_shape_types;
+            let mut body = with_paired_moves(Rc::clone(&self.paired_moves), || {
+                with_vml_shape_types(vml_shape_types, root, || {
+                    semantic.parse_block(
+                        root,
+                        is_final_body_sect_pr,
+                        &environment.style_map,
+                        &mut environment.num_map,
+                        &environment.media_map,
+                        &environment.chart_map,
+                        &environment.rel_map,
+                        &environment.theme,
+                        &section_hf,
+                        TablePositioningContext::Normal,
+                        table_sequence,
+                        emitted_body_len,
+                        Some(diagnostics),
+                    )
+                })
             });
             self.revisions.extend(collect_revisions(root));
 
@@ -6292,7 +6306,7 @@ fn parse_body_elements_with_diagnostics(
     let body = if vml_shape_types_active() {
         parse()
     } else {
-        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+        with_story_facts(body_node, parse)
     };
     (body, diagnostics)
 }
@@ -7131,7 +7145,7 @@ fn parse_body_elements_in_story(
     if vml_shape_types_active() {
         parse()
     } else {
-        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+        with_story_facts(body_node, parse)
     }
 }
 
@@ -8922,6 +8936,7 @@ fn resolve_numbering_marker(
     num_id: u32,
     num_level: u32,
     paragraph_mark_run: &RunFmt,
+    ppr: Option<roxmltree::Node>,
     theme: &ThemeColors,
 ) -> Option<NumberingInfo> {
     let ilvl_byte = u8::try_from(num_level).unwrap_or((num_level % 256) as u8);
@@ -8980,14 +8995,17 @@ fn resolve_numbering_marker(
     } else {
         num_map.resolve_text(num_id, marker_level, counter)
     };
-    let font_facts = if marker_hidden {
-        font_facts.map(|facts| RunFontFacts {
-            vanish: Some(true),
-            ..facts
-        })
-    } else {
-        font_facts
-    };
+    // §17.13.5.18 `w:ins` in the paragraph mark's properties: the paragraph,
+    // and with it its label, is a tracked insertion.
+    let inserted_by = ppr
+        .and_then(|ppr| child_w(ppr, "rPr"))
+        .and_then(|rpr| child_w(rpr, "ins"))
+        .map(|ins| attr_w(ins, "author").unwrap_or_default());
+    let font_facts = font_facts.map(|facts| RunFontFacts {
+        vanish: marker_hidden.then_some(true),
+        inserted_by,
+        ..facts
+    });
     // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
     // nothing suffix (§17.9.28) there is no stop to resolve, so it is exactly an
     // empty label (no text, no picture); the numbering object, suffix, indents and
@@ -9230,7 +9248,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let numbering = if let (Some(num_id), Some(num_level)) = (base_para.num_id, base_para.num_level)
     {
         if num_id != 0 {
-            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, theme).map(Box::new)
+            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
+                .map(Box::new)
         } else {
             None
         }
@@ -9829,12 +9848,13 @@ fn parse_para_content(
             "ins" | "del" | "moveFrom" | "moveTo" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.5 — build a RunRevision context covering
                 // every descendant run so the renderer can paint tracked
-                // changes inline. Nested ins/del isn't legal per spec; the
-                // inner block wins if it occurs anyway. Move revisions
-                // (`w:moveFrom` §17.13.5.22 / `w:moveTo` §17.13.5.25) carry
-                // the same id/author/date attributes and wrap runs the same
-                // way; their range markers (`w:move*RangeStart/End`) hold no
-                // content and stay unparsed.
+                // changes inline. The inner block wins when blocks nest; a
+                // deletion inside an insertion also keeps the inserter. Move
+                // revisions (`w:moveFrom` §17.13.5.22 / `w:moveTo`
+                // §17.13.5.25) carry the same id/author/date attributes and
+                // wrap runs the same way; their range markers
+                // (`w:move*RangeStart/End`) hold no content and only decide
+                // whether the block is paired (`move_ranges`).
                 let kind = match child.tag_name().name() {
                     "ins" => "insertion",
                     "del" => "deletion",
@@ -9848,6 +9868,10 @@ fn parse_para_content(
                     id: id_value.clone(),
                     author: attr_w(child, "author"),
                     date: attr_w(child, "date"),
+                    paired_move: kind.starts_with("move") && is_paired_move(id_raw.as_deref()),
+                    inserted_by: revision
+                        .filter(|outer| kind == "deletion" && outer.kind == "insertion")
+                        .map(|outer| outer.author.clone().unwrap_or_default()),
                     typography_id: TypographyValueWire {
                         status: match (&id_raw, id_value.is_some()) {
                             (None, _) => TypographyValueStatusWire::Missing,
@@ -10546,6 +10570,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
     let font_family_east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
     RunFontFacts {
         vanish: None,
+        inserted_by: None,
         font_family: theme
             .resolve_font_ref(fmt.font_family_ascii.clone())
             .or_else(|| font_family_east_asia.clone()),
@@ -10762,6 +10787,8 @@ fn run_typography_wire(
             id: revision.typography_id.clone(),
             author: revision.author.clone(),
             date: revision.date.clone(),
+            paired_move: revision.paired_move,
+            inserted_by: revision.inserted_by.clone(),
         }),
     }
 }
@@ -15711,7 +15738,8 @@ fn extract_simple_paragraph_text(
             return None;
         }
         let num_level = direct_ind.num_level.or(style_para.num_level).unwrap_or(0);
-        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, theme).map(Box::new)
+        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
+            .map(Box::new)
     });
 
     // Drop a paragraph that is neither text nor image; keep image-only ones.
@@ -16329,6 +16357,14 @@ fn with_vml_shape_types<R>(
         .with(|active| active.replace(previous))
         .unwrap_or_default();
     result
+}
+
+/// Run `parse` for one outermost story held as one element, with its VML shape
+/// types and its paired moves installed.
+fn with_story_facts<R>(story: roxmltree::Node, parse: impl FnOnce() -> R) -> R {
+    with_paired_moves(MoveRanges::paired_in(story), || {
+        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), story, parse)
+    })
 }
 
 fn preceding_vml_shape_type(id: &str, shape_start: usize) -> Option<String> {
@@ -38219,6 +38255,22 @@ mod numbering_marker_color_tests {
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");
         assert_eq!(mark.numbering.as_ref().unwrap().text, "•");
         assert_eq!(vanish(&mark), None);
+    }
+
+    /// §17.13.5.18 — `w:ins` in the paragraph mark's rPr makes the label part of
+    /// that insertion; `w:del` and an untracked mark do not.
+    #[test]
+    fn inserted_paragraph_mark_names_the_label_inserter() {
+        let inserted_by = |mark: &str| {
+            let paragraph = bullet_para("", "", &format!("<w:rPr>{mark}</w:rPr>"), "");
+            let facts = paragraph.numbering.unwrap().font_facts.unwrap();
+            facts.inserted_by
+        };
+        let one = Some("One".to_string());
+        assert_eq!(inserted_by(r#"<w:ins w:id="1" w:author="One"/>"#), one);
+        assert_eq!(inserted_by(r#"<w:ins w:id="1"/>"#), Some(String::new()));
+        assert_eq!(inserted_by(r#"<w:del w:id="1" w:author="One"/>"#), None);
+        assert_eq!(inserted_by(""), None);
     }
 
     /// §17.9.6 + §17.3.2.41 + §17.9.28 — a hidden label with a space or nothing
