@@ -42,7 +42,8 @@ import {
   WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
   WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
   wordCharacterSpacingKeepsPunctuationCells,
-  WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
+  WORD_GRID_SPECIFIED_LINE_CELLS,
+  WORD_AT_LEAST_LINE_LEADING_BEFORE,
   WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
   WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
   WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL,
@@ -70,7 +71,6 @@ import {
   wordEastAsianGridLineCells,
   wordFarEastSingleLinePx,
   wordOpenTypeAutoLineRatios,
-  wordGridAtLeastLineHeightPx,
   wordGridRightIndentAdjustmentPt,
   wordUseFeLayoutParagraphMarkGridAdvancePx,
   wordUseFeLayoutInheritedGridHeightPx,
@@ -342,7 +342,8 @@ describe('layout compatibility inventory', () => {
       WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
       WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
       WORD_RTL_DECIMAL_TAB_PHYSICAL_ALIGNMENT,
-      WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
+      WORD_GRID_SPECIFIED_LINE_CELLS,
+      WORD_AT_LEAST_LINE_LEADING_BEFORE,
       WORD_DEGENERATE_LINE_SPACING_SINGLE,
       WORD_AUTO_MULTIPLE_BASELINE_PIN,
       WORD_MIXED_ANCHOR_VISIBLE_LINE_METRICS,
@@ -797,7 +798,6 @@ describe('layout compatibility inventory', () => {
     expect(wordPageLevelAnchorY('line', false)).toBe(false);
     expect(wordPageLevelAnchorY(null, false)).toBe(true);
     expect(wordPageLevelAnchorY(undefined, true)).toBe(false);
-    expect(wordGridAtLeastLineHeightPx(28, 18, 18)).toBe(28);
     const markGridAdvance = (
       lineSpacing: Parameters<typeof wordUseFeLayoutParagraphMarkGridAdvancePx>[0]['lineSpacing'],
       gridAllocationActive = true,

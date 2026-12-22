@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import type { ResolvedFontMetric } from '@silurus/ooxml-core';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import type { ParagraphLayout } from './layout/types.js';
+import type { BodyElement, DocParagraph, LineSpacing, SectionProps } from './types';
+
+// The height of a line with authored spacing and the place of its text in it
+// (ECMA-376 §17.3.1.33, §17.18.48, §17.6.5; WORD_GRID_SPECIFIED_LINE_CELLS,
+// WORD_AT_LEAST_LINE_LEADING_BEFORE).
+
+// Single line 1.2 em: 10 pt fits one 18 pt cell, 20 pt takes two.
+const ASCENT = 0.95, DESCENT = 0.25;
+const FACE: ResolvedFontMetric = {
+  family: 'Own Face', requestedFamily: 'Own Face', sourceIdentity: 'test-resource:own-face',
+  farEastCodePage: false, lineHeightRatio: ASCENT + DESCENT, designAscentRatio: ASCENT, designDescentRatio: DESCENT,
+};
+
+function measureContext(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = (): number => Number.parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(value: string) { font = value; },
+    letterSpacing: '0px',
+    measureText: (text: string) => ({
+      width: [...text].length * px() * 0.5,
+      fontBoundingBoxAscent: px() * ASCENT, fontBoundingBoxDescent: px() * DESCENT,
+      actualBoundingBoxAscent: px() * ASCENT, actualBoundingBoxDescent: px() * DESCENT,
+    } as TextMetrics),
+  } as unknown as CanvasRenderingContext2D;
+}
+
+const TOP = 20;
+const SECTION = {
+  pageWidth: 300, pageHeight: 400, marginTop: TOP, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+} as SectionProps;
+const GRID = { ...SECTION, docGridType: 'lines', docGridLinePitch: 18 } as SectionProps;
+
+type Run = DocParagraph['runs'][number];
+const run = (text: string, fontSize: number, extra: object = {}): Run => ({
+  type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
+  fontSize, color: null, fontFamily: 'Own Face', isLink: false, background: null,
+  vertAlign: null, hyperlink: null, ...extra,
+} as Run);
+const para = (runs: Run[], lineSpacing: LineSpacing | null, markSize: number, extra: object = {}): BodyElement => ({
+  type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+  spaceBefore: 0, spaceAfter: 0, lineSpacing, numbering: null, tabStops: [],
+  runs, defaultFontSize: markSize, defaultFontFamily: 'Own Face', widowControl: false,
+  paragraphMarkFontFacts: { fontFamily: 'Own Face', fontSize: markSize }, ...extra,
+} as unknown as BodyElement);
+const authored = (rule: LineSpacing['rule'], value: number): LineSpacing => ({ rule, value, explicit: true });
+
+function lines(element: BodyElement, section: SectionProps, compatibilityMode = 15) {
+  const layout = layoutBodyModel([element], section, measureContext(), {}, { compatibilityMode }, { 'own face': FACE });
+  return (layout.pages[0]!.layers.body[0] as ParagraphLayout).lines;
+}
+/** The height of an empty paragraph: how far it moves the text after it. */
+function emptyHeight(size: number, spacing: LineSpacing, compatibilityMode = 15): number {
+  const [first, second] = [[], [para([], spacing, size)]].map((before) => {
+    const layout = layoutBodyModel([...before, para([run('ab', 10)], null, 10)], GRID, measureContext(), {},
+      { compatibilityMode }, { 'own face': FACE });
+    return (layout.pages[0]!.layers.body.at(-1) as ParagraphLayout).lines[0]!.baselinePt;
+  });
+  return second! - first!;
+}
+/** A line whose mark has another size, which no earlier class admits. */
+const textLine = (size: number, spacing: LineSpacing, section: SectionProps, mode?: number, runs = [run('ab', size)]) =>
+  lines(para(runs, spacing, size === 10 ? 20 : 10), section, mode)[0]!;
+
+describe('a line with authored spacing on a line grid', () => {
+  it.each([12, 14, 15])('is never lower than the whole cells of its single line in mode %s', (mode) => {
+    for (const [size, spacing, advance] of [
+      [10, authored('auto', 1.5), 27], [20, authored('auto', 1.5), 36], [20, authored('auto', 2.5), 45],
+      [10, authored('auto', 0.25), 18], [20, authored('auto', 0.25), 36],
+      [10, authored('atLeast', 18), 18], [20, authored('atLeast', 5), 36],
+      [10, authored('atLeast', 25), 25], [20, authored('atLeast', 40), 40],
+    ] as const) {
+      expect(textLine(size, spacing, GRID, mode).advancePt).toBeCloseTo(advance, 6);
+      expect(emptyHeight(size, spacing, mode)).toBeCloseTo(advance, 6);
+    }
+  });
+
+  it('leaves the grid under an atLeast minimum of zero', () => {
+    for (const size of [10, 20]) {
+      expect(textLine(size, authored('atLeast', 0), GRID).advancePt).toBeCloseTo(size * 1.2, 6);
+      expect(emptyHeight(size, authored('atLeast', 0))).toBeCloseTo(size * 1.2, 6);
+    }
+  });
+
+  it('centres the text in the cells and in the pitch multiple', () => {
+    for (const [spacing, advance] of [[authored('auto', 1.5), 36], [authored('atLeast', 18), 36], [authored('auto', 2.5), 45]] as const) {
+      expect(textLine(20, spacing, GRID).baselinePt - TOP).toBeCloseTo((advance - 24) / 2 + 19, 6);
+    }
+  });
+});
+
+describe('the space an atLeast minimum adds', () => {
+  it.each([12, 14, 15])('lies above the single line off the grid in mode %s', (mode) => {
+    const line = textLine(10, authored('atLeast', 18), SECTION, mode);
+    expect(line.advancePt).toBeCloseTo(18, 6);
+    expect(line.baselinePt - TOP).toBeCloseTo(18 - 2.5, 6);
+  });
+
+  it('lies above the whole cells on the grid', () => {
+    const line = textLine(10, authored('atLeast', 25), GRID);
+    expect(line.advancePt).toBeCloseTo(25, 6);
+    // 12pt of text centred in the lower 18pt.
+    expect(line.baselinePt - TOP).toBeCloseTo(25 - 3 - 2.5, 6);
+  });
+
+  it('lies above decorated, mixed-size and tab-separated text alike', () => {
+    for (const runs of [[run('ab', 10, { bold: true })], [run('ab', 10), run('cd', 6)], [run('ab\tcd', 10)]]) {
+      expect(textLine(10, authored('atLeast', 30), SECTION, 15, runs).baselinePt - TOP).toBeCloseTo(30 - 2.5, 6);
+    }
+  });
+
+  it('is absent where the text is taller than the minimum', () => {
+    const line = textLine(20, authored('atLeast', 18), SECTION);
+    expect(line.advancePt).toBeCloseTo(24, 6);
+    expect(line.baselinePt - TOP).toBeCloseTo(19, 6);
+  });
+
+  it('leaves a ruby paragraph\'s lines without ruby centred in their uniform height', () => {
+    const ruby = run('ab', 10, { ruby: { text: 'cd', fontSizePt: 5 } });
+    const base = lines(para([ruby, { type: 'break', breakType: 'line' } as Run, run('ef', 10)], authored('atLeast', 40), 10), SECTION);
+    const last = base.at(-1)!;
+    expect(last.baselinePt - (base[0]!.advancePt + TOP)).toBeCloseTo((last.advancePt - 12) / 2 + 9.5, 6);
+  });
+});
