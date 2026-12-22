@@ -187,8 +187,10 @@ export function layoutLines(
       ? undefined
       : prepareFloatWrap(wrapCtx.floats);
     const lines = convergeLineWrap(
-      (probeHeights, probeFloors, probeLeadings) => runPass(probeHeights, preparedFloatWrap, probeFloors,
-        probeLeadings),
+      (probeHeights, probeFloors, probeLeadings) => {
+        const passLines = runPass(probeHeights, preparedFloatWrap, probeFloors, probeLeadings);
+        return wrapCtx.resolveLines?.(passLines) ?? passLines;
+      },
       (line) => wrapCtx.lineBoxH(
         line.ascent,
         line.descent,

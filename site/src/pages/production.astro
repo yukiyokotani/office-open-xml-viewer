@@ -44,6 +44,18 @@ if (bitmap) {
   canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
   bitmap.close();
 }`;
+
+const standaloneMetafileExample = `import { metafile } from '@silurus/ooxml/metafile';
+
+const bytes = new Uint8Array(await file.arrayBuffer());
+const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
+if (bitmap) {
+  const canvas = document.getElementById('preview') as HTMLCanvasElement;
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+}`;
 ---
 
 <Base
@@ -188,6 +200,18 @@ if (bitmap) {
         </p>
         <div class="code-card">
           <Code code={standaloneTiffExample} lang="ts" themes={codeThemes} defaultColor={false} />
+        </div>
+        <h3>Standalone EMF and WMF pictures</h3>
+        <p>
+          Documents draw their EMF and WMF pictures without an extra import, so
+          <code>@silurus/ooxml/metafile</code> is not a viewer option. As a small by-product, it
+          renders a stand-alone EMF or WMF file to a bitmap. The result is <code>null</code> when
+          the bytes are not an EMF or WMF or the picture draws nothing. <code>render()</code> rejects
+          where there is no canvas; Node needs the canvas shims from
+          <code>@silurus/ooxml/node</code> first.
+        </p>
+        <div class="code-card">
+          <Code code={standaloneMetafileExample} lang="ts" themes={codeThemes} defaultColor={false} />
         </div>
         <p class="related"><a href="/bundle-size">Compare the current module sizes →</a></p>
       </section>

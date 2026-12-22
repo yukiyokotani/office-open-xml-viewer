@@ -359,7 +359,6 @@ interface RetainedTextGeometryPlan {
   readonly strike?: Readonly<{
     double: boolean;
     probe: RetainedInkMetric;
-    doubleProbe?: RetainedInkMetric;
   }>;
   readonly emphasis?: Readonly<{
     authored: string;
@@ -3986,9 +3985,8 @@ function retainedGeometryPlan(
   if (!service || !request) {
     throw new Error('Retained typography geometry requires TextLayoutService');
   }
-  const shapeProbe = (text: string) => service.shape({ ...independentTextShapeRequest(request, text), measure: true });
-  const glyphProbe = (text: string): RetainedInkMetric => {
-    const measured = shapeProbe(text);
+  const glyphProbe = (text: string, fontSizePt = request.fontSizePt): RetainedInkMetric => {
+    const measured = service.shape({ ...independentTextShapeRequest(request, text), fontSizePt, measure: true });
     const span = measured.spans[0];
     if (!span || measured.spans.length !== 1 || span.start !== 0 || span.end !== text.length) {
       throw new Error('Retained decoration probe requires one selected-face span');
@@ -4013,8 +4011,8 @@ function retainedGeometryPlan(
   const underline = rules.underline ? { ...rules.underline, probe: glyphProbe('_') } : undefined;
   const strike = rules.strike ? {
     ...rules.strike,
-    probe: glyphProbe('-'),
-    ...(rules.strike.double ? { doubleProbe: glyphProbe('=') } : {}),
+    // `word-strike-geometry`: at the size of the raised or lowered text.
+    probe: glyphProbe('-', calcEffectiveFontPx({ fontSize: request.fontSizePt, vertAlign: segment.vertAlign }, 1)),
   } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);

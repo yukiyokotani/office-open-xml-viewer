@@ -22,7 +22,7 @@ import type {
 type DrawEvent =
   | { kind: 'fillRect'; x: number; y: number; w: number; h: number; style: string }
   | { kind: 'strokeLine'; x1: number; y1: number; x2: number; y2: number; style: string; lineWidth: number }
-  | { kind: 'fillText'; text: string; x: number };
+  | { kind: 'fillText'; text: string; x: number; y: number };
 
 interface RetainedFrame {
   left: number;
@@ -86,12 +86,16 @@ function makeRecordingCanvas(): {
     letterSpacing: '0px',
     measureText: (s: string) => {
       const p = px();
+      // The hyphen that places a strike is a thin bar, 0.1 em thick with its
+      // centre 0.25 em above the baseline; the equals sign spans 0.5 em.
+      const ink = s === '-' ? { actualBoundingBoxAscent: p * 0.3, actualBoundingBoxDescent: p * -0.2 }
+        : s === '=' ? { actualBoundingBoxAscent: p * 0.5, actualBoundingBoxDescent: 0 }
+          : { actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 };
       return {
         width: [...s].length * p,
         fontBoundingBoxAscent: p * 0.8,
         fontBoundingBoxDescent: p * 0.2,
-        actualBoundingBoxAscent: p * 0.8,
-        actualBoundingBoxDescent: p * 0.2,
+        ...ink,
       } as TextMetrics;
     },
     save() {}, restore() {}, beginPath() { path = []; }, closePath() {},
@@ -114,8 +118,8 @@ function makeRecordingCanvas(): {
       events.push({ kind: 'fillRect', x, y, w, h, style: String(this.fillStyle) });
     },
     strokeRect() {},
-    fillText(text: string, x: number, _y: number) {
-      events.push({ kind: 'fillText', text, x });
+    fillText(text: string, x: number, y: number) {
+      events.push({ kind: 'fillText', text, x, y });
     },
     strokeText() {},
     fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
@@ -176,10 +180,11 @@ async function render(
   paraExtra: Partial<DocParagraph> = {},
   pageWidth = 400,
   sectionExtra: Partial<SectionProps> = {},
+  dpr = 1,
 ) {
   const { canvas, events } = makeRecordingCanvas();
   await renderDocumentToCanvas(paraDoc(runs, paraExtra, pageWidth, sectionExtra), canvas, 0, {
-    dpr: 1,
+    dpr,
     width: pageWidth, // scale = 1 (px per pt) so geometry is in pt-equivalent px
   });
   return events;
@@ -362,6 +367,42 @@ describe('highlight fill spans justification slack (§17.3.2.15 highlight + §17
     for (let i = 0; i < line0.length - 1; i++) {
       expect(line0[i].x + line0[i].w).toBeCloseTo(line0[i + 1].x, 5);
     }
+  });
+});
+
+describe('strike geometry (word-strike-geometry)', () => {
+  /** Thickness and height above the text's own baseline of each strike, on a
+   * raster that moves a stroke by 1/32 at most to align it to its pixels. */
+  const strikesOf = async (extra: Partial<DocxTextRun>) => {
+    const events = await render([textRun('AB', extra)], {}, 400, {}, 16);
+    const text = events.find((event) => event.kind === 'fillText');
+    if (text?.kind !== 'fillText') throw new Error('unreachable');
+    return events.flatMap((event) => event.kind === 'strokeLine'
+      ? [{ thickness: event.lineWidth, height: text.y - event.y1 }] : []);
+  };
+
+  it.each([
+    ['normal text', {}, 20],
+    ['superscript', { vertAlign: 'super' as const }, 13],
+    ['subscript', { vertAlign: 'sub' as const }, 13],
+  ])('takes thickness, height and spacing in %s from the size painted', async (_name, extra, em) => {
+    const run = { fontSize: 20, ...extra };
+    const [single, ...none] = await strikesOf({ ...run, strikethrough: true });
+    expect(none).toEqual([]);
+    expect(single!.thickness).toBeCloseTo(0.1 * em, 1);
+    expect(single!.height).toBeCloseTo(0.25 * em, 1);
+    // Two strokes of the same thickness, one thickness apart, about the
+    // height of the single one.
+    const double = await strikesOf({ ...run, doubleStrikethrough: true });
+    expect(double).toHaveLength(2);
+    for (const { thickness } of double) expect(thickness).toBeCloseTo(0.1 * em, 1);
+    expect(double[0]!.height).toBeCloseTo(0.35 * em, 1);
+    expect(double[1]!.height).toBeCloseTo(0.15 * em, 1);
+  });
+
+  it('strikes the small capitals of a word at one height', async () => {
+    const strikes = await strikesOf({ smallCaps: true, text: 'Ab', strikethrough: true });
+    expect(new Set(strikes.map(({ height }) => height.toFixed(6))).size).toBe(1);
   });
 });
 
