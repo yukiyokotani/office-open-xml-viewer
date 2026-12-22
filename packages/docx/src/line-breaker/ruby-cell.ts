@@ -42,6 +42,8 @@ export function joinsCursively(text: string): boolean {
 
 /** One face a shaped guide selects, for the guide's head extent. */
 export interface RubyGuideFaceBox {
+  /** The face's horizontal single line per em: its admitted design box, else
+   * its measured font box. */
   readonly boxPerEm: number;
   readonly text: string;
   readonly farEast: boolean | undefined;
@@ -512,11 +514,14 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
   const basePx = pieces.reduce((sum, piece) => sum + inputs.baseAdvancePx(piece), 0);
   // The guide's own faces bound its extent, each by its own box and class.
   const guideFaces = shapes && shapes.length > 0 && sizePx > 0
-    ? shapes.flatMap(({ shape }) => shape.spans.map((span): RubyGuideFaceBox => ({
-      boxPerEm: (span.ascentPt + span.descentPt) / sizePx,
-      text: span.text,
-      farEast: group.guideFarEastClass?.(span.font, span.text),
-    })))
+    ? shapes.flatMap(({ shape }) => shape.spans.map((span): RubyGuideFaceBox => {
+      const line = group.guideFaceLine?.(span.font, span.text);
+      return {
+        boxPerEm: line?.boxPerEm ?? (span.ascentPt + span.descentPt) / sizePx,
+        text: span.text,
+        farEast: line?.farEast,
+      };
+    }))
     : undefined;
   // A column stands beside the base, from the end of its last narrowed
   // letter (segment-builder): it does not widen it.

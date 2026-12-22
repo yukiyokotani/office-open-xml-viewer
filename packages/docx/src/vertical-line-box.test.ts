@@ -2221,6 +2221,30 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
       expect(placement.ruby!.paintOps[0]!.origin.xPt - placement.origin.xPt).toBeCloseTo(9 * letters + columnWidth / 2, 6);
     });
 
+  it.each([
+    ['a Far East', true, 1.3], ['another', false, 1],
+  ])('makes the column as wide as the vertical single line of %s guide face', (_name, farEast, factor) => {
+    // The stub measures a 1 em font box; the face's tables make its Office
+    // single line 1.3 times that in the Far East class.
+    const localMetrics = { face: tableFaceMetric('Face',
+      { unitsPerEm: 1000, hhea: [800, -200, 0], win: [800, 200], farEast }, 'local:face') };
+    const guide = { ...rubyOf('rightVertical', 'かん'),
+      guideRuns: [{ text: 'かん', fonts: { ascii: 'Face', highAnsi: 'Face', eastAsia: 'Face' } }] };
+    for (const lineSpacing of [null, exactLineSpacing(40)]) {
+      const document = {
+        section: { pageWidth: 600, pageHeight: 800, marginTop: 60, marginRight: 90, marginBottom: 80, marginLeft: 40,
+          headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false } as SectionProps,
+        body: [paragraphOf([{ text: '漢字', ruby: guide }, { text: '後' }], lineSpacing)],
+        headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as unknown as DocxDocumentModel;
+      const line = (layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx(), localMetrics }),
+        { currentDateMs: 0 }).pages[0]!.layers.body
+        .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!).lines[0]!;
+      expect(guideOf(line).advancePt).toBeCloseTo(20 - 2 + twips((5 + 5 / 30) * factor), 6);
+    }
+  });
+
   // The run that holds w:ruby gives the em, whatever the base letters' own.
   it.each([[9, 0.9], [10, 1], [15, 1.5], [5, 0.5]])('narrows by 0.1 em of a %ipt holding run (%f pt)', (runFontSizePt, narrowPt) => {
     const ruby = { ...rubyOf('rightVertical'), runFontSizePt };

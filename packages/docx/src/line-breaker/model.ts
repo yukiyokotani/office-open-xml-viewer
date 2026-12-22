@@ -161,14 +161,14 @@ export interface RubyGroup {
   /** A rightVertical guide in a horizontal line flow: set as a column right
    * of a narrowed base (WORD_RUBY_ALIGN_PLACEMENT). */
   readonly rightVerticalColumn?: true;
-  /** The Far East single-line class of a face the guide selects for `text`,
-   * from the same admitted face data as a base run's
-   * (`resolvedFarEastLineClass` / `resolvedLineHeightRatio`); undefined
-   * when no data is admitted for the face. */
-  readonly guideFarEastClass?: (
+  /** The single line of a face the guide selects for `text`, from the same
+   * admitted face data as a base run's (`resolvedDesignAscentRatio` and
+   * `resolvedDesignDescentRatio`, a Far East face's 1.3 included, with
+   * `resolvedFarEastLineClass`); undefined when no data is admitted. */
+  readonly guideFaceLine?: (
     font: import('../layout/font-service.js').FontResolution,
     text: string,
-  ) => boolean | undefined;
+  ) => Readonly<{ boxPerEm?: number; farEast: boolean }> | undefined;
   cell?: RubyCellGeometry;
 }
 

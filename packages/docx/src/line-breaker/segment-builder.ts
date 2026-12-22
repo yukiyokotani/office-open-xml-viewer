@@ -381,7 +381,7 @@ export function appendTextPiece(
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
         && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
         ? { rightVerticalColumn: true as const } : {}),
-      guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
+      guideFaceLine: (font, guideText) => guideFaceLine(environment, selectedMetric, font, guideText),
     }
     : previousSegment && 'text' in previousSegment
       ? rubyCellOf(previousSegment) : undefined;
@@ -2517,22 +2517,24 @@ function emitResolvedTextSegment(
   emissionState.gluePending = false;
 }
 
-/** The Far East single-line class of the face `font` selected for `text`, as
- * a run in that face resolves it (`resolvedFarEastLineClass`, and
- * `resolvedLineHeightRatio` for a face of the other class); undefined when
- * no line data is admitted for the face. */
-function faceFarEastClass(
+/** The single line of the face `font` selected for a guide's `text`, as a base
+ * run in that face resolves it; undefined when no line data is admitted for
+ * the face. */
+function guideFaceLine(
   environment: LineLayoutEnvironment,
   selectedMetric: SegmentBuildContext['selectedMetric'],
   font: FontResolution,
   text: string,
-): boolean | undefined {
-  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text),
-    environment.lineSpacing?.rule !== 'exact',
+): Readonly<{ boxPerEm?: number; farEast: boolean }> | undefined {
+  // The line's own spacing rule does not size the guide's line.
+  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text), true,
     fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
       environment.verticalCJK === true || environment.wordLineBoxes === true));
-  if (resourceMetric?.farEastCodePage === true) return true;
-  return lineMetric?.lineHeightRatio != null ? false : undefined;
+  const farEast = resourceMetric?.farEastCodePage === true;
+  if (!farEast && lineMetric?.lineHeightRatio == null) return undefined;
+  return lineMetric?.designAscentRatio != null && lineMetric.designDescentRatio != null
+    ? { boxPerEm: lineMetric.designAscentRatio + lineMetric.designDescentRatio, farEast }
+    : { farEast };
 }
 
 /** ECMA-376 §20.4.2.6: an inline object's line box is its extent widened by
