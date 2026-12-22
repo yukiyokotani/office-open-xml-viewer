@@ -30,6 +30,7 @@ export type {
   LineFloatReference,
   LineFloatSweepDiagnostics,
   LineSweepHints,
+  LineTextStart,
   LineWindowAdmission,
   PreparedFloatWrap,
   WrapSide,

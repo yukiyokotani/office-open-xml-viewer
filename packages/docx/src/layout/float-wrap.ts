@@ -417,11 +417,16 @@ export interface LineFloatReference {
   readonly stepThroughPolygons?: boolean;
   /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
   readonly soleGapHoldsLine?: boolean;
-  /** A positive first-line indent (§17.3.1.12) of the line asked about: the
-   * part of its window that holds no text. */
-  readonly firstLineIndentPt?: number;
+  /** The line asked about holds text; absent for the line of a paragraph mark. */
+  readonly text?: LineTextStart;
+}
+
+export interface LineTextStart {
+  /** The line's positive first-line indent (§17.3.1.12), which leaves that much
+   * of its window without text; 0 on the other lines. */
+  readonly indentPt: number;
   /** The paragraph has a tab, whose stop would lead out of a window without width. */
-  readonly tabbed?: boolean;
+  readonly tabbed: boolean;
 }
 
 function effectiveWrapSide(
@@ -1065,8 +1070,9 @@ function usableColumnGaps(
 /** WORD_SQUARE_WRAP_GAP before mode 15: the window of a line in the column's
  * only usable gap, whatever the line needs. A paragraph that starts before or in
  * the gap but whose far indent leaves it no width there keeps a window without
- * width at that place. Null where the line's text would start past the gap: the
- * ordinary search then takes the line below the object. */
+ * width at that place, and so does a paragraph mark that starts past the gap. Null
+ * where the line's text would start past the gap: the ordinary search then takes
+ * the line below the object. */
 function soleGapWindow(
   gaps: readonly Readonly<{ l: number; r: number }>[] | null,
   topY: number,
@@ -1081,13 +1087,15 @@ function soleGapWindow(
   // A paragraph may reach out of its column.
   const left = l === columnXLeftPt ? paraXLeft : Math.max(l, paraXLeft);
   const right = r === columnXRightPt ? paraXRight : Math.min(r, paraXRight);
+  const { text } = reference;
   if (right > left) {
-    return right - left > (reference.firstLineIndentPt ?? 0)
-      ? { topY, xOffset: left - paraXLeft, maxWidth: right - left } : null;
+    return text && right - left <= text.indentPt ? null
+      : { topY, xOffset: left - paraXLeft, maxWidth: right - left };
   }
   const rtl = reference.readingDirection === 'rtl';
-  if (reference.tabbed || (rtl ? right <= l : left >= r)) return null;
-  return { topY, xOffset: (rtl ? right : left) - paraXLeft, maxWidth: 0 };
+  const past = rtl ? right <= l : left >= r;
+  if (text && (text.tabbed || past)) return null;
+  return { topY, xOffset: (rtl ? past ? r : right : past ? l : left) - paraXLeft, maxWidth: 0 };
 }
 
 function lineWindowAtY(

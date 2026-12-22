@@ -762,7 +762,7 @@ function placeLineWindow(
         squareMinimumStartWidthPt: requiredWidth, probeHeightPt: height,
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
-        ...(breakerState.isFirst && firstIndent > 0 ? { firstLineIndentPt: firstIndent } : {}),
+        ...(wrapCtx.text ? { text: { indentPt: breakerState.isFirst ? Math.max(0, firstIndent) : 0, ...wrapCtx.text } } : {}),
         ...(admits ? { admitsWindow: admits } : {}),
         ...(hints ? { sweepHints: hints } : {}),
       });

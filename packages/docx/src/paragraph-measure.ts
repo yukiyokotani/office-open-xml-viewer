@@ -1,4 +1,5 @@
 import { layoutLimitScaleOf } from './layout/runtime-state.js';
+import { isInklessLineItem } from './line-breaker/break-queue.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
@@ -704,10 +705,10 @@ export function measureParagraph(
     return { allocations, uniformRubyAdvancePt };
   };
 
-  const tabbed = placement.wrap !== undefined && segments.some((segment) => 'isTab' in segment);
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
+        ...(segments.every(isInklessLineItem) ? {} : { text: { tabbed: segments.some((segment) => 'isTab' in segment) } }),
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,
         // Raw COLUMN band (placement) for the topAndBottom gate; paraX above is
@@ -720,7 +721,7 @@ export function measureParagraph(
         hasExclusions: placement.wrap!.hasExclusions,
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
-        lineWindow: (input) => placement.wrap!.lineWindow(tabbed ? { ...input, tabbed } : input),
+        lineWindow: (input) => placement.wrap!.lineWindow(input),
         ...(placement.wrap.clearBreak
           ? { clearBreak: (query: ClearBreakQuery) => placement.wrap!.clearBreak!(query) } : {}),
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION (mode 15): a snapped automatic

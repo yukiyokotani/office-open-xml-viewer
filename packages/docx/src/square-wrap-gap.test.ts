@@ -114,6 +114,10 @@ describe('a word wider than the gap', () => {
     expect(afterEmpty([picture(0, 100)], 15, { indentRight: 150 })).toBe(BOTTOM + 10);
   });
 
+  it.each(EARLIER)('holds an empty paragraph indented past the only gap in mode %s', (mode) => {
+    for (const indentLeft of [20, 25]) expect(afterEmpty([picture(20, 200)], mode, { indentLeft })).toBe(30);
+  });
+
   it.each(ALL)('goes below the picture where its text starts past the only gap in mode %s', (mode) => {
     const [gap, first] = [[picture(60, 200)], 'abcdef'];
     for (const extra of [{ indentLeft: 72 }, { indentLeft: 90, indentFirst: -18 }, { indentFirst: 72 }]) {

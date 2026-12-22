@@ -1186,6 +1186,16 @@ describe('line-relative wrap frames across containers and objects', () => {
     expect(result.lines[0]!.bounds.yPt).toBeGreaterThanOrEqual(135);
   });
 
+  it.each([12, 14, 15])('sets a paragraph of an anchor alone, indented past the only gap, as Word does in mode %s', (mode) => {
+    const host = paragraph(anchoredImageRuns({
+      occurrenceId: 'past-gap', verticalRelativeFrom: 'paragraph', horizontalOffsetPt: 30, widthPt: 500,
+    }));
+    (host as { indentLeft: number }).indentLeft = 40;
+    const [line] = bodyParagraphs([host], mode)[0]!.lines;
+    // The picture is 40pt high: beside it before mode 15, else below it.
+    expect(line!.bounds.yPt < 40).toBe(mode !== 15);
+  });
+
   // WORD_SQUARE_WRAP_GAP (3) is a rule of the other stories.
   it('does not break a word in the only gap beside a square drawing of a mode 14 header', () => {
     const document = model();
