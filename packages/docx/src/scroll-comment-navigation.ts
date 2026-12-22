@@ -55,6 +55,10 @@ export class DocxScrollCommentNavigation {
 
   reset(): void {
     this.generation++;
+    this.clearIndex();
+  }
+
+  private clearIndex(): void {
     this.pageById.clear();
     this.runsByPage.clear();
     this.indexedPages.clear();
@@ -101,6 +105,9 @@ export class DocxScrollCommentNavigation {
         return runs;
       } catch (error) {
         if (this.runsByPage.get(page) === entry) this.runsByPage.delete(page);
+        // A document torn down under the request fails it; that is the
+        // teardown's outcome, not an error of the navigation.
+        if (this.hooks.destroyed() || this.hooks.document() !== doc) return null;
         throw error;
       }
     }
@@ -115,60 +122,59 @@ export class DocxScrollCommentNavigation {
       comment.id === commentId && comment.parentId === undefined)) return false;
     const generation = ++this.generation;
     const provisional = !doc.layoutComplete;
-    let anchors = doc.commentAnchorRanges().filter((anchor) => anchor.commentId === commentId);
     const requestedPage = opts?.pageIndex;
     if (requestedPage !== undefined && (!Number.isInteger(requestedPage) || requestedPage < 0)) {
       return false;
     }
-    const cardPage = (): number | undefined => {
-      for (const anchor of anchors) {
-        const page = commentAnchorPlacement(anchor)?.cardPageIndex;
-        if (page !== undefined) return page;
-      }
-      return undefined;
-    };
-    let page = requestedPage ?? cardPage() ?? this.pageById.get(commentId);
-    const scanAvailablePages = async (): Promise<void> => {
-      const allAnchors = doc.commentAnchorRanges();
-      while (page === undefined && this.frontier < doc.pageCount) {
-        const index = this.frontier;
-        const runs = await this.runsForPage(index, doc);
-        if (this.hooks.destroyed()) throw new Error('DocxScrollViewer is destroyed');
-        if (this.hooks.document() !== doc || generation !== this.generation || !runs) return;
-        this.indexPage(index, runs, allAnchors);
-        page = this.pageById.get(commentId);
-      }
-    };
-    if (requestedPage === undefined && page === undefined && anchors.length > 0) {
-      await scanAvailablePages();
-    }
-    if (provisional && ((requestedPage !== undefined && requestedPage >= doc.pageCount) ||
-      (requestedPage === undefined && page === undefined))) {
-      await this.hooks.waitForLayout(doc);
+    const current = (): boolean => {
       if (this.hooks.destroyed()) throw new Error('DocxScrollViewer is destroyed');
-      if (this.hooks.document() !== doc || generation !== this.generation) return false;
-      anchors = doc.commentAnchorRanges().filter((anchor) => anchor.commentId === commentId);
-      this.pageById.clear();
-      this.runsByPage.clear();
-      this.indexedPages.clear();
-      this.frontier = 0;
-      page = requestedPage ?? cardPage();
-      if (page === undefined && anchors.length > 0) await scanAvailablePages();
+      return this.hooks.document() === doc && generation === this.generation;
+    };
+    let target = await this.locate(commentId, requestedPage, doc, current);
+    // Pages still being laid out may lack the requested page, or the comment
+    // on it: a comment is published only once its whole authored extent is
+    // laid out. Only the complete layout says that a comment is absent.
+    if (!target && provisional && current()) {
+      await this.hooks.waitForLayout(doc);
+      if (!current()) return false;
+      this.clearIndex();
+      target = await this.locate(commentId, requestedPage, doc, current);
     }
-    if (anchors.length === 0 || page === undefined ||
-        (requestedPage !== undefined && requestedPage >= doc.pageCount)) return false;
-    const runs = await this.runsForPage(page, doc);
-    if (this.hooks.destroyed()) throw new Error('DocxScrollViewer is destroyed');
-    if (this.hooks.document() !== doc || generation !== this.generation || !runs) return false;
-    const shownPage = page;
-    let target: Readonly<{ x: number; y: number }> | undefined;
-    for (const anchor of anchors) {
-      target = shownPoint(resolveCommentAnchorRunsOnPage(anchor, runs, shownPage));
-      if (target) break;
-    }
-    if (!target) return false;
-    this.hooks.select(commentId, page, target, opts);
+    if (!target || !current()) return false;
+    this.hooks.select(commentId, target.page, target.point, opts);
     return true;
+  }
+
+  /** Where the pages laid out so far show the comment: on `requestedPage`
+   * when given, else on the page this index chooses. Undefined when they do
+   * not, or once the request is no longer `current`. */
+  private async locate(
+    commentId: string,
+    requestedPage: number | undefined,
+    doc: DocxDocument,
+    current: () => boolean,
+  ): Promise<Readonly<{ page: number; point: Readonly<{ x: number; y: number }> }> | undefined> {
+    const allAnchors = doc.commentAnchorRanges();
+    const anchors = allAnchors.filter((anchor) => anchor.commentId === commentId);
+    if (anchors.length === 0 || (requestedPage !== undefined && requestedPage >= doc.pageCount)) return undefined;
+    let page = requestedPage;
+    for (const anchor of anchors) page ??= commentAnchorPlacement(anchor)?.cardPageIndex;
+    page ??= this.pageById.get(commentId);
+    while (page === undefined && this.frontier < doc.pageCount) {
+      const index = this.frontier;
+      const runs = await this.runsForPage(index, doc);
+      if (!current() || !runs) return undefined;
+      this.indexPage(index, runs, allAnchors);
+      page = this.pageById.get(commentId);
+    }
+    if (page === undefined) return undefined;
+    const runs = await this.runsForPage(page, doc);
+    if (!current() || !runs) return undefined;
+    for (const anchor of anchors) {
+      const point = shownPoint(resolveCommentAnchorRunsOnPage(anchor, runs, page));
+      if (point) return { page, point };
+    }
+    return undefined;
   }
 
   destroy(): void { this.reset(); }

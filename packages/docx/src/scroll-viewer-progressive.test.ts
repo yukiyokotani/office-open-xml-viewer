@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DocxScrollViewer } from './scroll-viewer.js';
+import type { CommentAnchorRange } from './comments.js';
+import { DocxDocument } from './document.js';
 import { publishDocxLayout } from './document-layout-events.js';
 import {
   FakeDocxEngine,
@@ -410,3 +412,138 @@ describe('DocxScrollViewer — growing page count', () => {
     viewer.destroy();
   });
 });
+
+// A comment is published once its whole authored extent is laid out, so its
+// first page can stand before the comment does.
+describe.each(['main', 'worker'] as const)(
+  'goToComment to a page that stands before its comment is laid out (%s mode)',
+  (mode) => {
+    const source = { story: 'body', storyInstance: 'body', path: [0] } as const;
+    const anchorOf = (commentId: string): CommentAnchorRange => ({
+      commentId, source, startRunIndex: 0, endRunIndex: 1,
+      reference: { source, runIndex: 1, affinity: 'preceding' },
+    });
+    const run = { text: 'first', source, sourceRunIndex: 0, x: 20, y: 20, w: 80, h: 14, fontSize: 12, font: '12px sans-serif' };
+
+    async function open(onError = vi.fn()) {
+      installDom();
+      const engine = new FakeDocxEngine(1, PAGE, mode);
+      engine.setLayoutComplete(false);
+      engine.comments = [{ id: 'a', author: 'Ada', text: 'First' }, { id: 'b', author: 'Ada', text: 'Second' }];
+      const collect = vi.fn(async (page: number) => (page === 0 ? [run] : []));
+      engine.collectPageRuns = collect;
+      vi.spyOn(DocxDocument, 'load').mockResolvedValueOnce(engine.asDoc());
+      const viewer = new DocxScrollViewer(makeContainer(700, 500) as unknown as HTMLElement, { mode, onError });
+      await viewer.load('a.docx');
+      return { engine, viewer, collect, onError };
+    }
+    /** The outcome of `navigation`; 'pending' until it settles. */
+    function outcomeOf(navigation: Promise<boolean>): () => unknown {
+      let outcome: unknown = 'pending';
+      navigation.then((value) => { outcome = value; }, (error) => { outcome = error; });
+      return () => outcome;
+    }
+    const macrotask = () => new Promise<void>((resolve) => { setTimeout(resolve); });
+    function complete(engine: FakeDocxEngine, pageCount = 2): void {
+      engine.setPageCount(pageCount);
+      engine.setLayoutComplete(true);
+      publishDocxLayout(engine.asDoc(), { pageCount, exact: true, complete: true });
+    }
+
+    it('waits for the comment and goes to it', async () => {
+      const { engine, viewer } = await open();
+      const outcome = outcomeOf(viewer.goToComment('a', { pageIndex: 0 }));
+      await macrotask();
+      expect(outcome()).toBe('pending');
+      engine.commentAnchors = [anchorOf('a')];
+      complete(engine);
+      await macrotask();
+      expect(outcome()).toBe(true);
+      expect(viewer.getSelectionContext()).toMatchObject({ kind: 'comment', commentId: 'a', pageIndex: 0 });
+      viewer.destroy();
+    });
+
+    it('goes at once to a comment the page already shows', async () => {
+      const { engine, viewer } = await open();
+      engine.commentAnchors = [anchorOf('a')];
+      await expect(viewer.goToComment('a', { pageIndex: 0 })).resolves.toBe(true);
+      viewer.destroy();
+    });
+
+    it.each([
+      ['layout completes without the comment', [] as CommentAnchorRange[], 0, 2],
+      ['the comment is laid out on another page only', [anchorOf('a')], 1, 2],
+      ['the complete layout has no such page', [anchorOf('a')], 1, 1],
+    ])('returns false once %s', async (_ending, anchors, pageIndex, finalPages) => {
+      const { engine, viewer } = await open();
+      engine.setPageCount(2);
+      publishDocxLayout(engine.asDoc(), { pageCount: 2, exact: false, complete: false });
+      engine.commentAnchors = anchors;
+      const outcome = outcomeOf(viewer.goToComment('a', { pageIndex }));
+      await macrotask();
+      expect(outcome()).toBe('pending');
+      complete(engine, finalPages);
+      await macrotask();
+      expect(outcome()).toBe(false);
+      expect(viewer.getSelectionContext()).toBeNull();
+      viewer.destroy();
+    });
+
+    it('lets a newer navigation win', async () => {
+      const { engine, viewer } = await open();
+      const older = viewer.goToComment('a', { pageIndex: 0 });
+      await macrotask();
+      const newer = viewer.goToComment('b', { pageIndex: 0 });
+      engine.commentAnchors = [anchorOf('a'), anchorOf('b')];
+      complete(engine);
+      await expect(older).resolves.toBe(false);
+      await expect(newer).resolves.toBe(true);
+      expect(viewer.getSelectionContext()).toMatchObject({ commentId: 'b' });
+      viewer.destroy();
+    });
+
+    it('rejects with the layout failure, reported to the caller only', async () => {
+      const { engine, viewer, onError } = await open();
+      const outcome = outcomeOf(viewer.goToComment('a', { pageIndex: 0 }));
+      await macrotask();
+      const failure = new Error('layout failed');
+      engine.setLayoutFailure(failure);
+      publishDocxLayout(engine.asDoc(), { pageCount: 1, exact: false, complete: false, error: failure });
+      await macrotask();
+      expect(outcome()).toBe(failure);
+      expect(onError).not.toHaveBeenCalled();
+      viewer.destroy();
+    });
+
+    // A torn-down document settles its layout as complete (document.ts), and
+    // fails the page requests it still holds.
+    it.each(['waits for layout', 'collects the page'] as const)(
+      'settles when the document goes while it %s', async (phase) => {
+        for (const ending of ['replaced', 'destroyed'] as const) {
+          const { engine, viewer, collect } = await open();
+          let failRequest: (() => void) | undefined;
+          if (phase === 'collects the page') {
+            engine.commentAnchors = [anchorOf('a')];
+            collect.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+              failRequest = () => reject(new Error('Worker terminated'));
+            }));
+          }
+          const outcome = outcomeOf(viewer.goToComment('a', { pageIndex: 0 }));
+          await macrotask();
+          expect(outcome()).toBe('pending');
+          engine.destroy = () => {
+            engine.setLayoutComplete(true);
+            failRequest?.();
+          };
+          if (ending === 'replaced') {
+            vi.spyOn(DocxDocument, 'load').mockResolvedValueOnce(new FakeDocxEngine(1, PAGE, mode).asDoc());
+            await viewer.load('b.docx');
+          } else viewer.destroy();
+          await macrotask();
+          if (ending === 'replaced') expect(outcome()).toBe(false);
+          else expect(outcome()).toMatchObject({ message: 'DocxScrollViewer is destroyed' });
+          viewer.destroy();
+        }
+      });
+  },
+);
