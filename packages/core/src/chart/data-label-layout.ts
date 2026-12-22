@@ -46,7 +46,12 @@ function intersection(a: DataLabelRect, b: DataLabelRect): DataLabelRect | null 
   const y = Math.max(a.y, b.y);
   const right = Math.min(a.x + a.w, b.x + b.w);
   const bottom = Math.min(a.y + a.h, b.y + b.h);
-  return right > x && bottom > y ? { x, y, w: right - x, h: bottom - y } : null;
+  if (right <= x || bottom <= y) return null;
+  // `x + w - x` can end just below `w`, which would leave no room for a text
+  // measured to fill the rectangle, so an uncut side keeps its length.
+  const span = (from: number, to: number, start: number, length: number): number =>
+    from === start && to === start + length ? length : to - from;
+  return { x, y, w: span(x, right, a.x, a.w), h: span(y, bottom, a.y, a.h) };
 }
 
 function clamp(value: number, min: number, max: number): number {

@@ -6,6 +6,17 @@ import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layou
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
 
 describe('resolveDataLabelPlacement', () => {
+  it('leaves a label moved by a manual layout the room of its text', () => {
+    for (let step = 0; step < 100; step++) {
+      const size = { w: 20.1 + step * 0.13, h: 12.1 + step * 0.01 };
+      const got = resolveDataLabelPlacement(
+        { kind: 'bar', rect: { x: 40.7, y: 40.3, w: 40, h: 50 }, orientation: 'vertical', negative: false },
+        bounds, size, 10, { x: step * 0.0013, y: -step * 0.0007, xMode: 'factor', yMode: 'factor' },
+      );
+      expect([got?.maxWidth, got?.maxHeight]).toEqual([size.w, size.h]);
+    }
+  });
+
   it.each([
     [false, 'inBase', 85], [false, 'inEnd', 15], [false, 'outEnd', 5],
     [true, 'inBase', 15], [true, 'inEnd', 85], [true, 'outEnd', 95],
