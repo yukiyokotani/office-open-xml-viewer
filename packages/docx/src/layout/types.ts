@@ -937,6 +937,12 @@ export interface LineNumberLayout {
 export interface ParagraphSpacingLayout {
   readonly beforePt: number;
   readonly afterPt: number;
+  /** The parts of `beforePt` and `afterPt` that a cell paragraph's top and
+   * bottom border reserve (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). They are
+   * inside the paragraph's own line geometry and take no part in the gap to
+   * its neighbours (paragraph-spacing.ts authoredParagraphSpacing). */
+  readonly borderBeforePt?: number;
+  readonly borderAfterPt?: number;
 }
 
 export interface ParagraphLayout extends LayoutNodeBase {
