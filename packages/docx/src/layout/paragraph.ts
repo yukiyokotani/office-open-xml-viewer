@@ -180,6 +180,9 @@ import {
 } from './runtime-state.js';
 import {
   wordLayoutInCellOwnsRowContainment,
+  wordRotatedCellPictureFrames,
+  wordRotatedCellPictureSpace,
+  wordRotatedCellWrappingPictureMove,
   wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
@@ -6169,6 +6172,20 @@ function usesCarriedNoteMargin(input: AnchorAcquisitionInput | undefined): boole
     && (input.vertical.choice.kind === 'align' || input.vertical.choice.kind === 'percent');
 }
 
+/** WORD_ROTATED_CELL_FLOATING_PICTURE: the turn of the rotated cell that
+ * holds this anchor, when the anchor is one the rule covers. */
+function rotatedCellPictureTurn(
+  payloads: readonly Readonly<{ run: AnchoredPayloadRun }>[],
+  options: ParagraphAcquisitionOptions,
+): import('./types.js').UprightResourceOrientation | undefined {
+  const run = payloads[0]!.run;
+  const anchor = run.anchorAcquisitionInput!;
+  return run.type === 'image' && anchor.group === null && anchor.vml !== true
+    && anchor.behavior.layoutInCell === true && options.anchorCellBounds !== undefined
+    && options.environment.verticalPageFrame !== true
+    ? options.environment.verticalCellPictureTurn : undefined;
+}
+
 function acquireAnchorOccurrence(
   occurrenceId: string,
   payloads: readonly Readonly<{ run: AnchoredPayloadRun; runIndex: number }>[],
@@ -6216,12 +6233,16 @@ function acquireAnchorOccurrence(
   const physicalPage = options.environment.verticalPageFrame && anchorFrames?.page
     ? uprightPhysicalExtent(anchorFrames.page, options.environment.pageWritingMode)
     : undefined;
-  const coordinateSpace = physicalPage === undefined
-    ? undefined
-    : createSectionRegionCoordinateSpace(
-        options.environment.pageWritingMode,
-        physicalPage,
-      );
+  const cellPictureTurn = rotatedCellPictureTurn(ordered, options);
+  const cellLineLengthPt = options.anchorCellBounds?.widthPt ?? 0;
+  const coordinateSpace = cellPictureTurn
+    ? wordRotatedCellPictureSpace(cellPictureTurn, cellLineLengthPt)
+    : physicalPage === undefined
+      ? undefined
+      : createSectionRegionCoordinateSpace(
+          options.environment.pageWritingMode,
+          physicalPage,
+        );
   // The anchor's parent container for an unwrapped text body (its page
   // column), in the physical axes of the upright drawing frame when there is one.
   const parentContainer = anchorFrames?.column
@@ -6251,7 +6272,7 @@ function acquireAnchorOccurrence(
     && options.anchorCellBounds !== undefined
     ? options.anchorCellBounds
     : null;
-  const referenceFrames: AnchorReferenceFramesInput = coordinateSpace && baseFrames
+  const referenceFrames: AnchorReferenceFramesInput = coordinateSpace && baseFrames && !cellPictureTurn
     ? verticalSectionReferenceFrames({
         frames: baseFrames,
         logicalToPhysical: coordinateSpace.logicalToPhysical,
@@ -6350,11 +6371,25 @@ function acquireAnchorOccurrence(
       pageBandDistances: referenceFrames.pageBandDistances ? { headerPt: 0, footerPt: 0 } : null,
     };
   }
+  if (cellPictureTurn) {
+    cellFrames = wordRotatedCellPictureFrames(cellPictureTurn, cellLineLengthPt, options.placement.startYPt,
+      resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames)?.heightPt ?? 0);
+  }
   let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
     frames: cellFrames ?? referenceFrames,
     ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  if (cellPictureTurn) {
+    cellFrames = null;
+    if (acquiredResult.status === 'resolved' && acquiredResult.geometry.wrap.kind !== 'none') {
+      const frame = acquiredResult.geometry.objectFrame;
+      const move = wordRotatedCellWrappingPictureMove(cellPictureTurn, cellLineLengthPt, frame,
+        compatOf(options.environment).tableMode15Geometry);
+      acquiredResult = resizeResolvedAnchorGeometry(acquiredResult,
+        { ...frame, xPt: frame.xPt + move.xPt, yPt: frame.yPt + move.yPt });
+    }
+  }
   // An overlay aligned in the cell box (cellTopVerticalAt below) is stated
   // from the content top and authored height of a whole cell. A fragment of
   // a row split across pages has neither, so there the overlay keeps the
@@ -6380,11 +6415,11 @@ function acquireAnchorOccurrence(
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };
   }
-  const result = physicalPage === undefined
+  const result = coordinateSpace === undefined
     ? acquiredResult
     : projectPhysicalAnchorResult(
         acquiredResult,
-        coordinateSpace!.physicalToLogical,
+        coordinateSpace.physicalToLogical,
       );
   if (
     behavior.behindDocStatus !== 'valid'
@@ -6395,9 +6430,9 @@ function acquireAnchorOccurrence(
     throw new Error('resolved anchor frame must retain required CT_Anchor behavior');
   }
   const authoredRect = result.geometry.objectFrame;
-  let uprightTransform = physicalPage === undefined
+  let uprightTransform = coordinateSpace === undefined
     ? undefined
-    : uprightPhysicalDrawingTransform(authoredRect, coordinateSpace!.physicalToLogical);
+    : uprightPhysicalDrawingTransform(authoredRect, coordinateSpace.physicalToLogical);
   const uprightEnvironment = uprightTransform ? {
     ...options.environment,
     // The section quarter turn is cancelled by the drawing frame. Text-box
@@ -6736,6 +6771,8 @@ function acquireAnchorOccurrence(
         ? { layoutInCell: true as const }
         : {}),
       ...(containsInCell ? { cellContainment: true as const } : {}),
+      ...(cellPictureTurn && (effectiveResult.geometry.wrap.kind === 'none'
+        || !compatOf(options.environment).tableMode15Geometry) ? { escapesRotatedCellClip: true as const } : {}),
       ...(cellTopVerticalAt(effectiveResult) ? {
         cellTopVertical: true as const,
         ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),

@@ -1,5 +1,8 @@
 import { defineCompatibilityRule } from './compatibility.js';
-import type { ParagraphLayout, StoryLayout } from './types.js';
+import type { AnchorReferenceFramesInput } from './anchor-frame.js';
+import type {
+  LayoutRect, ParagraphLayout, PointPt, SectionRegionCoordinateSpace, StoryLayout, UprightResourceOrientation,
+} from './types.js';
 import type { FramePr } from '../types.js';
 
 /** Evidence: Word for Mac PDF exports of synthetic controls (issue #1615):
@@ -297,6 +300,65 @@ export const WORD_LAYOUT_IN_CELL_REFERENCE_BOX = defineCompatibilityRule({
   },
   description: 'ECMA-376 §20.4.2.3 layoutInCell positions the object relative to the cell, which is resized as needed; §20.4.3.1/§20.4.3.2 alignment and offsets keep their meaning against that box. In a horizontal section the page and margin references (positionH and positionV, align, offset and percentage) of a DrawingML wp:anchor with layoutInCell are therefore the cell content box (a VML shape, whose o:allowincell defaults to true, was not measured and keeps the frames it had before this rule): horizontally the cell content width, vertically from the cell content top with the authored minimum row height less the cell top and bottom margins (0 for an automatic row), grown to the object extent plus its effect extent when the object is taller; four cells have no cell box and keep the page and margin frames they had before this rule: a cell of an exact row, whose content height also leaves out the collapsed rules that are resolved only once the rows are laid out together (word-collapsed-border-row-track-footprint) and so is not known while the cell anchors are resolved, a cell of a table with cell spacing (§17.4.43-§17.4.45), whose content height also leaves out spacing insets resolved from the rows of each laid-out fragment, a vertically merged cell, whose height spans rows, and a rotated cell (§17.4.72); an overlay (wrapNone, allowOverlap) aligned in the box is placed from the cell content top, so neither a centered or bottom cell vAlign (§17.4.84) nor paragraph spacing (§17.3.1.33) or the paragraphs before its anchor, which move its paragraph, move it, and its text box story, its paint and its index entry take that one origin, while an object the row contains or that wraps text stays with its paragraph; page admission measures the overlay from the same origin; in a row split across pages no fragment has the content top and authored height of the whole cell, so in every fragment of such a row the overlay keeps the frames it had before this rule and travels with its paragraph; The object size, including a wp14 size relative to the page or margin, is resolved once against the frames before the cell box replaces them and is not resolved again against the box. Page-relative inside and outside alignment does not apply the page band insets (wordPageBandAlignInsetsPt, word-align-includes-effect-extent) in the cell box. positionH column is the cell content width as well. Because page and margin are the same box, the margin-edge references (leftMargin, rightMargin, topMargin, bottomMargin, anchor-frame.ts marginEdgeBase) are empty bands at the cell box edges, and inside/outside alignment against them stays the alignment of §20.4.3.1 within the cell box. Evidence: Windows and Mac Word 16 PDFs of the docx-043 specimen (section B: a 48 pt square-wrapped shape, positionH margin align right, positionV margin align bottom, in an automatic three-line one-cell row): the shape sits at the cell top and right edge and the row grows from 36 pt to 48 pt, which this box reproduces (the 48 pt box makes top, center and bottom coincide). Library reading, unmeasured: the cell text height is not part of the box, because it is not known while the cell anchors are resolved, so an object shorter than the text of an automatic row aligns as if the cell were as tall as the object; alignment against an at-least row height, percentage positions, the margin-edge references, vertical sections (which keep the cell image of verticalSectionReferenceFrames), merged cells and the independence of an overlay from the cell vAlign and from the place of its paragraph in the cell.',
 });
+
+export const WORD_ROTATED_CELL_FLOATING_PICTURE = defineCompatibilityRule({
+  id: 'word-rotated-cell-floating-picture',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'rotated-cell-floating-picture-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A floating DrawingML picture with layoutInCell on in a tbRl or btLr cell stays upright, and its §20.4.3 offsets keep their directions on the page (x to the right, y down). They start at the corner where the text of the anchor paragraph starts: in a btLr cell the left edge of its first line and the bottom of the cell, in a tbRl cell the right edge of its first line and the top of the cell. Column, character, margin and page references share that horizontal origin, and left, centre and right put the picture right of, across and left of it; margin and page references put the vertical origin at the top of the cell, for every alignment too, and a line reference in a btLr cell starts one picture height above the bottom. A picture that wraps text does not pass the edge where the lines start (left for btLr, right for tbRl), nor the top of a tbRl cell; in compatibility mode 15 it does not pass the bottom either and is cut at the cell edges, and before mode 15 it is not cut. A picture without wrapping moves freely and is never cut. Text wraps around the picture where it stands. Evidence: Windows Word 16.0.20625 PDF exports of self-authored tables with a 100pt by 150pt cell (Calibri 11pt), 87 cells for each direction in modes 14 and 15: 40 by 30pt and 30 by 60pt pictures; no, square, tight and top and bottom wrapping; offsets of -100pt to 200pt; every named reference and alignment; one line before the anchor paragraph (the picture moves by that line of 13.8pt); vAlign center (the picture moves with the text); centred and indented anchor paragraphs (no effect). Not followed: in a tbRl cell a character reference starts further left, by the picture width in mode 14 and by one line more in mode 15, and Word shows no picture with a margin or page reference for the horizontal offset. Before mode 15 a picture below a btLr cell does not count for vAlign in Word, and in a tbRl cell a picture held at the right edge also pushes the text of the paragraph before it; neither is followed. layoutInCell off, VML pictures, groups, shapes and charts are outside this rule.',
+});
+
+/** WORD_ROTATED_CELL_FLOATING_PICTURE in a frame with the page's axes, whose
+ * origin is the top of the cell and the edge where its lines start. */
+export function wordRotatedCellPictureSpace(
+  turn: UprightResourceOrientation,
+  lineLengthPt: number,
+): Pick<SectionRegionCoordinateSpace, 'logicalToPhysical' | 'physicalToLogical'> {
+  return turn === 'upright-physical-counter-clockwise'
+    ? {
+        logicalToPhysical: { a: 0, b: -1, c: 1, d: 0, e: 0, f: lineLengthPt },
+        physicalToLogical: { a: 0, b: 1, c: -1, d: 0, e: lineLengthPt, f: 0 },
+      }
+    : {
+        logicalToPhysical: { a: 0, b: 1, c: -1, d: 0, e: 0, f: 0 },
+        physicalToLogical: { a: 0, b: -1, c: 1, d: 0, e: 0, f: 0 },
+      };
+}
+
+export function wordRotatedCellPictureFrames(
+  turn: UprightResourceOrientation,
+  lineLengthPt: number,
+  paragraphTopPt: number,
+  heightPt: number,
+): AnchorReferenceFramesInput {
+  const btLr = turn === 'upright-physical-counter-clockwise';
+  const frame = (yPt: number, frameHeightPt = 0) =>
+    ({ xPt: btLr ? paragraphTopPt : -paragraphTopPt, yPt, widthPt: 0, heightPt: frameHeightPt });
+  const cell = frame(0, heightPt);
+  const start = frame(btLr ? lineLengthPt : 0);
+  return {
+    page: cell, margin: cell, column: start, paragraph: start, character: start,
+    line: frame(btLr ? lineLengthPt - heightPt : 0), pageParity: null, pageBandDistances: null,
+  };
+}
+
+/** How far a wrapping picture at `rect` moves back into the cell. */
+export function wordRotatedCellWrappingPictureMove(
+  turn: UprightResourceOrientation,
+  lineLengthPt: number,
+  rect: LayoutRect,
+  mode15: boolean,
+): PointPt {
+  const btLr = turn === 'upright-physical-counter-clockwise';
+  const xPt = btLr ? Math.max(0, rect.xPt) : Math.min(-rect.widthPt, rect.xPt);
+  const aboveBottom = mode15 ? Math.min(rect.yPt, lineLengthPt - rect.heightPt) : rect.yPt;
+  return { xPt: xPt - rect.xPt, yPt: (btLr ? aboveBottom : Math.max(0, aboveBottom)) - rect.yPt };
+}
 
 /** Compatibility projection governed by {@link WORD_LAYOUT_IN_CELL_REFERENCE_BOX}:
  * the height of the cell box a layoutInCell anchor positions against. */
