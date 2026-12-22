@@ -288,7 +288,8 @@ export class XlsxFontDemand {
   private paintingFont(font: CellFont | undefined): CellFont | undefined {
     if (!font || font.name?.trim()) return font;
     const fallback = this.workbook.styles?.fonts?.[0];
-    return fallback?.name?.trim() ? { ...font, name: fallback.name, family: fallback.family, charset: fallback.charset } : font;
+    return fallback?.name?.trim() ? { ...font, name: fallback.name, family: fallback.family,
+      charset: fallback.charset, scheme: font.scheme ?? fallback.scheme } : font;
   }
 
   /** The font a cell paints with, through the renderer's effective-style rule

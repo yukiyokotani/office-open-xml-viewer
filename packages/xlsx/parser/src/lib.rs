@@ -907,6 +907,7 @@ fn finalize_projected_sheet_reusing(
     ws.default_font_italic = shared.default_font.3.then_some(true);
     ws.default_font_family_class = shared.default_font.4.family;
     ws.default_font_charset = shared.default_font.4.charset;
+    ws.default_font_scheme = shared.default_font.4.scheme.clone();
     ws.normal_font_size = shared.normal_font_size;
     ws.theme_japanese_major_font = shared.theme_japanese_fonts.0.clone();
     ws.theme_japanese_minor_font = shared.theme_japanese_fonts.1.clone();
@@ -2794,6 +2795,7 @@ fn parse_projected_worksheet(
         default_font_italic: None,
         default_font_family_class: None,
         default_font_charset: None,
+        default_font_scheme: None,
         normal_font_size: None,
         theme_japanese_major_font: None,
         theme_japanese_minor_font: None,

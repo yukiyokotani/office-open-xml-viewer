@@ -98,8 +98,8 @@ type ResolvedThemeCellFont = {
   /** The records of `family` when it is not the cell font's own name. */
   fontData?: XlsxFontData;
 };
-/** The workbook's default font, `<fonts>[0]` (§18.8.23): a cell font naming
- *  no face paints with it, so its own records travel with its name. */
+/** The face the workbook's default font paints with ({@link defaultCellFont}):
+ *  a cell font naming no face paints with it, so its records travel along. */
 type WorkbookDefaultFace = { readonly name: string; readonly data: XlsxFontData };
 type ThemeCellFontState = Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'> & {
   japanese: boolean;
@@ -115,16 +115,17 @@ const themeCellFontByWorksheet = new WeakMap<Worksheet, ThemeCellFontState>();
 function bindThemeCellFontState(ctx: CanvasRenderingContext2D, worksheet: Worksheet): void {
   const japanese = usesJapaneseCellFonts(worksheet);
   let state = themeCellFontByWorksheet.get(worksheet);
-  const defaultName = worksheet.defaultFontFamily?.trim() || undefined;
+  const defaultFont = defaultCellFont(worksheet);
+  const defaultName = defaultFont.family?.trim() || undefined;
   if (!state || state.japanese !== japanese
       || state.themeJapaneseMajorFont !== worksheet.themeJapaneseMajorFont
       || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont
       || state.defaultFace?.name !== defaultName
-      || state.defaultFace?.data.family !== worksheet.defaultFontFamilyClass
-      || state.defaultFace?.data.charset !== worksheet.defaultFontCharset) {
+      || (defaultName && state.defaultFace?.data.family !== defaultFont.fontData.family)
+      || (defaultName && state.defaultFace?.data.charset !== defaultFont.fontData.charset)) {
     state = { themeJapaneseMajorFont: worksheet.themeJapaneseMajorFont,
       themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map(),
-      ...(defaultName ? { defaultFace: { name: defaultName, data: defaultFontData(worksheet) } } : {}) };
+      ...(defaultName ? { defaultFace: { name: defaultName, data: defaultFont.fontData } } : {}) };
     inheritCellFontLanguage(worksheet, state);
     themeCellFontByWorksheet.set(worksheet, state);
   }
@@ -136,20 +137,16 @@ function bindNormalFontState(
   fontSet: FontFaceSet | null, sources: XlsxLoadedFontSources | undefined,
   measureCtx?: CanvasRenderingContext2D,
 ): void {
-  const family = worksheet.defaultFontFamily
-    ? `${worksheet.defaultFontFamily.trim().toLocaleLowerCase('en-US')}:${
+  const face = defaultCellFont(worksheet).family;
+  const family = face
+    ? `${face.trim().toLocaleLowerCase('en-US')}:${
       worksheet.defaultFontBold ? 700 : 400}:${worksheet.defaultFontItalic ? 'italic' : 'normal'}`
     : null;
-  const hasDeclaredFace = worksheet.defaultFontFamily
-    ? hasDeclaredFamilyFace(worksheet.defaultFontFamily, fontSet) : false;
+  const hasDeclaredFace = face ? hasDeclaredFamilyFace(face, fontSet) : false;
   // A default font naming no face (a stylesheet that names none) still
   // paints cells with its stack: MDW measures that stack too.
   const canvasMdw = measureCtx && worksheet.defaultFontSize
-    ? computeMdw(worksheet.defaultFontFamily ?? '', worksheet.defaultFontSize,
-      sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
-      worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
-      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
-      defaultFontData(worksheet))
+    ? wholeDigitWidth(defaultFontAdvance('0123456789', worksheet, sources, measureCtx))
     : undefined;
   const next = { family, hasDeclaredFace, canvasMdw };
   const old = normalFontBindingByWorksheet.get(worksheet);
@@ -383,12 +380,14 @@ export function computeMdw(
   servedFamilies?: ReadonlyMap<string, string>,
   fontData?: XlsxFontData,
 ): number {
-  return Math.round(maxFontAdvance('0123456789', family, sizePt, substitutions, weight, style,
-    ownerCtx, regularAlias, servedFamilies, fontData) ?? 0) || MDW_FALLBACK;
+  return wholeDigitWidth(maxFontAdvance('0123456789', family, sizePt, substitutions, weight, style,
+    ownerCtx, regularAlias, servedFamilies, fontData));
 }
 
-/** The widest advance of `chars` in the workbook's default font, in CSS px at
- *  its exact size; undefined without a measuring context. */
+const wholeDigitWidth = (advance: number | undefined): number => Math.round(advance ?? 0) || MDW_FALLBACK;
+
+/** The widest advance of `chars` in a font, in CSS px at its exact size;
+ *  undefined without a measuring context. */
 function maxFontAdvance(
   chars: string,
   family: string, sizePt: number,
@@ -433,29 +432,45 @@ function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boo
   return false;
 }
 
+type DefaultFontFacts = Pick<Worksheet,
+  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
+  | 'defaultFontFamilyClass' | 'defaultFontCharset' | 'defaultFontScheme'
+  | 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'>;
+
+/** The face the workbook's default font (`<fonts>[0]`, §18.8.23) paints a cell
+ *  with, and its records: the same theme step as every scheme-marked cell
+ *  ({@link resolvedThemeCellFont}), so the units measured in this font (column
+ *  digit width, indent space) and the text of its cells use one face. */
+function defaultCellFont(ws: DefaultFontFacts): ResolvedThemeCellFont & { fontData: XlsxFontData } {
+  const selected = resolvedThemeCellFont({
+    name: ws.defaultFontFamily ?? null, scheme: ws.defaultFontScheme,
+    bold: ws.defaultFontBold === true, italic: ws.defaultFontItalic === true,
+  }, ws);
+  return { ...selected, fontData: selected.fontData
+    ?? { family: ws.defaultFontFamilyClass, charset: ws.defaultFontCharset } };
+}
+
+/** {@link maxFontAdvance} in the workbook's default font. */
+function defaultFontAdvance(
+  chars: string, ws: DefaultFontFacts, sources: XlsxLoadedFontSources | undefined,
+  ownerCtx?: CanvasRenderingContext2D,
+): number | undefined {
+  const { family, fontData } = defaultCellFont(ws);
+  return maxFontAdvance(chars, family ?? '', ws.defaultFontSize ?? DEFAULT_FONT_SIZE,
+    sources?.substitutions, ws.defaultFontBold ? 700 : 400, ws.defaultFontItalic ? 'italic' : 'normal',
+    ownerCtx, regularAliasOf(sources, family), sources?.families, fontData);
+}
+
 /** Resolve the Max Digit Width from the workbook's default font face
  *  (`<fonts>[0]`, as Excel sizes columns). ECMA-376 §18.3.1.13 defines the
  *  source digit metric, measured on the face Canvas paints the cells with
  *  (the installed face, or an application font source's face), so column
  *  widths and painted text never disagree. A default font naming no face measures the stack its cells paint with; without a default
  *  font size (or a measuring context), use the conventional 8 px fallback. */
-export function getMdwForWorksheet(ws: Pick<Worksheet,
-  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
-  | 'defaultFontFamilyClass' | 'defaultFontCharset'>): number {
+export function getMdwForWorksheet(ws: DefaultFontFacts): number {
   if (!ws.defaultFontSize) return MDW_FALLBACK;
-  const weight = ws.defaultFontBold ? 700 : 400;
-  const style = ws.defaultFontItalic ? 'italic' : 'normal';
-  const boundFont = normalFontBindingByWorksheet.get(ws as Worksheet);
-  return boundFont?.canvasMdw ?? computeMdw(
-    ws.defaultFontFamily ?? '', ws.defaultFontSize,
-    fontSourcesByWorksheet.get(ws as Worksheet)?.substitutions,
-    weight,
-    style,
-    undefined,
-    regularAliasOf(fontSourcesByWorksheet.get(ws as Worksheet), ws.defaultFontFamily),
-    fontSourcesByWorksheet.get(ws as Worksheet)?.families,
-    defaultFontData(ws),
-  );
+  return normalFontBindingByWorksheet.get(ws as Worksheet)?.canvasMdw
+    ?? wholeDigitWidth(defaultFontAdvance('0123456789', ws, fontSourcesByWorksheet.get(ws as Worksheet)));
 }
 
 /** The advance of a space in the workbook's normal font, in whole CSS px at
@@ -463,10 +478,7 @@ export function getMdwForWorksheet(ws: Pick<Worksheet,
 function normalFontSpaceWidth(ctx: CanvasRenderingContext2D, ws: Worksheet): number {
   const binding = normalFontBindingByWorksheet.get(ws);
   if (binding?.spaceWidth !== undefined) return binding.spaceWidth;
-  const sources = fontSourcesByWorksheet.get(ws);
-  const width = Math.round(maxFontAdvance(' ', ws.defaultFontFamily ?? '', ws.defaultFontSize ?? DEFAULT_FONT_SIZE,
-    sources?.substitutions, ws.defaultFontBold ? 700 : 400, ws.defaultFontItalic ? 'italic' : 'normal', ctx,
-    regularAliasOf(sources, ws.defaultFontFamily), sources?.families, defaultFontData(ws)) ?? 0);
+  const width = Math.round(defaultFontAdvance(' ', ws, fontSourcesByWorksheet.get(ws), ctx) ?? 0);
   if (binding) binding.spaceWidth = width;
   return width;
 }
@@ -488,11 +500,6 @@ export function cellIndentPx(ctx: CanvasRenderingContext2D, ws: Worksheet, xf: C
 export function indentSides(xf: CellXf, alignH: string, indentPx: number): { left: number; right: number } {
   if (alignH === 'right') return { left: 0, right: indentPx };
   return { left: alignH === 'left' || !xf.alignH ? indentPx : 0, right: 0 };
-}
-
-/** `<fonts>[0]`'s own font data: MDW measures the fallback cells paint with. */
-function defaultFontData(ws: Pick<Worksheet, 'defaultFontFamilyClass' | 'defaultFontCharset'>): XlsxFontData {
-  return { family: ws.defaultFontFamilyClass, charset: ws.defaultFontCharset };
 }
 
 /** Worksheet-lifetime geometry snapshot. Font loading completes before a

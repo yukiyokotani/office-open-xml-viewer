@@ -2530,6 +2530,7 @@ export interface Worksheet {
     defaultFontItalic?: boolean;
     defaultFontFamilyClass?: number;
     defaultFontCharset?: number;
+    defaultFontScheme?: 'major' | 'minor';
     normalFontSize?: number;
     themeJapaneseMajorFont?: string;
     themeJapaneseMinorFont?: string;

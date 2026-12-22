@@ -264,6 +264,10 @@ pub struct Worksheet {
     pub default_font_family_class: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_font_charset: Option<u8>,
+    /// `<fonts>[0]` `<scheme val>` (§18.8.35). Where scheme-marked cells paint
+    /// in a theme face, MDW is measured in that face too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_font_scheme: Option<String>,
     /// Point size of the Normal cell style's font (`builtinId="0"`, else
     /// `<cellStyleXfs>[0]`): the automatic row-height baseline. A cell font
     /// whose line box exceeds it may grow a row without `row@ht`.
@@ -340,6 +344,7 @@ impl Worksheet {
             default_font_italic: None,
             default_font_family_class: None,
             default_font_charset: None,
+            default_font_scheme: None,
             normal_font_size: None,
             theme_japanese_major_font: None,
             theme_japanese_minor_font: None,

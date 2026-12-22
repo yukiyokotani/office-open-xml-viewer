@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderViewport, resolvedThemeCellFont } from './renderer.js';
+import { MDW_FALLBACK } from './internal/grid-metrics.js';
+import { bindXlsxWorksheetFonts, getMdwForWorksheet, renderViewport, resolvedThemeCellFont } from './renderer.js';
 import type { CellFont, Styles, Worksheet } from './types.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -122,5 +123,74 @@ describe('theme cell font face metadata', () => {
     vi.stubGlobal('navigator', undefined);
     expect(resolvedThemeCellFont(font, { themeJapaneseMinorFont: '游ゴシック' }))
       .toEqual({ family: 'Calibri', weight: 700 });
+  });
+});
+
+describe('units measured in the default font', () => {
+  // Neither the authored face nor the theme's Jpan face is installed: the Latin
+  // stack paints 7 px digits and 3 px spaces, the East Asian one 10 and 5.
+  const measured = (font: string, text: string) => {
+    const latin = font.includes('"Arial"');
+    return { width: text.length * (text.trim() ? latin ? 7 : 10 : latin ? 3 : 5) };
+  };
+
+  function painted(language: string, scheme: CellFont['scheme'], theme: Partial<Worksheet>) {
+    vi.stubGlobal('navigator', { language });
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() {
+        return { font: '', measureText(this: { font: string }, text: string) { return measured(this.font, text); } };
+      }
+    });
+    const font: CellFont = { name: 'Absent Face', size: 12, bold: false, italic: false, underline: false,
+      strike: false, color: null, family: 2, ...(scheme ? { scheme } : {}) };
+    const xf = { fontId: 0, fillId: 0, borderId: 0, numFmtId: 0, alignH: 'left' as const, alignV: null, wrapText: false };
+    const styles: Styles = { fonts: [font], fills: [], borders: [], numFmts: [], dxfs: [],
+      cellXfs: [xf, { ...xf, indent: 1 }] };
+    const ws = {
+      name: 'Units', defaultColWidth: 20, defaultRowHeight: 15,
+      colWidths: { 2: 6.5 }, rowHeights: {}, mergeCells: [], freezeRows: 0, freezeCols: 0,
+      conditionalFormats: [], images: [], charts: [],
+      defaultFontFamily: 'Absent Face', defaultFontSize: 12, defaultFontFamilyClass: 2, defaultFontScheme: scheme,
+      ...theme,
+      rows: [{ index: 1, height: null, cells: [
+        { row: 1, col: 1, styleIndex: 1, value: { type: 'text', text: 'in' } },
+        { row: 1, col: 2, styleIndex: 0, value: { type: 'number', number: 12345 } },
+      ] }],
+    } as unknown as Worksheet;
+    // The main realm measures without a canvas (hit testing); a render binds one.
+    bindXlsxWorksheetFonts(ws);
+    const unbound = getMdwForWorksheet(ws);
+    const texts = new Map<string, { font: string; x: number }>();
+    let current = '';
+    const noop = () => {};
+    const ctx = new Proxy({
+      canvas: { width: 600, height: 100 },
+      get font() { return current; },
+      set font(value: string) { current = value; },
+      measureText: (text: string) => measured(current, text),
+      fillText: (text: string, x: number) => texts.set(text, { font: current, x }),
+    } as Record<string, unknown>, {
+      get: (target, key) => key in target ? target[key as string] : noop,
+      set: (target, key, value) => { target[key as string] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    renderViewport(ctx, ws, styles, { row: 1, col: 1, rows: 1, cols: 2 });
+    return { unbound, mdw: getMdwForWorksheet(ws), texts };
+  }
+
+  it.each([
+    { language: 'ja-JP', scheme: 'minor', theme: { themeJapaneseMinorFont: '不在' }, digit: 10, space: 5 },
+    { language: 'ja-JP', scheme: 'major', theme: { themeJapaneseMajorFont: '不在' }, digit: 10, space: 5 },
+    { language: 'ja-JP', scheme: 'major', theme: { themeJapaneseMinorFont: '不在' }, digit: 7, space: 3 },
+    { language: 'ja-JP', scheme: undefined, theme: { themeJapaneseMinorFont: '不在' }, digit: 7, space: 3 },
+    { language: 'en-US', scheme: 'minor', theme: { themeJapaneseMinorFont: '不在' }, digit: 7, space: 3 },
+  ] as const)('uses the face of the cells: $language, scheme $scheme, $digit px', ({ language, scheme, theme, digit, space }) => {
+    const { unbound, mdw, texts } = painted(language, scheme, theme);
+    expect(digit).not.toBe(MDW_FALLBACK);
+    expect([unbound, mdw]).toEqual([digit, digit]);
+    // The number of a column wide enough for its digits is painted, not `#`.
+    expect(texts.get('12345')?.font.includes('"Arial"')).toBe(digit === 7);
+    // §18.8.1: an indent level is three spaces of the same font.
+    const plain = painted(language, undefined, {}).texts.get('in')!.x - 9;
+    expect(texts.get('in')!.x - plain).toBe(3 * space);
   });
 });
