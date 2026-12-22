@@ -189,7 +189,7 @@ function markWeight(entry: Capacity, leadingCloses: boolean): number {
  * (a gap on each side) or last on the line moves each threshold by exactly
  * that, to within one 5-twip step. */
 function autoSpaceGapPx(seg: LayoutTextSeg, scale: number, afterText: boolean): number {
-  return afterText && !fixedWidth(seg) ? autoSpaceLeadingAdvancePx(seg, scale) : 0;
+  return afterText && !fixedWidth(seg) ? Math.max(0, autoSpaceLeadingAdvancePx(seg, scale)) : 0;
 }
 
 /** Graphemes of `text` that continue a Latin word (an ASCII letter or digit

@@ -165,7 +165,8 @@ export function assignEastAsianAutoSpace(
     // WORD_EAST_ASIAN_AUTO_SPACE: a ruby cell's edges interrupt adjacency;
     // its base pieces are spaced among themselves.
     if (previous && rubyCellOf(previous) !== rubyCellOf(segment)) previous = undefined;
-    segment.autoSpaceBeforePt = undefined;
+    // The seam of two marks (closing-pair-advance.ts, never positive) stays.
+    if ((segment.autoSpaceBeforePt ?? 1) > 0) segment.autoSpaceBeforePt = undefined;
     segment.autoSpaceCompressible = undefined;
     // An empty metric host (an anchor character) has no glyph and no
     // advance; it neither forms nor interrupts the visible adjacency. A run

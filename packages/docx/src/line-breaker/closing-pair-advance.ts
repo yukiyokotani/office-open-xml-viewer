@@ -86,28 +86,59 @@ function dropCapacity(segment: LayoutTextSeg, end: number): void {
   segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
 }
 
-/** Canvas closes adjoining full-width marks of a face with the halt or chws
- * features by itself, kerned or not. Where the rule keeps their cells the segment
- * is divided between the marks, so that each is shaped and drawn alone. */
-function separateUnclosedPairs(segments: LayoutSeg[]): void {
+/** Whether the closed half belongs to the seam between the marks, so that a
+ * line end between them undoes it: before an opening mark, unless the first
+ * is a closing mark or stop below mode 15, which keeps half its cell there.
+ * Upright vertical runs keep it with the first mark in every case. */
+const closesAtSeam = (first: string, second: string, segment: LayoutTextSeg, survives: boolean): boolean =>
+  OPENING.has(second) && !(survives && (CLOSING.has(first) || STOPS.has(first))) && !segment.verticalRun;
+
+/** Run spacing and grid delta of a mark's cell (pt). */
+const addedToCellPt = (segment: LayoutTextSeg, environment: LineLayoutEnvironment): number =>
+  (segment.charSpacing ?? 0) + (segment.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0);
+
+/** The half a pair gives is the blank after a closing mark or stop, else the
+ * one before the second mark: that mark lends none of it on demand. */
+function dropPairCapacity(segment: LayoutTextSeg, end: number, next: LayoutTextSeg | undefined): void {
+  const first = segment.text[end - 1]!;
+  if (CLOSING.has(first) || STOPS.has(first) || !OPENING.has(segment.text[end] ?? next?.text[0] ?? '')) dropCapacity(segment, end);
+  else if (end < segment.text.length) dropCapacity(segment, end + 1);
+  else dropCapacity(next!, 1);
+}
+
+/** Divide segments between two marks where the text service cannot set the
+ * pair as one string: where the closed half belongs to the seam
+ * (closesAtSeam), and where Canvas closes a pair the rule keeps apart, as it
+ * does by itself for faces with the halt or chws features, kerned or not. */
+function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg[], survives: boolean): void {
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
     if (!ordinary(segment) || segment.verticalRun) continue;
     const request = segment.textShapeRequest!, service = segment.textLayoutService!, kern = kerned(segment);
     const advance = (start: number, end: number): number =>
       service.shape({ ...sliceTextShapeRequest(request, start, end), measure: true, clusterGeometry: false }).advancePt;
-    const splits: number[] = [];
+    const splits: Array<{ at: number; gapPt?: number }> = [];
     for (let at = 1; at < segment.text.length; at++) {
       const first = segment.text[at - 1]!, second = segment.text[at]!;
-      if (!TRIMMED.has(first) || !TRIMMED.has(second)
-        || kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at))) continue;
+      if (!TRIMMED.has(first) || !TRIMMED.has(second)) continue;
+      const closes = kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at));
+      if (closes && !closesAtSeam(first, second, segment, survives)) continue;
       const cells = advance(at - 1, at) + advance(at, at + 1);
       // Two full-width cells: a proportional face keeps its own pair kerning.
-      if (equal(cells, 2 * segment.fontSize) && !fitsLineWidth(cells, advance(at - 1, at + 1))) splits.push(at);
+      if (!equal(cells, 2 * segment.fontSize)) continue;
+      const nativePt = advance(at - 1, at + 1) - cells;
+      if (!equal(nativePt, 0)) {
+        splits.push({ at, gapPt: closes ? nativePt - addedToCellPt(segment, environment) / 2 : 0 });
+      } else if (closes) splits.push({ at });
     }
     if (splits.length === 0) continue;
-    const bounds = [0, ...splits, segment.text.length];
+    const bounds = [0, ...splits.map((split) => split.at), segment.text.length];
     const pieces = bounds.slice(1).map((end, i) => segmentPiece(segment, bounds[i]!, end));
+    splits.forEach(({ gapPt }, i) => {
+      if (gapPt === undefined) return;
+      pieces[i + 1]!.autoSpaceBeforePt = gapPt;
+      if (gapPt < 0) dropPairCapacity(pieces[i]!, pieces[i]!.text.length, pieces[i + 1]);
+    });
     segments.splice(index, 1, ...pieces);
     index += pieces.length - 1;
   }
@@ -118,7 +149,8 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
     || !compatOf(environment).firstOwnerClosingPairAdvance) return;
   const service = environment.layoutServices?.text;
   if (!service?.acquireContextualAdvances || !service.namedFamiliesDraw) return;
-  separateUnclosedPairs(segments);
+  const survives = compatOf(environment).closedPairSurvivesLineEnd;
+  divideMarkPairs(environment, segments, survives);
   const groups: Array<{ segment: LayoutTextSeg; next?: LayoutTextSeg; ranges: Array<{ start: number; end: number }>; pairs: string[] }> = [];
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
@@ -133,7 +165,7 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       let secondLanguage = second === undefined ? undefined : markLanguage(segment, start + 1);
       if (second === undefined) {
         const next = segments[index + 1];
-        if (ordinary(next) && kerned(next) && next.textLayoutService === service) {
+        if (ordinary(next) && kerned(next) && next.textLayoutService === service && next.autoSpaceBeforePt === undefined) {
           following = next;
           second = next.text[0];
           secondLanguage = markLanguage(next, 0);
@@ -273,18 +305,16 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
         || !equal(a.advancePt, c.advancePt)) continue;
       // The platform leaves the pair alone or has already closed it by half a
       // cell, before or after the seam between the two glyphs.
-      const nativePt = p.advancePt - b.advancePt, clusterPt = receipt.clusters[j]!.advancePt;
+      // Marks of two segments are shaped apart.
+      const seam = range.end === segment.text.length;
+      const nativePt = seam ? a.advancePt : p.advancePt - b.advancePt, clusterPt = receipt.clusters[j]!.advancePt;
       if (!equal(nativePt, a.advancePt) && !equal(nativePt, c.advancePt / 2)
         || !equal(clusterPt, a.advancePt) && !equal(clusterPt, nativePt)) continue;
       // Half of the cell with the spacing and the grid delta it carries.
-      const addedPt = (segment.charSpacing ?? 0) + (segment.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0);
-      const adjustmentPt = c.advancePt / 2 - nativePt - addedPt / 2;
-      if (!equal(adjustmentPt, 0)) adjustments.push({ end: range.end, adjustmentPt });
-      // That half is the blank before an opening second mark, or the one after
-      // the first: it is given, and the mark lends none of it on demand.
-      if (!OPENING.has(pair[1]!)) dropCapacity(segment, range.end);
-      else if (range.end < segment.text.length) dropCapacity(segment, range.end + 1);
-      else dropCapacity(next!, 1);
+      const adjustmentPt = c.advancePt / 2 - nativePt - addedToCellPt(segment, environment) / 2;
+      if (seam && closesAtSeam(pair[0]!, pair[1]!, segment, survives)) next!.autoSpaceBeforePt = adjustmentPt;
+      else if (!equal(adjustmentPt, 0)) adjustments.push({ end: range.end, adjustmentPt });
+      dropPairCapacity(segment, range.end, next);
     }
     if (adjustments.length) segment.punctuationCompressions = Object.freeze([
       ...(segment.punctuationCompressions ?? []), ...adjustments,

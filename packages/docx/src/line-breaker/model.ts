@@ -336,7 +336,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
    * the same line. Assigned once from the paragraph's text; kept only by a
-   * slice that starts at offset 0. */
+   * slice that starts at offset 0. Negative between two adjoining marks that
+   * close up (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE), 0 between two that are
+   * only shaped apart. */
   autoSpaceBeforePt?: number;
   /** The gap (layout px) this placement applies, resolved by the line breaker:
    * 0 at a line start, otherwise the scaled `autoSpaceBeforePt`, possibly
