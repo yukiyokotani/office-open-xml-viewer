@@ -262,6 +262,15 @@ describe('filled title frames', () => {
     expect(frameWidths).toEqual([4]);
   });
 
+  it('sizes the frame of a mixed title by its tallest run', () => {
+    const { ctx, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles, title: 'Big small', titleStyle: frame, titleFontSizeHpt: 1000,
+      titleRichRuns: [{ text: 'Big', fontSizeHpt: 4000 }, { text: ' small' }],
+    }), WIDE, 1);
+    expect(frameRects[0]![3]).toBeCloseTo(40 * 1.2 + 3);
+  });
+
   // PowerPoint control exports (chart-2332-titles): 3 pt beside the text, 1.5 pt
   // above and below a line box of at least 1.2 em.
   it.each([1, 2])('keeps the frame clear of the text at %i px per point', ptToPx => {

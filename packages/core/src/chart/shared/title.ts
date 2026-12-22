@@ -176,7 +176,7 @@ function drawChartTitle(
     y,
     w: boxWidth,
     h: boxHeight,
-  }, fontSize, titlePtToPx), titlePtToPx);
+  }, Math.max(...lines.map(line => line.height), fontSize), titlePtToPx), titlePtToPx);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   let lineY = y;
