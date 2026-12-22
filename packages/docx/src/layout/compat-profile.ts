@@ -328,12 +328,11 @@ export interface DocxCompatProfile {
    */
   readonly tabDisplacedReadingFrame: boolean;
   /**
-   * Document gate of the Latin interword floor: always (below mode 15), only
-   * for runs without an explicit kerning threshold (omitted mode), or never
-   * (mode 15 and above).
+   * Document gate of the Latin interword floor: compatibility mode omitted or
+   * below 15 (modes other than 14 with OpenType features excepted).
    * @compatRule word-latin-interword-xavg-floor
    */
-  readonly latinInterwordXavgFloor: 'always' | 'without-explicit-kerning' | 'never';
+  readonly latinInterwordXavgFloor: boolean;
   /**
    * Compatibility mode authored below 15 (the characterSpacingControl gate
    * stays with the rule).
@@ -510,10 +509,8 @@ export function buildDocxCompatProfile(
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
-    // OpenType independence is measured in mode 14 only.
-    latinInterwordXavgFloor: authoredPreMode15
-      ? (mode14 || !enableOpenTypeFeatures ? 'always' : 'never')
-      : (omitted && !lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
+    // WORD_LATIN_INTERWORD_XAVG_FLOOR states the OpenType exception.
+    latinInterwordXavgFloor: omitted || mode14 || (preMode15 && !enableOpenTypeFeatures),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     characterSpacingKeepsPunctuationCells: mode15,

@@ -42,10 +42,10 @@ import {
   wordDocumentCharacterCompressionApplies,
   wordJapanesePunctuationRetainedExtentPt,
   wordCompressedSpaceLineFitApplies,
-  wordLatinInterwordXavgFloorApplies,
   wordSourceRunSpaceContinuesSequence,
   wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
+  wordLatinSpaceFloorRatio,
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
@@ -406,7 +406,7 @@ export function appendTextPiece(
     && effectiveCharacterSpacing === undefined && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines and in turned cells,
   // outside fitText (a field result's too, which has no region index); a
   // complex-script or mapped-symbol piece declines at emission.
   const balancedRunSpacingPt = compatOf(environment).balanceSingleByteDoubleByteWidth
@@ -2315,12 +2315,12 @@ function emitResolvedTextSegment(
     authoritativeSpan?.script ??
     (cs ? 'complexScript' : EAST_ASIAN_RE.test(text) ? 'eastAsia' : 'ascii');
   // WORD_LATIN_INTERWORD_XAVG_FLOOR: the document gate (compatibility mode,
-  // lineWrapLikeWord6, OpenType features, kerning threshold) lives with the
-  // rule; the four Times New Roman linesAndChars 100pt fits recorded there
-  // remain unexplained and do not justify a broader allowance or lower floor.
+  // OpenType features) is resolved in the profile. Four measured Times New
+  // Roman linesAndChars 100pt fits remain unexplained and do not justify a
+  // broader allowance or lower floor.
   const latinSpaceCompressionEligible =
     environment.characterSpacingControl === 'compressPunctuation' &&
-    wordLatinInterwordXavgFloorApplies(compatOf(environment), effectiveKerningThreshold != null) &&
+    compatOf(environment).latinInterwordXavgFloor &&
     // The xAvg floor was measured for horizontal Latin words; upright
     // vertical runs and tate-chu-yoko use distinct advance allocation.
     environment.verticalCJK !== true &&
@@ -2408,7 +2408,12 @@ function emitResolvedTextSegment(
       : {}),
     resolvedEastAsianLineHeightRatio: familyLineMetric?.eastAsianLineHeightRatio,
     ...(latinSpaceAverageWidthRatio != null && latinSpaceAverageWidthRatio > 0
-      ? { latinSpaceAverageWidthRatio, latinSpaceCompressionEligible: true as const }
+      ? {
+          latinSpaceFloorRatio: wordLatinSpaceFloorRatio(
+            latinSpaceAverageWidthRatio, compatOf(environment).balanceSingleByteDoubleByteWidth,
+          ),
+          latinSpaceCompressionEligible: true as const,
+        }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0
       ? { mixedSpaceAverageWidthRatio }

@@ -184,7 +184,7 @@ import {
   wordLayoutInCellOwnsRowContainment,
   wordRotatedCellPictureFrames,
   wordRotatedCellPictureSpace,
-  wordRotatedCellWrappingPictureMove,
+  wordRotatedCellWrappingPicturePlacement,
   wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
@@ -3128,6 +3128,8 @@ export interface ParagraphAcquisitionOptions {
   /** The cell is a fragment of a row split across pages: an overlay keeps
    * the frames it had before `word-layout-in-cell-reference-box`. */
   readonly anchorCellSplitRow?: boolean;
+  /** The cell is in a row of exact height (WORD_ROTATED_CELL_FLOATING_PICTURE). */
+  readonly anchorCellExactRow?: boolean;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
@@ -6574,12 +6576,14 @@ function acquireAnchorOccurrence(
     frames: cellFrames ?? referenceFrames,
     ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  let cutByRotatedCell = false;
   if (cellPictureTurn) {
     cellFrames = null;
     if (acquiredResult.status === 'resolved' && acquiredResult.geometry.wrap.kind !== 'none') {
       const frame = acquiredResult.geometry.objectFrame;
-      const move = wordRotatedCellWrappingPictureMove(cellPictureTurn, cellLineLengthPt, frame,
-        compatOf(options.environment).tableMode15Geometry);
+      const { move, cut } = wordRotatedCellWrappingPicturePlacement(cellPictureTurn, cellLineLengthPt, frame,
+        compatOf(options.environment).tableMode15Geometry, options.anchorCellExactRow === true);
+      cutByRotatedCell = cut;
       acquiredResult = resizeResolvedAnchorGeometry(acquiredResult,
         { ...frame, xPt: frame.xPt + move.xPt, yPt: frame.yPt + move.yPt });
     }
@@ -6965,8 +6969,7 @@ function acquireAnchorOccurrence(
         ? { layoutInCell: true as const }
         : {}),
       ...(containsInCell ? { cellContainment: true as const } : {}),
-      ...(cellPictureTurn && (effectiveResult.geometry.wrap.kind === 'none'
-        || !compatOf(options.environment).tableMode15Geometry) ? { escapesRotatedCellClip: true as const } : {}),
+      ...(cellPictureTurn && !cutByRotatedCell ? { escapesRotatedCellClip: true as const } : {}),
       ...(cellTopVerticalAt(effectiveResult) ? {
         cellTopVertical: true as const,
         ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),
