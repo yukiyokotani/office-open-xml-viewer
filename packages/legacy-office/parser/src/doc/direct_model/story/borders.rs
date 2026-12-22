@@ -38,13 +38,15 @@ impl SourceSpans {
         let mut len = 0;
         let mut start = 0;
         while start < row.cells.len() {
-            let flags = row.cells[start].flags & 3;
-            if flags == 1 {
+            let flags = row.cells[start].flags;
+            if table::continues_horizontal_merge(flags) {
                 return None;
             }
             let mut end = start + 1;
-            if flags >= 2 {
-                while end < row.cells.len() && row.cells[end].flags & 3 == 1 {
+            if table::starts_horizontal_merge(flags) {
+                while end < row.cells.len()
+                    && table::continues_horizontal_merge(row.cells[end].flags)
+                {
                     end += 1;
                 }
                 if end == start + 1 {
@@ -610,15 +612,15 @@ mod tests {
         assert!(SourceSpans::parse(&row).is_none());
 
         row.cells.truncate(3);
-        row.cells[0].flags = 2;
-        row.cells[1].flags = 1;
+        row.cells[0].flags = table::HORZ_MERGE_FIRST;
+        row.cells[1].flags = table::HORZ_MERGE_CONTINUED;
         assert_eq!(
             SourceSpans::parse(&row).unwrap().as_slice(),
             [(0, 2), (2, 3)]
         );
         row.cells[0].flags = 0;
         assert!(SourceSpans::parse(&row).is_none());
-        row.cells[0].flags = 2;
+        row.cells[0].flags = table::HORZ_MERGE_FIRST;
         row.cells[1].flags = 0;
         assert!(SourceSpans::parse(&row).is_none());
     }

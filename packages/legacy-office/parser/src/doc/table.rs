@@ -138,6 +138,24 @@ pub(in crate::doc) enum StyleAwareBorderApply {
     HandledUnsupported,
 }
 
+/// TCGRF horzMerge, the two low bits of the cell flags. [MS-DOC] 2.9.317
+/// states 1 for a continued cell and 2 for the first cell. Word acts the other
+/// way round: it draws a row with [1, 2, 2, 2] (tdf106799) and one with
+/// [1, 2, 2] (tdf106291) as one cell over the full width, and where it wrote
+/// sprmTMerge for the cells 2 to 4, whose first cell is the primary one
+/// (2.6.3), it stored [0, 0, 1, 2] (fdo68967).
+pub(super) const HORZ_MERGE_FIRST: u16 = 1;
+pub(super) const HORZ_MERGE_CONTINUED: u16 = 2;
+
+/// No measured file holds 3; it keeps the meaning 2.9.317 gives it, a first cell.
+pub(super) fn starts_horizontal_merge(flags: u16) -> bool {
+    matches!(flags & 3, HORZ_MERGE_FIRST | 3)
+}
+
+pub(super) fn continues_horizontal_merge(flags: u16) -> bool {
+    flags & 3 == HORZ_MERGE_CONTINUED
+}
+
 #[derive(Clone, Default)]
 pub struct Cell {
     pub shading: Option<Shading>,
@@ -1027,9 +1045,9 @@ impl Row {
                     let merge = if code == 0x5625 {
                         0
                     } else if i == 0 {
-                        2
+                        HORZ_MERGE_FIRST
                     } else {
-                        1
+                        HORZ_MERGE_CONTINUED
                     };
                     c.flags = (c.flags & !3) | merge;
                 }
@@ -2413,7 +2431,7 @@ mod tests {
         );
         assert_eq!(
             row.cells.iter().map(|c| c.flags & 3).collect::<Vec<_>>(),
-            [2, 1, 0]
+            [HORZ_MERGE_FIRST, HORZ_MERGE_CONTINUED, 0]
         );
         assert!(row.apply(0x5622, &[0, 3]).is_err());
         assert!(row.apply(0x7621, &[0, 64, 1, 0]).is_err());
