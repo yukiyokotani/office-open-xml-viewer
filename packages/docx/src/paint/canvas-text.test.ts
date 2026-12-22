@@ -711,6 +711,87 @@ describe('paintParagraphLayout', () => {
     expect(operations).toContainEqual(['stroke', '#778899']);
   });
 
+  describe('a line whose words are shaded or highlighted', () => {
+    // Two words of one line. Every rule and mark of the first reaches into the
+    // second word's box, as a contiguous underline or an overhanging glyph does.
+    const words = (extra: object = {}, second: object = {}): ParagraphLayout => {
+      const layout = node();
+      const line = layout.lines[0]!;
+      const placement = line.placements[0]!;
+      if (placement.kind !== 'text') throw new Error('fixture must contain text');
+      const rule = (yPt: number, color: string, kind: 'underline' | 'strikethrough') => ({
+        kind, authoredStyle: 'single', style: 'solid' as const, color, widthPt: 1,
+        from: { xPt: 10, yPt }, to: { xPt: 50, yPt },
+      });
+      const first = {
+        ...placement, background: '#eeeeee', ...extra,
+        emphasis: {
+          authored: 'dot',
+          glyphs: [{
+            text: '.', origin: { xPt: 28, yPt: 7 }, fontRoute, fontSizePt: 5, fontWeight: 400, fontStyle: 'normal',
+            color: { kind: 'explicit', color: '#112233' },
+            inkBounds: { xMinPt: 0, xMaxPt: 5, ascentPt: 4, descentPt: 1 },
+          }],
+        },
+        decorations: [rule(20, '#0000aa', 'underline'), rule(15, '#00aa00', 'strikethrough')],
+        runBorderFragments: [{
+          edge: 'top', from: { xPt: 10, yPt: 9 }, to: { xPt: 50, yPt: 9 },
+          color: '#aa0000', widthPt: 1, authoredStyle: 'single', style: 'solid',
+        }],
+      };
+      const next = {
+        ...placement, text: 'next',
+        origin: { xPt: 30, yPt: 18 }, bounds: { ...placement.bounds, xPt: 30 },
+        paintOps: placement.paintOps.map((op) => ({ ...op, text: 'next' })),
+        background: '#eeeeee', ...second,
+      };
+      return { ...layout, lines: [{ ...line, placements: [first, next] }] } as unknown as ParagraphLayout;
+    };
+    const paintedKinds = (layout: ParagraphLayout, context: object = {}): string[] => {
+      const kinds: string[] = [];
+      const ctx = {
+        fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left',
+        textBaseline: 'alphabetic', direction: 'ltr', letterSpacing: '0px', fontKerning: 'auto',
+        save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, transform() {}, setLineDash() {},
+        rect() {}, clip() {}, beginPath() {}, moveTo() {}, lineTo() {},
+        fillRect(_x: number, _y: number, width: number) { kinds.push(width > 0 ? 'ground' : 'empty'); },
+        stroke(this: { strokeStyle: string }) { kinds.push(this.strokeStyle); },
+        fillText(text: string) { kinds.push(text); },
+      } as unknown as CanvasRenderingContext2D;
+      paintParagraphLayout(layout, { ctx, scale: 1, dpr: 1, resources: noPaintResources, ...context });
+      return kinds;
+    };
+    const inOrder = ['ground', 'ground', 'test', '.', '#0000aa', '#00aa00', '#aa0000', 'next'];
+
+    it('paints every background before any glyph, mark or rule of the line', () => {
+      expect(paintedKinds(words())).toEqual(inOrder);
+      const fragment = { rect: { xPt: 30, yPt: 10, widthPt: 20, heightPt: 10 }, color: '#ffff00' };
+      expect(paintedKinds(words({ highlight: '#ffff00' }, { highlightFragments: [fragment] }))).toEqual(inOrder);
+    });
+
+    it('keeps that order under a cell content clip and in a reflected vertical line', () => {
+      const cellContentClip = { xPt: 0, yPt: 0, widthPt: 60, heightPt: 40 };
+      expect(paintedKinds(words(), { cellContentClip })).toEqual(inOrder);
+      expect(paintedKinds({ ...words(), lineFrame: 'block-reflected' })).toEqual(inOrder);
+      // An inline resource outside the clip splits the line into runs.
+      const split = words();
+      const line = split.lines[0]!;
+      const picture = {
+        kind: 'resource', resourceKey: 'image:body:0', resourceKind: 'image', escapesCellClip: true,
+        range: { start: 4, end: 5 }, bounds: { xPt: 30, yPt: 10, widthPt: 0, heightPt: 10 }, advancePt: 0,
+      } as unknown as typeof line.placements[number];
+      const kinds = paintedKinds(
+        { ...split, lines: [{ ...line, placements: [line.placements[0]!, picture, line.placements[1]!] }] },
+        { cellContentClip, resources: { paint: () => {} } },
+      );
+      expect(kinds).toEqual(inOrder);
+    });
+
+    it('paints no background for a hidden label', () => {
+      expect(paintedKinds(words({}, { hidden: true }))).toEqual(inOrder.slice(1, -1));
+    });
+  });
+
   it('dispatches stable resource keys through the explicit atomic painter registry', () => {
     const layout = node();
     const resource = {

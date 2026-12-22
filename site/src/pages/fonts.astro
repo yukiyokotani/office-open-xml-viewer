@@ -209,7 +209,7 @@ const limits = [
         <p class="section-label">Use case 2</p>
         <h2>Proxy or mirror</h2>
         <h3>A Google-compatible origin: <code>googleFonts(&#123; baseUrl &#125;)</code></h3>
-        <p>In 0.90, <code>baseUrl</code> must be an origin: a scheme, host and optional port
+        <p><code>baseUrl</code> must be an origin: a scheme, host and optional port
           (<code>http:</code> or <code>https:</code>); one trailing slash is accepted. A path, query or user
           name throws a <code>TypeError</code> that names <code>baseUrl</code> when <code>googleFonts()</code>
           is called. A later release may accept a path prefix; until then, use the proxy example below. The requests keep the Google
@@ -230,7 +230,7 @@ const limits = [
 
         <h3>A path-prefixed proxy: <code>fontCssApi()</code></h3>
         <p>A proxy that serves the CSS2 API under a path prefix is not an origin, so <code>baseUrl</code>
-          cannot express it in 0.90. Use <code>fontCssApi()</code> with the full URL template, the families the
+          cannot express it. Use <code>fontCssApi()</code> with the full URL template, the families the
           proxy serves with their CSS2 axes, and the default Google substitutions. List every family the
           proxy should serve: CSS2 rejects an axis query a family does not have, and without
           <code>families</code> every demanded family is requested.</p>
@@ -360,6 +360,8 @@ const limits = [
           <li>A source face for a declared substitute.</li>
           <li>The host's fallback chain.</li>
         </ol>
+        <p>In DOCX, the alternate names a document's font table gives (<code>w:altName</code>) are also
+          tried, installed or from a source, when the authored family is unavailable.</p>
       </section>
 
       <section id="substitutions">

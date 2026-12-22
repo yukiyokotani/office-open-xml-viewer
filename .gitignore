@@ -29,9 +29,10 @@ spec/
 node_modules/
 # Per-worktree pnpm store used by sandboxed/local agent sessions.
 /.pnpm-store/
-# Claude Code local state. Only the instruction wrapper and the links to the
-# shared skills in .agents/skills are tracked.
+# Claude Code local state. Only the shared settings, the instruction wrapper
+# and the links to the shared skills in .agents/skills are tracked.
 **/.claude/*
+!/.claude/settings.json
 !/.claude/CLAUDE.md
 !/.claude/skills/
 dist/
