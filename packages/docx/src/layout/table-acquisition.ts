@@ -630,9 +630,9 @@ function naturalLineExtentPt(
 
 /** Find the shortest rotated line axis that fits all resulting columns within
  * the physical cell width. ECMA-376 §17.4.72 rotates the text frame and
- * §17.4.80 lets auto/atLeast rows grow to fit their content. Word does not
- * (WORD_ROTATED_CELL_AUTO_ROW_HEIGHT): this is the line length for readers
- * outside that rule (DocxCompatProfile.rotatedTextSizesTable).
+ * §17.4.80 lets auto/atLeast rows grow to fit their content. This is the line
+ * length for readers outside WORD_ROTATED_CELL_AUTO_ROW_HEIGHT
+ * (DocxCompatProfile.rotatedTextSizesTable).
  *
  * Most cells need only the narrowest and unconstrained acquisitions. Search
  * only when the narrowest columns overflow the cell width; bisection is
