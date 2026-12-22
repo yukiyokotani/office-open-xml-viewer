@@ -37,7 +37,7 @@ import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKer
 import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
-import { wordTextBoxVerticalMode } from './compatibility.js';
+import { WORD_SQUARE_WRAP_LEAST_GAP_PT, wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
 import {
   autoContrastColor,
@@ -182,6 +182,9 @@ import {
 } from './runtime-state.js';
 import {
   wordLayoutInCellOwnsRowContainment,
+  wordRotatedCellPictureFrames,
+  wordRotatedCellPictureSpace,
+  wordRotatedCellWrappingPictureMove,
   wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
@@ -6349,6 +6352,20 @@ function usesCarriedNoteMargin(input: AnchorAcquisitionInput | undefined): boole
     && (input.vertical.choice.kind === 'align' || input.vertical.choice.kind === 'percent');
 }
 
+/** WORD_ROTATED_CELL_FLOATING_PICTURE: the turn of the rotated cell that
+ * holds this anchor, when the anchor is one the rule covers. */
+function rotatedCellPictureTurn(
+  payloads: readonly Readonly<{ run: AnchoredPayloadRun }>[],
+  options: ParagraphAcquisitionOptions,
+): import('./types.js').UprightResourceOrientation | undefined {
+  const run = payloads[0]!.run;
+  const anchor = run.anchorAcquisitionInput!;
+  return run.type === 'image' && anchor.group === null && anchor.vml !== true
+    && anchor.behavior.layoutInCell === true && options.anchorCellBounds !== undefined
+    && options.environment.verticalPageFrame !== true
+    ? options.environment.verticalCellPictureTurn : undefined;
+}
+
 function acquireAnchorOccurrence(
   occurrenceId: string,
   payloads: readonly Readonly<{ run: AnchoredPayloadRun; runIndex: number }>[],
@@ -6396,12 +6413,16 @@ function acquireAnchorOccurrence(
   const physicalPage = options.environment.verticalPageFrame && anchorFrames?.page
     ? uprightPhysicalExtent(anchorFrames.page, options.environment.pageWritingMode)
     : undefined;
-  const coordinateSpace = physicalPage === undefined
-    ? undefined
-    : createSectionRegionCoordinateSpace(
-        options.environment.pageWritingMode,
-        physicalPage,
-      );
+  const cellPictureTurn = rotatedCellPictureTurn(ordered, options);
+  const cellLineLengthPt = options.anchorCellBounds?.widthPt ?? 0;
+  const coordinateSpace = cellPictureTurn
+    ? wordRotatedCellPictureSpace(cellPictureTurn, cellLineLengthPt)
+    : physicalPage === undefined
+      ? undefined
+      : createSectionRegionCoordinateSpace(
+          options.environment.pageWritingMode,
+          physicalPage,
+        );
   // The anchor's parent container for an unwrapped text body (its page
   // column), in the physical axes of the upright drawing frame when there is one.
   const parentContainer = anchorFrames?.column
@@ -6431,7 +6452,7 @@ function acquireAnchorOccurrence(
     && options.anchorCellBounds !== undefined
     ? options.anchorCellBounds
     : null;
-  const referenceFrames: AnchorReferenceFramesInput = coordinateSpace && baseFrames
+  const referenceFrames: AnchorReferenceFramesInput = coordinateSpace && baseFrames && !cellPictureTurn
     ? verticalSectionReferenceFrames({
         frames: baseFrames,
         logicalToPhysical: coordinateSpace.logicalToPhysical,
@@ -6530,11 +6551,25 @@ function acquireAnchorOccurrence(
       pageBandDistances: referenceFrames.pageBandDistances ? { headerPt: 0, footerPt: 0 } : null,
     };
   }
+  if (cellPictureTurn) {
+    cellFrames = wordRotatedCellPictureFrames(cellPictureTurn, cellLineLengthPt, options.placement.startYPt,
+      resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames)?.heightPt ?? 0);
+  }
   let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
     frames: cellFrames ?? referenceFrames,
     ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  if (cellPictureTurn) {
+    cellFrames = null;
+    if (acquiredResult.status === 'resolved' && acquiredResult.geometry.wrap.kind !== 'none') {
+      const frame = acquiredResult.geometry.objectFrame;
+      const move = wordRotatedCellWrappingPictureMove(cellPictureTurn, cellLineLengthPt, frame,
+        compatOf(options.environment).tableMode15Geometry);
+      acquiredResult = resizeResolvedAnchorGeometry(acquiredResult,
+        { ...frame, xPt: frame.xPt + move.xPt, yPt: frame.yPt + move.yPt });
+    }
+  }
   // An overlay aligned in the cell box (cellTopVerticalAt below) is stated
   // from the content top and authored height of a whole cell. A fragment of
   // a row split across pages has neither, so there the overlay keeps the
@@ -6560,11 +6595,11 @@ function acquireAnchorOccurrence(
   if (acquiredResult.status !== 'resolved') {
     return { result: acquiredResult, textBoxes: [], hostLineIndex, hostRange: host.range };
   }
-  const result = physicalPage === undefined
+  const result = coordinateSpace === undefined
     ? acquiredResult
     : projectPhysicalAnchorResult(
         acquiredResult,
-        coordinateSpace!.physicalToLogical,
+        coordinateSpace.physicalToLogical,
       );
   if (
     behavior.behindDocStatus !== 'valid'
@@ -6575,9 +6610,9 @@ function acquireAnchorOccurrence(
     throw new Error('resolved anchor frame must retain required CT_Anchor behavior');
   }
   const authoredRect = result.geometry.objectFrame;
-  let uprightTransform = physicalPage === undefined
+  let uprightTransform = coordinateSpace === undefined
     ? undefined
-    : uprightPhysicalDrawingTransform(authoredRect, coordinateSpace!.physicalToLogical);
+    : uprightPhysicalDrawingTransform(authoredRect, coordinateSpace.physicalToLogical);
   const uprightEnvironment = uprightTransform ? {
     ...options.environment,
     // The section quarter turn is cancelled by the drawing frame. Text-box
@@ -6916,6 +6951,8 @@ function acquireAnchorOccurrence(
         ? { layoutInCell: true as const }
         : {}),
       ...(containsInCell ? { cellContainment: true as const } : {}),
+      ...(cellPictureTurn && (effectiveResult.geometry.wrap.kind === 'none'
+        || !compatOf(options.environment).tableMode15Geometry) ? { escapesRotatedCellClip: true as const } : {}),
       ...(cellTopVerticalAt(effectiveResult) ? {
         cellTopVertical: true as const,
         ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),
@@ -8129,7 +8166,10 @@ interface AcquiredParagraphResult {
 }
 
 /** Project retained wrap exclusions onto the float-wrap geometry authority. */
-function wrapExclusionFloatRects(exclusions: readonly WrapExclusion[]): FloatRect[] {
+function wrapExclusionFloatRects(
+  exclusions: readonly WrapExclusion[],
+  squareWrapGap: DocxCompatProfile['squareWrapGap'] = 'fit',
+): FloatRect[] {
   return exclusions.map((exclusion, index) => ({
     kind: 'shape' as const,
     mode: exclusion.wrap === 'topAndBottom' ? 'topAndBottom' as const : 'square' as const,
@@ -8152,7 +8192,10 @@ function wrapExclusionFloatRects(exclusions: readonly WrapExclusion[]): FloatRec
     ...(exclusion.topEdgeInclusiveFromYPt === undefined
       ? {} : { topEdgeInclusiveFromYPt: exclusion.topEdgeInclusiveFromYPt }),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true as const } : {}),
-    ...(exclusion.leastBoundedGapPt === undefined ? {} : { leastBoundedGapPt: exclusion.leastBoundedGapPt }),
+    ...(exclusion.leastBoundedGapPt !== undefined ? { leastBoundedGapPt: exclusion.leastBoundedGapPt }
+      // A drawing (a frame or a table has no anchor occurrence).
+      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && exclusion.anchorOccurrenceId !== undefined
+        ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
   }));
 }
 
@@ -8352,18 +8395,24 @@ function measurementPlacement(
     throw new Error('Conflicting paragraph wrap authorities: placement.wrap and effective exclusions');
   }
   const pageReference = options.anchorFrames?.page;
-  const exclusionOracle = createFloatWrapOracle(wrapExclusionFloatRects(exclusions), {
+  const { squareWrapGap: bodyWrapGap, throughWrapStepsLines } = compatOf(options.environment);
+  // WORD_SQUARE_WRAP_GAP: its rule before mode 15 is one of the other stories.
+  const squareWrapGap = bodyWrapGap === 'sole'
+    && (options.source.story === 'header' || options.source.story === 'footer') ? 'fit' : bodyWrapGap;
+  const exclusionOracle = createFloatWrapOracle(wrapExclusionFloatRects(exclusions, squareWrapGap), {
           xLeftPt: pageReference?.xPt ?? options.placement.paragraphXPt,
           xRightPt: pageReference
             ? pageReference.xPt + pageReference.widthPt
             : options.placement.paragraphXPt + options.placement.availableWidthPt,
           readingDirection: options.context.baseRtl ? 'rtl' : 'ltr',
-          stepThroughPolygons: compatOf(options.environment).throughWrapStepsLines,
+          stepThroughPolygons: throughWrapStepsLines,
+          soleGapHoldsLine: squareWrapGap === 'sole',
         });
   return {
     ...options.placement,
     wrap: observeBand ? {
       hasExclusions: exclusionOracle.hasExclusions,
+      statesLeastGaps: exclusionOracle.statesLeastGaps,
       lineWindow(input) {
         const result = exclusionOracle.lineWindow(input);
         observeBand(Math.max(input.topYPt, result.topYPt), input.probeHeightPt,
@@ -8594,6 +8643,7 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
+          ...(plainPlacement.opensPageColumn ? ['opensPageColumn'] : []),
         ],
     [
       context.lineGrid.active,
@@ -10456,6 +10506,10 @@ export function sliceParagraphLayout(
     spacing: {
       beforePt: continuation.continuesFromPrevious ? 0 : acquired.spacing.beforePt,
       afterPt: continuation.continuesOnNext ? 0 : acquired.spacing.afterPt,
+      ...(acquired.spacing.borderBeforePt && !continuation.continuesFromPrevious
+        ? { borderBeforePt: acquired.spacing.borderBeforePt } : {}),
+      ...(acquired.spacing.borderAfterPt && !continuation.continuesOnNext
+        ? { borderAfterPt: acquired.spacing.borderAfterPt } : {}),
     },
     inkBounds: decoration?.box ?? lineInkBounds,
     borders: decoration?.borders ?? acquired.borders

@@ -64,8 +64,17 @@ export function parse(content: string, options: Options = {}): DocxDocumentModel
   const body = options.table
     ? `<w:tbl><w:tblPr>${options.autoFit ? '' : '<w:tblLayout w:type="fixed"/>'}<w:tblW w:w="${width}" w:type="dxa"/><w:tblCellMar><w:left w:w="0"/><w:right w:w="0"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${paragraph}</w:tc></w:tr></w:tbl><w:p/>`
     : paragraph;
+  return parseBody(body, `<w:pgSz w:w="${options.table ? width + 2000 : width}" w:h="40000"/><w:pgMar w:top="400" w:right="0" w:bottom="400" w:left="0" w:header="0" w:footer="0"/>${options.sectionProperties ?? ''}`, options);
+}
+
+/** A document of the given block-level XML and section properties. */
+export function parseBody(
+  body: string,
+  section: string,
+  options: Pick<Options, 'eastAsia' | 'settings' | 'compatibilityMode'> = {},
+): DocxDocumentModel {
   const files = new Map<string, string>([
-    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="${options.table ? width + 2000 : width}" w:h="40000"/><w:pgMar w:top="400" w:right="0" w:bottom="400" w:left="0" w:header="0" w:footer="0"/>${options.sectionProperties ?? ''}</w:sectPr></w:body></w:document>`],
+    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr>${section}</w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Probe" w:hAnsi="Probe" w:eastAsia="Probe" w:cs="Probe"/><w:sz w:val="40"/>${options.eastAsia ? `<w:lang w:val="en-US" w:eastAsia="${options.eastAsia}"/>` : ''}</w:rPr></w:rPrDefault></w:docDefaults></w:styles>`],
     ['word/settings.xml', `<w:settings xmlns:w="${W}">${options.settings ?? ''}${options.compatibilityMode === null ? '' : `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${options.compatibilityMode ?? 15}"/></w:compat>`}</w:settings>`],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>`],

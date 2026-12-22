@@ -7,10 +7,8 @@ import { docxPackage, headerSection } from '../lib/docx.mjs';
 // page). The one column of the incoming section is not the second column of
 // the outgoing one, so there is no following column for it on this page
 // (#2620).
-// Expected, not yet verified in Word (the Office reference PDFs are
-// pending): the layout completes and no text is lost. This library starts
-// the one-column section at the top of page 2, as it starts a nextColumn
-// section from the last column of a page.
+// Word (the PDF) starts the one-column section at the top of page 2, as a
+// nextColumn section from the last column of a page.
 const COLS = { num: 2, space: DOCX.gutterAfter(2) };
 
 export default {

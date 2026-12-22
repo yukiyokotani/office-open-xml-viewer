@@ -265,6 +265,9 @@ export interface DrawingLayout extends LayoutNodeBase {
      * only the block interval of the cell clip
      * (wordExactRowDrawingKeepsBlockIntervalOnly). */
     exactRowBlockClip?: true;
+    /** WORD_ROTATED_CELL_FLOATING_PICTURE: painted without the clip of its
+     * rotated cell. */
+    escapesRotatedCellClip?: true;
     /** A DOCX text-box story's VML shape placed from the page origin
      * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
      * the box's host frame, outside the box's transform and clip. */
@@ -937,6 +940,12 @@ export interface LineNumberLayout {
 export interface ParagraphSpacingLayout {
   readonly beforePt: number;
   readonly afterPt: number;
+  /** The parts of `beforePt` and `afterPt` that a cell paragraph's top and
+   * bottom border reserve (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). They are
+   * inside the paragraph's own line geometry and take no part in the gap to
+   * its neighbours (paragraph-spacing.ts authoredParagraphSpacing). */
+  readonly borderBeforePt?: number;
+  readonly borderAfterPt?: number;
 }
 
 export interface ParagraphLayout extends LayoutNodeBase {
@@ -1167,6 +1176,10 @@ export type FloatRegistryEntryPt =
        * Body paragraph frames and cell-owner row hosts always state it;
        * absent projects square. */
       readonly exclusionMode?: 'square' | 'topAndBottom';
+      /** Body source index of a paragraph frame with a w:wrap other than
+       * none, which a tblOverlap="never" table after it in the body avoids
+       * (`word-never-table-page-displacement`). */
+      readonly avoidedByTablesAfter?: number;
     }>;
 
 export type FloatRegistryCoordinateSpace = Exclude<
