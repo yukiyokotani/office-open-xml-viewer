@@ -13777,6 +13777,118 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     expect(yLabels.every(text => text.x < Math.min(horizontalAxis[0].x, horizontalAxis[1].x))).toBe(true);
   });
 
+  describe.each(['scatter', 'bubble'])('%s crossing values (§21.2.2.33 / §21.2.2.34)', chartType => {
+    const render = (over: Partial<ChartModel>) => {
+      const rec = segRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType,
+        categories: ['2', '8'],
+        series: [series({ values: [20, 50], bubbleSizes: [1, 1], showMarker: false })],
+        catAxisMin: 0, catAxisMax: 10, valMin: 0, valMax: 60,
+        catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+        catAxisMajorTickMark: 'none', valAxisMajorTickMark: 'none',
+        catAxisMajorGridlines: false, valAxisMajorGridlines: false,
+        ...over,
+      }), RECT, 1);
+      const xRule = rec.segs.find(segment => segment.ss === '#AA0000')!;
+      const yRule = rec.segs.find(segment => segment.ss === '#00AA00')!;
+      const top = Math.min(yRule.y0, yRule.y1);
+      const left = Math.min(xRule.x0, xRule.x1);
+      return {
+        texts: rec.texts,
+        // Fractions from the top-left corner of the plot.
+        xRule: (xRule.y0 - top) / Math.abs(yRule.y1 - yRule.y0),
+        yRule: (yRule.x0 - left) / Math.abs(xRule.x1 - xRule.x0),
+        top, right: Math.max(xRule.x0, xRule.x1),
+      };
+    };
+    const negativeY = { valMin: -60, valMax: 0 };
+    const negativeX = { catAxisMin: -10, catAxisMax: 0, categories: ['-8', '-2'] };
+
+    it.each<[string, Partial<ChartModel>, number]>([
+      ['positive range', {}, 1],
+      ['negative range', negativeY, 0],
+      ['range above zero', { valMin: 10 }, 1],
+      ['range below zero', { valMin: -60, valMax: -10 }, 0],
+      ['reversed', { valAxisOrientation: 'maxMin' }, 0],
+      ['reversed min', { valAxisOrientation: 'maxMin', catAxisCrosses: 'min' }, 0],
+      ['reversed max', { valAxisOrientation: 'maxMin', catAxisCrosses: 'max' }, 1],
+      ['max', { catAxisCrosses: 'max' }, 0],
+      ['crossesAt', { catAxisCrossesAt: 15 }, 0.75],
+      ['crossesAt outside', { catAxisCrossesAt: 1_000 }, 0],
+      ['logarithmic', { valAxisLogBase: 10, valMin: 1, valMax: 1_000 }, 1],
+    ])('x axis, y %s', (_name, over, expected) => {
+      expect(render(over).xRule).toBeCloseTo(expected, 6);
+    });
+
+    it.each<[string, Partial<ChartModel>, number]>([
+      ['positive range', {}, 0],
+      ['negative range', negativeX, 1],
+      ['reversed', { catAxisOrientation: 'maxMin' }, 1],
+      ['reversed max', { catAxisOrientation: 'maxMin', valAxisCrosses: 'max' }, 0],
+      ['max', { valAxisCrosses: 'max' }, 1],
+    ])('y axis, x %s', (_name, over, expected) => {
+      expect(render(over).yRule).toBeCloseTo(expected, 6);
+    });
+
+    const crossAtMax = { catAxisCrosses: 'max', valAxisCrosses: 'max' };
+    const reversed: Partial<ChartModel> = { catAxisOrientation: 'maxMin', valAxisOrientation: 'maxMin' };
+
+    it.each<[string, Partial<ChartModel>, string, string]>([
+      ['max', { ...negativeX, ...negativeY, ...crossAtMax }, '-8', '-60'],
+      ['reversed axes', reversed, '8', '60'],
+    ])('keeps nextTo labels outside the plot at the far edges, inside the chart: %s', (_name, over, x, y) => {
+      const far = render(over);
+      const xLabel = far.texts.find(text => text.text === x)!;
+      expect(xLabel.baseline).toBe('bottom');
+      expect(xLabel.y).toBeLessThan(far.top);
+      expect(xLabel.y).toBeGreaterThan(12);
+      const yLabel = far.texts.find(text => text.text === y)!;
+      expect(yLabel.align).toBe('left');
+      expect(yLabel.x).toBeGreaterThan(far.right);
+      expect(yLabel.x + 30).toBeLessThan(RECT.w);
+    });
+
+    it('keeps nextTo labels on the plot side where an all-negative range ends at zero', () => {
+      const negative = render({ ...negativeX, ...negativeY });
+      const xLabel = negative.texts.find(text => text.text === '-8')!;
+      expect(xLabel.baseline).toBe('top');
+      expect(xLabel.y).toBeGreaterThan(negative.top);
+      const yLabel = negative.texts.find(text => text.text === '-60')!;
+      expect(yLabel.align).toBe('right');
+      expect(yLabel.x).toBeLessThan(negative.right);
+    });
+
+    it.each([true, false])('far-edge labels beside secondary axes, deleted: %s', hidden => {
+      const secondary = {
+        min: 0, max: 10, title: null, hidden, lineHidden: hidden,
+        majorTickMark: 'none', formatCode: '0.0',
+      };
+      const far = render({
+        ...negativeX, ...negativeY, ...crossAtMax,
+        series: [
+          series({ values: [-20, -50], bubbleSizes: [1, 1], showMarker: false }),
+          series({
+            values: [1, 2], categories: ['1', '2'], bubbleSizes: [1, 1],
+            showMarker: false, useSecondaryAxis: true,
+          }),
+        ],
+        secondaryCatAxis: secondary, secondaryValAxis: secondary,
+      });
+      // A deleted secondary axis has no labels, so the edge is free.
+      expect(far.texts.find(text => text.text === '-8')!.baseline).toBe(hidden ? 'bottom' : 'top');
+      expect(far.texts.find(text => text.text === '-60')!.align).toBe(hidden ? 'left' : 'right');
+    });
+
+    it('keeps authored low labels on the near edges', () => {
+      const low = render({
+        ...negativeX, ...negativeY, catAxisTickLabelPos: 'low', valAxisTickLabelPos: 'low',
+      });
+      expect(low.texts.find(text => text.text === '-8')!.baseline).toBe('top');
+      expect(low.texts.find(text => text.text === '-60')!.align).toBe('right');
+    });
+  });
+
   it('maps a second scatter group through independent top-X and right-Y axes', () => {
     const rec = markerRecordingCtx();
     const axis = (max: number, divisor: number) => ({
