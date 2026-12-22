@@ -5416,16 +5416,21 @@ function* paginateBodyPassSteps(
           block.relocationBlockExtentPt ?? block.blockExtentPt;
         // #2505, Windows Word mode 15: the over-page line occupies
         // the band alone. Its reference stays here, its note starts on
-        // the following page through the normal continuation queue.
+        // the following page through the normal continuation queue, with no
+        // body content there (`note-page`). Before mode 15 the line below
+        // repeated header rows defers its note as well, but the body goes on
+        // on that page above it (`next-page`): the note stays queued.
         // Apply the same queue policy to a covered page with no separate
         // note controller. The row already charges zero. Subtracting
         // a note reserve still offers zero, so retrying repeats the same
         // fragment. Commit it once and drain its notes without body content.
         // Even if every later page is covered, overflow recovery consumes
         // at least one indivisible note unit per note-only page.
-        const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === true
+        const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === 'note-page'
           || (emptyBodyInterval && !noteController && acquired.uprightBlockEndPt === undefined && flowChargePt(acquired) === 0));
-        if (noteAlone) notes = deferredFootnotes(notes.ids);
+        if (noteAlone || (notes.ids.length > 0 && acquired.deferCellFootnote === 'next-page')) {
+          notes = deferredFootnotes(notes.ids);
+        }
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
         // footnotes, whose area starts at the band end: a row painted past
         // the band would lie over them. A fragment that admits notes is
@@ -6306,8 +6311,11 @@ function footnoteStack(
   // Content-retention policy mirrors an indivisible body block: an over-tall
   // note starts after retained body content and overflows the bottom, never
   // moves its head above the page. Ordinary fitting bands remain bottom-aligned.
+  // WORD_FOOTNOTE_COVERED_PAGE_BOTTOM: no band to start in below the header.
+  const region = page.sectionRegions.at(-1);
   const contentTopPt = (members: readonly NoteLayout[]): number => Math.max(
-    page.sectionRegions.at(-1)?.blockStartPt ?? Math.abs(page.section.geometry.marginTop),
+    region && region.blockStartPt < region.blockEndPt
+      ? region.blockStartPt : Math.abs(page.section.geometry.marginTop),
     ...page.layers.body.filter(node => node.ordinaryFlow && members.some(note =>
       node.flowBounds.xPt < note.flowBounds.xPt + note.flowBounds.widthPt
       && note.flowBounds.xPt < node.flowBounds.xPt + node.flowBounds.widthPt))

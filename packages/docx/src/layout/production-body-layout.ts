@@ -384,6 +384,10 @@ function buildMeasureState(
         const topBorder = paragraphContextWithTopBorder(
           context, paragraph, paragraphBorderEdges?.top ?? 'top', true,
         );
+        // Space before is suppressed above, so the context holds the reservation alone.
+        const borderBeforePt = topBorder.suppressSpaceBefore ? 0 : topBorder.context.spaceBeforePt;
+        const borderAfterPt = paragraphBorderEdges?.bottom === 'none'
+          ? 0 : bottomBorderExtentPt(paragraph.borders);
         const layout = acquireRegisteredParagraph(
           cellState,
           cellState.acquisitionInputs.paragraphAcquisitionInput(paragraph, source),
@@ -422,10 +426,7 @@ function buildMeasureState(
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
-            trailingExtentPt: context.spaceAfterPt + (
-              paragraphBorderEdges?.bottom === 'none'
-                ? 0
-                : bottomBorderExtentPt(paragraph.borders)),
+            trailingExtentPt: context.spaceAfterPt + borderAfterPt,
             continuesFromPrevious: false,
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
@@ -453,7 +454,7 @@ function buildMeasureState(
           },
           inheritedAuthority,
         ).layout;
-        if (paragraph.spaceBefore === 0) return layout;
+        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
         return Object.freeze({
           ...layout,
           flowBounds: Object.freeze({
@@ -464,6 +465,8 @@ function buildMeasureState(
           spacing: Object.freeze({
             ...layout.spacing,
             beforePt: (layout.spacing?.beforePt ?? 0) + paragraph.spaceBefore,
+            ...(borderBeforePt > 0 ? { borderBeforePt } : {}),
+            ...(borderAfterPt > 0 ? { borderAfterPt } : {}),
           }),
         });
       },
