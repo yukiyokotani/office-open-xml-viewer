@@ -627,10 +627,28 @@ export function drawChartDisplayUnitLabels(
 }
 
 
+/** Grow the `[min, max]` pair of a data range by one value. */
+export function widenExtent(extent: [number, number], value: number): void {
+  extent[0] = Math.min(extent[0], value);
+  extent[1] = Math.max(extent[1], value);
+}
+
+
+/** Whether a plotted value counts for the automatic range of its axis: zero and
+ *  below have no place on a logarithmic one. No control covers a logarithmic
+ *  percentStacked axis; it keeps every value. */
+export function hasPlaceOnAxis(
+  value: number, logBase: number | null | undefined, percentStacked: boolean,
+): boolean {
+  return value > 0 || percentStacked || !((logBase ?? 0) >= 2);
+}
+
+
 /** Build a {@link ValueAxisPlan} for the primary value axis. `dataMin`/`dataMax`
  *  are the raw data extents already massaged by the caller (0-anchoring, pct
  *  normalization, explicit valMin/valMax). `axisLenPt` drives the auto major
- *  unit. Reversal is read from the chart's value-axis orientation. */
+ *  unit. Reversal is read from the chart's value-axis orientation.
+ *  `percentExtent` covers what a percentStacked chart draws beyond its stacks. */
 export function planValueAxis(
   chart: ChartModel,
   dataMin: number,
@@ -638,7 +656,7 @@ export function planValueAxis(
   axisLenPt?: number,
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
-  percentCurveExtent: readonly [number, number] | null = null,
+  percentExtent: readonly [number, number] = [0, 0],
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
@@ -646,18 +664,19 @@ export function planValueAxis(
   // A smoothed percentStacked line can leave the normalized extent (see
   // smoothCurveExtent). Excel 365 then takes the automatic percent unit from
   // the widened range and snaps the bound outward to it: a curve dipping to
-  // -2% gives -20%..100%, one peaking at 106% gives 0%..120%. Only a curve
-  // crossing the normalized bound (below 0 / above 100, or past a negative
-  // stack) widens it; otherwise the plan is unchanged. An authored bound
-  // (`c:scaling` `c:min` / `c:max`) fixes its side: the curve
-  // never widens it, and neither the snap nor the automatic unit reads the
-  // curve beyond it.
-  const snapLow = percentStacked && percentCurveExtent != null && chart.valMin == null
-    && percentCurveExtent[0] < Math.min(dataMin, 0);
-  const snapHigh = percentStacked && percentCurveExtent != null && chart.valMax == null
-    && percentCurveExtent[1] > Math.max(dataMax, 0);
-  const percentMin = snapLow && percentCurveExtent ? percentCurveExtent[0] : dataMin;
-  const percentMax = snapHigh && percentCurveExtent ? percentCurveExtent[1] : dataMax;
+  // -2% gives -20%..100%, one peaking at 106% gives 0%..120%. Error bars do the
+  // same: -25% to 175% gives -50%..200% (PowerPoint control exports of lines,
+  // areas and columns). Only an extent crossing the normalized bound (below 0 /
+  // above 100, or past a negative stack) widens it; otherwise the plan is
+  // unchanged. An authored bound (`c:scaling` `c:min` / `c:max`) fixes its
+  // side: the extent never widens it, and neither the snap nor the automatic
+  // unit reads the extent beyond it. A share plus an error amount can miss 100
+  // by a few ulps, which must not add a unit.
+  const [extentLow, extentHigh] = percentExtent.map(value => Math.round(value * 1e6) / 1e6);
+  const snapLow = percentStacked && chart.valMin == null && extentLow < Math.min(dataMin, 0);
+  const snapHigh = percentStacked && chart.valMax == null && extentHigh > Math.max(dataMax, 0);
+  const percentMin = snapLow ? extentLow : dataMin;
+  const percentMax = snapHigh ? extentHigh : dataMax;
   const authoredMajorUnit = valueAxisUnitInRendererSpace(
     chart.valAxisMajorUnit,
     percentStacked,

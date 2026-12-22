@@ -438,8 +438,11 @@ export function axisFraction(
 
 /** Logarithmic value-axis bounds + gridline decades. Snaps `dataMin` down and
  *  `dataMax` up to whole powers of `base` (Excel's log-axis behavior) and lists
- *  every power-of-base gridline in `[min, max]`. Explicit `<c:scaling><c:min /
- *  max>` override the snapped bounds. A non-positive `dataMin` (log undefined at
+ *  every power-of-base gridline in `[min, max]`. An automatic range always
+ *  contains 1 (base^0), above and below the data alike: PowerPoint control
+ *  exports with line, column, area and scatter charts and with base 2 and 10.
+ *  Explicit `<c:scaling><c:min / max>` override the snapped bounds; the other
+ *  end then keeps the automatic rule (inferred). A non-positive `dataMin` (log undefined at
  *  <= 0) floors to the base's lowest decade at or below the smallest positive
  *  datum, defaulting to `base^0 = 1` when there is none. */
 export function logAxisScale(
@@ -452,8 +455,8 @@ export function logAxisScale(
   // Floor the min to a decade; clamp a non-positive min up to the smallest
   // decade that is still <= the positive max.
   const rawMin = dataMin > 0 ? dataMin : posMax;
-  const minExp = Math.floor(logB(rawMin));
-  const maxExp = Math.ceil(logB(posMax));
+  const minExp = Math.min(0, Math.floor(logB(rawMin)));
+  const maxExp = Math.max(0, Math.ceil(logB(posMax)));
   const finitePow = (exponent: number): number => {
     const value = Math.pow(b, exponent);
     if (value === 0) return Number.MIN_VALUE;

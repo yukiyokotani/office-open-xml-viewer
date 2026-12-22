@@ -46,7 +46,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -57,7 +57,7 @@ import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve } from '../shared/geometry.js';
-import { drawCategoryErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Line chart
@@ -69,6 +69,7 @@ export function renderLineChart(
   ptToPx: number,
   shapeRotationDeg = 0,
 ): void {
+  chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
@@ -171,17 +172,23 @@ export function renderLineChart(
   // conversion to the inner plot rectangle needs the width of the formatted
   // tick labels. This is the same extent used again for the final scale below.
   let dataMin = Infinity; let dataMax = -Infinity;
+  const isLogAxis = chart.valAxisLogBase != null && chart.valAxisLogBase >= 2;
+  const includeInRange = (value: number): void => {
+    if (!hasPlaceOnAxis(value, chart.valAxisLogBase, axisIsPercent)) return;
+    dataMin = Math.min(dataMin, value); dataMax = Math.max(dataMax, value);
+  };
   for (let ci = 0; ci < n; ci++) {
     for (let si = 0; si < chart.series.length; si++) {
       if (isSecondarySeries(chart.series[si])) continue;
       if (!stackedBySeries[si] && chart.series[si].values[ci] == null) continue;
       const v = plotted(si, ci);
-      dataMin = Math.min(dataMin, v); dataMax = Math.max(dataMax, v);
+      includeInRange(v);
     }
   }
   // A smoothed line's automatic axis covers the curve it draws (see
   // smoothCurveExtent), stacked series included. On a percentStacked axis the
-  // curve goes to planValueAxis, which snaps it to the percent unit.
+  // curve and the error bars go to planValueAxis, which snaps them to the
+  // percent unit.
   const smoothedCurveExtent = (si: number, logBase: number | null | undefined) => {
     const series = chart.series[si];
     if (!seriesPaintsSmoothedLine(chart, series, chartExSeriesFormatIndex(series, si))) {
@@ -193,17 +200,13 @@ export function renderLineChart(
       logBase,
     );
   };
-  let percentCurve: [number, number] | null = null;
+  const percentExtent: [number, number] = [0, 0];
   for (let si = 0; si < chart.series.length; si++) {
     if (isSecondarySeries(chart.series[si])) continue;
     const curve = smoothedCurveExtent(si, chart.valAxisLogBase);
     if (!curve) continue;
-    if (axisIsPercent) {
-      percentCurve = percentCurve
-        ? [Math.min(percentCurve[0], curve[0]), Math.max(percentCurve[1], curve[1])]
-        : curve;
-    } else {
-      dataMin = Math.min(dataMin, curve[0]); dataMax = Math.max(dataMax, curve[1]);
+    for (const value of curve) {
+      if (axisIsPercent) widenExtent(percentExtent, value); else includeInRange(value);
     }
   }
   const secondaryCurveValues: number[] = [];
@@ -220,13 +223,11 @@ export function renderLineChart(
       'y',
       index => series.values[index] == null ? null : plotted(si, index),
       value => {
-        dataMin = Math.min(dataMin, value);
-        dataMax = Math.max(dataMax, value);
+        if (axisIsPercent && !isLogAxis) widenExtent(percentExtent, value); else includeInRange(value);
       },
     );
   }
   if (!isFinite(dataMin)) { dataMin = 0; dataMax = 1; }
-  const isLogAxis = chart.valAxisLogBase != null && chart.valAxisLogBase >= 2;
   if (chart.valMin != null) dataMin = axisIsPercent ? chart.valMin * 100 : chart.valMin;
   else if (axisIsPercent && dataMin > 0 && !isLogAxis) dataMin = 0;
   if (chart.valMax != null) dataMax = axisIsPercent ? chart.valMax * 100 : chart.valMax;
@@ -328,7 +329,7 @@ export function renderLineChart(
   let titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
 
   const provisionalPlan = planValueAxis(
-    chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentCurve,
+    chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent,
   );
   const valueAxis = valueAxisPlacement(chart, n);
   const valueRight = valueAxis.labels === 1;
@@ -547,7 +548,7 @@ export function renderLineChart(
   // folds in the CH6 major unit / logBase / orientation; with none set it is
   // byte-identical to the old `valueAxisScale` + linear `toY`.
   const plan = planValueAxis(
-    chart, dataMin, dataMax, ph / ptToPx, axisIsPercent, 'vertical', percentCurve,
+    chart, dataMin, dataMax, ph / ptToPx, axisIsPercent, 'vertical', percentExtent,
   );
   if (plan.max - plan.min === 0) return;
 

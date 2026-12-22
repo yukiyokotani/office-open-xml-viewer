@@ -80,7 +80,7 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, valAxisReversed, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, valAxisReversed, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -94,7 +94,7 @@ import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { clamp, appendCurve, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, appendCurve, leavesPlot, dashPatternForPreset } from '../shared/geometry.js';
 
 import { chartExDataPointFill, chartExDataPointPaint, paintClassicDataPointPath, paintClassicDataPointRect, applyChartExSeriesLineStyle, applyResolvedChartExLineStyle, chartExLegendSeries, resolveChartExLineChain, resolveChartExPointFill, resolveChartExPointLine, chartExSolidLineCarrier } from '../shared/chartex-style.js';
 
@@ -629,7 +629,19 @@ export function renderBarChart(
     return factors ? scaledErrorBars(series.errBars, index => factors[index] ?? 1) : series.errBars;
   };
   let dataMax = 0;
-  let dataMin = 0;
+  // Columns reach to zero; on a logarithmic axis, whose automatic range always
+  // contains 1, to the smallest positive value.
+  let dataMin = hasPlaceOnAxis(0, chart.valAxisLogBase, primaryPercentAxis) ? 0 : 1;
+  const includeInRange = (value: number): void => {
+    dataMax = Math.max(dataMax, value);
+    if (hasPlaceOnAxis(value, chart.valAxisLogBase, primaryPercentAxis)) dataMin = Math.min(dataMin, value);
+  };
+  // What a percentStacked axis draws beyond its stacks: planValueAxis snaps
+  // error bars and curves to the percent unit.
+  const percentExtent: [number, number] = [0, 0];
+  const includeDrawn = (value: number): void => {
+    if (primaryPercentAxis) widenExtent(percentExtent, value); else includeInRange(value);
+  };
   for (let ci = 0; ci < n; ci++) {
     const primaryGroups = new Map<string, ChartSeries[]>();
     for (const series of primaryBarSeries) {
@@ -650,16 +662,13 @@ export function renderBarChart(
         const value = series.values[ci] ?? 0;
         if (isStackedGroup) {
           if (value >= 0) posSum += value; else negSum += value;
-        } else {
-          dataMax = Math.max(dataMax, value);
-          dataMin = Math.min(dataMin, value);
-        }
+        } else includeInRange(value);
       }
       if (isStackedGroup) {
         const scaled = (sum: number): number => isPercentGroup
           ? sum / denominator * percentGroupMultiplier(owner) : sum;
-        dataMax = Math.max(dataMax, scaled(posSum));
-        dataMin = Math.min(dataMin, scaled(negSum));
+        includeInRange(scaled(posSum));
+        includeInRange(scaled(negSum));
       }
     }
   }
@@ -667,8 +676,7 @@ export function renderBarChart(
   const overlayBlanksArePlotted = (series: ChartSeries): boolean => mixed
     && /tacked$/.test(plotGroupBySeries.get(series)?.grouping ?? '');
   // A smoothed overlay line's automatic axis covers the curve it draws (see
-  // smoothCurveExtent), on whichever value axis it rides. On a percentStacked
-  // axis the curve goes to planValueAxis, which snaps it to the percent unit.
+  // smoothCurveExtent), on whichever value axis it rides.
   const overlayCurveExtent = (
     series: ChartSeries,
     logBase: number | null | undefined,
@@ -693,24 +701,13 @@ export function renderBarChart(
   // sizing to the bars alone would clip the line. The line is an unstacked overlay, so each raw datum widens the range
   // directly. Secondary-axis line series are excluded (they own an independent
   // scale, mirrored by the `yOf` split below). `sec` matches the draw-time gate.
-  let percentCurve: [number, number] | null = null;
   for (const s of [...lineSeries, ...areaSeries]) {
     if (sec && isSecondarySeries(s)) continue;
     for (let ci = 0; ci < n; ci++) {
       if (s.values[ci] == null) continue;
-      const value = overlayValue(s, ci);
-      dataMax = Math.max(dataMax, value);
-      dataMin = Math.min(dataMin, value);
+      includeInRange(overlayValue(s, ci));
     }
-    const curve = overlayCurveExtent(s, chart.valAxisLogBase);
-    if (!curve) continue;
-    if (primaryPercentAxis) {
-      percentCurve = percentCurve
-        ? [Math.min(percentCurve[0], curve[0]), Math.max(percentCurve[1], curve[1])]
-        : curve;
-    } else {
-      dataMin = Math.min(dataMin, curve[0]); dataMax = Math.max(dataMax, curve[1]);
-    }
+    overlayCurveExtent(s, chart.valAxisLogBase)?.forEach(includeDrawn);
   }
 
   // Error bars are part of the plotted value geometry. Their endpoints must
@@ -725,10 +722,7 @@ export function renderBarChart(
         categoryIndex => series.values[categoryIndex] == null
           ? null
           : plottedBarValue(seriesIndex, categoryIndex),
-        value => {
-          dataMax = Math.max(dataMax, value);
-          dataMin = Math.min(dataMin, value);
-        },
+        includeDrawn,
       );
     }
   }
@@ -739,11 +733,7 @@ export function renderBarChart(
       'y',
       index => series.values[index] == null
         ? null : mixed ? overlayValue(series, index) : series.values[index],
-      value => {
-        const effective = value;
-        dataMax = Math.max(dataMax, effective);
-        dataMin = Math.min(dataMin, effective);
-      },
+      includeDrawn,
     );
   }
   if (primaryPercentAxis) {
@@ -851,7 +841,7 @@ export function renderBarChart(
         valAxisLenPt,
         primaryPercentAxis,
         isH ? 'horizontal' : 'vertical',
-        percentCurve,
+        percentExtent,
       );
   };
   const { color: catLineColor, width: catLineW } = resolveAxisLine(chart.catAxisLineColor, chart.catAxisLineWidthEmu, ptToPx);
@@ -1840,7 +1830,8 @@ export function renderBarChart(
     let run: Array<{ x: number; y: number; baseY: number }> = [];
     const paintRun = (): void => {
       if (run.length === 0) return;
-      if (dateAxisPlan) {
+      const cut = dateAxisPlan != null || run.some(({ y }) => leavesPlot(y, py0, ph));
+      if (cut) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(px0, py0, pw, ph);
@@ -1866,7 +1857,7 @@ export function renderBarChart(
       )) {
         ctx.stroke();
       }
-      if (dateAxisPlan) ctx.restore();
+      if (cut) ctx.restore();
       run = [];
     };
     for (let ci = 0; ci < lineCount; ci++) {
