@@ -1138,6 +1138,10 @@
   "pptx-026-custom-geometry-text-rect.win.pdf": {
     "source": "e8a60757f0c4b20dfae5cbff29aef947c315f30beaeae947c4a8c0f82b5b9ed4",
     "pdf": "df633e0ca6b65fd0d1047a112b949b70caebb18adebf3f5f8e37e3a7022eceed"
+    },
+  "pptx-027-area-column-line-chart.win.pdf": {
+    "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
+    "pdf": "c6b5272489debce3a6eafd096b6c604c69103de8e07df12c6f6900b2ecc73384"
   },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",

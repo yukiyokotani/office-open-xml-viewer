@@ -669,9 +669,10 @@ fn check_row_preferences(
     }
     // [MS-DOC] 2.6.3 sprmTWidthBefore/sprmTWidthAfter are the preferred widths
     // of the same leading/trailing row parts whose physical widths the grid
-    // projection emits as wBefore/wAfter. Admit them only where both agree, so
-    // the projection is the same whichever one Word lays out from. ftsNil is
-    // the documented absence of a preference.
+    // projection emits as wBefore/wAfter. A stated zero does not move a row
+    // whose stored cells start or end elsewhere: Word draws the stored cells
+    // (observed in its PDF output). Any other value is admitted only where
+    // both agree. ftsNil is the documented absence of a preference.
     for (preference, grid, physical) in [
         (
             source.preferred_before,
@@ -686,6 +687,13 @@ fn check_row_preferences(
     ] {
         match preference {
             None | Some(None) => {}
+            Some(Some(PreferredWidth::Dxa(0))) => {
+                if grid != 0 && physical != 0 {
+                    crate::rejection::ignored_value(
+                        "Word row part of zero preferred width beside stored cells",
+                    );
+                }
+            }
             Some(Some(PreferredWidth::Dxa(value)))
                 if i32::from(value) == if grid == 0 { 0 } else { physical } => {}
             Some(Some(_)) => {
