@@ -304,11 +304,12 @@ export interface DocxCompatProfile {
    * `least`: only a gap of WORD_SQUARE_WRAP_LEAST_GAP_PT or more, and only
    * where it holds the line's first word or its mark (mode 15). `sole`: the
    * only such gap of the column holds the line whatever its first word needs
-   * (modes unset, 11, 12 and 14), save in a paragraph with w:keepLines
-   * that is not the first of its page or column.
+   * (modes unset, 11, 12 and 14), and drawings cut the page into strips for
+   * a paragraph with w:keepLines.
    * `fit`: any gap that holds the first word (the producer setting
    * `__plainTableRowPagination`).
-   * @compatRule word-square-wrap-gap */
+   * @compatRule word-square-wrap-gap
+   * @compatRule word-keep-lines-picture-strips */
   readonly squareWrapGap: 'fit' | 'least' | 'sole';
   /**
    * Compatibility mode 15, the mode of the measured control, for main-body

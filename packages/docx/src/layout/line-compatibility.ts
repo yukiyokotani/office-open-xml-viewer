@@ -660,7 +660,7 @@ export const WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM = defineCompatibilityRule
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'With useFELayout enabled, a visible Latin line with a resolved eastAsia font axis participates in Far East grid metrics even when w:rFonts@hint is absent; inherited automatic spacing keeps the larger of its whole-cell design allocation and one grid pitch multiplied by the inherited spacing value.',
+  description: 'With useFELayout enabled, a visible Latin line with a resolved eastAsia font axis participates in Far East grid metrics even when w:rFonts@hint is absent; inherited automatic spacing keeps the larger of its whole-cell design allocation and one grid pitch multiplied by the inherited spacing value. The cells of a line without East Asian text count from the single line of the face that draws it, not from the eastAsia axis or the 1.3 em East Asian line: Windows Word 16.0.20625 puts Georgia of 14pt at 1.67 lines and 44pt at 3.5 lines at 30 and 63pt on an 18pt grid, where 1.3 em would give 36 and 72pt. A face with no admitted design line counts from its measured box; a face the document records as Far East keeps the 1.3 em line.',
 });
 
 export const WORD_USE_FE_LAYOUT_EMPTY_MARK_GRID_ALLOCATION = defineCompatibilityRule({
@@ -676,7 +676,7 @@ export const WORD_USE_FE_LAYOUT_EMPTY_MARK_GRID_ALLOCATION = defineCompatibility
 });
 
 /** Compatibility projection governed by the useFELayout empty-mark allocation
- * and {@link WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED}. The caller supplies the
+ * and {@link WORD_GRID_SPECIFIED_LINE_CELLS}. The caller supplies the
  * ordinary line-spacing result and the mark's whole-cell grid allocation.
  * Exact spacing is the normative §17.6.5 override. Observed Word output gives
  * signed atLeast values an empty-mark-specific negative/zero/positive boundary. */
@@ -728,16 +728,19 @@ export const WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION = defineCompatibilityRule({
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Word 16.0 build 20430 on Windows, compatibility mode 14, allocates a single-spaced inline-picture line to ceil(natural height / line pitch) whole cells and centers the object in the extra space. ECMA-376 §20.4.2.8 makes inline objects affect line height like glyphs; §17.6.5 and §17.3.1.32 define grid participation but not this tall-object rounding. Library policy reuses the existing grid allocation and centered baseline when inline pictures, charts or shapes supply the natural ascent and the font design height does not exceed that natural box, with automatic or omitted spacing. Smaller objects retain the taller text line\'s grid policy. The Office evidence establishes the single-spaced picture class only; automatic multiples and other inline payloads reuse that allocation without claiming separately measured Office parity. Off-grid, snap-disabled and atLeast lines retain their existing paths, and exact lines follow WORD_INLINE_OBJECT_EXACT_LINE; floating-anchor reference origins are independent. Evidence: issue #1674 / PR #1796 (a 221.2pt picture takes 240pt of grid).',
+  description: 'Word 16.0 build 20430 on Windows, compatibility mode 14, allocates a single-spaced inline-picture line to ceil(natural height / line pitch) whole cells and centers the object in the extra space. ECMA-376 §20.4.2.8 makes inline objects affect line height like glyphs; §17.6.5 and §17.3.1.32 define grid participation but not this tall-object rounding. Library policy reuses the existing grid allocation and centered baseline when inline pictures, charts or shapes supply the natural ascent and the font design height does not exceed that natural box, with automatic or omitted spacing. Smaller objects retain the taller text line\'s grid policy. The Office evidence establishes the single-spaced picture class only; automatic multiples and other inline payloads reuse that allocation without claiming separately measured Office parity. Off-grid and snap-disabled lines retain their existing paths, atLeast lines on the grid follow WORD_GRID_SPECIFIED_LINE_CELLS, and exact lines follow WORD_INLINE_OBJECT_EXACT_LINE; floating-anchor reference origins are independent. Evidence: issue #1674 / PR #1796 (a 221.2pt picture takes 240pt of grid).',
 });
 
-export const WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED = defineCompatibilityRule({
-  id: 'word-grid-at-least-tall-line-unsnapped',
+export const WORD_GRID_SPECIFIED_LINE_CELLS = defineCompatibilityRule({
+  id: 'word-grid-specified-line-cells',
   evidence: {
-    kind: 'regression-test',
-    reference: 'packages/docx/src/line-box-height.test.ts#does not round tall East Asian content up to an additional grid cell',
+    kind: 'office-observation',
+    syntheticFixtureId: 'grid-specified-line-cells',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'An explicitly authored atLeast line on an active document grid keeps the maximum of its natural height, authored minimum, and one pitch instead of rounding tall content to another whole cell. Classification: normative reading of ECMA-376 §§17.3.1.33, 17.18.48 (atLeast) and 17.6.5; not a Word measurement.',
+  description: 'On an active line grid a text or empty-mark line with explicit automatic or atLeast spacing is as high as the larger of the whole cells its single line takes (word-east-asian-grid-line-allocation, WORD_LATIN_DESIGN_GRID_CELLS, WORD_EMPTY_MARK_DESIGN_GRID_CELLS) and the authored spacing: the multiple times the pitch, or the minimum in points, which is not rounded to cells. An atLeast value of zero takes the line off the grid: it keeps its natural height, also below one pitch. ECMA-376 Part 1 sections 17.6.5 and 17.3.1.32 add the pitch to each line and section 17.18.48 makes atLeast a minimum; none says how a line taller than the pitch combines with either. Windows Word controls, 18pt lines grid, 11 and 20pt Calibri text and empty marks, modes 12, 14 and 15 alike: automatic 1.5 gives 27 and 36pt, atLeast 18pt gives 18 and 36pt. Windows Word exports of existing documents agree in both scripts: MS Mincho 12pt at 1.5 on a 14.5pt grid takes 29pt, MS Gothic 14pt atLeast 5pt on a 14.3pt grid takes 28.6pt, HG Maru Gothic on an 18pt grid takes two cells at 14pt under 0.25 lines and one at 11pt under 0.75 lines, Georgia at 2, 2.17 and 3.5 lines takes 36, 39 and 63pt on an 18pt grid. The #1674 controls (WORD_SPECIFIED_TEXT_LINE_BOX) give 24pt for 10pt text and 40 or 60pt for 30pt text under atLeast 24pt on a 20pt grid. atLeast zero: MS Mincho and MS Gothic of 9 to 14pt step by exactly 1.3 em on 15.8 to 21.9pt grids, in table cells too. Library scope: a Latin face without an admitted design single line keeps its natural height above one pitch, as under single spacing, and the line is never lower than its natural height where Latin text, raised text or an inline object stands taller than the East Asian text whose cells are counted; the cells of such a mixed line were not measured. East Asian text in a face that cannot be resolved keeps the 1.3 em line at zero too; Latin text takes the measured font box. Negative atLeast values on text were not measured; such a line keeps its natural height above one pitch. Ruby paragraphs at zero were not measured; their uniform line (word-ruby-paragraph-uniform-line-advance) stays on the grid.',
 });
 
 export const WORD_DEGENERATE_LINE_SPACING_SINGLE = defineCompatibilityRule({
@@ -2214,7 +2217,7 @@ export const WORD_EMPTY_MARK_DESIGN_GRID_CELLS = defineCompatibilityRule({
     version: '16.0.20527 and 16.0.20625',
     platform: 'Windows',
   },
-  description: 'On a lines docGrid an empty paragraph mark with single automatic spacing takes the smallest whole number of cells that holds the single line of its ascii face (WORD_EMPTY_MARK_ASCII_FACE): ceil(single line / pitch) pitches, at least one. Windows Word controls, two empty marks per case, compatibility mode 15: Noto Sans JP marks, whose OS/2 Far East code-page class gives a 1.3 x usWin single line of 1.882 em, take two cells at 10, 11, 12 and 18pt on an 18pt pitch and at 12 and 13pt on a 20pt pitch. The same marks off the grid are exactly one single line high (11, 12 and 13pt Noto Sans JP: 20.7, 22.55 and 24.47pt). Word for Mac exports of the same files agree. Windows Word 16.0.20625 yugrid1 controls (empty marks of 8-24pt between Times New Roman 8pt markers, 18pt pitch, useFELayout off) agree at every size: Yu Mincho (1.673 em, 1.3 x usWin) takes one cell up to 10.5pt, two from 11pt and three from 22pt in mode 15 and in mode 14; MS Mincho (1.3 em) takes one cell up to 12pt and two from 14pt; Calibri (1.221 em) one up to 14pt and two from 16pt. Library scope: the face must supply an admitted design single line (a parsed resource or a reference profile); a Canvas-measured box cannot establish the design height and keeps the established one-cell floor, as for visible text (WORD_LATIN_DESIGN_GRID_CELLS). Marks on the East Asian grid path (word-east-asian-grid-line-allocation), picture-bullet marks and another producer\'s grid boxes (LibreOffice line boxes) keep their own counting. A mark whose paragraph holds only an anchored drawing is outside this rule: Word gave such a 12pt Noto Sans JP mark two 18pt cells like its empty neighbour, but the library lays that paragraph out as an anchor-host line sized by the drawing run (9pt there), and whether Word sizes it by the mark alone or by the larger of mark and run is not measured.',
+  description: 'On a lines docGrid an empty paragraph mark with single automatic spacing (other spacing: WORD_GRID_SPECIFIED_LINE_CELLS) takes the smallest whole number of cells that holds the single line of its ascii face (WORD_EMPTY_MARK_ASCII_FACE): ceil(single line / pitch) pitches, at least one. Windows Word controls, two empty marks per case, compatibility mode 15: Noto Sans JP marks, whose OS/2 Far East code-page class gives a 1.3 x usWin single line of 1.882 em, take two cells at 10, 11, 12 and 18pt on an 18pt pitch and at 12 and 13pt on a 20pt pitch. The same marks off the grid are exactly one single line high (11, 12 and 13pt Noto Sans JP: 20.7, 22.55 and 24.47pt). Word for Mac exports of the same files agree. Windows Word 16.0.20625 yugrid1 controls (empty marks of 8-24pt between Times New Roman 8pt markers, 18pt pitch, useFELayout off) agree at every size: Yu Mincho (1.673 em, 1.3 x usWin) takes one cell up to 10.5pt, two from 11pt and three from 22pt in mode 15 and in mode 14; MS Mincho (1.3 em) takes one cell up to 12pt and two from 14pt; Calibri (1.221 em) one up to 14pt and two from 16pt. Library scope: the face must supply an admitted design single line (a parsed resource or a reference profile); a Canvas-measured box cannot establish the design height and keeps the established one-cell floor, as for visible text (WORD_LATIN_DESIGN_GRID_CELLS). Marks on the East Asian grid path (word-east-asian-grid-line-allocation; there a Latin face without an admitted line counts from its measured box, as Latin text does), picture-bullet marks and another producer\'s grid boxes (LibreOffice line boxes) keep their own counting. A mark whose paragraph holds only an anchored drawing is outside this rule: Word gave such a 12pt Noto Sans JP mark two 18pt cells like its empty neighbour, but the library lays that paragraph out as an anchor-host line sized by the drawing run (9pt there), and whether Word sizes it by the mark alone or by the larger of mark and run is not measured.',
 });
 
 /** ECMA-376 §17.3.1.33 sizes a line from its contents but does not say what a
@@ -2346,14 +2349,6 @@ export function wordUseFeLayoutInheritedGridHeightPx(
   return Math.max(allocatedCellHeightPx, pitchPx * inheritedMultiple);
 }
 
-export function wordGridAtLeastLineHeightPx(
-  naturalPx: number,
-  authoredMinimumPx: number,
-  gridMinimumPx: number,
-): number {
-  return Math.max(naturalPx, authoredMinimumPx, gridMinimumPx);
-}
-
 export function wordDegenerateLineSpacingIsSingle(
   rule: string,
   value: number,
@@ -2365,7 +2360,7 @@ export const WORD_LATIN_DESIGN_GRID_CELLS = defineCompatibilityRule({
   id: 'word-latin-design-grid-cells',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'float-grid-picture-origin',
     application: 'Microsoft Word', version: '16.113.2', platform: 'macOS 27.0' },
-  description: 'Issue #1674 modes 14/15 controls reserve 20/40/40pt for 10/20/30pt Arial single lines on a 20pt grid, including a preceding 20pt line. No-grid and snap-off controls retain natural advances. Apply whole-cell counting only to visible text with an admitted non-Far-East reference design profile. Far-East reference faces, native fallback boxes, ruby, explicit multiples and atLeast spacing retain their established paths; empty marks count cells under WORD_EMPTY_MARK_DESIGN_GRID_CELLS, exact lines do not snap and take WORD_EXACT_LINE_BASELINE, and WORD_SPECIFIED_TEXT_LINE_BOX owns the atLeast and grid auto=1 boxes of its gated ordinary Latin class. Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
+  description: 'Issue #1674 modes 14/15 controls reserve 20/40/40pt for 10/20/30pt Arial single lines on a 20pt grid, including a preceding 20pt line. No-grid and snap-off controls retain natural advances. Apply whole-cell counting only to visible text with an admitted non-Far-East reference design profile. Far-East reference faces, native fallback boxes, ruby, explicit multiples and atLeast spacing follow WORD_GRID_SPECIFIED_LINE_CELLS; empty marks count cells under WORD_EMPTY_MARK_DESIGN_GRID_CELLS, exact lines do not snap and take WORD_EXACT_LINE_BASELINE, and WORD_SPECIFIED_TEXT_LINE_BOX owns the atLeast and grid auto=1 boxes of its gated ordinary Latin class. Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
 });
 
 export function wordLatinDesignGridSingleHeight(natural: number, pitch: number, admittedDesign: number): number {
@@ -2377,6 +2372,18 @@ export function wordLatinDesignGridSingleHeight(natural: number, pitch: number, 
   // allocation (the design height itself carries the same binary rounding).
   return natural > cellsPt && wholeGridExtent(natural, pitch) > cellsPt ? natural : cellsPt;
 }
+
+export const WORD_AT_LEAST_LINE_LEADING_BEFORE = defineCompatibilityRule({
+  id: 'word-at-least-line-leading-before',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'at-least-line-leading-before',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Where an atLeast minimum decides a horizontal line\'s height, the space it adds lies above the line\'s normal box: off the grid the single line, on an active grid its whole cells. The text keeps its place in that box, so its baseline does not move away from the line\'s bottom. ECMA-376 Part 1 section 17.3.1.33 gives only the height. Windows Word controls, 11pt Calibri text beside a 20pt mark, atLeast 18pt, no grid, modes 12, 14 and 15 alike: the baseline is 15.04pt below the line top, its natural 10.47pt ascent plus the whole 4.57pt; centring it would give 12.75pt. Windows Word exports of existing documents show the same steps from and to neighbouring lines for East Asian, Latin and mixed text, in table cells and on a grid. This extends the homogeneous Latin class of WORD_SPECIFIED_TEXT_LINE_BOX and matches ruby (WORD_RUBY_LINE_ASCENT) and vertical lines (WORD_VERTICAL_LINE_CENTRED_BOX). Not covered: lines of a ruby paragraph without ruby, lines a float conditions (the side-gap counterexample of WORD_SPECIFIED_TEXT_LINE_BOX) and turned containers keep the centred box; LibreOffice line boxes follow their own rule.',
+});
 
 export const WORD_SPECIFIED_TEXT_LINE_BOX = defineCompatibilityRule({
   id: 'word-specified-text-line-box',

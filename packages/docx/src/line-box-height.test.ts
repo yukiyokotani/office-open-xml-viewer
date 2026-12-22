@@ -84,17 +84,28 @@ describe('lineBoxHeight — atLeast with an active line grid', () => {
     expect(lineBoxHeight(atLeast(24), 10, 2, 1, grid20)).toBe(24);
   });
 
-  // ECMA-376 defines the authored atLeast minimum and the active grid pitch,
-  // but not this precise tall-line interaction. The unsnapped result below is
-  // retained as observed Windows Word compatibility behavior.
-  it('takes the maximum of content, authored minimum, and one grid pitch', () => {
-    expect(lineBoxHeight(atLeast(18), 12 * YU_ASC, 12 * YU_DESC, 1, grid18, false, 12 * YU, true)).toBeCloseTo(12 * YU, 12);
+  // WORD_GRID_SPECIFIED_LINE_CELLS
+  it('keeps the whole cells of a tall line above a smaller minimum', () => {
+    expect(lineBoxHeight(atLeast(18), 12 * YU_ASC, 12 * YU_DESC, 1, grid18, false, 12 * YU, true)).toBe(36);
+    expect(lineBoxHeight(atLeast(40), 12 * YU_ASC, 12 * YU_DESC, 1, grid18, false, 12 * YU, true)).toBe(40);
   });
-  it('does not round tall East Asian content up to an additional grid cell', () => {
-    // The generic atLeast policy keeps the 33.46px design line. The
-    // separately admitted specified-text path has its own grid contract.
-    expect(lineBoxHeight(atLeast(18), 20 * YU_ASC, 20 * YU_DESC, 1, grid18, false, 20 * YU, true))
+  it('takes a line with a minimum of zero off the grid', () => {
+    expect(lineBoxHeight(atLeast(0), 20 * YU_ASC, 20 * YU_DESC, 1, grid18, false, 20 * YU, true))
       .toBeCloseTo(20 * YU, 12);
+    expect(lineBoxHeight(atLeast(0), 8, 2, 1, grid18, false, 0, true)).toBe(10);
+    expect(lineBoxHeight({ ...atLeast(0), explicit: false }, 8, 2, 1, grid18, false, 0, false)).toBe(10);
+  });
+  it('keeps the whole cells of a tall line above a smaller automatic multiple', () => {
+    const auto = (value: number): LineSpacing => ({ value, rule: 'auto', explicit: true });
+    const height = (value: number, em: number, eastAsian = true) => lineBoxHeight(auto(value), em * YU_ASC, em * YU_DESC,
+      1, grid18, false, em * YU, eastAsian, em * YU, undefined, undefined, 0, eastAsian ? 0 : em * YU);
+    for (const eastAsian of [true, false]) {
+      expect(height(1.5, 10, eastAsian)).toBe(27);
+      expect(height(1.5, 20, eastAsian)).toBe(36);
+      expect(height(2.5, 20, eastAsian)).toBe(45);
+      expect(height(0.25, 10, eastAsian)).toBe(18);
+      expect(height(0.25, 14, eastAsian)).toBe(36);
+    }
   });
   it('preserves automatic whole-cell rounding for inherited-only spacing', () => {
     const inherited = { ...atLeast(18), explicit: false };
@@ -190,7 +201,7 @@ describe('lineBoxHeight — docGrid line-cell rounding (East Asian vs Latin)', (
     // cell count; Yu Mincho's 33.46px design height takes two 20px cells.
     expect(lineBoxHeight(null, 24, 6, 1, grid20, false, 20 * YU, true)).toBe(40);
   });
-  it('allocates admitted Latin single-line design heights to whole grid cells while exact and atLeast retain their paths', () => {
+  it('allocates admitted Latin single-line design heights to whole grid cells except under exact spacing', () => {
     const single = { rule: 'auto' as const, value: 1, explicit: true };
     const height = (rule: typeof single | { rule: 'exact' | 'atLeast'; value: number; explicit: true }, design: number) =>
       lineBoxHeight(rule, 18, 5, 1, grid20, false, design, false, 23,
@@ -198,7 +209,7 @@ describe('lineBoxHeight — docGrid line-cell rounding (East Asian vs Latin)', (
     expect(height(single, 23)).toBe(40);
     expect(height(single, 34.5)).toBe(40);
     expect(height({ rule: 'exact', value: 30, explicit: true }, 23)).toBe(30);
-    expect(height({ rule: 'atLeast', value: 24, explicit: true }, 23)).toBe(24);
+    expect(height({ rule: 'atLeast', value: 24, explicit: true }, 23)).toBe(40);
   });
   it('keeps a Latin line at natural height (one-cell floor), NOT cell-rounded', () => {
     // 22px natural, Latin → max(22, 20) = 22px (Word does not cell-round it).

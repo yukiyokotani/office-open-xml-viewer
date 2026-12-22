@@ -732,7 +732,7 @@ describe('measureParagraph', () => {
     expect(result.contentEndYPt).toBeCloseTo(10 * RESOLVED_EA_RATIO, 12);
   });
 
-  it('matches observed Word spacing for an explicit atLeast line on a body grid', () => {
+  it('takes lines with an atLeast minimum of zero off a body grid', () => {
     const designRatio = 3269 / 2048;
     const designMeasurer: TextMeasurer = {
       context: makeContext(designRatio * 0.8, designRatio * 0.2),
@@ -762,12 +762,11 @@ describe('measureParagraph', () => {
       environment({ documentHasEastAsianText: true }),
     );
 
-    // Windows Word leaves the first explicit-atLeast line at its raw 14pt
-    // design height (slightly over one pitch), then keeps the ordinary line at
-    // one 20pt pitch. This is a compatibility fixture, not a normative claim
-    // that §17.3.1.33 or §17.6.5 defines this exception.
-    expect(result.lines.map((line) => line.advancePt))
-      .toEqual([14 * designRatio, 20]);
+    // WORD_GRID_SPECIFIED_LINE_CELLS: both lines keep their own design height,
+    // the first above the 20pt pitch and the second below it.
+    const [first, second] = result.lines;
+    expect(first!.advancePt).toBeCloseTo(14 * designRatio, 10);
+    expect(second!.advancePt).toBeCloseTo(10 * designRatio, 10);
   });
 
   it('treats an anchor-only paragraph as a paragraph mark', () => {
