@@ -1,7 +1,6 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
 import { topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationRange } from './language-parts.js';
 import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
@@ -22,10 +21,8 @@ import {
 } from '@silurus/ooxml-core';
 import { EAST_ASIAN_RE, LIST_LABEL_PICTURE_INSET_PT } from '../layout/text.js';
 import {
-  wordCjkClosingMarkHangRefused,
   wordInlineObjectPositionedExtentPx,
   wordIsOverflowPunctuation,
-  wordLatinLineEndMarkStaysInside,
   lastCharacterOf,
   wordIdeographicSpaceLineEndAllowanceCount,
   wordVisiblePrefixFitWidthPx,
@@ -67,7 +64,7 @@ import {
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -1329,34 +1326,6 @@ function processTabSegment(
   seg.measuredWidth = tabWidth;
   addToLine(seg, tabWidth, seg.fontSize, tabAscent, tabDescent);
   return;
-}
-
-/** §17.3.1.21: whether `mark`, at the offset `at` yields in `s`, may stand
- * past the line end after `previous`. `next` yields the character after it. */
-function markMayHang(
-  context: BreakOpportunityIteratorContext, s: LayoutTextSeg, mark: string, at: () => number,
-  previous: string | undefined, next: () => string | undefined,
-): boolean {
-  const { overflowPunct, breakerState } = context;
-  // Paragraph-edge hanging is no intrusion into a DrawingML exclusion
-  // (§20.4.2.17). A narrowed float gap owns its full ink.
-  if (!overflowPunct || breakerState.gapTransaction?.endsAtExclusion === true) return false;
-  if (wordLatinLineEndMarkStaysInside(overflowPunct, mark, s.rtl === true ? undefined : previous)) return false;
-  // The mark's own language range where the segment crosses language ranges;
-  // text without ranges reads the segment's own facts, as before languages.
-  const range = s.languageRanges === undefined ? undefined : segmentPunctuationRange(s, at());
-  // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
-  return wordIsOverflowPunctuation(
-    mark,
-    range ? range.langEastAsia : s.eastAsiaLanguage,
-    s.overflowPunctuationEastAsianRun === true,
-    s.script === 'ascii' || s.script === 'highAnsi',
-    s.script === 'complexScript',
-    range ? range.langBidi : s.overflowPunctuationBidiLanguage,
-  )
-    // word-justification-punctuation-hang, the following character taken
-    // across queued segments.
-    && !wordCjkClosingMarkHangRefused(context.cjkClosingMarkHang, mark, next, context.kinsoku, s.verticalRun === true);
 }
 
 /** Whether a joined unit (measureJoinedTextUnit), `fitWidth` wide, fits the
