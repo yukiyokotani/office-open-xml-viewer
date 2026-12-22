@@ -1,4 +1,4 @@
-import { resolveRegionalFormat, resolveCjkFallback, type RegionalFormat, type CjkFallback } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type MathRenderer, type RegionalFormat, type CjkFallback } from '@silurus/ooxml-core';
 /**
  * Server-side rendering helpers. These adapt the browser-bound canvas
  * renderers in `@silurus/ooxml-{pptx,docx,xlsx}` to a user-supplied
@@ -241,6 +241,14 @@ export async function renderSlideNode(
     regionalFormat?: RegionalFormat;
     factory?: NodeCanvasFactory;
     /**
+     * Opt-in OMML equation engine: `math` of the separate `@silurus/ooxml/math`
+     * entry. It needs `factory` and a global `Path2D` of the same canvas
+     * package. Without the option, equations are left out; an equation that
+     * cannot be converted, for example without `Path2D`, shows its authored
+     * preview or a placeholder.
+     */
+    math?: MathRenderer;
+    /**
      * Lazily resolve an embedded image (by zip path + MIME) to a Blob. Pictures
      * and blip fills carry only zip paths now (no inlined base64). Supplying
      * Use the owned presentation session when bytes must come from the source
@@ -297,6 +305,7 @@ export async function renderSlideNode(
         // inject another source; text/shape-only rendering uses an empty Blob.
         fetchImage,
         skipMediaControls: true,
+        ...(opts.math ? { math: opts.math } : {}),
         // Symbol colour probes draw on the caller's own canvas backend.
         ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),
         // Parsed PPTX slides: the parser's colour chain and PowerPoint's

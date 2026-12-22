@@ -66,7 +66,7 @@ pub fn parse_standalone_shape_part(
         )
     })?;
     source.extend_from_slice(package);
-    let mut zip = open_zip_with_limits(source, Some(max_part_bytes), Some(max_total_bytes))?;
+    let mut zip = PptxZip::open_container(source, Some(max_part_bytes), Some(max_total_bytes))?;
     zip.run_operation("standalone-shape", |zip| {
         let xml = read_zip_str(zip, part).map_err(|e| e.to_string())?;
         standalone_xml_limits(zip, &xml, Some(part))?;
