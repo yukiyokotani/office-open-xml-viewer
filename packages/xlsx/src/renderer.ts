@@ -2064,6 +2064,39 @@ function condenseToCell(ctx: CanvasRenderingContext2D, advance: number | undefin
   ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
 }
 
+/**
+ * Shrink to fit (ECMA-376 §18.8.1 `shrinkToFit`: the text is "shrunk to fit
+ * the cell width"): scales the context so that a text of the measured
+ * `advance` takes `room` px. Returns whether it did.
+ *
+ * Windows Excel lowers the font size: `12345` in a column of 1 to 9 characters
+ * prints at 0.6 to 10.4 pt with its proportions kept, and at one baseline
+ * whatever the size under the default bottom alignment (control workbook of
+ * issue #2592, public specimen xlsx-026). So both axes scale, about the
+ * baseline of a bottom-aligned line and the anchor of any other. The context
+ * must hold the font the text paints in.
+ */
+function shrinkToCell(
+  ctx: CanvasRenderingContext2D, advance: number, room: number, pivotX: number, geom: RichCellGeom,
+): boolean {
+  if (!(advance > room) || !(room > 0)) return false;
+  const scale = room / advance;
+  const { baseline, textY } = singleLineVerticalAnchor(geom);
+  let pivotY = textY;
+  if (baseline === 'bottom') {
+    ctx.textBaseline = 'alphabetic';
+    pivotY -= ctx.measureText('0').fontBoundingBoxDescent || 0;
+  }
+  ctx.transform(scale, 0, 0, scale, pivotX * (1 - scale), pivotY * (1 - scale));
+  return true;
+}
+
+/** Whether Shrink to fit applies: §18.8.1 "Not applicable when a cell contains
+ *  multiple lines of text". A number is one line under Wrap Text too. */
+function shrinksToFit(cell: Cell, xf: CellXf): boolean {
+  return !!xf.shrinkToFit && (!xf.wrapText || cell.value.type === 'number');
+}
+
 /** The width a one-line number may paint in a cell `cellW` wide: to one
  *  pixel from the edge it runs toward (both edges when centred). */
 function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddingX: number): number {
@@ -2784,6 +2817,13 @@ function renderQuadrant(
       alignH, alignV, cx: aCx, cy: aCy, cellW: textCellW, cellH: cH, leftPad, paddingX, paddingY,
       lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
     };
+    if (shrinksToFit(cell, xf)) {
+      const width = symbolRuns
+        ? richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
+        : ctx.measureText(painted.text).width;
+      ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
+      shrinkToCell(ctx, width, textCellW - leftPad - paddingX, textX, geom);
+    }
     if (breaksLines && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
       // renders identical wrapped rich text — per-run fonts, super/subscript,
@@ -3428,17 +3468,9 @@ function renderQuadrant(
         alignH, alignV, cx, cy, cellW: textCellW, cellH, leftPad, paddingX, paddingY,
         lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
       };
-      // shrinkToFit: scale context horizontally if text is wider than cell
-      if (xf.shrinkToFit) {
-        const textW = valueWidth();
-        const availW = textCellW - leftPad - paddingX;
-        if (textW > availW && textW > 0) {
-          const scale = availW / textW;
-          const pivotX = alignH === 'right' ? cx + textCellW - paddingX
-            : alignH === 'center' ? cx + cellW / 2
-            : cx + leftPad;
-          ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
-        }
+      let shrunk = false;
+      if (shrinksToFit(cell, xf)) {
+        shrunk = shrinkToCell(ctx, valueWidth(), textCellW - leftPad - paddingX, textX, cellGeom);
       } else if (!text.includes('\n')) {
         // A number the width test shows, painted wider than its cell.
         condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, drawW - indent.right, leftPad - paddingX, paddingX), textX);
@@ -3516,7 +3548,8 @@ function renderQuadrant(
         let overlayMetrics: TextMetrics | null = null;
         const measureOverlay = () => overlayMetrics ??= ctx.measureText(paintText);
         const overlayX = () => {
-          const tW = Math.min(measureOverlay().width, drawW - indent.right - leftPad - paddingX);
+          const tW = shrunk ? measureOverlay().width
+            : Math.min(measureOverlay().width, drawW - indent.right - leftPad - paddingX);
           return {
             x: alignH === 'right' ? cx + textCellW - paddingX - tW
               : alignH === 'center' ? cx + cellW / 2 - tW / 2

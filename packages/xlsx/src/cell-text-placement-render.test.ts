@@ -131,3 +131,36 @@ describe('the "#" fill of a number', () => {
     }
   });
 });
+
+describe('Shrink to fit', () => {
+  const shrink = { shrinkToFit: true };
+
+  it.each([['left', PAD], ['right', 47], ['center', 25]] as const)('lowers the text size in both axes at the %s anchor', (alignH, anchor) => {
+    // 20 glyphs of 7.5 px in the 44 px between the paddings.
+    const fitted = paint(text('x'.repeat(20)), { ...shrink, alignH }, { px: 50 });
+    expect(fitted.scaleX).toBeCloseTo(44 / 150, 10);
+    expect(fitted.scaleY).toBe(fitted.scaleX);
+    const at = alignH === 'left' ? fitted.left : alignH === 'right' ? fitted.right : (fitted.left + fitted.right) / 2;
+    expect(at).toBeCloseTo(anchor, 6);
+  });
+
+  it('keeps the baseline of a bottom-aligned line', () => {
+    const full = paint(text('xx'), shrink, { px: 50 });
+    const fitted = paint(text('x'.repeat(20)), shrink, { px: 50 });
+    expect(full.scaleY).toBe(1);
+    expect(fitted.baseline).toBeCloseTo(full.baseline, 6);
+  });
+
+  it('does not apply to a wrapped text (§18.8.1)', () => {
+    expect(paint(text('xxxxx xxxxx xxxxx'), { ...shrink, wrapText: true }, { px: 50 }).scaleX).toBe(1);
+  });
+
+  it('applies to a merged cell whose anchor is scrolled out of view', () => {
+    const value = text('x'.repeat(40));
+    const seen = paint(value, shrink, { px: 50, merged: true });
+    const scrolled = paint(value, shrink, { px: 50, merged: true, scrolled: true });
+    expect(scrolled.scaleX).toBeCloseTo(seen.scaleX, 10);
+    expect(scrolled.scaleY).toBeCloseTo(seen.scaleY, 10);
+    expect(scrolled.left).toBeCloseTo(seen.left - 50, 6);
+  });
+});
