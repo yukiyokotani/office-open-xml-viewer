@@ -265,11 +265,6 @@ export interface DocxCompatProfile {
    */
   readonly justifiedInterwordCompression: boolean;
   /**
-   * Compatibility mode other than 15 (including omitted).
-   * @compatRule word-overlong-head-after-anchor
-   */
-  readonly preservePre15AnchorLine: boolean;
-  /**
    * Compatibility mode 14.
    * @compatRule word-mode14-tight-anchor-line-rewrap
    * @compatRule word-mode14-tight-anchor-top-touch
@@ -285,6 +280,16 @@ export interface DocxCompatProfile {
    * @compatRule word-through-wrap-line-step-advance
    */
   readonly throughWrapStepsLines: boolean;
+  /** How a line takes the free gaps beside a drawing with square wrapping.
+   * `least`: only a gap of WORD_SQUARE_WRAP_LEAST_GAP_PT or more, and only
+   * where it holds the line's first word or its mark (mode 15). `sole`: the
+   * only such gap of the column holds the line whatever its first word needs
+   * (modes unset, 11, 12 and 14), save in a paragraph with w:keepLines
+   * that is not the first of its page or column.
+   * `fit`: any gap that holds the first word (the producer setting
+   * `__plainTableRowPagination`).
+   * @compatRule word-square-wrap-gap */
+  readonly squareWrapGap: 'fit' | 'least' | 'sole';
   /**
    * Compatibility mode 15, the mode of the measured control, for main-body
    * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
@@ -475,10 +480,10 @@ export function buildDocxCompatProfile(
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,
-    preservePre15AnchorLine: !mode15,
     mode14TightAnchor: mode14,
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
+    squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
     // OpenType independence is measured in mode 14 only.

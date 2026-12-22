@@ -264,6 +264,7 @@ function model(paragraphs: DocParagraph[] = [
     footnotes: [],
     endnotes: [],
     fontFamilyClasses: {},
+    settings: { compatibilityMode: 15 },
   } as unknown as DocxDocumentModel;
 }
 
@@ -1183,6 +1184,32 @@ describe('line-relative wrap frames across containers and objects', () => {
     // starts at 40, so its counterfactual line must first move to 90.
     expect(result.drawings[0]!.flowBounds.yPt).toBe(95);
     expect(result.lines[0]!.bounds.yPt).toBeGreaterThanOrEqual(135);
+  });
+
+  it.each([12, 14, 15])('sets a paragraph of an anchor alone, indented past the only gap, as Word does in mode %s', (mode) => {
+    const host = paragraph(anchoredImageRuns({
+      occurrenceId: 'past-gap', verticalRelativeFrom: 'paragraph', horizontalOffsetPt: 30, widthPt: 500,
+    }));
+    (host as { indentLeft: number }).indentLeft = 40;
+    const [line] = bodyParagraphs([host], mode)[0]!.lines;
+    // The picture is 40pt high: beside it before mode 15, else below it.
+    expect(line!.bounds.yPt < 40).toBe(mode !== 15);
+  });
+
+  // WORD_SQUARE_WRAP_GAP (3) is a rule of the other stories.
+  it('does not break a word in the only gap beside a square drawing of a mode 14 header', () => {
+    const document = model();
+    document.settings = { compatibilityMode: 14 };
+    const runs = () => [...anchoredImageRuns({
+      occurrenceId: 'sole-gap', verticalRelativeFrom: 'paragraph', horizontalOffsetPt: 30, widthPt: 500,
+    }), textRun('ABCDEFGH')];
+    document.body = [paragraph(runs())];
+    document.headers.default = { body: [paragraph(runs())] };
+    const { header, body } = layoutDocument(document,
+      createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages[0]!.layers;
+    const lineCount = (nodes: typeof body) => nodes.flatMap((node) => node.kind === 'paragraph' ? node.lines : []).length;
+    expect(lineCount(body)).toBeGreaterThan(1);
+    expect(lineCount(header)).toBe(1);
   });
 
   it('uses the same retained line frame in a header story', () => {
