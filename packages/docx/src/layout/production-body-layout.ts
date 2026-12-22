@@ -1515,6 +1515,8 @@ function layoutBodyStory(
               : { ...result.layout,
                   noteLineEndBoundaries: result.measured.markOnly ? Object.freeze([]) : paragraphSourceBoundaries(result.measured) }),
             ...(continuation ? { noteSourceStart: continuation } : {}),
+            ...(request.source.story === 'footnote' && paragraph.widowControl === false
+              ? { noteWidowControlOff: true as const } : {}),
           }, result.layout)
         : result.layout;
       previousParagraph = paragraph;

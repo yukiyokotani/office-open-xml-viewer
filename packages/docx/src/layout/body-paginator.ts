@@ -37,6 +37,7 @@ import {
   type UprightBlockRegistration,
 } from './upright-block-index.js';
 import {
+  WORD_ROW_FOOTNOTE_START,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
 } from './table-compatibility.js';
@@ -142,6 +143,7 @@ import {
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
+  footnoteReferenceLineExtents,
 } from './note-reference-ownership.js';
 import { exactRetainedColumnBalanceTarget } from './column-balance-frontier.js';
 import { composeCanonicalSectionFlow } from './section-flow-composition.js';
@@ -5733,6 +5735,7 @@ function* paginateBodyPassSteps(
           reservePt: notes.reservePt,
           chargePt: flowChargePt(acquired) + notes.reservePt,
         });
+        const offered = acquired;
         const seenCandidates = new Set<string>();
         // Admission decides fit exactly as page containment will check it
         // (invariants.ts, through the shared layout-precision predicate):
@@ -5756,6 +5759,54 @@ function* paginateBodyPassSteps(
             state.flow.cursorBlockPt + chargePt,
             activeBlockEndPt(state) - state.footnoteReservePt - reservePt,
           );
+        // WORD_ROW_FOOTNOTE_START: the row that would move for its minimum
+        // height is cut instead, at the first of these places where the last
+        // note above the cut can start: below a reference that follows the
+        // minimum, at the minimum, above a reference within it. The notes of
+        // the rows before it stay whole.
+        void WORD_ROW_FOOTNOTE_START;
+        const rowBesideFootnoteStart = (offered: typeof acquired, before: typeof acquired) => {
+          const minimumPt = before.minimumRowExtentPt;
+          if (minimumPt === undefined || candidateUprightEnd || services.allowFootnoteContinuation !== true) return null;
+          const { heightPt: bandPt, widthPt } = location.availableBounds;
+          const idsBefore = before.requiresFreshFlowRegion ? [] : footnoteIdsInRetainedSlice(before.layout);
+          const rowTopPt = before.requiresFreshFlowRegion ? 0 : flowChargePt(before);
+          const lines = footnoteReferenceLineExtents(offered.layout)
+            .filter(({ belowPt }) => belowPt > rowTopPt).sort((a, b) => b.belowPt - a.belowPt);
+          const following = lines.filter(({ abovePt }) => abovePt + 1e-6 >= minimumPt);
+          const inMinimum = lines.length > following.length;
+          const splitsNote = compat.rowStaysAboveFootnoteStart;
+          const tryCut = (extentPt: number, startsNote: boolean) => {
+            // Below its minimum the row is cut as on a page no other enlarges.
+            const held = extentPt < minimumPt ? requestAt(extentPt, extentPt) : requestAt(extentPt);
+            if (held.requiresFreshFlowRegion || held.minimumRowExtentPt !== undefined
+              || held.layout.clipBounds !== undefined) return null;
+            const heldPt = flowChargePt(held);
+            if (heldPt <= rowTopPt || (extentPt < minimumPt && heldPt > extentPt + 1e-6)) return null;
+            const ids = footnoteIdsInRetainedSlice(held.layout);
+            // The row occupies its minimum, also where its lines end above it.
+            const rowEndPt = Math.max(minimumPt, heldPt);
+            const start = footnoteAdmissionForIds(ids, widthPt,
+              startsNote && ids.length > idsBefore.length ? Math.max(0, bandPt - rowEndPt) : undefined);
+            // §17.3.1.44: a note does not start with one line of several.
+            const cut = start.continuations[0]?.cursor;
+            if (cut?.blockIndex === 0 && cut.lineIndex === 1 && !cut.widowControlOff) return null;
+            return admittedEndFits(rowEndPt, start.reservePt) ? { acquired: held, notes: start } : null;
+          };
+          for (const { belowPt } of following) {
+            const cut = belowPt <= bandPt ? tryCut(belowPt, true) : null;
+            if (cut) return cut;
+          }
+          const atMinimum = tryCut(splitsNote && !inMinimum && following.length > 0
+            ? Math.min(bandPt, following.at(-1)!.abovePt) : minimumPt, splitsNote);
+          // Nothing above the row: a cut above its reference gains it no page.
+          if (atMinimum || !splitsNote || (!state.flow.pageHasContent && before.requiresFreshFlowRegion)) return atMinimum;
+          for (const { abovePt } of lines.slice(following.length)) {
+            const cut = tryCut(abovePt, true);
+            if (cut) return cut;
+          }
+          return null;
+        };
         while (
           !acquired.requiresFreshFlowRegion
           // The page's start is placed where it is with the band decided for it.
@@ -5835,6 +5886,11 @@ function* paginateBodyPassSteps(
             && acquired.layout.clipBounds !== undefined && availableBlockExtentPt > 0) || authoredTrackRetry
             ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
             : requestAt(availableBlockExtentPt);
+          const heldRow = rowBesideFootnoteStart(offered, acquired);
+          if (heldRow) {
+            ({ acquired, notes } = heldRow);
+            break;
+          }
           if (acquired.requiresFreshFlowRegion && !state.flow.pageHasContent && availableBlockExtentPt > 0) {
             // WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY: the notes go with the
             // row, so a fresh page leaves it no more than this band. A row

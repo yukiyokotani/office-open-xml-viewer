@@ -37,6 +37,12 @@ export interface DocxCompatProfile {
    */
   readonly pageWideFootnoteArea: boolean;
   /**
+   * Compatibility mode 15 leaves an atLeast row on the page where its minimum
+   * height fits beside the start of its footnote.
+   * @compatRule word-row-footnote-start
+   */
+  readonly rowStaysAboveFootnoteStart: boolean;
+  /**
    * Compatibility mode 15 balances the final body columns and flows
    * document-end notes through the section columns.
    * @compatRule word-page-wide-endnote-area
@@ -459,6 +465,7 @@ export function buildDocxCompatProfile(
   const noTabHangInd = flag(settings?.noTabHangInd);
   return Object.freeze({
     pageWideFootnoteArea: mode15,
+    rowStaysAboveFootnoteStart: mode15 && settings?.__plainTableRowPagination !== true,
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'

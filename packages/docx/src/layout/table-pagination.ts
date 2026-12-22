@@ -452,6 +452,10 @@ export interface TableFragmentResult {
    * repeated header rows: its notes start on the next page, where the body
    * goes on above them (WORD_REPEATED_HEADER_ROW_ADMISSION, round 3). */
   readonly defersFootnote?: true;
+  /** The fragment ends before an atLeast row that moves for its minimum
+   * height: the least height in which the row is cut instead
+   * (WORD_ROW_FOOTNOTE_START). */
+  readonly minimumRowExtentPt?: number;
   readonly nextCursor: TableFragmentCursor | null;
   readonly requiresFreshPage: boolean;
   readonly floatingTablePlacements?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -3960,6 +3964,7 @@ function takeTableFragmentPass(
   const selected: SelectedRow[] = [];
   /** The cantSplit row this pass hands to the row selection. */
   let splitCantSplitRowIndex = -1;
+  let minimumRow: Pick<TableFragmentResult, 'minimumRowExtentPt'> = {};
   const admissionRows: TableRowLayoutInput[] = [];
   const spacedAdmissionTracks = source.input.rows[0]?.spacingGeometry
     ? tablePrefixTracks(source.input, context.services) : null;
@@ -4354,9 +4359,12 @@ function takeTableFragmentPass(
       // holds them and the row.
       const takesHeaderRows = context.repeatedHeaderRowAdmission === 'next-unit'
         && context.availableHeightPt - availablePt + wholeHeightPt <= context.freshPageHeightPt + EPSILON_PT;
+      if (row.heightRule === 'atLeast') {
+        minimumRow = { minimumRowExtentPt: context.availableHeightPt - availablePt + row.heightPt! };
+      }
       if (selected.some((item) => item.ownership === 'source'
         && !(takesHeaderRows && item.input.repeatedHeader))) break;
-      return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+      return passOf({ fragment: null, ...minimumRow, nextCursor: cursor, requiresFreshPage: true });
     }
 
     // Floating overflow is not defined by §17.4.57. The retained floating
@@ -4602,6 +4610,7 @@ function takeTableFragmentPass(
     ...(selected.some((row) => row.exactPastBand === true) ? { exactRowPastBand: true as const } : {}),
     ...(selected.some((row) => row.cellUnitPastBand === true) ? { cellUnitPastBand: true as const } : {}),
     ...(selected.some((row) => row.defersFootnote === true) ? { defersFootnote: true as const } : {}),
+    ...minimumRow,
     nextCursor,
     requiresFreshPage: false,
     floatingTablePlacements: fragment.resolvedFloatingTables,

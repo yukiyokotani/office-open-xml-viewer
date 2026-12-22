@@ -43,12 +43,14 @@ const textOf = (block: Block): string[] => (block.kind === 'table'
   ? block.rows.flatMap((item) => item.cells.flatMap((entry) => entry.blocks.flatMap((child) => textOf(child.layout as Block))))
   : block.lines.map((line) => line.placements.map((item) => (item.kind === 'text' ? item.text : '')).join('')));
 const NO_STORY = { default: null, first: null, even: null };
-const layout = (body: readonly object[], compatibilityMode: number, footnotes: readonly object[] = []) => {
+const layout = (
+  body: readonly object[], compatibilityMode: number, footnotes: readonly object[] = [], options: object = {},
+) => {
   const model = {
     body, section: SECTION, headers: NO_STORY, footers: NO_STORY, footnotes, endnotes: [], fontFamilyClasses: {},
     settings: { compatibilityMode },
   } as unknown as DocxDocumentModel;
-  return layoutDocument(model, createLayoutServices(model, { measureContext: canvas(), localMetrics: FACES }),
+  return layoutDocument(model, createLayoutServices(model, { measureContext: canvas(), localMetrics: FACES, ...options }),
     { currentDateMs: 0 });
 };
 const pagesOf = (body: readonly object[], mode: number) => layout(body, mode).pages
@@ -92,5 +94,90 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
     expect(bottom).toBeLessThanOrEqual(noteTop + 1e-6);
     expect(Math.max(...owner.layers.notes.map((node) => node.flowBounds.yPt + node.flowBounds.heightPt)))
       .toBeLessThanOrEqual(220 + 1e-6);
+  });
+
+  // WORD_ROW_FOOTNOTE_START
+  describe('beside the start of the note it refers to', () => {
+    const noteRef = run('', { noteRef: { kind: 'footnote', id: 'n1' }, vertAlign: 'super' });
+    // A row of nine lines and a 60pt minimum, `leftPt` above the end of the page, with an eight-line note
+    // below a separator of 6pt: per page, the lines of the row and of the note.
+    const pages = (leftPt: number, mode: number, refLine = 1, noteLines = 8) => {
+      const content = paras('l', 9).map((entry, index) => (
+        index + 1 === refLine ? { ...entry, runs: [...entry.runs, noteRef] } : entry));
+      return layout([...paras('p', 20 - leftPt / 10), table(row([content], 60)), para('z')], mode,
+        [{ id: 'n1', text: '', content: paras('n', noteLines) }], { allowFootnoteContinuation: true }).pages.map((page) => {
+        const lines = page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l'));
+        return [lines.length, Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)];
+      });
+    };
+
+    it('is cut at its minimum in compatibility mode 15, and the note goes on below', () => {
+      expect(pages(100, 15)).toEqual([[6, 3], [3, 5]]);
+      expect(pages(80, 15)).toEqual([[6, 1], [3, 7]]);
+    });
+
+    it('leaves the note of a row before it whole', () => {
+      const first = para('q', [noteRef]);
+      const result = layout([...paras('p', 8), table(row([[first]]), row([paras('l', 9)], 60)), para('z')], 15,
+        [{ id: 'n1', text: '', content: paras('n', 5) }], { allowFootnoteContinuation: true });
+      expect(result.pages[0]!.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, 0)).toBeCloseTo(56, 6);
+      expect(result.pages[0]!.layers.body.flatMap((node) => textOf(node as Block)).at(-1)).toBe('q1');
+    });
+
+    it('moves where not one line of the note fits beside its minimum', () => {
+      expect(pages(70, 15)).toEqual([[0, 0], [9, 8]]);
+    });
+
+    it('moves before mode 15 unless the whole note fits beside its minimum', () => {
+      for (const mode of [12, 14]) {
+        expect(pages(100, mode)).toEqual([[0, 0], [9, 8]]);
+        expect(pages(110, mode, 1, 4)).toEqual([[6, 4], [3, 0]]);
+      }
+    });
+
+    it.each([12, 14, 15])('starts the note of a reference that follows its minimum, or is cut above it (mode %d)', (mode) => {
+      expect(pages(100, mode, 8)).toEqual([[8, 1], [1, 7]]);
+      expect(pages(90, mode, 8)).toEqual([[mode === 15 ? 7 : 6, 0], [mode === 15 ? 2 : 3, 8]]);
+    });
+
+    it('is cut above a reference whose note cannot start, in mode 15', () => {
+      expect(pages(70, 15, 4)).toEqual([[3, 0], [6, 8]]);
+      expect(pages(70, 14, 4)).toEqual([[0, 0], [9, 8]]);
+    });
+
+    it('is cut above its second note, and the first one goes on below', () => {
+      const second = run('', { noteRef: { kind: 'footnote', id: 'n2' }, vertAlign: 'super' });
+      const content = paras('l', 9).map((entry, index) => (
+        index === 0 || index === 4 ? { ...entry, runs: [...entry.runs, index ? second : noteRef] } : entry));
+      const result = layout([...paras('p', 11), table(row([content], 60)), para('z')], 15,
+        [{ id: 'n1', text: '', content: paras('n', 8) }, { id: 'n2', text: '', content: paras('o', 2) }],
+        { allowFootnoteContinuation: true });
+      expect(result.pages.map((page) => page.layers.body.flatMap((node) => textOf(node as Block))
+        .filter((value) => value.startsWith('l')).length)).toEqual([4, 5]);
+      expect(result.pages[0]!.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, 0)).toBeCloseTo(26, 6);
+    });
+
+    it('is not cut above its second reference where it starts the page', () => {
+      const second = run('', { noteRef: { kind: 'footnote', id: 'n2' }, vertAlign: 'super' });
+      const content = paras('l', 17).map((entry, index) => (
+        index === 0 || index === 8 ? { ...entry, runs: [...entry.runs, index ? second : noteRef] } : entry));
+      const { pages: [first] } = layout([table(row([content], 180))], 15,
+        [{ id: 'n1', text: '', content: paras('n', 1) }, { id: 'n2', text: '', content: paras('o', 1) }],
+        { allowFootnoteContinuation: true });
+      expect(first!.layers.body.flatMap((node) => textOf(node as Block)).length).toBeGreaterThan(8);
+    });
+
+    it('needs two lines of a note paragraph of several, unless its widow control is off', () => {
+      const note = (widowControl: boolean) => [{ ...para('n1', [
+        { type: 'break', breakType: 'line' }, run('n2'), { type: 'break', breakType: 'line' }, run('n3'),
+        { type: 'break', breakType: 'line' }, run('n4')]), widowControl }];
+      const linesOf = (leftPt: number, widowControl: boolean) => layout(
+        [...paras('p', 20 - leftPt / 10), table(row([[para('l1', [noteRef]), ...paras('m', 8)]], 60)), para('z')], 15,
+        [{ id: 'n1', text: '', content: note(widowControl) }], { allowFootnoteContinuation: true },
+      ).pages[0]!.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => /^[lm]/.test(value)).length;
+      expect(linesOf(80, false)).toBe(6);
+      expect(linesOf(80, true)).toBe(0);
+      expect(linesOf(90, true)).toBe(6);
+    });
   });
 });
