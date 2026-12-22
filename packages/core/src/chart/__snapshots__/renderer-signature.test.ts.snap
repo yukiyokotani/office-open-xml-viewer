@@ -502,20 +502,35 @@ lineTo 620,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
 save
+beginPath
+rect 88.8,30.1,531.2,305.35
+clip
+save
 set fillStyle=#4472C4
 beginPath
 arc 240.5714,199.7389,26.9894,0,6.2832
 fill fs=#4472C4 ga=1
 restore
+restore
+save
+beginPath
+rect 88.8,30.1,531.2,305.35
+clip
 save
 beginPath
 arc 392.3429,64.0278,38.1687,0,6.2832
 fill fs=#4472C4 ga=1
 restore
+restore
+save
+beginPath
+rect 88.8,30.1,531.2,305.35
+clip
 save
 beginPath
 arc 544.1143,131.8833,31.9343,0,6.2832
 fill fs=#4472C4 ga=1
+restore
 restore
 restore"
 `;

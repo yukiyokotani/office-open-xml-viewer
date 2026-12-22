@@ -729,7 +729,8 @@ export function renderBarChart(
       );
     }
   }
-  for (const series of [...lineSeries, ...areaSeries]) {
+  // Error bars of areas are drawn on the mixed route only.
+  for (const series of mixed ? [...lineSeries, ...areaSeries] : lineSeries) {
     if (sec && isSecondarySeries(series)) continue;
     forEachErrorBarEndpoint(
       { ...series, errBars: overlayErrors(series) },
