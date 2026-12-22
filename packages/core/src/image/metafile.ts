@@ -3,6 +3,8 @@
 // image path (`raster-or-metafile.ts`) keeps its own sizing; this module is
 // reached only through the opt-in entry.
 
+import { activeFontSet, releaseFaces } from '../fonts/font-registry.js';
+import { loadNativeRouteSentinels } from '../fonts/route-sentinels.js';
 import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS } from './pixel-budget.js';
 import { isEmf, isWmf, renderWmfToBitmap } from './wmf.js';
 
@@ -204,9 +206,18 @@ export async function renderMetafileToBitmap(
       + 'installOffscreenCanvasShim and installImageBitmapShim from @silurus/ooxml/node first.');
   }
   const { width, height } = metafileTarget(bytes, options);
-  if (!emf) return renderWmfToBitmap(bytes, width, height);
-  // Loaded like the document path loads it: a WMF needs no EMF player, and a
-  // static import here would add namespace code to every format entry.
-  const { renderEmfToBitmap } = await import('./emf.js');
-  return (await renderEmfToBitmap(bytes, width, height)).bitmap;
+  // The players ask through these faces whether an installed symbol font draws
+  // a code (`symbolCodeCoverage`), as they do in documents. Without them the
+  // question is decided on metrics that a face without the code can pass, and
+  // an equation's `=` comes out as a missing-glyph box.
+  const sentinels = await loadNativeRouteSentinels(activeFontSet()).catch(() => null);
+  try {
+    if (!emf) return await renderWmfToBitmap(bytes, width, height);
+    // Loaded like the document path loads it: a WMF needs no EMF player, and a
+    // static import here would add namespace code to every format entry.
+    const { renderEmfToBitmap } = await import('./emf.js');
+    return (await renderEmfToBitmap(bytes, width, height)).bitmap;
+  } finally {
+    if (sentinels) releaseFaces(sentinels);
+  }
 }

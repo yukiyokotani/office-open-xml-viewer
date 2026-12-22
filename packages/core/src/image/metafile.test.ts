@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SENTINEL_FAMILIES } from '../fonts/route-sentinels.js';
 import { metafileSize, metafileTarget, renderMetafileToBitmap } from './metafile.js';
 import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS } from './pixel-budget.js';
 
@@ -157,5 +158,30 @@ describe('renderMetafileToBitmap without a drawing environment', () => {
     vi.stubGlobal('OffscreenCanvas', class {});
     vi.stubGlobal('createImageBitmap', undefined);
     await expect(renderMetafileToBitmap(emf([0, 0, 2540, 1270]))).rejects.toThrow('needs a canvas');
+  });
+});
+
+describe('renderMetafileToBitmap with a font set', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // An installed `Symbol` without private-use entries passes the metric
+  // comparison the players fall back to, so `=` became a missing-glyph box.
+  it('gives the players the faces their symbol-font question needs, then removes them', async () => {
+    const fonts = new Set<{ family: string }>();
+    const whileDrawing: string[][] = [];
+    vi.stubGlobal('document', { fonts });
+    vi.stubGlobal('FontFace', class {
+      constructor(readonly family: string) {}
+      async load() { return this; }
+    });
+    vi.stubGlobal('createImageBitmap', async () => ({}));
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor() { whileDrawing.push([...fonts].map((face) => face.family)); }
+      getContext() { return null; }
+    });
+    await renderMetafileToBitmap(placeable([0, 0, 1440, 720], 1440));
+    await renderMetafileToBitmap(emf([0, 0, 2540, 1270]));
+    expect(whileDrawing).toEqual([SENTINEL_FAMILIES, SENTINEL_FAMILIES]);
+    expect(fonts.size).toBe(0);
   });
 });
