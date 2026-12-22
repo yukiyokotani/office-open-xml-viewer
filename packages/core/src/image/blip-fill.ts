@@ -2,6 +2,7 @@ import type { Fill } from '../types/common.js';
 import type { BlipEffectFill } from './blip-effects.js';
 import type { EffectBuffer } from './blip-blur.js';
 import { imageEffectFrame } from './image-effect-frame.js';
+import { hexRgb } from '../shape/hex-rgb.js';
 import { resolveFill } from '../shape/paint.js';
 import { withStrictBrushSurfaces } from '../canvas/strict-brush-surface.js';
 import { drawImageCropped, imageNaturalSize } from './crop.js';
@@ -147,8 +148,7 @@ export function effectFillPixels(
     const data = new Uint8ClampedArray(input.width * input.height * 4);
     if (fill.fillType === 'solid') {
       const h = fill.color.replace(/^#/, '');
-      const rgba = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
-      rgba.push(h.length === 8 ? parseInt(h.slice(6), 16) : 255);
+      const rgba = [...hexRgb(h), h.length === 8 ? parseInt(h.slice(6), 16) : 255];
       const frame = input.frame ?? { x: 0, y: 0, width: input.width, height: input.height };
       // A preceding grow changes the effect grid, not the authored fill box.
       // The fast solid path has the same bounds as resolveFill/fillRect below.

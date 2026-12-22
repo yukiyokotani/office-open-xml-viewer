@@ -58,6 +58,7 @@ import {
   renderChart,
   crispOffset,
   buildCustomPath as buildCustomPathCore,
+  hexRgb,
   hexToRgba as hexToRgbaCore,
   resolveFill as resolveFillCore,
   withPatternCoordinateSpace,
@@ -7090,13 +7091,7 @@ function buildExtrusion(
   let rgb: [number, number, number] = [64, 64, 64];
   if (sp3d.extrusionClr) {
     const hex = sp3d.extrusionClr.replace('#', '');
-    if (hex.length >= 6) {
-      rgb = [
-        parseInt(hex.slice(0, 2), 16),
-        parseInt(hex.slice(2, 4), 16),
-        parseInt(hex.slice(4, 6), 16),
-      ];
-    }
+    if (hex.length >= 6) rgb = hexRgb(hex);
   }
   return { offsetX: off.x, offsetY: off.y, rgb };
 }
