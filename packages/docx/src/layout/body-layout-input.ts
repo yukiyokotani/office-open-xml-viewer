@@ -24,7 +24,8 @@ import {
 import type { DeepReadonly, LayoutDiagnostic, SourceRef } from './types.js';
 import type { LayoutParagraphBlock } from './layout-source-store.js';
 import {
-  wordContinuousSectionRole,
+  wordSectionMarkRole,
+  wordSectionStartReplacesPageBreak,
   wordHiddenParagraphPageBreakEntries,
 } from './body-pagination-compatibility.js';
 
@@ -177,14 +178,9 @@ export interface BodyParagraphSourceInput {
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph carries note shapes
    * after its own content (parser-model withNoteShapeHostParagraph). */
   readonly carriedAnchorRuns?: true;
-  /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph is only its mark, with no
-   * content (carried note shapes included), no anchors (bookmarks, comment
-   * ranges) and no numbering,
-   * borders or shading. */
-  readonly markOnly?: true;
-  /** Mutually exclusive Word/LibreOffice section-mark spacing interop role
-   * (WORD_CONTINUOUS_SECTION_MARK_SPACING). */
-  readonly continuousSectionRole?:
+  /** Mutually exclusive Word/LibreOffice section-mark interop role
+   * (WORD_CONTINUOUS_SECTION_MARK_SPACING, WORD_SECTION_MARK_PAGE_BREAK). */
+  readonly sectionMarkRole?:
     | 'collapse-mark'
     | 'drop-previous-after';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
@@ -246,11 +242,11 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       /** The authored families the break line is measured with (parser-model
        * breakLineFamilies). */
       breakLineFamilies?: readonly string[];
-      /** The next entry is the §14.8.3.38 split mark that the line replaces
-       * where layout places it (compatibility mode 15). */
-      breakLineSplitMark?: true;
       /** The splitter discarded preserved spaces before this break. */
       breakLineSpaces?: true;
+      /** WORD_SECTION_MARK_PAGE_BREAK: the following section start opens the
+       * page this break asks for. */
+      sectionStartReplacesBreak?: true;
     }>
   | Readonly<{
       kind: 'begin-section';
@@ -546,14 +542,17 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
         ? Object.freeze({ kind: 'authored-break' as const, source: entry.source, break: 'pageBreakBefore' as const })
         : entry;
     }
+    if (wordSectionStartReplacesPageBreak(acquired.sequence, index, acquired.compat.splitPageBreakMark)) {
+      return Object.freeze({ ...entry, sectionStartReplacesBreak: true as const });
+    }
     if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') return entry;
-    const continuousSectionRole = wordContinuousSectionRole(acquired.sequence, index);
-    if (continuousSectionRole === undefined) return entry;
+    const sectionMarkRole = wordSectionMarkRole(acquired.sequence, index, acquired.compat.splitPageBreakMark);
+    if (sectionMarkRole === undefined) return entry;
     return Object.freeze({
       ...entry,
       block: Object.freeze({
         ...entry.block,
-        continuousSectionRole,
+        sectionMarkRole,
       }),
     });
   });

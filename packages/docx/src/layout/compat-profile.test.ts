@@ -73,6 +73,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     ww11IndentRules: s.ww11IndentRules === true,
     doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
     noTabHangInd: s.noTabHangInd === true,
+    splitPageBreakMark: false,
   };
 }
 
@@ -181,6 +182,14 @@ describe('DocxCompatProfile', () => {
           .toBe(settings.compatibilityMode === 15
             || (settings.footnoteLayoutLikeWW8 === true && !hasColumnBands));
       }
+    }
+  });
+
+  it('keeps the mark of a page break on a line of its own only before mode 15', () => {
+    for (const compatibilityMode of MODES) {
+      expect(buildDocxCompatProfile({ compatibilityMode, splitPgBreakAndParaMark: true }).splitPageBreakMark)
+        .toBe(compatibilityMode !== 15);
+      expect(buildDocxCompatProfile({ compatibilityMode, splitPgBreakAndParaMark: false }).splitPageBreakMark).toBe(false);
     }
   });
 

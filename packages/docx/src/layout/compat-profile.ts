@@ -379,6 +379,10 @@ export interface DocxCompatProfile {
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
+  /** Whether a paragraph ending in a page break keeps its mark as a line of
+   * its own after the break; mode 15 ignores the setting.
+   * @compatRule word-section-mark-page-break */
+  readonly splitPageBreakMark: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -387,7 +391,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'compatibilityMode' | 'footnoteLayoutLikeWW8' | 'adjustLineHeightInTable' | 'useFeLayout'
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
-  | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'
+  | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'splitPgBreakAndParaMark' | 'doNotUseHtmlParagraphAutoSpacing'
   | 'characterSpacingControl'>>
   & {
     readonly __footnoteColumnBands?: boolean;
@@ -492,6 +496,7 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    splitPageBreakMark: !mode15 && flag(settings?.splitPgBreakAndParaMark),
   });
 }
 

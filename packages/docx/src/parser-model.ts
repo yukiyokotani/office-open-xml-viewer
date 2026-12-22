@@ -1382,20 +1382,6 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
     // after its own content: drawings and anchors, never text.
     ...(carriesAnchorRuns ? { carriedAnchorRuns: true as const } : {}),
-    // A paragraph that is only its mark: no content (carried note shapes
-    // included), nothing that anchors (bookmarks §17.13.6.2, comment ranges
-    // §17.13.4) and nothing a mark paints by itself (numbering, borders,
-    // shading).
-    ...(paragraph.runs.length === 0
-      && !carriesAnchorRuns
-      && !paragraphHasUnavailableDrawing(paragraph)
-      && (paragraph.bookmarks?.length ?? 0) === 0
-      && (paragraph.commentMarks?.length ?? 0) === 0
-      && paragraph.numbering == null
-      && !paragraph.borders
-      && !paragraph.shading
-      ? { markOnly: true as const }
-      : {}),
     ...(pageOwnedAnchorOccurrenceIds.length === 0 ? {} : { pageOwnedAnchorOccurrenceIds }),
   });
 }
@@ -1503,26 +1489,20 @@ export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagra
  * so the public BodyElement carries no private field. */
 type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sectionBreak' }> & {
   __breakLine?: DocParagraph;
-  /** The next element is a split mark that layout drops where it places the line. */
-  __breakLineSplitMark?: boolean;
 };
-type PageBreakLineFacts = Readonly<{ line: DocParagraph; splitMark: boolean }>;
-const pageBreakLines = new WeakMap<BodyElement, PageBreakLineFacts>();
+const pageBreakLines = new WeakMap<BodyElement, DocParagraph>();
 
-function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
-  return pageBreakLines.get(element)
-    ?? (element.__breakLine
-      ? { line: element.__breakLine, splitMark: element.__breakLineSplitMark === true }
-      : undefined);
+function pageBreakLine(element: InternalBreakLineCarrier): DocParagraph | undefined {
+  return pageBreakLines.get(element) ?? element.__breakLine;
 }
 
 /** Layout input of a break line: the line to measure, and whether the
  * paragraph's pageBreakBefore (§17.3.1.23) starts a page before it. Layout
  * applies both together or neither, so a context that keeps the earlier path
  * also keeps the earlier single transition. */
-function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: SourceRef) {
-  if (!facts) return {};
-  const { __breakLineSpaces, ...line } = facts.line as DocParagraph & { __breakLineSpaces?: true };
+function breakLineEntryFields(breakLine: DocParagraph | undefined, source: SourceRef) {
+  if (!breakLine) return {};
+  const { __breakLineSpaces, ...line } = breakLine as DocParagraph & { __breakLineSpaces?: true };
   const startsPage = line.pageBreakBefore;
   line.pageBreakBefore = false;
   return {
@@ -1532,7 +1512,6 @@ function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: Sou
       type: 'paragraph' as const,
     },
     ...(startsPage === true ? { breakLineStartsPage: true as const } : {}),
-    ...(facts.splitMark ? { breakLineSplitMark: true as const } : {}),
     breakLineFamilies: breakLineFamilies(line),
   };
 }
@@ -1560,24 +1539,22 @@ function detachPageBreakLine<T extends InternalBreakLineCarrier>(
   consumeOwned: boolean,
   fixed: boolean,
   neighbourhood?: AutomaticSpacingNeighbourhood,
-): [T, PageBreakLineFacts | undefined] {
+): [T, DocParagraph | undefined] {
   const raw = element.__breakLine;
   const line = raw?.beforeAutospacing
     ? { ...raw, ...resolveAutomaticParagraphMarginsPt(raw, fixed, neighbourhood) }
     : raw;
-  if (!line && element.__breakLineSplitMark === undefined) return [element, undefined];
-  const facts = line ? { line, splitMark: element.__breakLineSplitMark === true } : undefined;
+  if (!line) return [element, undefined];
   if (consumeOwned) {
     delete element.__breakLine;
-    delete element.__breakLineSplitMark;
-    return [element, facts];
+    return [element, line];
   }
-  const { __breakLine: _privateLine, __breakLineSplitMark: _privateSplitMark, ...rest } = element;
-  return [rest as T, facts];
+  const { __breakLine: _privateLine, ...rest } = element;
+  return [rest as T, line];
 }
 
-function attachPageBreakLine<T extends BodyElement>(element: T, facts: PageBreakLineFacts | undefined): T {
-  if (facts) pageBreakLines.set(element, facts);
+function attachPageBreakLine<T extends BodyElement>(element: T, line: DocParagraph | undefined): T {
+  if (line) pageBreakLines.set(element, line);
   return element;
 }
 

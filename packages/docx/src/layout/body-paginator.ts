@@ -976,42 +976,36 @@ function documentHasColumns(input: BodyLayoutInput): boolean {
 }
 
 /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the entry the paginator lays out next
- * after a page break (past its retained split mark), when it is the one
- * successor #2505 r10/r12 measured with more than one control; otherwise
- * 'decline', which keeps the earlier path. Admitted, and nothing else, by the
- * parser's raw source scan (parser break_line_source: WordprocessingML
- * elements only, read before any Markup Compatibility processing, for a
- * direct child of w:body): the body paragraph right after
- * the break paragraph, of text only (an empty paragraph included, no break of
- * any kind, no section properties, no field open around it, a shown mark),
- * carrying no note shapes, without a frame, pageBreakBefore or a
- * section-mark collapse. A
- * table, a hidden paragraph the body loop consumes, and anything else keep
- * the earlier path (each was measured by one control or none). A retained
- * split mark is passed over only when it is nothing but its mark (#2505 r9):
- * one that carries an anchor (a bookmark or comment range, which resolve
- * where the mark is laid out) or paints by itself keeps the earlier path,
- * where it is laid out. */
+ * after a page break, when it is the one successor #2505 r10/r12 measured
+ * with more than one control; otherwise 'decline', which keeps the earlier
+ * path. Admitted, and nothing else, by the parser's raw source scan (parser
+ * break_line_source: WordprocessingML elements only, read before any Markup
+ * Compatibility processing, for a direct child of w:body): the body
+ * paragraph right after the break paragraph, of text only (an empty
+ * paragraph included, no break of any kind, no section properties, no field
+ * open around it, a shown mark), carrying no note shapes, without a frame,
+ * pageBreakBefore or a section-mark collapse. A table, a hidden paragraph
+ * the body loop consumes, and anything else keep the earlier path (each was
+ * measured by one control or none). */
 function effectiveBreakLineSuccessor(
   sequence: BodyLayoutInput['sequence'],
   breakIndex: number,
-  splitMark: boolean,
-  sectionPageIndex?: number,
+  sectionPageIndex: number,
 ): number | 'decline' {
-  if (splitMark) {
-    const mark = sequence[breakIndex + 1];
-    if (mark?.kind !== 'body-block' || mark.block.kind !== 'paragraph' || mark.block.markOnly !== true) {
-      return 'decline';
-    }
-  }
-  let index = breakIndex + (splitMark ? 2 : 1);
-  // The splitter emits both the page break and its section boundary.
-  // Only pass over a boundary that can stand for the break.
+  let index = breakIndex + 1;
+  // Pass over a section boundary only where it stands for the break
+  // (WORD_SECTION_MARK_PAGE_BREAK), with the mark that owns no page.
+  const breakEntry = sequence[breakIndex];
+  const replaced = breakEntry?.kind === 'authored-break' && breakEntry.sectionStartReplacesBreak === true;
+  const markBetween = replaced && sequence[index]?.kind === 'body-block';
+  if (markBetween) index += 1;
   const boundary = sequence[index];
-  if (sectionPageIndex !== undefined && boundary?.kind === 'begin-section'
+  if (replaced && boundary?.kind === 'begin-section'
     && boundary.section.startType === 'nextPage') {
     const incoming = sectionContextForPage(boundary.section, sectionPageIndex);
     if (incoming.columns.length > 1 || sectionWritingMode(incoming) !== 'horizontal-tb') return 'decline';
+    // The mark is what follows the break; nothing of the next section does.
+    if (markBetween) return index;
     index++;
   }
   const entry = sequence[index];
@@ -1024,7 +1018,7 @@ function effectiveBreakLineSuccessor(
     && block.framed === undefined
     && block.textFrameMember !== true
     && !block.pageBreakBefore
-    && block.continuousSectionRole === undefined
+    && block.sectionMarkRole === undefined
     && (block.pageOwnedAnchorOccurrenceIds?.length ?? 0) === 0
     ? index
     : 'decline';
@@ -3721,11 +3715,6 @@ function* paginateBodyPassSteps(
   let currentEntryResume: () => PageEntryResume = () => ({ kind: 'entry', entryIndex: 0 });
   let resumeEntry: PageEntryResume | undefined;
   let restartEntryIndex = 0;
-  // WORD_PAGE_BREAK_LINE_OCCUPANCY: the split-mark entry the last break line
-  // replaced (the mark is then not laid out), or -1. A break that applies its
-  // line commits its transition at the mark, so the destination page's
-  // checkpoint holds this decision for a replay that starts there.
-  let skippedSplitMarkEntryIndex = -1;
   let pageAcceptances: string[] = [];
   let restorePageCheckpoint: () => PageEntryResume = () => { throw new Error('Missing page note checkpoint'); };
   let installModernNoteArea = () => {};
@@ -3746,7 +3735,6 @@ function* paginateBodyPassSteps(
     const savedPendingFrame = pendingFrameRun;
     const savedAutomatic = automaticPageStartEntryIndex;
     const savedHard = standaloneHardPageStartEntryIndex;
-    const savedSkippedSplitMark = skippedSplitMarkEntryIndex;
     const savedAutomaticColumn = automaticColumnStart;
     const savedContinuousNotePage = continuousSectionNotePage;
     const allocationCount = allocations.length;
@@ -3784,7 +3772,6 @@ function* paginateBodyPassSteps(
       pendingFrameRun = savedPendingFrame;
       automaticPageStartEntryIndex = savedAutomatic;
       standaloneHardPageStartEntryIndex = savedHard;
-      skippedSplitMarkEntryIndex = savedSkippedSplitMark;
       automaticColumnStart = savedAutomaticColumn;
       continuousSectionNotePage = savedContinuousNotePage;
       registeredAnchorPage = -1; registeredAnchorKeys.clear();
@@ -4149,26 +4136,17 @@ function* paginateBodyPassSteps(
     if (entry.kind === 'consume-source') {
       continue;
     }
-    // WORD_PAGE_BREAK_LINE_OCCUPANCY: a split mark the break line replaces.
-    if (entryIndex === skippedSplitMarkEntryIndex) continue;
     if (entry.kind === 'authored-break') {
-      // A split mark retained in the model (§14.8.3.38) follows the break;
-      // the transition after them both decides whether the line applies.
-      const splitMark = entry.breakLineSplitMark === true;
       // The line applies only before a measured successor; the same resolved
       // entry is the destination page's standalone start below.
       const successor = entry.break === 'page' && entry.breakLine
-        ? effectiveBreakLineSuccessor(input.sequence, entryIndex, splitMark,
-          entry.breakLineSpaces ? state.flow.pageIndex : undefined)
+        ? effectiveBreakLineSuccessor(input.sequence, entryIndex, state.flow.pageIndex)
         : 'decline';
       const lineApplies = successor !== 'decline'
         && (yield* placeBreakLine(entryIndex, entry));
       previousParagraph = null;
-      // Compatibility mode 15 ignores the split mark where the line applies
-      // (#2505 r9); elsewhere the mark is laid out as before.
-      skippedSplitMarkEntryIndex = splitMark && lineApplies ? entryIndex + 1 : -1;
-      // Leave the transition to the section entry when it owns the break.
-      if (lineApplies && typeof successor === 'number' && input.sequence[successor - 1]?.kind === 'begin-section') continue;
+      // WORD_SECTION_MARK_PAGE_BREAK: the section entry owns the transition.
+      if (entry.sectionStartReplacesBreak) continue;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
@@ -4231,7 +4209,7 @@ function* paginateBodyPassSteps(
         const incomingSection = sectionContextForPage(entry.section, state.flow.pageIndex);
         if (incomingSection.columns.length <= 1
           && sectionWritingMode(incomingSection) === 'horizontal-tb'
-          && effectiveBreakLineSuccessor(input.sequence, entryIndex, false) !== 'decline') {
+          && effectiveBreakLineSuccessor(input.sequence, entryIndex, state.flow.pageIndex) !== 'decline') {
           yield* placeBreakLine(entryIndex, entry);
         }
       }
@@ -4321,7 +4299,7 @@ function* paginateBodyPassSteps(
     }
     const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
     if (block.kind === 'paragraph') {
-      if (block.continuousSectionRole === 'collapse-mark') {
+      if (block.sectionMarkRole === 'collapse-mark') {
         continue;
       }
       if (block.pageBreakBefore && resumed?.kind !== 'paragraph') {
@@ -4336,7 +4314,7 @@ function* paginateBodyPassSteps(
         : paragraphGapAdjustment(previousParagraph, block, previousAfterPt,
           block.spaceBeforePt,
           paragraphGapFoldOf(compat));
-      const spacingOverlap = block.continuousSectionRole === 'drop-previous-after'
+      const spacingOverlap = block.sectionMarkRole === 'drop-previous-after'
         ? previousAfterPt
         : spacing.overlap;
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: the preceding in-flow cursor,
@@ -4551,14 +4529,14 @@ function* paginateBodyPassSteps(
             if (nextBlock.kind === 'paragraph') {
               // WORD_CONTINUOUS_SECTION_MARK_SPACING: a collapsed mark takes
               // no space here either; the section start that follows ends the set.
-              if (nextBlock.continuousSectionRole === 'collapse-mark') continue;
+              if (nextBlock.sectionMarkRole === 'collapse-mark') continue;
               if (nextBlock.pageBreakBefore) break;
               const previousAfterPt = previousKeepParagraph.spaceAfterPt;
               const gap = paragraphGapAdjustment(previousKeepParagraph, nextBlock, previousAfterPt,
                 nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
               suppressSpaceBefore = gap.suppressBefore;
               if (!nextBlock.textFrameMember) {
-                const overlap = nextBlock.continuousSectionRole === 'drop-previous-after'
+                const overlap = nextBlock.sectionMarkRole === 'drop-previous-after'
                   ? previousAfterPt : gap.overlap;
                 keepSetExtentPt = Math.max(state.flow.regionStartBlockPt - location.cursorPt.yPt,
                   keepSetExtentPt - overlap);
