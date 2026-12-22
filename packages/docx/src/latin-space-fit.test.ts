@@ -63,6 +63,8 @@ describe('selected-face Latin inter-word space fit', () => {
     // A word in two runs is one word.
     expect(texts(20, [word('E'), { ...word('F'), joinPrev: true }])).toEqual(['A B C D EF']);
     expect(texts(19.9, [word('E'), { ...word('F'), joinPrev: true }])).toEqual(['A B C D ', 'EF']);
+    // The spaces before the word do not count, in one run or in two.
+    expect(texts(22, [word(' '), word('E')])).toEqual(['A B C D  E']);
   });
 
   it('gives each space of a mixed-face line its own floor', () => {

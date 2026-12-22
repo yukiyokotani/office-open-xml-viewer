@@ -268,14 +268,18 @@ export function textBeforeWordOverflows(
   advance: (segment: LayoutTextSeg, text: string) => number,
 ): boolean {
   let end = naturalWidth;
+  let inSpaces = false;
   for (let index = line.length - 1; index >= 0 && end > band; index -= 1) {
     const item = line[index]!;
-    if (!('text' in item)) return false;
-    const spaces = trailingSpaceCount(item.text);
-    // Measured within the item: a space alone can take another face.
-    if (spaces > 0) return !fitsLineWidth(
-      end - advance(item, item.text) + advance(item, item.text.slice(0, -spaces)), band);
+    const spaces = 'text' in item ? trailingSpaceCount(item.text) : 0;
+    if (!('text' in item) || (inSpaces && spaces === 0)) return inSpaces && !fitsLineWidth(end, band);
+    if (spaces > 0 && spaces < item.text.length) {
+      // Measured within the item: a space alone can take another face.
+      return !fitsLineWidth(end - advance(item, item.text) + advance(item, item.text.slice(0, -spaces)), band);
+    }
+    // A segment of the last word, or of nothing but spaces before it.
     end -= item.measuredWidth;
+    inSpaces ||= spaces > 0;
   }
   return false;
 }
