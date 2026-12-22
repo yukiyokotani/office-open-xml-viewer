@@ -40,7 +40,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { axisLabelAscentPx, drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement } from '../shared/axis.js';
+import { axisLabelAscentPx, drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement, plotTopMarginPx } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -273,7 +273,8 @@ export function renderLineChart(
     ? dataTableBaseH + dataTableGap
     : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
     + catTitleH + legBottomH;
-  const phEst = h - padT - padB;
+  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const phEst = h - Math.max(padT, topMargin) - padB;
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
   // edge, so its length is the plot height. Null when there is no secondary axis.
@@ -400,7 +401,7 @@ export function renderLineChart(
   // Pad based on actual label metrics rather than magic percents so an explicit
   // <c:txPr sz="1000"> (10pt) correctly compresses the plot area.
   const pad = {
-    t: padT,
+    t: Math.max(padT, topMargin + valueLabelTopExtraH),
     r: titleRightBandW,
     b: padB,
     l: titleLeftBandW,
@@ -481,7 +482,7 @@ export function renderLineChart(
     titleTopPad = titleBand.topPad;
     titleH = titleBand.bandH;
     padT = titleH + legTopH + valAxFontPx / 2 + 2 + valueLabelTopExtraH + categoryTopBandH;
-    pad.t = padT;
+    pad.t = Math.max(padT, topMargin + valueLabelTopExtraH);
     lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
       titleBand,
       legendReserve: leg,

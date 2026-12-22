@@ -21,7 +21,7 @@ import { indexChartPlotGroups } from '../plot-groups.js';
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
 
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths, plotTopMarginPx } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, axisTickOutwardExtentPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
 import { forEachErrorBarEndpoint, drawSecondaryValueAxis } from '../shared/secondary-axis.js';
@@ -321,8 +321,11 @@ export function renderScatterChart(
   const primaryXLabelBottomExtraH = xLabelsAbove ? 0 : primaryXLabelExtraH;
   // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
   const pad = {
-    t: titleBand.bandH + legTopH + yAxLabelFontPx / 2 + 2 + secondaryXLabelHeight + valueLabelTopExtraH
-      + (xLabelsAbove ? catAxisLabelBandH(xAxLabelFontPx) : 0),
+    t: Math.max(
+      titleBand.bandH + legTopH + yAxLabelFontPx / 2 + 2 + secondaryXLabelHeight + valueLabelTopExtraH
+        + (xLabelsAbove ? catAxisLabelBandH(xAxLabelFontPx) : 0),
+      plotTopMarginPx(ctx, chart, h, yAxLabelFontPx, ptToPx) + valueLabelTopExtraH,
+    ),
     r: legRightW + (yLabelsRight ? w * 0.12 : plotRightPad(leg, chart.legendOverlay === true, w * 0.05)) + secondaryYLabelWidth,
     b: (chart.catAxisHidden || xLabelsAbove ? h * 0.04 : catAxisLabelBandH(xAxLabelFontPx) + primaryXLabelBottomExtraH) + catTitleH + legBottomH,
     l: (chart.valAxisHidden || yLabelsRight ? w * 0.04 : w * 0.12) + valTitleW + legLeftW,
