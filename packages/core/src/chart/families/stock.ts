@@ -728,7 +728,8 @@ export function renderStockChart(
       stockSeries,
       cats,
       true,
-      toX,
+      // The painter passes the one-based ordinal of the category.
+      ordinal => toX(ordinal - 1),
       toYFor(stockSeries),
       ph,
       ptToPx,
