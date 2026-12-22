@@ -514,6 +514,8 @@ export function cursiveCells(
   return cells;
 }
 
+/** A noncharacter: no face draws it, so it measures as the missing glyph. */
+const UNDRAWN = '\u{10fffe}';
 const MISSING_CONTROL_FAMILY = '__ooxml_wmf_missing_face_control_5b2e__';
 
 /** Whether `face`, at the weight and style the text paints with (`styleWeight`,
@@ -532,7 +534,8 @@ export function symbolCodeCoverage(
   function createProbe() {
     const family = scopeServedFontFamilies(quoteCssFontFamily(face), families);
     const draws = createFontDrawsTextProbe(ctx, `${styleWeight}${PROBE_EM}px ${family}`);
-    return (text: string) => draws(text) ?? compareMissingFace(ctx, family, styleWeight, text);
+    const drawsUnlikeMissing = createMissingFaceProbe(ctx, family, styleWeight);
+    return (text: string) => draws(text) ?? drawsUnlikeMissing(text);
   }
   return (code) => {
     let covered = known.get(code);
@@ -545,17 +548,24 @@ export function symbolCodeCoverage(
   };
 }
 
-function compareMissingFace(ctx: AnyCtx, family: string, styleWeight: string, text: string): boolean {
-  // Without a conclusive route, retain the original same-code comparison
-  // against a deliberately absent family.
-  const geometry = (prefix: string) => {
+/** The comparison for a canvas without a conclusive route: a drawn code
+ *  measures differently from itself in a deliberately absent family, and from a
+ *  missing glyph in the same font. The first alone passes for any installed face
+ *  on a Node canvas, which places the box of a glyph the face lacks by the
+ *  face's own metrics. The second alone passes for a glyph that another host
+ *  font supplies. */
+function createMissingFaceProbe(ctx: AnyCtx, family: string, styleWeight: string): (text: string) => boolean {
+  const geometry = (prefix: string, text: string) => {
     ctx.font = `${styleWeight}${PROBE_EM}px ${prefix}${quoteCssFontFamily(MISSING_CONTROL_FAMILY)}, serif`;
     const m = ctx.measureText(text);
     return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
   };
-  const selected = geometry(`${family}, `);
-  const missing = geometry('');
-  return !selected.every((value, index) => Object.is(value, missing[index]));
+  const same = (a: number[], b: number[]) => a.every((value, index) => Object.is(value, b[index]));
+  let undrawn: number[] | undefined;
+  return (text) => {
+    const selected = geometry(`${family}, `, text);
+    return !same(selected, geometry('', text)) && !same(selected, undrawn ??= geometry(`${family}, `, UNDRAWN));
+  };
 }
 
 /** The DC state text output reads; PlayState in wmf.ts satisfies it. */
