@@ -162,10 +162,12 @@ describe('word-justification-punctuation-hang', () => {
     }
   });
 
-  it('keeps a Latin period hanging under the kashida types (outside the measured CJK scope)', () => {
-    const body = para([textRun('a'.repeat(36) + '. more')], 'lowKashida');
-    const [first] = lines(body, { compatibilityMode: 15 });
-    expect(text(first!)).toBe('a'.repeat(36) + '.');
+  it('hangs no Latin mark where the policy hangs none', () => {
+    // A word that fills the line is cut before its mark.
+    for (const mark of ['.', '\u201d']) {
+      const [first] = lines(para([textRun('a'.repeat(36) + `${mark} more`)], 'lowKashida'), { compatibilityMode: 15 });
+      expect(text(first!), mark).toBe('a'.repeat(36));
+    }
   });
 
   // The policy is admitted only for the measured class: ordinary left-to-right

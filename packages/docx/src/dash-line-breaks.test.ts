@@ -262,6 +262,20 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     }
   });
 
+  it('hangs no closing mark of a unit after a dash', () => {
+    // WORD_JUSTIFICATION_PUNCTUATION_HANG: none in a table cell or in mode 15,
+    // with or without a document grid.
+    for (const table of [true, false]) for (const sectionProperties of ['', '<w:docGrid w:type="lines" w:linePitch="360"/>']) {
+      for (const eastAsia of ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR', 'en-US']) {
+        const lines = (content: string) => wrapped(content, { widthPt: 50, table, eastAsia, sectionProperties });
+        expect(lines(r('aaaa\u2014\u201cbbbb\u201d')), eastAsia).toBe('aaaa\u2014|\u201cbbbb|\u201d');
+        expect(lines(runs(['aaaa\u2014)', 'bbbb'])), eastAsia).toBe('aaaa\u2014|)bbbb');
+        // The same mark without a dash.
+        expect(lines(r('\u201cbbbb\u201d')), eastAsia).toBe('\u201cbbbb|\u201d');
+      }
+    }
+  });
+
   it.each(['\u200d', '\u0301', '\ufe0f', '\u200c'])('starts no line with the cluster extender %j of a seam', (extender) => {
     const options: Options = { widthPt: 30, eastAsia: 'zh-CN', table: true };
     expect(wrapped(runs(['\u5b57', `${extender}\u2014`, '1']), options)).toBe(`\u5b57${extender}\u2014|1`);

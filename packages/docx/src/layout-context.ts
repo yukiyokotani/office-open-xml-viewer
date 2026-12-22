@@ -344,10 +344,13 @@ function normalizeGridKind(type: string | null | undefined): SectionGridContext[
   }
 }
 
+/** `hangMeasured`: a hang is measured without a document grid, and in the
+ * bounded Japanese paragraph-OFF class (w2144-kinoff controls) on one too.
+ * A policy that hangs nothing holds on a grid. */
 function withCjkClosingMarkHang(
-  policy: CjkClosingMarkHang | undefined,
+  policy: CjkClosingMarkHang | undefined, hangMeasured: boolean,
 ): { cjkClosingMarkHang?: CjkClosingMarkHang } {
-  return policy === undefined ? {} : { cjkClosingMarkHang: policy };
+  return policy === undefined || (policy !== 'none' && !hangMeasured) ? {} : { cjkClosingMarkHang: policy };
 }
 
 /** A paragraph context outside the measured class of
@@ -607,9 +610,9 @@ function resolveParagraphLayoutContextFor(
     ),
     // word-justification-punctuation-hang, admitted only for the measured
     // class: an ordinary (non-frame), left-to-right paragraph of an admitted
-    // story position (StoryContext.closingMarkHangAdmitted) in a horizontal,
-    // grid-free section, with overflowPunct on and a measured alignment. A
-    // table cell never hangs the mark.
+    // story position (StoryContext.closingMarkHangAdmitted) in a horizontal
+    // section, with overflowPunct on and a measured alignment. A table cell
+    // never hangs the mark.
     ...withCjkClosingMarkHang(wordCjkClosingMarkHang(
       paragraph.alignment,
       story.closingMarkHangAdmitted === true
@@ -617,12 +620,7 @@ function resolveParagraphLayoutContextFor(
         && paragraph.overflowPunct !== false
         && !baseRtl
         && section.textDirection === 'lrTb'
-        && section.sectionFlow === undefined
-        // The bounded Japanese paragraph-OFF class is measured with and
-        // without a document grid (w2144-kinoff controls); the ON policy is
-        // measured grid-free only.
-        && ((!isSectionLineGrid(section.grid.kind) && !characterGridActive)
-          || (paragraphOffAdmitted && paragraph.kinsoku === false)),
+        && section.sectionFlow === undefined,
       insideTableCell,
       // The retained paragraph fact only admits the ON hanging extension.
       // Paragraph-OFF edge policy is resolved independently above.
@@ -630,7 +628,8 @@ function resolveParagraphLayoutContextFor(
       settings.compat.cjkClosingMarkHangProfile,
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
-    )),
+    ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
+      || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
       nested: story.containers.length > 0 || story.headerFooterHosted === true,

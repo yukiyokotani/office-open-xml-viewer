@@ -178,8 +178,9 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // per-language tables were added (every paragraph then took the
     // established rules), except that a Latin word wider than its line is
     // cut before a mark that does not fit (18 of the paragraphs,
-    // WORD_OVERLONG_TOKEN_EMERGENCY_BREAK). A change to the established
-    // rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('1f652cd4');
+    // WORD_OVERLONG_TOKEN_EMERGENCY_BREAK) and that no mark hangs on a
+    // document grid in mode 15 (WORD_JUSTIFICATION_PUNCTUATION_HANG). A
+    // change to the established rules changes it.
+    expect(digest(lines.join('\n\n'))).toBe('6037f445');
   }, 120_000);
 });

@@ -541,10 +541,10 @@ describe('a Latin word with combining marks', () => {
 describe('a mark hanging past the band under the tables', () => {
   it('hangs no mark in compatibility mode 15', () => {
     // A left-aligned paragraph hangs no mark (WORD_JUSTIFICATION_PUNCTUATION_HANG):
-    // a hang the tables would make takes the established placement.
+    // the word before the mark moves down with it (WORD_KINSOKU_TABLES).
     const options: Options = { settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 },
       paragraph: { overflowPunct: true } };
-    expect(lines(['ab hello hello word ’ヾゝ'], options)).toEqual(['ab hello hello word ', '’ヾゝ']);
+    expect(lines(['ab hello hello word ’ヾゝ'], options)).toEqual(['ab hello hello ', 'word ’ヾゝ']);
   });
 
   it('hangs exactly one final mark of the hanging set by its advance in compatibility mode 14', () => {
