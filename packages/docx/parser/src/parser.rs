@@ -6,13 +6,14 @@ use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{parse_xsd_bool, DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
 use ooxml_common::fill::{parse_fill_rect, parse_tile};
 use ooxml_common::ns::{attr_ns, is_w_ns, is_wp_ns, math, relationships, wordprocessingml};
-use ooxml_common::package_session::{
-    PackageEntryStream, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageEntryStream;
 use ooxml_common::rels::{
     parse_rels as parse_opc_rels, relationship_part_path, resolve_part_name, RelTarget, TargetMode,
 };
-use ooxml_common::resource::ResourceUsage;
+use ooxml_common::resource::OoxmlFormat;
+use ooxml_common::retained_package::{
+    read_zip_bytes, read_zip_string, FormatPackage, RetainedPackage,
+};
 // Production parses go through `ooxml_common::depth::parse_guarded` (depth-guarded
 // before retaining a DOM). The `XmlDoc` alias survives only for
 // the in-module unit tests, which parse trusted, hand-written fixtures directly.
@@ -96,8 +97,7 @@ const DEFAULT_FONT_SIZE: f64 = 10.0; // pt fallback
 /// call owns one explicit operation. Focused parser tests lazily receive a
 /// compatibility operation while using the same bounded decoder path.
 pub(crate) struct Zip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
 }
 
 impl Zip {
@@ -105,60 +105,26 @@ impl Zip {
     pub(crate) fn new(source: std::io::Cursor<Vec<u8>>) -> Result<Self, String> {
         open_zip(source.into_inner())
     }
-
-    pub(crate) fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        self.operation.begin(&self.session, name)
-    }
-
-    pub(crate) fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("docx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    pub(crate) fn operation_usage(&self) -> Option<ResourceUsage> {
-        self.operation.usage()
-    }
-
-    pub(crate) fn usage(&self) -> ResourceUsage {
-        self.session.usage()
-    }
-
-    pub(crate) fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    pub(crate) fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    pub(crate) fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    pub(crate) fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
-    /// Stored ZIP item name of the part equivalent to `path` (ECMA-376 Part 2
-    /// §6.2.2.3: ASCII case folding and percent-encoded unreserved
-    /// characters). Consults only the central directory; nothing is inflated.
-    fn entry_name(&self, path: &str) -> Option<String> {
-        self.session.entry_name(path)
-    }
 }
 
-fn read_zip_string(zip: &mut Zip, path: &str) -> Result<String, String> {
-    zip.operation()?.read_string(path)
+impl FormatPackage for Zip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Docx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("docx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self { package }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
 }
 
 fn open_document_body_projector(
@@ -173,10 +139,6 @@ fn open_document_body_projector(
         Some(reporter),
         rids,
     ))
-}
-
-pub(crate) fn read_zip_bytes(zip: &mut Zip, path: &str) -> Result<Vec<u8>, String> {
-    zip.operation()?.read_bytes(path)
 }
 
 /// Section-level header/footer references collected from sectPr.
@@ -1185,50 +1147,10 @@ fn resolve_section_refs(
     out
 }
 
-/// Open a docx ZIP container, tagging a failure with the container part name.
-/// Internal and test helper only: public entry points admit input through
-/// [`open_document_package`], which also enforces the OPC shape.
+/// Open a docx ZIP container without OPC admission.
 #[cfg(test)]
 pub(crate) fn open_zip(data: Vec<u8>) -> Result<Zip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-pub(crate) fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<Zip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-pub(crate) fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Docx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| Zip {
-        session,
-        operation: RetainedPackageOperation::new("docx"),
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
+    Zip::open_container(data, None, None)
 }
 
 /// Test fixtures build packages through the public admission boundary, so each
@@ -1251,36 +1173,6 @@ pub(crate) fn write_test_content_types<W: std::io::Write + std::io::Seek>(
         .expect("test fixture writes to an in-memory ZIP");
 }
 
-/// Admit a public-boundary input as a WordprocessingML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `word/document.xml`. None of these is a damaged document that Word would
-/// partially display, so no placeholder [`Document`] (which would carry a 0x0
-/// section) is produced. Damage inside an admitted package — for example a
-/// malformed `word/document.xml` — still degrades per part inside [`parse`].
-pub(crate) fn open_document_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Docx,
-    )?;
-    Ok(zip)
-}
-
 /// Parse a docx from raw archive bytes. Thin wrapper that opens a fresh
 /// [`Zip`] (owning a copy of `data`) and delegates to [`parse`]. Kept so the
 /// free `parse_docx` WASM entry point and the native `parse_docx_native` path
@@ -1288,7 +1180,7 @@ pub(crate) fn open_document_package(
 /// [`parse`] directly on its retained archive to avoid re-opening it per call.
 ///
 /// Input that is not a WordprocessingML package is rejected by
-/// [`open_document_package`].
+/// [`FormatPackage::open_package`].
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn parse_from_bytes(data: &[u8]) -> Result<Document, String> {
     parse_from_bytes_with_limits(data, None, None, "parse")
@@ -1301,7 +1193,7 @@ pub(crate) fn parse_from_bytes_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -1317,7 +1209,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -2843,11 +2735,7 @@ fn canonical_long_hex_number(value: &str) -> Option<String> {
 }
 
 fn parse_w12_on_off(value: &str) -> Option<bool> {
-    match collapse_xml_schema_whitespace(value).as_str() {
-        "1" | "true" | "on" => Some(true),
-        "0" | "false" | "off" => Some(false),
-        _ => None,
-    }
+    parse_on_off(&collapse_xml_schema_whitespace(value))
 }
 
 /// Parse word/commentsExtended.xml into a `paraId → info` map. Attribute
@@ -16926,13 +16814,7 @@ fn vml_shape_type_preset(spt: u16) -> Option<&'static str> {
     }
 }
 
-fn vml_direct_child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    local_name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .find(|child| child.is_element() && child.tag_name().name() == local_name)
-}
+use ooxml_common::xml_node::child as vml_direct_child;
 
 fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,

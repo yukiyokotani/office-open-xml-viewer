@@ -1,4 +1,4 @@
-import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type ModelSource } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type MathRenderer, type ModelSource } from '@silurus/ooxml-core';
 import type { DocxDocumentModel, DocxTextRunInfo } from '@silurus/ooxml-docx';
 import type {
   OoxmlResourceUsageSnapshot,
@@ -21,6 +21,7 @@ import {
   materializeDocumentPullSession,
   type DocxNodeArchive,
   createLayoutServices,
+  prepareMathResources,
   retainRenderWorkerDocumentLayout,
   renderLayoutSourceToCanvas,
 } from '@silurus/ooxml-docx/internal/session';
@@ -61,6 +62,14 @@ export interface OpenDocxDocumentOptions extends OoxmlNodeSessionOptions {
    */
   odt?: ModelSource<'docx'>;
   cjkFallback?: CjkFallback;
+  /**
+   * Opt-in OMML equation engine, as in the browser: pass `math` of the separate
+   * `@silurus/ooxml/math` entry. Equations are converted before pagination,
+   * which reads their size, and need a global `Path2D` of the canvas package
+   * behind `factory`, set before the document is opened. Without the option or without `Path2D`, the place of an
+   * equation stays blank.
+   */
+  math?: MathRenderer;
   /** Canvas implementation used for text measurement and page allocation. */
   factory: NodeCanvasFactory;
   /** Stable DATE/TIME field instant captured before pagination. */
@@ -177,8 +186,11 @@ export async function openDocxDocument(
   );
   try {
     throwIfAborted(options.signal, ABORT_MESSAGE);
+    const equations = options.math
+      && await prepareNodeMath(acquired.result.mathOccurrences, options.math, factory, options.signal);
     const measurementCanvas = factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
+      ...equations,
       internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,
@@ -221,6 +233,20 @@ export async function openDocxDocument(
     acquired.metrics.fail(normalized);
     throw normalized;
   }
+}
+
+/** Equation sizes and drawables for layout and paint. The engine is not
+ * loaded for a document without equations. */
+export async function prepareNodeMath(
+  occurrences: Parameters<typeof prepareMathResources>[0],
+  math: MathRenderer,
+  factory: NodeCanvasFactory,
+  signal: AbortSignal | undefined,
+): Promise<Pick<NonNullable<Parameters<typeof createLayoutServices>[1]>, 'mathResources' | 'mathDrawables'> | undefined> {
+  if (occurrences.length === 0) return undefined;
+  const { records, drawables } = await withNodeCanvasRuntime(factory, () =>
+    prepareMathResources(occurrences, math, () => throwIfAborted(signal, ABORT_MESSAGE)));
+  return { mathResources: records, mathDrawables: drawables };
 }
 
 /** Materialize the public DOCX compatibility model through the acknowledged

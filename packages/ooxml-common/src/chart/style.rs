@@ -748,11 +748,8 @@ pub(super) fn extract_sp_pr_ln_style(
     let width = ln.attribute("w").and_then(|v| v.parse::<u32>().ok());
     let no_fill = child(ln, "noFill").is_some();
     // The rule is a SHAPE stroke, so resolve it through `resolve_shape_fill`
-    // (full DrawingML grammar incl. lumMod/lumOff tints). xlsx keeps its lighter
-    // transform-free `resolve_solid_fill` for series/legend/title fills, so a
-    // scheme-color line (e.g. a `bg1 lumMod 65%` light-gray rule, or an
-    // `accent3` gridline) must go through the shape path to render at the right
-    // strength rather than its untransformed base color.
+    // (full DrawingML grammar incl. lumMod/lumOff tints), which takes the parent
+    // of the `<a:solidFill>`; `resolve_solid_fill` takes the fill itself.
     let color = resolver.resolve_shape_fill(ln);
     (color, width, no_fill)
 }
