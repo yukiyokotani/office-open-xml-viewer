@@ -3260,6 +3260,236 @@
   "question": "Colour of every point: brightness endpoints and spacing of the linear method."
  },
  {
+  "id": "labels-01",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, line; both show values",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels-02",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, line; only the line, position t",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels-03",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, line with markers 12",
+  "question": "Gap between marker and label."
+ },
+ {
+  "id": "labels-04",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area, line; both show values",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels-05",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked column, stacked line; values",
+  "question": "Own value or running total?"
+ },
+ {
+  "id": "labels-06",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar, line; automatic scale",
+  "question": "Along which axes does the second group run?"
+ },
+ {
+  "id": "labels-07",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar, line; reversed categories",
+  "question": "Along which axes does the second group run?"
+ },
+ {
+  "id": "labels-08",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar, line; labels",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels-09",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar, line on secondary axes",
+  "question": "Along which axes does the second group run?"
+ },
+ {
+  "id": "labels-11",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column alone, midCat",
+  "question": "Are the outer columns cut?"
+ },
+ {
+  "id": "labels-12",
+  "file": "chart-2332-labels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, line; midCat",
+  "question": "Are the outer columns cut?"
+ },
+ {
+  "id": "logerr-01",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, 5 to 500, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-02",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, 20 to 3000, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-03",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, 0.3 to 40, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-04",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, 120 to 900, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-05",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, 0.002 to 0.005, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-06",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, 3 to 50, base 2",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-07",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "column, 5 to 500, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-08",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "area, 5 to 500, base 10",
+  "question": "Automatic minimum and maximum of the log axis; base of the columns or areas."
+ },
+ {
+  "id": "logerr-09",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "percent line, fixedVal 40",
+  "question": "Length of the error bars against the axis."
+ },
+ {
+  "id": "logerr-10",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "percent line, percentage 20",
+  "question": "Length of the error bars against the axis."
+ },
+ {
+  "id": "logerr-11",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "percent area, fixedVal 40",
+  "question": "Length of the error bars against the axis."
+ },
+ {
+  "id": "logerr-12",
+  "file": "chart-2332-logerr.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "percent column, fixedVal 40",
+  "question": "Length of the error bars against the axis."
+ },
+ {
   "id": "combo-10",
   "file": "chart-2332-alone-combo-10.pptx",
   "slide": 1,
@@ -3318,5 +3548,15 @@
   "checkbox": "Axis crossing",
   "parameter": "line, crossBetween omitted",
   "question": "Which crossBetween does Office assume for a line chart? Does Office open the file without repair?"
+ },
+ {
+  "id": "labels-10",
+  "file": "chart-2332-alone-labels-10.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar, area",
+  "question": "Along which axes does the second group run? Does Office open the file without repair?"
  }
 ]

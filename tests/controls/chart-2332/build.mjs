@@ -402,10 +402,55 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
   ]);
 }
 
+// ── labels: data labels of overlaid groups, horizontal bars with other groups, columns alone with midCat ──
+{
+  const dl = (tags = {}, pos) => `<c:dLbls>${v('dLblPos', pos)}${['LegendKey', 'Val', 'CatName', 'SerName', 'Percent', 'BubbleSize'].map((k) => v(`show${k}`, tags[k] ?? 0)).join('')}</c:dLbls>`;
+  const val = dl({ Val: 1 }), big = { max: 100, min: 0 };
+  const bars = [40, 90, 30, 70, 90], line = [60, 40, 60, 40, 60], up = [70, 60, 80, 50, 60];
+  const S = (kind, i, vals, color, o = {}) => ser(kind, i, { vals, color, w: 38100, ...o });
+  const B = (o, g = {}, ax = [1, 2]) => group.bar([S('bar', 0, bars, BLUE, o)], ax, g);
+  const L = (o, ax = [1, 2], vals = line) => group.line([S('line', 1, vals, ORANGE, o)], ax);
+  const P = catVal({}, big), c = (label, plot, question) => ({ label, question, xml: chart(plot, { legend: true }) });
+  const where = 'Which labels are drawn, and where?', which = 'Along which axes does the second group run?';
+  const flat = (cat = {}, value = big) => axis('catAx', 1, 2, 'l', cat) + axis('valAx', 2, 1, 'b', value);
+  const H = { dir: 'bar' };
+  add('labels', 'Labels of overlaid groups, horizontal bars', 'Combination charts and secondary axes', [
+    c('column, line; both show values', B({ dLbls: val }) + L({ dLbls: val }) + P, where),
+    c('column, line; only the line, position t', B() + L({ dLbls: dl({ Val: 1 }, 't') }) + P, where),
+    c('column, line with markers 12', B() + L({ dLbls: val, marker: `<c:marker><c:symbol val="circle"/><c:size val="12"/>${sp(solid(RED))}</c:marker>` }) + P, 'Gap between marker and label.'),
+    c('area, line; both show values', group.area([S('area', 0, up, GREEN, { dLbls: val })], [1, 2]) + L({ dLbls: val }) + P, where),
+    c('stacked column, stacked line; values', group.bar([S('bar', 0, [20, 30, 20, 30, 20], BLUE, { dLbls: val }), S('bar', 1, [20, 20, 20, 20, 20], GREEN)], [1, 2], { grouping: 'stacked' }) + group.line([S('line', 2, [50, 60, 50, 60, 50], ORANGE), S('line', 3, [20, 20, 20, 20, 20], RED, { dLbls: val })], [1, 2], { grouping: 'stacked' }) + P, 'Own value or running total?'),
+    c('horizontal bar, line; automatic scale', group.bar([S('bar', 0, [140, 290, 80, 170, 260], BLUE)], [1, 2], H) + L() + flat({}, {}), which),
+    c('horizontal bar, line; reversed categories', B({}, H) + L() + flat({ orient: 'maxMin' }), which),
+    c('horizontal bar, line; labels', B({ dLbls: val }, H) + L({ dLbls: val }) + flat(), where),
+    c('horizontal bar, line on secondary axes', B({}, H) + L({}, [3, 4]) + flat() + secondary({}, big), which),
+    c('horizontal bar, area', B({}, H) + group.area([S('area', 1, [20, 30, 20, 30, 20], GREEN)], [1, 2]) + flat(), which),
+    c('column alone, midCat', B() + catVal({}, { ...big, between: 'midCat' }), 'Are the outer columns cut?'),
+    c('column, line; midCat', B() + L() + catVal({}, { ...big, between: 'midCat' }), 'Are the outer columns cut?'),
+  ]);
+
+  // ── logerr: automatic range of a log axis, error bars of percent stacks ──
+  const range = 'Automatic minimum and maximum of the log axis; base of the columns or areas.';
+  const log = (family, vals, o = {}) => {
+    const s = S(family, 0, vals, BLUE);
+    return c(`${family === 'bar' ? 'column' : family}, ${vals[0]} to ${vals[4]}, base ${o.log ?? 10}`, group[family]([s], [1, 2]) + catVal({}, { log: 10, ...o }), range);
+  };
+  const err = (type, amount) => `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="${type}"/><c:noEndCap val="0"/><c:val val="${amount}"/>${sp(ln(9525, '000000'))}</c:errBars>`;
+  const bare = (family, xml) => (family === 'line' || family === 'area' ? xml : xml.replace('<c:errDir val="y"/>', ''));
+  const share = (family, type, amount) => c(`percent ${family === 'bar' ? 'column' : family}, ${type} ${amount}`, group[family]([
+    S(family, 0, [250, 100, 30, 200, 90], BLUE, { errBars: bare(family, err(type, amount)) }), S(family, 1, [150, 300, 10, 200, 110], ORANGE)], [1, 2], { grouping: 'percentStacked' }) + catVal({}, { code: '0%' }), 'Length of the error bars against the axis.');
+  add('logerr', 'Log axes and error bars of percent stacks', 'Automatic value axis scale', [
+    ...[[5, 20, 60, 200, 500], [20, 90, 300, 900, 3000], [0.3, 1, 4, 15, 40], [120, 200, 400, 600, 900], [0.002, 0.003, 0.0035, 0.004, 0.005]].map((vals) => log('line', vals)),
+    log('line', [3, 7, 15, 30, 50], { log: 2 }),
+    log('bar', [5, 20, 60, 200, 500]), log('area', [5, 20, 60, 200, 500]),
+    share('line', 'fixedVal', 40), share('line', 'percentage', 20), share('area', 'fixedVal', 40), share('bar', 'fixedVal', 40),
+  ]);
+}
+
 // A combination Office may refuse would take its whole deck down, so each
 // of these charts is a file of its own.
 const ALONE = new Set(['column, scatter on the same primary axes', 'line, scatter on the same primary axes', 'area, scatter on the same primary axes',
-  'column + bubble on the same axes', 'column + pie', 'line, crossBetween omitted']);
+  'column + bubble on the same axes', 'column + pie', 'line, crossBetween omitted', 'horizontal bar, area']);
 for (const d of [...decks]) {
   const alone = d.cases.filter((c) => ALONE.has(c.label));
   d.cases = d.cases.filter((c) => !ALONE.has(c.label));
