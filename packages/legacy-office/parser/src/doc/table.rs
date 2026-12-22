@@ -1124,15 +1124,14 @@ impl Row {
             // keeping its type and width; a later assignment replaces the
             // whole border, color included. 0xFFFFFFFF "specifies that there
             // is no corresponding border": it agrees with an explicitly
-            // cleared cell border and is then inert. An explicit cell value,
-            // cleared or not, wins over row-level arrays and table styles
-            // (see direct_model::tables), so the operand is fully resolved
-            // here. MS-DOC documents no precedence for the remaining cases,
-            // which keep the row an unsupported table property: a cell side
-            // without an explicit border (its effective border would come
-            // from sprmTTableBorders or a table style), a side whose current
-            // value is a style-aware assignment not yet resolved, and the
-            // no-border value over a visible border.
+            // cleared cell border and is then inert. A side the cell leaves
+            // to sprmTTableBorders or a table style has no border of the cell
+            // to color; Word writes cvAuto there. The no-border value clears
+            // it like the NilBrc Word writes with it (see TC80). MS-DOC
+            // documents no precedence for the remaining cases, which keep the
+            // row an unsupported table property: a side whose current value
+            // is a style-aware assignment not yet resolved, and the no-border
+            // value over a visible border.
             0xd61a..=0xd61d => {
                 let side = match code {
                     0xd61a => 0,
@@ -1158,9 +1157,6 @@ impl Row {
                             .transpose()
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                // An edge the cell leaves to the table has no border of the
-                // cell to color; Word writes cvAuto there. The no-border value
-                // clears it like the NilBrc Word writes with it (see TC80).
                 let resolvable = self.cells.iter().zip(&colors).all(|(cell, color)| {
                     cell.prepared_borders[side].is_none()
                         && (color.is_some()

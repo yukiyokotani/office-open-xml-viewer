@@ -430,7 +430,7 @@ fn apply_conditional_regions(
                 )? {
                     set(prepared, context, row, first_start, 1, sides[1])?;
                 }
-                let &(last_start, last_end) = spans.as_slice().last().expect("nonempty spans");
+                let &(_, last_end) = spans.as_slice().last().expect("nonempty spans");
                 if matches_condition(
                     index,
                     table_id,
@@ -440,10 +440,10 @@ fn apply_conditional_regions(
                     options,
                     condition,
                 )? {
-                    set(prepared, context, row, last_start, 3, sides[3])?;
+                    set(prepared, context, row, last_end - 1, 3, sides[3])?;
                 }
                 for pair in spans.as_slice().windows(2) {
-                    let (left_start, left_end) = pair[0];
+                    let (_, left_end) = pair[0];
                     let (right_start, _) = pair[1];
                     if matches_condition(
                         index,
@@ -462,7 +462,7 @@ fn apply_conditional_regions(
                         options,
                         condition,
                     )? {
-                        set(prepared, context, row, left_start, 3, sides[5])?;
+                        set(prepared, context, row, left_end - 1, 3, sides[5])?;
                         set(prepared, context, row, right_start, 1, sides[5])?;
                     }
                 }

@@ -453,7 +453,7 @@ pub(super) fn plan<P: Default, A: FnMut(usize) -> Result<(), String>>(
             .zip(contents)
             .enumerate()
             .peekable();
-        while let Some((i, (source, content))) = entries.next() {
+        while let Some((i, (mut source, content))) = entries.next() {
             let mut end = i + 1;
             let mut width = source.width;
             if starts_horizontal_merge(source.flags) {
@@ -461,7 +461,12 @@ pub(super) fn plan<P: Default, A: FnMut(usize) -> Result<(), String>>(
                     .peek()
                     .is_some_and(|(_, (cell, _))| continues_horizontal_merge(cell.flags))
                 {
-                    let (_, (continued, _discarded_content)) = entries.next().expect("peeked cell");
+                    let (_, (mut continued, _discarded_content)) =
+                        entries.next().expect("peeked cell");
+                    // The merged cell ends at the right edge of its last cell:
+                    // fdo68967 and tdf106799 store the outer right border
+                    // there and zero in the first cell.
+                    source.borders[3] = continued.borders[3].take();
                     width = width
                         .checked_add(continued.width)
                         .ok_or("OUTPUT_TOO_LARGE")?;
@@ -1407,6 +1412,34 @@ mod tests {
             );
             assert!(cells.iter().all(|cell| cell.content == cell.source_index));
         }
+    }
+
+    #[test]
+    fn a_horizontal_merge_takes_the_right_border_of_its_last_cell() {
+        // Row of fdo68967: the first cell stores top, left and bottom, the
+        // last one top, bottom and the outer right border.
+        let mut definition = vec![46, 0, 2, 0, 0, 0xe8, 3, 0xd0, 7];
+        let line = [6, 1, 0, 0];
+        for (flags, edges) in [
+            (1u8, [line, line, line, [0; 4]]),
+            (2, [line, [0; 4], line, line]),
+        ] {
+            definition.extend([flags, 0, 0, 0]);
+            definition.extend(edges.concat());
+        }
+        let mut row = Row::default();
+        row.apply(0xd608, &definition).unwrap();
+        let table = plan(
+            RawTable {
+                depth: 1,
+                rows: vec![raw(row, vec![(), ()])],
+            },
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let cells = &table.rows[0].cells;
+        assert_eq!(cells.len(), 1);
+        assert!(cells[0].source.borders[..4].iter().all(Option::is_some));
     }
 
     #[test]
