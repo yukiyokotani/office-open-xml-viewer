@@ -275,15 +275,13 @@ impl Formatting<'_> {
     /// is zero, which is the index of the 'Unknown' author": an index outside
     /// the table takes that default too. An empty table names nobody.
     fn revision_author(&self, index: Option<u16>) -> Result<Option<String>, String> {
-        let mut authors = revision_authors(self.revision_authors.ok_or_else(|| {
-            crate::rejection::corrupt("Word revision author table outside table stream")
-        })?)?;
+        let authors = self.revision_authors.names()?;
         let mut index = usize::from(index.unwrap_or(0));
         if index >= authors.len() {
             index =
                 crate::rejection::spec_default("Word revision author index outside SttbfRMark", 0);
         }
-        Ok((index < authors.len()).then(|| authors.swap_remove(index)))
+        Ok(authors.get(index).cloned())
     }
 
     /// MS-DOC 2.6.1 sprmCLbcCRJ on a U+000B line break (see
@@ -418,6 +416,35 @@ impl<'a> Formatting<'a> {
             .filter(|length| *length >= 0x44)
             .and_then(|length| data.get(offset + 0x44..offset + length))
             .ok_or_else(invalid)
+    }
+}
+
+/// The SttbfRMark bytes, `None` outside the table stream, and their names
+/// once a revision has needed them.
+pub(super) struct RevisionAuthors<'a> {
+    bytes: Option<&'a [u8]>,
+    names: std::cell::OnceCell<Vec<String>>,
+}
+
+impl<'a> From<Option<&'a [u8]>> for RevisionAuthors<'a> {
+    fn from(bytes: Option<&'a [u8]>) -> Self {
+        Self {
+            bytes,
+            names: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+impl RevisionAuthors<'_> {
+    fn names(&self) -> Result<&[String], String> {
+        if let Some(names) = self.names.get() {
+            return Ok(names);
+        }
+        let bytes = self.bytes.ok_or_else(|| {
+            crate::rejection::corrupt("Word revision author table outside table stream")
+        })?;
+        let names = revision_authors(bytes)?;
+        Ok(self.names.get_or_init(|| names))
     }
 }
 

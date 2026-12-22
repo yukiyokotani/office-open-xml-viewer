@@ -508,8 +508,9 @@ fn visit_retained_paragraphs<'a>(
 /// builds from the `w:ins` and `w:del` wrappers of the body in document order.
 /// MS-DOC marks characters instead: adjacent runs of a paragraph with the same
 /// revision form one entry. Its text is, as in a DOCX, that of the runs
-/// themselves: neither tabs nor note marks. Revisions of paragraph marks and
-/// row marks have no run and no text, and are not listed.
+/// themselves: neither tabs nor note marks. Two differences remain: the DOCX
+/// list also has an entry without text per revised paragraph mark and row,
+/// and one more for the insertion around a deletion.
 fn body_revisions(
     body: &[BodyElement],
     budget: &mut ModelBudget,
@@ -4379,6 +4380,46 @@ mod field_revision_tests {
         assert!(matches!(&paragraph.runs[0], DocRun::Text(run)
             if run.is_link && run.text == "link" && run.revision.is_some()));
         assert_eq!(kinds(paragraph), [Some("deletion")]);
+    }
+
+    #[test]
+    fn a_field_with_a_hidden_instruction_keeps_the_revision_of_its_result() {
+        let hidden: &[u8] = &[0x3c, 0x08, 1];
+        let source = marked_source(&[
+            ("\u{13}PAGE\u{14}", hidden),
+            ("1", DELETED),
+            ("\u{15}", hidden),
+            ("\r", &[]),
+        ]);
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
+        let paragraph = paragraphs(&result)[0];
+        assert!(matches!(&paragraph.runs[..], [DocRun::Field(_)]));
+        assert_eq!(kinds(paragraph), [Some("deletion")]);
+    }
+
+    /// The inserting author of deleted text is one more owned name per copy.
+    #[test]
+    fn the_model_budget_counts_both_authors_of_a_run() {
+        let accepts = |chpx: &[u8], budget| {
+            let source = marked_source(&[("x", chpx), ("\r", &[])]);
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), budget).is_ok()
+        };
+        let smallest = |chpx: &[u8]| {
+            let (mut low, mut high) = (0, 1 << 20);
+            while low + 1 < high {
+                let middle = (low + high) / 2;
+                if accepts(chpx, middle) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            high
+        };
+        // At least the run, its typography and the paragraph's sidecar.
+        let growth = smallest(&[INSERTED, DELETED].concat()) - smallest(DELETED);
+        assert!(growth >= 3 * "Reviewer".len(), "{growth}");
     }
 
     #[test]

@@ -275,10 +275,6 @@ pub(super) fn project(
             };
             let link = link.as_ref();
             let first_run = paragraph.runs.len();
-            let revision_cp = match &token {
-                Token::EvaluatedField(field) => field.format_cp,
-                _ => cp,
-            };
             match token {
                 Token::Text(text) => {
                     super::super::visit_text_runs(
@@ -709,7 +705,7 @@ pub(super) fn project(
                 formatting,
                 style,
                 table_style,
-                revision_cp,
+                cp,
                 budget,
             )?;
         }
@@ -1197,11 +1193,27 @@ fn retain_revisions(
     for index in first_run..paragraph.runs.len() {
         let revision = if let DocRun::Text(text) = &paragraph.runs[index] {
             text.revision.clone()
+        } else if let DocRun::Field(field) = &paragraph.runs[index] {
+            // The instruction or the stored result formats a field; its run
+            // has the revision of the one `evaluated_field_run` chose.
+            field
+                .typography_acquisition
+                .as_ref()
+                .and_then(|wire| wire.revision.as_ref())
+                .map(|wire| docx_model::RunRevision {
+                    kind: wire.kind.clone(),
+                    id: wire.id.value.clone(),
+                    author: wire.author.clone(),
+                    date: wire.date.clone(),
+                    typography_id: wire.id.clone(),
+                    paired_move: wire.paired_move,
+                    inserted_by: wire.inserted_by.clone(),
+                })
         } else {
             if character.is_none() {
-                let (_, fc, piece) = story
-                    .position(cp)
-                    .ok_or_else(|| unsupported("Word character outside piece table"))?;
+                let (_, fc, piece) = story.position(cp).ok_or_else(|| {
+                    crate::rejection::corrupt("Word character outside piece table")
+                })?;
                 character = Some(formatting.direct_revision(
                     style,
                     table_style,

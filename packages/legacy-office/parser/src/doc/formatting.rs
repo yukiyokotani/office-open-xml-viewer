@@ -121,10 +121,10 @@ pub struct Formatting<'a> {
     pub missing_tables: bool,
     pub unsupported_table_properties: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
-    /// author names), decoded only when a revision mark is projected. `None`
+    /// author names), decoded once, when a revision mark is projected. `None`
     /// records an out-of-range table so documents without revision marks are
     /// unaffected, while a revision mark that needs it still fails.
-    revision_authors: Option<&'a [u8]>,
+    revision_authors: direct::RevisionAuthors<'a>,
 }
 
 pub(in crate::doc) struct ResolvedParagraph {
@@ -174,7 +174,7 @@ impl<'a> Formatting<'a> {
             missing_tables,
             unsupported_table_properties: false,
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
-            revision_authors: fkp::table_part(word, table, 0x232).ok(),
+            revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
         })
     }
 
@@ -1314,7 +1314,7 @@ mod tests {
             unsupported_piece_properties: false,
             missing_tables: true,
             unsupported_table_properties: false,
-            revision_authors: Some(&[]),
+            revision_authors: Some(&[][..]).into(),
         }
     }
 
@@ -4015,7 +4015,7 @@ mod tests {
         let mut formatting = empty();
         formatting.numbering = level_bidi_formatting(1);
         // SttbfRMark naming one author, "A".
-        formatting.revision_authors = Some(&[0xff, 0xff, 1, 0, 0, 0, 1, 0, b'A', 0]);
+        formatting.revision_authors = Some(&[0xff, 0xff, 1, 0, 0, 0, 1, 0, b'A', 0][..]).into();
         for (toggle, expected) in [(0x01, Some("A")), (0x00, None)] {
             let piece = [list_piece(1), vec![toggle, 0x08, 1]].concat();
             let direct = formatting
@@ -4352,7 +4352,7 @@ mod tests {
             table: None,
             language_compatibility: StyleLanguageCompatibility::default(),
         })];
-        f.revision_authors = Some(table);
+        f.revision_authors = Some(table).into();
         let piece = [
             0x01, 0x08, 1, 0x04, 0x48, 1, 0, 0x05, 0x68, 0x2e, 0x2d, 0xa1, 0x86,
         ];
@@ -4375,12 +4375,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(run.revision.unwrap().author.as_deref(), Some("Unknown"));
-        f.revision_authors = None;
+        f.revision_authors = None.into();
         assert!(f
             .direct_text_run(0, None, 0, 1, &[&piece], "x".into())
             .is_err());
         // An inserted paragraph mark is shown as the paragraph stands.
-        f.revision_authors = Some(table);
+        f.revision_authors = Some(table).into();
         crate::rejection::take_best_effort();
         f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(!f.unsupported_character_properties);
