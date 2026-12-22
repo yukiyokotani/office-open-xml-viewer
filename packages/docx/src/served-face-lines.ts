@@ -96,10 +96,15 @@ export interface ServedFaceLine {
   /** The private family whose clusters the route sentinels judge. */
   readonly ownershipFamily: string;
   readonly lines: Readonly<Record<string, LocalFontNormalLine | null>>;
+  /** Application families: the scalars each tuple's subsets declare. */
+  readonly ranges?: Readonly<Record<string, readonly (readonly [number, number])[]>>;
 }
 
-const holdsSpace = (unicodeRange: string) =>
-  (parseUnicodeRange(unicodeRange) ?? [[0, 0x10ffff] as const]).some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi);
+const declaredRanges = (unicodeRange: string) => parseUnicodeRange(unicodeRange) ?? [[0, 0x10ffff] as [number, number]];
+
+const rangesHoldSpace = (ranges: readonly (readonly [number, number])[]) => ranges.some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi);
+
+const holdsSpace = (unicodeRange: string) => rangesHoldSpace(declaredRanges(unicodeRange));
 
 /** The faces to measure: each face without tables, except that the loaded
  * subsets of a shared-metric style are measured once, through the last
@@ -343,10 +348,15 @@ export async function prepareServedFaceLines(
   // inventory) cannot be registered alone (their sources are not readable):
   // they are measured under their own family (appRegisteredFaces).
   const appLines = appFaces.length ? measureLines(appFaces, owner!) : [];
-  appFaces.forEach(({ face, weight, style }, position) => {
+  appFaces.forEach(({ face, weight, style, ranges }, position) => {
     const family = unquoted(face.family);
-    const lines = familyLines.get(fontFamilyKey(family))?.lines ?? Object.create(null);
-    familyLines.set(fontFamilyKey(family), { ownershipFamily: family, lines: { ...lines, [tupleKey(weight, style)]: appLines[position] ?? null } });
+    const known = familyLines.get(fontFamilyKey(family));
+    const tuple = tupleKey(weight, style);
+    familyLines.set(fontFamilyKey(family), {
+      ownershipFamily: family,
+      lines: { ...known?.lines, [tuple]: appLines[position] ?? null },
+      ranges: { ...known?.ranges, [tuple]: ranges },
+    });
   });
   if (faceLines.size === 0 && familyLines.size === 0) {
     releaseFaces(faces);
@@ -363,6 +373,9 @@ export interface AppFaceTuple {
   readonly face: FontFace;
   readonly weight: number;
   readonly style: string;
+  /** The scalars all its subsets declare, loaded or not: the route sentinels
+   * judge which of them the family draws. */
+  readonly ranges: readonly (readonly [number, number])[];
 }
 
 /**
@@ -388,20 +401,25 @@ export function appRegisteredFaces(
 ): AppFaceTuple[] {
   if (!fontSet || typeof fontSet[Symbol.iterator] !== 'function') return [];
   const wanted = new Set(families.map(fontFamilyKey));
-  const spaceFaces = new Map<string, FontFace[]>();
+  const tuples = new Map<string, { weight: number; style: string; space: FontFace[]; ranges: (readonly [number, number])[] }>();
   for (const face of fontSet) {
     const key = fontFamilyKey(unquoted(face.family));
-    if (wanted.has(key) && holdsSpace(face.unicodeRange)) spaceFaces.set(key, [...spaceFaces.get(key) ?? [], face]);
+    if (!wanted.has(key)) continue;
+    const ranges = declaredRanges(face.unicodeRange);
+    const faceStyle = face.style.trim().toLowerCase();
+    const faceWeight = face.weight;
+    for (const { weight, style } of WML_TUPLES) {
+      if (faceStyle !== style || !fontFaceWeightCovers(faceWeight, weight)) continue;
+      const id = `${key}\u0000${tupleKey(weight, style)}`;
+      let tuple = tuples.get(id);
+      if (!tuple) tuples.set(id, tuple = { weight, style, space: [], ranges: [] });
+      tuple.ranges.push(...ranges);
+      if (rangesHoldSpace(ranges)) tuple.space.push(face);
+    }
   }
-  return [...spaceFaces.values()].flatMap((faces) => WML_TUPLES.flatMap(({ weight, style }) => {
-    const tuple = faces.filter((face) => faceMatchesTuple(face, weight, style));
-    return tuple.length > 0 && tuple.every((face) => face.status === 'loaded') ? [{ face: tuple[0]!, weight, style }] : [];
-  }));
+  return [...tuples.values()].flatMap(({ space, ...tuple }) =>
+    space.length > 0 && space.every((face) => face.status === 'loaded') ? [{ face: space[0]!, ...tuple }] : []);
 }
-
-/** Whether the descriptors of `face` name exactly this weight and style. */
-export const faceMatchesTuple = (face: FontFace, weight: number, style: string): boolean =>
-  face.style.trim().toLowerCase() === style && fontFaceWeightCovers(face.weight, weight);
 
 /** A CSS font-weight descriptor (`normal`, `bold`, a number or a range)
  * covers a WordprocessingML weight. */
