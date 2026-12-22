@@ -275,7 +275,7 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(layoutServices.text.averageCharWidthRatio?.(font)).toBeCloseTo(0.5, 9);
     const segments = buildSegments([run('two words')], {
       pageIndex: 0, totalPages: 1, layoutServices, characterSpacingControl: 'compressPunctuation',
-      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: 'always' },
+      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: true },
     });
     const text = segments.find((segment) => 'text' in segment) as LayoutTextSeg | undefined;
     expect(text?.latinSpaceAverageWidthRatio).toBeCloseTo(0.5, 9);

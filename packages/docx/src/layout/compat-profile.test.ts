@@ -6,7 +6,7 @@ import {
   type DocxCompatSettingsInput,
 } from './compat-profile.js';
 import { wordContinuousSectionMayShareFootnotePage } from './body-pagination-compatibility.js';
-import { wordCjkClosingMarkHang, wordLatinInterwordXavgFloorApplies } from './line-compatibility.js';
+import { wordCjkClosingMarkHang } from './line-compatibility.js';
 
 // Modes Word writes (11, 12, 14, 15), an omitted mode, and out-of-range values
 // that a document may still author.
@@ -19,6 +19,10 @@ const INDENT_FLAGS = ['doNotSuppressIndentation', 'ww11IndentRules',
 function previousGates(s: DocxCompatSettingsInput) {
   const mode = s.compatibilityMode;
   return {
+    // Measured: every omitted-mode and mode-14 setting; other modes below 15
+    // without OpenType features.
+    latinInterwordXavgFloor: mode === undefined || mode === 14
+      || (mode < 15 && s.enableOpenTypeFeatures !== true),
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
@@ -74,12 +78,6 @@ function previousGates(s: DocxCompatSettingsInput) {
     doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
     noTabHangInd: s.noTabHangInd === true,
   };
-}
-
-function previousXavgFloor(s: DocxCompatSettingsInput, hasExplicitKerningThreshold: boolean): boolean {
-  const mode = s.compatibilityMode;
-  if (mode !== undefined) return mode < 15 && (mode === 14 || s.enableOpenTypeFeatures !== true);
-  return s.lineWrapLikeWord6 !== true && s.enableOpenTypeFeatures !== true && !hasExplicitKerningThreshold;
 }
 
 function previousClosingMarkHang(
@@ -138,7 +136,7 @@ describe('DocxCompatProfile', () => {
     for (const settings of settingsCases()) {
       const profile = buildDocxCompatProfile(settings);
       const {
-        latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
+        cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
         latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
         repeatedHeaderRowFields, overBandExactRow, overBandCellUnit,
@@ -172,10 +170,6 @@ describe('DocxCompatProfile', () => {
       }
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);
-      for (const explicit of [false, true]) {
-        expect(wordLatinInterwordXavgFloorApplies(profile, explicit), JSON.stringify(settings))
-          .toBe(previousXavgFloor(settings, explicit));
-      }
       for (const hasColumnBands of [false, true]) {
         expect(wordContinuousSectionMayShareFootnotePage(profile, hasColumnBands))
           .toBe(settings.compatibilityMode === 15
