@@ -13680,6 +13680,63 @@ describe('CH9 — error-bar cap length (§21.2.2.20)', () => {
   });
 });
 
+describe('category-axis major tick marks (§21.2.2.32 crossBetween)', () => {
+  const tickXs = (chartType: string, model: Partial<ChartModel>, scale = 1) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B', 'C', 'D'], valAxisMajorGridlines: false,
+      catAxisMajorTickMark: 'out', catAxisLineColor: 'AABBCC', catAxisLineHidden: false,
+      series: [40, 10, 20].map(value => series({ values: [value, value, value, value] })),
+      ...model,
+    }), RECT, scale);
+    const labels = rec.texts.filter(text => /^[A-D]$/.test(text.text)).map(text => text.x);
+    const ticks = rec.segs.filter(segment => segment.ss === '#AABBCC'
+      && segment.x0 === segment.x1 && Math.abs(segment.y1 - segment.y0) < 12).map(segment => segment.x0);
+    return { labels, ticks };
+  };
+
+  // PowerPoint control exports: a tick at the centre would cross the label.
+  it.each(['line', 'stock', 'area'])('%s: marks the band boundaries between tick marks', chartType => {
+    const { labels, ticks } = tickXs(chartType, { catAxisCrossBetween: 'between' });
+    expect(ticks).toHaveLength(5);
+    labels.forEach((label, index) =>
+      expect(label).toBeCloseTo((ticks[index] + ticks[index + 1]) / 2));
+    expect(tickXs(chartType, { catAxisCrossBetween: 'between', catAxisTickMarkSkip: 2 }).ticks)
+      .toEqual([ticks[0], ticks[2], ticks[4]]);
+  });
+
+  it('keeps stock value labels clear of their tick marks on a scaled page', () => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'stock', categories: ['A', 'B'], valAxisMajorGridlines: false,
+      valAxisMajorTickMark: 'out', valAxisLineHidden: false,
+      series: [40, 10, 20].map(value => series({ values: [value, value] })),
+    }), RECT, 4 / 3);
+    const labels = rec.texts.filter(text => /^\d+$/.test(text.text));
+    const ticks = rec.segs.filter(segment => segment.y0 === segment.y1
+      && Math.abs(segment.x1 - segment.x0) < 12 && segment.x0 < labels[0].x + 20);
+    expect(ticks.length).toBeGreaterThanOrEqual(labels.length);
+    for (const tick of ticks.slice(0, labels.length)) {
+      expect(Math.min(tick.x0, tick.x1)).toBeGreaterThan(labels[0].x);
+    }
+  });
+
+  it.each([{ valAxisHidden: true }, { valAxisTickLabelPos: 'none' }])(
+    'reserves no stock label gutter for tick marks with %o', hidden => {
+      const labelXs = (valAxisMajorTickMark: string) =>
+        tickXs('stock', { ...hidden, valAxisMajorTickMark }, 4 / 3).labels;
+      expect(labelXs('out')).toEqual(labelXs('none'));
+    },
+  );
+
+  it.each(['line', 'stock'])('%s: marks the categories on tick marks', chartType => {
+    const { ticks } = tickXs(chartType, { catAxisCrossBetween: 'midCat' });
+    expect(ticks).toHaveLength(4);
+    expect(tickXs(chartType, { catAxisCrossBetween: 'midCat', catAxisOrientation: 'maxMin' }).ticks
+      .reverse()).toEqual(ticks.map(tick => expect.closeTo(tick)));
+  });
+});
+
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
   it('keeps an x-error-bar end cap within an overlaid endpoint marker diameter', () => {
     const rec = markerRecordingCtx();
