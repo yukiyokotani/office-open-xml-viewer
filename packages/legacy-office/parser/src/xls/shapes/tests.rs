@@ -561,7 +561,7 @@ fn shape_types_are_the_presets_office_converts_them_to() {
     ] {
         let shape = projected(kind, &[], 0xa00);
         assert_eq!(name(&shape), expected);
-        assert!(shape.preset.is_none());
+        assert_eq!(shape.preset, Some((kind, [None; 10])));
     }
     // A line and a connector carry fConnector.
     assert_eq!(name(&projected(20, &[], 0xb00)), "line");
@@ -584,6 +584,11 @@ fn shape_types_are_the_presets_office_converts_them_to() {
         [None, Some(40_000.0)]
     );
     assert!(take_best_effort().is_empty());
+    // The head of a striped arrow is measured without an adjust value.
+    assert_eq!(
+        preset_adjustments(93, &[None; 10], 2_000_000.0, 1_000_000.0),
+        [None, Some(50_000.0)]
+    );
     // Adjust values without an established conversion keep the preset's
     // default proportions.
     let mut unknown = [None; 10];
@@ -1168,8 +1173,7 @@ fn a_shape_without_a_width_or_height_is_the_line_of_its_outline() {
                 .unwrap();
         }
         let owned = workbook(0x0212, &compressed("a"), 1, &[(0, 0)]);
-        let mut shape = source(&owned, 1, &[]);
-        shape.text = None;
+        let shape = source(&owned, 1, &[]);
         let mut leaf = PreparedLeaf {
             info: project(&owned, &Table::default(), &shape, 0xa00)
                 .unwrap()
@@ -1204,6 +1208,7 @@ fn a_shape_without_a_width_or_height_is_the_line_of_its_outline() {
             .flatten()
             .map(|a| {
                 let leaf = &a.shapes[0];
+                assert!(leaf.text.is_none());
                 (
                     a.native_ext_cx > 0,
                     a.native_ext_cy > 0,
@@ -1215,6 +1220,7 @@ fn a_shape_without_a_width_or_height_is_the_line_of_its_outline() {
     };
     let whole = [0.0, 0.0, 1.0, 1.0];
     let line = |x, y| (vec![(x, y, whole)], true);
+    assert!(resolved((1, 3), |leaf| assert!(leaf.info.text.is_some())).1);
     assert_eq!(resolved((1, 3), |_| ()), line(false, true));
     assert_eq!(resolved((3, 1), |_| ()), line(true, false));
     assert_eq!(resolved((1, 1), |_| ()), (vec![], true));

@@ -34,13 +34,13 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         9 => "hexagon",
         10 => "octagon",
         11 => "plus",
-        // 12, 19 and 93: PowerPoint's and Word's PDFs of unadjusted shapes.
+        // 12 and 93: PowerPoint's PDF of unadjusted shapes. Its and Word's
+        // PDFs of type 19 (arc) draw a quarter ellipse as large as the box,
+        // four times the preset `arc`, which is centred in it.
         12 => "star5",
         13 => "rightArrow",
         15 => "homePlate",
         16 => "cube",
-        // Filled to the centre, with the line on the curve only.
-        19 => "arc",
         20 => "line",
         21 => "plaque",
         22 => "can",

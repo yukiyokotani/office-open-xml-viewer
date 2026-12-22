@@ -839,6 +839,8 @@ impl Properties {
             }
             0x4a43 | 0x4a61 => {
                 let mut size = u16_at(operand, 0)?;
+                // sprmCHps MUST be at most 3276. Word prints 3277 at that
+                // size too, which does not tell a limit from the value.
                 if size > 3276 {
                     return Err(unsupported("invalid Word character size"));
                 }

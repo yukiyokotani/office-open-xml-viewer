@@ -188,12 +188,10 @@ fn is_line(kind: u16) -> bool {
 fn adjustments(kind: u16, legacy: &[Option<i32>; 10], extent: [i64; 2]) -> Vec<Option<f64>> {
     const DEFAULTS: &str =
         "Word drawing shape adjust values without a mapping use the preset defaults";
-    if legacy.iter().all(Option::is_none) {
-        return Vec::new();
-    }
+    let authored = legacy.iter().any(Option::is_some);
     let sources: &[Option<usize>] = match kind {
-        38 => &[Some(0)],
-        51 => &[None, Some(4), Some(3), Some(2), Some(1), Some(0)],
+        38 if authored => &[Some(0)],
+        51 if authored => &[None, Some(4), Some(3), Some(2), Some(1), Some(0)],
         _ => {
             return match crate::officeart::preset::adjustments(kind, legacy, extent[0], extent[1]) {
                 Ok(Some(values)) => {
@@ -1965,6 +1963,10 @@ mod tests {
             )
         };
         assert!(gap(42).is_ok() && gap(41).is_err());
+        // The head of a striped arrow is measured without an adjust value.
+        let striped = read(93, 0xa00, &container(&[], &[], &[]), [18000, 10800]).unwrap();
+        assert_eq!(striped.preset, Some("stripedRightArrow"));
+        assert_eq!(striped.adjustments[1].map(f64::round), Some(41_667.0));
         let callout = container(&[(0x147, 0x189c), (0x148, 0x5eec)], &[], &[]);
         let facts = read(61, 0xa00, &callout, [9000, 3000]).unwrap();
         assert_eq!(facts.preset, Some("wedgeRectCallout"));

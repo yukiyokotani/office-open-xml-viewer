@@ -417,15 +417,15 @@ impl Shapes {
                 let cx = (to.0.round() as i64 + to.2) - (from.0.round() as i64 + from.2);
                 let cy = (to.1.round() as i64 + to.3) - (from.1.round() as i64 + from.3);
                 // Excel draws a shape without a width or a height as the
-                // line its outline collapses to, and nothing for one without
-                // both (its PDF of three rectangles). That says nothing of
-                // the text, children or rotated bounds of such a shape.
+                // line its outline collapses to, without its text, and
+                // nothing for one without both (its PDF of three rectangles
+                // with text). That says nothing of the children or rotated
+                // bounds of such a shape.
                 let flat = cx == 0 || cy == 0;
                 let plain = match &shape.leaves[..] {
                     [leaf] => {
                         let rect = leaf.placement.resolve(cx as f64, cy as f64);
-                        leaf.info.text.is_none()
-                            && leaf.placement.groups.is_empty()
+                        leaf.placement.groups.is_empty()
                             && leaf
                                 .preset
                                 .is_none_or(|(_, adjust)| adjust.iter().all(Option::is_none))
@@ -458,6 +458,9 @@ impl Shapes {
                             (preset, &mut info.geom)
                         {
                             *adj = preset_adjustments(kind, &legacy, rect.width, rect.height);
+                        }
+                        if flat && info.text.take().is_some() {
+                            crate::rejection::skipped("XLS text of a shape without an extent");
                         }
                         info.x = rect.x / width;
                         info.y = rect.y / height;
@@ -936,8 +939,7 @@ impl Leaf {
                         name: name.into(),
                         adj: Vec::new(),
                     },
-                    (!custom && adjust.iter().any(Option::is_some))
-                        .then_some((source.kind, adjust)),
+                    (!custom).then_some((source.kind, adjust)),
                 )
             }
         };

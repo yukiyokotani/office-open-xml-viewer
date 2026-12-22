@@ -235,10 +235,7 @@ fn classic_rules(
     output: &mut [xlsx_model::ConditionalFormat],
     dxfs: &mut Vec<xlsx_model::Dxf>,
 ) -> Result<(), String> {
-    const OPEN: &str = "XLS CF rule without a CFEx priority is not projected";
-    if output.iter().any(|format| !format.rules.is_empty()) {
-        return Err(unsupported(OPEN));
-    }
+    let mut open = output.iter().any(|format| !format.rules.is_empty());
     let mut pairs = MAX_RANGE_PAIRS;
     for (index, later) in classics.iter().enumerate() {
         for (rule_index, rule) in later.rules.iter().flatten().enumerate() {
@@ -255,11 +252,15 @@ fn classic_rules(
                 if rules.iter().flatten().all(|first| first.covers(rule)) {
                     continue;
                 }
-                if same || overlap(&output[earlier.format], &output[later.format], &mut pairs)? {
-                    return Err(unsupported(OPEN));
-                }
+                open |=
+                    same || overlap(&output[earlier.format], &output[later.format], &mut pairs)?;
             }
         }
+    }
+    if open {
+        return Err(unsupported(
+            "XLS CF rule without a CFEx priority is not projected",
+        ));
     }
     let mut priority = 0;
     for classic in classics {
@@ -313,6 +314,27 @@ impl ClassicRule<'_> {
         if self.unchanged & !later.unchanged != 0 {
             return false;
         }
+        // The model does not hold that a rule states no fill or no line, so
+        // the value of a later rule would show.
+        if later.dxf.fill.is_some() && self.dxf.fill.is_none() {
+            return false;
+        }
+        if let Some(border) = &later.dxf.border {
+            let own = self.dxf.border.clone().unwrap_or_default();
+            if [
+                (&own.left, &border.left),
+                (&own.right, &border.right),
+                (&own.top, &border.top),
+                (&own.bottom, &border.bottom),
+                (&own.diagonal_up, &border.diagonal_up),
+                (&own.diagonal_down, &border.diagonal_down),
+            ]
+            .iter()
+            .any(|(own, later)| own.is_none() && later.is_some())
+            {
+                return false;
+            }
+        }
         let Some(font) = &later.dxf.font else {
             return true;
         };
@@ -323,17 +345,17 @@ impl ClassicRule<'_> {
             self.dxf.font_toggles.unwrap_or_default(),
             later.dxf.font_toggles.unwrap_or_default(),
         );
-        let color = |font: &xlsx_model::Font, toggles: xlsx_model::DxfFontToggles| {
-            font.color.is_some() || toggles.automatic_color.is_some()
-        };
         [
             (a.bold.is_some(), b.bold.is_some()),
             (a.italic.is_some(), b.italic.is_some()),
             (a.underline.is_some(), b.underline.is_some()),
             (a.strike.is_some(), b.strike.is_some()),
-            (color(own, a), color(font, b)),
+            (own.color.is_some(), font.color.is_some()),
+            (
+                own.color.is_some() || a.automatic_color.is_some(),
+                b.automatic_color.is_some(),
+            ),
             (own.name.is_some(), font.name.is_some()),
-            (own.size > 0.0, font.size > 0.0),
         ]
         .iter()
         .all(|(own, later)| *own || !later)
@@ -1439,6 +1461,17 @@ mod tests {
         assert!(two(TOP, BOTTOM, 4).is_ok());
         assert!(two(TOP, BOTTOM, 3).is_err());
         assert!(project_records(&[columns(2, 1, 0, 0), plain(TOP), plain(BOTTOM)]).is_err());
+        // A stated "no line" is not in the model: a later line would show.
+        let line = |style: u8| {
+            let (kind, mut data) = plain(TOP);
+            data[9] |= 0x10;
+            data.splice(12..12, [0, style, 0, 0, 0, 0, 0, 0]);
+            (kind, data)
+        };
+        let lines = |first, second| {
+            project_records(&[columns(2, 1, 0, 0), line(first), line(second)]).is_ok()
+        };
+        assert!(lines(1, 2) && lines(1, 0) && !lines(0, 1));
         // A CFEx cannot name one of two CondFmt records with its nID, and
         // stated priorities do not order the rules without one.
         let extension = (0x087b, cf_ex(1, 0, 1, 0, &[]));
