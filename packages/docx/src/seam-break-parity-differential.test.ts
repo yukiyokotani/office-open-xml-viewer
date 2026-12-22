@@ -1109,6 +1109,6 @@ describe('random text cut into runs', () => {
         lines.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('3be7a2e9');
+    expect(digest(lines.join('\n'))).toBe('919d0e89');
   }, 600_000);
 });

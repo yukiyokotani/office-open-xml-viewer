@@ -1463,12 +1463,14 @@ function fitMixedSpaces(
 
 /** Whole-word admission at a CJK boundary precedes any ordinary hyphen
  * fallback. Evaluate at the word's origin, before a formatting prefix is placed.
- * A word with an en or em dash breaks after its dashes (WORD_DASH_LINE_BREAKS). */
+ * Text led by a dash and a word with an en or em dash break after their dashes
+ * (WORD_DASH_LINE_BREAKS). */
 function prefersWholeWordAtScriptBoundary(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): boolean {
   const previous = context.breakerState.currentLine.at(-1);
   const previousChar = previous && 'text' in previous ? [...previous.text].at(-1) : undefined;
   return s.hyperlink?.kind !== 'external' && previousChar !== undefined
     && hasCJKBreakOpportunity(previousChar) && !hasCJKBreakOpportunity(s.text)
+    && !s.text.startsWith('-')
     && !wordHoldsLongDash(s, context.breakerState.queue);
 }
 

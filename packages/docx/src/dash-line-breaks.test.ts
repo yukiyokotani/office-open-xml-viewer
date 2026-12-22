@@ -196,7 +196,9 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     for (const parts of partitions('10\u201320')) {
       expect(wrapped(r(han) + runs(parts) + r('\u6f22'), { eastAsia: 'ja-JP' }), parts.join('|')).toBe(`${han}10\u2013|20\u6f22`);
     }
-    expect(wrapped(r(`${han}${'\u2014'.repeat(6)}`), { eastAsia: 'ja-JP' })).toBe(`${han}${'\u2014'.repeat(4)}|\u2014\u2014`);
+    for (const dash of ['-', '\u2014']) {
+      expect(wrapped(r(han + dash.repeat(6)), { eastAsia: 'ja-JP' }), dash).toBe(`${han}${dash.repeat(4)}|${dash.repeat(2)}`);
+    }
     // The established whole-word preference for a hyphenated word.
     expect(wrapped(r(`${han}10-20\u6f22`), { eastAsia: 'ja-JP' })).toBe(`${han}|10-20\u6f22`);
   });
