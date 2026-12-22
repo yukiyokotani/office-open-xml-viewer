@@ -36,9 +36,10 @@ pub(in crate::doc) enum NativeAdmissionApply {
 
 /// Table SPRMs whose value is determined when a later TIstd applies. See the
 /// module documentation for the three evidence classes.
-const ESTABLISHED_BEFORE_TISTD: [u16; 38] = [
-    // [MS-DOC] 2.6.3 preserved properties (sprmTWall/sprmTPropRMark are
-    // revision state with their own gates and are deliberately absent).
+const ESTABLISHED_BEFORE_TISTD: [u16; 40] = [
+    // [MS-DOC] 2.6.3 preserved properties.
+    0x3668, // sprmTWall
+    0xd667, // sprmTPropRMark
     0x560b, // sprmTFBiDi
     0x7479, // sprmTRsid
     0x360d, // sprmTPc
@@ -154,6 +155,20 @@ impl NativeAdmission {
             // 17.15.1.70) associated with table formatting. It has no
             // presentation semantics; the Sprm grammar fixes its 4-byte size.
             0x7479 => Ok(NativeAdmissionApply::Handled),
+            // [MS-DOC] 2.6.3 sprmTWall and sprmTPropRMark: the row's
+            // properties were changed while revisions were tracked. The Prls
+            // before the wall state the former properties and those after it
+            // the changes, so the row in application order has its current
+            // ones, as for sprmPWall and sprmPPropRMark (`paragraph`).
+            0x3668 | 0xd667 => {
+                if code == 0xd667 && (operand.len() != 8 || operand[0] != 7) {
+                    return Err(crate::rejection::corrupt(
+                        "invalid Word table property revision operand",
+                    ));
+                }
+                crate::rejection::skipped("direct DOC model encountered a table property revision");
+                Ok(NativeAdmissionApply::Handled)
+            }
             0xf661 => {
                 let indent = PreferredIndent::read(operand)?;
                 row.preferred_indent = Some(indent);
@@ -400,6 +415,26 @@ mod tests {
             admission.apply(&mut target, 0x7479, &[1, 2, 3, 4]).unwrap(),
             NativeAdmissionApply::Handled
         );
+    }
+
+    #[test]
+    fn table_property_revisions_keep_the_current_row_and_a_later_style() {
+        let mut admission = NativeAdmission::new(true);
+        let mut target = row(1);
+        for (code, operand) in [
+            (0xd667u16, &[7u8, 1, 1, 0, 0, 0, 0, 0][..]),
+            (0x3668, &[1]),
+            (T_ISTD, &[4, 0]),
+        ] {
+            admission.observe(code);
+            assert_eq!(
+                admission.apply(&mut target, code, operand).unwrap(),
+                NativeAdmissionApply::Handled,
+                "{code:#x}"
+            );
+        }
+        assert_eq!(target.table_style, Some(4));
+        assert!(admission.apply(&mut target, 0xd667, &[7, 1]).is_err());
     }
 
     #[test]

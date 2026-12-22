@@ -33,8 +33,7 @@ use crate::{
 pub(super) const WORKSHEET_CURSOR_PULL_ROWS: usize = 128;
 pub(super) const WORKSHEET_CURSOR_TARGET_PROJECTED_BYTES: usize = 1024 * 1024;
 
-type ProductionProjector =
-    WorksheetRowProjector<std::io::BufReader<Box<dyn Read>>, Rc<[SharedString]>, Rc<[String]>>;
+type ProductionProjector = WorksheetRowProjector<Box<dyn Read>, Rc<[SharedString]>, Rc<[String]>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WorksheetCursorState {
