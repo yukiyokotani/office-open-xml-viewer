@@ -2,6 +2,7 @@
 import type { ChartModel, ChartSeries, ChartStockUpDownBarStyle } from '../../types/chart';
 import { axisLineWidthPx } from '../axis-style.js';
 import { paintChartStyleEffects } from '../style-effects.js';
+import { valueAxisUnitInRendererSpace } from './axis.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { applyDecorationLineStyle, chartStyleRoleBarPaint, chartStyleRoleLine, drawDropLineEnvelopes } from './style-roles.js';
@@ -186,16 +187,64 @@ export function axisCrossingValue(
   crosses: string | null | undefined,
   min: number,
   max: number,
+  logBase?: number | null,
 ): number {
   if (crossesAt != null && Number.isFinite(crossesAt)) {
     return clamp(crossesAt, min, max);
   }
   if (crosses === 'max') return max;
   if (crosses === 'min') return min;
-  return clamp(0, min, max);
+  // autoZero (§21.2.2.33): zero, or the end of the range nearest to it. A
+  // logarithmic axis has no zero; PowerPoint crosses it at 1 (10^0) instead.
+  return clamp(logBase != null && logBase >= 2 ? 1 : 0, min, max);
 }
 
 
-export function categoryAxisCrossingValue(chart: ChartModel, min: number, max: number): number {
-  return axisCrossingValue(chart.catAxisCrossesAt, chart.catAxisCrosses, min, max);
+/** Value where the category axis crosses the primary value axis. Bars and
+ *  unstacked areas also start from it, and so does the first area of a stack;
+ *  stacked columns keep zero, stacked horizontal bars by inference (PowerPoint
+ *  control exports).
+ *  `percentStacked` geometry is in percentage points, `crossesAt` in ratios. */
+export function categoryAxisCrossingValue(
+  chart: ChartModel, min: number, max: number, percentStacked: boolean,
+): number {
+  return axisCrossingValue(
+    valueAxisUnitInRendererSpace(chart.catAxisCrossesAt, percentStacked),
+    // No control covers a logarithmic percentStacked axis; it keeps its minimum.
+    chart.catAxisCrosses, min, max, percentStacked ? null : chart.valAxisLogBase,
+  );
+}
+
+
+/** Which side of the plot an axis and its tick labels are on, given the
+ *  resolved scale of the axis it crosses. `far` is the top edge for a
+ *  horizontal axis and the right edge for a vertical one.
+ *
+ *  - The axis is far when `crosses="max"` or a reversed crossed axis puts it
+ *    there. An axis that lands there because zero is the end of an all-negative
+ *    range keeps its ticks and nextTo labels on the plot side (PowerPoint
+ *    control exports). An authored `crossesAt` at the maximum of a forward axis
+ *    is not settled and keeps the plot side.
+ *  - `low` / `high` labels sit at the low / high VALUE end of the crossed axis,
+ *    so reversing that axis exchanges their edges (PowerPoint control exports
+ *    for scatter; inferred for the category labels of the other families).
+ *    nextTo labels are far with the axis. An axis inside the plot is not far;
+ *    the caller places its labels, and horizontal bars leave the category
+ *    labels at the left edge then. */
+export function farAxisSides(
+  crossed: { min: number; max: number },
+  fraction: (value: number) => number,
+  crossesAt: number | null | undefined,
+  crosses: string | null | undefined,
+  tickLabelPos: string | null | undefined,
+): { axis: boolean; labels: boolean } {
+  const reversed = fraction(crossed.min) > 0.5;
+  const axis = fraction(axisCrossingValue(crossesAt, crosses, crossed.min, crossed.max)) > 1 - 1e-9
+    && (reversed || (crosses === 'max' && crossesAt == null));
+  return {
+    axis,
+    labels: tickLabelPos === 'high' ? !reversed
+      : tickLabelPos === 'low' ? reversed
+        : tickLabelPos !== 'none' && axis,
+  };
 }

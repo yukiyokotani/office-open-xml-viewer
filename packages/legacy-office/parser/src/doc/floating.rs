@@ -987,9 +987,10 @@ impl Placement {
             let value = u32_at(p, 2)?;
             match key {
                 0x384..=0x387 => {
-                    if value > i32::MAX as u32 {
-                        return Err(unsupported("negative Word picture wrap distance"));
-                    }
+                    // Signed distances (2.3.4.9-2.3.4.12). Word wraps at the
+                    // edges of a shape whose left and right ones are
+                    // negative; above and below, zero is the default too.
+                    let value = if value > i32::MAX as u32 { 0 } else { value };
                     self.distances[usize::from(key - 0x384)] = value;
                 }
                 0x38f => self.horizontal = value,
@@ -2007,6 +2008,18 @@ mod tests {
                 (0x387, 50_800),
             ],
         );
+        // A negative distance is none.
+        for (key, side) in [(0x384, 0), (0x385, 1), (0x386, 2), (0x387, 3)] {
+            let (word, table) = drawing_with_options(0xac0, 0, &[(key, -90_560i32 as u32)]);
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            let run = store
+                .direct_picture(12, &mut usize::MAX.clone())
+                .unwrap()
+                .unwrap()
+                .image;
+            let distances = [run.dist_left, run.dist_top, run.dist_right, run.dist_bottom];
+            assert_eq!(distances[side], 0.0, "{key:#x}");
+        }
         let mut store = Store::read(&word, &table, 20).unwrap();
         let mut budget = usize::MAX;
         let first = store.direct_picture(12, &mut budget).unwrap().unwrap();

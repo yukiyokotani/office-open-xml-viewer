@@ -10,11 +10,9 @@ import { p, r } from '../lib/wml.mjs';
 //   B. The same rows in two tables of one table style with nothing between
 //      them: row 1 in the first, rows 2 and 3 in the second. Such tables
 //      are one table (§17.4.37), so B lays out as A (#2610).
-// Expected, not yet verified in Word (the Office reference PDFs are
-// pending): A and B are the same. This library starts row 2 on a page of
-// its own, clips it at the bottom margin and sets its line at the top of
-// the row, since no page shows the bottom of the row; row 3 starts the next
-// page.
+// Word (the PDF): A and B are the same. Row 2 starts a page of its own and
+// ends at the bottom margin, with its line and its rule there; row 3 starts
+// the next page.
 const { LINE, LINES, LIVE_W } = DOCX;
 const ROW_LINES = LINES + 10;
 const STYLE = 'AdjacentTables';

@@ -233,10 +233,10 @@ describe('first-line indents beside floats through the DOCX parser', () => {
 
   // The margin extension is a line band only where no exclusion intersects
   // it: a float inside the right indent keeps #1675's indent-band fitting.
-  it.each([false, true].flatMap((rtl) => [false, true].map((positional) => ({ rtl, positional }))))(
-    'keeps aligned cells out of a float inside the right indent, rtl=$rtl, positional=$positional', ({ rtl, positional }) => {
+  it.each([undefined, 15].flatMap((mode) => [false, true].flatMap((rtl) => [false, true].map((positional) => ({ mode, rtl, positional })))))(
+    'keeps aligned cells out of a float inside the right indent, mode=$mode, rtl=$rtl, positional=$positional', ({ mode, rtl, positional }) => {
       const paragraph = layoutParagraph(documentBytes('w:right="7200"', rtl, 268,
-        { alignment: 'right', count: 1, text: 'word', positional }));
+        { alignment: 'right', count: 1, text: 'word', positional, ...(mode === undefined ? {} : { compatibilityMode: mode }) }));
       const texts = paragraph.lines.flatMap((line) => line.placements).filter((node) => node.kind === 'text');
       expect(texts.map((text) => text.text).join('')).toBe('word');
       for (const text of texts) {

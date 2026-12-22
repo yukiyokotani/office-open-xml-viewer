@@ -1337,10 +1337,65 @@ fn parse_chartex_impl(
     } else {
         None
     };
-    let chartex_color_style_method = color_style.as_ref().map(|(method, _)| method.clone());
+    // `categories_are_numbers` follows the flat category list through every
+    // branch that can supply it (`ChartModel::categories_numeric`).
+    let mut categories_are_numbers = false;
+    // ── chartEx sunburst structured parse ────────────────────────────────────
+    let chartex_sunburst = if chart_type == "sunburst" {
+        parse_chartex_sunburst(primary_data, references).map(|(data, numbers)| {
+            categories_are_numbers = numbers;
+            data
+        })
+    } else {
+        None
+    };
+
+    // ── chartEx treemap structured parse ────────────────────────────────────
+    let chartex_treemap = if chart_type == "treemap" {
+        parse_chartex_treemap(primary_data, series_node, references).map(|(data, numbers)| {
+            categories_are_numbers = numbers;
+            data
+        })
+    } else {
+        None
+    };
+
+    // Automatically colored objects of the plot, in the index domain that the
+    // renderer passes to the Chart Colors list.
+    let colored_object_count = match chart_type.as_str() {
+        "sunburst" | "treemap" => {
+            // Top-level branches, as `buildSunburstTree` numbers them: a
+            // treemap keeps repeated one-level rows as separate branches.
+            let rows = chartex_sunburst
+                .as_ref()
+                .map(|data| data.rows.as_slice())
+                .or_else(|| chartex_treemap.as_ref().map(|data| data.rows.as_slice()))
+                .unwrap_or_default();
+            let mut branches = std::collections::HashSet::new();
+            rows.iter()
+                .filter(|row| {
+                    (chart_type == "treemap" && row.path.len() == 1)
+                        || branches.insert(row.path.first())
+                })
+                .count()
+        }
+        // Increase, decrease and total take the first three of four steps in
+        // PowerPoint exports with 3, 5 and 8 points and no, one or three totals.
+        "waterfall" => 4,
+        "funnel" => 1,
+        // One color per series, selected by its format index. Measured on
+        // box-and-whisker charts, also with the format indexes 0, 3 and 5, on
+        // three column series and on a Pareto, whose line counts as a series.
+        _ => all_series_nodes
+            .iter()
+            .map(|node| (series_format_index(*node) as usize).saturating_add(1))
+            .max()
+            .unwrap_or(1),
+    };
+    let chartex_color_style_method = color_style.as_ref().map(|style| style.method.clone());
     let chartex_color_palette = color_style
         .as_ref()
-        .map(|(_, palette)| palette.clone())
+        .map(|style| style.object_colors(colored_object_count, resolver.tint_mode()))
         .or_else(|| unresolved_color_style_palette.clone());
     // Linked Chart Style roles apply to every classic/ChartEx family, not only
     // the branch-colored layouts that expose `chartexAccents`. Resolve the
@@ -1364,7 +1419,10 @@ fn parse_chartex_impl(
                 document.root_element(),
                 resolver,
                 style_palette,
-                chartex_color_style_method.as_deref(),
+                color_style
+                    .as_ref()
+                    .map(ChartColorStyle::fixed_colors)
+                    .or(style_palette),
                 image_resolver,
                 true,
             )
@@ -1415,9 +1473,6 @@ fn parse_chartex_impl(
     let chartex_accents = theme_accents;
 
     // ── chartEx box-and-whisker structured parse ─────────────────────────────
-    // `categories_are_numbers` follows the flat category list through every
-    // branch that can supply it (`ChartModel::categories_numeric`).
-    let mut categories_are_numbers = false;
     let chartex_box = if chart_type == "boxWhisker" {
         parse_chartex_boxwhisker(root, resolver, references, image_resolver).map(
             |(data, numbers)| {
@@ -1425,26 +1480,6 @@ fn parse_chartex_impl(
                 data
             },
         )
-    } else {
-        None
-    };
-
-    // ── chartEx sunburst structured parse ────────────────────────────────────
-    let chartex_sunburst = if chart_type == "sunburst" {
-        parse_chartex_sunburst(primary_data, references).map(|(data, numbers)| {
-            categories_are_numbers = numbers;
-            data
-        })
-    } else {
-        None
-    };
-
-    // ── chartEx treemap structured parse ────────────────────────────────────
-    let chartex_treemap = if chart_type == "treemap" {
-        parse_chartex_treemap(primary_data, series_node, references).map(|(data, numbers)| {
-            categories_are_numbers = numbers;
-            data
-        })
     } else {
         None
     };
@@ -2432,7 +2467,7 @@ fn parse_chartex_impl(
         radar_style: None,
         // chartEx (cx: namespace) has its own date-axis model; the legacy
         // `<c:date1904>` element does not apply here, so keep the 1900
-        // default until/unless a chartEx date system is wired.
+        // default. The xlsx parser replaces it by the workbook date system.
         date1904: false,
         // chartEx waterfall has no line/area blanks to display.
         disp_blanks_as: None,
@@ -2527,7 +2562,9 @@ fn parse_chartex_impl(
         classic_chart_style_roles: None,
         classic_varying_point_chart_style_roles: None,
         classic_varying_point_chart_style_roles_by_group: None,
-        chart_style_color_palette: chartex_color_palette.clone(),
+        chart_style_color_palette: color_style
+            .map(|style| style.colors)
+            .or(unresolved_color_style_palette),
         chart_style_color_method: chartex_color_style_method.clone(),
         chart_style_marker_size_pt,
         chart_style_marker_symbol,

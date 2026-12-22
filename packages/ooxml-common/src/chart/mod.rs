@@ -64,6 +64,11 @@ const MAX_CHART_LABEL_PAINT_COMPONENTS: usize = MAX_CHART_STYLE_PAINT_COMPONENTS
 /// table before expansion rather than retaining an arbitrary role or palette
 /// prefix when a hostile colors part exceeds this bounded wire budget.
 const MAX_CHART_STYLE_ROLE_SLOTS: usize = 8_192;
+/// Longest list expanded for a linear Chart Colors method. More objects than
+/// this cycle through it, so a large chart keeps its style table within
+/// `MAX_CHART_STYLE_ROLE_SLOTS` (30 roles). The steps are whole
+/// percents, so 256 of them already repeat.
+const MAX_CHART_LINEAR_COLORS: usize = 256;
 /// Maximum cache width accepted from `<c:ptCount>` / `<cx:lvl ptCount>`.
 /// Chart data originates in worksheet ranges, whose largest single dimension
 /// is 1,048,576 rows. Rejecting wider sparse caches prevents an XML attribute
@@ -130,7 +135,9 @@ use chartex::*;
 use classic::*;
 pub use labels::*;
 pub use model::*;
-pub use related_parts::{load_chart_related_parts, load_chart_user_shapes_xml, ChartRelatedParts};
+pub use related_parts::{
+    load_chart_related_parts, load_chart_user_shapes_xml, ChartRelatedParts, Office2007Omissions,
+};
 pub use retained::RetainedBytes;
 use style::*;
 

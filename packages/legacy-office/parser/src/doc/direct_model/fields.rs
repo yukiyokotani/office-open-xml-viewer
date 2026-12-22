@@ -51,6 +51,8 @@ pub(in crate::doc) struct Evaluated {
     pub(in crate::doc) instruction: String,
     /// Stored result text, the DOCX `FieldRun.fallback_text`.
     pub(in crate::doc) cached_result: String,
+    /// The character position of each character of `cached_result`.
+    pub(in crate::doc) result_cps: Vec<usize>,
     /// Character whose properties format the evaluated result.
     pub(in crate::doc) format_cp: usize,
     /// First stored result character when its formatting must agree with
@@ -182,6 +184,8 @@ struct Open {
     result: String,
     result_overflow: bool,
     result_cp: Option<usize>,
+    /// The position of each character of `result`.
+    result_cps: Vec<usize>,
     result_controls: bool,
 }
 
@@ -441,6 +445,7 @@ impl Open {
                 self.result_controls = true;
             } else if self.result.len() < MAX_FIELD_TEXT {
                 self.result.push(character);
+                self.result_cps.push(cp);
             } else {
                 self.result_overflow = true;
             }
@@ -702,6 +707,7 @@ fn classify(field: &Open, flags: Option<u8>) -> Result<Display, String> {
         field_type,
         instruction,
         cached_result: field.result.clone(),
+        result_cps: field.result_cps.clone(),
         format_cp,
         agreeing_result_cp,
         form_data_cp: None,
@@ -728,6 +734,7 @@ fn equation(field: &Open) -> Display {
         },
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
+        result_cps: Vec::new(),
         format_cp,
         agreeing_result_cp: None,
         form_data_cp: None,
@@ -787,6 +794,7 @@ fn symbol(field: &Open) -> Display {
         field_type: "symbol",
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
+        result_cps: Vec::new(),
         // 17.16.5.63: the field's own character formatting applies.
         format_cp: field.keyword_cp.unwrap_or(field.begin + 1),
         agreeing_result_cp: None,
@@ -835,6 +843,7 @@ fn checkbox(field: &Open, flags: u8) -> Result<Evaluated, String> {
         field_type: "checkbox",
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
+        result_cps: Vec::new(),
         // The DOCX parser formats legacy check boxes like the begin run.
         format_cp: field.begin,
         agreeing_result_cp: None,
@@ -1063,6 +1072,7 @@ mod tests {
             field_type: "page",
             instruction: instruction.trim().into(),
             cached_result: result.into(),
+            result_cps: Vec::new(),
             format_cp: 2,
             agreeing_result_cp: None,
             form_data_cp: None,
@@ -1076,6 +1086,7 @@ mod tests {
         let table = with_types(text, &[0x21], &[0x80]);
         let actual = tokens(text, &table).unwrap();
         let mut expected = page("PAGE \\* roman", "iv");
+        expected.result_cps = vec![16, 17];
         expected.agreeing_result_cp = Some(16);
         assert_eq!(
             actual,
@@ -1487,6 +1498,7 @@ mod tests {
             field_type: "checkbox",
             instruction: "FORMCHECKBOX".into(),
             cached_result: String::new(),
+            result_cps: Vec::new(),
             format_cp: 1,
             agreeing_result_cp: None,
             form_data_cp: Some(16),

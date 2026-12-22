@@ -141,6 +141,7 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
+import { withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
 import { measureParagraph } from '../paragraph-measure.js';
@@ -170,7 +171,7 @@ import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt } from './pa
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
-import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
+import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
 import type { AnchorFloatRegistrationState, BodyAcquisitionState, BodyMeasurementContext, CompleteTextBoxStoryOwner, PhysicalAnchorFrame, RetainedTableRecord } from './acquisition-context.js';
@@ -389,6 +390,10 @@ function buildMeasureState(
         const topBorder = paragraphContextWithTopBorder(
           context, paragraph, paragraphBorderEdges?.top ?? 'top', true,
         );
+        // Space before is suppressed above, so the context holds the reservation alone.
+        const borderBeforePt = topBorder.suppressSpaceBefore ? 0 : topBorder.context.spaceBeforePt;
+        const borderAfterPt = paragraphBorderEdges?.bottom === 'none'
+          ? 0 : bottomBorderExtentPt(paragraph.borders);
         const layout = acquireRegisteredParagraph(
           cellState,
           cellState.acquisitionInputs.paragraphAcquisitionInput(paragraph, source),
@@ -427,10 +432,7 @@ function buildMeasureState(
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
-            trailingExtentPt: context.spaceAfterPt + (
-              paragraphBorderEdges?.bottom === 'none'
-                ? 0
-                : bottomBorderExtentPt(paragraph.borders)),
+            trailingExtentPt: context.spaceAfterPt + borderAfterPt,
             continuesFromPrevious: false,
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
@@ -458,7 +460,7 @@ function buildMeasureState(
           },
           inheritedAuthority,
         ).layout;
-        if (paragraph.spaceBefore === 0) return layout;
+        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
         return Object.freeze({
           ...layout,
           flowBounds: Object.freeze({
@@ -469,6 +471,8 @@ function buildMeasureState(
           spacing: Object.freeze({
             ...layout.spacing,
             beforePt: (layout.spacing?.beforePt ?? 0) + paragraph.spaceBefore,
+            ...(borderBeforePt > 0 ? { borderBeforePt } : {}),
+            ...(borderAfterPt > 0 ? { borderAfterPt } : {}),
           }),
         });
       },
@@ -707,6 +711,7 @@ function acquireBodyParagraphAtLocation(
         // computes it (block end less the footnote reserve).
         clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
+        ...(location.opensPageColumn && paragraph.keepLines ? { opensPageColumn: true } : {}),
       },
       measurer: { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
       environment,
@@ -2113,12 +2118,13 @@ function measureBodyParagraphEntry(
     const absoluteVertical =
       paragraph.framePr.vAnchor === 'page' || paragraph.framePr.vAnchor === 'margin';
     const frameOccurrenceId = box.exclusionId ?? `frame:${request.input.source.path.join(':')}`;
-    const frameEntry: FloatRegistryEntryPt = Object.freeze({
+    const frameEntry: Extract<FloatRegistryEntryPt, { kind: 'frame' }> = Object.freeze({
       kind: 'frame',
       occurrenceId: frameOccurrenceId,
       exclusionId: frameOccurrenceId,
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+      ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -2172,6 +2178,8 @@ function measureBodyParagraphEntry(
               bounds: frameEntry.bounds,
               exclusionBounds: frameEntry.exclusionBounds,
               exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+              ...(frameEntry.avoidedByTablesAfter === undefined
+                ? {} : { avoidedByTablesAfter: frameEntry.avoidedByTablesAfter }),
             }),
           }
         : {}),
@@ -3473,6 +3481,8 @@ function prescanBodyPageAnchors(
           exclusionId: anchor.occurrenceId,
           paragraphId: paragraphIdFor(anchor.paragraphSource),
           exclusionMode: carry.exclusionMode,
+          ...(carry.avoidedByTablesAfter === undefined
+            ? {} : { avoidedByTablesAfter: carry.avoidedByTablesAfter }),
           bounds: carry.bounds,
           exclusionBounds: carry.exclusionBounds,
         }),
@@ -3539,12 +3549,7 @@ function prescanBodyPageAnchors(
         throw new Error('Page-positioned table prescan source kind mismatch');
       }
       const positioning = state.acquisitionInputs.tableFormatInput(table).positioning;
-      if (
-        !positioning ||
-        (positioning.vertAnchor !== 'page' && positioning.vertAnchor !== 'margin')
-      ) {
-        throw new Error('Page-positioned table prescan requires a page-owned vertical axis');
-      }
+      if (!positioning) throw new Error('Positioned table prescan lacks positioning');
       const overlap = table.overlap === 'never' ? ('never' as const) : ('overlap' as const);
       const paragraphId = paragraphIdFor(anchor.tableSource);
       // The first pass places the table before the page's header and footer
@@ -3851,6 +3856,21 @@ function registerBodyPageStoryTables(
       nextParagraphId: firstParagraphId + entries.length, entries: Object.freeze(entries),
     },
   });
+}
+
+function captureBodyPageAcquisition(context: BodySessionDependencies): () => void {
+  const { state, sessionState } = context;
+  const { floatRegistry, drawingCollisionRegistry } = sessionState;
+  const { floatParaSeq } = state;
+  const floats = [...state.floats];
+  const prescanned = new Set(state.pageAnchorPrescanned);
+  return () => {
+    state.floats = [...floats];
+    state.floatParaSeq = floatParaSeq;
+    state.pageAnchorPrescanned = new Set(prescanned);
+    sessionState.floatRegistry = floatRegistry;
+    sessionState.drawingCollisionRegistry = drawingCollisionRegistry;
+  };
 }
 
 function bodyFlowRegistrySnapshot(
@@ -4503,11 +4523,12 @@ function openConcreteBodyLayoutSession(
   const section = isVerticalTextDirection(physicalSection.textDirection)
     ? verticalLayoutSection(physicalSection, input.section.sectionFlow)
     : physicalSection;
+  const fallbackCompat = input.withoutFloatMoves ? withoutFloatMoves(source.documentLayoutSettings.compat) : undefined;
   const state = buildMeasureState(
     measureContext,
     section,
     documentFontFamilyClasses,
-    source.documentLayoutSettings,
+    fallbackCompat ? { ...source.documentLayoutSettings, compat: fallbackCompat } : source.documentLayoutSettings,
     resolvedLocalFonts,
     services,
     options,
@@ -4705,6 +4726,7 @@ function openConcreteBodyLayoutSession(
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
     registerPageStoryTables: (tables) => registerBodyPageStoryTables(sessionDependencies, tables),
+    capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),
     flowRegistrySnapshot(): ReturnType<NonNullable<BodyLayoutSession['flowRegistrySnapshot']>> {
@@ -5032,6 +5054,7 @@ function acquireTableColumnInput(
         }
         let previous: ParagraphLayoutSource | null = null;
         let previousAfterPt = 0;
+        let pictureWidthPt = 0;
         for (const paragraph of cell.content) {
           if (paragraph.type !== 'paragraph') continue;
           const measured = measureParagraph(paragraph, resolveStateParagraphLayoutContext(cellState, paragraph), {
@@ -5042,8 +5065,9 @@ function acquireTableColumnInput(
             paragraphGapFoldOf(state.layoutSettings.compat)) + measured.contentEndYPt - measured.contentStartYPt;
           previous = paragraph;
           previousAfterPt = measured.requestedSpaceAfterPt;
+          pictureWidthPt = Math.max(pictureWidthPt, wordAutofitWrappingPictureWidthPt(paragraph));
         }
-        extentPt += previousAfterPt;
+        extentPt = Math.max(extentPt + previousAfterPt, insetPt + pictureWidthPt);
         return { minWidthPt: extentPt, maxWidthPt: extentPt, horizontalInsetPt: insetPt };
       }
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));

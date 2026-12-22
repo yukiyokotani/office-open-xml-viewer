@@ -40,6 +40,7 @@ use ooxml_common::blip::{
 };
 use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::rels::relationship_part_path;
+use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;
 
 type MasterTextBodyPropertyMaps = HashMap<String, InheritedBodyPr>;

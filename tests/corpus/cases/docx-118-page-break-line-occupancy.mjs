@@ -11,8 +11,7 @@ import { docxPackage, header } from '../lib/docx.mjs';
 // the paragraph mark makes, so a break paragraph with auto double spacing
 // needs its single line, which a full page does not hold either (C).
 // Windows Word controls of #2505 (rounds 8-12; compatibility modes 12, 14,
-// 15 and none alike) show all three; this specimen's own Office reference
-// PDFs are pending.
+// 15 and none alike) and this specimen's PDF show all three.
 const { LINES } = DOCX;
 const BREAK = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 const DOUBLE_BREAK = '<w:p><w:pPr><w:spacing w:line="480" w:lineRule="auto"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>';

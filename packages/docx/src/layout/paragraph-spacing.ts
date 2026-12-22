@@ -3,6 +3,7 @@ import {
   WORD_FIXED_PARAGRAPH_SPACING_ADDITIVE_GAP,
   WORD_HTML_PARAGRAPH_AUTO_SPACING,
 } from './line-compatibility.js';
+import type { ParagraphSpacingLayout } from './types.js';
 export interface ParagraphSpacingParticipant {
   readonly contextualSpacing?: boolean;
   readonly styleId?: string | null;
@@ -56,6 +57,18 @@ export function paragraphGapPt(
   return previousContributionPt + (fold === 'additive'
     ? currentBeforePt
     : Math.max(currentBeforePt - previousAfterPt, 0));
+}
+
+/** The space before and after a retained cell paragraph that meet its
+ * neighbours: its w:spacing alone. WORD_PARAGRAPH_BORDER_FLOW_RESERVATION
+ * adds the border reservation to them, never overlaps the two. */
+export function authoredParagraphSpacing(
+  spacing: ParagraphSpacingLayout | undefined,
+): Readonly<{ beforePt: number; afterPt: number }> {
+  return {
+    beforePt: (spacing?.beforePt ?? 0) - (spacing?.borderBeforePt ?? 0),
+    afterPt: (spacing?.afterPt ?? 0) - (spacing?.borderAfterPt ?? 0),
+  };
 }
 
 /** Cursor adjustment expressed from the shared total-gap authority. */

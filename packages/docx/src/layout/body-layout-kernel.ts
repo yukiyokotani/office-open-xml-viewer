@@ -52,12 +52,17 @@ export interface BodyAcquisitionLocation {
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly cursorPt: PointPt;
   readonly availableBounds: LayoutRect;
+  /** The cursor is at the page's content start: the next block is the first
+   * of its page, or of a column that starts there. */
+  readonly opensPageColumn?: boolean;
 }
 
 export interface BodyLayoutSessionInput {
   readonly source: SourceRef;
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly initialLocation: BodyAcquisitionLocation;
+  /** Lays the body out with `withoutFloatMoves` (compat-profile). */
+  readonly withoutFloatMoves?: boolean;
 }
 
 export interface BodyParagraphAcquisitionInput {
@@ -100,6 +105,8 @@ export type BodyTableContinuationCursor =
       kind: 'table';
       cursor: TableFragmentCursor;
       floatingContinuationFrame?: 'fresh-text' | 'authored';
+      /** How far a floating table that must not overlap was moved right. */
+      floatingMovedRightPt?: number;
       ownerSegmentEntry?: OwnerSegmentEntry;
     }>
   | Readonly<{
@@ -147,6 +154,8 @@ export interface BodyTableAcquisitionInput {
   readonly followsKeepWithNext?: boolean;
   /** Whether no further column of the page follows the current one. */
   readonly lastColumnOfPage?: boolean;
+  /** Where the section region of the current column starts on this page. */
+  readonly flowRegionStartBlockPt?: number;
   /** `word-vertical-section-upright-block-table`: the text exclusions of the
    * wrapped drawings that the paragraph fragment before the table anchors,
    * in section-logical page points, when the table is planned with that
@@ -208,6 +217,8 @@ export type FrameCarryObservation = Readonly<{
   bounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   exclusionBounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   exclusionMode: 'square' | 'topAndBottom';
+  /** As on the registry entry (FloatRegistryEntryPt). */
+  avoidedByTablesAfter?: number;
 }>;
 
 export interface AcquiredTableBlock {
@@ -218,7 +229,11 @@ export interface AcquiredTableBlock {
   /** The fragment is a whole row placed past a story-narrowed band: the
    * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
   readonly endsPhysicalPage?: true;
-  readonly deferCellFootnote?: true;
+  /** The notes of the fragment start on the following page: on a page of
+   * their own (`note-page`, WORD_OVER_BAND_CELL_UNIT), or at the foot of the
+   * page the body goes on with (`next-page`,
+   * WORD_REPEATED_HEADER_ROW_ADMISSION before mode 15). */
+  readonly deferCellFootnote?: 'note-page' | 'next-page';
   /** Clipped at the band end because a row's authored exact or atLeast track
    * exceeds every band (table-pagination.ts TableFragmentResult). */
   readonly clipsAuthoredTrack?: true;
@@ -526,6 +541,9 @@ export interface BodyLayoutSession {
    * is laid out (WORD_HEADER_FOOTER_POSITIONED_TABLE). */
   registerPageStoryTables?(tables: readonly PageStoryTableExclusion[]): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
+  /** What takes the page's float registries back to their present content
+   * (`word-text-table-earlier-line-push`). */
+  capturePageAcquisition?(): () => void;
   flowRegistrySnapshot(): BodyFlowRegistrySnapshotPt;
   commitFlowRegistryDelta(delta: BodyFlowRegistryDeltaPt): void;
   /**

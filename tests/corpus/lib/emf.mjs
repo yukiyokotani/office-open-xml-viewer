@@ -23,6 +23,7 @@ export const RGN_COPY = 5;
 export const MM_ANISOTROPIC = 8;
 export const NULL_BRUSH = 0x80000005;
 export const NULL_PEN = 0x80000008;
+export const TA_BASELINE = 24;
 
 /** Record builders; each returns a Buffer. Rectangles are [left, top, right, bottom]. */
 export const R = {
@@ -57,6 +58,35 @@ export const R = {
   },
   beginPath: () => rec(59)(8),
   endPath: () => rec(60)(8),
+  setBkMode: (mode = 1) => rec(18, (b) => b.writeUInt32LE(mode, 8))(12), // TRANSPARENT
+  setTextAlign: (align) => rec(22, (b) => b.writeUInt32LE(align, 8))(12),
+  /** EMR_EXTCREATEFONTINDIRECTW (MS-EMF 2.3.7.8) in object slot ih, with a
+   *  LogFontPanose; height negative: em height. DEFAULT_CHARSET, regular. */
+  createFont: ({ ih, height, weight = 400, face }) => rec(82, (b) => {
+    if (face.length > 31) throw new Error(`Facename too long: ${face}`);
+    b.writeUInt32LE(ih, 8);
+    b.writeInt32LE(height, 12);
+    b.writeInt32LE(weight, 28);
+    b.writeUInt8(1, 35);
+    b.write(face, 40, 'utf16le');
+  })(332),
+  /** EMR_EXTTEXTOUTW (MS-EMF 2.3.5.8) in GM_COMPATIBLE, without options or
+   *  rectangle; dx: one advance per character, or none (offDx 0). */
+  extTextOut: (x, y, text, dx) => {
+    const string = 76;
+    const spacing = string + Math.ceil((text.length * 2) / 4) * 4;
+    return rec(84, (b) => {
+      rectAt(b, 8, [0, 0, -1, -1]);
+      b.writeUInt32LE(1, 24); // GM_COMPATIBLE
+      b.writeFloatLE(100 / PX_PER_MM, 28); b.writeFloatLE(100 / PX_PER_MM, 32);
+      b.writeInt32LE(x, 36); b.writeInt32LE(y, 40);
+      b.writeUInt32LE(text.length, 44);
+      b.writeUInt32LE(string, 48);
+      rectAt(b, 56, [0, 0, -1, -1]);
+      b.write(text, string, 'utf16le');
+      if (dx) { b.writeUInt32LE(spacing, 72); dx.forEach((d, i) => b.writeUInt32LE(d, spacing + 4 * i)); }
+    })(spacing + (dx ? 4 * dx.length : 0));
+  },
   selectClipPath: (mode) => rec(67, (b) => b.writeUInt32LE(mode, 8))(12),
 };
 

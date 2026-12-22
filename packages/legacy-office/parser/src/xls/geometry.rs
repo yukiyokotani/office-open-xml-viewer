@@ -213,8 +213,10 @@ impl Geometry {
             0x0208 => {
                 let row = u16_at(data, 0)?;
                 let height = u16_at(data, 6)?;
-                if u16_at(data, 2)? > 255 || u16_at(data, 4)? > 256 || !(2..=8192).contains(&height)
-                {
+                // Row.miyRw (2.4.221) MUST be 2..=8192 twips. Excel prints
+                // any other height as written too: a row of 0x8000 is
+                // 1638.4 pt high, and rows of 1 and 0 leave no space.
+                if u16_at(data, 2)? > 255 || u16_at(data, 4)? > 256 {
                     return Err(unsupported("invalid BIFF row dimensions"));
                 }
                 self.rows.insert(row, (height, u32_at(data, 12)?));
@@ -561,9 +563,33 @@ mod tests {
             .read(&Record {
                 kind: 0x0208,
                 offset: 0,
-                data: &[0; 16]
+                // colMac 257
+                data: &[0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
             })
             .is_err());
+    }
+
+    /// Excel's PDF of rows of 1 and 0 twips: neither takes any space.
+    #[test]
+    fn rows_below_two_twips_keep_their_height() {
+        let mut geometry = Geometry::default();
+        for (index, height) in [(0, 1), (1, 0)] {
+            let data = [index, 0, 0, 0, 1, 0, height, 0, 0, 0, 0, 0, 0x40, 1, 15, 0];
+            geometry
+                .read(&Record {
+                    kind: 0x0208,
+                    offset: 0,
+                    data: &data,
+                })
+                .unwrap();
+        }
+        let mut model = worksheet();
+        model.rows = vec![row(1), row(2)];
+        geometry
+            .project(&mut model, None, &mut unbounded())
+            .unwrap();
+        assert_eq!(model.row_heights[&1], 0.05);
+        assert_eq!(model.row_heights[&2], 0.0);
     }
 
     #[test]
@@ -589,7 +615,8 @@ mod tests {
         row_record[0..2].copy_from_slice(&1_u16.to_le_bytes());
         row_record[2..4].copy_from_slice(&0_u16.to_le_bytes());
         row_record[4..6].copy_from_slice(&1_u16.to_le_bytes());
-        row_record[6..8].copy_from_slice(&400_u16.to_le_bytes());
+        // Above the 8192 twips of the specification: used as written.
+        row_record[6..8].copy_from_slice(&0x8000_u16.to_le_bytes());
         row_record[12..16].copy_from_slice(&row_flags.to_le_bytes());
         geometry
             .read(&Record {
@@ -623,11 +650,11 @@ mod tests {
         );
         assert_eq!(
             (model.rows[1].height, model.rows[1].outline_level),
-            (Some(20.0), 2)
+            (Some(1638.4), 2)
         );
         assert!(model.rows[1].custom_height && model.rows[1].collapsed);
         assert_eq!(model.row_heights.get(&1), Some(&15.0));
-        assert_eq!(model.row_heights.get(&2), Some(&20.0));
+        assert_eq!(model.row_heights.get(&2), Some(&1638.4));
     }
 
     #[test]

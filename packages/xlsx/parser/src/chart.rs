@@ -5,11 +5,12 @@ use crate::worksheet_reference::{
     parse_a1_range, resolve_worksheet_reference_with_visibility, resolve_worksheet_visibility,
     split_sheet_ref, ReferencedCellValue, ResolvedWorksheetReference, WorksheetReferenceSession,
 };
-use crate::{parse_rels_map, resolve_fill_color, resolve_sheet_path, resolve_zip_path};
+use crate::{parse_rels_map, resolve_sheet_path, resolve_zip_path};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_c_ns, is_r_ns, is_x_ns, is_xdr_ns};
 use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::resource::HardResourceLimitKind;
+use ooxml_common::retained_package::FormatPackage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const CHARTEX_NS: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
@@ -619,40 +620,7 @@ impl XlsxChartReferenceResolver<'_, '_, '_, '_> {
         if let Some(format_code) = self.number_formats.custom_num_formats.get(&num_fmt_id) {
             return Some(format_code.clone());
         }
-        // ECMA-376 §18.8.30 built-in number formats. Chart labels only need
-        // the format code; returning it keeps the shared renderer independent
-        // of XLSX style-index semantics.
-        let built_in = match num_fmt_id {
-            0 => "General",
-            1 => "0",
-            2 => "0.00",
-            3 => "#,##0",
-            4 => "#,##0.00",
-            9 => "0%",
-            10 => "0.00%",
-            11 => "0.00E+00",
-            14 => "m/d/yy",
-            15 => "d-mmm-yy",
-            16 => "d-mmm",
-            17 => "mmm-yy",
-            18 => "h:mm AM/PM",
-            19 => "h:mm:ss AM/PM",
-            20 => "h:mm",
-            21 => "h:mm:ss",
-            22 => "m/d/yy h:mm",
-            37 => "#,##0 ;(#,##0)",
-            38 => "#,##0 ;[Red](#,##0)",
-            39 => "#,##0.00;(#,##0.00)",
-            40 => "#,##0.00;[Red](#,##0.00)",
-            45 => "mm:ss",
-            46 => "[h]:mm:ss",
-            // MS-OE376 §2.1.739(a): Office's built-in 47 includes a colon.
-            47 => "mm:ss.0",
-            48 => "##0.0E+0",
-            49 => "@",
-            _ => return None,
-        };
-        Some(built_in.to_string())
+        ooxml_common::chart::builtin_number_format_code(num_fmt_id).map(str::to_string)
     }
 }
 
@@ -1022,10 +990,15 @@ pub(crate) fn load_drawing_charts(
                     &related_parts.image_relationships,
                     theme_images,
                 );
+                let mut omissions = ooxml_common::chart::Office2007Omissions::default();
                 let user_shapes_xml = if is_chartex {
                     None
                 } else {
                     parse_guarded(&chart_xml).ok().and_then(|chart_doc| {
+                        omissions = ooxml_common::chart::Office2007Omissions::load(
+                            |part| read_zip_string(archive, part).ok(),
+                            &chart_doc,
+                        );
                         ooxml_common::chart::load_chart_user_shapes_xml(
                             |part| read_zip_string(archive, part).ok(),
                             &chart_path,
@@ -1105,6 +1078,7 @@ pub(crate) fn load_drawing_charts(
                 let Some(mut chart) = chart_opt else {
                     continue;
                 };
+                omissions.apply(&mut chart);
                 if !is_chartex {
                     apply_excel_classic_chart_space_frame(&mut chart);
                 }
@@ -1152,7 +1126,9 @@ struct XlsxColorResolver<'a> {
 
 impl ooxml_common::chart::ColorResolver for XlsxColorResolver<'_> {
     fn resolve_solid_fill(&self, node: roxmltree::Node<'_, '_>) -> Option<String> {
-        resolve_fill_color(&node, self.theme_colors)
+        // The colour of tick labels, legend and data-label text comes through
+        // here, which Excel writes as `tx1` with lumMod 65 % / lumOff 35 %.
+        parse_drawingml_color(node, self.theme_colors).map(|hex| hex.to_lowercase())
     }
 
     fn resolve_scheme_color(&self, name: &str) -> Option<String> {
@@ -1168,9 +1144,7 @@ impl ooxml_common::chart::ColorResolver for XlsxColorResolver<'_> {
     /// Shape fills (series / marker / dPt / errBars) resolve through the FULL
     /// DrawingML color grammar (transforms included), matching the historical
     /// `extract_solid_fill_in_drawingml` path so a scheme-color marker with a
-    /// `lumMod`/`lumOff` tint renders at the right strength. This is deliberately
-    /// heavier than [`Self::resolve_solid_fill`] (which xlsx keeps for callers
-    /// that pass an already-selected solidFill node).
+    /// `lumMod`/`lumOff` tint renders at the right strength.
     fn resolve_shape_fill(&self, parent: roxmltree::Node<'_, '_>) -> Option<String> {
         extract_solid_fill_in_drawingml(&parent, self.theme_colors)
     }
@@ -1249,13 +1223,16 @@ pub(crate) fn extract_solid_fill_in_drawingml(
     parent
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "solidFill")
-        .find_map(|fill| {
-            ooxml_common::color::parse_color_node(
-                fill,
-                &crate::drawing::XlsxSchemeResolver { theme_colors },
-                ooxml_common::color::TintMode::PowerPointLinear,
-            )
-        })
+        .find_map(|fill| parse_drawingml_color(fill, theme_colors))
+}
+
+/// The colour of a `<a:solidFill>`, transforms included, as uppercase hex.
+fn parse_drawingml_color(solid_fill: roxmltree::Node, theme_colors: &[String]) -> Option<String> {
+    ooxml_common::color::parse_color_node(
+        solid_fill,
+        &crate::drawing::XlsxSchemeResolver { theme_colors },
+        ooxml_common::color::TintMode::PowerPointLinear,
+    )
 }
 
 #[cfg(test)]
@@ -1472,6 +1449,53 @@ mod solid_fill_color_tests {
         )
         .unwrap();
         assert_eq!(chart.series[0].color.as_deref(), Some("A6A6A6"));
+    }
+
+    /// The text colour Excel writes for every chart part of its current styles.
+    /// A Windows Excel PDF of the demo workbook paints these labels 595959.
+    #[test]
+    fn chart_text_colors_apply_their_luminance_transforms() {
+        let text = |tag: &str| {
+            format!(
+                r#"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr><a:solidFill><a:schemeClr val="{tag}">
+                  <a:lumMod val="65000"/><a:lumOff val="35000"/>
+                </a:schemeClr></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr>"#
+            )
+        };
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="{A_NS}">
+              <c:chart><c:plotArea><c:barChart>
+                <c:barDir val="col"/><c:grouping val="clustered"/>
+                <c:ser><c:idx val="0"/><c:order val="0"/>
+                  <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
+                </c:ser><c:axId val="1"/><c:axId val="2"/>
+              </c:barChart>
+              <c:catAx><c:axId val="1"/>{0}<c:crossAx val="2"/></c:catAx>
+              <c:valAx><c:axId val="2"/>{0}<c:crossAx val="1"/></c:valAx>
+              </c:plotArea><c:legend>{0}</c:legend></c:chart>
+            </c:chartSpace>"#,
+            text("tx1")
+        );
+        let doc = Document::parse(&xml).unwrap();
+        let mut colors = theme();
+        colors[0] = "#000000".into();
+        let resolver = XlsxColorResolver {
+            theme_colors: &colors,
+            theme_major_font_latin: None,
+            theme_minor_font_latin: None,
+            theme_format_scheme: None,
+        };
+        let chart = ooxml_common::chart::parse_chart_part(
+            doc.root_element(),
+            &ooxml_common::chart::ChartParseContext {
+                color_resolver: Some(&resolver),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(chart.cat_axis_font_color.as_deref(), Some("595959"));
+        assert_eq!(chart.val_axis_font_color.as_deref(), Some("595959"));
+        assert_eq!(chart.legend_font_color.as_deref(), Some("595959"));
     }
 
     #[test]
@@ -1899,7 +1923,7 @@ mod worksheet_reference_tests {
                     .unwrap();
             assert_eq!(envelope["details"]["violation"]["resource"], resource);
             assert_eq!(envelope["details"]["violation"]["configurable"], false);
-            assert!(archive.session.assert_healthy().is_err());
+            assert!(archive.assert_healthy().is_err());
         }
     }
 

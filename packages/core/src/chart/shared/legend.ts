@@ -1,8 +1,8 @@
 // Classic chart legend helpers.
 import type { Fill } from '../../types/common';
-import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartSeries } from '../../types/chart';
-import { chartDataPointStyleRole, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
-import { markerChartTypeForPlotGroup } from '../plot-groups.js';
+import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroupKind, ChartSeries } from '../../types/chart';
+import { chartDataPointStyleRole, chartModelIsChartEx, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
+import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup } from '../plot-groups.js';
 import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerFillPaintFor, seriesLegendMarkerIsVisible, seriesMarkerFillColor, seriesMarkerFillPaint } from '../marker-style.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
@@ -14,7 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, chartTitleFontPx, LEGEND_EDGE_MARGIN_PT, legendBottomMarginPx, OFFICE_SIDE_LEGEND_PT, sideLegendMaxContentW, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -26,6 +26,8 @@ import { paintClassicDataPointRect } from './chartex-style.js';
 import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { wrapMeasuredText } from './axis.js';
+import { breakDrawingMlText } from '../../drawingml-text/break.js';
+import { chartTitleLineBoxesPx, fontLineBoxPx } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
 
@@ -375,10 +377,8 @@ export function drawLegendSwatch(
   // connecting stroke first, then the marker centered on it. Markers-only
   // scatter skips the stroke.
   if (marker && !marker.withLine) {
-    // Excel's legend marker is about 7pt beside a 12pt label; keeping it near
-    // 0.58× the row height also leaves the surrounding key visually balanced.
     drawMarker(
-      ctx, x + w / 2, y + h / 2, marker.symbol, h * 0.58 / ptToPx,
+      ctx, x + w / 2, y + h / 2, marker.symbol, h * LEGEND_MARKER_EM / ptToPx,
       marker.fill, marker.line, ptToPx,
       marker.lineWidthEmu != null ? axisLineWidthPx(marker.lineWidthEmu, ptToPx) : undefined,
       marker.fillPaint, shapeRotationDeg,
@@ -400,7 +400,7 @@ export function drawLegendSwatch(
   );
   if (marker) {
     drawMarker(
-      ctx, x + w / 2, y + h / 2, marker.symbol, h * 0.58 / ptToPx,
+      ctx, x + w / 2, y + h / 2, marker.symbol, h * LEGEND_MARKER_EM / ptToPx,
       marker.fill, marker.line, ptToPx,
       marker.lineWidthEmu != null ? axisLineWidthPx(marker.lineWidthEmu, ptToPx) : undefined,
       marker.fillPaint, shapeRotationDeg,
@@ -536,6 +536,22 @@ export interface LegendEntry {
   directEffectIndex: number;
   fallbackEffectIndex: number;
   textOverride: ChartLegendEntryOverride | null;
+  /** Family of the owning chart group; absent for a trendline entry. */
+  groupKind?: ChartPlotGroupKind;
+}
+
+
+/** Entries in the order the legend box lists them. `<c:legendEntry idx>` is
+ * resolved before, against the file order. A trendline follows its series. */
+function legendDisplayOrder(
+  chart: ChartModel | undefined,
+  entries: LegendEntry[],
+): LegendEntry[] {
+  if (!chart || !legendFollowsFamilyOrder(chart)) return entries;
+  let kind: ChartPlotGroupKind | undefined;
+  const byFamily: Record<string, LegendEntry[]> = { area: [], bar: [], line: [] };
+  for (const entry of entries) byFamily[kind = entry.groupKind ?? kind ?? 'line']!.push(entry);
+  return [...byFamily.area!, ...byFamily.bar!, ...byFamily.line!];
 }
 
 
@@ -665,6 +681,7 @@ export function buildLegendEntries(
           ? i : first ? chartExSeriesFormatIndex(first, sourceSeriesIndex) : styleIndex,
         fallbackEffectIndex: styleIndex,
         textOverride: null,
+        groupKind: group?.kind,
       };
     });
     return applyLegendEntryOverrides(entries, entryOverrides);
@@ -762,6 +779,7 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
+      groupKind: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group?.kind : undefined,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);
@@ -855,9 +873,17 @@ const DEFAULT_LEGEND_STYLE: LegendTextStyle = {
 
 export const LEGEND_SWATCH_TEXT_GAP = 4;
 
+/** Legend marker size per text size: Excel's is about 7 pt beside a 12 pt
+ *  label. */
+const LEGEND_MARKER_EM = 0.58;
+
 const LEGEND_ITEM_GAP = 12;
 
 export const LEGEND_ROW_EXTRA_PX = 4;
+
+/** What every caller of {@link drawLegendForLayout} adds to the title band,
+ *  also to that of a chart without a title, which is 0. */
+const LEGEND_TITLE_GAP_PX = 2;
 
 export const LEGEND_HORIZONTAL_INSET = 4;
 
@@ -982,7 +1008,46 @@ function sideLegendLabelLines(
 }
 
 
+/** Key width all entries of a side legend share, see OFFICE_SIDE_LEGEND_PT. */
+function sharedLegendKeyWidth(
+  entries: readonly LegendEntry[],
+  swatches: readonly number[],
+  fontSizes: readonly number[],
+  ptToPx: number,
+): number {
+  return Math.max(0, ...entries.map((entry, index) => {
+    if (entry.swatchStyle === 'line' && entry.outlinePaint !== null
+      && entry.marker?.withLine !== false) return swatches[index];
+    return Math.max(FILLED_LEGEND_KEY_PT * ptToPx, entry.marker ? fontSizes[index] * LEGEND_MARKER_EM : 0);
+  }));
+}
+
+
+/** Wrapped entries of a side legend that follows OFFICE_SIDE_LEGEND_PT. */
+interface SideLegendRows {
+  keyW: number;
+  lines: string[][];
+  lineHeights: number[];
+  /** Height of every row; the first line starts `extra / 2` below its top. */
+  rowH: number;
+  extra: number;
+}
+
+
+/** Office's line breaks of one legend entry (after spaces and hyphens, between
+ *  East Asian characters, inside a word only when it fills a line). */
+function wrapLegendEntry(ctx: CanvasRenderingContext2D, label: string, maxWidth: number): string[] {
+  if (!(maxWidth > 0)) return [];
+  const measureText = (text: string) => ctx.measureText(text).width;
+  return authoredTextLines(label).flatMap(line => measureText(line) <= maxWidth
+    ? [line]
+    : breakDrawingMlText([{ type: 'text', text: line, style: null }], { maxWidth, measureText })
+      .map(broken => broken.segments.map(part => part.type === 'text' ? part.text : ' ').join('').trimEnd()));
+}
+
+
 export interface MeasuredLegendLayout extends ChartLegendReserve {
+  sideRows?: SideLegendRows;
   measuredLabels: string[];
   entryStyles: LegendTextStyle[];
   fontSizes: number[];
@@ -1003,7 +1068,7 @@ export function measuredLegendReserve(
 ): MeasuredLegendLayout | null {
   if (!chart.showLegend) return null;
   const style = legendTextStyle(chart, ptToPx);
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chart, buildLegendEntries(
     legendSeriesWithTrendlines(chart),
     chart.chartType,
     chart.scatterStyle,
@@ -1014,7 +1079,7 @@ export function measuredLegendReserve(
     chart.legendEntries ?? [],
     chart.radarStyle,
     chart,
-  );
+  ));
   const entryStyles = entries.map(entry =>
     legendEntryTextStyle(chart, style, entry.textOverride, ptToPx)
   );
@@ -1022,27 +1087,56 @@ export function measuredLegendReserve(
   const swatches = entries.map((entry, index) =>
     legendSwatchWidths([entry], fontSizes[index], ptToPx)[0]
   );
+  const pos = chart.legendPos ?? 'r';
+  const horizontal = pos === 't' || pos === 'b';
   ctx.save();
   const textWidths = entries.map((entry, index) => {
     setLegendFont(ctx, entryStyles[index], ptToPx);
     return measureAuthoredTextWidth(ctx, entry.label);
   });
+  let sideRows: SideLegendRows | undefined;
+  let sideWidths: number[] | undefined;
+  if (!horizontal && !chartModelIsChartEx(chart)) {
+    const keyW = sharedLegendKeyWidth(entries, swatches, fontSizes, ptToPx);
+    const textX = keyW + LEGEND_SWATCH_TEXT_GAP;
+    const maxTextPx = sideLegendMaxContentW(w, ptToPx) - textX;
+    const lines: string[][] = [];
+    const lineHeights: number[] = [];
+    const lineBoxes = new Map<string, number>();
+    sideWidths = entries.map((entry, index) => {
+      setLegendFont(ctx, entryStyles[index], ptToPx);
+      let lineH = lineBoxes.get(ctx.font);
+      if (lineH == null) lineBoxes.set(ctx.font, lineH = fontLineBoxPx(ctx, fontSizes[index]));
+      lineHeights.push(lineH);
+      const fits = textWidths[index] <= maxTextPx;
+      lines.push(fits ? authoredTextLines(entry.label) : wrapLegendEntry(ctx, entry.label, maxTextPx));
+      return textX + (fits ? textWidths[index]
+        : Math.max(0, ...lines[index].map(line => ctx.measureText(line).width)));
+    });
+    const extra = OFFICE_SIDE_LEGEND_PT.rowExtra * ptToPx;
+    sideRows = {
+      keyW, lines, lineHeights, extra,
+      rowH: extra + Math.max(0, ...lines.map((rows, index) => rows.length * lineHeights[index])),
+    };
+  }
   ctx.restore();
   const itemWidths = entries.map((_, index) =>
     swatches[index] + LEGEND_SWATCH_TEXT_GAP + textWidths[index]);
-  const pos = chart.legendPos ?? 'r';
-  const horizontal = pos === 't' || pos === 'b';
   const reserve = chartLegendReserve(chart, w, h, {
-    itemWidths,
+    itemWidths: sideWidths ?? itemWidths,
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
     rowHeight: legendRowHeight(entries, fontSizes),
     itemGap: LEGEND_ITEM_GAP,
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
+    ...(chartModelIsChartEx(chart) ? {} : { officeSidePtToPx: ptToPx }),
+    bottomMargin: chartModelIsChartEx(chart)
+      ? 0 : legendBottomMarginPx(h, ptToPx, LEGEND_VERTICAL_PADDING),
   });
   return reserve ? {
     ...reserve,
+    ...(sideRows ? { sideRows } : {}),
     measuredLabels: entries.map(entry => entry.label),
     entryStyles,
     fontSizes,
@@ -1074,7 +1168,7 @@ export function drawLegend(
   automatic = false,
 ): void {
   const gap = LEGEND_SWATCH_TEXT_GAP;
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chartForEntryStyles, buildLegendEntries(
     series,
     chartType,
     scatterStyle,
@@ -1085,7 +1179,7 @@ export function drawLegend(
     chartForEntryStyles?.legendEntries ?? [],
     chartForEntryStyles?.radarStyle,
     chartForEntryStyles,
-  );
+  ));
   const canReuseMeasure = measured != null
     && measured.measuredLabels.length === entries.length
     && measured.measuredLabels.every((label, index) => label === entries[index].label);
@@ -1117,7 +1211,7 @@ export function drawLegend(
     // The automatic band shows exactly the rows its reserve counted; any
     // other box (manual layout, re-measured labels) keeps the strict fit.
     const reservedRows = automatic && canReuseMeasure && measured.rowCount != null
-      && lh === measured.reserveH ? measured.rowCount : null;
+      && lh === (measured.boxH ?? measured.reserveH) ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
@@ -1172,21 +1266,25 @@ export function drawLegend(
     }
     return;
   }
-  // Vertical legend: each label runs from just after the swatch to the right
-  // edge of the reserved legend column. Long series names wrap to at most two
-  // measured lines; use those same lines to plan row heights and to paint, so
-  // reserve and draw cannot disagree about which words fit.
+  // Vertical legend. The entries of a classic automatic one were wrapped when
+  // its column was reserved (`sideRows`). In ChartEx legends and manual boxes
+  // each label runs from just after the swatch to the right edge of the box,
+  // and long series names wrap to at most two measured lines; use those same
+  // lines to plan row heights and to paint.
   // An automatic column that holds the widest entry was reserved as
   // key + gap + text + padding; recovering the text width by subtraction can
   // land one ULP short (107.99627685546874 for a 107.99627685546875 label)
   // and elide or wrap the widest label. There the measured text width of the
-  // widest-key entries is known to fit. Manual boxes and capped columns keep
-  // the strict slot.
+  // widest-key entries is known to fit. The tolerance covers skia-canvas, whose
+  // widths change by about 0.0002 px with `textAlign`. Manual boxes and capped
+  // columns keep the strict slot.
   const widestKey = Math.max(...swatches, 0);
   let maxTextPx = lw - widestKey - gap;
   if (automatic && canReuseMeasure && measured.sideFitsWidest) {
     for (let index = 0; index < entries.length; index++) {
-      if (swatches[index] === widestKey) maxTextPx = Math.max(maxTextPx, measured.textWidths[index]);
+      if (swatches[index] === widestKey) {
+        maxTextPx = Math.max(maxTextPx, measured.textWidths[index] + LEGEND_MEASUREMENT_EPSILON_PX);
+      }
     }
   }
   // Point/category legends can contain dozens of independent keys; keep their
@@ -1194,18 +1292,24 @@ export function drawLegend(
   // later entries. Series-driven legends are the bounded multi-line case.
   const wrapSeriesNames = !varyByPoint
     && !legendIsCategoryDriven(chartType, series.length, pieVaryColors);
-  const labelLines = entries.map((entry, index) => {
+  const sideRows = automatic && canReuseMeasure ? measured.sideRows : undefined;
+  const labelLines = sideRows?.lines ?? entries.map((entry, index) => {
     setLegendFont(ctx, entryStyles[index], ptToPx);
     return wrapSeriesNames
       ? sideLegendLabelLines(ctx, entry.label, maxTextPx)
       : authoredTextLines(entry.label).map(line => elideToWidth(ctx, line, maxTextPx));
   });
-  const entryHeights = labelLines.map((lines, index) =>
-    lines.length * fontSizes[index] + LEGEND_ROW_EXTRA_PX
+  // The box of side rows was cut to whole rows; only a single row can be higher.
+  const entryHeights = labelLines.map((lines, index) => sideRows
+    ? Math.min(sideRows.rowH, lh)
+    : lines.length * fontSizes[index] + LEGEND_ROW_EXTRA_PX
   );
   let visibleCount = 0;
   let visibleHeight = 0;
-  while (visibleCount < entries.length
+  if (sideRows) {
+    visibleCount = Math.min(entries.length, Math.max(1, Math.round(lh / sideRows.rowH)));
+    visibleHeight = lh;
+  } else while (visibleCount < entries.length
     && visibleHeight + entryHeights[visibleCount] <= lh) {
     visibleHeight += entryHeights[visibleCount];
     visibleCount++;
@@ -1214,7 +1318,7 @@ export function drawLegend(
     ? ly + (lh - visibleHeight) / 2
     : ly;
   for (let i = 0; i < visibleCount; i++) {
-    const sw = swatches[i];
+    const sw = sideRows?.keyW ?? swatches[i];
     const entryH = entryHeights[i];
     if (lw < sw) {
       ry += entryH;
@@ -1224,9 +1328,12 @@ export function drawLegend(
     const keyRoom = visibleCount > 1
       ? entryH
       : 2 * Math.min(ry + entryH / 2 - ly, ly + lh - (ry + entryH / 2));
+    const lineH = sideRows?.lineHeights[i] ?? fontSizes[i];
+    const textTop = ry + (sideRows ? sideRows.extra / 2 : 0);
+    const keyY = sideRows ? textTop + lineH / 2 : ry + entryH / 2;
     const swatchH = legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
-    const key = legendKeyBox(entries[i], fontSizes[i], ptToPx, lx, ry + entryH / 2, sw, keyRoom)
-      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
+    const key = legendKeyBox(entries[i], fontSizes[i], ptToPx, lx, keyY, sw, keyRoom)
+      ?? { x: lx, y: keyY - swatchH / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
     drawLegendSwatch(
       ctx, entries[i].swatchStyle, entries[i].color,
       key.x, key.y, key.w, key.h,
@@ -1242,10 +1349,17 @@ export function drawLegend(
     );
     setLegendFont(ctx, entryStyles[i], ptToPx);
     ctx.fillStyle = entryStyles[i].color; ctx.textAlign = 'left';
-    labelLines[i].forEach((line, lineIndex) =>
+    const fittingLines = sideRows
+      ? Math.max(1, Math.floor((entryH - sideRows.extra) / lineH + LEGEND_MEASUREMENT_EPSILON_PX))
+      : Infinity;
+    labelLines[i].slice(0, fittingLines).forEach((line, lineIndex) =>
       // Preserve the established single-line baseline byte-for-byte. Extra
-      // wrapped lines continue at one authored font-size interval.
-      ctx.fillText(line, lx + sw + gap, ry + fontSizes[i] * (lineIndex + 0.5))
+      // wrapped lines continue at one line interval.
+      ctx.fillText(
+        lineIndex + 1 === fittingLines && fittingLines < labelLines[i].length
+          ? elideToWidth(ctx, `${line}…`, maxTextPx) : line,
+        lx + sw + gap, textTop + lineH * (lineIndex + 0.5),
+      )
     );
     ry += entryH;
   }
@@ -1296,15 +1410,45 @@ export function drawLegendForLayout(
     Math.max(0, leg.reserveW) / 2,
   );
   const sideContentWidth = Math.max(0, leg.reserveW - sideInset * 2);
+  // The entries of a classic side legend stand at Office's distance from the
+  // chart edge; ChartEx legends fill their column.
+  const contentW = leg.sideContentW;
+  let sideY = py0;
+  let sideH = ph;
+  const ml = chart.legendManualLayout;
+  // Without a size a manual layout only moves the automatic side legend.
+  const rows = ml?.w == null && ml?.h == null ? leg.sideRows : undefined;
+  if (rows) {
+    const { rowH, lines, lineHeights, extra } = rows;
+    const { endMargin, titleExtra, topRightEdge } = OFFICE_SIDE_LEGEND_PT;
+    // `topBand` also holds a gap; without one there is no title.
+    const top = topBand > LEGEND_TITLE_GAP_PX
+      ? chartTitleLineBoxesPx(ctx, chart, w, chartTitleFontPx(chart, h, ptToPx)) + titleExtra * ptToPx : 0;
+    const room = Math.max(0, h - top - 2 * endMargin * ptToPx);
+    const count = Math.max(1, Math.min(lines.length, Math.floor(room / rowH)));
+    // An entry higher than the chart keeps the lines that fit.
+    sideH = Math.min(Math.max(0, h - top), rowH <= room ? rowH * count
+      : lineHeights[0] * Math.max(1, Math.floor(room / lineHeights[0])) + extra);
+    sideY = y + top + (chart.legendPos === 'tr' && count === lines.length
+      ? Math.min(topRightEdge * ptToPx, (h - top - sideH) / 2)
+      : (h - top - sideH) / 2);
+  }
   const defaultBox = leg.side === 'r'
     ? {
-        x: x + w - leg.reserveW + sideInset,
-        y: py0,
-        w: sideContentWidth,
-        h: ph,
+        x: contentW != null
+          ? x + w - contentW - LEGEND_EDGE_MARGIN_PT * ptToPx
+          : x + w - leg.reserveW + sideInset,
+        y: sideY,
+        w: contentW ?? sideContentWidth,
+        h: sideH,
       }
     : leg.side === 'l'
-      ? { x: x + sideInset, y: py0, w: sideContentWidth, h: ph }
+      ? {
+          x: x + (contentW != null ? OFFICE_SIDE_LEGEND_PT.leftEdge * ptToPx : sideInset),
+          y: sideY,
+          w: contentW ?? sideContentWidth,
+          h: sideH,
+        }
       : leg.side === 't'
         ? {
             x: x + LEGEND_HORIZONTAL_INSET,
@@ -1316,20 +1460,20 @@ export function drawLegendForLayout(
             x: x + LEGEND_HORIZONTAL_INSET,
             y: y + h - leg.reserveH,
             w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-            h: leg.reserveH,
+            h: leg.boxH ?? leg.reserveH,
           };
   const defaultOrientation = leg.side === 't' || leg.side === 'b' ? 'horizontal' : 'vertical';
   // `<c:legend><c:manualLayout>` (§21.2.2.31) wins over the side-based
   // rectangle. The shared resolver applies all four factor/edge modes relative
   // to this automatic box, including the schema's omitted-mode=factor default.
-  const ml = chart.legendManualLayout;
   const manualBox = ml
     ? resolveManualLayoutRect(ml, { x, y, w, h }, defaultBox)
     : null;
   if (manualBox) {
-    const orient = manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
+    const moved = rows != null;
+    const orient = !moved && manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
     paintLegendFrame(ctx, chart, manualBox, ptToPx, shapeRotationDeg);
-    drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg);
+    drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg, moved);
     return;
   }
   paintLegendFrame(ctx, chart, defaultBox, ptToPx, shapeRotationDeg);
